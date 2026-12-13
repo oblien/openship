@@ -10,8 +10,12 @@ it("keeps saved Cloudflare settings compatible with the selected framework", () 
   expect(cloudflareFrameworkIssue(pinned, "cloudflare-worker", "worker")).toMatch(/web workload/);
   expect(cloudflareFrameworkIssue(pinned, "cloudflare-worker", "static")).toMatch(/web workload/);
   expect(cloudflareFrameworkIssue(pinned, "node")).toMatch(/Wrangler/);
-  expect(cloudflareFrameworkIssue({ ...cloudflareRelease, entrypoint: "index.js" }, "cloudflare-worker")).toMatch(/entry point/);
-  expect(cloudflareFrameworkIssue({ ...cloudflareRelease, kind: "static" }, "cloudflare-worker")).toBeTruthy();
+  expect(
+    cloudflareFrameworkIssue({ ...cloudflareRelease, entrypoint: "index.js" }, "cloudflare-worker"),
+  ).toMatch(/entry point/);
+  expect(
+    cloudflareFrameworkIssue({ ...cloudflareRelease, kind: "static" }, "cloudflare-worker"),
+  ).toBeTruthy();
   expect(cloudflareFrameworkIssue(cloudflareRelease, "node")).toBeUndefined();
 });
 
@@ -39,9 +43,17 @@ it("allows pending build preferences without changing the identity of the live r
 
 it("rejects Durable Object setup on a linked Worker before upload", () => {
   const linkedWorker = { name: "web", fingerprint: "a".repeat(64), version: "one" };
-  const events = { config: { durable_objects: { bindings: [{ name: "ROOM", class_name: "Room" }] } }, queues: [] };
+  const events = {
+    config: { durable_objects: { bindings: [{ name: "ROOM", class_name: "Room" }] } },
+    queues: [],
+  };
   const unbound = { config: { migrations: [{ tag: "v1", new_classes: ["Room"] }] }, queues: [] };
   for (const config of [events, unbound]) {
-    expect(cloudflareFrameworkIssue({ ...cloudflareRelease, linkedWorker, events: config }, "cloudflare-worker")).toMatch(/Durable Objects/);
+    expect(
+      cloudflareFrameworkIssue(
+        { ...cloudflareRelease, linkedWorker, events: config },
+        "cloudflare-worker",
+      ),
+    ).toMatch(/Durable Objects/);
   }
 });

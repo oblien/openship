@@ -120,17 +120,34 @@ export function planDeploymentEnvPersistence({
   const sourceEnvKeys = selectedSourceEnvKeys(envVars, baseline);
   if (workerTransfers?.size) {
     // A rename would delete the original before the transfer commits.
-    if (envVars.some(row => row.originalKey && row.originalKey !== row.key.trim() && workerTransfers.has(row.key.trim())))
-      return { ok: false, error: "Add a separate runtime variable for the transferred Worker secret." };
+    if (
+      envVars.some(
+        (row) =>
+          row.originalKey &&
+          row.originalKey !== row.key.trim() &&
+          workerTransfers.has(row.key.trim()),
+      )
+    )
+      return {
+        ok: false,
+        error: "Add a separate runtime variable for the transferred Worker secret.",
+      };
     // Send transfer values exclusively to build/access until publication succeeds.
-    const staged = result.diff.upserts.filter(row => workerTransfers.has(row.key));
-    const phases = Object.entries(result.diff.envPhases ?? {}).filter(([key]) => !workerTransfers.has(key));
+    const staged = result.diff.upserts.filter((row) => workerTransfers.has(row.key));
+    const phases = Object.entries(result.diff.envPhases ?? {}).filter(
+      ([key]) => !workerTransfers.has(key),
+    );
     const inputs = [...sourceEnvKeys, ...workerTransfers];
     return {
       ok: true,
-      merge: { deletes: result.diff.deletes, upserts: result.diff.upserts.filter(row => !workerTransfers.has(row.key)),
-        ...(phases.length && { envPhases: Object.fromEntries(phases) }) },
-      buildAccessEnvVars: staged.length ? Object.fromEntries(staged.map(row => [row.key, row.value])) : undefined,
+      merge: {
+        deletes: result.diff.deletes,
+        upserts: result.diff.upserts.filter((row) => !workerTransfers.has(row.key)),
+        ...(phases.length && { envPhases: Object.fromEntries(phases) }),
+      },
+      buildAccessEnvVars: staged.length
+        ? Object.fromEntries(staged.map((row) => [row.key, row.value]))
+        : undefined,
       ...buildAccessPhases(envVars, inputs),
       ...(sourceEnvKeys.length && { sourceEnvKeys }),
     };

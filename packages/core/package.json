@@ -36,7 +36,9 @@
   "//typesVersions": "Electron main (apps/desktop) emits CommonJS, so it is stuck on classic moduleResolution, which predates `exports` maps and cannot see the ./ports subpath. This is how that resolver finds it; modern consumers use `exports` above.",
   "typesVersions": {
     "*": {
-      "cloudflare-worker": ["./src/providers/cloudflare/worker-id.ts"],
+      "cloudflare-worker": [
+        "./src/providers/cloudflare/worker-id.ts"
+      ],
       "diagnostics": ["./src/diagnostics/index.ts"],
       "diagnostics/node": ["./src/diagnostics/node.ts"],
       "managed-mail": ["./src/mail-server/managed-mail.ts"],

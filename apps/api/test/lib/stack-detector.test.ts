@@ -33,26 +33,45 @@ describe("Cloudflare module Workers", () => {
     ["wrangler.jsonc", '{"env":{"preview":{"main":"worker.ts"}}}', true],
     ["wrangler.toml", '[env.production]\nmain = "worker.ts"', true],
   ] as const)("detects a real entry in %s with %s", (name, contents, worker) => {
-    expect(detectStack(files(name), {}, { [name]: contents }).stack === "cloudflare-worker").toBe(worker);
+    expect(detectStack(files(name), {}, { [name]: contents }).stack === "cloudflare-worker").toBe(
+      worker,
+    );
   });
-  it.each(["wrangler.toml", "wrangler.json", "wrangler.jsonc"])("recognizes %s without a Node server", name => {
-    const config = name.endsWith("toml") ? 'main = "src/index.ts"' : '{"main":"src/index.ts"}';
-    const result = detectStack(files(name, "src/"), undefined, { [name]: config });
-    expect(result).toMatchObject({ stack: "cloudflare-worker", category: "backend", startCommand: "", installCommand: "" });
-  });
+  it.each(["wrangler.toml", "wrangler.json", "wrangler.jsonc"])(
+    "recognizes %s without a Node server",
+    (name) => {
+      const config = name.endsWith("toml") ? 'main = "src/index.ts"' : '{"main":"src/index.ts"}';
+      const result = detectStack(files(name, "src/"), undefined, { [name]: config });
+      expect(result).toMatchObject({
+        stack: "cloudflare-worker",
+        category: "backend",
+        startCommand: "",
+        installCommand: "",
+      });
+    },
+  );
 
   it("detects programmatic Worker config without reading its code and prefers it after migration", () => {
-    for (const repo of [files("cloudflare.config.ts"), files("cloudflare.config.ts", "wrangler.toml", "vite.config.ts")])
-      expect(detectStack(repo, {}, { "cloudflare.config.ts": "throw Error('do not run')" }).stack).toBe("cloudflare-worker");
+    for (const repo of [
+      files("cloudflare.config.ts"),
+      files("cloudflare.config.ts", "wrangler.toml", "vite.config.ts"),
+    ])
+      expect(
+        detectStack(repo, {}, { "cloudflare.config.ts": "throw Error('do not run')" }).stack,
+      ).toBe("cloudflare-worker");
   });
 
   it("keeps Node startup scripts out of Workers and leaves Next and asset-only apps alone", () => {
     const repo = files("wrangler.jsonc", "package.json", "src/");
-    expect(detectStack(repo, { dependencies: { hono: "4" }, scripts: { start: "wrangler dev" } }))
-      .toMatchObject({ stack: "cloudflare-worker", startCommand: "" });
-    expect(detectStack([...repo, ...files("next.config.ts")], { dependencies: { next: "15" } }).stack).toBe("nextjs");
-    expect(detectStack(repo, {}, { "wrangler.jsonc": '{"assets":{"directory":"dist"}}' }).stack)
-      .not.toBe("cloudflare-worker");
+    expect(
+      detectStack(repo, { dependencies: { hono: "4" }, scripts: { start: "wrangler dev" } }),
+    ).toMatchObject({ stack: "cloudflare-worker", startCommand: "" });
+    expect(
+      detectStack([...repo, ...files("next.config.ts")], { dependencies: { next: "15" } }).stack,
+    ).toBe("nextjs");
+    expect(
+      detectStack(repo, {}, { "wrangler.jsonc": '{"assets":{"directory":"dist"}}' }).stack,
+    ).not.toBe("cloudflare-worker");
   });
 });
 

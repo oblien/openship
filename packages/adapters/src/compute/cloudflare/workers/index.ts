@@ -79,7 +79,8 @@ function workerTransport(account: string, token: string, linked?: WorkerLink) {
   const base = "/accounts/" + account + "/workers";
   const ownerTag = (id: string) => "openship-" + id;
   // Keep project Workers separate from individually provisioned compute destinations.
-  const name = (id: string) => (/^site-[a-f0-9]{32}$/.test(id) ? workerScriptName(id, linked?.name) : machineName(id));
+  const name = (id: string) =>
+    /^site-[a-f0-9]{32}$/.test(id) ? workerScriptName(id, linked?.name) : machineName(id);
   const script = (id: string) => base + "/scripts/" + name(id);
   const subdomain = async () => {
     const result = await cloudflareFetch<{ subdomain: string }>(token, base + "/subdomain");
@@ -181,7 +182,10 @@ function workerTransport(account: string, token: string, linked?: WorkerLink) {
       token,
       script(id) + "/subdomain",
     );
-    return { serving: state?.enabled === true, previewsDisabled: state?.previews_enabled === false };
+    return {
+      serving: state?.enabled === true,
+      previewsDisabled: state?.previews_enabled === false,
+    };
   };
   const upload = (id: string, body: FormData) =>
     cloudflareFetch(token, script(id), {
@@ -210,7 +214,11 @@ function workerTransport(account: string, token: string, linked?: WorkerLink) {
 export type WorkerTransport = ReturnType<typeof workerTransport>;
 
 export function cloudflareWorkers(
-  account: string, token: string, domains: WorkerDomainAccess, readConsumers?: ReadWorkerConsumers, linked?: WorkerLink,
+  account: string,
+  token: string,
+  domains: WorkerDomainAccess,
+  readConsumers?: ReadWorkerConsumers,
+  linked?: WorkerLink,
 ) {
   const transport = workerTransport(account, token, linked);
   const {

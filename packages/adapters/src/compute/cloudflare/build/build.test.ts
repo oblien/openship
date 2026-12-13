@@ -1,4 +1,13 @@
-import { readdirSync, chmodSync, mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  readdirSync,
+  chmodSync,
+  mkdtempSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
@@ -72,7 +81,9 @@ test("chooses native entry modules without guessing between conflicting configur
   const config = { ...frontend, stack: "cloudflare-worker", kind: "node", root: "." };
   file("source/index.js", "export default {}");
   expect(run(probe, config).toString()).toBe("native");
-  expect(() => run(bundleNative, { ...config, wranglerEnv: "missing" })).toThrow(/requires a Wrangler/);
+  expect(() => run(bundleNative, { ...config, wranglerEnv: "missing" })).toThrow(
+    /requires a Wrangler/,
+  );
   file("source/src/index.ts", "export default {}");
   expect(() => run(bundleNative, config)).toThrow(/one index module/);
   file("source/wrangler.toml", 'main = "index.js"');
@@ -82,15 +93,24 @@ test("chooses native entry modules without guessing between conflicting configur
 
 test("rejects removed, renamed, duplicate or redirected storage declarations before packaging", () => {
   const { file, run } = fixture();
-  const config = { ...frontend, stack: "cloudflare-worker", kind: "node", root: ".", wranglerEnv: "stage",
-    storage: [{ binding: "DB", kind: "D1", sourceName: "orders" }] };
+  const config = {
+    ...frontend,
+    stack: "cloudflare-worker",
+    kind: "node",
+    root: ".",
+    wranglerEnv: "stage",
+    storage: [{ binding: "DB", kind: "D1", sourceName: "orders" }],
+  };
   file("source/index.js", "export default {}");
   expect(() => run(bundleNative, config)).toThrow(/require a Wrangler/);
   file("source/node_modules/wrangler/package.json", '{"main":"index.js"}');
-  file("source/node_modules/wrangler/index.js", `
+  file(
+    "source/node_modules/wrangler/index.js",
+    `
     exports.experimental_readRawConfig = ({config}) => ({rawConfig:require(config)});
     exports.unstable_readConfig = () => { throw new Error("Reached packaging"); };
-  `);
+  `,
+  );
   const db = { binding: "DB", database_name: "orders" };
   const check = (stage: object) => {
     file("source/wrangler.json", JSON.stringify({ d1_databases: [db], env: { stage } }));
@@ -101,57 +121,100 @@ test("rejects removed, renamed, duplicate or redirected storage declarations bef
   expect(check({ d1_databases: [{ ...db, database_id: "other" }] })).toThrow(/Review d1_databases/);
   expect(check({ d1_databases: [{ ...db, binding: "OTHER" }] })).toThrow(/Review d1_databases/);
   expect(check({ d1_databases: [db] })).toThrow(/Reached packaging/);
-  expect(check({ d1_databases: [db], triggers: { crons: ["0 * * * *"] } })).toThrow(/Review the Worker queues/);
-  expect(() => run(bundleNative, { ...config, events: { triggers: { crons: ["5 * * * *"] } } }))
-    .toThrow(/Review the Worker queues/);
+  expect(check({ d1_databases: [db], triggers: { crons: ["0 * * * *"] } })).toThrow(
+    /Review the Worker queues/,
+  );
+  expect(() =>
+    run(bundleNative, { ...config, events: { triggers: { crons: ["5 * * * *"] } } }),
+  ).toThrow(/Review the Worker queues/);
 });
 
-test.each(["3.100.0", "4.0.0"])("uses the pinned parser and CLI for incompatible Wrangler %s", version => {
-  const { dir, file, run } = fixture();
-  file("source/index.js", "export default {}");
-  file("source/wrangler.json", "{}");
-  file("source/node_modules/wrangler/package.json", JSON.stringify({ version, main: "index.js" }));
-  file("source/node_modules/wrangler/index.js", "exports.unstable_readConfig = () => {};");
-  // Offline stand-in for npm. The fallback must select both tools from its own prefix.
-  file("source/node_modules/.bin/npm",
-    '#!/bin/sh\nset -eu\ntest "$1" = install && test "$2" = --prefix && test "$4" = wrangler@4.173.1 || exit 1\n' +
-    'mkdir -p "$3/node_modules"\ncp -R ./tool "$3/node_modules/wrangler"\n');
-  chmodSync(join(dir, "source/node_modules/.bin/npm"), 0o755);
-  file("source/tool/package.json", '{"main":"index.js","version":"4.173.1"}');
-  file("source/tool/index.js", [
-    "exports.experimental_readRawConfig = () => ({ rawConfig: {} });",
-    'exports.unstable_readConfig = () => ({ main: "index.js", compatibility_date: "2026-01-01" });',
-  ].join("\n"));
-  file("source/tool/bin/wrangler.js",
-    'require("node:fs").writeFileSync(process.argv[process.argv.indexOf("--outdir")+1] + "/fallback.js", "export default {}");');
-  run(bundleNative, { ...frontend, root: ".", stack: "cloudflare-worker", kind: "node" });
-  expect(JSON.parse(readFileSync(join(dir, "native.json"), "utf8")).mainModule).toBe("fallback.js");
-});
+test.each(["3.100.0", "4.0.0"])(
+  "uses the pinned parser and CLI for incompatible Wrangler %s",
+  (version) => {
+    const { dir, file, run } = fixture();
+    file("source/index.js", "export default {}");
+    file("source/wrangler.json", "{}");
+    file(
+      "source/node_modules/wrangler/package.json",
+      JSON.stringify({ version, main: "index.js" }),
+    );
+    file("source/node_modules/wrangler/index.js", "exports.unstable_readConfig = () => {};");
+    // Offline stand-in for npm. The fallback must select both tools from its own prefix.
+    file(
+      "source/node_modules/.bin/npm",
+      '#!/bin/sh\nset -eu\ntest "$1" = install && test "$2" = --prefix && test "$4" = wrangler@4.173.1 || exit 1\n' +
+        'mkdir -p "$3/node_modules"\ncp -R ./tool "$3/node_modules/wrangler"\n',
+    );
+    chmodSync(join(dir, "source/node_modules/.bin/npm"), 0o755);
+    file("source/tool/package.json", '{"main":"index.js","version":"4.173.1"}');
+    file(
+      "source/tool/index.js",
+      [
+        "exports.experimental_readRawConfig = () => ({ rawConfig: {} });",
+        'exports.unstable_readConfig = () => ({ main: "index.js", compatibility_date: "2026-01-01" });',
+      ].join("\n"),
+    );
+    file(
+      "source/tool/bin/wrangler.js",
+      'require("node:fs").writeFileSync(process.argv[process.argv.indexOf("--outdir")+1] + "/fallback.js", "export default {}");',
+    );
+    run(bundleNative, { ...frontend, root: ".", stack: "cloudflare-worker", kind: "node" });
+    expect(JSON.parse(readFileSync(join(dir, "native.json"), "utf8")).mainModule).toBe(
+      "fallback.js",
+    );
+  },
+);
 
 test("rejects a missing or blank asset directory before path resolution", () => {
   const { file, run } = fixture();
   file("source/index.js", "export default {}");
   file("source/node_modules/wrangler/package.json", '{"main":"index.js","version":"4.173.1"}');
-  file("source/node_modules/wrangler/index.js", [
-    'exports.experimental_readRawConfig = () => ({ rawConfig: {} });',
-    'exports.unstable_readConfig = ({ config }) => require(config);',
-  ].join("\n"));
+  file(
+    "source/node_modules/wrangler/index.js",
+    [
+      "exports.experimental_readRawConfig = () => ({ rawConfig: {} });",
+      "exports.unstable_readConfig = ({ config }) => require(config);",
+    ].join("\n"),
+  );
   for (const directory of [undefined, null, "", " ", 1]) {
-    file("source/wrangler.json", JSON.stringify({
-      main: "index.js", compatibility_date: "2026-01-01", assets: { directory },
-    }));
-    expect(() => run(bundleNative, { ...frontend, root: ".", stack: "cloudflare-worker", kind: "node" }))
-      .toThrow(/Set assets.directory/);
+    file(
+      "source/wrangler.json",
+      JSON.stringify({
+        main: "index.js",
+        compatibility_date: "2026-01-01",
+        assets: { directory },
+      }),
+    );
+    expect(() =>
+      run(bundleNative, { ...frontend, root: ".", stack: "cloudflare-worker", kind: "node" }),
+    ).toThrow(/Set assets.directory/);
   }
 });
 
 test("constrains native Worker metadata to managed publication fields", () => {
-  const decode = (overrides: Record<string, unknown>) => decodeOutput(Buffer.from(JSON.stringify({
-    mainModule: "app.js", files: [{ module: true, path: "app.js", size: 1 }],
-    native: { compatibilityDate: "2026-05-19", compatibilityFlags: [], vars: { LABEL: "demo" }, ...overrides },
-  }) + "\nx"), "native");
+  const decode = (overrides: Record<string, unknown>) =>
+    decodeOutput(
+      Buffer.from(
+        JSON.stringify({
+          mainModule: "app.js",
+          files: [{ module: true, path: "app.js", size: 1 }],
+          native: {
+            compatibilityDate: "2026-05-19",
+            compatibilityFlags: [],
+            vars: { LABEL: "demo" },
+            ...overrides,
+          },
+        }) + "\nx",
+      ),
+      "native",
+    );
   const output = decode({ account_id: "ignored", bindings: [{ type: "kv_namespace" }] });
-  expect(output.native).toEqual({ compatibilityDate: "2026-05-19", compatibilityFlags: [], vars: { LABEL: "demo" } });
+  expect(output.native).toEqual({
+    compatibilityDate: "2026-05-19",
+    compatibilityFlags: [],
+    vars: { LABEL: "demo" },
+  });
   expect(output.compatibilityFlags).toEqual([]);
   expect(() => decode({ compatibilityFlags: [123] })).toThrow(/compatibility/);
   expect(() => decode({ assets: { binding: "LABEL" } })).toThrow(/Duplicate/);

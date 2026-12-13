@@ -116,9 +116,17 @@ function fixture() {
         );
       if (path === "/accounts/" + account + "/r2/buckets") {
         const replaced = remote.replaceBucketOnUpload && remote.uploads.length > 0;
-        return response({ buckets: [{
-          name: "uploads", creation_date: replaced ? "2026-10-01T00:00:00Z" : "2026-09-01T00:00:00Z",
-        }] }, remote.bucketStatus);
+        return response(
+          {
+            buckets: [
+              {
+                name: "uploads",
+                creation_date: replaced ? "2026-10-01T00:00:00Z" : "2026-09-01T00:00:00Z",
+              },
+            ],
+          },
+          remote.bucketStatus,
+        );
       }
       const base = "/accounts/" + account + "/workers";
       if (path === base + "/subdomain") return response({ subdomain: "fixture" });
@@ -140,7 +148,9 @@ function fixture() {
         const id = path.split("/").at(-1);
         const index = id === "first" ? 0 : Number(id) - 1;
         const form = remote.uploads[index];
-        return form ? response({ id, annotations: JSON.parse(String(form.get("metadata"))).annotations }) : response(null, 404);
+        return form
+          ? response({ id, annotations: JSON.parse(String(form.get("metadata"))).annotations })
+          : response(null, 404);
       }
       const service = path.split("/scripts/")[1].split("/")[0];
       const script = base + "/scripts/" + service;
@@ -164,17 +174,21 @@ function fixture() {
         if (remote.failUpload) return response(null, 400);
         const form = init.body as FormData;
         remote.uploads.push(form);
-        if (remote.uploads.length > 1) remote.deployments.unshift({
-          id: "deployment-" + remote.uploads.length,
-          versions: [{ version_id: String(remote.uploads.length), percentage: 100 }],
-          annotations: {},
-        });
-        remote.tags = remote.replaceOwner ? ["foreign"] : JSON.parse(String(form.get("metadata"))).tags;
+        if (remote.uploads.length > 1)
+          remote.deployments.unshift({
+            id: "deployment-" + remote.uploads.length,
+            versions: [{ version_id: String(remote.uploads.length), percentage: 100 }],
+            annotations: {},
+          });
+        remote.tags = remote.replaceOwner
+          ? ["foreign"]
+          : JSON.parse(String(form.get("metadata"))).tags;
         remote.service = service;
         if (remote.loseUpload) throw new Error("Connection lost");
         return response({});
       }
-      if (path === script + "/schedules" && method === "GET") return response({ schedules: remote.schedules });
+      if (path === script + "/schedules" && method === "GET")
+        return response({ schedules: remote.schedules });
       if (path === script + "/subdomain") {
         if (method === "GET")
           return response({ enabled: remote.enabled, previews_enabled: remote.previews });
@@ -230,13 +244,26 @@ describe("managed Worker publication", () => {
   it("refuses to shadow runtime secrets or assets with approved storage before staging assets", async () => {
     const { worker, remote } = fixture();
     for (const binding of ["TOKEN", "FILES", "REGION"]) {
-      await expect(worker.publish("project", "one", {
-        ...node, assets: site.assets, native: {
-          compatibilityDate: node.compatibilityDate, compatibilityFlags: node.compatibilityFlags,
-          vars: { REGION: "west" }, assets: { binding: "FILES" },
-        },
-      }, { TOKEN: "runtime-only" }, undefined, undefined,
-      { storage: [{ binding, kind: "KV", target: "a".repeat(32) }] })).rejects.toThrow(/conflicts/);
+      await expect(
+        worker.publish(
+          "project",
+          "one",
+          {
+            ...node,
+            assets: site.assets,
+            native: {
+              compatibilityDate: node.compatibilityDate,
+              compatibilityFlags: node.compatibilityFlags,
+              vars: { REGION: "west" },
+              assets: { binding: "FILES" },
+            },
+          },
+          { TOKEN: "runtime-only" },
+          undefined,
+          undefined,
+          { storage: [{ binding, kind: "KV", target: "a".repeat(32) }] },
+        ),
+      ).rejects.toThrow(/conflicts/);
     }
     expect(remote.uploads).toHaveLength(0);
     expect(remote.assetUploads).toBe(0);
@@ -244,9 +271,11 @@ describe("managed Worker publication", () => {
   it("publishes native Worker variables, asset routing and runtime overrides", async () => {
     const { publish, last } = fixture();
     await publish("native", {
-      ...node, assets: site.assets,
+      ...node,
+      assets: site.assets,
       native: {
-        compatibilityDate: node.compatibilityDate, compatibilityFlags: node.compatibilityFlags,
+        compatibilityDate: node.compatibilityDate,
+        compatibilityFlags: node.compatibilityFlags,
         vars: { REGION: "west", OPTIONS: { size: 5 }, USER_SECRET: "default" },
         assets: { binding: "FILES", run_worker_first: true },
       },
@@ -307,41 +336,65 @@ describe("managed Worker publication", () => {
   it("recovers a bare Worker from upload intent when PUT and confirmation responses are lost", async () => {
     const { worker, remote } = fixture();
     const progress: WorkerPublicationProgress[] = [];
-    const save = async (entry: WorkerPublicationProgress) => { progress.push(entry); };
+    const save = async (entry: WorkerPublicationProgress) => {
+      progress.push(entry);
+    };
     remote.loseUpload = remote.loseConfirmation = true;
-    await expect(worker.publish("project", "one", node, {}, undefined, undefined, { checkpoint: { save } }))
-      .rejects.toMatchObject({ code: "MANAGED_RELEASE_PENDING" });
-    expect(progress.map(entry => entry.stage)).toEqual(["uploading"]);
+    await expect(
+      worker.publish("project", "one", node, {}, undefined, undefined, { checkpoint: { save } }),
+    ).rejects.toMatchObject({ code: "MANAGED_RELEASE_PENDING" });
+    expect(progress.map((entry) => entry.stage)).toEqual(["uploading"]);
     remote.loseConfirmation = false;
     const result = await worker.recover("project", "one", undefined, { saved: progress[0], save });
-    expect(progress.map(entry => entry.stage)).toEqual([
-      "uploading", "configuring", "configuring", "activating", "verifying", "verified",
+    expect(progress.map((entry) => entry.stage)).toEqual([
+      "uploading",
+      "configuring",
+      "configuring",
+      "activating",
+      "verifying",
+      "verified",
     ]);
-    expect(progress.slice(2).every(entry => entry.versionId === "first")).toBe(true);
-    expect(progress.every(entry => entry.revision === result.revision && entry.resource === result.resource)).toBe(true);
+    expect(progress.slice(2).every((entry) => entry.versionId === "first")).toBe(true);
+    expect(
+      progress.every(
+        (entry) => entry.revision === result.revision && entry.resource === result.resource,
+      ),
+    ).toBe(true);
     expect(remote.uploads).toHaveLength(1);
     expect(remote.activations).toBe(1);
   });
 
-  it.each([false, true])("records an unconfirmed upload when settings return 404, recovering=%s", async recovering => {
-    const { worker, remote } = fixture();
-    const progress: WorkerPublicationProgress[] = [];
-    const save = async (entry: WorkerPublicationProgress) => { progress.push(entry); };
-    remote.loseUpload = true;
-    remote.missingConfirmation = !recovering;
-    remote.loseConfirmation = recovering;
-    await expect(worker.publish("project", "one", node, {}, undefined, undefined, { checkpoint: { save } }))
-      .rejects.toMatchObject({ code: recovering ? "MANAGED_RELEASE_PENDING" : "CLOUDFLARE_API_ERROR" });
-    if (recovering) {
-      remote.loseConfirmation = false;
-      remote.missingConfirmation = true;
-      await expect(worker.recover("project", "one", undefined, { saved: progress[0], save }))
-        .rejects.toMatchObject({ code: "HOSTING_RELEASE_MISMATCH" });
-    }
-    expect(progress).toEqual([expect.objectContaining({ stage: "uploading" }), { ...progress[0], stage: "unconfirmed" }]);
-    expect(remote.uploads).toHaveLength(1);
-    expect(remote.activations).toBe(0);
-  });
+  it.each([false, true])(
+    "records an unconfirmed upload when settings return 404, recovering=%s",
+    async (recovering) => {
+      const { worker, remote } = fixture();
+      const progress: WorkerPublicationProgress[] = [];
+      const save = async (entry: WorkerPublicationProgress) => {
+        progress.push(entry);
+      };
+      remote.loseUpload = true;
+      remote.missingConfirmation = !recovering;
+      remote.loseConfirmation = recovering;
+      await expect(
+        worker.publish("project", "one", node, {}, undefined, undefined, { checkpoint: { save } }),
+      ).rejects.toMatchObject({
+        code: recovering ? "MANAGED_RELEASE_PENDING" : "CLOUDFLARE_API_ERROR",
+      });
+      if (recovering) {
+        remote.loseConfirmation = false;
+        remote.missingConfirmation = true;
+        await expect(
+          worker.recover("project", "one", undefined, { saved: progress[0], save }),
+        ).rejects.toMatchObject({ code: "HOSTING_RELEASE_MISMATCH" });
+      }
+      expect(progress).toEqual([
+        expect.objectContaining({ stage: "uploading" }),
+        { ...progress[0], stage: "unconfirmed" },
+      ]);
+      expect(remote.uploads).toHaveLength(1);
+      expect(remote.activations).toBe(0);
+    },
+  );
 
   it("checks the owner again before activating an uploaded bare Worker", async () => {
     const { publish, remote } = fixture();
@@ -351,30 +404,53 @@ describe("managed Worker publication", () => {
     expect(remote.activations).toBe(0);
   });
 
-  it.each([401, 403])("settles a repeated %i after upload without enabling routing or reuploading", async status => {
-    const { worker, remote } = fixture();
-    const progress: WorkerPublicationProgress[] = [];
-    const save = async (entry: WorkerPublicationProgress) => { progress.push(entry); };
-    remote.deploymentReadStatus = status;
-    await expect(worker.publish("project", "one", node, {}, undefined, undefined, { checkpoint: { save } }))
-      .rejects.toMatchObject({ code: "MANAGED_RELEASE_PENDING" });
-    const saved = progress.at(-1)!;
-    expect(saved.stage).toBe("unverified");
-    await expect(worker.recover("project", "one", undefined, { saved, save }))
-      .rejects.toMatchObject({ code: "WORKER_VERIFICATION_DENIED" });
-    expect(remote.activations).toBe(0);
-    expect(remote.uploads).toHaveLength(1);
-  });
+  it.each([401, 403])(
+    "settles a repeated %i after upload without enabling routing or reuploading",
+    async (status) => {
+      const { worker, remote } = fixture();
+      const progress: WorkerPublicationProgress[] = [];
+      const save = async (entry: WorkerPublicationProgress) => {
+        progress.push(entry);
+      };
+      remote.deploymentReadStatus = status;
+      await expect(
+        worker.publish("project", "one", node, {}, undefined, undefined, { checkpoint: { save } }),
+      ).rejects.toMatchObject({ code: "MANAGED_RELEASE_PENDING" });
+      const saved = progress.at(-1)!;
+      expect(saved.stage).toBe("unverified");
+      await expect(
+        worker.recover("project", "one", undefined, { saved, save }),
+      ).rejects.toMatchObject({ code: "WORKER_VERIFICATION_DENIED" });
+      expect(remote.activations).toBe(0);
+      expect(remote.uploads).toHaveLength(1);
+    },
+  );
 
   it("blocks first activation if the approved R2 bucket was replaced during upload", async () => {
     const { worker, remote } = fixture();
     remote.replaceBucketOnUpload = true;
-    await expect(worker.publish("project", "one", {
-      ...node,
-      native: { compatibilityDate: node.compatibilityDate, compatibilityFlags: node.compatibilityFlags, vars: {} },
-    }, {}, undefined, undefined, { storage: [
-      { kind: "R2", binding: "FILES", target: "uploads", createdAt: "2026-09-01T00:00:00Z" },
-    ] })).rejects.toMatchObject({ code: "WORKER_STORAGE_CONFLICT" });
+    await expect(
+      worker.publish(
+        "project",
+        "one",
+        {
+          ...node,
+          native: {
+            compatibilityDate: node.compatibilityDate,
+            compatibilityFlags: node.compatibilityFlags,
+            vars: {},
+          },
+        },
+        {},
+        undefined,
+        undefined,
+        {
+          storage: [
+            { kind: "R2", binding: "FILES", target: "uploads", createdAt: "2026-09-01T00:00:00Z" },
+          ],
+        },
+      ),
+    ).rejects.toMatchObject({ code: "WORKER_STORAGE_CONFLICT" });
     expect(remote.uploads).toHaveLength(1);
     expect(remote.activations).toBe(0);
   });
@@ -384,15 +460,17 @@ describe("managed Worker publication", () => {
     const { resource, revision, versionId } = await publish("one", node);
     const save = vi.fn(async (_entry: WorkerPublicationProgress) => {});
     const saved = { resource, revision, versionId, stage: "activating" as const };
-    const recover = () => worker.recover("project", "one", undefined, { saved, save }, undefined, [
-      { kind: "R2", binding: "FILES", target: "uploads", createdAt: "2026-08-01T00:00:00Z" },
-    ]);
+    const recover = () =>
+      worker.recover("project", "one", undefined, { saved, save }, undefined, [
+        { kind: "R2", binding: "FILES", target: "uploads", createdAt: "2026-08-01T00:00:00Z" },
+      ]);
     remote.bucketStatus = 503;
     await expect(recover()).rejects.toMatchObject({ retryable: true });
     expect(save).not.toHaveBeenCalled();
     remote.bucketStatus = 200;
     await expect(recover()).resolves.toMatchObject({
-      versionId, setupWarning: expect.stringMatching(/storage.*R2 bucket was replaced/),
+      versionId,
+      setupWarning: expect.stringMatching(/storage.*R2 bucket was replaced/),
     });
     expect(save).toHaveBeenCalledWith({ ...saved, stage: "incomplete" });
     expect(remote.activations).toBe(1);
@@ -403,16 +481,20 @@ describe("managed Worker publication", () => {
     const { worker, remote, publish } = fixture();
     await publish("one", node);
     const progress: WorkerPublicationProgress[] = [];
-    const save = async (entry: WorkerPublicationProgress) => { progress.push(entry); };
+    const save = async (entry: WorkerPublicationProgress) => {
+      progress.push(entry);
+    };
     remote.loseUpload = remote.denyConfirmation = true;
-    await expect(worker.publish("project", "two", node, {}, undefined, undefined, { checkpoint: { save } }))
-      .rejects.toMatchObject({ code: "MANAGED_RELEASE_PENDING" });
+    await expect(
+      worker.publish("project", "two", node, {}, undefined, undefined, { checkpoint: { save } }),
+    ).rejects.toMatchObject({ code: "MANAGED_RELEASE_PENDING" });
     const saved = progress.at(-1)!;
     expect(saved.stage).toBe("unconfirmed");
     remote.denyConfirmation = false;
     remote.deployments.shift();
-    await expect(worker.recover("project", "two", undefined, { saved, save }))
-      .rejects.toMatchObject({ code: "HOSTING_RELEASE_MISMATCH" });
+    await expect(
+      worker.recover("project", "two", undefined, { saved, save }),
+    ).rejects.toMatchObject({ code: "HOSTING_RELEASE_MISMATCH" });
     expect(remote.uploads).toHaveLength(2);
     expect(remote.activations).toBe(1);
     expect(progress.at(-1)).toEqual(saved);
@@ -435,14 +517,23 @@ describe("managed Worker publication", () => {
     const save = vi.fn(async (_entry: WorkerPublicationProgress) => {});
     const saved = { resource, revision, stage: "verifying" as const };
     await worker.recover("project", "one", undefined, { saved, save });
-    expect(save).toHaveBeenCalledWith({ resource, revision, versionId: "first", stage: "verified" });
+    expect(save).toHaveBeenCalledWith({
+      resource,
+      revision,
+      versionId: "first",
+      stage: "verified",
+    });
     expect(remote.activations).toBe(1);
-    await expect(worker.recover("project", "one", undefined, {
-      saved: { ...saved, revision: "other" }, save,
-    })).rejects.toMatchObject({ code: "HOSTING_RELEASE_MISMATCH" });
+    await expect(
+      worker.recover("project", "one", undefined, {
+        saved: { ...saved, revision: "other" },
+        save,
+      }),
+    ).rejects.toMatchObject({ code: "HOSTING_RELEASE_MISMATCH" });
     remote.enabled = false;
-    await expect(worker.recover("project", "one", undefined, { saved, save }))
-      .rejects.toMatchObject({ code: "WORKER_ROUTING_DISABLED" });
+    await expect(
+      worker.recover("project", "one", undefined, { saved, save }),
+    ).rejects.toMatchObject({ code: "WORKER_ROUTING_DISABLED" });
     expect(remote.activations).toBe(1);
     expect(remote.uploads).toHaveLength(1);
   });
@@ -477,7 +568,8 @@ describe("managed Worker publication", () => {
     await expect(worker.recover("project", "one")).resolves.toEqual(first);
     remote.previews = true;
     await expect(worker.recover("project", "one")).resolves.toMatchObject({
-      ...first, setupWarning: expect.stringMatching(/preview URL/),
+      ...first,
+      setupWarning: expect.stringMatching(/preview URL/),
     });
     remote.previews = false;
     remote.enabled = false;
@@ -493,27 +585,44 @@ describe("managed Worker publication", () => {
     expect(remote.enabled).toBe(true);
   });
 
-  it.each(["rollback", "split"])("rejects a %s after pinning before writing a cron", async drift => {
-    const { remote, worker } = fixture();
-    const send = vi.mocked(fetch).getMockImplementation()!;
-    const writes: string[] = [];
-    vi.mocked(fetch).mockImplementation(async (url, init) => {
-      if (String(url).endsWith("/schedules")) {
-        if (init?.method === "PUT") writes.push("cron");
-        // Simulate an external traffic change with unchanged script tags.
-        remote.deployments[0].versions = drift === "rollback"
-          ? [{ version_id: "previous", percentage: 100 }]
-          : [{ version_id: "first", percentage: 90 }, { version_id: "previous", percentage: 10 }];
-      }
-      return send(url, init);
-    });
-    await expect(worker.publish("project", "one", {
-      ...node, native: { compatibilityDate: node.compatibilityDate, compatibilityFlags: [], vars: {} },
-    }, {}, undefined, undefined, { approval: { config: { triggers: { crons: ["0 * * * *"] } }, queues: [] } }))
-      .rejects.toMatchObject({ code: "HOSTING_RELEASE_MISMATCH" });
-    expect(writes).toEqual([]);
-    expect(remote.activations).toBe(0);
-  });
+  it.each(["rollback", "split"])(
+    "rejects a %s after pinning before writing a cron",
+    async (drift) => {
+      const { remote, worker } = fixture();
+      const send = vi.mocked(fetch).getMockImplementation()!;
+      const writes: string[] = [];
+      vi.mocked(fetch).mockImplementation(async (url, init) => {
+        if (String(url).endsWith("/schedules")) {
+          if (init?.method === "PUT") writes.push("cron");
+          // Simulate an external traffic change with unchanged script tags.
+          remote.deployments[0].versions =
+            drift === "rollback"
+              ? [{ version_id: "previous", percentage: 100 }]
+              : [
+                  { version_id: "first", percentage: 90 },
+                  { version_id: "previous", percentage: 10 },
+                ];
+        }
+        return send(url, init);
+      });
+      await expect(
+        worker.publish(
+          "project",
+          "one",
+          {
+            ...node,
+            native: { compatibilityDate: node.compatibilityDate, compatibilityFlags: [], vars: {} },
+          },
+          {},
+          undefined,
+          undefined,
+          { approval: { config: { triggers: { crons: ["0 * * * *"] } }, queues: [] } },
+        ),
+      ).rejects.toMatchObject({ code: "HOSTING_RELEASE_MISMATCH" });
+      expect(writes).toEqual([]);
+      expect(remote.activations).toBe(0);
+    },
+  );
 
   it("refuses split traffic and an older version despite current script tags", async () => {
     const { remote, publish, worker } = fixture();
@@ -521,10 +630,17 @@ describe("managed Worker publication", () => {
     const next = await publish("two");
     expect(first.versionId).not.toBe(next.versionId);
     const current = remote.deployments[0];
-    current.versions = [{ version_id: "first", percentage: 10 }, { version_id: "2", percentage: 90 }];
-    await expect(worker.recover("project", "two")).rejects.toMatchObject({ code: "HOSTING_RELEASE_MISMATCH" });
+    current.versions = [
+      { version_id: "first", percentage: 10 },
+      { version_id: "2", percentage: 90 },
+    ];
+    await expect(worker.recover("project", "two")).rejects.toMatchObject({
+      code: "HOSTING_RELEASE_MISMATCH",
+    });
     current.versions = [{ version_id: "first", percentage: 100 }];
-    await expect(worker.recover("project", "two")).rejects.toThrow(/confirm the uploaded Worker version/);
+    await expect(worker.recover("project", "two")).rejects.toThrow(
+      /confirm the uploaded Worker version/,
+    );
     expect(remote.activations).toBe(2);
     expect(remote.uploads).toHaveLength(2);
   });
@@ -606,7 +722,7 @@ describe("managed Worker publication", () => {
     });
     const domain = new URL(url).hostname;
     const { revision } = await worker.domains("project", domain);
-    const pending = () => remote.tags!.filter(tag => tag.startsWith("openship-pending-domain-"));
+    const pending = () => remote.tags!.filter((tag) => tag.startsWith("openship-pending-domain-"));
     expect(pending()).toHaveLength(2);
     expect(remote.tags).toHaveLength(4);
     await worker.domains("project", domain, { hostnames: [hostname], revision });
@@ -715,31 +831,46 @@ describe("managed Worker publication", () => {
 
   it("allows pause for an explicitly disabled cron list but blocks other event markers", async () => {
     const { worker, remote } = fixture();
-    const { url } = await worker.publish("project", "one", {
-      ...node, native: { compatibilityDate: node.compatibilityDate, compatibilityFlags: [], vars: {} },
-    }, {}, undefined, undefined, { approval: { config: { triggers: { crons: [] } }, queues: [] } });
+    const { url } = await worker.publish(
+      "project",
+      "one",
+      {
+        ...node,
+        native: { compatibilityDate: node.compatibilityDate, compatibilityFlags: [], vars: {} },
+      },
+      {},
+      undefined,
+      undefined,
+      { approval: { config: { triggers: { crons: [] } }, queues: [] } },
+    );
     const release = { project: "project", kind: "node" as const, url };
     remote.tags!.push("openship-events-other");
     await expect(worker.delivery.setEnabled(release, false)).rejects.toThrow(/event-driven/);
     remote.tags!.pop();
     remote.schedules.push({ cron: "0 * * * *" });
-    await expect(worker.delivery.setEnabled(release, false)).rejects.toThrow(/unapproved schedules/);
+    await expect(worker.delivery.setEnabled(release, false)).rejects.toThrow(
+      /unapproved schedules/,
+    );
     remote.schedules = [];
     await worker.delivery.setEnabled(release, false);
     expect(remote.deployments[0].versions[0].version_id).toBe("paused");
   });
 
-  it.each(["schedule", "ownership"])("rechecks %s after uploading the pause version", async drift => {
-    const { worker, remote, publish } = fixture();
-    const { url } = await publish();
-    remote.onPauseUpload = () => {
-      if (drift === "schedule") remote.schedules.push({ cron: "0 * * * *" });
-      else remote.tags!.push("changed");
-    };
-    await expect(worker.delivery.setEnabled({ project: "project", kind: "node", url }, false))
-      .rejects.toThrow(drift === "schedule" ? /unapproved schedules/ : /ownership/);
-    expect(remote.deployments).toHaveLength(1);
-  });
+  it.each(["schedule", "ownership"])(
+    "rechecks %s after uploading the pause version",
+    async (drift) => {
+      const { worker, remote, publish } = fixture();
+      const { url } = await publish();
+      remote.onPauseUpload = () => {
+        if (drift === "schedule") remote.schedules.push({ cron: "0 * * * *" });
+        else remote.tags!.push("changed");
+      };
+      await expect(
+        worker.delivery.setEnabled({ project: "project", kind: "node", url }, false),
+      ).rejects.toThrow(drift === "schedule" ? /unapproved schedules/ : /ownership/);
+      expect(remote.deployments).toHaveLength(1);
+    },
+  );
 
   it("pauses every route with a temporary version and restores the original deployment idempotently", async () => {
     const { worker, remote, publish } = fixture();

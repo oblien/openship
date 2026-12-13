@@ -11,7 +11,14 @@ import { workerBuildEnv } from "@/context/deployment/worker-changes";
 import { credentialsApi } from "@/lib/api/credentials";
 import { getApiErrorMessage } from "@/lib/api/client";
 
-export function WorkerCliPreview({ config, locked, modeLocked, onMode, onPreview, onStart }: {
+export function WorkerCliPreview({
+  config,
+  locked,
+  modeLocked,
+  onMode,
+  onPreview,
+  onStart,
+}: {
   config: DeploymentConfig;
   locked: boolean;
   modeLocked?: boolean;
@@ -26,7 +33,7 @@ export function WorkerCliPreview({ config, locked, modeLocked, onMode, onPreview
   const generation = useRef(0);
   const buildEnv = workerBuildEnv(config);
   const keys = Object.keys(buildEnv);
-  const masked = config.envVars?.some(row => row.phase !== "runtime" && row.preserveValue);
+  const masked = config.envVars?.some((row) => row.phase !== "runtime" && row.preserveValue);
   const id = config.cloudflareRelease?.credentialId;
   const mode = config.cloudflareRelease?.wranglerEnv;
   const { owner, repo, gitProvider, branch, options } = config;
@@ -34,8 +41,23 @@ export function WorkerCliPreview({ config, locked, modeLocked, onMode, onPreview
   useEffect(() => {
     setBusy(false);
     setError("");
-    return () => { generation.current++; };
-  }, [id, owner, repo, gitProvider, branch, mode, rootDirectory, installCommand, buildCommand, hasBuild, config.workerEnvRevision, locked]);
+    return () => {
+      generation.current++;
+    };
+  }, [
+    id,
+    owner,
+    repo,
+    gitProvider,
+    branch,
+    mode,
+    rootDirectory,
+    installCommand,
+    buildCommand,
+    hasBuild,
+    config.workerEnvRevision,
+    locked,
+  ]);
 
   async function preview() {
     if (locked || !id || busy) return;
@@ -46,8 +68,14 @@ export function WorkerCliPreview({ config, locked, modeLocked, onMode, onPreview
     try {
       const { data } = await credentialsApi.workerPreview(id, {
         ...(keys.length && { buildEnv }),
-        provider: gitProvider || DEFAULT_GIT_PROVIDER, owner, repo, branch, mode,
-        root: rootDirectory || ".", install: installCommand || "", build: hasBuild ? buildCommand || "" : "",
+        provider: gitProvider || DEFAULT_GIT_PROVIDER,
+        owner,
+        repo,
+        branch,
+        mode,
+        root: rootDirectory || ".",
+        install: installCommand || "",
+        build: hasBuild ? buildCommand || "" : "",
       });
       if (current === generation.current) onPreview(data);
     } catch (err) {
@@ -61,15 +89,36 @@ export function WorkerCliPreview({ config, locked, modeLocked, onMode, onPreview
     <section className="space-y-2 text-sm">
       <label className="block space-y-1">
         <span>{copy.cliMode}</span>
-        <Input value={mode ?? ""} disabled={locked || modeLocked} placeholder={copy.base} maxLength={64}
-          onChange={e => onMode(e.target.value.trim() || undefined)} />
+        <Input
+          value={mode ?? ""}
+          disabled={locked || modeLocked}
+          placeholder={copy.base}
+          maxLength={64}
+          onChange={(e) => onMode(e.target.value.trim() || undefined)}
+        />
       </label>
       <p className="text-xs text-muted-foreground">{copy.previewHint}</p>
-      {!!keys.length && <p className="break-all text-xs">{copy.previewInputs} · {keys.join(", ")}</p>}
+      {!!keys.length && (
+        <p className="break-all text-xs">
+          {copy.previewInputs} · {keys.join(", ")}
+        </p>
+      )}
       {masked && <p className="text-xs text-muted-foreground">{copy.previewMasked}</p>}
-      <Button type="button" onClick={preview} disabled={locked || !id || busy || !!(mode && !/^[a-zA-Z0-9_][a-zA-Z0-9_-]{0,63}$/.test(mode))}
-        aria-busy={busy}>{copy.preview}</Button>
-      {error && <p className="text-danger" role="alert">{error}</p>}
+      <Button
+        type="button"
+        onClick={preview}
+        disabled={
+          locked || !id || busy || !!(mode && !/^[a-zA-Z0-9_][a-zA-Z0-9_-]{0,63}$/.test(mode))
+        }
+        aria-busy={busy}
+      >
+        {copy.preview}
+      </Button>
+      {error && (
+        <p className="text-danger" role="alert">
+          {error}
+        </p>
+      )}
     </section>
   );
 }

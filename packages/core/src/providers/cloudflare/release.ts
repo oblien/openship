@@ -38,7 +38,16 @@ export interface WorkerPublicationProgress {
   /** Rejected means Cloudflare refused the PUT. Unconfirmed means the response
    * was lost. Unverified means Cloudflare acknowledged the upload but the live
    * version or routing could not be verified. */
-  stage: "uploading" | "rejected" | "unconfirmed" | "configuring" | "activating" | "verifying" | "verified" | "incomplete" | "unverified";
+  stage:
+    | "uploading"
+    | "rejected"
+    | "unconfirmed"
+    | "configuring"
+    | "activating"
+    | "verifying"
+    | "verified"
+    | "incomplete"
+    | "unverified";
   consumers?: Record<string, { id: string; proof: string }>;
 }
 

@@ -59,33 +59,58 @@ export const WorkerPlanSchema = Type.Object({
 export type WorkerPlan = Static<typeof WorkerPlanSchema>;
 export type WorkerResource = Static<typeof WorkerResourceSchema>;
 
-export const SourceScanSchema = Type.Object({
-  workerPlan: Type.Optional(WorkerPlanSchema),
-  serverId: Type.Optional(Type.String()),
-  workspaceId: Type.Optional(Type.String()),
-  name: Type.String(), stack: Type.String(), projectType: Type.String(), packageManager: Type.String(),
-  installCommand: Type.String(), buildCommand: Type.String(), startCommand: Type.String(), buildImage: Type.String(),
-  outputDirectory: Type.String(), rootDirectory: Type.String(),
-  port: Type.Optional(Type.Number()), productionPaths: Type.Optional(Type.Array(Type.String())),
-  productionMode: Type.Optional(Type.String()), workloadType: Type.Optional(Type.String()), runtimeMode: Type.Optional(Type.String()),
-  runtimeVersion: EnsureProjectBody.properties.runtimeVersion,
-  runtimeImage: EnsureProjectBody.properties.runtimeImage,
-  composePath: Type.Optional(Type.String()), volumes: EnsureProjectBody.properties.volumes,
-  routing: EnsureProjectBody.properties.routingConfig,
-  releaseCommands: EnsureProjectBody.properties.releaseCommands,
-  roles: EnsureProjectBody.properties.roles,
-  /** Detected suggestions only; never enabled by scanning a source. */
-  rolePresets: EnsureProjectBody.properties.roles,
-  services: Type.Optional(Type.Array(Type.Object({
-    ...BuildServiceInput.properties,
-    commandArgv: Type.Optional(Type.Union([Type.Array(Type.String()), Type.Null()])),
-  }, { additionalProperties: true }))),
-  monorepoWorkspace: EnsureProjectBody.properties.monorepoWorkspace,
-  monorepoApps: EnsureProjectBody.properties.monorepoApps,
-  configDiagnostics: Type.Optional(Type.Object({
-    errors: Type.Array(Type.String()), warnings: Type.Array(Type.String()), wholeFile: Type.Optional(Type.Literal(true)),
-  })),
-}, { additionalProperties: true });
+export const SourceScanSchema = Type.Object(
+  {
+    workerPlan: Type.Optional(WorkerPlanSchema),
+    serverId: Type.Optional(Type.String()),
+    workspaceId: Type.Optional(Type.String()),
+    name: Type.String(),
+    stack: Type.String(),
+    projectType: Type.String(),
+    packageManager: Type.String(),
+    installCommand: Type.String(),
+    buildCommand: Type.String(),
+    startCommand: Type.String(),
+    buildImage: Type.String(),
+    outputDirectory: Type.String(),
+    rootDirectory: Type.String(),
+    port: Type.Optional(Type.Number()),
+    productionPaths: Type.Optional(Type.Array(Type.String())),
+    productionMode: Type.Optional(Type.String()),
+    workloadType: Type.Optional(Type.String()),
+    runtimeMode: Type.Optional(Type.String()),
+    runtimeVersion: EnsureProjectBody.properties.runtimeVersion,
+    runtimeImage: EnsureProjectBody.properties.runtimeImage,
+    composePath: Type.Optional(Type.String()),
+    volumes: EnsureProjectBody.properties.volumes,
+    routing: EnsureProjectBody.properties.routingConfig,
+    releaseCommands: EnsureProjectBody.properties.releaseCommands,
+    roles: EnsureProjectBody.properties.roles,
+    /** Detected suggestions only; never enabled by scanning a source. */
+    rolePresets: EnsureProjectBody.properties.roles,
+    services: Type.Optional(
+      Type.Array(
+        Type.Object(
+          {
+            ...BuildServiceInput.properties,
+            commandArgv: Type.Optional(Type.Union([Type.Array(Type.String()), Type.Null()])),
+          },
+          { additionalProperties: true },
+        ),
+      ),
+    ),
+    monorepoWorkspace: EnsureProjectBody.properties.monorepoWorkspace,
+    monorepoApps: EnsureProjectBody.properties.monorepoApps,
+    configDiagnostics: Type.Optional(
+      Type.Object({
+        errors: Type.Array(Type.String()),
+        warnings: Type.Array(Type.String()),
+        wholeFile: Type.Optional(Type.Literal(true)),
+      }),
+    ),
+  },
+  { additionalProperties: true },
+);
 export type StagedSource = Static<typeof StagedSourceSchema>;
 export type FolderSessionResult = Static<typeof FolderSessionResultSchema>;
 export type SourceScan = Static<typeof SourceScanSchema>;

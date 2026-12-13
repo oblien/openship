@@ -196,7 +196,7 @@ export function ProviderAccounts({
           </div>
         </ProviderSection>
       )}
-      {accountId && selected?.provider === "cloudflare" && (
+      {selected?.status === "active" && services?.compute === "cloudflare" && (
         <CloudflareResources key={selected.id} credentialId={selected.id} />
       )}
       {accountId && selected && (

@@ -254,11 +254,18 @@ it("keeps shared defaults implicit and carries restricted imported values throug
 
 it("stages inherited runtime replacements separately from ordinary environment edits", () => {
   const plan = planDeploymentEnvPersistence({
-    projectId: "worker", baseline: [], workerTransfers: new Set(["MOVE"]),
-    envVars: [row("MOVE", "replacement", { phase: "runtime" }), row("OTHER", "build", { phase: "build" })],
+    projectId: "worker",
+    baseline: [],
+    workerTransfers: new Set(["MOVE"]),
+    envVars: [
+      row("MOVE", "replacement", { phase: "runtime" }),
+      row("OTHER", "build", { phase: "build" }),
+    ],
   });
   expect(plan).toMatchObject({
-    ok: true, buildAccessEnvVars: { MOVE: "replacement" }, buildAccessEnvPhases: { MOVE: "runtime" },
+    ok: true,
+    buildAccessEnvVars: { MOVE: "replacement" },
+    buildAccessEnvPhases: { MOVE: "runtime" },
     merge: { upserts: [{ key: "OTHER" }], envPhases: { OTHER: "build" } },
   });
   expect(plan.ok && JSON.stringify(plan.merge)).not.toContain("MOVE");
@@ -266,8 +273,13 @@ it("stages inherited runtime replacements separately from ordinary environment e
 
 it("does not delete the source variable before a Worker secret transfer commits", () => {
   const plan = planDeploymentEnvPersistence({
-    projectId: "worker", baseline: [saved("OTHER", "old")], workerTransfers: new Set(["MOVE"]),
+    projectId: "worker",
+    baseline: [saved("OTHER", "old")],
+    workerTransfers: new Set(["MOVE"]),
     envVars: [row("MOVE", "replacement", { originalKey: "OTHER", phase: "runtime" })],
   });
-  expect(plan).toMatchObject({ ok: false, error: expect.stringMatching(/separate runtime variable/) });
+  expect(plan).toMatchObject({
+    ok: false,
+    error: expect.stringMatching(/separate runtime variable/),
+  });
 });

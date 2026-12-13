@@ -794,9 +794,13 @@ export function syncPublicEndpointState(config: DeploymentConfig): DeploymentCon
 export function workerBuildIssue(config: DeploymentConfig) {
   if (config.framework !== "cloudflare-worker") return;
   return managedAppBuildIssue({
-    gitProvider: config.gitProvider, gitOwner: config.owner, gitRepo: config.repo,
+    gitProvider: config.gitProvider,
+    gitOwner: config.owner,
+    gitRepo: config.repo,
     source: config.uploadSessionId || config.isApp ? "upload" : "git",
-    localPath: config.localPath, roles: config.roles, releaseCommands: config.releaseCommands,
+    localPath: config.localPath,
+    roles: config.roles,
+    releaseCommands: config.releaseCommands,
   });
 }
 

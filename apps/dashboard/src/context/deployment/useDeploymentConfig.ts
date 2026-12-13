@@ -69,7 +69,12 @@ type PersistedProject = Record<string, any> | null;
 function projectPlacement(project: NonNullable<PersistedProject>) {
   const rawTarget = project.deployTarget;
   const savedTarget: DeployTarget | null =
-    rawTarget === "cloud" || rawTarget === "server" || rawTarget === "local" || rawTarget === "cluster" || rawTarget === "aws" || rawTarget === "cloudflare"
+    rawTarget === "cloud" ||
+    rawTarget === "server" ||
+    rawTarget === "local" ||
+    rawTarget === "cluster" ||
+    rawTarget === "aws" ||
+    rawTarget === "cloudflare"
       ? rawTarget
       : null;
   const savedServerId = typeof project.serverId === "string" ? project.serverId : null;
@@ -79,44 +84,69 @@ function projectPlacement(project: NonNullable<PersistedProject>) {
   // page. The API already resolves it (`server.name || server.sshHost`).
   const savedServerName =
     typeof project.serverName === "string" && project.serverName ? project.serverName : null;
-  const savedWorkspaceId = typeof project.workspaceId === "string" ? project.workspaceId : undefined;
-  const hasSavedServer = savedTarget === "server" || (savedTarget === "cloud" && !!savedWorkspaceId);
-  const pendingLink = savedTarget === "cloudflare" && project.activeDeploymentId === null &&
+  const savedWorkspaceId =
+    typeof project.workspaceId === "string" ? project.workspaceId : undefined;
+  const hasSavedServer =
+    savedTarget === "server" || (savedTarget === "cloud" && !!savedWorkspaceId);
+  const pendingLink =
+    savedTarget === "cloudflare" &&
+    project.activeDeploymentId === null &&
     !!project.cloudflareRelease?.linkedWorker;
-  const savedPlacement = savedTarget ? {
-    deployTarget: savedTarget,
-    savedDraft: project.savedDraft,
-    activeAwsRoutes: project.activeAwsRoutes,
-    awsRelease: savedTarget === "aws" ? project.awsRelease ?? undefined : undefined,
-    workerActiveId: savedTarget === "cloudflare" ? project.activeDeploymentId ?? undefined : undefined,
-    workerDraft: savedTarget === "cloudflare" && (pendingLink || project.savedDraft) && !project.cloudflareRelease?.reviewRequired
-      ? project.cloudflareRelease ?? undefined : undefined,
-    workerBaseline: savedTarget === "cloudflare" && !project.savedDraft && !pendingLink ? project.cloudflareRelease ?? undefined : undefined,
-    workerApproval: undefined,
-    workerSecretActions: undefined,
-    cloudflareRelease: savedTarget === "cloudflare" ? project.cloudflareRelease ?? undefined : undefined,
-    workspaceId: savedWorkspaceId,
-    serverId: hasSavedServer ? savedServerId ?? undefined : undefined,
-    serverName: hasSavedServer ? savedServerName ?? undefined : undefined,
-  } : {};
+  const savedPlacement = savedTarget
+    ? {
+        deployTarget: savedTarget,
+        savedDraft: project.savedDraft,
+        activeAwsRoutes: project.activeAwsRoutes,
+        awsRelease: savedTarget === "aws" ? (project.awsRelease ?? undefined) : undefined,
+        workerActiveId:
+          savedTarget === "cloudflare" ? (project.activeDeploymentId ?? undefined) : undefined,
+        workerDraft:
+          savedTarget === "cloudflare" &&
+          (pendingLink || project.savedDraft) &&
+          !project.cloudflareRelease?.reviewRequired
+            ? (project.cloudflareRelease ?? undefined)
+            : undefined,
+        workerBaseline:
+          savedTarget === "cloudflare" && !project.savedDraft && !pendingLink
+            ? (project.cloudflareRelease ?? undefined)
+            : undefined,
+        workerApproval: undefined,
+        workerSecretActions: undefined,
+        cloudflareRelease:
+          savedTarget === "cloudflare" ? (project.cloudflareRelease ?? undefined) : undefined,
+        workspaceId: savedWorkspaceId,
+        serverId: hasSavedServer ? (savedServerId ?? undefined) : undefined,
+        serverName: hasSavedServer ? (savedServerName ?? undefined) : undefined,
+      }
+    : {};
   return { savedTarget, savedPlacement };
 }
 
 // Config-only visits have no checkout. Project the locked approvals into the
 // review UI only for this view. A real scan must supply its own plan, even
 // when the selected branch has removed its Wrangler file.
-function savedWorkerPlan(release: DeploymentConfig["cloudflareRelease"]): DeploymentConfig["workerPlan"] {
+function savedWorkerPlan(
+  release: DeploymentConfig["cloudflareRelease"],
+): DeploymentConfig["workerPlan"] {
   if (!release?.wranglerEnv && !release?.storage?.length && !release?.events) return;
   return {
     file: "",
-    environments: [{
-      environment: release.wranglerEnv ?? "",
-      resources: (release.storage ?? []).map(({ kind, binding, sourceId, sourceName }) => ({
-        kind, binding, id: sourceId, name: sourceName, action: "reference",
-      })),
-      events: release.events?.config,
-      invalid: [], conflicts: [], unsupported: [],
-    }],
+    environments: [
+      {
+        environment: release.wranglerEnv ?? "",
+        resources: (release.storage ?? []).map(({ kind, binding, sourceId, sourceName }) => ({
+          kind,
+          binding,
+          id: sourceId,
+          name: sourceName,
+          action: "reference",
+        })),
+        events: release.events?.config,
+        invalid: [],
+        conflicts: [],
+        unsupported: [],
+      },
+    ],
   };
 }
 
@@ -361,7 +391,9 @@ function buildPreparedOptions(response: PrepareProjectResponse): DeploymentConfi
     ? declaredWorkload === "web"
     : response.productionMode
       ? response.productionMode !== "static"
-      : response.stack === "cloudflare-worker" || response.projectType === "docker" || !!response.startCommand;
+      : response.stack === "cloudflare-worker" ||
+        response.projectType === "docker" ||
+        !!response.startCommand;
   // A worker keeps its explicit type; web/static are equally described by
   // hasServer, so derive (null) rather than pin a redundant value.
   const workloadType: WorkloadType | undefined =
@@ -711,10 +743,21 @@ export function useDeploymentConfig() {
     // Existing projects have an immutable destination and runtime kind.
     if (!next.projectId && (next.cloudflareRelease || next.awsRelease)) {
       const kind = next.projectType === "app" ? managedHostingKind(next.framework, workloadOf(next.options)) : undefined;
-      if (kind && next.cloudflareRelease && (kind !== next.cloudflareRelease.kind ||
-          (next.framework === "cloudflare-worker" ? next.cloudflareRelease.entrypoint :
-            next.cloudflareRelease.linkedWorker || next.cloudflareRelease.wranglerEnv || next.cloudflareRelease.storage || next.cloudflareRelease.events))) {
-        next = { ...next, cloudflareRelease: { credentialId: next.cloudflareRelease.credentialId, kind } };
+      if (
+        kind &&
+        next.cloudflareRelease &&
+        (kind !== next.cloudflareRelease.kind ||
+          (next.framework === "cloudflare-worker"
+            ? next.cloudflareRelease.entrypoint
+            : next.cloudflareRelease.linkedWorker ||
+              next.cloudflareRelease.wranglerEnv ||
+              next.cloudflareRelease.storage ||
+              next.cloudflareRelease.events))
+      ) {
+        next = {
+          ...next,
+          cloudflareRelease: { credentialId: next.cloudflareRelease.credentialId, kind },
+        };
       }
       if (next.awsRelease && usesServiceDeployment(next) && next.awsRelease.kind !== "compose") {
         const { credentialId, region, buildSize } = next.awsRelease;
@@ -947,7 +990,8 @@ export function useDeploymentConfig() {
           projectId,
           savedDraft,
           savedImagesOnly,
-          activeAwsRoutes: project?.activeAwsRoutes ?? (sameDraft ? prev.activeAwsRoutes : undefined),
+          activeAwsRoutes:
+            project?.activeAwsRoutes ?? (sameDraft ? prev.activeAwsRoutes : undefined),
           // The layout can outlive the wizard. DNS grants belong only to the
           // session that selected the hostname and approved any replacement.
           ...(!sameDraft && {
@@ -966,12 +1010,18 @@ export function useDeploymentConfig() {
           ...placement,
           ...(project?.awsRelease?.kind === "compose" && {
             deployTarget: "aws",
-            awsRelease: sameDraft && savedDraft && prev.savedDraft &&
+            awsRelease:
+              sameDraft &&
+              savedDraft &&
+              prev.savedDraft &&
               prev.awsRelease?.credentialId === project.awsRelease.credentialId &&
               prev.awsRelease?.region === project.awsRelease.region
-              ? prev.awsRelease : project.awsRelease,
+                ? prev.awsRelease
+                : project.awsRelease,
             cloudflareRelease: undefined,
-            serverId: undefined, serverName: undefined, workspaceId: undefined,
+            serverId: undefined,
+            serverName: undefined,
+            workspaceId: undefined,
           }),
           repo: repoName,
           owner,
@@ -1014,25 +1064,32 @@ export function useDeploymentConfig() {
           readiness: projectId
             ? (project?.readiness ?? undefined)
             : (response.readiness ?? undefined),
-          githubChecks: sameDraft ? prev.githubChecks : project?.githubChecks ?? undefined,
+          githubChecks: sameDraft ? prev.githubChecks : (project?.githubChecks ?? undefined),
           // A saved empty list is an explicit opt-out; a rescan must not enable
           // database-changing commands that the operator already disabled.
           releaseCommands: projectId
             ? (project?.releaseCommands ?? undefined)
             : (response.releaseCommands ?? undefined),
           // Same rule as releaseCommands: a saved [] is an explicit opt-out.
-          roles: projectId
-            ? (project?.roles ?? undefined)
-            : (response.roles ?? undefined),
+          roles: projectId ? (project?.roles ?? undefined) : (response.roles ?? undefined),
           // Deliberately NOT projectId-gated like readiness/framework: this is what
           // the scan just observed in the repo, not a value the operator owns, so a
           // config edit on an existing project must show the file's CURRENT state.
           configDiagnostics: response.configDiagnostics ?? undefined,
           workerPlan: response.workerPlan,
           workerPreviewKey: undefined,
-          ...(!projectId && sameSource && (prev.cloudflareRelease?.storage || prev.cloudflareRelease?.events || prev.cloudflareRelease?.linkedWorker) && {
-            cloudflareRelease: { ...prev.cloudflareRelease, storage: undefined, events: undefined, linkedWorker: undefined },
-          }),
+          ...(!projectId &&
+            sameSource &&
+            (prev.cloudflareRelease?.storage ||
+              prev.cloudflareRelease?.events ||
+              prev.cloudflareRelease?.linkedWorker) && {
+              cloudflareRelease: {
+                ...prev.cloudflareRelease,
+                storage: undefined,
+                events: undefined,
+                linkedWorker: undefined,
+              },
+            }),
           modeSnapshots: undefined,
           // For an EXISTING project (projectId set — config edit or redeploy)
           // prefer the SAVED framework so a fresh re-detection can't silently
@@ -1072,16 +1129,21 @@ export function useDeploymentConfig() {
           runtimeModeExplicit: !!projectId || !!response.runtimeMode,
           packageManager: runtimeConfig.packageManager,
           buildImage: runtimeConfig.buildImage,
-          runtimeVersion: project ? project.runtimeVersion ?? null : response.runtimeVersion ?? null,
-          runtimeImage: project ? project.runtimeImage ?? null : response.runtimeImage ?? null,
+          runtimeVersion: project
+            ? (project.runtimeVersion ?? null)
+            : (response.runtimeVersion ?? null),
+          runtimeImage: project ? (project.runtimeImage ?? null) : (response.runtimeImage ?? null),
           branch,
           branches,
           branchPage: branchPage ?? 0,
           branchesHasMore: branchesHasMore ?? false,
           services,
-          ...(!projectId && sameSource && prev.awsRelease?.kind === "compose" && usesServiceDeployment(preparedContext) && {
-            awsRelease: { ...prev.awsRelease, compose: awsComposeDefaults(services) },
-          }),
+          ...(!projectId &&
+            sameSource &&
+            prev.awsRelease?.kind === "compose" &&
+            usesServiceDeployment(preparedContext) && {
+              awsRelease: { ...prev.awsRelease, compose: awsComposeDefaults(services) },
+            }),
           composeRevision: response.composeRevision,
           composeChanges: response.composeChanges,
           publicEndpoints: routingState.publicEndpoints,
@@ -1095,9 +1157,9 @@ export function useDeploymentConfig() {
           options: runtimeConfig.options,
           // Editing an existing project preserves its saved limits. Only a new
           // project inherits resources declared by its source.
-          ...resolveCloudResources(projectId
-            ? project?.resources?.production ?? project?.resources
-            : response.resources),
+          ...resolveCloudResources(
+            projectId ? (project?.resources?.production ?? project?.resources) : response.resources,
+          ),
         },
         resolvePreparedSingleModeDefaults(
           preparedContext,
@@ -1199,7 +1261,8 @@ export function useDeploymentConfig() {
           branch: requestedBranch,
           serverId: context?.serverId ?? project?.serverId ?? config.serverId,
           force,
-          ...(project?.framework === "cloudflare-worker" && project.rootDirectory && { rootDirectory: project.rootDirectory }),
+          ...(project?.framework === "cloudflare-worker" &&
+            project.rootDirectory && { rootDirectory: project.rootDirectory }),
           ...scanComposePath(context?.composePath, changesSavedBranch ? null : project),
           ...(context?.env ? { env: { ...context.env } } : {}),
         };
@@ -1267,7 +1330,8 @@ export function useDeploymentConfig() {
                     awsRelease: project?.awsRelease,
                     deployTarget: project?.deployTarget,
                     cloudflareRelease: project?.cloudflareRelease,
-                    framework: project?.framework === "cloudflare-worker" ? project.framework : undefined,
+                    framework:
+                      project?.framework === "cloudflare-worker" ? project.framework : undefined,
                     runtimeMode: project?.runtimeMode,
                     readiness: project?.readiness,
                     githubChecks: project?.githubChecks,
@@ -1372,29 +1436,30 @@ export function useDeploymentConfig() {
             prepared.projectType === "services" || prepared.projectType === "docker";
           // Source defaults are fresh; operator-owned project settings and env
           // edits remain staged. In particular, never rehydrate masked env here.
-          return normalizePreparedConfig(invalidateWorkerLink(prev, {
-            ...prepared,
-            projectName: prev.projectName,
-            // Keep single-app domains and redirects; normalization updates the
-            // primary endpoint to the freshly detected port or static path.
-            publicEndpoints:
-              (prev.projectType === "app" || prev.projectType === "docker") &&
-              (prepared.projectType === "app" || prepared.projectType === "docker")
-                ? prev.publicEndpoints
-                : prepared.publicEndpoints,
-            runtimeMode: requiresDocker ? "docker" : prev.runtimeMode,
-            buildStrategy: requiresDocker ? "server" : prev.buildStrategy,
-            readiness: prev.readiness,
-            releaseCommands: prev.releaseCommands !== undefined || prev.projectId
-              ? prev.releaseCommands
-              : prepared.releaseCommands,
-            roles: prev.roles !== undefined || prev.projectId
-              ? prev.roles
-              : prepared.roles,
-            routingConfig: prev.routingConfig,
-            cloudResourceTier: prev.cloudResourceTier,
-            cloudResourceCustom: prev.cloudResourceCustom,
-          }));
+          return normalizePreparedConfig(
+            invalidateWorkerLink(prev, {
+              ...prepared,
+              projectName: prev.projectName,
+              // Keep single-app domains and redirects; normalization updates the
+              // primary endpoint to the freshly detected port or static path.
+              publicEndpoints:
+                (prev.projectType === "app" || prev.projectType === "docker") &&
+                (prepared.projectType === "app" || prepared.projectType === "docker")
+                  ? prev.publicEndpoints
+                  : prepared.publicEndpoints,
+              runtimeMode: requiresDocker ? "docker" : prev.runtimeMode,
+              buildStrategy: requiresDocker ? "server" : prev.buildStrategy,
+              readiness: prev.readiness,
+              releaseCommands:
+                prev.releaseCommands !== undefined || prev.projectId
+                  ? prev.releaseCommands
+                  : prepared.releaseCommands,
+              roles: prev.roles !== undefined || prev.projectId ? prev.roles : prepared.roles,
+              routingConfig: prev.routingConfig,
+              cloudResourceTier: prev.cloudResourceTier,
+              cloudResourceCustom: prev.cloudResourceCustom,
+            }),
+          );
         });
         return { success: true };
       } catch (err) {

@@ -18,18 +18,30 @@ import { cloudflareBackupStorage } from "../../backup-destinations/cloudflare/r2
 import { cloudflareWorkerAccount } from "../../compute/cloudflare/workers";
 import type { AccountOptions } from "../cloud-account";
 
-export function cloudflareAccount({ org, fields, secrets, billingAccess, linkedWorker }: AccountOptions) {
+export function cloudflareAccount({
+  org,
+  fields,
+  secrets,
+  billingAccess,
+  linkedWorker,
+}: AccountOptions) {
   const storage = cloudflareWorkerStorage(fields.accountId, secrets.apiToken);
   const workers = cloudflareWorkerAccount(fields.accountId, secrets.apiToken, org, linkedWorker);
-  const checkLink = (name: string) => assertWorkerLink(org, fields.accountId, secrets.apiToken, name);
+  const checkLink = (name: string) =>
+    assertWorkerLink(org, fields.accountId, secrets.apiToken, name);
   return {
     checkLink,
     verify: workers.verify,
     compute: workers,
     imports: () => cloudflareImports(fields.accountId, secrets.apiToken),
     async workerReview(name: string, owner?: { projectId: string; credentialId: string }) {
-      if (owner && !await repos.project.canReviewWorkerLink(org, owner.projectId, owner.credentialId, name))
-        throw new ConflictError("Only the owning project can renew a Worker link before its first upload.");
+      if (
+        owner &&
+        !(await repos.project.canReviewWorkerLink(org, owner.projectId, owner.credentialId, name))
+      )
+        throw new ConflictError(
+          "Only the owning project can renew a Worker link before its first upload.",
+        );
       await assertWorkerLink(org, fields.accountId, secrets.apiToken, name, owner?.projectId);
       return (await readExistingWorker(fields.accountId, secrets.apiToken, name)).review;
     },

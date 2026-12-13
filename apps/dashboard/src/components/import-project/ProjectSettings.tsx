@@ -5,7 +5,12 @@ import { Icon as UiIcon } from "@repo/ui/icons";
 import React, { useCallback, useState, useMemo } from "react";
 import { frameworks, getFrameworkConfig, stackCategories } from "./Frameworks";
 import type { StackCategory } from "./Frameworks";
-import { STACKS, cloudflareFrameworkIssue, managedDestination, managedHostingKind } from "@repo/core";
+import {
+  STACKS,
+  cloudflareFrameworkIssue,
+  managedDestination,
+  managedHostingKind,
+} from "@repo/core";
 import { useDeployment } from "@/context/DeploymentContext";
 import { useI18n } from "@/components/i18n-provider";
 import type { FrameworkId } from "./types";
@@ -29,16 +34,26 @@ const ProjectSettings: React.FC = () => {
   const destinationKind = managedDestination(config)?.kind;
   const available = useMemo(() => {
     return frameworks.filter((fw) => {
-      if (fw.id === "cloudflare-worker" && !config.cloudflareRelease && (config.projectId || destinationKind))
+      if (
+        fw.id === "cloudflare-worker" &&
+        !config.cloudflareRelease &&
+        (config.projectId || destinationKind)
+      )
         return false;
       if (!destinationKind) return true;
-      if (config.projectId && config.cloudflareRelease && cloudflareFrameworkIssue(config.cloudflareRelease, fw.id))
+      if (
+        config.projectId &&
+        config.cloudflareRelease &&
+        cloudflareFrameworkIssue(config.cloudflareRelease, fw.id)
+      )
         return false;
       const kind = managedHostingKind(fw.id, fw.options.isStatic ? "static" : "web");
       return kind && (!config.projectId || destinationKind === kind);
     });
   }, [destinationKind, config.projectId, config.cloudflareRelease]);
-  const categories = stackCategories.filter((cat) => available.some((fw) => fw.category === cat.id));
+  const categories = stackCategories.filter((cat) =>
+    available.some((fw) => fw.category === cat.id),
+  );
   const category = categories.some((cat) => cat.id === activeTab) ? activeTab : categories[0]?.id;
   const filteredFrameworks = available.filter((fw) => fw.category === category);
 
@@ -113,21 +128,23 @@ const ProjectSettings: React.FC = () => {
             <p className="text-sm font-semibold text-foreground">
               {t.importProject.projectSettings.framework}
             </p>
-            {showFrameworkPicker && detectedFw && available.some(fw => fw.id === detectedFw.id) && (
-              <button
-                type="button"
-                onClick={() => {
-                  setShowFrameworkPicker(false);
-                  // Reset to detected framework
-                  if (config.detectedFramework) handleFrameworkChange(config.detectedFramework);
-                }}
-                className="flex items-center gap-1 text-xs font-medium text-primary hover:text-primary/80 transition-colors"
-              >
-                <UiIcon name="sparkles" className="size-3" />
-                {t.importProject.projectSettings.useDetected}
-                <UiIcon name="chevron-up" className="size-3" />
-              </button>
-            )}
+            {showFrameworkPicker &&
+              detectedFw &&
+              available.some((fw) => fw.id === detectedFw.id) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowFrameworkPicker(false);
+                    // Reset to detected framework
+                    if (config.detectedFramework) handleFrameworkChange(config.detectedFramework);
+                  }}
+                  className="flex items-center gap-1 text-xs font-medium text-primary hover:text-primary/80 transition-colors"
+                >
+                  <UiIcon name="sparkles" className="size-3" />
+                  {t.importProject.projectSettings.useDetected}
+                  <UiIcon name="chevron-up" className="size-3" />
+                </button>
+              )}
           </div>
 
           {/* Category tabs */}

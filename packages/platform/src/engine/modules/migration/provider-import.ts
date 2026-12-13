@@ -245,14 +245,14 @@ export async function providerInventory(ctx: ExecutionContext, input: ProviderSe
       read(() => api.list(input.kind)),
       workerInventoryOwner(ctx.organizationId, api.account),
     ]);
-    return items.map(item => ({ ...item, ...lookup(item) }));
+    return items.map((item) => ({ ...item, ...lookup(item) }));
   }
   const [items, links] = await Promise.all([
     read(() => api.list(input.kind)),
     repos.project.providerImportIds(ctx.organizationId),
   ]);
   const linked = new Map(links.map((row) => [row.identity, row.id]));
-  return items.map(item => ({ ...item, projectId: linked.get(identity(item.id)) }));
+  return items.map((item) => ({ ...item, projectId: linked.get(identity(item.id)) }));
 }
 
 async function inspect(ctx: ExecutionContext, input: InspectionInput, expected?: string) {
@@ -575,7 +575,10 @@ async function operations(ctx: ExecutionContext, input: ProviderControlInput) {
       "PROVIDER_CONTROL_DENIED",
     );
   if (snapshot.kind === "worker")
-    await repos.project.assertWorkerAvailable(ctx.organizationId, api.account, snapshot.name, { id: input.projectId, kind: "import" });
+    await repos.project.assertWorkerAvailable(ctx.organizationId, api.account, snapshot.name, {
+      id: input.projectId,
+      kind: "import",
+    });
   const available = await read(() => api.operations!(snapshot, input.service));
   // The client selects an operation by name. Credential material, SDK calls
   // and write handles never leave the provider adapter.

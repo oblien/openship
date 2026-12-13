@@ -255,8 +255,8 @@ const FRAMEWORK_RULES: FrameworkRule[] = [
   // Preserve framework-specific adapters and asset-only sites.
   {
     stack: "cloudflare-worker",
-    fileMatch: (fs) => fs.has("cloudflare.config.ts") ||
-      hasAnyRootMarker(STACKS["cloudflare-worker"].detection, fs),
+    fileMatch: (fs) =>
+      fs.has("cloudflare.config.ts") || hasAnyRootMarker(STACKS["cloudflare-worker"].detection, fs),
     depMatch: (deps) => !deps.next && !deps.vinext && !deps["@opennextjs/cloudflare"],
   },
   { stack: "farmjs" },
@@ -484,8 +484,13 @@ export function detectStack(
     if (rule.stack === "cloudflare-worker" && !fileSet.has("cloudflare.config.ts")) {
       // Assets-only Wrangler and Pages configurations may accompany another
       // framework. Only use the file marker alone when contents aren't available.
-      const file = detection?.rootMarkers?.find(name => fc[name] !== undefined);
-      if (file && !hasWorkerEntry(workerManifest(fileContents?.[file] !== undefined ? fileContents : fc, file)))
+      const file = detection?.rootMarkers?.find((name) => fc[name] !== undefined);
+      if (
+        file &&
+        !hasWorkerEntry(
+          workerManifest(fileContents?.[file] !== undefined ? fileContents : fc, file),
+        )
+      )
         continue;
     }
 
@@ -589,8 +594,10 @@ export function detectStack(
     category: stackDef.category,
     dependencies: deps,
     packageManager: pm,
-    installCommand: projectType === "docker" || (matched === "cloudflare-worker" && !fileSet.has("package.json"))
-      ? "" : getInstallCommand(pm),
+    installCommand:
+      projectType === "docker" || (matched === "cloudflare-worker" && !fileSet.has("package.json"))
+        ? ""
+        : getInstallCommand(pm),
     buildCommand: getBuildCommand(pm, matched, packageJson, files),
     startCommand,
     buildImage: getBuildImage(matched, pm),
@@ -912,7 +919,11 @@ export function getBuildCommand(
 }
 
 /** Start command - prefers project scripts, then falls back to registry defaults */
-export function getStartCommand(pm: string, stack: StackId, packageJson?: Record<string, unknown>): string {
+export function getStartCommand(
+  pm: string,
+  stack: StackId,
+  packageJson?: Record<string, unknown>,
+): string {
   if (stack === "cloudflare-worker") return "";
   // Docker owns these steps; package scripts are not runtime overrides.
   if (stack === "docker" || stack === "docker-compose") return "";

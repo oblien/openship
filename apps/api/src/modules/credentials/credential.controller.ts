@@ -7,16 +7,36 @@ import { operationContext, operationData } from "../../lib/operation-context";
 
 const operations = () => getPlatformKernel().credentials;
 export async function workerPreview(c: Context) {
-  return c.json({ data: await operationData(c, operations().workerPreview(operationContext(c), param(c, "id"), await c.req.json())) });
+  return c.json({
+    data: await operationData(
+      c,
+      operations().workerPreview(operationContext(c), param(c, "id"), await c.req.json()),
+    ),
+  });
 }
 export async function cloudflareInventory(c: Context) {
-  return c.json({ data: await operationData(c, operations().cloudflareInventory(operationContext(c), param(c, "id"), await c.req.json())) });
+  return c.json({
+    data: await operationData(
+      c,
+      operations().cloudflareInventory(operationContext(c), param(c, "id"), await c.req.json()),
+    ),
+  });
 }
 export async function workerReview(c: Context) {
-  return c.json({ data: await operationData(c, operations().workerReview(operationContext(c), param(c, "id"), await c.req.json())) });
+  return c.json({
+    data: await operationData(
+      c,
+      operations().workerReview(operationContext(c), param(c, "id"), await c.req.json()),
+    ),
+  });
 }
 export async function workerStorage(c: Context) {
-  return c.json({ data: await operationData(c, operations().workerStorage(operationContext(c), param(c, "id"), await c.req.json())) });
+  return c.json({
+    data: await operationData(
+      c,
+      operations().workerStorage(operationContext(c), param(c, "id"), await c.req.json()),
+    ),
+  });
 }
 export async function connectCli(c: Context) {
   return c.json({ data: await operationData(c, operations().connectCli(operationContext(c), await c.req.json())) }, 201);

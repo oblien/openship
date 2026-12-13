@@ -7,9 +7,13 @@ export function workerOwnerLabel(
   copy: { gitOwner: string; importOwner: string; ownerConflict: string },
 ) {
   switch (worker.ownership) {
-    case "git": return copy.gitOwner;
-    case "import": return copy.importOwner;
-    case "conflict": return copy.ownerConflict;
-    default: return worker.managed ? "OpenShip" : undefined;
+    case "git":
+      return copy.gitOwner;
+    case "import":
+      return copy.importOwner;
+    case "conflict":
+      return copy.ownerConflict;
+    default:
+      return worker.managed ? "OpenShip" : undefined;
   }
 }

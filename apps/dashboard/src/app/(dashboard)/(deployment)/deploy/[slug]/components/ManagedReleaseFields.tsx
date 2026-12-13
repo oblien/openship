@@ -56,7 +56,13 @@ export function ManagedReleaseFields({ pricing }: { pricing?: PricingState }) {
   function selectAccount(credentialId: string) {
     if (cloudflare && config.cloudflareRelease) {
       updateConfig({
-        cloudflareRelease: { ...config.cloudflareRelease, credentialId, linkedWorker: undefined, storage: undefined, events: undefined },
+        cloudflareRelease: {
+          ...config.cloudflareRelease,
+          credentialId,
+          linkedWorker: undefined,
+          storage: undefined,
+          events: undefined,
+        },
         hostingRoutes: undefined,
         composeDomainDrafts: undefined,
         hostingHostname: undefined,
@@ -136,15 +142,35 @@ export function ManagedReleaseFields({ pricing }: { pricing?: PricingState }) {
       target={compose ? "_blank" : undefined} rel={compose ? "noopener noreferrer" : undefined}>{connectLabel}</Link>
   );
   const nativeWorker = cloudflare && config.framework === "cloudflare-worker";
-  const editable = !!(locked && nativeWorker && config.workerBaseline && config.workerActiveId && !settings);
-  const reviewingWorker = nativeWorker && config.savedDraft && config.cloudflareRelease?.reviewRequired && !settings;
-  const correctingWorker = nativeWorker && config.savedDraft && !!config.workerDraft && !config.workerDraft.linkedWorker && !settings;
-  const renewProjectId = !settings && config.workerDraft?.linkedWorker && !config.workerActiveId
-    ? config.projectId : undefined;
+  const editable = !!(
+    locked &&
+    nativeWorker &&
+    config.workerBaseline &&
+    config.workerActiveId &&
+    !settings
+  );
+  const reviewingWorker =
+    nativeWorker && config.savedDraft && config.cloudflareRelease?.reviewRequired && !settings;
+  const correctingWorker =
+    nativeWorker &&
+    config.savedDraft &&
+    !!config.workerDraft &&
+    !config.workerDraft.linkedWorker &&
+    !settings;
+  const renewProjectId =
+    !settings && config.workerDraft?.linkedWorker && !config.workerActiveId
+      ? config.projectId
+      : undefined;
   const resourcesLocked = locked && !editable && !reviewingWorker && !correctingWorker;
-  const plan = staleWorkerPreview(config) ? { file: "cloudflare.config.ts", environments: [] } : config.workerPlan;
-  const review = workerReview(plan, config.cloudflareRelease?.wranglerEnv,
-    config.cloudflareRelease?.storage, config.cloudflareRelease?.events);
+  const plan = staleWorkerPreview(config)
+    ? { file: "cloudflare.config.ts", environments: [] }
+    : config.workerPlan;
+  const review = workerReview(
+    plan,
+    config.cloudflareRelease?.wranglerEnv,
+    config.cloudflareRelease?.storage,
+    config.cloudflareRelease?.events,
+  );
   const reviewed = !!config.cloudflareRelease && !review.blocked;
   const nextOnWorkers = cloudflare && value.kind === "node" && config.framework === "nextjs";
   return (
@@ -181,65 +207,102 @@ export function ManagedReleaseFields({ pricing }: { pricing?: PricingState }) {
         </div>
       )}
       {settings && nativeWorker && config.projectId && config.owner && config.repo && (
-        <Link className="text-sm font-medium underline"
-          href={"/deploy/" + encodeRepoSlug(config.owner, config.repo, config.gitProvider) + "?" +
-            new URLSearchParams({ projectId: config.projectId, branch: config.branch || "" })}>
+        <Link
+          className="text-sm font-medium underline"
+          href={
+            "/deploy/" +
+            encodeRepoSlug(config.owner, config.repo, config.gitProvider) +
+            "?" +
+            new URLSearchParams({ projectId: config.projectId, branch: config.branch || "" })
+          }
+        >
           {t.deploy.workerPlan.reviewDeploy}
         </Link>
       )}
       {reviewingWorker && (
         <p className="text-sm text-muted-foreground">{t.deploy.workerPlan.environmentReview}</p>
       )}
-      {nativeWorker && !settings && (config.workerPlan?.file === "cloudflare.config.ts" ||
-        (editable && !!config.workerBaseline?.linkedWorker?.secrets?.length)) && (
-        <EnvironmentVariables showPhase showSecretToggle collapsible />
-      )}
-      {nativeWorker && config.cloudflareRelease && config.workerPlan?.file === "cloudflare.config.ts" && (
-        <WorkerCliPreview config={config} locked={!!settings} modeLocked={resourcesLocked}
-          onMode={wranglerEnv => {
-            if (config.cloudflareRelease) updateConfig({
-              workerPlan: { file: "cloudflare.config.ts", environments: [] },
-              cloudflareRelease: { ...config.cloudflareRelease, wranglerEnv, storage: undefined, events: undefined },
-            });
-          }}
-          onStart={() => updateConfig({ workerPreviewKey: undefined, workerApproval: undefined })}
-          onPreview={workerPlan => updateConfig({ workerPlan, workerPreviewKey: workerInputKey(config) })} />
-      )}
+      {nativeWorker &&
+        !settings &&
+        (config.workerPlan?.file === "cloudflare.config.ts" ||
+          (editable && !!config.workerBaseline?.linkedWorker?.secrets?.length)) && (
+          <EnvironmentVariables showPhase showSecretToggle collapsible />
+        )}
+      {nativeWorker &&
+        config.cloudflareRelease &&
+        config.workerPlan?.file === "cloudflare.config.ts" && (
+          <WorkerCliPreview
+            config={config}
+            locked={!!settings}
+            modeLocked={resourcesLocked}
+            onMode={(wranglerEnv) => {
+              if (config.cloudflareRelease)
+                updateConfig({
+                  workerPlan: { file: "cloudflare.config.ts", environments: [] },
+                  cloudflareRelease: {
+                    ...config.cloudflareRelease,
+                    wranglerEnv,
+                    storage: undefined,
+                    events: undefined,
+                  },
+                });
+            }}
+            onStart={() => updateConfig({ workerPreviewKey: undefined, workerApproval: undefined })}
+            onPreview={(workerPlan) =>
+              updateConfig({ workerPlan, workerPreviewKey: workerInputKey(config) })
+            }
+          />
+        )}
       {nativeWorker && config.cloudflareRelease && (
         <WorkerResourceReview
           events={config.cloudflareRelease.events}
-          onEventsChange={events => {
-            if (config.cloudflareRelease) updateConfig({
-              cloudflareRelease: { ...config.cloudflareRelease, events },
-            });
+          onEventsChange={(events) => {
+            if (config.cloudflareRelease)
+              updateConfig({
+                cloudflareRelease: { ...config.cloudflareRelease, events },
+              });
           }}
           credentialId={config.cloudflareRelease.credentialId}
           storage={config.cloudflareRelease.storage}
-          onStorageChange={storage => {
-            if (config.cloudflareRelease) updateConfig({
-              cloudflareRelease: { ...config.cloudflareRelease, storage },
-            });
+          onStorageChange={(storage) => {
+            if (config.cloudflareRelease)
+              updateConfig({
+                cloudflareRelease: { ...config.cloudflareRelease, storage },
+              });
           }}
           plan={plan}
           environment={config.cloudflareRelease.wranglerEnv}
           locked={resourcesLocked}
           onChange={(wranglerEnv) => {
-            if (config.cloudflareRelease) updateConfig({
-              cloudflareRelease: { ...config.cloudflareRelease, wranglerEnv, storage: undefined, events: undefined },
-            });
+            if (config.cloudflareRelease)
+              updateConfig({
+                cloudflareRelease: {
+                  ...config.cloudflareRelease,
+                  wranglerEnv,
+                  storage: undefined,
+                  events: undefined,
+                },
+              });
           }}
         />
       )}
       {editable && <WorkerChangeReview config={config} ready={!!reviewed} update={updateConfig} />}
       {nativeWorker && config.cloudflareRelease && currentId && (
-        <WorkerLinkPicker key={JSON.stringify([currentId, config.projectId])} release={config.cloudflareRelease} locked={locked}
+        <WorkerLinkPicker
+          key={JSON.stringify([currentId, config.projectId])}
+          release={config.cloudflareRelease}
+          locked={locked}
           renewProjectId={renewProjectId}
           bindings={review.selected?.bindings}
-          runtimeNames={config.envVars?.filter(row => row.phase !== "build").map(row => row.key.trim())}
+          runtimeNames={config.envVars
+            ?.filter((row) => row.phase !== "build")
+            .map((row) => row.key.trim())}
           ready={!!reviewed}
-          onChange={linkedWorker => {
-            if (config.cloudflareRelease) updateConfig({ cloudflareRelease: { ...config.cloudflareRelease, linkedWorker } });
-          }} />
+          onChange={(linkedWorker) => {
+            if (config.cloudflareRelease)
+              updateConfig({ cloudflareRelease: { ...config.cloudflareRelease, linkedWorker } });
+          }}
+        />
       )}
       {value.kind === "node" && !nextOnWorkers && !nativeWorker && !!currentId && !connecting && (
         <details>

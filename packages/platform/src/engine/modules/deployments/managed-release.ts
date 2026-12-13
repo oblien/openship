@@ -106,8 +106,14 @@ export async function cancelManagedRelease(dep: Deployment, project: Project) {
 export async function requireManagedReleaseAccount(
   org: string,
   destination: ManagedDestination,
-  { needsDomainAccess, newWorkerLink, renewWorkerLink }: {
-    needsDomainAccess?: boolean; newWorkerLink?: boolean; renewWorkerLink?: string;
+  {
+    needsDomainAccess,
+    newWorkerLink,
+    renewWorkerLink,
+  }: {
+    needsDomainAccess?: boolean;
+    newWorkerLink?: boolean;
+    renewWorkerLink?: string;
   } = {},
 ) {
   if (destination.provider === "cloudflare") {
@@ -122,9 +128,16 @@ export async function requireManagedReleaseAccount(
         "HOST_EXECUTION_DISABLED",
       );
   }
-  const { capabilities, record } = destination.provider === "cloudflare" && destination.linkedWorker
-    ? await resolveCloudAccount(org, destination.credentialId, destination.region, "compute", destination.linkedWorker)
-    : await resolveCloudAccount(org, destination.credentialId, destination.region);
+  const { capabilities, record } =
+    destination.provider === "cloudflare" && destination.linkedWorker
+      ? await resolveCloudAccount(
+          org,
+          destination.credentialId,
+          destination.region,
+          "compute",
+          destination.linkedWorker,
+        )
+      : await resolveCloudAccount(org, destination.credentialId, destination.region);
   if (capabilities.provider !== destination.provider || !capabilities.releases)
     throw unsupported("Choose an active hosting account for this destination.");
   if (
@@ -139,17 +152,23 @@ export async function requireManagedReleaseAccount(
     );
   if (destination.kind === "compose" && record.publicFields.administratorAccess !== "on")
     throw unsupported("Choose an AWS connection with administrator access for managed Compose.");
-  if (capabilities.provider === "cloudflare" && destination.provider === "cloudflare" && destination.linkedWorker) {
+  if (
+    capabilities.provider === "cloudflare" &&
+    destination.provider === "cloudflare" &&
+    destination.linkedWorker
+  ) {
     if (newWorkerLink) await capabilities.checkLink(destination.linkedWorker.name);
     if (renewWorkerLink) {
       const { assertWorkerReplacement } = await import("@repo/adapters/compute");
       const review = await capabilities.workerReview(destination.linkedWorker.name, {
-        projectId: renewWorkerLink, credentialId: destination.credentialId,
+        projectId: renewWorkerLink,
+        credentialId: destination.credentialId,
       });
       assertWorkerReplacement(review, destination.linkedWorker);
     }
   }
-  const cloudflareAccountId = destination.provider === "cloudflare" ? record.publicFields.accountId : undefined;
+  const cloudflareAccountId =
+    destination.provider === "cloudflare" ? record.publicFields.accountId : undefined;
   if (destination.provider === "cloudflare" && !cloudflareAccountId)
     throw unsupported("Refresh the Cloudflare connection.");
   return { run: capabilities.releases(), cloudflareAccountId };
@@ -201,7 +220,8 @@ export function validateManagedRelease(snapshot: DeploymentConfigSnapshot, multi
     return;
   }
   const buildIssue = managedAppBuildIssue(snapshot);
-  if (buildIssue && snapshot.framework === "cloudflare-worker") throw unsupported(workerBuildMessages[buildIssue]);
+  if (buildIssue && snapshot.framework === "cloudflare-worker")
+    throw unsupported(workerBuildMessages[buildIssue]);
   if (
     buildIssue ||
     multi ||
@@ -278,7 +298,8 @@ export async function executeManagedRelease({
   let publishing = false;
   let workerStep = "Confirming Worker triggers";
   let uploaded = snapshot.cloudflareUpload;
-  const verificationPending = () => snapshot.cloudflareProgress?.stage === "unverified" ||
+  const verificationPending = () =>
+    snapshot.cloudflareProgress?.stage === "unverified" ||
     snapshot.cloudflareProgress?.stage === "unconfirmed";
   let published = false;
   const ctx: LifecycleContext = {
@@ -335,11 +356,16 @@ export async function executeManagedRelease({
     logger.protectSecrets([...Object.values(vars), ...Object.values(runtimeEnv)]);
     const buildVars = envForPhase(vars, snapshot.envPhases, "build");
     // Check materialized inputs too, including external secrets and repair builds.
-    const inherited = (snapshot.workerChange?.previous ?? snapshot.cloudflareRelease)?.linkedWorker?.secrets ?? [];
+    const inherited =
+      (snapshot.workerChange?.previous ?? snapshot.cloudflareRelease)?.linkedWorker?.secrets ?? [];
     for (const name of inherited) {
-      const manage = snapshot.workerChange?.secretActions?.some(row => row.name === name && row.action === "manage");
+      const manage = snapshot.workerChange?.secretActions?.some(
+        (row) => row.name === name && row.action === "manage",
+      );
       if (Object.hasOwn(buildVars, name) || Object.hasOwn(runtimeEnv, name) !== !!manage)
-        throw unsupported("Set a runtime secret only for names being transferred to OpenShip. Check " + name + ".");
+        throw unsupported(
+          "Set a runtime secret only for names being transferred to OpenShip. Check " + name + ".",
+        );
     }
     if (dep.buildDurationMs != null) completeBuildTiming(ctx, dep.buildDurationMs);
     if (step === "build")
@@ -405,18 +431,33 @@ export async function executeManagedRelease({
         return grant;
       },
       workerChange: snapshot.workerChange,
-      workerDomainCount: aws ? undefined : snapshot.hostingDomains?.length ?? (snapshot.hostingHostname ? 1 : 0),
-      workerJournal: aws ? undefined : {
-        saved: snapshot.cloudflareProgress,
-        async save(next) {
-          const { resource, revision, stage } = next;
-          if (workerUploadAcknowledged(stage)) uploaded = { resource, revision };
-          if (!(await repos.deployment.recordWorkerProgress(dep.id, dep.organizationId, snapshot.cloudflareProgress, next)))
-            throw new AppError("Worker deployment ownership changed.", 409, "HOSTING_RELEASE_MISMATCH");
-          snapshot.cloudflareProgress = next;
-          if (uploaded) snapshot.cloudflareUpload = uploaded;
-        },
-      },
+      workerDomainCount: aws
+        ? undefined
+        : (snapshot.hostingDomains?.length ?? (snapshot.hostingHostname ? 1 : 0)),
+      workerJournal: aws
+        ? undefined
+        : {
+            saved: snapshot.cloudflareProgress,
+            async save(next) {
+              const { resource, revision, stage } = next;
+              if (workerUploadAcknowledged(stage)) uploaded = { resource, revision };
+              if (
+                !(await repos.deployment.recordWorkerProgress(
+                  dep.id,
+                  dep.organizationId,
+                  snapshot.cloudflareProgress,
+                  next,
+                ))
+              )
+                throw new AppError(
+                  "Worker deployment ownership changed.",
+                  409,
+                  "HOSTING_RELEASE_MISMATCH",
+                );
+              snapshot.cloudflareProgress = next;
+              if (uploaded) snapshot.cloudflareUpload = uploaded;
+            },
+          },
       previousBuildId: snapshot.awsBuildId,
       recovering,
       buildCompleted: step === "deploy" && (!aws || !!snapshot.awsBuildId || !!compose),
@@ -466,9 +507,16 @@ export async function executeManagedRelease({
             assertReleaseCanPublish(current);
             const live = await findActiveDeployment(current);
             const destination = managedDestination(current);
-            if (!destination || !sameManagedDestination(dest, destination) ||
-                (snapshot.workerChange && snapshot.workerChange.activeId !== live?.id))
-              throw new AppError("The active destination changed. Review the Worker again.", 409, "HOSTING_RELEASE_MISMATCH");
+            if (
+              !destination ||
+              !sameManagedDestination(dest, destination) ||
+              (snapshot.workerChange && snapshot.workerChange.activeId !== live?.id)
+            )
+              throw new AppError(
+                "The active destination changed. Review the Worker again.",
+                409,
+                "HOSTING_RELEASE_MISMATCH",
+              );
             if (live && live.id !== dep.id && live.createdAt > dep.createdAt)
               throw new Error("A newer release is already live.");
             const buildDurationMs = completeBuildTiming(ctx, dep.buildDurationMs);
@@ -529,7 +577,8 @@ export async function executeManagedRelease({
                 domainWarning = logger.errorMessage(new Error(setupWarning));
                 logger.log(domainWarning, "warn");
               } else if (hosting && rechecking) {
-                domainWarning = "Worker verified. Review custom domains in Domains & Routes after read-only recovery.";
+                domainWarning =
+                  "Worker verified. Review custom domains in Domains & Routes after read-only recovery.";
                 logger.log(domainWarning, "warn");
               } else if (hosting) {
                 try {
@@ -671,18 +720,30 @@ export async function executeManagedRelease({
     // failed publish operation can end recovery. Leave the execution lease
     // open across credential outages, lost connections and post-publish errors.
     const worker = snapshot.deployTarget === "cloudflare";
-    const terminal = (worker && error instanceof CloudflareApiError && !error.retryable) ||
-      (error instanceof AppError && [
-        "DEPLOYMENT_INTERRUPTED", "MANAGED_BUILD_FAILED", "HOSTING_RELEASE_MISMATCH",
-        "WORKER_CHANGE_CONFLICT", "WORKER_LINK_CONFLICT", "WORKER_EVENT_CONFLICT", "WORKER_STORAGE_CONFLICT", "WORKER_VERIFICATION_DENIED",
-        "COMPUTE_OWNERSHIP", "WORKER_ROUTING_DISABLED",
-      ].includes(error.code ?? ""));
+    const terminal =
+      (worker && error instanceof CloudflareApiError && !error.retryable) ||
+      (error instanceof AppError &&
+        [
+          "DEPLOYMENT_INTERRUPTED",
+          "MANAGED_BUILD_FAILED",
+          "HOSTING_RELEASE_MISMATCH",
+          "WORKER_CHANGE_CONFLICT",
+          "WORKER_LINK_CONFLICT",
+          "WORKER_EVENT_CONFLICT",
+          "WORKER_STORAGE_CONFLICT",
+          "WORKER_VERIFICATION_DENIED",
+          "COMPUTE_OWNERSHIP",
+          "WORKER_ROUTING_DISABLED",
+        ].includes(error.code ?? ""));
     const uncertain = error instanceof AppError && error.code === "MANAGED_RELEASE_PENDING";
     const retry = (worker && (uploaded || uncertain)) || (recovering && (uncertain || !publishing));
     if (published || (!cancellationSignal.aborted && !terminal && retry)) {
-      logger.log(verificationPending()
-        ? "Worker traffic is unverified. Restore Cloudflare read access. OpenShip will perform one read-only recheck."
-        : "Provider confirmation pending. OpenShip will retry this release.", "warn");
+      logger.log(
+        verificationPending()
+          ? "Worker traffic is unverified. Restore Cloudflare read access. OpenShip will perform one read-only recheck."
+          : "Provider confirmation pending. OpenShip will retry this release.",
+        "warn",
+      );
       reportCaughtError(
         new Error(logger.errorMessage(error)),
         "platform/engine/modules/deployments/managed-release/recovery",
@@ -700,8 +761,14 @@ export async function executeManagedRelease({
       await onFailure(
         ctx,
         uploaded
-          ? "Worker " + uploaded.resource + " (" + uploaded.revision +
-            ") was uploaded and may be running. " + workerStep + " is incomplete. " + detail
+          ? "Worker " +
+              uploaded.resource +
+              " (" +
+              uploaded.revision +
+              ") was uploaded and may be running. " +
+              workerStep +
+              " is incomplete. " +
+              detail
           : snapshot.cloudflareProgress?.stage === "unconfirmed"
             ? "Cloudflare may already be serving the attempted upload. " + detail
             : detail,

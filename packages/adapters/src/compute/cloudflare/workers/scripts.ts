@@ -53,7 +53,8 @@ export async function listWorkerScripts(token: string, base: string) {
   const names = new Set<string>();
   for (let page = 1; page <= 100; page++) {
     const { result, result_info: info } = await cloudflareRequest<Script[]>(
-      token, base + "/workers/scripts?per_page=100&page=" + page,
+      token,
+      base + "/workers/scripts?per_page=100&page=" + page,
     );
     if (!Array.isArray(result)) throw new AppError("Invalid Workers inventory.", 502);
     for (const script of result) {
@@ -62,7 +63,10 @@ export async function listWorkerScripts(token: string, base: string) {
       if (typeof id !== "string" || !id.trim() || typeof name !== "string" || !name.trim())
         throw new AppError("Invalid Worker identifier.", 502);
       if (ids.has(id) || names.has(name))
-        throw new AppError("Workers inventory changed during discovery. Refresh and try again.", 502);
+        throw new AppError(
+          "Workers inventory changed during discovery. Refresh and try again.",
+          502,
+        );
       ids.add(id);
       names.add(name);
       items.push({
@@ -80,8 +84,10 @@ export async function listWorkerScripts(token: string, base: string) {
         if (incomplete) break;
         return items;
       }
-    } else if (!incomplete && (info?.total_count !== undefined || !info?.per_page ||
-        result.length < info.per_page)) {
+    } else if (
+      !incomplete &&
+      (info?.total_count !== undefined || !info?.per_page || result.length < info.per_page)
+    ) {
       return items;
     }
     if (!result.length) break;
@@ -101,7 +107,8 @@ export function workerReaders(token: string, base: string, name: string) {
     path,
     settings: () => cloudflareFetch<Settings>(token, path + "/settings"),
     deployments: () => workerDeployments(token, path),
-    subdomain: () => cloudflareFetch<{ enabled: boolean; previews_enabled: boolean }>(token, path + "/subdomain"),
+    subdomain: () =>
+      cloudflareFetch<{ enabled: boolean; previews_enabled: boolean }>(token, path + "/subdomain"),
     domains: () => cloudflareList<WorkerAlias>(token, base + "/workers/domains?service=" + slug),
   };
 }

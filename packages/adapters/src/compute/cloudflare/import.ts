@@ -45,7 +45,9 @@ export function cloudflareImports(account: string, token: string): ProviderImpor
       if (kind !== "worker") throw new Error("Unsupported Cloudflare resource");
       const scripts = await listWorkerScripts(token, base);
       return scripts.map(({ id, name, managed, hasAssets, revision }) => ({
-        id, name, revision,
+        id,
+        name,
+        revision,
         status: "Published",
         detail: hasAssets ? "Worker with static assets" : "Worker",
         ...(managed && { managed: true }),

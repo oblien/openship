@@ -19,7 +19,7 @@ describe("project env persistence wiring", () => {
   ])("persists the env diff before reporting a config-only save as successful for %s", (_, start, end) => {
     const saveOnly = section(buildSource, start, end);
     const mergeIndex = saveOnly.indexOf("await persistProjectEnvDiff(");
-    const successIndex = saveOnly.indexOf('showToast("Configuration saved');
+    const successIndex = saveOnly.search(/showToast\(\s*"Configuration saved/);
 
     expect(mergeIndex).toBeGreaterThan(-1);
     expect(successIndex).toBeGreaterThan(mergeIndex);

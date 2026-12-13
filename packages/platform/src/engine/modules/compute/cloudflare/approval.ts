@@ -26,10 +26,13 @@ function validField(field: string, index: number) {
     const special = /^([A-Z]{3}|\d{1,2})(?:L|#[1-5])$/.exec(field);
     if (special) return Number.isFinite(value(special[1]));
   }
-  return field.split(",").every(part => {
+  return field.split(",").every((part) => {
     const [range, step, extra] = part.split("/");
-    if (extra !== undefined || (step !== undefined &&
-        (!/^\d{1,2}$/.test(step) || Number(step) < 1 || Number(step) > max))) return false;
+    if (
+      extra !== undefined ||
+      (step !== undefined && (!/^\d{1,2}$/.test(step) || Number(step) < 1 || Number(step) > max))
+    )
+      return false;
     if (range === "*") return true;
     const [first, last = first, rest] = range.split("-");
     return rest === undefined && value(first) <= value(last);
@@ -37,7 +40,7 @@ function validField(field: string, index: number) {
 }
 
 export function validWorkerSchedules(config: WorkerEvents) {
-  return (config.triggers?.crons ?? []).every(cron => {
+  return (config.triggers?.crons ?? []).every((cron) => {
     const fields = cron.toUpperCase().split(" ");
     return fields.length === 5 && fields.every(validField);
   });
@@ -45,7 +48,10 @@ export function validWorkerSchedules(config: WorkerEvents) {
 
 // Persisted snapshots can bypass the current HTTP request schema during recovery.
 export function assertWorkerEventApproval(events: unknown) {
-  if (!Value.Check(WorkerEventApprovalSchema, events) ||
-      !validEventApproval(events) || !validWorkerSchedules(events.config))
+  if (
+    !Value.Check(WorkerEventApprovalSchema, events) ||
+    !validEventApproval(events) ||
+    !validWorkerSchedules(events.config)
+  )
     throw new ValidationError("Review the Worker event bindings and approve each queue.");
 }

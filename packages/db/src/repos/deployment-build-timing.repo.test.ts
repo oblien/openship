@@ -58,7 +58,11 @@ it("retains an ambiguous Worker upload as intent until the version and routing a
   expect((await repo.findById(id))?.meta).toEqual({ ...meta, cloudflareProgress: pinned });
   const verified = { ...pinned, stage: "verified" as const };
   expect(await repo.recordWorkerProgress(id, "org1", pinned, verified)).toBe(true);
-  expect((await repo.findById(id))?.meta).toEqual({ ...meta, cloudflareProgress: verified, cloudflareUpload: upload });
+  expect((await repo.findById(id))?.meta).toEqual({
+    ...meta,
+    cloudflareProgress: verified,
+    cloudflareUpload: upload,
+  });
 });
 
 it("fences Worker intent, upload confirmation and consumer receipts", async () => {
@@ -76,14 +80,26 @@ it("fences Worker intent, upload confirmation and consumer receipts", async () =
   expect(await repo.recordWorkerProgress(id, "another-org", undefined, intent)).toBe(false);
   expect(await start()).toBe(true);
   expect((await repo.findById(id))?.meta).toEqual({ ...meta, cloudflareProgress: intent });
-  expect(await repo.recordWorkerProgress(id, "org1", intent, { ...confirmed, revision: "revision-b" })).toBe(false);
+  expect(
+    await repo.recordWorkerProgress(id, "org1", intent, { ...confirmed, revision: "revision-b" }),
+  ).toBe(false);
   expect(await repo.recordWorkerProgress(id, "org1", intent, confirmed)).toBe(true);
-  const attached = { ...confirmed, versionId: "v1", consumers: { jobs: { id: "id", proof: "proof" } } };
+  const attached = {
+    ...confirmed,
+    versionId: "v1",
+    consumers: { jobs: { id: "id", proof: "proof" } },
+  };
   expect(await repo.recordWorkerProgress(id, "org1", confirmed, attached)).toBe(true);
-  expect(await repo.recordWorkerProgress(id, "org1", attached, { ...attached, versionId: "v2" })).toBe(false);
+  expect(
+    await repo.recordWorkerProgress(id, "org1", attached, { ...attached, versionId: "v2" }),
+  ).toBe(false);
   expect(await repo.recordWorkerProgress(id, "org1", attached, confirmed)).toBe(false);
   expect(await repo.recordWorkerProgress(id, "org1", confirmed, confirmed)).toBe(false);
-  expect((await repo.findById(id))?.meta).toEqual({ ...meta, cloudflareProgress: attached, cloudflareUpload: upload });
+  expect((await repo.findById(id))?.meta).toEqual({
+    ...meta,
+    cloudflareProgress: attached,
+    cloudflareUpload: upload,
+  });
   await repo.updateStatus(id, "failed");
   expect(await repo.recordWorkerProgress(id, "org1", attached, attached)).toBe(false);
 });
@@ -93,18 +109,34 @@ it("returns an interrupted Worker change only while its reviewed deployment is s
   await seed(id);
   const previous = { credentialId: "cf-test", kind: "node" as const };
   await db.insert(schema.project).values({
-    id, organizationId: "org1", groupId: id, name: "Denied", slug: id,
-    cloudflareRelease: previous, activeDeploymentId: "reviewed",
+    id,
+    organizationId: "org1",
+    groupId: id,
+    name: "Denied",
+    slug: id,
+    cloudflareRelease: previous,
+    activeDeploymentId: "reviewed",
   });
   const change = {
-    previous, next: { ...previous, wranglerEnv: "blue" }, activeId: "reviewed",
-    versionId: "v1", revision: "before",
+    previous,
+    next: { ...previous, wranglerEnv: "blue" },
+    activeId: "reviewed",
+    versionId: "v1",
+    revision: "before",
   };
-  const lookup = async (stage: string, activeId = "reviewed", status: "failed" | "deploying" = "failed") => {
-    await repo.updateStatus(id, status, { meta: {
-      deployTarget: "cloudflare", cloudflareRelease: previous, workerChange: { ...change, activeId },
-      cloudflareProgress: { resource: "worker", revision: "after", stage },
-    } });
+  const lookup = async (
+    stage: string,
+    activeId = "reviewed",
+    status: "failed" | "deploying" = "failed",
+  ) => {
+    await repo.updateStatus(id, status, {
+      meta: {
+        deployTarget: "cloudflare",
+        cloudflareRelease: previous,
+        workerChange: { ...change, activeId },
+        cloudflareProgress: { resource: "worker", revision: "after", stage },
+      },
+    });
     const saved = await repo.unfinishedWorkerConsumers("org1", id, "worker", "after");
     return saved && "failedChange" in saved ? saved.failedChange : undefined;
   };
@@ -124,36 +156,61 @@ it("commits a transferred secret together with its Worker publication or rolls b
   const next = { credentialId: "cf-test", kind: "node" as const, linkedWorker };
   const previous = { ...next, linkedWorker: { ...linkedWorker, secrets: ["MOVE"] } };
   const workerChange = {
-    previous, next, activeId: "before", versionId: "v1", revision: "old",
+    previous,
+    next,
+    activeId: "before",
+    versionId: "v1",
+    revision: "old",
     secretActions: [{ name: "MOVE", action: "manage" as const }],
   };
   const meta = { deployTarget: "cloudflare", cloudflareRelease: previous, workerChange };
   const value = createEncryption("repository-test-secret").encrypt("replacement");
   await db.insert(schema.project).values({
-    id, organizationId: "org1", groupId: id, name: "Worker transfer", slug: id,
-    cloudflareRelease: previous, activeDeploymentId: "before",
+    id,
+    organizationId: "org1",
+    groupId: id,
+    name: "Worker transfer",
+    slug: id,
+    cloudflareRelease: previous,
+    activeDeploymentId: "before",
   });
   await db.insert(schema.deployment).values({
-    id, projectId: id, organizationId: "org1", branch: "main", status: "deploying",
-    envVars: { MOVE: value }, meta: { ...meta, envPhases: { MOVE: "both" } },
+    id,
+    projectId: id,
+    organizationId: "org1",
+    branch: "main",
+    status: "deploying",
+    envVars: { MOVE: value },
+    meta: { ...meta, envPhases: { MOVE: "both" } },
   });
   const url = "https://worker.example.workers.dev";
-  const publish = () => repo.recordManagedPublication({
-    id, projectId: id, organizationId: "org1", provider: "cloudflare", workerChange, url,
-    receipt: { resource: "worker", revision: "new", url },
-  });
+  const publish = () =>
+    repo.recordManagedPublication({
+      id,
+      projectId: id,
+      organizationId: "org1",
+      provider: "cloudflare",
+      workerChange,
+      url,
+      receipt: { resource: "worker", revision: "new", url },
+    });
   const project = () => db.query.project.findFirst({ where: eq(schema.project.id, id) });
   const defaults = () => db.select().from(schema.envVar).where(eq(schema.envVar.projectId, id));
 
   await expect(publish()).rejects.toThrow(/runtime-only/);
-  expect(await project()).toMatchObject({ activeDeploymentId: "before", cloudflareRelease: previous });
+  expect(await project()).toMatchObject({
+    activeDeploymentId: "before",
+    cloudflareRelease: previous,
+  });
   expect((await repo.findById(id))?.status).toBe("deploying");
   expect(await defaults()).toEqual([]);
 
   await repo.updateStatus(id, "deploying", { meta: { ...meta, envPhases: { MOVE: "runtime" } } });
   await publish();
   expect(await project()).toMatchObject({ activeDeploymentId: id, cloudflareRelease: next });
-  expect(await defaults()).toMatchObject([{ key: "MOVE", value, isSecret: true, phase: "runtime" }]);
+  expect(await defaults()).toMatchObject([
+    { key: "MOVE", value, isSecret: true, phase: "runtime" },
+  ]);
 });
 
 it("limits unfinished consumer receipts to the original project, credential and revision", async () => {
@@ -169,13 +226,14 @@ it("limits unfinished consumer receipts to the original project, credential and 
   });
   const consumers = { jobs: { id: "consumer", proof: "proof" } };
   const progress = { resource: "worker", revision: "rev", consumers };
-  const set = (stage: string, credentialId = "cf-1") => repo.updateStatus(id, "failed", {
-    meta: {
-      deployTarget: "cloudflare",
-      cloudflareRelease: { credentialId },
-      cloudflareProgress: { ...progress, stage },
-    },
-  });
+  const set = (stage: string, credentialId = "cf-1") =>
+    repo.updateStatus(id, "failed", {
+      meta: {
+        deployTarget: "cloudflare",
+        cloudflareRelease: { credentialId },
+        cloudflareProgress: { ...progress, stage },
+      },
+    });
   const lookup = () => repo.unfinishedWorkerConsumers("org1", id, "worker", "rev");
   await set("configuring");
   expect(await lookup()).toEqual({ deploymentId: id, consumers });

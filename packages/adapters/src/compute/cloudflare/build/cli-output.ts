@@ -10,14 +10,21 @@ function object(value: unknown, allowed?: string[]): Section {
   if (!value || typeof value !== "object" || Array.isArray(value))
     throw new WorkerOutputError("Invalid Cloudflare Build Output object.");
   if (allowed) {
-    const extra = Object.keys(value).find(key => !allowed.includes(key));
-    if (extra !== undefined) throw new WorkerOutputError("Unsupported Cloudflare Build Output setting.");
+    const extra = Object.keys(value).find((key) => !allowed.includes(key));
+    if (extra !== undefined)
+      throw new WorkerOutputError("Unsupported Cloudflare Build Output setting.");
   }
   return value as Section;
 }
 
 function text(value: unknown) {
-  if (typeof value !== "string" || !value || value.trim() !== value || value.length > 256 || /[\x00-\x1f]/.test(value))
+  if (
+    typeof value !== "string" ||
+    !value ||
+    value.trim() !== value ||
+    value.length > 256 ||
+    /[\x00-\x1f]/.test(value)
+  )
     throw new WorkerOutputError("Invalid Cloudflare Worker resource name.");
   return value;
 }
@@ -28,20 +35,31 @@ function optional(value: unknown) {
 
 // Build Output uses camelCase, while script metadata expects snake_case.
 // Sending a misspelled redaction option can silently expose query strings.
-function observability(raw: unknown, group: "root" | "issues" | "logs" | "traces" = "root"): Section | undefined {
+function observability(
+  raw: unknown,
+  group: "root" | "issues" | "logs" | "traces" = "root",
+): Section | undefined {
   if (raw === undefined) return;
   const common = ["enabled", "headSamplingRate"];
-  const fields = group === "root" ? [...common, "redactQueryString", "issues", "logs", "traces"] :
-    group === "issues" ? ["enabled"] : [...common, "persist", ...(group === "logs" ? ["invocationLogs"] : [])];
+  const fields =
+    group === "root"
+      ? [...common, "redactQueryString", "issues", "logs", "traces"]
+      : group === "issues"
+        ? ["enabled"]
+        : [...common, "persist", ...(group === "logs" ? ["invocationLogs"] : [])];
   const result: Section = {};
   for (const [key, value] of Object.entries(object(raw, fields))) {
     if (key === "logs" || key === "issues" || key === "traces") {
       result[key] = observability(value, key);
       continue;
     }
-    if (key === "headSamplingRate" ? typeof value !== "number" || !(value >= 0 && value <= 1) :
-      typeof value !== "boolean") throw new WorkerOutputError("Invalid Cloudflare observability setting: " + key);
-    result[key.replace(/[A-Z]/g, letter => "_" + letter.toLowerCase())] = value;
+    if (
+      key === "headSamplingRate"
+        ? typeof value !== "number" || !(value >= 0 && value <= 1)
+        : typeof value !== "boolean"
+    )
+      throw new WorkerOutputError("Invalid Cloudflare observability setting: " + key);
+    result[key.replace(/[A-Z]/g, (letter) => "_" + letter.toLowerCase())] = value;
   }
   return result;
 }
@@ -55,12 +73,20 @@ export function readCliWorker(raw: unknown, mode = "") {
   if (context.isPreview || (context.mode ?? "") !== mode)
     throw new WorkerOutputError("Rebuild the Worker for the selected Cloudflare mode.");
   const worker = object(output.worker, [
-    "name", "compatibilityDate", "compatibilityFlags", "manifest", "env", "assets",
-    "triggers", "exports", "observability",
+    "name",
+    "compatibilityDate",
+    "compatibilityFlags",
+    "manifest",
+    "env",
+    "assets",
+    "triggers",
+    "exports",
+    "observability",
   ]);
   const manifest = object(worker.manifest, ["type", "mainModule", "modules"]);
   const partial = manifest.type === "partial";
-  if (!partial && manifest.type !== "complete") throw new WorkerOutputError("Unsupported Worker module manifest.");
+  if (!partial && manifest.type !== "complete")
+    throw new WorkerOutputError("Unsupported Worker module manifest.");
   const modules = object(partial && manifest.modules === undefined ? {} : manifest.modules);
   const main = text(manifest.mainModule);
   const storage: Source[] = [];
@@ -94,20 +120,33 @@ export function readCliWorker(raw: unknown, mode = "") {
       case "kv":
       case "r2":
         check("name", "dev", ...(row.type === "r2" ? [] : ["id"]));
-        storage.push({ kind: row.type === "d1" ? "D1" : row.type === "kv" ? "KV" : "R2",
-          binding, sourceName: optional(row.name), sourceId: optional(row.id) });
+        storage.push({
+          kind: row.type === "d1" ? "D1" : row.type === "kv" ? "KV" : "R2",
+          binding,
+          sourceName: optional(row.name),
+          sourceId: optional(row.id),
+        });
         break;
       case "queue":
         check("name", "dev");
-        ((events.queues ??= {}).producers ??= []).push({ binding, queue: text(row.name ?? binding) });
+        ((events.queues ??= {}).producers ??= []).push({
+          binding,
+          queue: text(row.name ?? binding),
+        });
         break;
       case "durable-object":
         check("worker", "exportName");
-        if (text(row.worker) !== text(worker.name)) throw new WorkerOutputError("External Durable Objects are unsupported.");
-        (events.durable_objects ??= { bindings: [] }).bindings.push({ name: binding, class_name: text(row.exportName) });
+        if (text(row.worker) !== text(worker.name))
+          throw new WorkerOutputError("External Durable Objects are unsupported.");
+        (events.durable_objects ??= { bindings: [] }).bindings.push({
+          name: binding,
+          class_name: text(row.exportName),
+        });
         break;
       default:
-        throw new WorkerOutputError("Unsupported Cloudflare binding. Check the supported resource types.");
+        throw new WorkerOutputError(
+          "Unsupported Cloudflare binding. Check the supported resource types.",
+        );
     }
   }
   if (worker.exports !== undefined) {
@@ -128,30 +167,61 @@ export function readCliWorker(raw: unknown, mode = "") {
       object(row, ["type", "schedule"]);
       (events.triggers ??= { crons: [] }).crons.push(text(row.schedule));
     } else if (row.type === "queue") {
-      object(row, ["type", "name", "maxBatchSize", "maxBatchTimeout", "maxConcurrency", "maxRetries", "retryDelay"]);
+      object(row, [
+        "type",
+        "name",
+        "maxBatchSize",
+        "maxBatchTimeout",
+        "maxConcurrency",
+        "maxRetries",
+        "retryDelay",
+      ]);
       const settings: Record<string, number> = {};
       for (const [key, value] of Object.entries(row)) {
         if (key === "name" || key === "type") continue;
-        if (!Number.isInteger(value)) throw new WorkerOutputError("Invalid Cloudflare consumer setting.");
-        settings[key.replace(/[A-Z]/g, c => "_" + c.toLowerCase())] = Number(value);
+        if (!Number.isInteger(value))
+          throw new WorkerOutputError("Invalid Cloudflare consumer setting.");
+        settings[key.replace(/[A-Z]/g, (c) => "_" + c.toLowerCase())] = Number(value);
       }
       ((events.queues ??= {}).consumers ??= []).push({ queue: text(row.name), ...settings });
-    } else throw new WorkerOutputError("Unsupported Cloudflare trigger. Configure domains in OpenShip.");
+    } else
+      throw new WorkerOutputError("Unsupported Cloudflare trigger. Configure domains in OpenShip.");
   }
-  const assets = object(worker.assets ?? {}, ["htmlHandling", "notFoundHandling", "runWorkerFirst"]);
-  if (!output.assets && (assetBinding || worker.assets)) throw new WorkerOutputError("Worker assets are missing.");
+  const assets = object(worker.assets ?? {}, [
+    "htmlHandling",
+    "notFoundHandling",
+    "runWorkerFirst",
+  ]);
+  if (!output.assets && (assetBinding || worker.assets))
+    throw new WorkerOutputError("Worker assets are missing.");
   // Project only the names and the types the publisher will actually send.
-  const bindings: { name: string; type: "plain_text" | "json" | "assets" }[] =
-    Object.entries(vars).map(([name, value]) => ({ name, type: typeof value === "string" ? "plain_text" : "json" }));
+  const bindings: { name: string; type: "plain_text" | "json" | "assets" }[] = Object.entries(
+    vars,
+  ).map(([name, value]) => ({ name, type: typeof value === "string" ? "plain_text" : "json" }));
   if (assetBinding) bindings.push({ name: assetBinding, type: "assets" });
   return {
-    main, modules, partial,
-    requirements: { storage, events: Object.keys(events).length ? events : undefined, secrets, bindings },
+    main,
+    modules,
+    partial,
+    requirements: {
+      storage,
+      events: Object.keys(events).length ? events : undefined,
+      secrets,
+      bindings,
+    },
     settings: {
-      vars, compatibilityDate: worker.compatibilityDate, compatibilityFlags: worker.compatibilityFlags ?? [],
+      vars,
+      compatibilityDate: worker.compatibilityDate,
+      compatibilityFlags: worker.compatibilityFlags ?? [],
       observability: observability(worker.observability),
-      assets: output.assets ? { binding: assetBinding, html_handling: assets.htmlHandling,
-        not_found_handling: assets.notFoundHandling, run_worker_first: assets.runWorkerFirst } : undefined,
+      assets: output.assets
+        ? {
+            binding: assetBinding,
+            html_handling: assets.htmlHandling,
+            not_found_handling: assets.notFoundHandling,
+            run_worker_first: assets.runWorkerFirst,
+          }
+        : undefined,
     },
   };
 }

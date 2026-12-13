@@ -12,7 +12,13 @@ import type { NewService } from "./service.repo";
 import { personalAccessTokenGrant } from "../schema/personal-access-token-grant";
 import { personalAccessToken } from "../schema/personal-access-token";
 import { assertCloudWorkspacePlacement } from "./cloud-workspace.repo";
-import { assertWorkerAvailable, reserveWorker, workerOwners, workerLinkUnpublished, type WorkerOwner } from "./worker-ownership";
+import {
+  assertWorkerAvailable,
+  reserveWorker,
+  workerOwners,
+  workerLinkUnpublished,
+  type WorkerOwner,
+} from "./worker-ownership";
 import { projectWorkspaceScope } from "./workspace-scope";
 import { assertProjectSwapResources } from "./service-swap-resources";
 import { assertProjectConfigurationWritable, withProjectConfigurationWrite } from "./project-work-admission";
@@ -502,10 +508,18 @@ export function createProjectRepo(db: Database, encryption: ConfigurationEncrypt
     },
 
     async canReviewWorkerLink(org: string, id: string, credentialId: string, name: string) {
-      const [row] = await db.select({ id: project.id }).from(project).where(and(
-        eq(project.id, id), eq(project.organizationId, org), eq(project.cloudflareCredentialId, credentialId),
-        sql`${project.cloudflareRelease}->'linkedWorker'->>'name' = ${name}`, workerLinkUnpublished(),
-      ));
+      const [row] = await db
+        .select({ id: project.id })
+        .from(project)
+        .where(
+          and(
+            eq(project.id, id),
+            eq(project.organizationId, org),
+            eq(project.cloudflareCredentialId, credentialId),
+            sql`${project.cloudflareRelease}->'linkedWorker'->>'name' = ${name}`,
+            workerLinkUnpublished(),
+          ),
+        );
       return !!row;
     },
 
@@ -633,7 +647,10 @@ export function createProjectRepo(db: Database, encryption: ConfigurationEncrypt
       };
     },
 
-    async create(data: Omit<NewProject, "id"> & { id?: string; expectedCloudflareAccountId?: string }, access?: { tokenId: string }) {
+    async create(
+      data: Omit<NewProject, "id"> & { id?: string; expectedCloudflareAccountId?: string },
+      access?: { tokenId: string },
+    ) {
       // `id` is normally generated, but re-import (recovering an Openship project
       // from a server's `.openship/manifest.json`) passes the ORIGINAL id so the
       // still-running containers' `openship.project` labels re-attach immediately.
@@ -641,10 +658,16 @@ export function createProjectRepo(db: Database, encryption: ConfigurationEncrypt
       const id = providedId ?? generateId("proj");
       const row = { id, ...rest };
       let inserted: Project;
-      if (access || row.workspaceId || row.serverId || row.cloudflareRelease || row.providerImport?.kind === "worker") {
+      if (
+        access ||
+        row.workspaceId ||
+        row.serverId ||
+        row.cloudflareRelease ||
+        row.providerImport?.kind === "worker"
+      ) {
         // A create-only credential must acquire access in the same commit as
         // its new project. A revoked/missing token rolls back the project too.
-        await db.transaction(async tx => {
+        await db.transaction(async (tx) => {
           await reserveWorker(tx, row, expectedCloudflareAccountId);
           await assertCloudWorkspacePlacement(tx, row);
           if (access) {
@@ -802,7 +825,11 @@ export function createProjectRepo(db: Database, encryption: ConfigurationEncrypt
       };
     },
 
-    async update(id: string, data: Partial<NewProject>, workerDraft?: NonNullable<NewProject["cloudflareRelease"]>) {
+    async update(
+      id: string,
+      data: Partial<NewProject>,
+      workerDraft?: NonNullable<NewProject["cloudflareRelease"]>,
+    ) {
       await withProjectConfigurationWrite(db, eq(project.id, id), async (tx) => {
         if (data.resources !== undefined) {
           await assertProjectSwapResources(tx, eq(project.id, id), data.resources, codec);
@@ -813,16 +840,30 @@ export function createProjectRepo(db: Database, encryption: ConfigurationEncrypt
         }
         if (workerDraft) {
           // A stale wizard cannot replace another administrator's selections.
-          const [saved] = await tx.update(project).set({ ...data, updatedAt: new Date() }).where(and(
-            eq(project.id, id), eq(project.cloudflareRelease, workerDraft), isNull(project.activeDeploymentId),
-            isNull(project.deletedAt), eq(project.deletionInProgress, false),
-            workerDraft.linkedWorker ? workerLinkUnpublished() :
-              sql`not exists (select 1 from ${deployment} where ${deployment.projectId} = ${project.id})`,
-          )).returning();
-          if (!saved) throw new ConflictError("Worker draft changed. Reload before reviewing resources.");
+          const [saved] = await tx
+            .update(project)
+            .set({ ...data, updatedAt: new Date() })
+            .where(
+              and(
+                eq(project.id, id),
+                eq(project.cloudflareRelease, workerDraft),
+                isNull(project.activeDeploymentId),
+                isNull(project.deletedAt),
+                eq(project.deletionInProgress, false),
+                workerDraft.linkedWorker
+                  ? workerLinkUnpublished()
+                  : sql`not exists (select 1 from ${deployment} where ${deployment.projectId} = ${project.id})`,
+              ),
+            )
+            .returning();
+          if (!saved)
+            throw new ConflictError("Worker draft changed. Reload before reviewing resources.");
           return;
         }
-        await tx.update(project).set({ ...data, updatedAt: new Date() }).where(eq(project.id, id));
+        await tx
+          .update(project)
+          .set({ ...data, updatedAt: new Date() })
+          .where(eq(project.id, id));
       });
     },
 

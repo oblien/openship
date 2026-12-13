@@ -1,4 +1,9 @@
-import { eventIdentity, safeReleasePath, validNodeReleaseEntry, type DeploymentPhaseTiming } from "@repo/core";
+import {
+  eventIdentity,
+  safeReleasePath,
+  validNodeReleaseEntry,
+  type DeploymentPhaseTiming,
+} from "@repo/core";
 import type { ManagedReleaseRequest } from "../../managed-release";
 import { createWorker } from "./worker";
 import { checkout } from "./checkout";
@@ -31,12 +36,24 @@ export async function buildCloudflare(
   const declared = output.cliRequirements;
   if (declared) {
     const approved = request.instructions.storage ?? [];
-    if (declared.storage.length !== approved.length || declared.storage.some(row =>
-      !approved.some(item => item.kind === row.kind && item.binding === row.binding &&
-        item.sourceId === row.sourceId && item.sourceName === row.sourceName)))
+    if (
+      declared.storage.length !== approved.length ||
+      declared.storage.some(
+        (row) =>
+          !approved.some(
+            (item) =>
+              item.kind === row.kind &&
+              item.binding === row.binding &&
+              item.sourceId === row.sourceId &&
+              item.sourceName === row.sourceName,
+          ),
+      )
+    )
       throw new Error("Review Cloudflare storage bindings for this mode before deploying.");
     if (eventIdentity(declared.events) !== eventIdentity(request.instructions.events?.config))
-      throw new Error("Review Cloudflare triggers and Durable Objects for this mode before deploying.");
+      throw new Error(
+        "Review Cloudflare triggers and Durable Objects for this mode before deploying.",
+      );
   }
   return output;
 }
@@ -55,8 +72,12 @@ async function prepare(request: CloudflareBuildRequest, preview: boolean) {
   const instructions = {
     ...request.instructions,
     events: request.instructions.events?.config,
-    storage: request.instructions.storage?.map(({ kind, binding, sourceId, sourceName }) =>
-      ({ kind, binding, sourceId, sourceName })),
+    storage: request.instructions.storage?.map(({ kind, binding, sourceId, sourceName }) => ({
+      kind,
+      binding,
+      sourceId,
+      sourceName,
+    })),
   };
   if (
     !safeReleasePath(instructions.root) ||
@@ -94,7 +115,14 @@ async function prepare(request: CloudflareBuildRequest, preview: boolean) {
     if (preview && kind !== "cf") throw new Error("Select a project with cloudflare.config.ts.");
     if ((instructions.storage?.length || instructions.events) && kind !== "native" && kind !== "cf")
       throw new Error("Managed bindings require a native Cloudflare Worker.");
-    if (kind !== "static" && kind !== "node" && kind !== "vinext" && kind !== "opennext" && kind !== "native" && kind !== "cf")
+    if (
+      kind !== "static" &&
+      kind !== "node" &&
+      kind !== "vinext" &&
+      kind !== "opennext" &&
+      kind !== "native" &&
+      kind !== "cf"
+    )
       throw new Error("Unsupported Cloudflare build kind.");
     const settings = { ...instructions, port: request.port, kind };
     const input = { ...settings, env: request.buildEnv };
@@ -125,7 +153,8 @@ async function prepare(request: CloudflareBuildRequest, preview: boolean) {
     progress("Reading Cloudflare build output");
     const output = decodeOutput(
       await worker.run("Reading Worker output", collect, settings, true),
-      kind, instructions.wranglerEnv,
+      kind,
+      instructions.wranglerEnv,
     );
     signal.throwIfAborted();
     progress(

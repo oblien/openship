@@ -3,7 +3,8 @@ import { parse as parseToml } from "smol-toml";
 
 type Section = Record<string, unknown>;
 export const manifestSection = (value: unknown): value is Section =>
-  value !== null && typeof value === "object" &&
+  value !== null &&
+  typeof value === "object" &&
   (Object.getPrototypeOf(value) === null || Object.getPrototypeOf(value) === Object.prototype);
 
 // JSONC normally keeps the last value. Never let a second field silently
@@ -12,7 +13,7 @@ function hasDuplicateKeys(node: Node): boolean {
   const children = node.children;
   if (!children) return false;
   if (node.type === "object") {
-    const names = children.map(property => property.children?.[0]?.value);
+    const names = children.map((property) => property.children?.[0]?.value);
     if (new Set(names).size !== names.length) return true;
   }
   return children.some(hasDuplicateKeys);
@@ -20,7 +21,10 @@ function hasDuplicateKeys(node: Node): boolean {
 
 // The scan and preview share a repository snapshot. Keep the parse only for
 // its lifetime and invalidate it if the loader replaces the file contents.
-const parsed = new WeakMap<Record<string, string>, { file: string; source: string; base: Section }>();
+const parsed = new WeakMap<
+  Record<string, string>,
+  { file: string; source: string; base: Section }
+>();
 
 export function workerManifest(contents: Record<string, string>, file: string) {
   const source = contents[file];
@@ -40,7 +44,8 @@ export function workerManifest(contents: Record<string, string>, file: string) {
     parsed.set(contents, { file, source, base });
     return base;
   } catch {
-    // Parser errors may contain credentials from the submitted source.
+    // diagnostics-ignore: Reject invalid manifests without reporting parser text
+    // that can contain credentials from the submitted source.
     return;
   }
 }

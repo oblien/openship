@@ -18,7 +18,10 @@ import type {
 import { api } from "./client";
 import { endpoints } from "./endpoints";
 
-export type InventoryItem = ProviderResource & { projectId?: string; ownership?: CloudflareInventory["items"][number]["ownership"] };
+export type InventoryItem = ProviderResource & {
+  projectId?: string;
+  ownership?: CloudflareInventory["items"][number]["ownership"];
+};
 const options = { timeout: 120_000 };
 export const providerImportApi = {
   discover: (input: ProviderDiscoveryInput, signal?: AbortSignal) =>

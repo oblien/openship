@@ -125,64 +125,119 @@ export type CompleteConnectionAuthorizationInput = Static<typeof CredentialColle
 
 /** Explicit attestation that the admin revoked the OAuth grant in Cloudflare. */
 export const CLOUDFLARE_REVOCATION_CONFIRMED = "confirmed" as const;
-const storageKind = Type.Union([Type.Literal("D1"), Type.Literal("KV"), Type.Literal("R2"), Type.Literal("Queue")]);
+const storageKind = Type.Union([
+  Type.Literal("D1"),
+  Type.Literal("KV"),
+  Type.Literal("R2"),
+  Type.Literal("Queue"),
+]);
 export const WorkerStorageInput = Type.Union([
   Type.Object({ action: Type.Literal("list"), kind: storageKind }, { additionalProperties: false }),
-  Type.Object({
-    action: Type.Literal("create"), kind: storageKind,
-    name: Type.String({ minLength: 1, maxLength: 63, pattern: "^[A-Za-z0-9][A-Za-z0-9_-]*$" }),
-  }, { additionalProperties: false }),
+  Type.Object(
+    {
+      action: Type.Literal("create"),
+      kind: storageKind,
+      name: Type.String({ minLength: 1, maxLength: 63, pattern: "^[A-Za-z0-9][A-Za-z0-9_-]*$" }),
+    },
+    { additionalProperties: false },
+  ),
 ]);
 export type WorkerStorageRequest = Static<typeof WorkerStorageInput>;
-export const WorkerStorageItem = Type.Object({
-  id: Type.String(), name: Type.String(), createdAt: Type.Optional(Type.String()),
-}, { additionalProperties: false });
+export const WorkerStorageItem = Type.Object(
+  {
+    id: Type.String(),
+    name: Type.String(),
+    createdAt: Type.Optional(Type.String()),
+  },
+  { additionalProperties: false },
+);
 export type WorkerStorageOption = Static<typeof WorkerStorageItem>;
 
-const WorkerPreviewInput = Type.Object({
-  buildEnv: Type.Optional(Type.Record(Type.String({ pattern: "^[a-zA-Z_][a-zA-Z0-9_]*$" }),
-    Type.String({ maxLength: 65536 }), { maxProperties: 256, additionalProperties: false })),
-  provider: Type.String({ minLength: 1, maxLength: 64 }),
-  owner: Type.String({ minLength: 1, maxLength: 256 }),
-  repo: Type.String({ minLength: 1, maxLength: 256 }),
-  branch: Type.String({ minLength: 1, maxLength: 256 }),
-  mode: Type.Optional(Type.String({ pattern: "^[a-zA-Z0-9_][a-zA-Z0-9_-]{0,63}$" })),
-  root: Type.String({ maxLength: 1024 }),
-  install: Type.String({ maxLength: 4096 }),
-  build: Type.String({ maxLength: 4096 }),
-}, { additionalProperties: false });
+const WorkerPreviewInput = Type.Object(
+  {
+    buildEnv: Type.Optional(
+      Type.Record(
+        Type.String({ pattern: "^[a-zA-Z_][a-zA-Z0-9_]*$" }),
+        Type.String({ maxLength: 65536 }),
+        { maxProperties: 256, additionalProperties: false },
+      ),
+    ),
+    provider: Type.String({ minLength: 1, maxLength: 64 }),
+    owner: Type.String({ minLength: 1, maxLength: 256 }),
+    repo: Type.String({ minLength: 1, maxLength: 256 }),
+    branch: Type.String({ minLength: 1, maxLength: 256 }),
+    mode: Type.Optional(Type.String({ pattern: "^[a-zA-Z0-9_][a-zA-Z0-9_-]{0,63}$" })),
+    root: Type.String({ maxLength: 1024 }),
+    install: Type.String({ maxLength: 4096 }),
+    build: Type.String({ maxLength: 4096 }),
+  },
+  { additionalProperties: false },
+);
 export type WorkerPreviewRequest = Static<typeof WorkerPreviewInput>;
 
-const WorkerReviewInput = Type.Object({
-  projectId: Type.Optional(Type.String({ minLength: 1, maxLength: 512 })),
-  name: Type.String({ pattern: "^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$" }),
-}, { additionalProperties: false });
+const WorkerReviewInput = Type.Object(
+  {
+    projectId: Type.Optional(Type.String({ minLength: 1, maxLength: 512 })),
+    name: Type.String({ pattern: "^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$" }),
+  },
+  { additionalProperties: false },
+);
 const WorkerReviewOutput = Type.Object({
-  name: Type.String(), version: Type.String(), fingerprint: Type.String(),
-  customDomains: Type.Array(Type.Object({
-    hostname: Type.String(), enabled: Type.Optional(Type.Boolean()), previews: Type.Optional(Type.Boolean()),
-  })),
-  domains: Type.Array(Type.String()), schedules: Type.Array(Type.String()), queues: Type.Array(Type.String()),
-  bindings: Type.Array(Type.Object({ name: Type.String(), type: Type.String(), target: Type.Optional(Type.String()) })),
+  name: Type.String(),
+  version: Type.String(),
+  fingerprint: Type.String(),
+  customDomains: Type.Array(
+    Type.Object({
+      hostname: Type.String(),
+      enabled: Type.Optional(Type.Boolean()),
+      previews: Type.Optional(Type.Boolean()),
+    }),
+  ),
+  domains: Type.Array(Type.String()),
+  schedules: Type.Array(Type.String()),
+  queues: Type.Array(Type.String()),
+  bindings: Type.Array(
+    Type.Object({ name: Type.String(), type: Type.String(), target: Type.Optional(Type.String()) }),
+  ),
   blocked: Type.Array(Type.String()),
-  workersDev: Type.Boolean(), previews: Type.Boolean(),
+  workersDev: Type.Boolean(),
+  previews: Type.Boolean(),
 });
 export type WorkerReviewRequest = Static<typeof WorkerReviewInput>;
 export type ExistingWorkerReview = Static<typeof WorkerReviewOutput>;
 
-const InventoryInput = Type.Object({
-  kind: Type.Union([
-    Type.Literal("Worker"), Type.Literal("D1"), Type.Literal("KV"), Type.Literal("R2"),
-    Type.Literal("Queue"), Type.Literal("DurableObject"), Type.Literal("Hyperdrive"),
-    Type.Literal("Vectorize"), Type.Literal("Workflow"), Type.Literal("Domain"), Type.Literal("Zone"),
-  ]),
-}, { additionalProperties: false });
+const InventoryInput = Type.Object(
+  {
+    kind: Type.Union([
+      Type.Literal("Worker"),
+      Type.Literal("D1"),
+      Type.Literal("KV"),
+      Type.Literal("R2"),
+      Type.Literal("Queue"),
+      Type.Literal("DurableObject"),
+      Type.Literal("Hyperdrive"),
+      Type.Literal("Vectorize"),
+      Type.Literal("Workflow"),
+      Type.Literal("Domain"),
+      Type.Literal("Zone"),
+    ]),
+  },
+  { additionalProperties: false },
+);
 const InventoryOutput = Type.Object({
-  items: Type.Array(Type.Object({
-    id: Type.String(), name: Type.String(), worker: Type.Optional(Type.String()),
-    createdAt: Type.Optional(Type.String()), managed: Type.Optional(Type.Boolean()),
-    ownership: WorkerOwnership,
-  }, { additionalProperties: false })),
+  items: Type.Array(
+    Type.Object(
+      {
+        id: Type.String(),
+        name: Type.String(),
+        worker: Type.Optional(Type.String()),
+        createdAt: Type.Optional(Type.String()),
+        managed: Type.Optional(Type.Boolean()),
+        ownership: WorkerOwnership,
+      },
+      { additionalProperties: false },
+    ),
+  ),
 });
 export type CloudflareInventoryRequest = Static<typeof InventoryInput>;
 export type CloudflareInventory = Static<typeof InventoryOutput>;
@@ -191,7 +246,11 @@ export const CredentialResourceSchemas = {
   workerReview: { action: "admin", input: WorkerReviewInput, output: WorkerReviewOutput },
   cloudflareInventory: { action: "admin", input: InventoryInput, output: InventoryOutput },
   workerPreview: { action: "admin", input: WorkerPreviewInput, output: WorkerPlanSchema },
-  workerStorage: { action: "admin", input: WorkerStorageInput, output: Type.Array(WorkerStorageItem) },
+  workerStorage: {
+    action: "admin",
+    input: WorkerStorageInput,
+    output: Type.Array(WorkerStorageItem),
+  },
   get: { action: "read", output: CredentialSchema },
   update: { action: "admin", input: UpdateCredentialBody, output: CredentialSchema },
   remove: {

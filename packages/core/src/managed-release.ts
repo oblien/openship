@@ -1,4 +1,8 @@
-import { EMPTY_WORKER_SCHEDULE, eventIdentity, type WorkerEventApproval } from "./providers/cloudflare/worker-events";
+import {
+  EMPTY_WORKER_SCHEDULE,
+  eventIdentity,
+  type WorkerEventApproval,
+} from "./providers/cloudflare/worker-events";
 import { gitProviderDefinition } from "./git-providers";
 import { hasProjectRepository, type ProjectGitSource } from "./project-source";
 import { STACKS, type StackId } from "./stacks";
@@ -8,7 +12,11 @@ import type { AwsReleaseDestination } from "./providers/aws/release";
 
 import type { CloudflareReleaseDestination } from "./providers/cloudflare/release";
 export { workerUploadAcknowledged } from "./providers/cloudflare/release";
-export type { CloudflareReleaseDestination, WorkerChange, WorkerPublicationProgress } from "./providers/cloudflare/release";
+export type {
+  CloudflareReleaseDestination,
+  WorkerChange,
+  WorkerPublicationProgress,
+} from "./providers/cloudflare/release";
 
 interface HostingBinding {
   awsRelease?: unknown;
@@ -39,9 +47,29 @@ export type ManagedDestination = NonNullable<ReturnType<typeof managedDestinatio
 export function sameManagedDestination(left: ManagedDestination, right: ManagedDestination) {
   if (left.provider === "cloudflare" && right.provider === "cloudflare") {
     const identity = (value: CloudflareReleaseDestination) =>
-      JSON.stringify([value.reviewRequired, value.linkedWorker?.name, value.linkedWorker?.version, value.linkedWorker?.fingerprint, value.linkedWorker?.secrets, value.wranglerEnv, (value.storage ?? []).map(row =>
-        [row.kind, row.binding, row.target, row.createdAt, row.sourceId, row.sourceName]).sort()]);
-    if (identity(left) !== identity(right) || eventIdentity(left.events) !== eventIdentity(right.events)) return false;
+      JSON.stringify([
+        value.reviewRequired,
+        value.linkedWorker?.name,
+        value.linkedWorker?.version,
+        value.linkedWorker?.fingerprint,
+        value.linkedWorker?.secrets,
+        value.wranglerEnv,
+        (value.storage ?? [])
+          .map((row) => [
+            row.kind,
+            row.binding,
+            row.target,
+            row.createdAt,
+            row.sourceId,
+            row.sourceName,
+          ])
+          .sort(),
+      ]);
+    if (
+      identity(left) !== identity(right) ||
+      eventIdentity(left.events) !== eventIdentity(right.events)
+    )
+      return false;
   }
   return (
     left.provider === right.provider &&
@@ -104,8 +132,13 @@ export interface ManagedAppBuildInput extends ProjectGitSource {
 }
 
 export function managedAppBuildIssue(input: ManagedAppBuildInput) {
-  if (input.source !== "git" || input.localPath || !hasProjectRepository(input) ||
-      !gitProviderDefinition(input.gitProvider)?.capabilities.buildCheckout) return "requiresGit";
+  if (
+    input.source !== "git" ||
+    input.localPath ||
+    !hasProjectRepository(input) ||
+    !gitProviderDefinition(input.gitProvider)?.capabilities.buildCheckout
+  )
+    return "requiresGit";
   if (input.build === "dockerfile") return "noDockerfile";
   if (input.roles?.length) return "noRoles";
   if (input.releaseCommands?.length) return "noReleaseCommands";
@@ -137,10 +170,20 @@ export function cloudflareFrameworkIssue(
       return "Choose a web workload for this Cloudflare Worker.";
     if (release.linkedWorker && hasWorkerObjects(release))
       return "Use a new Worker for Durable Objects. Linked Workers cannot add Durable Object classes.";
-    if (release.linkedWorker && (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(release.linkedWorker.name) ||
-        !release.linkedWorker.version || !/^[a-f0-9]{64}$/.test(release.linkedWorker.fingerprint)))
+    if (
+      release.linkedWorker &&
+      (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(release.linkedWorker.name) ||
+        !release.linkedWorker.version ||
+        !/^[a-f0-9]{64}$/.test(release.linkedWorker.fingerprint))
+    )
       return "Review and approve the existing Worker before deployment.";
-  } else if (release?.reviewRequired || release?.linkedWorker || release?.wranglerEnv || release?.storage || release?.events) {
+  } else if (
+    release?.reviewRequired ||
+    release?.linkedWorker ||
+    release?.wranglerEnv ||
+    release?.storage ||
+    release?.events
+  ) {
     return "Select the Cloudflare Worker framework to use Wrangler settings.";
   }
 }
@@ -159,7 +202,9 @@ export function projectLifecycleCapabilities(
   if (isProviderManagedRelease(project)) {
     const release = project.cloudflareRelease;
     const events = release && typeof release === "object" && "events" in release && release.events;
-    const httpOnly = !events || eventIdentity(events as WorkerEventApproval) === eventIdentity(EMPTY_WORKER_SCHEDULE);
+    const httpOnly =
+      !events ||
+      eventIdentity(events as WorkerEventApproval) === eventIdentity(EMPTY_WORKER_SCHEDULE);
     return { toggle: !!project.activeDeploymentId && httpOnly, managedDelivery: true };
   }
   const supported =

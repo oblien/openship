@@ -96,9 +96,12 @@ export async function cloudflareList<T>(token: string, path: string, perPage = 1
     result.push(...body.result);
     // A short page cannot prove absence if the API advertises more pages.
     const info = body.result_info;
-    if (info?.total_pages !== undefined
-      ? page < info.total_pages
-      : body.result.length >= (info?.per_page || perPage)) continue;
+    if (
+      info?.total_pages !== undefined
+        ? page < info.total_pages
+        : body.result.length >= (info?.per_page || perPage)
+    )
+      continue;
     if (info?.total_count !== undefined && result.length < info.total_count)
       throw new CloudflareApiError(502, "The API returned an incomplete list. Try again.");
     return result;

@@ -16,7 +16,7 @@ Self-hosted OpenShip builds the selected Git commit in a disposable Docker conta
 | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Static site or SPA | The selected output directory as [Workers Static Assets](https://developers.cloudflare.com/workers/static-assets/). Use a dedicated directory such as `dist` for built sites. Keep private files outside the published directory.                                    |
 | Node.js HTTP app   | A bundled JavaScript entry point wrapped with Cloudflare's [Node HTTP handler](https://developers.cloudflare.com/workers/runtime-apis/nodejs/http/). Listen on `process.env.PORT`. Use the startup file override for a compiled entry point that cannot be inferred. |
-| Native Worker | A JavaScript or TypeScript module with a default export that handles `fetch`. Select **Cloudflare Worker** and the Cloudflare destination. No server start command is needed. |
+| Native Worker      | A JavaScript or TypeScript module with a default export that handles `fetch`. Select **Cloudflare Worker** and the Cloudflare destination. No server start command is needed.                                                                                        |
 | Next.js            | OpenShip runs the vinext migration and compatibility check in the temporary checkout, then bundles the Worker and browser assets. Projects already configured with OpenNext keep that adapter. OpenShip never pushes conversion changes to the repository.           |
 
 Cloudflare's [Next.js guide](https://developers.cloudflare.com/workers/framework-guides/web-apps/nextjs/) labels vinext beta. Exercise your application's dynamic routes, middleware and image handling before switching a production hostname. Applications requiring native Node add-ons, durable local files, additional custom Worker bindings, multiple services or long-running background processes may require changes or a server destination.
@@ -35,11 +35,11 @@ Open the connected Cloudflare account in **Providers**. Administrators can filte
 
 Choose the connection that fits how you intend to manage the Worker.
 
-| Goal | Where to start | What happens |
-| --- | --- | --- |
-| Inspect a running Worker or switch to a version already in Cloudflare | Import a Cloudflare deployment and choose **Worker** | Importing leaves code, domains and traffic in place. For eligible Workers, **Deploy a version** moves all traffic to the selected version after confirmation. |
-| Publish code from Git to an existing Worker | Choose a native Worker repository and select **Connect an existing Worker** | The first approved deployment replaces the running code and configuration. |
-| Find the project controlling a Worker | Check **Providers** or the Cloudflare import list | **Git deployment** and **Imported project** identify the owner. Select the row in the import list to open the existing project. |
+| Goal                                                                  | Where to start                                                              | What happens                                                                                                                                                  |
+| --------------------------------------------------------------------- | --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Inspect a running Worker or switch to a version already in Cloudflare | Import a Cloudflare deployment and choose **Worker**                        | Importing leaves code, domains and traffic in place. For eligible Workers, **Deploy a version** moves all traffic to the selected version after confirmation. |
+| Publish code from Git to an existing Worker                           | Choose a native Worker repository and select **Connect an existing Worker** | The first approved deployment replaces the running code and configuration.                                                                                    |
+| Find the project controlling a Worker                                 | Check **Providers** or the Cloudflare import list                           | **Git deployment** and **Imported project** identify the owner. Select the row in the import list to open the existing project.                               |
 
 Within an OpenShip organization, two credentials for the same Cloudflare account share the same Worker ownership checks. To move an imported Worker to Git, open the imported project's **Settings**, choose **Unlink project**, then refresh the Git picker and review the replacement. Unlinking removes the imported project from OpenShip and leaves the live Worker, data and domains in Cloudflare.
 
@@ -98,11 +98,11 @@ Switching branches keeps the saved Worker framework and destination. A Git deplo
 
 OpenShip reads the Wrangler file in the selected project directory during import. The plan is a preview. It does not run project code, look up resources in Cloudflare, change the repository or provision anything. Changing the environment updates the preview. For example, a top-level KV binding does not apply to `staging` unless that environment also declares it. See [Wrangler environment configuration](https://developers.cloudflare.com/workers/wrangler/configuration/#non-inheritable-keys).
 
-| Proposed action | Meaning |
-| --- | --- |
-| **Create** | D1 or KV has no ID, or R2 has no bucket name. Check whether the resource already exists before creating one. |
+| Proposed action    | Meaning                                                                                                                       |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------- |
+| **Create**         | D1 or KV has no ID, or R2 has no bucket name. Check whether the resource already exists before creating one.                  |
 | **Check existing** | The file supplies a D1 or KV ID, bucket name, producer queue name or service name. Availability and ownership are unverified. |
-| **Review** | A Durable Object, queue consumer or cron schedule needs additional setup. |
+| **Review**         | A Durable Object, queue consumer or cron schedule needs additional setup.                                                     |
 
 ### Connect D1, KV and R2
 
@@ -122,11 +122,11 @@ R2 supports default-jurisdiction buckets only. OpenShip backup buckets are exclu
 
 In **Worker resources**, select the environment and expand **Wrangler event configuration**. Review the queue names, consumer settings, UTC schedules and Durable Object classes. Click **Approve events** before deployment. Approval is tied to this project's configuration. Changing the draft account or environment clears it. After a verified deployment, administrators can review changes to queue mappings, consumers and schedules in the same project. Durable Object declarations must stay fixed.
 
-| Wrangler declaration | What happens |
-| --- | --- |
-| `queues.producers` and `queues.consumers` | Choose an existing queue or create one in the selected account. Creation is immediate. A producer and consumer referring to the same name share one selection. The actual queue can have a different name. Map distinct queue names to distinct Cloudflare queues. OpenShip verifies both its ID and name on redeploy. |
-| `triggers.crons` | OpenShip registers [UTC schedules](https://developers.cloudflare.com/workers/configuration/cron-triggers/) for the Worker's `scheduled` handler. It refuses to replace a conflicting schedule. |
-| `durable_objects.bindings` | Export each local class in the Worker and declare it in [Wrangler exports](https://developers.cloudflare.com/durable-objects/reference/durable-objects-migrations/) with `type: "durable-object"` and `storage: "sqlite"`. Alternatively use creation-only migrations with unique tags and `new_sqlite_classes` or `new_classes`. OpenShip sends the migration steps on initial publication only. |
+| Wrangler declaration                      | What happens                                                                                                                                                                                                                                                                                                                                                                                      |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `queues.producers` and `queues.consumers` | Choose an existing queue or create one in the selected account. Creation is immediate. A producer and consumer referring to the same name share one selection. The actual queue can have a different name. Map distinct queue names to distinct Cloudflare queues. OpenShip verifies both its ID and name on redeploy.                                                                            |
+| `triggers.crons`                          | OpenShip registers [UTC schedules](https://developers.cloudflare.com/workers/configuration/cron-triggers/) for the Worker's `scheduled` handler. It refuses to replace a conflicting schedule.                                                                                                                                                                                                    |
+| `durable_objects.bindings`                | Export each local class in the Worker and declare it in [Wrangler exports](https://developers.cloudflare.com/durable-objects/reference/durable-objects-migrations/) with `type: "durable-object"` and `storage: "sqlite"`. Alternatively use creation-only migrations with unique tags and `new_sqlite_classes` or `new_classes`. OpenShip sends the migration steps on initial publication only. |
 
 Named environments inherit Durable Object migrations or exports unless overridden. Namespace bindings belong to the selected environment. Review all listed classes, including inherited classes that have no binding in that environment. Approving the deployment can create those classes, and OpenShip protects their state when you try to remove the project.
 

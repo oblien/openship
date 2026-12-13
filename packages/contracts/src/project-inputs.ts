@@ -592,9 +592,11 @@ export const EnsureProjectBody = Type.Composite([
     ),
     // Corrections compare the exact selections loaded by the administrator.
     expectedWorkerDraft: Type.Optional(CloudflareReleaseDestinationSchema),
-    expectDraft: Type.Optional(Type.Boolean({
-      description: "Reject this update if the saved project has already started a deployment.",
-    })),
+    expectDraft: Type.Optional(
+      Type.Boolean({
+        description: "Reject this update if the saved project has already started a deployment.",
+      }),
+    ),
     deploymentEnvironment: Type.Optional(
       Type.Union(EnvironmentEnum.anyOf, {
         description:

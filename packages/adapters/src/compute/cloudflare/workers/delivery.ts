@@ -55,11 +55,20 @@ export async function currentDeployment(token: string, path: string) {
 
 // Script tags establish ownership, but a rollback or split deployment can
 // change the code serving traffic without changing the script's settings.
-export async function servingVersion(api: WorkerTransport, id: string, revision: string, pinned?: string) {
+export async function servingVersion(
+  api: WorkerTransport,
+  id: string,
+  revision: string,
+  pinned?: string,
+) {
   const { current } = await currentDeployment(api.token, api.script(id));
   const [route] = current.versions;
   if (current.versions.length !== 1 || route?.percentage !== 100 || !route.version_id)
-    throw new AppError("Confirm a single Worker version serves all traffic in Cloudflare.", 409, "HOSTING_RELEASE_MISMATCH");
+    throw new AppError(
+      "Confirm a single Worker version serves all traffic in Cloudflare.",
+      409,
+      "HOSTING_RELEASE_MISMATCH",
+    );
   const versionId = route.version_id;
   if (pinned) {
     if (versionId !== pinned) throw changed();
@@ -69,11 +78,19 @@ export async function servingVersion(api: WorkerTransport, id: string, revision:
   // deployment and prove it belongs to this upload before saving its ID.
   const version = await cloudflareFetch<{ id: string; annotations?: Record<string, string> }>(
     api.token,
-    "/accounts/" + api.account + "/workers/workers/" + api.name(id) + "/versions/" + encodeURIComponent(versionId),
+    "/accounts/" +
+      api.account +
+      "/workers/workers/" +
+      api.name(id) +
+      "/versions/" +
+      encodeURIComponent(versionId),
   );
   if (version?.id !== versionId || version.annotations?.["workers/tag"] !== revision)
-    throw new AppError("Cloudflare could not confirm the uploaded Worker version. Check deployments before retrying.",
-      409, "HOSTING_RELEASE_MISMATCH");
+    throw new AppError(
+      "Cloudflare could not confirm the uploaded Worker version. Check deployments before retrying.",
+      409,
+      "HOSTING_RELEASE_MISMATCH",
+    );
   return versionId;
 }
 

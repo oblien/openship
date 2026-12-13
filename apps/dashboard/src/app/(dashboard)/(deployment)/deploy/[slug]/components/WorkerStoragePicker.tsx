@@ -7,9 +7,17 @@ import { useI18n } from "@/components/i18n-provider";
 import { Button } from "@/components/ui/button";
 import { CustomSelect } from "@/components/ui/CustomSelect";
 import { Input } from "@/components/ui/input";
+import { getApiErrorMessage } from "@/lib/api/client";
 import { credentialsApi } from "@/lib/api/credentials";
 
-export function WorkerStoragePicker({ credentialId, kind, binding, sourceName, target, onSelect }: {
+export function WorkerStoragePicker({
+  credentialId,
+  kind,
+  binding,
+  sourceName,
+  target,
+  onSelect,
+}: {
   credentialId: string;
   kind: WorkerStorageBinding["kind"] | "Queue";
   binding: string;
@@ -29,7 +37,9 @@ export function WorkerStoragePicker({ credentialId, kind, binding, sourceName, t
   const select = useRef<typeof onSelect | null>(null);
   useLayoutEffect(() => {
     select.current = onSelect;
-    return () => { select.current = null; };
+    return () => {
+      select.current = null;
+    };
   }, [onSelect]);
 
   async function request(input: WorkerStorageRequest) {
@@ -45,50 +55,109 @@ export function WorkerStoragePicker({ credentialId, kind, binding, sourceName, t
         setCreating(false);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : copy.failed);
+      setError(getApiErrorMessage(err, copy.failed));
     } finally {
       setPending(false);
     }
   }
-  const valid = kind === "R2" ? validWorkerStorageTarget(kind, name) : /^[A-Za-z0-9][A-Za-z0-9_-]{0,62}$/.test(name);
+  const valid =
+    kind === "R2"
+      ? validWorkerStorageTarget(kind, name)
+      : /^[A-Za-z0-9][A-Za-z0-9_-]{0,62}$/.test(name);
   return (
     <div className="w-full space-y-2" aria-busy={pending}>
-      {created && created.id === target && kind !== "Queue" && created.name !== target && created.name !== sourceName && !items && (
-        <p className="font-medium" dir="auto">{created.name}</p>
-      )}
+      {created &&
+        created.id === target &&
+        kind !== "Queue" &&
+        created.name !== target &&
+        created.name !== sourceName &&
+        !items && (
+          <p className="font-medium" dir="auto">
+            {created.name}
+          </p>
+        )}
       <div className="flex flex-wrap gap-2">
-        <Button type="button" size="sm" variant="secondary" disabled={pending}
-          onClick={() => { setCreating(false); void request({ action: "list", kind }); }}>
+        <Button
+          type="button"
+          size="sm"
+          variant="secondary"
+          disabled={pending}
+          onClick={() => {
+            setCreating(false);
+            void request({ action: "list", kind });
+          }}
+        >
           {items && !creating ? copy.refresh : copy.existing}
         </Button>
-        <Button type="button" size="sm" variant="secondary" disabled={pending}
-          onClick={() => { setCreating(!creating); setError(""); }}>
+        <Button
+          type="button"
+          size="sm"
+          variant="secondary"
+          disabled={pending}
+          onClick={() => {
+            setCreating(!creating);
+            setError("");
+          }}
+        >
           {copy.newResource}
         </Button>
       </div>
       {creating ? (
         <div className="space-y-2">
-          <Input variant="filled" aria-label={copy.name + " · " + binding} placeholder={copy.name}
-            value={name} maxLength={63} disabled={pending} onChange={e => setName(e.target.value)} />
+          <Input
+            variant="filled"
+            aria-label={copy.name + " · " + binding}
+            placeholder={copy.name}
+            value={name}
+            maxLength={63}
+            disabled={pending}
+            onChange={(e) => setName(e.target.value)}
+          />
           {name && !valid && (
             <p className="text-xs text-danger" dir="ltr">
               {kind === "R2" ? "a–z, 0–9, - (3–63)" : "a–z, A–Z, 0–9, _, - (1–63)"}
             </p>
           )}
-          <p className="text-xs text-muted-foreground">{kind === "Queue" ? copy.queueWarning : copy.warning}</p>
-          <Button type="button" size="sm" disabled={pending || !valid}
-            onClick={() => void request({ action: "create", kind, name })}>{copy.create} {kind}</Button>
+          <p className="text-xs text-muted-foreground">
+            {kind === "Queue" ? copy.queueWarning : copy.warning}
+          </p>
+          <Button
+            type="button"
+            size="sm"
+            disabled={pending || !valid}
+            onClick={() => void request({ action: "create", kind, name })}
+          >
+            {copy.create} {kind}
+          </Button>
         </div>
-      ) : items && (items.length ? (
-        <CustomSelect variant="filled" aria-label={copy.existing + " · " + binding}
-          value={target ?? ""} placeholder={copy.existing} disabled={pending}
-          options={items.map(item => ({ label: item.name, value: item.id, description: item.id !== item.name ? item.id : undefined }))}
-          onChange={id => {
-            const item = items.find(item => item.id === id);
-            if (item) onSelect(id, item.name, item.createdAt);
-          }} />
-      ) : <p className="text-muted-foreground">{copy.empty}</p>)}
-      {error && <p role="alert" className="text-danger">{error}</p>}
+      ) : (
+        items &&
+        (items.length ? (
+          <CustomSelect
+            variant="filled"
+            aria-label={copy.existing + " · " + binding}
+            value={target ?? ""}
+            placeholder={copy.existing}
+            disabled={pending}
+            options={items.map((item) => ({
+              label: item.name,
+              value: item.id,
+              description: item.id !== item.name ? item.id : undefined,
+            }))}
+            onChange={(id) => {
+              const item = items.find((item) => item.id === id);
+              if (item) onSelect(id, item.name, item.createdAt);
+            }}
+          />
+        ) : (
+          <p className="text-muted-foreground">{copy.empty}</p>
+        ))
+      )}
+      {error && (
+        <p role="alert" className="text-danger">
+          {error}
+        </p>
+      )}
     </div>
   );
 }

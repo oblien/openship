@@ -22,12 +22,21 @@ describe("resolveProjectInfo", () => {
     const path = await mkdtemp(join(tmpdir(), "openship-worker-source-"));
     tempDirs.push(path);
     await mkdir(join(path, "api"));
-    await writeFile(join(path, "api/wrangler.toml"), 'main = "index.ts"\ncompatibility_date = "2026-07-01"');
-    await writeFile(join(path, "api/index.ts"), "export default { fetch() { return new Response('ok') } }");
+    await writeFile(
+      join(path, "api/wrangler.toml"),
+      'main = "index.ts"\ncompatibility_date = "2026-07-01"',
+    );
+    await writeFile(
+      join(path, "api/index.ts"),
+      "export default { fetch() { return new Response('ok') } }",
+    );
     const info = await resolveProjectInfo({ source: "local", path, rootDirectory: "api" });
     expect(info).toMatchObject({
-      stack: "cloudflare-worker", rootDirectory: "api", workloadType: "web",
-      installCommand: "", startCommand: "",
+      stack: "cloudflare-worker",
+      rootDirectory: "api",
+      workloadType: "web",
+      installCommand: "",
+      startCommand: "",
     });
   });
 
@@ -36,15 +45,24 @@ describe("resolveProjectInfo", () => {
     tempDirs.push(path);
     await mkdir(join(path, "api"));
     await writeFile(join(path, "wrangler.json"), "{}");
-    await writeFile(join(path, "api/wrangler.toml"), [
-      'main = "index.ts"', 'compatibility_date = "2026-07-01"',
-      '[vars]', 'TOKEN = "private-value"', '[[kv_namespaces]]', 'binding = "CACHE"',
-    ].join("\n"));
+    await writeFile(
+      join(path, "api/wrangler.toml"),
+      [
+        'main = "index.ts"',
+        'compatibility_date = "2026-07-01"',
+        "[vars]",
+        'TOKEN = "private-value"',
+        "[[kv_namespaces]]",
+        'binding = "CACHE"',
+      ].join("\n"),
+    );
     const info = await resolveProjectInfo({ source: "local", path, rootDirectory: "api" });
     const plan = projectInfoToPublicResponse(info).workerPlan;
     expect(plan).toMatchObject({
       file: "wrangler.toml",
-      environments: [{ environment: "", resources: [{ kind: "KV", binding: "CACHE", action: "create" }] }],
+      environments: [
+        { environment: "", resources: [{ kind: "KV", binding: "CACHE", action: "create" }] },
+      ],
     });
     expect(projectInfoToScanResponse(info).workerPlan).toEqual(plan);
     expect(JSON.stringify(plan)).not.toContain("private-value");

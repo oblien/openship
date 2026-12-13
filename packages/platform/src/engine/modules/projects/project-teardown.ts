@@ -391,8 +391,15 @@ async function teardownProjectLocked(
     if (release && project.activeDeploymentId) {
       const active = await findActiveDeployment(project);
       const snapshot = active?.meta as DeploymentConfigSnapshot | undefined;
-      if (snapshot?.workerChange?.previous.events?.config.queues?.consumers?.length && snapshot.cloudflareProgress?.stage === "incomplete")
-        throw new AppError("Redeploy to complete Worker setup before removing the project.", 409, "WORKER_EVENT_CONFLICT");
+      if (
+        snapshot?.workerChange?.previous.events?.config.queues?.consumers?.length &&
+        snapshot.cloudflareProgress?.stage === "incomplete"
+      )
+        throw new AppError(
+          "Redeploy to complete Worker setup before removing the project.",
+          409,
+          "WORKER_EVENT_CONFLICT",
+        );
     }
     if (release && !release.linkedWorker) {
       const { resolveCloudAccount } = await import("../credentials/cloud-account");
@@ -959,7 +966,11 @@ async function stepRuntimeCleanup(
     if (destination.provider === "cloudflare" && destination.linkedWorker) {
       // An imported script and all of its routes and triggers outlive the
       // project. Never fall through to the managed Worker DELETE path.
-      push({ step: "runtime_cleanup", status: "ok", details: "Preserved the linked Worker and its resources in Cloudflare." });
+      push({
+        step: "runtime_cleanup",
+        status: "ok",
+        details: "Preserved the linked Worker and its resources in Cloudflare.",
+      });
       return { orphans: [], forceOrphanEligible: false };
     }
     try {
@@ -973,7 +984,8 @@ async function stepRuntimeCleanup(
       };
       if (capabilities.provider === "cloudflare")
         await capabilities.removeRelease(project.id, project.cloudflareRelease?.events);
-      else if (kind === "compose") await capabilities.removeRelease(project.id, kind, onProgress, wipeVolumes);
+      else if (kind === "compose")
+        await capabilities.removeRelease(project.id, kind, onProgress, wipeVolumes);
       else await capabilities.removeRelease(project.id, kind, onProgress);
       push({ step: "runtime_cleanup", status: "ok", details: "Removed the managed application and its provider resources." });
     } catch (error) {

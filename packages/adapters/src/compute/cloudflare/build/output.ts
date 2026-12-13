@@ -41,22 +41,32 @@ function record(value: unknown): value is Record<string, unknown> {
 function nativeSettings(value: unknown): NativeSettings {
   if (!record(value)) throw new Error("Missing native Worker configuration.");
   const { compatibilityDate, compatibilityFlags, vars, assets, observability } = value;
-  if (typeof compatibilityDate !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(compatibilityDate) ||
-      !Array.isArray(compatibilityFlags) || compatibilityFlags.some(flag =>
-        typeof flag !== "string" || !/^[a-zA-Z0-9_]+$/.test(flag)) ||
-      !record(vars) || Object.keys(vars).some(name => !WORKER_VARIABLE_NAME.test(name)))
+  if (
+    typeof compatibilityDate !== "string" ||
+    !/^\d{4}-\d{2}-\d{2}$/.test(compatibilityDate) ||
+    !Array.isArray(compatibilityFlags) ||
+    compatibilityFlags.some((flag) => typeof flag !== "string" || !/^[a-zA-Z0-9_]+$/.test(flag)) ||
+    !record(vars) ||
+    Object.keys(vars).some((name) => !WORKER_VARIABLE_NAME.test(name))
+  )
     throw new WorkerOutputError("Invalid native Worker compatibility settings or variables.");
   const result: NativeSettings = { compatibilityDate, compatibilityFlags, vars };
   if (assets !== undefined) {
     if (!record(assets)) throw new Error("Invalid native Worker assets.");
     const { binding, run_worker_first, html_handling, not_found_handling } = assets;
-    if ((binding !== undefined && (typeof binding !== "string" || !WORKER_VARIABLE_NAME.test(binding))) ||
-        (run_worker_first !== undefined && typeof run_worker_first !== "boolean" &&
-          (!Array.isArray(run_worker_first) || run_worker_first.some(p => typeof p !== "string"))) ||
-        (html_handling !== undefined && typeof html_handling !== "string") ||
-        (not_found_handling !== undefined && typeof not_found_handling !== "string"))
+    if (
+      (binding !== undefined &&
+        (typeof binding !== "string" || !WORKER_VARIABLE_NAME.test(binding))) ||
+      (run_worker_first !== undefined &&
+        typeof run_worker_first !== "boolean" &&
+        (!Array.isArray(run_worker_first) ||
+          run_worker_first.some((p) => typeof p !== "string"))) ||
+      (html_handling !== undefined && typeof html_handling !== "string") ||
+      (not_found_handling !== undefined && typeof not_found_handling !== "string")
+    )
       throw new WorkerOutputError("Invalid native Worker asset routing.");
-    if (binding && Object.hasOwn(vars, binding)) throw new Error("Duplicate Worker assets binding.");
+    if (binding && Object.hasOwn(vars, binding))
+      throw new Error("Duplicate Worker assets binding.");
     result.assets = { binding, run_worker_first, html_handling, not_found_handling };
   }
   if (observability !== undefined) {
@@ -109,12 +119,19 @@ const moduleTypes: Record<string, string> = {
 
 // Read an untrusted, length-delimited manifest followed by the raw bytes. No
 // repository or archive paths are ever extracted onto the controller.
-export function decodeOutput(raw: Buffer, kind: WorkerBuildKind, mode?: string): CloudflareBuildOutput {
+export function decodeOutput(
+  raw: Buffer,
+  kind: WorkerBuildKind,
+  mode?: string,
+): CloudflareBuildOutput {
   const end = raw.indexOf(10);
   if (end < 0 || end > 4 * 1024 ** 2 || raw.length > MAX_OUTPUT_BYTES)
     throw new Error("Invalid Cloudflare build output.");
-  const { files, mainModule, compatibilityDate, spa, native, cli, multipleWorkers } = JSON.parse(raw.toString("utf8", 0, end));
-  if (kind === "cf" && multipleWorkers) throw new WorkerOutputError("Select a single default Worker project.");
+  const { files, mainModule, compatibilityDate, spa, native, cli, multipleWorkers } = JSON.parse(
+    raw.toString("utf8", 0, end),
+  );
+  if (kind === "cf" && multipleWorkers)
+    throw new WorkerOutputError("Select a single default Worker project.");
   if (!Array.isArray(files) || files.length > 22000)
     throw new Error("Invalid Cloudflare build manifest.");
   const vinext = kind === "vinext";
@@ -175,14 +192,27 @@ export function decodeOutput(raw: Buffer, kind: WorkerBuildKind, mode?: string):
       if (config) {
         // Cloudflare Vite emits partial manifests. Only JavaScript and
         // source maps have implicit types. Other files need explicit entries.
-        const entry = Object.hasOwn(config.modules, path) ? config.modules[path] :
-          config.partial && /\.m?js$/.test(path) ? { type: "esm" } :
-          config.partial && path.endsWith(".map") ? { type: "sourcemap" } : undefined;
+        const entry = Object.hasOwn(config.modules, path)
+          ? config.modules[path]
+          : config.partial && /\.m?js$/.test(path)
+            ? { type: "esm" }
+            : config.partial && path.endsWith(".map")
+              ? { type: "sourcemap" }
+              : undefined;
         const type = entry && typeof entry === "object" && "type" in entry ? entry.type : undefined;
         if (type === "sourcemap" && path.endsWith(".map")) continue;
-        const mime = type === "esm" ? "application/javascript+module" : (type === "cjs" || type === "commonjs") ? "application/javascript"
-          : (type === "wasm" || type === "compiled-wasm") ? "application/wasm" : type === "text" ? "text/plain"
-          : type === "data" ? "application/octet-stream" : undefined;
+        const mime =
+          type === "esm"
+            ? "application/javascript+module"
+            : type === "cjs" || type === "commonjs"
+              ? "application/javascript"
+              : type === "wasm" || type === "compiled-wasm"
+                ? "application/wasm"
+                : type === "text"
+                  ? "text/plain"
+                  : type === "data"
+                    ? "application/octet-stream"
+                    : undefined;
         if (!mime) throw new WorkerOutputError("Unsupported or undeclared Cloudflare module.");
         result.modules.push({ name: path, contentType: mime, bytes });
       } else result.modules.push({ name: path, contentType, bytes });
@@ -196,10 +226,13 @@ export function decodeOutput(raw: Buffer, kind: WorkerBuildKind, mode?: string):
   }
   // The builder deliberately omits source maps. They never enter the
   // Worker module set or public assets, even with observability enabled.
-  if (config && Object.entries(config.modules).some(([name, entry]) => {
-    if (name.endsWith(".map") && record(entry) && entry.type === "sourcemap") return false;
-    return !seen.has("true:" + name);
-  }))
+  if (
+    config &&
+    Object.entries(config.modules).some(([name, entry]) => {
+      if (name.endsWith(".map") && record(entry) && entry.type === "sourcemap") return false;
+      return !seen.has("true:" + name);
+    })
+  )
     throw new WorkerOutputError("Cloudflare bundle is missing a declared module.");
   if (offset !== raw.length) throw new Error("Unexpected data in Cloudflare build output.");
   if (result.native && !!result.native.assets !== !!result.assets.length)

@@ -571,7 +571,8 @@ export function ProviderImportWizard({
                           )}
                         </span>
                         <span className="max-w-[40%] text-xs text-muted-foreground [overflow-wrap:anywhere]">
-                          {workerOwnerLabel(item, t.deploy.workerPlan) ?? (item.projectId ? copy.linked : item.status)}
+                          {workerOwnerLabel(item, t.deploy.workerPlan) ??
+                            (item.projectId ? copy.linked : item.status)}
                         </span>
                         {unavailable ? null : busy === item.id ? (
                           <Icon name="spinner" className="size-4 animate-spin" />

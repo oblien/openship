@@ -113,7 +113,9 @@ export const bundleNative = prelude + nativeBundle;
 
 // cf evaluates TypeScript and build plugins only in the disposable container.
 // The CLI never receives publication credentials or the selected account.
-export const bundleCli = prelude + String.raw`
+export const bundleCli =
+  prelude +
+  String.raw`
 confined(root, "cloudflare.config.ts");
 // Prefer the nearest workspace installation, including intermediate roots.
 let bin;
@@ -156,7 +158,6 @@ if (fs.existsSync(directory)) {
 }
 run(bin, ["build", ...(cfg.wranglerEnv ? ["--mode", cfg.wranglerEnv] : [])]);
 `;
-
 
 export const bundle =
   prelude +

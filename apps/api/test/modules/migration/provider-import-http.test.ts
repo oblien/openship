@@ -7,7 +7,10 @@ import { db, schema, repos, seedOwner } from "../jobs/_harness";
 import { mintPatToken } from "@repo/platform/engine/lib/pat";
 import { Hono } from "hono";
 import { afterEach, expect, it, vi } from "vitest";
-import { updateCredential, writeCredentialSecrets } from "@repo/platform/engine/modules/credentials/credential.service";
+import {
+  updateCredential,
+  writeCredentialSecrets,
+} from "@repo/platform/engine/modules/credentials/credential.service";
 import { credentialRoutes } from "../../../src/modules/credentials/credential.routes";
 import { migrationRoutes } from "../../../src/modules/migration/migration.routes";
 import { projectRoutes } from "../../../src/modules/projects/project.routes";
@@ -321,9 +324,9 @@ async function workerFixture() {
     const result = {
       scripts: [{ id: "shop", tag: "stable", tags }],
       "scripts/shop/settings": { tags, bindings: [] },
-      "scripts/shop/deployments": { deployments: [
-        { id: "current", versions: [{ version_id: "live", percentage: 100 }] },
-      ] },
+      "scripts/shop/deployments": {
+        deployments: [{ id: "current", versions: [{ version_id: "live", percentage: 100 }] }],
+      },
       "scripts/shop/subdomain": { enabled: false },
       "scripts/shop/versions": { items: [{ id: "old" }] },
       domains: [],
@@ -331,17 +334,32 @@ async function workerFixture() {
     if (!result || init?.method === "POST") throw new Error("Unexpected Worker request");
     return Response.json({ success: true, result });
   });
-  const git = (name = "git-shop", credentialId = second.id) => ensureProject({
-    name, framework: "cloudflare-worker", gitOwner: "acme", gitRepo: "shop", gitBranch: "main",
-    gitProvider: "github", projectType: "app", hasServer: true, hasBuild: true, publicEndpoints: [],
-    cloudflareRelease: {
-      credentialId, kind: "node",
-      linkedWorker: { name: "shop", version: "live", fingerprint: "a".repeat(64) },
-    },
-  }, orgId, ctx);
+  const git = (name = "git-shop", credentialId = second.id) =>
+    ensureProject(
+      {
+        name,
+        framework: "cloudflare-worker",
+        gitOwner: "acme",
+        gitRepo: "shop",
+        gitBranch: "main",
+        gitProvider: "github",
+        projectType: "app",
+        hasServer: true,
+        hasBuild: true,
+        publicEndpoints: [],
+        cloudflareRelease: {
+          credentialId,
+          kind: "node",
+          linkedWorker: { name: "shop", version: "live", fingerprint: "a".repeat(64) },
+        },
+      },
+      orgId,
+      ctx,
+    );
   const review = await post(auth, "review", resource);
   expect(review.status).toBe(200);
-  const importWorker = () => post(auth, "import", { ...resource, name: "import-shop", proof: review.data.proof });
+  const importWorker = () =>
+    post(auth, "import", { ...resource, name: "import-shop", proof: review.data.proof });
   return { git, auth, orgId, source, resource, importWorker, capabilities, fetcher, tags };
 }
 
@@ -351,8 +369,10 @@ it("routes an import to the Git owner and rejects a previously reviewed import a
   expect((await post(auth, "inventory", source)).data[0].projectId).toBe(project_id);
   expect((await post(auth, "review", resource)).status).toBe(409);
   expect((await importWorker()).status).toBe(409);
-  expect((await capabilities.cloudflareInventory({ kind: "Worker" })).items[0])
-    .toMatchObject({ managed: true, ownership: "git" });
+  expect((await capabilities.cloudflareInventory({ kind: "Worker" })).items[0]).toMatchObject({
+    managed: true,
+    ownership: "git",
+  });
   await expect(git("duplicate")).rejects.toMatchObject({ statusCode: 409 });
   const other = await connect(orgId, "on", "Other account", "b".repeat(32));
   expect((await git("other-shop", other.id)).created).toBe(true);
@@ -364,8 +384,10 @@ it("prevents direct Git adoption until the imported Worker is unlinked", async (
   expect(linked.status).toBe(200);
   const projectId = linked.data.projectId;
   const identity = (await repos.project.findById(projectId))!.providerImport!.identity;
-  expect((await capabilities.cloudflareInventory({ kind: "Worker" })).items[0])
-    .toMatchObject({ managed: true, ownership: "import" });
+  expect((await capabilities.cloudflareInventory({ kind: "Worker" })).items[0]).toMatchObject({
+    managed: true,
+    ownership: "import",
+  });
   await expect(capabilities.workerReview("shop")).rejects.toMatchObject({ statusCode: 409 });
   await expect(git()).rejects.toMatchObject({ statusCode: 409 });
   expect((await post(auth, "unlink", { projectId, identity })).status).toBe(200);
@@ -380,8 +402,18 @@ it("refuses an external ownership tag on review and when applying a signed versi
   const controls = await post(auth, "controls", link);
   expect(controls.data.controls).toHaveLength(1);
   tags.push("openship-site-" + "a".repeat(32));
-  expect((await post(auth, "change", { ...link, kind: "release", target: "shop", value: "old",
-    confirmed: true, proof: controls.data.proof })).status).toBe(409);
+  expect(
+    (
+      await post(auth, "change", {
+        ...link,
+        kind: "release",
+        target: "shop",
+        value: "old",
+        confirmed: true,
+        proof: controls.data.proof,
+      })
+    ).status,
+  ).toBe(409);
   expect((await post(auth, "unlink", link)).status).toBe(200);
   expect((await post(auth, "review", resource)).status).toBe(409);
   expect(fetcher.mock.calls.every(([, init]) => (init?.method ?? "GET") === "GET")).toBe(true);
@@ -392,56 +424,119 @@ it("blocks both writers on a legacy duplicate and leaves unlink available", asyn
   const { project_id: gitId } = await git();
   const original = (await repos.project.findById(gitId))!.cloudflareRelease!;
   // Simulate two projects saved before cross-flow ownership was enforced.
-  await db.update(schema.project).set({ cloudflareRelease: { ...original, linkedWorker: undefined } })
+  await db
+    .update(schema.project)
+    .set({ cloudflareRelease: { ...original, linkedWorker: undefined } })
     .where(eq(schema.project.id, gitId));
   const { projectId } = (await importWorker()).data;
   const identity = (await repos.project.findById(projectId))!.providerImport!.identity;
   const link = { projectId, identity };
   const controls = await post(auth, "controls", link);
   expect(controls.status).toBe(200);
-  await db.update(schema.project).set({ cloudflareRelease: original }).where(eq(schema.project.id, gitId));
-  expect((await post(auth, "inventory", source)).data[0]).toMatchObject({ projectId, ownership: "conflict" });
-  expect((await post(auth, "change", { ...link, kind: "release", target: "shop", value: "old",
-    confirmed: true, proof: controls.data.proof })).status).toBe(409);
-  const { capabilities: account } = await resolveCloudAccount(orgId, original.credentialId, undefined, "compute", original.linkedWorker);
+  await db
+    .update(schema.project)
+    .set({ cloudflareRelease: original })
+    .where(eq(schema.project.id, gitId));
+  expect((await post(auth, "inventory", source)).data[0]).toMatchObject({
+    projectId,
+    ownership: "conflict",
+  });
+  expect(
+    (
+      await post(auth, "change", {
+        ...link,
+        kind: "release",
+        target: "shop",
+        value: "old",
+        confirmed: true,
+        proof: controls.data.proof,
+      })
+    ).status,
+  ).toBe(409);
+  const { capabilities: account } = await resolveCloudAccount(
+    orgId,
+    original.credentialId,
+    undefined,
+    "compute",
+    original.linkedWorker,
+  );
   if (account.provider !== "cloudflare") throw Error("Expected Cloudflare");
   fetcher.mockClear();
-  await expect(account.compute.managed.delivery.setEnabled({
-    project: gitId, kind: "node", url: "https://shop.test.workers.dev",
-  }, false)).rejects.toMatchObject({ statusCode: 409 });
-  await expect(account.compute.managed.recover(gitId, "attempt")).rejects.toMatchObject({ statusCode: 409 });
+  await expect(
+    account.compute.managed.delivery.setEnabled(
+      {
+        project: gitId,
+        kind: "node",
+        url: "https://shop.test.workers.dev",
+      },
+      false,
+    ),
+  ).rejects.toMatchObject({ statusCode: 409 });
+  await expect(account.compute.managed.recover(gitId, "attempt")).rejects.toMatchObject({
+    statusCode: 409,
+  });
   expect(fetcher).not.toHaveBeenCalled();
   expect((await post(auth, "unlink", link)).status).toBe(200);
-  expect((await capabilities.cloudflareInventory({ kind: "Worker" })).items[0].ownership).toBe("git");
+  expect((await capabilities.cloudflareInventory({ kind: "Worker" })).items[0].ownership).toBe(
+    "git",
+  );
   // A delayed request for a project that no longer owns this name cannot mutate an unclaimed script.
-  await db.update(schema.project).set({ cloudflareRelease: { ...original, linkedWorker: undefined } })
+  await db
+    .update(schema.project)
+    .set({ cloudflareRelease: { ...original, linkedWorker: undefined } })
     .where(eq(schema.project.id, gitId));
-  await expect(repos.project.assertWorkerAvailable(orgId, accountId, "shop", { id: gitId, kind: "git" })).rejects.toMatchObject({ statusCode: 409 });
+  await expect(
+    repos.project.assertWorkerAvailable(orgId, accountId, "shop", { id: gitId, kind: "git" }),
+  ).rejects.toMatchObject({ statusCode: 409 });
 });
 
 it("does not let a provider refresh move a stable script ID onto a claimed name", async () => {
   const { git, orgId, auth, source, capabilities, importWorker } = await workerFixture();
   const { projectId } = (await importWorker()).data;
   const previous = (await repos.project.findById(projectId))!.providerImport!;
-  await db.update(schema.project).set({ providerImport: { ...previous, name: "before-rename" } })
+  await db
+    .update(schema.project)
+    .set({ providerImport: { ...previous, name: "before-rename" } })
     .where(eq(schema.project.id, projectId));
-  expect((await post(auth, "inventory", source)).data[0]).toMatchObject({ projectId, ownership: "import" });
-  expect((await capabilities.cloudflareInventory({ kind: "Worker" })).items[0])
-    .toMatchObject({ managed: true, ownership: "import" });
+  expect((await post(auth, "inventory", source)).data[0]).toMatchObject({
+    projectId,
+    ownership: "import",
+  });
+  expect((await capabilities.cloudflareInventory({ kind: "Worker" })).items[0]).toMatchObject({
+    managed: true,
+    ownership: "import",
+  });
   await expect(capabilities.workerReview("shop")).rejects.toMatchObject({ statusCode: 409 });
   await expect(git()).rejects.toMatchObject({ statusCode: 409 });
   // Simulate a legacy Git target that already held the new name.
-  await db.update(schema.project).set({ providerImport: { ...previous, id: "other", name: "before-rename" } })
+  await db
+    .update(schema.project)
+    .set({ providerImport: { ...previous, id: "other", name: "before-rename" } })
     .where(eq(schema.project.id, projectId));
   const { project_id: gitId } = await git();
-  await db.update(schema.project).set({ providerImport: { ...previous, name: "before-rename" } })
+  await db
+    .update(schema.project)
+    .set({ providerImport: { ...previous, name: "before-rename" } })
     .where(eq(schema.project.id, projectId));
   const target = (await repos.project.findById(gitId))!.cloudflareRelease!;
-  const { capabilities: account } = await resolveCloudAccount(orgId, target.credentialId, undefined, "compute", target.linkedWorker);
+  const { capabilities: account } = await resolveCloudAccount(
+    orgId,
+    target.credentialId,
+    undefined,
+    "compute",
+    target.linkedWorker,
+  );
   if (account.provider !== "cloudflare") throw Error("Expected Cloudflare");
-  await expect(account.compute.managed.recover(gitId, "attempt")).rejects.toMatchObject({ statusCode: 409 });
-  expect((await post(auth, "inventory", source)).data[0]).toMatchObject({ projectId, ownership: "conflict" });
-  expect((await capabilities.cloudflareInventory({ kind: "Worker" })).items[0].ownership).toBe("conflict");
+  await expect(account.compute.managed.recover(gitId, "attempt")).rejects.toMatchObject({
+    statusCode: 409,
+  });
+  expect((await post(auth, "inventory", source)).data[0]).toMatchObject({
+    projectId,
+    ownership: "conflict",
+  });
+  expect((await capabilities.cloudflareInventory({ kind: "Worker" })).items[0].ownership).toBe(
+    "conflict",
+  );
   const refresh = await post(auth, "refresh", { projectId, identity: previous.identity });
   expect(refresh.status).toBe(409);
   expect((await repos.project.findById(projectId))!.providerImport!.name).toBe("before-rename");
@@ -450,8 +545,11 @@ it("does not let a provider refresh move a stable script ID onto a claimed name"
 it("allows a single winner when Git and provider import claim the same Worker together", async () => {
   const { git, importWorker, orgId } = await workerFixture();
   const results = await Promise.all([
-    git().then(() => 200, error => error.statusCode),
-    importWorker().then(result => result.status),
+    git().then(
+      () => 200,
+      (error) => error.statusCode,
+    ),
+    importWorker().then((result) => result.status),
   ]);
   expect(results.sort()).toEqual([200, 409]);
   expect((await repos.project.workerOwners(orgId, accountId)).get("shop")).toHaveLength(1);
@@ -468,8 +566,14 @@ it("cancels a reserved version switch if Git ownership appears before send", asy
     await save(...args);
     tags.push("openship-site-" + "a".repeat(32));
   });
-  const result = await post(auth, "change", { ...link, kind: "release", target: "shop", value: "old",
-    confirmed: true, proof: controls.data.proof });
+  const result = await post(auth, "change", {
+    ...link,
+    kind: "release",
+    target: "shop",
+    value: "old",
+    confirmed: true,
+    proof: controls.data.proof,
+  });
   expect(result.status).toBe(409);
   expect(fetcher.mock.calls.every(([, init]) => (init?.method ?? "GET") === "GET")).toBe(true);
   expect((await repos.project.findById(projectId))!.providerImport).toEqual(before);
@@ -480,19 +584,38 @@ it("rejects a new Git Worker if the credential moved after placement authorizati
   const ctx = buildBackgroundContext({ userId, organizationId: orgId, role: "owner" });
   const connection = await connect(orgId);
   const otherAccount = "b".repeat(32);
-  vi.spyOn(globalThis, "fetch").mockImplementation(async url => Response.json({
-    success: true, result: new URL(String(url)).pathname.endsWith("/workers/subdomain") ? { subdomain: "tester" } : [],
-  }));
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (url) =>
+    Response.json({
+      success: true,
+      result: new URL(String(url)).pathname.endsWith("/workers/subdomain")
+        ? { subdomain: "tester" }
+        : [],
+    }),
+  );
   const create = repos.project.create;
   vi.spyOn(repos.project, "create").mockImplementationOnce(async (...args) => {
     await updateCredential(orgId, connection.id, { values: { accountId: otherAccount } });
     return create(...args);
   });
-  await expect(ensureProject({
-    name: "git-new", framework: "cloudflare-worker", gitOwner: "acme", gitRepo: "shop", gitBranch: "main",
-    gitProvider: "github", projectType: "app", hasServer: true, hasBuild: true, publicEndpoints: [],
-    cloudflareRelease: { credentialId: connection.id, kind: "node" },
-  }, orgId, ctx)).rejects.toMatchObject({ statusCode: 409, message: expect.stringContaining("account changed") });
+  await expect(
+    ensureProject(
+      {
+        name: "git-new",
+        framework: "cloudflare-worker",
+        gitOwner: "acme",
+        gitRepo: "shop",
+        gitBranch: "main",
+        gitProvider: "github",
+        projectType: "app",
+        hasServer: true,
+        hasBuild: true,
+        publicEndpoints: [],
+        cloudflareRelease: { credentialId: connection.id, kind: "node" },
+      },
+      orgId,
+      ctx,
+    ),
+  ).rejects.toMatchObject({ statusCode: 409, message: expect.stringContaining("account changed") });
   expect((await repos.project.workerOwners(orgId, accountId)).size).toBe(0);
   expect((await repos.project.workerOwners(orgId, otherAccount)).size).toBe(0);
 });
@@ -504,20 +627,27 @@ it("refuses an account move when a Worker is claimed during credential verificat
   const other = await connect(orgId, "on", "Other account", otherAccount);
   await git("already-owned", other.id);
   let claimed: string | undefined;
-  fetcher.mockImplementation(async url => {
+  fetcher.mockImplementation(async (url) => {
     if (new URL(String(url)).pathname.endsWith("/workers/subdomain")) {
       claimed = (await git("claimed-during-verification", moving.id)).project_id;
       return Response.json({ success: true, result: { subdomain: "tester" } });
     }
     return Response.json({ success: true, result: [] });
   });
-  await expect(updateCredential(orgId, moving.id, { values: { accountId: otherAccount } }))
-    .rejects.toMatchObject({ statusCode: 409 });
+  await expect(
+    updateCredential(orgId, moving.id, { values: { accountId: otherAccount } }),
+  ).rejects.toMatchObject({ statusCode: 409 });
   expect(claimed).toBeTruthy();
-  expect((await repos.credential.findById(orgId, moving.id))?.publicFields.accountId).toBe(accountId);
-  expect((await repos.project.workerOwners(orgId, accountId)).get("shop")).toEqual([{ id: claimed, kind: "git" }]);
+  expect((await repos.credential.findById(orgId, moving.id))?.publicFields.accountId).toBe(
+    accountId,
+  );
+  expect((await repos.project.workerOwners(orgId, accountId)).get("shop")).toEqual([
+    { id: claimed, kind: "git" },
+  ]);
   expect((await repos.project.workerOwners(orgId, otherAccount)).get("shop")).toHaveLength(1);
-  await expect(updateCredential(orgId, moving.id, { name: "Renamed" })).resolves.toMatchObject({ name: "Renamed" });
+  await expect(updateCredential(orgId, moving.id, { name: "Renamed" })).resolves.toMatchObject({
+    name: "Renamed",
+  });
 });
 
 async function linkedDraftFixture() {
@@ -530,51 +660,121 @@ async function linkedDraftFixture() {
   const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
     const path = new URL(String(url)).pathname.split("/workers/")[1];
     if (path === "scripts/shop" && init?.method === "PUT")
-      return Response.json({ success: false, errors: [{ message: "Upload denied" }] }, { status: 403 });
-    const result = {
-      subdomain: { subdomain: "tester" },
-      "scripts/shop/settings": { tags: [], bindings: [{ type: "secret_text", name: "TOKEN" }] },
-      "scripts/shop/deployments": { deployments: [{ id: version, versions: [{ version_id: version, percentage: 100 }] }] },
-      "scripts/shop/subdomain": { enabled: true, previews_enabled: false },
-      "scripts/shop/schedules": { schedules: [] },
-    }[path!] ?? [];
+      return Response.json(
+        { success: false, errors: [{ message: "Upload denied" }] },
+        { status: 403 },
+      );
+    const result =
+      {
+        subdomain: { subdomain: "tester" },
+        "scripts/shop/settings": { tags: [], bindings: [{ type: "secret_text", name: "TOKEN" }] },
+        "scripts/shop/deployments": {
+          deployments: [{ id: version, versions: [{ version_id: version, percentage: 100 }] }],
+        },
+        "scripts/shop/subdomain": { enabled: true, previews_enabled: false },
+        "scripts/shop/schedules": { schedules: [] },
+      }[path!] ?? [];
     return Response.json({ success: true, result });
   });
   async function review(projectId?: string) {
-    const { version, fingerprint } = await capabilities.workerReview("shop",
-      projectId ? { projectId, credentialId: connection.id } : undefined);
-    return { credentialId: connection.id, kind: "node" as const,
-      linkedWorker: { name: "shop", version, fingerprint, secrets: ["TOKEN"] } };
+    const { version, fingerprint } = await capabilities.workerReview(
+      "shop",
+      projectId ? { projectId, credentialId: connection.id } : undefined,
+    );
+    return {
+      credentialId: connection.id,
+      kind: "node" as const,
+      linkedWorker: { name: "shop", version, fingerprint, secrets: ["TOKEN"] },
+    };
   }
   const original = await review();
-  const source = { name: "git-shop", framework: "cloudflare-worker", gitOwner: "acme", gitRepo: "shop",
-    gitBranch: "main", gitProvider: "github", projectType: "app" as const, hasServer: true,
-    hasBuild: true, publicEndpoints: [] };
+  const source = {
+    name: "git-shop",
+    framework: "cloudflare-worker",
+    gitOwner: "acme",
+    gitRepo: "shop",
+    gitBranch: "main",
+    gitProvider: "github",
+    projectType: "app" as const,
+    hasServer: true,
+    hasBuild: true,
+    publicEndpoints: [],
+  };
   const ensure = (data: Partial<Parameters<typeof ensureProject>[0]>) =>
     ensureProject({ ...source, ...data }, orgId, ctx);
   const { project_id: projectId } = await ensure({ cloudflareRelease: original });
-  return { auth, orgId, connection, projectId, original, ensure, review, fetcher,
-    setVersion: (next: string) => { version = next; } };
+  return {
+    auth,
+    orgId,
+    connection,
+    projectId,
+    original,
+    ensure,
+    review,
+    fetcher,
+    setVersion: (next: string) => {
+      version = next;
+    },
+  };
 }
 
 it("allows a fresh review after a denied PUT without recording an upload", async () => {
-  const { orgId, connection, projectId, original, ensure, review, setVersion } = await linkedDraftFixture();
-  const { capabilities } = await resolveCloudAccount(orgId, connection.id, undefined, "compute", original.linkedWorker);
+  const { orgId, connection, projectId, original, ensure, review, setVersion } =
+    await linkedDraftFixture();
+  const { capabilities } = await resolveCloudAccount(
+    orgId,
+    connection.id,
+    undefined,
+    "compute",
+    original.linkedWorker,
+  );
   if (capabilities.provider !== "cloudflare") throw Error("Expected Cloudflare");
   const id = "attempt-" + projectId;
-  await db.insert(schema.deployment).values({ id, organizationId: orgId, projectId, status: "deploying",
-    branch: "main", meta: { deployTarget: "cloudflare" } });
+  await db
+    .insert(schema.deployment)
+    .values({
+      id,
+      organizationId: orgId,
+      projectId,
+      status: "deploying",
+      branch: "main",
+      meta: { deployTarget: "cloudflare" },
+    });
   let progress: WorkerPublicationProgress | undefined;
   const compatibility = { compatibilityDate: "2026-07-01", compatibilityFlags: [] };
-  await expect(capabilities.compute.managed.publish(projectId, id, {
-    ...compatibility, next: false, mainModule: "app.js", assets: [], native: { ...compatibility, vars: {} },
-    modules: [{ name: "app.js", contentType: "application/javascript+module", bytes: new TextEncoder().encode("export default {}") }],
-  }, {}, undefined, undefined, { checkpoint: {
-    async save(next) {
-      expect(await repos.deployment.recordWorkerProgress(id, orgId, progress, next)).toBe(true);
-      progress = next;
-    },
-  } })).rejects.toMatchObject({ providerStatus: 403 });
+  await expect(
+    capabilities.compute.managed.publish(
+      projectId,
+      id,
+      {
+        ...compatibility,
+        next: false,
+        mainModule: "app.js",
+        assets: [],
+        native: { ...compatibility, vars: {} },
+        modules: [
+          {
+            name: "app.js",
+            contentType: "application/javascript+module",
+            bytes: new TextEncoder().encode("export default {}"),
+          },
+        ],
+      },
+      {},
+      undefined,
+      undefined,
+      {
+        checkpoint: {
+          async save(next) {
+            expect(await repos.deployment.recordWorkerProgress(id, orgId, progress, next)).toBe(
+              true,
+            );
+            progress = next;
+          },
+        },
+      },
+    ),
+  ).rejects.toMatchObject({ providerStatus: 403 });
   await db.update(schema.deployment).set({ status: "failed" }).where(eq(schema.deployment.id, id));
   const meta = (await repos.deployment.findById(id))?.meta;
   expect(meta).toMatchObject({ cloudflareProgress: { stage: "rejected" } });
@@ -586,34 +786,50 @@ it("allows a fresh review after a denied PUT without recording an upload", async
 });
 
 it("renews only the owning project's pre-upload Worker approval and checks it again at save", async () => {
-  const { auth, orgId, connection, projectId, original, ensure, review, fetcher, setVersion } = await linkedDraftFixture();
+  const { auth, orgId, connection, projectId, original, ensure, review, fetcher, setVersion } =
+    await linkedDraftFixture();
   setVersion("second");
   await expect(review()).rejects.toMatchObject({ statusCode: 409 });
   await expect(review("wrong-project")).rejects.toMatchObject({ statusCode: 409 });
-  const requestReview = (credentialId: string) => app.request("/api/credentials/" + credentialId + "/worker-review", {
-    method: "POST", headers: { ...auth, "Content-Type": "application/json" },
-    body: JSON.stringify({ projectId, name: "shop" }),
-  });
+  const requestReview = (credentialId: string) =>
+    app.request("/api/credentials/" + credentialId + "/worker-review", {
+      method: "POST",
+      headers: { ...auth, "Content-Type": "application/json" },
+      body: JSON.stringify({ projectId, name: "shop" }),
+    });
   const other = await connect(orgId, "on", "Same account, different credential");
   expect((await requestReview(other.id)).status).toBe(409);
   const result = await requestReview(connection.id);
   expect(result.status).toBe(200);
   const second = await review(projectId);
-  expect(await result.json()).toMatchObject({ data: { version: "second", fingerprint: second.linkedWorker.fingerprint } });
+  expect(await result.json()).toMatchObject({
+    data: { version: "second", fingerprint: second.linkedWorker.fingerprint },
+  });
   const correction = { projectId, expectedWorkerDraft: original, cloudflareRelease: second };
-  await expect(ensure({ ...correction, cloudflareRelease: { ...second, wranglerEnv: "other" } }))
-    .rejects.toMatchObject({ statusCode: 409 });
-  await expect(ensure({ ...correction, cloudflareRelease: { ...second,
-    linkedWorker: { ...second.linkedWorker, name: "other" } } })).rejects.toMatchObject({ statusCode: 409 });
-  await expect(ensure({ ...correction, cloudflareRelease: { ...second,
-    linkedWorker: { ...second.linkedWorker, secrets: [] } } })).rejects.toMatchObject({ statusCode: 409 });
+  await expect(
+    ensure({ ...correction, cloudflareRelease: { ...second, wranglerEnv: "other" } }),
+  ).rejects.toMatchObject({ statusCode: 409 });
+  await expect(
+    ensure({
+      ...correction,
+      cloudflareRelease: { ...second, linkedWorker: { ...second.linkedWorker, name: "other" } },
+    }),
+  ).rejects.toMatchObject({ statusCode: 409 });
+  await expect(
+    ensure({
+      ...correction,
+      cloudflareRelease: { ...second, linkedWorker: { ...second.linkedWorker, secrets: [] } },
+    }),
+  ).rejects.toMatchObject({ statusCode: 409 });
   setVersion("third");
   await expect(ensure(correction)).rejects.toMatchObject({ statusCode: 409 });
   const third = await review(projectId);
   await ensure({ ...correction, cloudflareRelease: third });
   await expect(ensure(correction)).rejects.toMatchObject({ statusCode: 409 });
   const id = "attempt-" + projectId;
-  await db.insert(schema.deployment).values({ id, organizationId: orgId, projectId, status: "failed", branch: "main" });
+  await db
+    .insert(schema.deployment)
+    .values({ id, organizationId: orgId, projectId, status: "failed", branch: "main" });
   setVersion("fourth");
   const fourth = await review(projectId);
   await ensure({ projectId, expectedWorkerDraft: third, cloudflareRelease: fourth });
@@ -623,11 +839,15 @@ it("renews only the owning project's pre-upload Worker approval and checks it ag
   // A deployment can start between the live read and saving the approval.
   const update = repos.project.update;
   vi.spyOn(repos.project, "update").mockImplementationOnce(async (...args) => {
-    await db.update(schema.deployment).set({ status: "deploying" }).where(eq(schema.deployment.id, id));
+    await db
+      .update(schema.deployment)
+      .set({ status: "deploying" })
+      .where(eq(schema.deployment.id, id));
     return update(...args);
   });
-  await expect(ensure({ projectId, expectedWorkerDraft: fourth, cloudflareRelease: fifth }))
-    .rejects.toMatchObject({ statusCode: 409 });
+  await expect(
+    ensure({ projectId, expectedWorkerDraft: fourth, cloudflareRelease: fifth }),
+  ).rejects.toMatchObject({ statusCode: 409 });
   expect((await repos.project.findById(projectId))?.cloudflareRelease).toEqual(fourth);
   for (const patch of [
     { status: "deploying" },
@@ -637,8 +857,9 @@ it("renews only the owning project's pre-upload Worker approval and checks it ag
   ]) {
     await db.update(schema.deployment).set(patch).where(eq(schema.deployment.id, id));
     await expect(review(projectId)).rejects.toMatchObject({ statusCode: 409 });
-    await expect(ensure({ projectId, expectedWorkerDraft: fourth, cloudflareRelease: fifth }))
-      .rejects.toMatchObject({ statusCode: 409 });
+    await expect(
+      ensure({ projectId, expectedWorkerDraft: fourth, cloudflareRelease: fifth }),
+    ).rejects.toMatchObject({ statusCode: 409 });
   }
   expect(fetcher.mock.calls.every(([, init]) => (init?.method ?? "GET") === "GET")).toBe(true);
 });

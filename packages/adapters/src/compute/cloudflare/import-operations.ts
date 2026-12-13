@@ -56,10 +56,16 @@ export async function cloudflareImportOperations(
   const { path } = worker;
   async function readActive() {
     const [settings, { current, restore }] = await Promise.all([
-      worker.settings(), currentDeployment(token, path),
+      worker.settings(),
+      currentDeployment(token, path),
     ]);
-    if (link.managed || !Array.isArray(settings?.bindings) || managedScript(settings.tags) ||
-        restore || current.id !== link.revision)
+    if (
+      link.managed ||
+      !Array.isArray(settings?.bindings) ||
+      managedScript(settings.tags) ||
+      restore ||
+      current.id !== link.revision
+    )
       throw new ConflictError("Refresh the Worker and check its ownership.");
     return current;
   }
@@ -89,8 +95,11 @@ export async function cloudflareImportOperations(
       state: active.id,
       beforeApply: async () => {
         const latest = await readActive();
-        if (latest.versions.length !== 1 || latest.versions[0]?.percentage !== 100 ||
-            latest.versions[0].version_id !== current)
+        if (
+          latest.versions.length !== 1 ||
+          latest.versions[0]?.percentage !== 100 ||
+          latest.versions[0].version_id !== current
+        )
           throw new ConflictError("The Worker version changed.");
       },
       apply: async (value) => {

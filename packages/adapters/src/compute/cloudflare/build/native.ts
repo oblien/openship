@@ -1,4 +1,11 @@
-import { WORKER_ASSET_KEYS, WORKER_BUILD_KEYS, WORKER_CONFIG_FILES, WORKER_ENV_BINDINGS, WORKER_STORAGE, WORKER_EVENT_KEYS } from "@repo/core";
+import {
+  WORKER_ASSET_KEYS,
+  WORKER_BUILD_KEYS,
+  WORKER_CONFIG_FILES,
+  WORKER_ENV_BINDINGS,
+  WORKER_STORAGE,
+  WORKER_EVENT_KEYS,
+} from "@repo/core";
 
 // Runs only in the disposable builder. No provider credentials or production
 // variables are available here. Wrangler is used strictly for local packaging.

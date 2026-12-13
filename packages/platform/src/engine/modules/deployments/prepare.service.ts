@@ -5,8 +5,18 @@
  * No database writes, no deployment logic.
  */
 
-import { mapConcurrent, assertRuntimeVersionTarget, normalizeRuntimeImageOverride, runtimeProjectUpdate, resolveRuntimeImages, ValidationError } from "@repo/core";
-import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
+import {
+  mapConcurrent,
+  assertRuntimeVersionTarget,
+  normalizeRuntimeImageOverride,
+  runtimeProjectUpdate,
+  resolveRuntimeImages,
+  ValidationError,
+} from "@repo/core";
+import {
+  reportCaughtError as observeCaughtError,
+  diagnostics as errorDiagnostics,
+} from "@repo/core/diagnostics";
 import { WORKER_CONFIG_FILES } from "@repo/core";
 import { workerPlan } from "../compute/cloudflare/plan";
 import { gitRepository } from "../git/provider";
