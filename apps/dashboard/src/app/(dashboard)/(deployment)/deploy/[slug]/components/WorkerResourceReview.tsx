@@ -22,7 +22,8 @@ export function WorkerResourceReview({ plan, environment = "", locked, onChange,
   const { t } = useI18n();
   const copy = t.deploy.workerPlan;
   const { selected, blocked, error, incompatible, eventsPending } = workerReview(plan, environment, storage, events);
-  if (!plan && !blocked) return null;
+  const cli = plan?.file === "cloudflare.config.ts";
+  if ((!plan && !blocked) || (cli && !selected)) return null;
   const options = plan?.environments.map(item => ({
     label: item.environment || copy.base, value: item.environment,
   })) ?? [{ label: copy.base, value: "" }];
@@ -33,7 +34,7 @@ export function WorkerResourceReview({ plan, environment = "", locked, onChange,
         <h3 className="font-medium">{copy.title}</h3>
         {plan?.file && <code className="text-xs text-muted-foreground">{plan.file}</code>}
       </div>
-      {options.length > 0 && (options.length > 1 || environment) && (
+      {!cli && options.length > 0 && (options.length > 1 || environment) && (
         <CustomSelect
           aria-label={"Wrangler · " + t.deploy.checklist.environment}
           variant="filled"
@@ -53,6 +54,9 @@ export function WorkerResourceReview({ plan, environment = "", locked, onChange,
         )}
         {selected && (
           <>
+            {!!selected.requiredSecrets?.length && (
+              <p className="text-muted-foreground">{copy.secrets} <code>{selected.requiredSecrets.join(", ")}</code></p>
+            )}
             {!!selected.resources.length && (
               <>
                 {selected.resources.some(isStorage) && <p className="text-muted-foreground">{copy.scope}</p>}

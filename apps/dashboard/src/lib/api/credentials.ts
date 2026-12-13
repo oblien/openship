@@ -1,4 +1,4 @@
-import type { WorkerStorageOption, WorkerStorageRequest } from "@repo/contracts";
+import type { WorkerPreviewRequest, WorkerPlan, WorkerStorageOption, WorkerStorageRequest } from "@repo/contracts";
 import { api } from "./client";
 import { endpoints } from "./endpoints";
 import type { CredentialProvider } from "@repo/core";
@@ -34,6 +34,8 @@ export interface Credential {
 }
 
 export const credentialsApi = {
+  workerPreview: (id: string, input: WorkerPreviewRequest) =>
+    api.post<{ data: WorkerPlan }>(endpoints.credentials.byId(id) + "/worker-preview", input, { timeout: 620_000 }),
   workerStorage: (id: string, input: WorkerStorageRequest) =>
     api.post<{ data: WorkerStorageOption[] }>(endpoints.credentials.byId(id) + "/worker-storage", input),
   connectCli: (input: { provider: "gitlab"; name: string }) =>

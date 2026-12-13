@@ -16,6 +16,7 @@ import { useDeployment } from "@/context/DeploymentContext";
 import { useWorkspaceConnections } from "@/hooks/use-workspace-connections";
 import { integrationAccountHref, integrationSettingsHref } from "@/lib/integration-navigation";
 import type { Credential } from "@/lib/api/credentials";
+import { WorkerCliPreview } from "./WorkerCliPreview";
 import { WorkerResourceReview } from "./WorkerResourceReview";
 import { AwsReleaseFields } from "./AwsReleaseFields";
 import type { PricingState } from "./ReleaseEstimate";
@@ -160,6 +161,16 @@ export function ManagedReleaseFields({ pricing }: { pricing?: PricingState }) {
             </button>
           )}
         </div>
+      )}
+      {nativeWorker && config.cloudflareRelease && config.workerPlan?.file === "cloudflare.config.ts" && (
+        <WorkerCliPreview config={config} locked={locked}
+          onMode={wranglerEnv => {
+            if (config.cloudflareRelease) updateConfig({
+              workerPlan: { file: "cloudflare.config.ts", environments: [] },
+              cloudflareRelease: { ...config.cloudflareRelease, wranglerEnv, storage: undefined, events: undefined },
+            });
+          }}
+          onPreview={workerPlan => updateConfig({ workerPlan })} />
       )}
       {nativeWorker && config.cloudflareRelease && (
         <WorkerResourceReview
