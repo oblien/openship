@@ -27,10 +27,7 @@ export function cloudflareAccount({
 }: AccountOptions) {
   const storage = cloudflareWorkerStorage(fields.accountId, secrets.apiToken);
   const workers = cloudflareWorkerAccount(fields.accountId, secrets.apiToken, org, linkedWorker);
-  const checkLink = (name: string) =>
-    assertWorkerLink(org, fields.accountId, secrets.apiToken, name);
   return {
-    checkLink,
     verify: workers.verify,
     compute: workers,
     imports: () => cloudflareImports(fields.accountId, secrets.apiToken),

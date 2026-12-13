@@ -3,6 +3,7 @@ import {
   eventIdentity,
   type WorkerEventApproval,
 } from "./providers/cloudflare/worker-events";
+import { LINKABLE_WORKER_NAME } from "./providers/cloudflare/worker-config";
 import { gitProviderDefinition } from "./git-providers";
 import { hasProjectRepository, type ProjectGitSource } from "./project-source";
 import { STACKS, type StackId } from "./stacks";
@@ -172,7 +173,7 @@ export function cloudflareFrameworkIssue(
       return "Use a new Worker for Durable Objects. Linked Workers cannot add Durable Object classes.";
     if (
       release.linkedWorker &&
-      (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(release.linkedWorker.name) ||
+      (!LINKABLE_WORKER_NAME.test(release.linkedWorker.name) ||
         !release.linkedWorker.version ||
         !/^[a-f0-9]{64}$/.test(release.linkedWorker.fingerprint))
     )

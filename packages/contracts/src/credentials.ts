@@ -1,4 +1,4 @@
-import { WorkerOwnership } from "./compute/cloudflare/ownership";
+import { WorkerLinkName, WorkerOwnership } from "./compute/cloudflare/ownership";
 import { WorkerPlanSchema } from "./sources";
 import { Type, type Static } from "@sinclair/typebox";
 import { CREDENTIAL_CAPABILITIES, CREDENTIAL_MASK, CONNECTION_OAUTH_PROVIDERS } from "@repo/core";
@@ -178,7 +178,7 @@ export type WorkerPreviewRequest = Static<typeof WorkerPreviewInput>;
 const WorkerReviewInput = Type.Object(
   {
     projectId: Type.Optional(Type.String({ minLength: 1, maxLength: 512 })),
-    name: Type.String({ pattern: "^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$" }),
+    name: WorkerLinkName,
   },
   { additionalProperties: false },
 );

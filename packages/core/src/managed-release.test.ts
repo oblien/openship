@@ -57,3 +57,9 @@ it("rejects Durable Object setup on a linked Worker before upload", () => {
     ).toMatch(/Durable Objects/);
   }
 });
+
+it("rejects generated Worker names on direct link requests", () => {
+  const linkedWorker = { name: "os-reserved", version: "v1", fingerprint: "b".repeat(64) };
+  const release = { ...cloudflareRelease, linkedWorker };
+  expect(cloudflareFrameworkIssue(release, "cloudflare-worker")).toMatch(/review/i);
+});

@@ -1,3 +1,4 @@
+import type { WorkerLinkCheck } from "../compute/cloudflare/ownership";
 import { assertWorkerChange } from "../compute/cloudflare/change";
 import { assertWorkerEventApproval } from "../compute/cloudflare/approval";
 import { configureReleaseDomains, releaseDomainValidation } from "../projects/aws/domains";
@@ -108,12 +109,10 @@ export async function requireManagedReleaseAccount(
   destination: ManagedDestination,
   {
     needsDomainAccess,
-    newWorkerLink,
-    renewWorkerLink,
+    linkCheck,
   }: {
     needsDomainAccess?: boolean;
-    newWorkerLink?: boolean;
-    renewWorkerLink?: string;
+    linkCheck?: WorkerLinkCheck;
   } = {},
 ) {
   if (destination.provider === "cloudflare") {
@@ -155,17 +154,17 @@ export async function requireManagedReleaseAccount(
   if (
     capabilities.provider === "cloudflare" &&
     destination.provider === "cloudflare" &&
-    destination.linkedWorker
+    destination.linkedWorker &&
+    linkCheck
   ) {
-    if (newWorkerLink) await capabilities.checkLink(destination.linkedWorker.name);
-    if (renewWorkerLink) {
-      const { assertWorkerReplacement } = await import("@repo/adapters/compute");
-      const review = await capabilities.workerReview(destination.linkedWorker.name, {
-        projectId: renewWorkerLink,
-        credentialId: destination.credentialId,
-      });
-      assertWorkerReplacement(review, destination.linkedWorker);
-    }
+    // Reject stale approval before reserving the name. The publisher rechecks
+    // live state after the build, immediately before writing to Cloudflare.
+    const { assertWorkerReplacement } = await import("@repo/adapters/compute");
+    const review = await capabilities.workerReview(
+      destination.linkedWorker.name,
+      linkCheck === "create" ? undefined : { ...linkCheck, credentialId: destination.credentialId },
+    );
+    assertWorkerReplacement(review, destination.linkedWorker);
   }
   const cloudflareAccountId =
     destination.provider === "cloudflare" ? record.publicFields.accountId : undefined;

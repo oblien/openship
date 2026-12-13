@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import {
   AppError,
+  LINKABLE_WORKER_NAME,
   mapConcurrent,
   type CloudflareReleaseDestination,
   type WorkerEventApproval,
@@ -21,7 +22,7 @@ const conflict = (message: string) => new AppError(message, 409, "WORKER_LINK_CO
 const incomplete = () => conflict("Could not verify the complete Worker configuration.");
 
 export function checkScriptName(name: string) {
-  if (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(name) || name.startsWith("os-"))
+  if (!LINKABLE_WORKER_NAME.test(name))
     throw conflict("Select a valid Worker name outside the reserved os- prefix.");
 }
 

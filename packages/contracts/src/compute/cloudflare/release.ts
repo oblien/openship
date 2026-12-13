@@ -1,3 +1,4 @@
+import { WorkerLinkName } from "./ownership";
 import { WorkerEventApprovalSchema } from "./events";
 import { Type } from "@sinclair/typebox";
 import { releaseCredentialId, releaseEntrypoint, siteKinds } from "../release";
@@ -10,7 +11,7 @@ export const CloudflareReleaseDestinationSchema = Type.Object(
     linkedWorker: Type.Optional(
       Type.Object(
         {
-          name: Type.String({ pattern: "^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$" }),
+          name: WorkerLinkName,
           version: Type.String({ minLength: 1, maxLength: 128 }),
           secrets: Type.Optional(
             Type.Array(Type.String({ minLength: 1, maxLength: 256 }), {

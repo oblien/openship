@@ -1,3 +1,4 @@
+import type { WorkerLinkCheck } from "../compute/cloudflare/ownership";
 import {
   type ManagedAppBuildInput,
   managedAppBuildIssue,
@@ -1071,7 +1072,7 @@ async function authorizeHostingPlacement(
   organizationId: string,
   binding: Parameters<typeof managedDestination>[0] & { framework?: string | null },
   workload: WorkloadType,
-  linkCheck?: "create" | { renewWorkerLink: string },
+  linkCheck?: WorkerLinkCheck,
 ) {
   const issue = cloudflareFrameworkIssue(
     binding.cloudflareRelease,
@@ -1100,13 +1101,7 @@ async function authorizeHostingPlacement(
     resourceType: "server", resourceId: "*", action: "admin",
   });
   const { requireManagedReleaseAccount } = await import("../deployments/managed-release");
-  if (linkCheck && binding.cloudflareRelease?.linkedWorker)
-    return requireManagedReleaseAccount(
-      organizationId,
-      hosting,
-      linkCheck === "create" ? { newWorkerLink: true } : linkCheck,
-    );
-  return requireManagedReleaseAccount(organizationId, hosting);
+  return requireManagedReleaseAccount(organizationId, hosting, { linkCheck });
 }
 
 async function createProductionProject(
@@ -1869,7 +1864,7 @@ export async function ensureProject(data: EnsureProjectBody, organizationId: str
         organizationId,
         data,
         projectToClass(project).workload,
-        renewing ? { renewWorkerLink: project.id } : undefined,
+        renewing ? { projectId: project.id } : undefined,
       );
       update.cloudflareRelease = data.cloudflareRelease;
     }

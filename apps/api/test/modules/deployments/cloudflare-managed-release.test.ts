@@ -35,6 +35,7 @@ import { getProjectGeo } from "@repo/platform/engine/modules/analytics/geo.servi
 // Exercise the real project, account resolver, checkout grant, queue, publisher
 // fence and database. Only the container and remote provider calls are simulated.
 const remote = vi.hoisted(() => ({
+  review: vi.fn(),
   build: vi.fn(),
   cancel: vi.fn(),
   publish: vi.fn(),
@@ -48,6 +49,7 @@ const remote = vi.hoisted(() => ({
 }));
 vi.mock("@repo/adapters/compute", async (original) => ({
   ...(await original<object>()),
+  readExistingWorker: remote.review,
   buildCloudflare: remote.build,
   cancelCloudflareBuild: remote.cancel,
   cloudflareWorkers: (account: string) => ({ account, kind: "worker", managed: remote }),
@@ -188,6 +190,38 @@ async function fixture(kind: "static" | "node", framework: string, manageDns = "
   expect(project.cloudflareRelease).toEqual(destination);
   return { ctx, organizationId, project, destination };
 }
+
+it("checks the reviewed Worker before reserving its name and allows a fresh review", async () => {
+  const { ctx, organizationId, destination } = await fixture("node", "cloudflare-worker");
+  const live = { name: "orders", version: "v2", fingerprint: "b".repeat(64) };
+  remote.review.mockResolvedValue({ review: { ...live, bindings: [], blocked: [] } });
+  const create = (linkedWorker: typeof live) =>
+    ensureProject(
+      {
+        name: "orders",
+        gitProvider: "github",
+        gitOwner: "acme",
+        gitRepo: "orders",
+        gitBranch: "main",
+        framework: "cloudflare-worker",
+        projectType: "app",
+        hasServer: true,
+        publicEndpoints: [],
+        cloudflareRelease: { ...destination, linkedWorker },
+      },
+      organizationId,
+      ctx,
+    );
+
+  await expect(create({ ...live, fingerprint: "a".repeat(64) })).rejects.toThrow(/review it again/i);
+  expect((await repos.project.workerOwners(organizationId, "a".repeat(32))).has(live.name)).toBe(false);
+  const { project_id } = await create(live);
+  expect((await repos.project.workerOwners(organizationId, "a".repeat(32))).get(live.name)).toEqual([
+    { id: project_id, kind: "git" },
+  ]);
+  expect(remote.review).toHaveBeenCalledTimes(2);
+  expect(remote.publish).not.toHaveBeenCalled();
+});
 
 it.each([
   { workloadType: "worker" as const, hasServer: true },

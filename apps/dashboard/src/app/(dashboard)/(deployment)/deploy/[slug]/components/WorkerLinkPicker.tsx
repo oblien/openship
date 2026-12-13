@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { hasWorkerObjects, type CloudflareReleaseDestination } from "@repo/core";
+import { hasWorkerObjects, LINKABLE_WORKER_NAME, type CloudflareReleaseDestination } from "@repo/core";
 import { workerOwnerLabel } from "@/components/providers/worker-ownership";
 import type { CloudflareInventory, ExistingWorkerReview, WorkerPlan } from "@repo/contracts";
 import { useI18n } from "@/components/i18n-provider";
@@ -49,7 +49,7 @@ export function WorkerLinkPicker({
     };
     credentialsApi.cloudflareInventory(credentialId, { kind: "Worker" }).then(({ data }) => {
       if (current)
-        setWorkers(data.items.filter((row) => row.managed || !row.name.startsWith("os-")));
+        setWorkers(data.items.filter((row) => row.managed || LINKABLE_WORKER_NAME.test(row.name)));
     }, error);
     return () => {
       current = false;

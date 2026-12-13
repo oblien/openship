@@ -2,6 +2,8 @@ import { AppError } from "../../errors";
 
 /** Shared by the passive repository scan and the offline build container. */
 export const WORKER_CONFIG_FILES = ["wrangler.jsonc", "wrangler.json", "wrangler.toml"] as const;
+// os- names belong to generated sites and cannot be taken over by a Git link.
+export const LINKABLE_WORKER_NAME = /^(?!os-)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 export const WORKER_VARIABLE_NAME = /^[a-zA-Z_][a-zA-Z0-9_]*$/;
 export const WORKER_ASSET_KEYS = [
   "directory",

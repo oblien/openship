@@ -2,6 +2,8 @@ import { cloudflareInventory } from "@repo/adapters/compute";
 import { ConflictError } from "@repo/core";
 import { repos } from "@repo/db";
 
+export type WorkerLinkCheck = "create" | { projectId: string };
+
 function importedScripts(owners: Awaited<ReturnType<typeof repos.project.workerOwners>>) {
   const imports = new Map<string, string>();
   for (const claims of owners.values()) {
