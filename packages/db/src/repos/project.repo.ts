@@ -779,7 +779,7 @@ export function createProjectRepo(db: Database, encryption: ConfigurationEncrypt
       };
     },
 
-    async update(id: string, data: Partial<NewProject>) {
+    async update(id: string, data: Partial<NewProject>, workerDraft?: NonNullable<NewProject["cloudflareRelease"]>) {
       await withProjectConfigurationWrite(db, eq(project.id, id), async (tx) => {
         if (data.resources !== undefined) {
           await assertProjectSwapResources(tx, eq(project.id, id), data.resources, codec);
@@ -787,6 +787,16 @@ export function createProjectRepo(db: Database, encryption: ConfigurationEncrypt
         if (data.workspaceId !== undefined) {
           const current = await tx.query.project.findFirst({ where: eq(project.id, id) });
           if (current && data.workspaceId !== current.workspaceId) throw new Error("Changing a project's Cloud workspace requires an explicit migration");
+        }
+        if (workerDraft) {
+          // A stale wizard cannot replace another administrator's selections.
+          const [saved] = await tx.update(project).set({ ...data, updatedAt: new Date() }).where(and(
+            eq(project.id, id), eq(project.cloudflareRelease, workerDraft), isNull(project.activeDeploymentId),
+            isNull(project.deletedAt), eq(project.deletionInProgress, false),
+            sql`not exists (select 1 from ${deployment} where ${deployment.projectId} = ${project.id})`,
+          )).returning();
+          if (!saved) throw new ConflictError("Worker draft changed. Reload before reviewing resources.");
+          return;
         }
         await tx.update(project).set({ ...data, updatedAt: new Date() }).where(eq(project.id, id));
       });

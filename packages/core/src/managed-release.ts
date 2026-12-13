@@ -38,7 +38,7 @@ export type ManagedDestination = NonNullable<ReturnType<typeof managedDestinatio
 export function sameManagedDestination(left: ManagedDestination, right: ManagedDestination) {
   if (left.provider === "cloudflare" && right.provider === "cloudflare") {
     const identity = (value: CloudflareReleaseDestination) =>
-      JSON.stringify([value.linkedWorker?.name, value.linkedWorker?.version, value.linkedWorker?.fingerprint, value.linkedWorker?.secrets, value.wranglerEnv, (value.storage ?? []).map(row =>
+      JSON.stringify([value.reviewRequired, value.linkedWorker?.name, value.linkedWorker?.version, value.linkedWorker?.fingerprint, value.linkedWorker?.secrets, value.wranglerEnv, (value.storage ?? []).map(row =>
         [row.kind, row.binding, row.target, row.createdAt, row.sourceId, row.sourceName]).sort()]);
     if (identity(left) !== identity(right) || eventIdentity(left.events) !== eventIdentity(right.events)) return false;
   }
@@ -139,7 +139,7 @@ export function cloudflareFrameworkIssue(
     if (release.linkedWorker && (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(release.linkedWorker.name) ||
         !release.linkedWorker.version || !/^[a-f0-9]{64}$/.test(release.linkedWorker.fingerprint)))
       return "Review and approve the existing Worker before deployment.";
-  } else if (release?.linkedWorker || release?.wranglerEnv || release?.storage || release?.events) {
+  } else if (release?.reviewRequired || release?.linkedWorker || release?.wranglerEnv || release?.storage || release?.events) {
     return "Select the Cloudflare Worker framework to use Wrangler settings.";
   }
 }

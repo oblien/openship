@@ -169,7 +169,7 @@ async function assertProjectBuildUpdate(
 
 /** A retention edit and its cleanup share the admission lock. A concurrent
  * increase/pin must not race a sweep operating on the previous policy. */
-async function persistProjectFields(projectId: string, update: Record<string, unknown>) {
+async function persistProjectFields(projectId: string, update: Record<string, unknown>, workerDraft?: NonNullable<Project["cloudflareRelease"]>) {
   const save = async () => {
     if ("routingConfig" in update) {
       // Source/wizard/proxy edits do not own maintenance intent. Read under the
@@ -178,7 +178,8 @@ async function persistProjectFields(projectId: string, update: Record<string, un
       if (current?.routingConfig?.edgePages)
         update.routingConfig = { ...(update.routingConfig as object | null), edgePages: current.routingConfig.edgePages };
     }
-    await repos.project.update(projectId, update);
+    if (workerDraft) await repos.project.update(projectId, update, workerDraft);
+    else await repos.project.update(projectId, update);
     if (update.rollbackWindow !== undefined) {
       const { reconcileProjectRetentionSafe } = await import("../deployments/rollback/rollback-orchestrator");
       await reconcileProjectRetentionSafe(projectId);
@@ -1694,7 +1695,13 @@ export async function ensureProject(data: EnsureProjectBody, organizationId: str
   }
   if (project?.providerImport)
     throw new ConflictError("This project is linked to a provider. Choose a different project name.");
-  if (project && (managedDestination(data) || (managedDestination(project) && data.serverId))) {
+  const workerDraft = project?.cloudflareRelease?.reviewRequired && data.expectDraft &&
+    data.projectId === project.id && project.framework === "cloudflare-worker" &&
+    data.framework === "cloudflare-worker" && data.cloudflareRelease?.kind === "node" &&
+    !data.cloudflareRelease.linkedWorker && !data.awsRelease && !data.serverId &&
+    data.cloudflareRelease.credentialId === project.cloudflareRelease.credentialId
+    ? project.cloudflareRelease : undefined;
+  if (!workerDraft && project && (managedDestination(data) || (managedDestination(project) && data.serverId))) {
     const existing = managedDestination(project);
     const next = managedDestination(data);
     if (!existing || !next || !sameManagedDestination(existing, next) || existing.entrypoint !== next.entrypoint)
@@ -1742,6 +1749,13 @@ export async function ensureProject(data: EnsureProjectBody, organizationId: str
     created = true;
   } else {
     const update: Record<string, unknown> = {};
+    if (workerDraft) {
+      const { requireOrganizationAdmin } = await import("../../lib/organization-authorization");
+      if (!ctx) throw new ValidationError("Review Worker resources as an organization administrator.");
+      await requireOrganizationAdmin(ctx);
+      await authorizeHostingPlacement(ctx, organizationId, data, projectToClass(project).workload);
+      update.cloudflareRelease = data.cloudflareRelease;
+    }
     if (project.awsRelease && data.awsRelease) {
       if (data.awsRelease.kind === "compose") {
         await validateComposeImport(data);
@@ -1850,7 +1864,7 @@ export async function ensureProject(data: EnsureProjectBody, organizationId: str
     }
 
     if (Object.keys(update).length > 0) {
-      await persistProjectFields(project.id, update);
+      await persistProjectFields(project.id, update, workerDraft);
     }
 
     // Surface an explicit route failure; incidental port re-sync remains
@@ -2355,9 +2369,11 @@ export async function createProjectEnvironment(
   const created = await repos.project.create({
     organizationId,
     groupId: base.groupId,
-    // A replacement approval belongs to this project alone. A sibling
-    // must publish to its own script even if the original is still a draft.
-    ...(base.cloudflareRelease && { cloudflareRelease: { ...base.cloudflareRelease, linkedWorker: undefined } }),
+    // A sibling has its own script and resource approvals. Carry only the
+    // account and runtime until an admin reviews the new branch.
+    ...(base.cloudflareRelease && { cloudflareRelease: base.framework === "cloudflare-worker"
+      ? { credentialId: base.cloudflareRelease.credentialId, kind: "node", reviewRequired: true }
+      : base.cloudflareRelease }),
     ...(base.awsRelease && { awsRelease: base.awsRelease }),
     workspaceId: base.workspaceId,
     serverId: base.serverId,

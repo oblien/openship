@@ -140,6 +140,8 @@ export async function requireManagedReleaseAccount(
 }
 
 export function validateManagedRelease(snapshot: DeploymentConfigSnapshot, multi?: boolean) {
+  if (snapshot.cloudflareRelease?.reviewRequired)
+    throw unsupported("Review Worker resources for this environment before deploying.");
   const dest = managedDestination(snapshot);
   if (dest?.provider === "aws" && !supportsAwsBuildMachine(dest))
     throw unsupported("Choose a build machine available for this AWS region and build image.");

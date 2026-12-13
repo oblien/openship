@@ -7,6 +7,8 @@ export interface CloudflareReleaseDestination {
   credentialId: string;
   kind: HostingKind;
   entrypoint?: string;
+  /** Server-only. A new sibling must review its own bindings before any build. */
+  reviewRequired?: true;
   /** Present only after explicit approval to replace a pre-existing script. */
   linkedWorker?: { name: string; version: string; fingerprint: string; secrets?: string[] };
   wranglerEnv?: string;
