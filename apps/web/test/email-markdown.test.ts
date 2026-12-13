@@ -54,7 +54,9 @@ describe("email markdown", () => {
     expect(text).toContain("| Scale | $49 | 50 | 250 GB | 1,000 | 300,000 |");
     expect(text).toContain("| 100 GB | $24 |");
     expect(text).toContain("| Scale | $64 | 200,000 | 1,000 |");
-    expect(text).toContain("$0.50 per 1,000 recipients");
+    expect(text).toContain("$0.50 per 1,000 sends");
+    expect(text).toContain("10 extra sends per MB of attachments");
+    expect(text).toContain("Sends/month");
     expect(text).toContain("2,000 ($1)");
     expect(text).toContain("| Scale | $119 | 50 | 50 GB | 100,000 |");
     expect(text).toContain("mail_prepare_send");

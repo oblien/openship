@@ -15,6 +15,7 @@ import type { SendingDomainStatus } from "@repo/contracts/managed-mail";
 import { discoverMailbox } from "./discovery";
 import { connectHostedSending } from "@repo/platform/engine/modules/managed-mail/hosted-sending";
 import { Hono, type Context } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import {
   MailChangePreviewInput,
   MailChangeConfirmInput,
@@ -27,6 +28,7 @@ import {
   SendingDomainInput,
   InboxDnsInput,
   ManagedTestEmailInput,
+  MAIL_ATTACHMENT_LIMITS,
   MailSendInput,
   MailRelayKeyInput,
   MailboxSmtpPasswordInput,
@@ -57,7 +59,6 @@ import {
   verifySendingDomain,
   prepareSendingDomain,
   verifiedSendingKey,
-  linkedSmtpKey,
   sendManagedTestEmail,
   identitySendingUsage,
   updateSendingCap,
@@ -344,7 +345,9 @@ cloudRoute("post", "/sending/domains/:id/verify", { tag: "billing:admin" }, asyn
 );
 cloudRoute("post", "/sending/domains/:id/test-email", {
   tag: "billing:admin", body: ManagedTestEmailInput, rateLimit: "mail-test-send",
-}, async (org, c) => sendManagedTestEmail(await requestSendingOwner(org, c), providerId(c), await c.req.json<Static<typeof ManagedTestEmailInput>>()));
+}, async (org, c) => sendManagedTestEmail(
+  await requestSendingOwner(org, c), providerId(c), await c.req.json<Static<typeof ManagedTestEmailInput>>(), getRequestContext(c).userId,
+));
 cloudRoute("get", "/sending/messages/:id", { tag: "billing:admin" }, async (org, c) =>
   sendingReceipt(await requestSendingOwner(org, c), providerId(c)),
 );
@@ -365,19 +368,22 @@ cloudRoute("post", mailboxPasswords, {
   ...mailboxPasswordAccess, body: MailboxSmtpPasswordInput, rateLimit: "billing-portal",
 }, createMailboxPassword);
 cloudRoute("delete", mailboxPasswords + "/:id", mailboxPasswordAccess, revokeMailboxPassword);
-// Consumed by the local control plane when an administrator opts a domain into SMTP routing.
+// Older linked consoles must upgrade instead of installing an unmetered provider credential.
 r.post("/sending/domains/:id/smtp-key", { tag: "billing:admin", body: MailRelayKeyInput, rateLimit: "billing-portal" }, async (c) => {
   if (!env.CLOUD_MODE) throw new AppError("Configure the relay from this server’s Sending settings.", 404);
   const ctx = getRequestContext(c);
   if (ctx.sessionKind !== "bearer" || ctx.principalKind || c.req.header("cookie"))
     throw new AppError("Use the linked Cloud account to configure SMTP.", 403);
   c.header("Cache-Control", "no-store");
-  const input = await c.req.json<Static<typeof MailRelayKeyInput>>();
-  return c.json(await linkedSmtpKey(await requestSendingOwner(ctx.organizationId, c), providerId(c), input.installation, input.installedId));
+  throw new AppError("Update the linked server and enable the OpenShip API relay for this domain.", 409, "mail_api_relay_required");
 });
 cloudRoute("delete", "/sending/keys/:id", { tag: "billing:admin" }, async (org, c) =>
   revokeMailApiKey(await requestSendingOwner(org, c), providerId(c)),
 );
+r.use("/send", bodyLimit({
+  maxSize: MAIL_ATTACHMENT_LIMITS.submission,
+  onError: (c) => c.json({ error: "Mail submission is too large." }, 413),
+}));
 r.post("/send", { tag: "mail_sender:write", body: MailSendInput, authorizationHandledByOperation: true }, async (c) => {
   const input = await c.req.json<Static<typeof MailSendInput>>();
   return c.json(await operationData(c, submitMail(operationContext(c), input)), 202);

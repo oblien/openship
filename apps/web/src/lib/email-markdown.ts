@@ -20,7 +20,7 @@ export function emailMarkdown(pricing: CloudPricing): string {
       "- **Mail with paid Cloud compute:** every paid OpenShip Cloud plan includes mailboxes and a monthly sending allowance on one domain.",
       "- **Self-hosted:** free under Apache 2.0. OpenShip installs and manages a mail server with webmail on your own server, sending directly or through an SMTP relay.",
       "",
-      "Every plan has one monthly recipient allowance. Each address in `to`, `cc` and `bcc` counts as one recipient.",
+      "Every plan has one monthly sending allowance. Each address in `to`, `cc` and `bcc` uses 1 send plus 10 extra sends per MB of attachments, rounded up.",
     ].join("\n"),
   ];
 
@@ -31,7 +31,7 @@ export function emailMarkdown(pricing: CloudPricing): string {
       [
         "## Sending API prices",
         "",
-        "| Plan | Monthly | Recipients/month | Sending domains |",
+        "| Plan | Monthly | Sends/month | Sending domains |",
         "| --- | --- | --- | --- |",
         ...tiers.map(
           (tier) =>
@@ -41,7 +41,7 @@ export function emailMarkdown(pricing: CloudPricing): string {
       [
         "## Shared mailbox prices",
         "",
-        "| Plan | Monthly | Mailboxes | Storage | Mail domains | Recipients/month |",
+        "| Plan | Monthly | Mailboxes | Storage | Mail domains | Sends/month |",
         "| --- | --- | --- | --- | --- | --- |",
         ...tiers.map(
           (tier) =>
@@ -63,7 +63,7 @@ export function emailMarkdown(pricing: CloudPricing): string {
             (option) => `| ${count(option.storageGB)} GB | ${money(option.vmMonthlyCents)} |`,
           ),
           "",
-          `| Plan | Monthly with ${count(smallest.storageGB)} GB | Recipients/month | Sending domains |`,
+          `| Plan | Monthly with ${count(smallest.storageGB)} GB | Sends/month | Sending domains |`,
           "| --- | --- | --- | --- |",
           ...tiers.map(
             (tier) =>
@@ -75,9 +75,9 @@ export function emailMarkdown(pricing: CloudPricing): string {
     if (mail.recipientPacks) {
       const { centsPerThousand, thousands } = mail.recipientPacks;
       sections.push(
-        `## Extra recipients\n\n${money(centsPerThousand)} per 1,000 recipients on any plan, sold as one-time packs of ${thousands
+        `## Extra sends\n\n${money(centsPerThousand)} per 1,000 sends on any plan, sold as one-time packs of ${thousands
           .map((size) => `${count(size * 1000)} (${money(size * centsPerThousand)})`)
-          .join(", ")}. Unused extra recipients expire at the end of the UTC calendar month.`,
+          .join(", ")}. Unused extra sends expire at the end of the UTC calendar month.`,
       );
     }
   } else {
@@ -92,7 +92,7 @@ export function emailMarkdown(pricing: CloudPricing): string {
         "",
         "One domain you own. The workspace gets the allowance of its highest paid Cloud plan.",
         "",
-        "| Cloud plan | Monthly | Mailboxes | Storage | Recipients/month |",
+        "| Cloud plan | Monthly | Mailboxes | Storage | Sends/month |",
         "| --- | --- | --- | --- | --- |",
         ...withMail.map(
           (plan) =>
@@ -113,7 +113,7 @@ export function emailMarkdown(pricing: CloudPricing): string {
       `  -d '{"from":"noreply@example.com","to":["reader@example.org"],"subject":"Welcome","text":"Your account is ready.","idempotencyKey":"welcome-user-123"}'`,
       "```",
       "",
-      "Fields: `from`, `fromName`, `to`, `cc`, `bcc`, `replyTo`, `subject`, `text`, `html` and `idempotencyKey` (required). Up to 50 recipients per request. The API doesn't accept attachments, custom headers, tags, scheduled sending, templates or batch requests, and has no delivery webhooks.",
+      "Fields: `from`, `fromName`, `to`, `cc`, `bcc`, `replyTo`, `subject`, `text`, `html` and `idempotencyKey` (required). Up to 50 recipients per request. Use `attachments` for files or inline images, and `inReplyTo` and `references` for threads. The API doesn't accept custom headers, tags, scheduled sending, templates or batch requests, and has no delivery webhooks.",
       "",
       `- [Mail API](${SITE_URL}/docs/api/mail.md): fields, errors, sending limits and the TypeScript SDK.`,
       `- [Switch from Resend](${SITE_URL}/docs/guides/email-webmail/switch-from-resend.md): field mapping, side-by-side code and a dated price comparison at each volume.`,

@@ -29,7 +29,9 @@ const certificate = {
 };
 
 it("submits mail to the OpenShip endpoint with a bearer key and no workspace configuration", async () => {
-  const input = { from: "hello@team.test", fromName: "Team Support", to: ["reader@example.test"], subject: "Welcome", text: "Hi", idempotencyKey: "welcome-01" };
+  const input = { from: "hello@team.test", fromName: "Team Support", to: ["reader@example.test"], subject: "Welcome", text: "Hi", idempotencyKey: "welcome-01",
+    inReplyTo: "<original@team.test>", references: ["<original@team.test>"],
+    attachments: [{ filename: "welcome.txt", contentType: "text/plain", content: "SGk=" }] };
   const receipt = { id: "m_1", state: "queued", reason: null };
   const client = new OpenshipClient({
     baseUrl: "https://controller.example.test",

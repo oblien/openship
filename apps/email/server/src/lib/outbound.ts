@@ -1,8 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto';
 import addresses from 'email-addresses';
-import Oblien from 'oblien';
+import Oblien, { OblienError, type MailAttachment } from 'oblien';
 import { z } from 'zod';
 import { hostedSendingNamespace, permitsSendingNamespace, sendingSettings } from '../mail/sending-settings';
+import { managedAttachmentUsage } from './schemas';
 import { env } from '../env';
 import { withImap, type ImapAuth } from './imap';
 import { createRateLimiter } from './rate-limit';
@@ -31,9 +32,6 @@ function address(value: string) {
  * acceptance, so a failed API request must never trigger a second SMTP send. */
 export function needsMime(input: SendInput, maxBodyLength = 500_000) {
   return !!(
-    input.attachments?.length ||
-    input.references?.length ||
-    input.inReplyTo ||
     Object.keys(input.headers ?? {}).length ||
     !input.subject ||
     input.subject.length > 998 ||
@@ -43,6 +41,35 @@ export function needsMime(input: SendInput, maxBodyLength = 500_000) {
     (!input.html && !input.text) ||
     input.to.length + (input.cc?.length ?? 0) + (input.bcc?.length ?? 0) > 50
   );
+}
+
+function managedAttachments(files: SendInput['attachments']): MailAttachment[] | undefined {
+  if (!files?.length) return;
+  const { error } = managedAttachmentUsage(files.map(file => typeof file.content === 'string'
+    ? Buffer.byteLength(file.content)
+    : Buffer.isBuffer(file.content) ? file.content.length : 0));
+  if (error) throw new SendRejected(error);
+  const ids = new Set<string>();
+  return files.map(file => {
+    if (typeof file.filename !== 'string' || !file.filename.trim() ||
+        Buffer.byteLength(file.filename) > 255 || /[\\/\x00-\x1f\x7f]/.test(file.filename))
+      throw new SendRejected('Invalid attachment filename.');
+    // Only accept bytes supplied by the authenticated mailbox, never a file path or URL.
+    const data = typeof file.content === 'string' ? Buffer.from(file.content) : file.content;
+    if (!Buffer.isBuffer(data) || !data.length || file.path || file.href || file.raw || file.encoding)
+      throw new SendRejected('Upload the file content to send an attachment.');
+    const contentType = file.contentType || 'application/octet-stream';
+    const contentId = file.cid;
+    if (contentId) {
+      if (!/^[\w.+@-]{1,78}$/.test(contentId) || !/^image\//i.test(contentType) || ids.has(contentId.toLowerCase()))
+        throw new SendRejected('Inline images need a unique content ID.');
+      ids.add(contentId.toLowerCase());
+    }
+    return {
+      filename: file.filename, contentType, content: data.toString('base64'),
+      ...(contentId ? { disposition: 'inline' as const, contentId } : { disposition: 'attachment' as const }),
+    };
+  });
 }
 
 export async function deliverMailboxMessage(smtp: SmtpAuth, imap: ImapAuth, input: SendInput) {
@@ -78,9 +105,16 @@ export async function deliverMailboxMessage(smtp: SmtpAuth, imap: ImapAuth, inpu
   const apiOrigin = 'apiOrigin' in settings ? settings.apiOrigin : undefined;
   if (needsMime(input, apiOrigin ? 250_000 : 500_000)) {
     if (hosted || apiOrigin)
-      throw new SendRejected('The managed sending API supports text and HTML. This message requires full MIME delivery.');
+      throw new SendRejected('This message requires full MIME delivery. Check the message size and remove custom headers.');
     return sendMail(smtp, input);
   }
+
+  if (hosted && !apiOrigin && input.attachments?.length)
+    throw new SendRejected('Reconnect mailbox sending in the OpenShip dashboard to send attachments.');
+  const attachments = managedAttachments(input.attachments);
+  const references = input.references?.filter(Boolean);
+  if ((references?.length ?? 0) > 32 || (references?.join(' ').length ?? 0) > 986)
+    throw new SendRejected('This conversation has too many references. Start a new message.');
 
   try {
     await withImap(imap, async () => undefined);
@@ -94,6 +128,8 @@ export async function deliverMailboxMessage(smtp: SmtpAuth, imap: ImapAuth, inpu
     cc: input.cc?.length ? input.cc.map(address) : undefined,
     bcc: input.bcc?.length ? input.bcc.map(address) : undefined,
     subject: input.subject, text: input.text || undefined, html: input.html || undefined,
+    inReplyTo: input.inReplyTo || undefined, references: references?.length ? references : undefined,
+    attachments,
   };
   let receipt;
   if (apiOrigin) {
@@ -102,7 +138,14 @@ export async function deliverMailboxMessage(smtp: SmtpAuth, imap: ImapAuth, inpu
       headers: { authorization: 'Bearer ' + settings.key, 'content-type': 'application/json' },
       body: JSON.stringify({ ...message, idempotencyKey }),
     });
-    if ([400, 401, 403, 413, 422, 429].includes(response.status))
+    if (response.status === 413) throw new SendRejected('Message too large. Reduce your attachments and try again.');
+    if (response.status === 409) {
+      const body = await response.json().catch(() => null);
+      if (body && typeof body === 'object' && 'code' in body && body.code === 'mail_direct_keys_active')
+        throw new SendRejected('Ask your administrator to switch to the OpenShip API relay and revoke direct sending keys before attaching files.');
+      throw new SendRejected('Check your domain and managed sending setup before retrying.');
+    }
+    if ([400, 401, 403, 422, 429].includes(response.status))
       throw new SendRejected(`OpenShip Mail API declined the submission (HTTP ${response.status}).`);
     if (response.status !== 202) throw new Error(`OpenShip Mail API declined the submission (HTTP ${response.status}).`);
     const parsed = mailReceipt.safeParse(await response.json());
@@ -111,7 +154,13 @@ export async function deliverMailboxMessage(smtp: SmtpAuth, imap: ImapAuth, inpu
   } else {
     if (!settings.namespace) throw new SendRejected('Missing managed sending namespace.');
     const client = new Oblien({ token: settings.key });
-    receipt = await client.mail.messages.send(settings.namespace, message, { idempotencyKey });
+    try {
+      receipt = await client.mail.messages.send(settings.namespace, message, { idempotencyKey });
+    } catch (error) {
+      if (error instanceof OblienError && [400, 413, 422].includes(error.status ?? 0))
+        throw new SendRejected('The provider rejected the message. Check file sizes, file types and reply headers.');
+      throw error;
+    }
   }
   if (['failed', 'suppressed', 'bounced', 'complained'].includes(receipt.state))
     throw new SendRejected('The sending provider rejected this message.');

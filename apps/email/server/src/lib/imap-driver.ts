@@ -23,7 +23,7 @@ import type { ImapFlow } from 'imapflow';
 import { simpleParser } from 'mailparser';
 import { sanitizeMailHtml } from './sanitize';
 import { withImap, type ImapAuth } from './imap';
-import { composeRfc822, decodeAttachments, type SmtpAuth, type SendInput } from './smtp';
+import { composeRfc822, decodeAttachments, type UploadedAttachment, type SmtpAuth, type SendInput } from './smtp';
 
 import { deliverMailboxMessage } from './outbound';
 
@@ -288,6 +288,7 @@ export interface AttachmentMeta {
   contentType: string;
   size: number;
   inline: boolean;
+  contentId?: string;
   // Legacy ParsedMessage attachment fields the client still reads.
   // `body` (base64) is empty on list/thread reads - the download
   // path returns it separately. Keeping them required-with-empty
@@ -308,6 +309,7 @@ export function encodeAttachmentBody(
 
 export interface GetThreadOptions {
   includeAttachmentBytes?: boolean;
+  preserveContentIds?: boolean;
 }
 
 export interface ListThreadsInput {
@@ -1016,7 +1018,7 @@ export async function getThread(
       }
       gtDebug('hit', { totalMs: Math.round(performance.now() - startedAt), bytes: (msg.source as Buffer).length });
 
-      const parsed = await simpleParser(msg.source as Buffer);
+      const parsed = await simpleParser(msg.source as Buffer, { skipImageLinks: options.preserveContentIds });
       const env = msg.envelope;
 
       const html =
@@ -1050,7 +1052,7 @@ export async function getThread(
       const message: ThreadMessage = {
         id,
         threadId: id,
-        messageId: id,
+        messageId: parsed.messageId ?? env?.messageId ?? '',
         subject: env?.subject ?? parsed.subject ?? '(no subject)',
         snippet: (parsed.text ?? '').slice(0, 240),
         from: sender,
@@ -1089,6 +1091,7 @@ export async function getThread(
             mimeType: ct,
             size: a.size ?? 0,
             inline: a.contentDisposition === 'inline',
+            ...(a.cid && a.contentType.startsWith('image/') && { contentId: a.cid }),
             body: encodeAttachmentBody(a.content, options.includeAttachmentBytes),
             attachmentId: attId,
             headers: [],
@@ -1393,7 +1396,7 @@ export interface SendMailInput {
   html?: string;
   inReplyTo?: string;
   references?: string[];
-  attachments?: Array<{ name: string; type: string; base64: string }>;
+  attachments?: UploadedAttachment[];
 }
 
 export async function send(

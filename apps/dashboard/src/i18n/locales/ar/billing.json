@@ -355,7 +355,7 @@
   },
   "resourcesGuide": {
     "freeEmail": "بريد مجاني",
-    "recipientsPerMonth": "{count} مستلم شهريًا",
+    "recipientsPerMonth": "{count} إرسال شهريًا",
     "mailboxOne": "صندوق بريد واحد",
     "mailboxesMany": "{count} صناديق بريد",
     "mailDomainOne": "نطاق بريد واحد",

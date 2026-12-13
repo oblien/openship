@@ -1,7 +1,8 @@
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 import addresses from "email-addresses";
-import { senderDisplayNameSchema } from "../lib/schemas";
+import { usesOpenShipRelay } from "./sending-settings";
+import { managedAttachmentUsage, senderDisplayNameSchema } from "../lib/schemas";
 import { eq } from "drizzle-orm";
 import { db, schema } from "../db";
 import { getThread, send as driverSend, normalizeFolderSlug } from "../lib/imap-driver";
@@ -17,11 +18,13 @@ export const mailHeader = z
 const header = mailHeader;
 export const mailAttachment = z.object({
   name: z.string().max(255),
+  contentId: z.string().regex(/^[\w.+@-]{1,78}$/).optional(),
   type: z.string().max(127),
   base64: z
     .string()
     .max(25 * 1024 * 1024)
-    .regex(/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/),
+    .refine((value) => value.length % 4 === 0 && /^[A-Za-z0-9+/]*={0,2}$/.test(value) &&
+      Buffer.from(value, "base64").toString("base64") === value, "Invalid Base64 attachment"),
 });
 const address = header.refine(
   (value) => addresses.parseOneAddress({ input: value, rfc6532: true })?.type === "mailbox",
@@ -113,7 +116,7 @@ export async function prepareMessage(
       input.originalMessageId,
       normalizeFolderSlug(input.originalFolder),
       undefined,
-      { includeAttachmentBytes: true },
+      { includeAttachmentBytes: true, preserveContentIds: true },
     );
     if (!original?.latest) {
       throw new TRPCError({
@@ -126,6 +129,7 @@ export async function prepareMessage(
       name: attachment.filename,
       type: attachment.contentType,
       base64: attachment.body,
+      ...(attachment.contentId && { contentId: attachment.contentId }),
     }));
   }
 
@@ -138,6 +142,11 @@ export async function prepareMessage(
     forwardedAttachments?.length || input.attachments?.length
       ? [...(forwardedAttachments ?? []), ...(input.attachments ?? [])]
       : undefined;
+
+  if (attachments && usesOpenShipRelay(mailbox.email)) {
+    const { error } = managedAttachmentUsage(attachments.map(file => Buffer.byteLength(file.base64, "base64")));
+    if (error) throw new TRPCError({ code: "BAD_REQUEST", message: error });
+  }
 
   return {
     from: fromAddress,

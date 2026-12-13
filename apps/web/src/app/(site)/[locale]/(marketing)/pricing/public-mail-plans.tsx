@@ -129,7 +129,7 @@ export function PublicMailPlans({
               <PlanFacts
                 checked
                 facts={[
-                  { label: "Monthly recipients", value: format.number(mailTierRecipients(tier, product)) },
+                  { label: "Monthly sends", value: format.number(mailTierRecipients(tier, product)) },
                   { label: sending || product === "dedicated" ? "Sending domains" : "Mail domains", value: format.number(tier.domains) },
                   ...(sending
                     ? []
@@ -154,17 +154,16 @@ export function PublicMailPlans({
             </PlanCard>
           ))}
       </div>
-      {(catalog.recipientPacks || children) && (
-        <div className="pp-mail-plan-footer">
-          {catalog.recipientPacks && (
-            <p className="pp-mail-pack-note">{copy("Extra recipients cost {rate} per 1,000. One-time packs start at {minimum}.", {
-              rate: format.number(catalog.recipientPacks.centsPerThousand / 100, { style: "currency", currency: "USD" }),
-              minimum: usd(Math.min(...catalog.recipientPacks.thousands) * catalog.recipientPacks.centsPerThousand),
-            })}</p>
-          )}
-          {children}
-        </div>
-      )}
+      <div className="pp-mail-plan-footer">
+        <p className="pp-mail-pack-note">
+          {copy("Each recipient uses 1 send plus 10 extra sends per MB of attachments, rounded up.")}
+          {catalog.recipientPacks && <> {copy("Extra sends cost {rate} per 1,000. One-time packs start at {minimum}.", {
+            rate: format.number(catalog.recipientPacks.centsPerThousand / 100, { style: "currency", currency: "USD" }),
+            minimum: usd(Math.min(...catalog.recipientPacks.thousands) * catalog.recipientPacks.centsPerThousand),
+          })}</>}
+        </p>
+        {children}
+      </div>
       {compare && <MailFeatureComparison mode={product} choices={choices} onSelect={select} includedFeatures={catalog.features} />}
     </>
   );
