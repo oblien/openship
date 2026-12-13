@@ -1,4 +1,4 @@
-import { isMaskedValue, eventIdentity, managedDestination, sameManagedDestination, type CloudflareReleaseDestination } from "@repo/core";
+import { WORKER_VARIABLE_NAME, isMaskedValue, eventIdentity, managedDestination, sameManagedDestination, type CloudflareReleaseDestination } from "@repo/core";
 import type { DeploymentConfig } from "./types";
 
 // Reuse only explicit build inputs available to the editor. Never send a
@@ -6,7 +6,7 @@ import type { DeploymentConfig } from "./types";
 export function workerBuildEnv(config: DeploymentConfig) {
   const protectedNames = (config.workerBaseline ?? config.cloudflareRelease)?.linkedWorker?.secrets ?? [];
   return Object.fromEntries((config.envVars ?? []).flatMap(row =>
-    row.key.trim() && !protectedNames.includes(row.key.trim()) && row.phase !== "runtime" && !row.preserveValue && !isMaskedValue(row.value)
+    WORKER_VARIABLE_NAME.test(row.key.trim()) && !protectedNames.includes(row.key.trim()) && row.phase !== "runtime" && !row.preserveValue && !isMaskedValue(row.value)
       ? [[row.key.trim(), row.value]] : [])) as Record<string, string>;
 }
 

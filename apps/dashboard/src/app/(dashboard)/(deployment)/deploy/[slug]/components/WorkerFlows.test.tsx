@@ -106,6 +106,8 @@ it("expires preview and consent without including build values in approval keys"
     { key: "LIVE", value: "runtime", phase: "runtime" as const, visible: false },
     { key: "MASK", value: "", preserveValue: true, visible: false },
     { key: "BOTH", value: "included", visible: true },
+    { key: "BAD-KEY", value: "invalid", visible: true },
+    { key: "1CODE", value: "invalid", visible: true },
   ];
   const next = invalidateWorkerLink(config, { ...config, envVars, workerApproval: "approved", workerPreviewKey: "preview" });
   expect(workerBuildEnv(next)).toEqual({ CODE: "compiler", BOTH: "included" });
