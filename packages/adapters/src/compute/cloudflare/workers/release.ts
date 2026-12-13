@@ -137,6 +137,8 @@ export function managedWorker(
   api: WorkerTransport, access: WorkerDomainAccess, readConsumers?: ReadWorkerConsumers, linked?: WorkerLink,
 ) {
   const { account, token, name, script } = api;
+  // Legacy duplicates may still be inspected and unlinked, never mutated.
+  const writable = (project: string) => access.assertWritable?.(project, name(key(project)));
   const owned = (id: string, tags: string[], alias: WorkerAlias) =>
     alias.service === name(id) && production(alias) && tags.includes(domainTag(alias));
 
@@ -280,6 +282,7 @@ export function managedWorker(
     storage: WorkerStorageBinding[] = [],
     change?: ManagedReleaseRequest["workerChange"],
   ) {
+    await writable(project);
     const id = key(project);
     const revision = releaseTag(deploymentId);
     const journal = publicationJournal(name(id), revision, checkpoint);
@@ -323,6 +326,7 @@ export function managedWorker(
   ) {
     const { storage = [], approval, checkpoint, initialDomainCount = 0 } = options;
     const id = key(project);
+    await writable(project);
     const remote = linked && await readExistingWorker(account, token, linked.name);
     const first = !!remote && !remote.tags.includes(api.ownerTag(id));
     const existing = remote ? (first ? null : remote.tags) : await api.inspect(id);
@@ -520,6 +524,7 @@ export function managedWorker(
     const id = key(project);
     const state = await routing(id, domain);
     if (!change) return state;
+    await writable(project);
     if (state.revision !== change.revision)
       throw conflict("The Worker changed. Refresh and try again.");
     const apply = async () => {
@@ -535,6 +540,7 @@ export function managedWorker(
 
   async function detach(project: string, domain: string, alias: string) {
     const id = key(project);
+    await writable(project);
     await access.lock(alias).run(async () => {
       const tags = await active(id, domain);
       const matches = await api.domainsForHost(alias);
@@ -551,6 +557,7 @@ export function managedWorker(
 
   async function removalPlan(project: string, approval?: WorkerEventApproval) {
     if (linked) return;
+    await writable(project);
     const id = key(project);
     const tags = await api.inspect(id);
     if (!tags) return;
@@ -620,7 +627,7 @@ export function managedWorker(
     detach,
     checkRemoval,
     remove,
-    delivery: workerDelivery(api, key, active, routing),
+    delivery: workerDelivery(api, key, active, routing, writable),
     async traffic(project: string, domain: string, from: number, to: number) {
       const id = key(project);
       await active(id, domain);

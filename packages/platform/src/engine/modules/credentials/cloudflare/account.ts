@@ -1,3 +1,4 @@
+import { repos } from "@repo/db";
 import { createProvisionLock } from "../../../lib/provision-lock";
 import type { CloudflareInventoryRequest, WorkerStorageRequest } from "@repo/contracts";
 import { AppError, type WorkerEventApproval } from "@repo/core";
@@ -24,10 +25,20 @@ export function cloudflareAccount({ org, fields, secrets, billingAccess, linkedW
     compute: workers,
     imports: () => cloudflareImports(fields.accountId, secrets.apiToken),
     async workerReview(name: string) {
+      await repos.project.assertWorkerAvailable(org, fields.accountId, name);
       return (await readExistingWorker(fields.accountId, secrets.apiToken, name)).review;
     },
-    cloudflareInventory(input: CloudflareInventoryRequest) {
-      return cloudflareInventory(fields.accountId, secrets.apiToken, input);
+    async cloudflareInventory(input: CloudflareInventoryRequest) {
+      const inventory = await cloudflareInventory(fields.accountId, secrets.apiToken, input);
+      if (input.kind !== "Worker") return inventory;
+      const owners = await repos.project.workerOwners(org, fields.accountId);
+      for (const item of inventory.items) {
+        const claims = owners.get(item.name);
+        if (!claims) continue;
+        item.managed = true;
+        item.ownership = claims.length > 1 ? "conflict" : claims[0]!.kind;
+      }
+      return inventory;
     },
     workerStorage(input: WorkerStorageRequest) {
       if (input.action === "list") return storage.manage(input);

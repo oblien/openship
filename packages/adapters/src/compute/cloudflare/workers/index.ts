@@ -14,6 +14,7 @@ import { managedWorker } from "./release";
 type WorkerAsset = CloudflareBuildOutput["assets"][number];
 
 export interface WorkerDomainAccess {
+  assertWritable?(project: string, name: string): Promise<void>;
   lock(hostname: string): ProvisionLock;
   zoneId(hostname: string): Promise<string>;
   checkRecords(zoneId: string, hostname: string): Promise<void>;

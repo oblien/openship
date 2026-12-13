@@ -10,6 +10,9 @@ export function cloudflareWorkerAccount(account: string, token: string, organiza
   linkedWorker?: CloudflareReleaseDestination["linkedWorker"]) {
   const credentials = { accountId: account, apiToken: token };
   return cloudflareWorkers(account, token, {
+    assertWritable: organizationId
+      ? (project, name) => repos.project.assertWorkerAvailable(organizationId, account, name, project)
+      : undefined,
     lock: (hostname) => createProvisionLock("compute:worker-domain:" + account + ":" + hostname),
     async zoneId(hostname) {
       const zone = await cloudflareDnsProvider.findZone(credentials, hostname);

@@ -179,6 +179,7 @@ const InventoryOutput = Type.Object({
   items: Type.Array(Type.Object({
     id: Type.String(), name: Type.String(), worker: Type.Optional(Type.String()),
     createdAt: Type.Optional(Type.String()), managed: Type.Optional(Type.Boolean()),
+    ownership: Type.Optional(Type.Union([Type.Literal("git"), Type.Literal("import"), Type.Literal("conflict")])),
   }, { additionalProperties: false })),
 });
 export type CloudflareInventoryRequest = Static<typeof InventoryInput>;

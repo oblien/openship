@@ -82,10 +82,12 @@ export function workerDelivery(
   key: (project: string) => string,
   active: (id: string, domain: string) => Promise<string[]>,
   routing: (id: string, domain: string) => Promise<{ aliases: string[] }>,
+  writable: (project: string) => Promise<void> | undefined,
 ) {
   const { token, script } = api;
   return {
     async setEnabled(release: Release, enabled: boolean) {
+      await writable(release.project);
       const id = key(release.project);
       const path = script(id);
       const tags = await active(id, new URL(release.url).hostname);

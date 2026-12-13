@@ -244,7 +244,14 @@ export async function providerInventory(ctx: ExecutionContext, input: ProviderSe
     repos.project.providerImportIds(ctx.organizationId),
   ]);
   const linked = new Map(links.map((row) => [row.identity, row.id]));
-  return items.map((item) => ({ ...item, projectId: linked.get(identity(item.id)) }));
+  const owners = input.kind === "worker"
+    ? await repos.project.workerOwners(ctx.organizationId, api.account)
+    : undefined;
+  return items.map((item) => {
+    // Prefer an existing import so legacy duplicates can still be unlinked.
+    const projectId = linked.get(identity(item.id)) ?? owners?.get(item.name)?.[0]?.id;
+    return { ...item, projectId };
+  });
 }
 
 async function inspect(ctx: ExecutionContext, input: InspectionInput, expected?: string) {
@@ -279,7 +286,11 @@ async function inspect(ctx: ExecutionContext, input: InspectionInput, expected?:
   const list = await read(() => api.list(input.kind));
   const item = list.find((candidate) => candidate.id === input.resourceId);
   if (!item) throw new NotFoundError("Provider deployment");
+  if (input.kind === "worker" && !expected)
+    await repos.project.assertWorkerAvailable(ctx.organizationId, api.account, item.name);
   const deployment = await read(() => api.inspect(input.kind, item, input.ecs));
+  if (input.kind === "worker" && !expected && deployment.managed)
+    throw new ConflictError("This Worker is managed by OpenShip. Open its deployment project.");
   if (
     input.kind === "ecs" &&
     (!deployment.ecs ||
@@ -562,6 +573,8 @@ async function operations(ctx: ExecutionContext, input: ProviderControlInput) {
       403,
       "PROVIDER_CONTROL_DENIED",
     );
+  if (snapshot.kind === "worker")
+    await repos.project.assertWorkerAvailable(ctx.organizationId, api.account, snapshot.name, input.projectId);
   const available = await read(() => api.operations!(snapshot, input.service));
   // The client selects an operation by name. Credential material, SDK calls
   // and write handles never leave the provider adapter.
