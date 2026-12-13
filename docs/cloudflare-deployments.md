@@ -23,7 +23,9 @@ Cloudflare's [Next.js guide](https://developers.cloudflare.com/workers/framework
 
 ## Build from Cloudflare CLI configuration
 
-Select the directory containing `cloudflare.config.ts`. A passive scan only recognizes the file. Select the Cloudflare account, enter an optional mode and choose **Preview resources**. This step checks out the selected Git revision and executes repository code in a disposable Docker builder. Use trusted repositories. OpenShip supplies neither the Cloudflare token nor runtime secrets to the build.
+Select the directory containing `cloudflare.config.ts`. A passive scan only recognizes the file. Select the Cloudflare account, enter an optional mode and choose **Preview resources**. This step checks out the selected Git revision and executes repository code in a disposable Docker builder. Use trusted repositories. OpenShip excludes the connected Cloudflare token and runtime-only variables. Preview runs with the readable build and shared variables listed above the button. Masked values stay out of the preview. If the build needs one, enter it explicitly in the editor before previewing. A change to the variable list requires a fresh preview.
+
+OpenShip looks for the nearest installed `cf` binary up to the repository root. If needed, the builder installs pinned tools separately and makes them available to the configuration in the disposable checkout. Use the repository’s own package manager to install workspace dependencies.
 
 The builder runs `cf build` and reads the complete default Worker from Cloudflare's build output. Use a single module Worker. Select storage, approve event settings and supply required secret names as runtime variables. A deployment builds the actual commit again and checks its declarations against those choices before uploading. No commit or migration of your repository is required. Multiple Workers in a single output and unsupported binding types are blocked.
 
@@ -33,7 +35,16 @@ Open the connected Cloudflare account in **Providers**. Administrators can filte
 
 To publish to an existing HTTP Worker, import a native Worker repository and select **Connect an existing Worker**. Review the name, version, domains, schedules, queues and bindings. Select the matching storage targets and choose **Approve replacement**. OpenShip checks the account and active version again before upload. Grant Zone Read and Workers Routes Read across all account zones, and read access to Workers, Workflows, custom domains, schedules, Durable Object namespaces and queue consumers. Tokens limited to selected zones can hide routes. Confirm the full traffic impact in Cloudflare before approving replacement. Split traffic, Workflow ownership, existing queue bindings or consumers, schedules, Durable Objects and unsupported bindings prevent adoption. You can add approved queue producers after linking. Use a new Worker for Durable Objects.
 
-**Deployment replaces production code, assets and configuration.** It enables workers.dev and disables workers.dev preview URLs. Custom domain routing flags remain unchanged. Match existing variable names and types in the repository. Values come from the new build. Existing secret values remain in Cloudflare. Do not redeclare inherited secrets in OpenShip. Removing an OpenShip-managed runtime variable drops it on the next deploy. Independent domains remain attached. Removing the OpenShip project leaves the linked script, routes, triggers and ownership tags in place. Review these in Cloudflare before retiring or reconnecting the Worker.
+**Deployment replaces production code, assets and configuration.** It enables workers.dev and disables workers.dev preview URLs. Custom domain routing flags remain unchanged. Match existing text, JSON and asset bindings by name and type in the repository. Values come from the new build. At initial linking, keep existing secrets in Cloudflare and leave their names out of OpenShip runtime variables. Removing an OpenShip-managed runtime variable drops it on the next deploy. Independent domains remain attached. Removing the OpenShip project leaves the linked script, routes, triggers and ownership tags in place. Review these in Cloudflare before retiring or reconnecting the Worker.
+
+### Change inherited secrets
+
+After the first verified deployment, open the project’s Git deployment review. Under **Inherited secrets**, each name defaults to **Keep in Cloudflare**. Only an administrator can approve changes.
+
+- Choose **Manage in OpenShip** and set a runtime-only variable with the same name. OpenShip requires a replacement value on that deployment. Rotate it later through the project’s environment editor.
+- Choose **Remove on deploy** and remove any same-named binding from the new configuration and environment. Make sure your code can run without it.
+
+Review the names and actions, then choose **Approve changes**. Publishing can immediately replace or remove the Cloudflare value. OpenShip cannot retrieve the old value. Keep a separate backup if you may need it.
 
 ## Review changes to a deployed Worker
 
@@ -99,9 +110,13 @@ For queues, the selected token must be able to list the queues and inspect their
 
 **Uploading a Worker can change live traffic immediately.** OpenShip records the intended revision before the upload, then confirms the upload, configures triggers, enables workers.dev and verifies the revision and routing. When the new version is already serving on workers.dev but trigger setup fails or OpenShip cannot confirm preview URLs are disabled, OpenShip marks the release active with a warning. Check the trigger configuration, preview URLs and permissions, then redeploy. OpenShip defers new domain setup while the warning is active.
 
-On first upload, OpenShip reserves a tag for each queue consumer and requested custom domain so Cloudflare checks the tag count before setup. A reservation grants no ownership. OpenShip replaces it with a proof after Cloudflare confirms the resource. Additional domains configured later are checked separately.
+On first upload, OpenShip reserves a tag for each queue consumer and requested custom domain so Cloudflare checks the tag count before setup. A reservation grants no ownership. OpenShip replaces it with a proof after Cloudflare confirms the resource. Additional domains configured later are checked separately. A queue swap temporarily needs both the old consumer tags and the new reservations. If the provider rejects the tag count, retire consumers in one reviewed release and add their replacements in another. Plan for the interruption between releases.
+
+When a queue was deleted outside OpenShip, remove its declaration and approve the change. OpenShip confirms the original queue ID is absent from the account before clearing its ownership tag. A denied or incomplete inventory blocks cleanup.
 
 If consumer removal fails, the previous subscription can still receive messages. Restore the required permissions and redeploy the approved configuration to finish cleanup before pausing or deleting the project. Resetting consumer options to their defaults can replace the subscription and briefly interrupt processing.
+
+If Cloudflare denies verification after uploading a settings change and again on the read-only retry, restore read access, inspect live traffic, and submit the same approved change against the same active deployment. OpenShip checks the saved deployment and the version serving all traffic before retrying. An unrelated revision or different proposal cannot reuse that approval.
 
 Temporary errors leave setup pending. OpenShip inspects the same revision on recovery without creating another Worker version. After Cloudflare returns a consumer ID, OpenShip saves it before confirming the ownership tag. Recovery can repair the tag only for that exact consumer and its settings. If the creation response itself is lost, OpenShip cannot prove ownership and requires manual review. A confirmed ownership change ends recovery without modifying the replacement.
 
