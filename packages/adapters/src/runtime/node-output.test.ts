@@ -74,6 +74,25 @@ describe("shared application output", () => {
       "shared dependency",
     );
   });
+  test("accepts outputDirectory pointing at the standalone bundle with a bundle-relative start command", async () => {
+    const dir = await fixture(files);
+    const plan = await prepareNodeOutput(
+      nodeOutputOptions(
+        {
+          stack: "nextjs",
+          rootDirectory: "apps/web",
+          outputDirectory: ".next/standalone",
+          startCommand: "node apps/web/server.js",
+        },
+        dir,
+      )!,
+    );
+    expect(plan).toEqual({
+      bundleDir: join(dir, ".next/standalone"),
+      entrypoint: "apps/web/server.js",
+      startCommand: "node 'apps/web/server.js'",
+    });
+  });
   test("generated Docker/SSH command executes independently of the platform bundle", async () => {
     const dir = await fixture(files);
     execFileSync("sh", ["-c", prepareNodeOutputCommand(config, dir)!]);

@@ -28,8 +28,15 @@ export const NODE_OUTPUT_PREPARER = String.raw`async function prepareNodeOutput(
     return resolved;
   };
   const projectDir = path.resolve(options.projectDir);
-  const output = confined(projectDir, options.directory);
-  const bundleDir = options.kind === "nextjs" ? path.join(output, "standalone") : output;
+  let output = confined(projectDir, options.directory);
+  let bundleDir = options.kind === "nextjs" ? path.join(output, "standalone") : output;
+  // outputDirectory may point at the standalone bundle itself
+  // (".next/standalone") instead of its parent (".next"); do not append
+  // "standalone" a second time and miss the bundle entirely.
+  if (options.kind === "nextjs" && path.basename(output) === "standalone") {
+    bundleDir = output;
+    output = path.dirname(output);
+  }
   let entry = options.entry;
   let base = "";
   if (options.kind === "nextjs") {
@@ -68,8 +75,20 @@ export const NODE_OUTPUT_PREPARER = String.raw`async function prepareNodeOutput(
     }
     if (!auto && options.kind === "nextjs") {
       const explicit = options.startCommand?.match(/^node\s+([.\w/-]+server\.js)$/);
-      if (explicit && !(await exists(confined(projectDir, explicit[1]))))
-        throw new Error("The configured standalone start command points to a missing server. Clear the override to use automatic output detection.");
+      if (explicit) {
+        const relative = explicit[1].replace(/^\.\//, "");
+        if (!(await exists(confined(projectDir, relative)))) {
+          // "node apps/web/server.js" is relative to the standalone bundle
+          // in a monorepo, not to the app source folder. Adopt it as the
+          // bundle entrypoint instead of running it from the source tree.
+          if (await exists(confined(bundleDir, relative))) {
+            entry = relative;
+            auto = true;
+          } else {
+            throw new Error("The configured standalone start command points to a missing server. Clear the override to use automatic output detection.");
+          }
+        }
+      }
     }
     if (auto) {
       plan = { bundleDir, entrypoint: entry, startCommand: (options.runtime || "node") + " " + quote(entry) };
