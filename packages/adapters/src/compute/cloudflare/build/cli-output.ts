@@ -40,7 +40,7 @@ function observability(raw: unknown, group: "root" | "issues" | "logs" | "traces
       continue;
     }
     if (key === "headSamplingRate" ? typeof value !== "number" || !(value >= 0 && value <= 1) :
-      typeof value !== "boolean") throw new WorkerOutputError("Invalid Cloudflare observability setting.");
+      typeof value !== "boolean") throw new WorkerOutputError("Invalid Cloudflare observability setting: " + key);
     result[key.replace(/[A-Z]/g, letter => "_" + letter.toLowerCase())] = value;
   }
   return result;
