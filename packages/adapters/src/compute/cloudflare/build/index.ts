@@ -5,6 +5,7 @@ import { checkout } from "./checkout";
 import { probe, install, build, bundle, bundleNative, bundleCli, collect } from "./scripts";
 import { decodeOutput, type CloudflareBuildOutput } from "./output";
 
+export { WorkerOutputError } from "./cli-output";
 export { cancelCloudflareBuild } from "./worker";
 export type { CloudflareBuildOutput } from "./output";
 

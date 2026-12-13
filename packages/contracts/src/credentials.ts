@@ -139,6 +139,8 @@ export const WorkerStorageItem = Type.Object({
 export type WorkerStorageOption = Static<typeof WorkerStorageItem>;
 
 const WorkerPreviewInput = Type.Object({
+  buildEnv: Type.Optional(Type.Record(Type.String({ pattern: "^[a-zA-Z_][a-zA-Z0-9_]*$" }),
+    Type.String({ maxLength: 65536 }), { maxProperties: 256, additionalProperties: false })),
   provider: Type.String({ minLength: 1, maxLength: 64 }),
   owner: Type.String({ minLength: 1, maxLength: 256 }),
   repo: Type.String({ minLength: 1, maxLength: 256 }),

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { AppError, BUILD_ENV_VARS, gitProviderDefinition, isGitRepositoryPath, safeReleasePath } from "@repo/core";
-import { previewCloudflare } from "@repo/adapters/compute";
+import { previewCloudflare, WorkerOutputError } from "@repo/adapters/compute";
 import type { WorkerPlan, WorkerPreviewRequest } from "@repo/contracts";
 import type { ExecutionContext } from "../../../../context";
 import { tryWithProvisionLock } from "../../../lib/provision-lock";
@@ -28,10 +28,11 @@ export async function previewWorker(ctx: ExecutionContext, id: string, input: Wo
     const projectId = "preview-" + randomUUID();
     const requirements = await previewCloudflare({
       projectId, deploymentId: randomUUID(), port: 3000, signal: AbortSignal.timeout(10 * 60_000),
-      buildEnv: { ...BUILD_ENV_VARS }, progress() {},
+      buildEnv: { ...BUILD_ENV_VARS, ...input.buildEnv }, progress() {},
       checkout: signal => checkout({ ctx, projectId, owner, repo, commit: commit.sha, signal }),
       instructions: { stack: "cloudflare-worker", kind: "node", root, install, build, output: "", wranglerEnv: mode },
-    }).catch(() => {
+    }).catch(error => {
+      if (error instanceof WorkerOutputError) throw new AppError(error.message, 400);
       // Never reflect raw builder output or a grant URL in an API error.
       throw new AppError("Cloudflare preview failed. Check cf build for this mode, build dependencies and supported Worker settings.", 400);
     });

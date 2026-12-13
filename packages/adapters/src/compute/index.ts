@@ -20,6 +20,7 @@ export {
 export {
   buildCloudflare,
   previewCloudflare,
+  WorkerOutputError,
   cancelCloudflareBuild,
   type CloudflareBuildRequest,
   type CloudflareBuildOutput,

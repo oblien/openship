@@ -72,3 +72,17 @@ it("matches Cloudflare output module types and preserves query redaction", () =>
   observability.headSamplingRate = 2;
   expect(() => readCliWorker(raw.cli, "stage")).toThrow(/headSamplingRate/);
 });
+
+it("rejects missing and blank Durable Object owners, even if both names match", () => {
+  for (const name of ["", undefined, "example"]) {
+    const env = { ROOM: { type: "durable-object", worker: name === "" ? "" : undefined, exportName: "Room" } };
+    expect(() => readCliWorker({ ...cli, worker: { ...worker, name, env } }, "stage")).toThrow(/resource name/);
+  }
+});
+
+it("never reflects an unsupported setting or binding name in preview errors", () => {
+  for (const fields of [{ PRIVATE: true }, { env: { PRIVATE: { type: "unsupported" } } }]) {
+    expect(() => readCliWorker({ ...cli, worker: { ...worker, ...fields } }, "stage")).toThrow(/^Unsupported (?!.*PRIVATE)/);
+  }
+  expect(() => decodeOutput(Buffer.from('{"multipleWorkers":true}\n'), "cf")).toThrow(/single default Worker/);
+});

@@ -1,4 +1,4 @@
-import { readCliWorker } from "./cli-output";
+import { readCliWorker, WorkerOutputError } from "./cli-output";
 import { WORKER_VARIABLE_NAME } from "@repo/core";
 import type { WorkerBuildKind } from "./scripts";
 
@@ -45,7 +45,7 @@ function nativeSettings(value: unknown): NativeSettings {
       !Array.isArray(compatibilityFlags) || compatibilityFlags.some(flag =>
         typeof flag !== "string" || !/^[a-zA-Z0-9_]+$/.test(flag)) ||
       !record(vars) || Object.keys(vars).some(name => !WORKER_VARIABLE_NAME.test(name)))
-    throw new Error("Invalid native Worker compatibility settings or variables.");
+    throw new WorkerOutputError("Invalid native Worker compatibility settings or variables.");
   const result: NativeSettings = { compatibilityDate, compatibilityFlags, vars };
   if (assets !== undefined) {
     if (!record(assets)) throw new Error("Invalid native Worker assets.");
@@ -55,7 +55,7 @@ function nativeSettings(value: unknown): NativeSettings {
           (!Array.isArray(run_worker_first) || run_worker_first.some(p => typeof p !== "string"))) ||
         (html_handling !== undefined && typeof html_handling !== "string") ||
         (not_found_handling !== undefined && typeof not_found_handling !== "string"))
-      throw new Error("Invalid native Worker asset routing.");
+      throw new WorkerOutputError("Invalid native Worker asset routing.");
     if (binding && Object.hasOwn(vars, binding)) throw new Error("Duplicate Worker assets binding.");
     result.assets = { binding, run_worker_first, html_handling, not_found_handling };
   }
@@ -113,7 +113,8 @@ export function decodeOutput(raw: Buffer, kind: WorkerBuildKind, mode?: string):
   const end = raw.indexOf(10);
   if (end < 0 || end > 4 * 1024 ** 2 || raw.length > MAX_OUTPUT_BYTES)
     throw new Error("Invalid Cloudflare build output.");
-  const { files, mainModule, compatibilityDate, spa, native, cli } = JSON.parse(raw.toString("utf8", 0, end));
+  const { files, mainModule, compatibilityDate, spa, native, cli, multipleWorkers } = JSON.parse(raw.toString("utf8", 0, end));
+  if (kind === "cf" && multipleWorkers) throw new WorkerOutputError("Select a single default Worker project.");
   if (!Array.isArray(files) || files.length > 22000)
     throw new Error("Invalid Cloudflare build manifest.");
   const vinext = kind === "vinext";
@@ -182,7 +183,7 @@ export function decodeOutput(raw: Buffer, kind: WorkerBuildKind, mode?: string):
         const mime = type === "esm" ? "application/javascript+module" : (type === "cjs" || type === "commonjs") ? "application/javascript"
           : (type === "wasm" || type === "compiled-wasm") ? "application/wasm" : type === "text" ? "text/plain"
           : type === "data" ? "application/octet-stream" : undefined;
-        if (!mime) throw new Error("Unsupported or undeclared Cloudflare module.");
+        if (!mime) throw new WorkerOutputError("Unsupported or undeclared Cloudflare module.");
         result.modules.push({ name: path, contentType: mime, bytes });
       } else result.modules.push({ name: path, contentType, bytes });
     } else if (path === "_headers" || path === "_redirects") {
@@ -199,7 +200,7 @@ export function decodeOutput(raw: Buffer, kind: WorkerBuildKind, mode?: string):
     if (name.endsWith(".map") && record(entry) && entry.type === "sourcemap") return false;
     return !seen.has("true:" + name);
   }))
-    throw new Error("Cloudflare bundle is missing a declared module.");
+    throw new WorkerOutputError("Cloudflare bundle is missing a declared module.");
   if (offset !== raw.length) throw new Error("Unexpected data in Cloudflare build output.");
   if (result.native && !!result.native.assets !== !!result.assets.length)
     throw new Error("The Worker assets configuration does not match the uploaded files.");
@@ -214,7 +215,7 @@ export function decodeOutput(raw: Buffer, kind: WorkerBuildKind, mode?: string):
         (file) => file.name === mainModule && file.contentType === "application/javascript+module",
       )
     )
-      throw new Error("Cloudflare Worker entry module is missing.");
+      throw new WorkerOutputError("Cloudflare Worker entry module is missing.");
     result.mainModule = mainModule;
   }
   return result;
