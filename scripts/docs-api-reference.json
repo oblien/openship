@@ -1158,6 +1158,12 @@
       "description": "Read one masked credential.",
       "route": "GET /api/credentials/:id"
     },
+    "credentials.workerStorage": {
+      "page": "credentials",
+      "section": "Operations",
+      "description": "List or create D1 databases, KV namespaces, R2 buckets or queues in the selected Cloudflare account. Creation is immediate and may incur charges.",
+      "route": "POST /api/credentials/:id/worker-storage"
+    },
     "credentials.update": {
       "page": "credentials",
       "section": "Operations",
