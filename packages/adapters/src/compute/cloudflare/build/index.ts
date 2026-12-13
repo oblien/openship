@@ -2,7 +2,7 @@ import { safeReleasePath, validNodeReleaseEntry, type DeploymentPhaseTiming } fr
 import type { ManagedReleaseRequest } from "../../managed-release";
 import { createWorker } from "./worker";
 import { checkout } from "./checkout";
-import { probe, install, build, bundle, collect } from "./scripts";
+import { probe, install, build, bundle, bundleNative, collect } from "./scripts";
 import { decodeOutput, type CloudflareBuildOutput } from "./output";
 
 export { cancelCloudflareBuild } from "./worker";
@@ -26,7 +26,14 @@ export type CloudflareBuildRequest = Pick<
 export async function buildCloudflare(
   request: CloudflareBuildRequest,
 ): Promise<CloudflareBuildOutput> {
-  const { instructions, projectId, deploymentId, progress } = request;
+  const { projectId, deploymentId, progress } = request;
+  // Keep account targets on the controller. The builder only compares source declarations.
+  const instructions = {
+    ...request.instructions,
+    events: request.instructions.events?.config,
+    storage: request.instructions.storage?.map(({ kind, binding, sourceId, sourceName }) =>
+      ({ kind, binding, sourceId, sourceName })),
+  };
   if (
     !safeReleasePath(instructions.root) ||
     !safeReleasePath(instructions.output) ||
@@ -60,7 +67,9 @@ export async function buildCloudflare(
     const kind = (
       await worker.run("Detecting the framework", probe, instructions, true)
     ).toString();
-    if (kind !== "static" && kind !== "node" && kind !== "vinext" && kind !== "opennext")
+    if ((instructions.storage?.length || instructions.events) && kind !== "native")
+      throw new Error("Managed bindings require a native Cloudflare Worker.");
+    if (kind !== "static" && kind !== "node" && kind !== "vinext" && kind !== "opennext" && kind !== "native")
       throw new Error("Unsupported Cloudflare build kind.");
     const settings = { ...instructions, port: request.port, kind };
     const input = { ...settings, env: request.buildEnv };
@@ -78,7 +87,10 @@ export async function buildCloudflare(
       );
       await timed("buildCommand", () => worker.run("Project build", build, input));
     }
-    if (kind === "node" || kind === "opennext") {
+    if (kind === "native") {
+      progress("Bundling the native Cloudflare Worker");
+      await worker.run("Native Worker packaging", bundleNative, settings);
+    } else if (kind === "node" || kind === "opennext") {
       progress("Bundling the Worker with Wrangler");
       await worker.run("Worker packaging", bundle, settings);
     }

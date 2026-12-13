@@ -1,6 +1,7 @@
 import { NODE_HTTP_ARTIFACT_SCRIPT } from "../../../runtime/node-http-artifact";
+import { nativeBundle } from "./native";
 
-export type WorkerBuildKind = "static" | "node" | "vinext" | "opennext";
+export type WorkerBuildKind = "static" | "node" | "vinext" | "opennext" | "native";
 
 // These scripts run in separate Docker exec sessions. Embedded JS stays
 // independent of any transpiler and works in the compiled desktop binary.
@@ -37,7 +38,7 @@ export const probe =
   String.raw`
 const p = pkg();
 const dependencies = { ...p.devDependencies, ...p.dependencies };
-let kind = cfg.kind;
+let kind = cfg.stack === "cloudflare-worker" ? "native" : cfg.kind;
 if (kind === "node" && (cfg.stack === "nextjs" || dependencies.next || dependencies.vinext)) {
   kind = dependencies["@opennextjs/cloudflare"] && !dependencies.vinext ? "opennext" : "vinext";
 }
@@ -105,6 +106,8 @@ if (cfg.kind === "opennext" && !fs.existsSync(".open-next/worker.js")) {
   run("opennextjs-cloudflare", ["build", ...(build ? ["--skipNextBuild"] : [])]);
 }
 `;
+
+export const bundleNative = prelude + nativeBundle;
 
 export const bundle =
   prelude +
@@ -188,6 +191,17 @@ if (cfg.kind === "vinext") {
   manifest.compatibilityDate = config.compatibilityDate;
   collect(confined(worker, "bundle"), true);
   collect(confined(worker, "assets"), false);
+} else if (cfg.kind === "native") {
+  const { directory, mainModule, ...settings } = JSON.parse(fs.readFileSync(path.join(home, "native.json"), "utf8"));
+  manifest.mainModule = mainModule || "worker.js";
+  manifest.native = settings;
+  collect(confined(home, "compiled"), true);
+  if (directory) {
+    const dir = confined(root, directory);
+    if (dir === root) throw new Error("Use a dedicated assets directory.");
+    collect(dir, false);
+    if (!files.some(file => !file.module)) throw new Error("The Worker assets directory is empty.");
+  }
 } else if (cfg.kind === "static") {
   collect(confined(root, cfg.output || "."), false);
   manifest.spa = files.some(f => f.path === "index.html") && !files.some(f => f.path === "404.html") &&
