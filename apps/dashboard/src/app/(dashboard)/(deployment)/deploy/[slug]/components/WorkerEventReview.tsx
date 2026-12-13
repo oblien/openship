@@ -23,7 +23,7 @@ export function WorkerEventReview({ config, credentialId, approved, locked, onCh
         const current = queues.find(row => row.source === source);
         return (
           <div key={source} className="space-y-2">
-            <p dir="ltr">Queue <code>{source}</code>{current && <> → <code>{current.name}</code></>}</p>
+            <p dir="ltr" className="[overflow-wrap:anywhere]">Queue <code>{source}</code>{current && <> → <code>{current.name}</code></>}</p>
             {!locked && !approved && credentialId && (
               <WorkerStoragePicker credentialId={credentialId} kind="Queue" binding={source}
                 sourceName={source} target={current?.id}

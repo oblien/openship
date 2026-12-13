@@ -55,7 +55,7 @@ describe("Worker resource review", () => {
   it("creates only after explicit approval, then selects an existing namespace", async () => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     const api = vi.spyOn(credentialsApi, "workerStorage")
-      .mockResolvedValueOnce({ data: [{ id: "new-db", name: "orders" }] })
+      .mockResolvedValueOnce({ data: [{ id: "new-db", name: "orders-staging" }] })
       .mockResolvedValueOnce({ data: [{ id: "cache-id", name: "old-cache" }] });
     const host = document.createElement("div");
     document.body.appendChild(host);
@@ -75,6 +75,7 @@ describe("Worker resource review", () => {
       await click(copy.create + " D1");
       expect(api).toHaveBeenCalledWith("cf", { action: "create", kind: "D1", name: "orders" });
       await act(async () => render());
+      expect(host.textContent).toContain("orders-staging");
       await click(copy.existing, 1);
       expect(api).toHaveBeenCalledWith("cf", { action: "list", kind: "KV" });
       await act(async () => { host.querySelectorAll("li")[1].querySelector<HTMLButtonElement>("button[aria-label]")!.click(); });

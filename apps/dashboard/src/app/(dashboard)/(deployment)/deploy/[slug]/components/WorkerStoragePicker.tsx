@@ -19,6 +19,7 @@ export function WorkerStoragePicker({ credentialId, kind, binding, sourceName, t
 }) {
   const copy = useI18n().t.deploy.workerPlan;
   const [items, setItems] = useState<WorkerStorageOption[]>();
+  const [created, setCreated] = useState<WorkerStorageOption>();
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState(sourceName ?? "");
   const [pending, setPending] = useState(false);
@@ -39,6 +40,7 @@ export function WorkerStoragePicker({ credentialId, kind, binding, sourceName, t
       if (input.action === "list") setItems(data);
       else {
         select.current?.(data[0].id, data[0].name, data[0].createdAt);
+        setCreated(data[0]);
         setItems(undefined);
         setCreating(false);
       }
@@ -51,6 +53,9 @@ export function WorkerStoragePicker({ credentialId, kind, binding, sourceName, t
   const valid = kind === "R2" ? validWorkerStorageTarget(kind, name) : /^[A-Za-z0-9][A-Za-z0-9_-]{0,62}$/.test(name);
   return (
     <div className="w-full space-y-2" aria-busy={pending}>
+      {created && created.id === target && kind !== "Queue" && created.name !== target && created.name !== sourceName && !items && (
+        <p className="font-medium" dir="auto">{created.name}</p>
+      )}
       <div className="flex flex-wrap gap-2">
         <Button type="button" size="sm" variant="secondary" disabled={pending}
           onClick={() => { setCreating(false); void request({ action: "list", kind }); }}>

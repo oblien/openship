@@ -29,7 +29,7 @@ export function WorkerResourceReview({ plan, environment = "", locked, onChange,
   })) ?? [{ label: copy.base, value: "" }];
 
   return (
-    <section className="space-y-3 text-sm" aria-label={copy.title}>
+    <section className="space-y-3 text-sm [overflow-wrap:anywhere]" aria-label={copy.title}>
       <div className="flex flex-wrap items-baseline justify-between gap-1">
         <h3 className="font-medium">{copy.title}</h3>
         {plan?.file && <code className="text-xs text-muted-foreground">{plan.file}</code>}
@@ -98,7 +98,7 @@ export function WorkerResourceReview({ plan, environment = "", locked, onChange,
                   {copy[key]} <code>{selected[key].join(", ")}</code>
                 </p>
               ))}
-            <p className={blocked ? "text-danger" : "text-muted-foreground"}>
+            <p className={blocked && (incompatible || locked) ? "text-danger" : "text-muted-foreground"}>
               {blocked ? (incompatible || locked ? copy.blocked : eventsPending ? copy.pendingEvents : copy.choose) :
                 selected.events ? copy.approved : selected.resources.length ? copy.ready : copy.clear}
             </p>
