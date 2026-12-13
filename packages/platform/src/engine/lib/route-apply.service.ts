@@ -48,7 +48,7 @@ import {
   removeCloudProjectRoute,
   type CloudRouteProject,
 } from "./cloud-route.service";
-import { webhookProxyTarget } from "../config/index";
+import { webhookRouteOptions } from "./webhook-route";
 import type { HostPortTargetIdentity } from "./host-port-target";
 import {
   loopbackHostPortFromUrl,
@@ -94,13 +94,6 @@ export interface RouteRegister {
   port?: number;
   isCustomDomain: boolean;
   /**
-   * Force (`true`) or suppress (`false`) the `/_openship/hooks/` webhook-proxy
-   * location. Omit to auto-detect from the project's `webhookDomain` — callers
-   * setting the webhook domain pass it explicitly because the project row isn't
-   * updated yet at call time.
-   */
-  webhook?: boolean;
-  /**
    * Composite single-domain routing compiled from the project's vercel.json
    * (`compileVercelRouting`): extra path-proxy locations (e.g. `/api/` → backend),
    * redirects, and response headers. Passed straight to `registerRoute`.
@@ -129,6 +122,12 @@ export interface RouteRegister {
   observedLoopbackPublishes?: ObservedLoopbackPublish[];
 }
 
+export interface WebhookRouteEdit {
+  hostname: string;
+  enabled: boolean;
+  onApplied: () => void;
+}
+
 export interface RouteRemove {
   hostname: string;
   isCustomDomain: boolean;
@@ -150,6 +149,7 @@ export async function reconcileProjectRoutes(
     /** The control plane's dashboard port; set only for the self-app's own routes. */
     controlPlanePort?: number;
     registers?: RouteRegister[];
+    webhookEdit?: WebhookRouteEdit;
     removes?: RouteRemove[];
     /** Repair actions surface best-effort failures without rolling back saved routes. */
     onWarning?: (message: string) => void;
@@ -160,7 +160,11 @@ export async function reconcileProjectRoutes(
     errorDiagnostics.warn("platform/engine/lib/route-apply.service", message);
     opts.onWarning?.(message);
   };
-  const { registers: requested = [], removes: dropped = [] } = opts;
+  const edit = opts.webhookEdit;
+  const requested = edit
+    ? (opts.registers ?? []).filter(r => r.hostname.toLowerCase() === edit.hostname)
+    : opts.registers ?? [];
+  const dropped = edit ? [] : opts.removes ?? [];
   if (requested.length === 0 && dropped.length === 0) return;
 
   if (opts.deployment && !activeDeploymentForProject(project, opts.deployment)) {
@@ -341,7 +345,9 @@ export async function reconcileProjectRoutes(
         });
       }
 
-      const webhookHost = project.webhookDomain?.trim().toLowerCase() || null;
+      const webhook = webhookRouteOptions(
+        edit ? (edit.enabled ? edit.hostname : null) : project.webhookDomain, hostPortTarget,
+      );
       // Sanitized here, not trusted from the row: the API validates on write, but a
       // value could also have been seeded from a repo config or an older schema, and
       // this string is interpolated into generated nginx config.
@@ -372,7 +378,8 @@ export async function reconcileProjectRoutes(
           );
           continue;
         }
-        const isWebhook = r.webhook ?? (!!webhookHost && r.hostname.toLowerCase() === webhookHost);
+        const isWebhook = webhook && !r.redirectHost && r.hostname.toLowerCase() === webhook.webhookDomain;
+        if (edit?.enabled && !isWebhook) continue;
         try {
           await registerProjectRoute(project, routing, {
             domain: r.hostname,
@@ -395,7 +402,7 @@ export async function reconcileProjectRoutes(
             // limit takes effect on save rather than waiting for a redeploy — the same
             // treatment a domain/port edit already gets.
             ...(proxy ? { proxy } : {}),
-            ...(isWebhook ? { webhookProxy: webhookProxyTarget } : {}),
+            ...(isWebhook ? { webhookProxy: webhook.webhookProxy } : {}),
             ...(r.proxyLocations?.length ? { proxyLocations: r.proxyLocations } : {}),
             ...(r.redirects?.length ? { redirects: r.redirects } : {}),
             ...(r.headerRules?.length ? { headerRules: r.headerRules } : {}),
@@ -404,6 +411,7 @@ export async function reconcileProjectRoutes(
             ...(r.trailingSlash === undefined ? {} : { trailingSlash: r.trailingSlash }),
             ...(r.redirectHost ? { redirectHost: r.redirectHost } : {}),
           });
+          edit?.onApplied();
           opts.onLog?.(`Applied route ${r.hostname} → ${r.notFound ? "configured paths (404 otherwise)" : r.staticRoot ?? r.targetUrl}.`);
           successfulPublishes.push(...(loopbackPublishesByRegister.get(r) ?? []));
         } catch (err) {

@@ -48,6 +48,10 @@ export async function ensureSharedWebhook(
   ref: GitRepositoryRef,
   webhookUrl?: string,
 ): Promise<string | null> {
+  if (webhookUrl && project.webhookDomain) {
+    const { applyProjectWebhookDomain } = await import("./project-webhook-route");
+    await applyProjectWebhookDomain(project, project.webhookDomain, true);
+  }
   const hooks = repositoryWebhooks(ctx, ref);
   const existingHookId =
     (matchesProjectRepository(project, ref) ? project.webhookId : null) ??

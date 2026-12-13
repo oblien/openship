@@ -100,6 +100,7 @@ import type {
   TSetReleaseSourceBody,
 } from "@repo/contracts";
 import { UpdateProjectBody } from "@repo/contracts";
+import { canProxyProjectWebhooks } from "./project-webhook-route";
 import { readDeployMeta, resolveProjectDeployTarget } from "./project-deploy-target";
 import { assertDestinationRoutingCapabilities, assertProjectRoutingCapabilities } from "./project-routing-capabilities";
 import { withLiveProjectRuntimeMutation, withProjectRuntimeLock } from "../../lib/project-runtime-lock";
@@ -2823,6 +2824,7 @@ export async function getGitInfo(projectId: string, organizationId: string) {
   const { deployTarget } = await resolveProjectDeployTarget(p);
 
   return {
+    domainWebhookAvailable: await canProxyProjectWebhooks(p),
     gitProvider: p.gitProvider,
     gitOwner: p.gitOwner,
     gitRepo: p.gitRepo,
@@ -2864,6 +2866,9 @@ export type ProjectWebhookState = {
 export async function resolveProjectWebhookState(
   organizationId: string,
   project: {
+    id?: string;
+    activeDeploymentId?: string | null;
+    domainWebhookAvailable?: boolean;
     gitProvider?: string | null;
     gitOwner?: string | null;
     gitRepo?: string | null;
@@ -2876,7 +2881,13 @@ export async function resolveProjectWebhookState(
   if (!project.gitOwner || !project.gitRepo)
     return { strategy: "none", webhookActive: false, installationInstalled: false, sharedWebhookId: null };
   const provider = projectGitProvider(project);
-  const strategy = await provider.connections.strategy(project, organizationId);
+  let strategy = await provider.connections.strategy(project, organizationId);
+  if (strategy === "domain") {
+    const available = project.domainWebhookAvailable ?? (project.id && await canProxyProjectWebhooks({
+      ...project, id: project.id, organizationId, activeDeploymentId: project.activeDeploymentId ?? null,
+    }));
+    if (available === false) strategy = "none";
+  }
 
   // A native App strategy delivers pushes for every target through this
   // instance's App webhook. In cloud-proxy mode (non-App base strategy), only a

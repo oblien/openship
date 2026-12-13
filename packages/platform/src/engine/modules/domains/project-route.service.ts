@@ -40,6 +40,7 @@ import {
   reconcileProjectRoutes,
   type RouteRegister,
   type RouteRemove,
+  type WebhookRouteEdit,
 } from "../../lib/route-apply.service";
 import { observedLoopbackPublishFromUrl } from "../deployments/observed-host-port-claims";
 import { env } from "../../config/env";
@@ -299,6 +300,7 @@ export async function syncProjectRouteState(
  * deploy — they have no live upstream to point at here.
  */
 export interface ReapplyProjectLiveRoutesOptions {
+  webhookEdit?: WebhookRouteEdit;
   /** Observe a started replacement before its runtime identity is committed. */
   serviceRuntime?: ServiceRuntimeOverride;
   /**
@@ -791,6 +793,7 @@ export async function reapplyProjectLiveRoutes(
     // The webhook-proxy location is re-attached automatically for the project's
     // webhookDomain inside reconcileProjectRoutes.
     await reconcileProjectRoutes(project, {
+      webhookEdit: opts.webhookEdit,
       onWarning: opts.onWarning,
       onLog: opts.onLog,
       routing,

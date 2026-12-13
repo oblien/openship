@@ -191,3 +191,43 @@ it.each([true, false])("retains static fallback when reconciling live routes: %s
   }] });
   expect(registerRoute).toHaveBeenCalledWith(expect.objectContaining({ spaFallback, staticRoot: "/opt/openship/site" }));
 });
+
+describe("webhook domain routing", () => {
+  const hostname = "app.example.com";
+  const local = { targetKey: "local" as const, legacyTargetKeys: [], stable: true };
+  it("writes the hook only to the requested local vhost and confirms registration", async () => {
+    const { routing, registerRoute } = fakeRouting();
+    const onApplied = vi.fn();
+    await reconcileProjectRoutes(project(), {
+      routing, hostPortTarget: local,
+      registers: [...REGISTER, { ...REGISTER[0]!, hostname: "other.example.com" }],
+      webhookEdit: { hostname, enabled: true, onApplied },
+    });
+    expect(registerRoute).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      domain: hostname,
+      webhookProxy: expect.stringMatching(/^http:\/\/127\.0\.0\.1:\d+\/api\/webhooks\/$/),
+    }));
+    expect(onApplied).toHaveBeenCalledOnce();
+  });
+
+  it("never installs a controller loopback proxy when repairing a remote deployment", async () => {
+    const { routing, registerRoute } = fakeRouting();
+    await reconcileProjectRoutes({ ...project(), webhookDomain: hostname }, {
+      routing, registers: REGISTER,
+      hostPortTarget: { targetKey: "server:remote", legacyTargetKeys: [], stable: true },
+    });
+    expect(registerRoute).toHaveBeenCalledOnce();
+    expect(registerRoute).not.toHaveBeenCalledWith(expect.objectContaining({ webhookProxy: expect.anything() }));
+  });
+
+  it("does not acknowledge a failed edge write", async () => {
+    const { routing, registerRoute } = fakeRouting();
+    registerRoute.mockRejectedValueOnce(new Error("Edge reload failed"));
+    const onApplied = vi.fn();
+    await reconcileProjectRoutes(project(), {
+      routing, hostPortTarget: local, registers: REGISTER,
+      webhookEdit: { hostname, enabled: true, onApplied },
+    });
+    expect(onApplied).not.toHaveBeenCalled();
+  });
+});

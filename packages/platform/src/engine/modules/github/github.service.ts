@@ -18,7 +18,7 @@ import { buildBackgroundContext } from "../../lib/background-context";
 import { resolveOrgOwner } from "../../lib/org-actor";
 import { assertGitHubRepoAccess, canUseGitHubRepo } from "./github-access";
 import { AppError, isFullCommitSha, safeErrorMessage } from "@repo/core";
-import { repos as dbRepos } from "@repo/db";
+import { repos as dbRepos, type Project } from "@repo/db";
 import { legacyWebhookSecret } from "../git/webhook-keys";
 import { encrypt, decrypt } from "../../lib/encryption";
 import type {
@@ -1015,6 +1015,15 @@ export async function registerWebhook(
   }
 }
 
+// Maintenance can re-activate an old hook. Validate its saved destination
+// without rewriting the project's edge configuration during startup.
+async function savedWebhookUrl(project: Project) {
+  if (!project.webhookDomain) return sharedWebhookUrl();
+  const { canProxyProjectWebhooks, REMOTE_WEBHOOK_GUIDANCE } = await import("../projects/project-webhook-route");
+  if (!(await canProxyProjectWebhooks(project))) throw new Error(REMOTE_WEBHOOK_GUIDANCE);
+  return domainWebhookUrl(project.webhookDomain);
+}
+
 /**
  * Self-hosted webhook-secret backfill (boot sweep). Existing auto-deploy
  * projects whose hook was registered before per-project secrets were wired
@@ -1041,7 +1050,7 @@ export async function backfillWebhookSecrets(): Promise<void> {
         organizationId: p.organizationId,
         label: "webhook:backfill-secret",
       });
-      const url = p.webhookDomain ? domainWebhookUrl(p.webhookDomain) : sharedWebhookUrl();
+      const url = await savedWebhookUrl(p);
       await registerWebhook(ctx, p.gitOwner, p.gitRepo, url, { projectId: p.id });
       console.log(
         `[GitHub Webhook] backfilled per-project secret for ${p.gitOwner}/${p.gitRepo} (project ${p.id})`,
@@ -1081,9 +1090,7 @@ export async function rotateProjectWebhookSecret(
   // Preserve the hook's delivery URL for its strategy — a domain-strategy hook
   // must keep pointing at the project's `/_openship/hooks/` vhook, NOT get
   // rewritten to the shared endpoint (which previously broke delivery on rotate).
-  const webhookUrl = project.webhookDomain
-    ? domainWebhookUrl(project.webhookDomain)
-    : sharedWebhookUrl();
+  const webhookUrl = await savedWebhookUrl(project);
   await updateWebhook(ctx, project.gitOwner, project.gitRepo, Number(project.webhookId), {
     active: true,
     events: [...GITHUB_DEPLOY_WEBHOOK_EVENTS],
