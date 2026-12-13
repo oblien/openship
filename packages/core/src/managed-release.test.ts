@@ -36,3 +36,12 @@ it("allows pending build preferences without changing the identity of the live r
     provider: "aws",
   });
 });
+
+it("rejects Durable Object setup on a linked Worker before upload", () => {
+  const linkedWorker = { name: "web", fingerprint: "a".repeat(64), version: "one" };
+  const events = { config: { durable_objects: { bindings: [{ name: "ROOM", class_name: "Room" }] } }, queues: [] };
+  const unbound = { config: { migrations: [{ tag: "v1", new_classes: ["Room"] }] }, queues: [] };
+  for (const config of [events, unbound]) {
+    expect(cloudflareFrameworkIssue({ ...cloudflareRelease, linkedWorker, events: config }, "cloudflare-worker")).toMatch(/Durable Objects/);
+  }
+});

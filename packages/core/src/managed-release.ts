@@ -117,6 +117,11 @@ export const workerBuildMessages = {
   noReleaseCommands: "Remove release commands to deploy this Worker.",
 } satisfies Record<NonNullable<ReturnType<typeof managedAppBuildIssue>>, string>;
 
+export function hasWorkerObjects(release: CloudflareReleaseDestination) {
+  const config = release.events?.config;
+  return !!(config?.durable_objects || config?.exports || config?.migrations);
+}
+
 /** A saved Wrangler configuration is part of the destination. A branch
  * scan or partial settings update cannot turn it into a Node server. */
 export function cloudflareFrameworkIssue(
@@ -129,6 +134,8 @@ export function cloudflareFrameworkIssue(
     if (release.entrypoint) return "Set the Worker entry point in your Wrangler configuration.";
     if (workload !== undefined && workload !== "web")
       return "Choose a web workload for this Cloudflare Worker.";
+    if (release.linkedWorker && hasWorkerObjects(release))
+      return "Use a new Worker for Durable Objects. Linked Workers cannot add Durable Object classes.";
     if (release.linkedWorker && (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(release.linkedWorker.name) ||
         !release.linkedWorker.version || !/^[a-f0-9]{64}$/.test(release.linkedWorker.fingerprint)))
       return "Review and approve the existing Worker before deployment.";
