@@ -1,4 +1,4 @@
-import { chmodSync, mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { readdirSync, chmodSync, mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
@@ -6,7 +6,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { zipSync, strToU8 } from "fflate";
 import * as workers from "./worker";
 import { checkout } from "./checkout";
-import { probe, build, collect, install, bundle, bundleNative } from "./scripts";
+import { probe, build, collect, install, bundle, bundleNative, bundleCli } from "./scripts";
 import { buildCloudflare, type CloudflareBuildRequest } from "./index";
 import { decodeOutput } from "./output";
 
@@ -35,6 +35,16 @@ function fixture() {
   };
   return { dir, file, run };
 }
+
+test("CLI fallback refuses to link dependencies outside the application", () => {
+  const { dir, file, run } = fixture();
+  file("source/app/cloudflare.config.ts", "export default {}");
+  file("source/node_modules/.bin/npm", "#!/bin/sh\nexit 0\n");
+  chmodSync(join(dir, "source/node_modules/.bin/npm"), 0o755);
+  symlinkSync(join(dir, "source/node_modules"), join(dir, "source/app/node_modules"), "dir");
+  expect(() => run(bundleCli, { root: "app" })).toThrow(/Build path escapes/);
+  expect(readdirSync(join(dir, "source/node_modules"))).toEqual([".bin"]);
+});
 
 const frontend = {
   kind: "static",

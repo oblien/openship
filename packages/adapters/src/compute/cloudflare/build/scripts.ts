@@ -132,8 +132,8 @@ if (!bin) {
   bin = path.join(tools, "node_modules/.bin/cf");
   // ESM config imports such as cf/config do not use NODE_PATH. Make the
   // fallback visible only inside the disposable checkout, preserving local packages.
-  const deps = path.resolve("node_modules");
-  fs.mkdirSync(deps, { recursive: true });
+  fs.mkdirSync("node_modules", { recursive: true });
+  const deps = confined(root, "node_modules");
   for (const pkg of ["cf", "wrangler"]) {
     const target = path.join(deps, pkg);
     if (!fs.existsSync(target)) fs.symlinkSync(path.join(tools, "node_modules", pkg), target, "dir");
