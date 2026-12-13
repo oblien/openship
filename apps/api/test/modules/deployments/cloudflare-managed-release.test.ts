@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { db, repos, schema } from "@repo/db";
+import { db, eq, repos, schema } from "@repo/db";
 import { seedOrg } from "../../helpers/seed";
 import { buildBackgroundContext } from "@repo/platform/engine/lib/background-context";
 import { getBuildSessionStatus } from "@repo/platform/engine/modules/deployments/build-status.service";
@@ -17,6 +17,8 @@ import { githubProvider } from "@repo/platform/engine/modules/git/providers/gith
 import {
   ensureProject,
   getProject,
+  updateOptions,
+  updateProject,
 } from "@repo/platform/engine/modules/projects/project-crud.service";
 import {
   disableProject,
@@ -156,7 +158,9 @@ async function fixture(kind: "static" | "node", framework: string, manageDns = "
     secretsEnc: writeCredentialSecrets({ apiToken: token }),
   });
   const ctx = buildBackgroundContext({ userId, organizationId, role: "owner" });
-  const destination = { credentialId, kind };
+  const destination = { credentialId, kind,
+    ...(framework === "cloudflare-worker" && { wranglerEnv: "staging" }),
+  };
   const { project_id: id } = await ensureProject(
     {
       name: "worker-" + kind,
@@ -170,7 +174,7 @@ async function fixture(kind: "static" | "node", framework: string, manageDns = "
       hasServer: kind === "node",
       hasBuild: true,
       outputDirectory: "dist",
-      startCommand: kind === "node" ? "node index.js" : "",
+      startCommand: kind === "node" && framework !== "cloudflare-worker" ? "node index.js" : "",
       publicEndpoints: [],
     },
     organizationId,
@@ -180,6 +184,137 @@ async function fixture(kind: "static" | "node", framework: string, manageDns = "
   expect(project.cloudflareRelease).toEqual(destination);
   return { ctx, organizationId, project, destination };
 }
+
+it.each([
+  { workloadType: "worker" as const, hasServer: true },
+  { workloadType: "static" as const },
+  { hasServer: false },
+  { productionMode: "static" as const },
+])("rejects incompatible native Worker creation before inserting a project or group (%j)", async intent => {
+  const { ctx, organizationId, destination, project } = await fixture("node", "cloudflare-worker");
+  await expect(ensureProject({
+    name: "rejected", gitProvider: "github", gitOwner: "acme", gitRepo: "rejected", gitBranch: "main",
+    projectType: "app", publicEndpoints: [], framework: "cloudflare-worker", cloudflareRelease: destination,
+    ...intent,
+  }, organizationId, ctx)).rejects.toThrow(/web workload/);
+  expect(await db.select({ id: schema.projectGroup.id }).from(schema.projectGroup)
+    .where(eq(schema.projectGroup.organizationId, organizationId))).toEqual([{ id: project.groupId }]);
+  expect(await db.select({ id: schema.project.id }).from(schema.project)
+    .where(eq(schema.project.organizationId, organizationId))).toEqual([{ id: project.id }]);
+});
+
+it.each([{}, { workloadType: "web" as const, hasServer: false }])(
+  "validates and persists the same native Worker workload (%j)", async intent => {
+    const { ctx, organizationId, destination } = await fixture("node", "cloudflare-worker");
+    const { project_id } = await ensureProject({
+      name: "accepted", gitProvider: "github", gitOwner: "acme", gitRepo: "accepted", gitBranch: "main",
+      projectType: "app", publicEndpoints: [], framework: "cloudflare-worker", cloudflareRelease: destination,
+      ...intent,
+    }, organizationId, ctx);
+    expect(await repos.project.findById(project_id)).toMatchObject({ workloadType: "web", hasServer: true });
+  },
+);
+
+it.each([
+  { gitOwner: "another" }, { gitRepo: "another" }, { gitProvider: "gitlab" }, { rootDirectory: "other" },
+])("does not merge a same-name Worker import from a different source (%j)", async source => {
+  const { ctx, organizationId, project, destination } = await fixture("node", "cloudflare-worker");
+  await expect(ensureProject({
+    name: project.name, gitProvider: "github", gitOwner: "acme", gitRepo: "site", gitBranch: "main",
+    projectType: "app", publicEndpoints: [], framework: "cloudflare-worker", cloudflareRelease: destination,
+    buildCommand: "echo wrong-source", ...source,
+  }, organizationId, ctx)).rejects.toThrow(/different source/);
+  expect((await repos.project.findById(project.id))?.buildCommand).toBe(project.buildCommand);
+});
+
+it("allows same-source Worker retries with the default provider and equivalent repository root", async () => {
+  const { ctx, organizationId, project, destination } = await fixture("node", "cloudflare-worker");
+  const result = await ensureProject({
+    name: project.name, gitOwner: "acme", gitRepo: "site", gitBranch: "main", rootDirectory: "./",
+    projectType: "app", publicEndpoints: [], framework: "cloudflare-worker", cloudflareRelease: destination,
+  }, organizationId, ctx);
+  expect(result.project_id).toBe(project.id);
+});
+
+it("refuses a native Worker on a non-Cloudflare destination before creating or editing a project", async () => {
+  const { userId, organizationId } = await seedOrg();
+  const ctx = buildBackgroundContext({ userId, organizationId, role: "owner" });
+  const source = {
+    name: "locked", gitOwner: "acme", gitRepo: "site", gitBranch: "main", gitProvider: "github",
+    projectType: "app" as const, publicEndpoints: [], workloadType: "web" as const,
+  };
+  const worker = { framework: "cloudflare-worker", buildCommand: "echo rejected" };
+  await expect(ensureProject({ ...source, ...worker }, organizationId, ctx)).rejects.toThrow(/Select Cloudflare Workers/);
+  expect(await db.select().from(schema.projectGroup).where(eq(schema.projectGroup.organizationId, organizationId)))
+    .toEqual([]);
+  const { project_id } = await ensureProject({
+    ...source, framework: "node", startCommand: "node index.js", buildCommand: "echo saved",
+  }, organizationId, ctx);
+  await expect(updateOptions(project_id, worker, organizationId)).rejects.toThrow(/Select Cloudflare Workers/);
+  await expect(ensureProject({ ...source, ...worker, projectId: project_id }, organizationId, ctx))
+    .rejects.toThrow(/Select Cloudflare Workers/);
+  expect(await repos.project.findById(project_id)).toMatchObject({ framework: "node", buildCommand: "echo saved" });
+});
+
+it.each([
+  { gitOwner: undefined, gitRepo: undefined }, { gitProvider: "upload" }, { gitProvider: "local" },
+  { releaseCommands: ["echo deploy"] }, { roles: [{ name: "jobs", kind: "worker" as const, command: "bin/jobs" }] },
+  { buildKind: "dockerfile" as const },
+])("blocks invalid native Worker builds before creating a project (%j)", async fields => {
+  const { ctx, organizationId, destination, project } = await fixture("node", "cloudflare-worker");
+  await expect(ensureProject({
+    name: "bad-worker", gitOwner: "acme", gitRepo: "site", gitBranch: "main", gitProvider: "github",
+    projectType: "app", publicEndpoints: [], framework: "cloudflare-worker", cloudflareRelease: destination,
+    ...fields,
+  }, organizationId, ctx)).rejects.toThrow(/Git repository|release commands|background roles|Dockerfile/);
+  expect(await db.select({ id: schema.projectGroup.id }).from(schema.projectGroup)
+    .where(eq(schema.projectGroup.organizationId, organizationId))).toEqual([{ id: project.groupId }]);
+});
+
+it("keeps the canonical framework and rejects incompatible Worker options before writing", async () => {
+  const { organizationId, project } = await fixture("node", "cloudflare-worker");
+  for (const framework of ["CLOUDFLARE-WORKER", "Cloudflare Worker"]) {
+    await updateOptions(project.id, { framework }, organizationId);
+    expect((await repos.project.findById(project.id))?.framework).toBe("cloudflare-worker");
+  }
+  await updateProject(project.id, { framework: "Cloudflare Worker" }, organizationId);
+  const saved = await repos.project.findById(project.id);
+  expect(saved?.framework).toBe("cloudflare-worker");
+  await expect(updateOptions(project.id, { framework: 42 }, organizationId)).rejects.toThrow(/valid framework/);
+  for (const fields of [
+    { releaseCommands: ["echo deploy"] }, { roles: [{ name: "jobs", kind: "worker" as const, command: "bin/jobs" }] },
+    { buildKind: "dockerfile" as const }, { sourceKind: "upload" as const },
+  ]) {
+    await expect(updateOptions(project.id, { ...fields, buildCommand: "echo rejected" }, organizationId))
+      .rejects.toThrow(/Git repository|release commands|background roles|Dockerfile/);
+  }
+  expect(await repos.project.findById(project.id)).toEqual(saved);
+});
+
+it("accepts native Worker settings without server commands and rejects incompatible edits atomically", async () => {
+  const { ctx, organizationId, project, destination } = await fixture("node", "cloudflare-worker");
+  const settings = {
+    framework: "cloudflare-worker", hasServer: true, hasBuild: true, startCommand: "", installCommand: "",
+    buildCommand: "echo updated", gitBranch: "main", workloadType: "web" as const,
+  };
+  await updateOptions(project.id, settings, organizationId);
+  await ensureProject({
+    ...settings, projectId: project.id, name: project.name, cloudflareRelease: destination,
+    gitProvider: "github", gitOwner: "acme", gitRepo: "site", projectType: "app", publicEndpoints: [],
+  }, organizationId, ctx);
+  await expect(updateOptions(project.id, { framework: "node", buildCommand: "echo rejected" }, organizationId))
+    .rejects.toThrow(/Cloudflare Worker framework/);
+  await expect(updateOptions(project.id, { workloadType: "static" }, organizationId))
+    .rejects.toThrow(/web workload/);
+  expect(await repos.project.findById(project.id)).toMatchObject({
+    framework: "cloudflare-worker", cloudflareRelease: destination, buildCommand: "echo updated",
+  });
+});
+
+it("continues to require a start command for regular Node projects", async () => {
+  const { organizationId, project } = await fixture("node", "node");
+  await expect(updateOptions(project.id, { startCommand: "" }, organizationId)).rejects.toThrow(/Start command/);
+});
 
 async function waitForRelease(id: string, expected = "ready") {
   return vi.waitFor(
@@ -351,7 +486,7 @@ it.each(["building", "deploying", "cancelled"] as const)(
     await recoverDeploymentsAfterRestart("API restart");
     await drainBackgroundWork();
     if (status === "deploying") {
-      expect(remote.recover).toHaveBeenCalledWith(project.id, dep.id);
+      expect(remote.recover).toHaveBeenCalledWith(project.id, dep.id, undefined, expect.any(Object), expect.any(Function), undefined);
       expect(await repos.deployment.findById(dep.id)).toMatchObject({
         status: "ready",
         url,
@@ -392,7 +527,7 @@ it("preserves a live upload across a database outage, release worker exit and co
   });
   expect((await repos.project.findById(project.id))?.activeDeploymentId).toBe(id);
   expect(await repos.deployment.hasLiveBuildExecution(id, project.id)).toBe(false);
-  expect(remote.recover).toHaveBeenCalledExactlyOnceWith(project.id, id);
+  expect(remote.recover).toHaveBeenCalledExactlyOnceWith(project.id, id, undefined, expect.any(Object), expect.any(Function), undefined);
   expect(remote.publish).toHaveBeenCalledOnce();
   expect(remote.build).toHaveBeenCalledOnce();
 });
