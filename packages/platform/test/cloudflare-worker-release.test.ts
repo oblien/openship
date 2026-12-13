@@ -699,7 +699,7 @@ describe("managed Worker publication", () => {
     await expect(worker.delivery.setEnabled(release, false)).rejects.toThrow(/event-driven/);
     remote.tags!.pop();
     remote.schedules.push({ cron: "0 * * * *" });
-    await expect(worker.delivery.setEnabled(release, false)).rejects.toThrow(/event-driven/);
+    await expect(worker.delivery.setEnabled(release, false)).rejects.toThrow(/unapproved schedules/);
     remote.schedules = [];
     await worker.delivery.setEnabled(release, false);
     expect(remote.deployments[0].versions[0].version_id).toBe("paused");

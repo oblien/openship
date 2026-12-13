@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { AppError, eventIdentity, managedDestination, sameManagedDestination, isValidCustomHostname, isWildcardHostname } from "@repo/core";
 import type { WorkerEventApproval, WorkerStorageBinding, WorkerPublicationProgress, WorkerChange } from "@repo/core";
 import { changedWorkerEvents } from "./event-change";
-import { assertWorkerUnchanged, consumerPrefix, consumerReservation, isConsumerTag, workerEvents } from "./events";
+import { assertNoWorkerSchedules, assertWorkerUnchanged, consumerPrefix, consumerReservation, isConsumerTag, workerEvents } from "./events";
 import { assertLink, checkLinkedEvents, checkLinkedUpload, readExistingWorker, type WorkerLink } from "./link";
 import { workerStorage } from "./storage";
 import type { buildCloudflare, CloudflareBuildOutput } from "../build";
@@ -558,7 +558,9 @@ export function managedWorker(
         !queues.some(queue => tag.startsWith(consumerPrefix(queue.id)) || tag === consumerReservation(queue.id))))
       throw conflict("Redeploy to finish retiring queue consumers before removing this Worker.");
     const { tags: ownership } = consumerTags(await unfinished(project, tags), tags, approval);
-    return { id, tags, aliases, events: workerEvents(api, id, ownership, approval) };
+    const events = workerEvents(api, id, ownership, approval);
+    if (!events) await assertNoWorkerSchedules(token, script(id));
+    return { id, tags, aliases, events };
   }
 
   async function checkRemoval(project: string, approval?: WorkerEventApproval) {
@@ -588,6 +590,11 @@ export function managedWorker(
       if (!current) return;
       if (current.length !== tags.length || !tags.every(tag => current.includes(tag)))
         throw conflict("The Worker changed during cleanup.");
+      // Recheck after domain/consumer cleanup. Only a cron-only Worker
+      // may still have its explicitly approved schedules at deletion.
+      if (approval?.config.triggers?.crons.length && !approval.config.queues?.consumers?.length)
+        await events?.checkRemoval();
+      else await assertNoWorkerSchedules(token, script(id));
       await cloudflareFetch(token, script(id), { method: "DELETE" });
     } catch (error) {
       if (!approval?.config.queues?.consumers?.length) throw error;

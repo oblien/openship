@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { projectLifecycleCapabilities, type WorkerEventApproval } from "@repo/core";
 import { assertWorkerPausable, consumerReceipt, consumerReservation, eventMarker, workerEvents } from "./events";
+import { managedWorker } from "./release";
 import { publicationJournal } from "./publication";
 import type { WorkerTransport } from "./index";
 
@@ -44,6 +45,21 @@ function fixture() {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("Worker event reconciliation", () => {
+  it("checks live schedules before pausing or deleting a Worker without event tags", async () => {
+    const { state } = fixture();
+    vi.mocked(api.inspect).mockResolvedValue(["openship-rev-owned"]);
+    const worker = managedWorker({ ...api, listDomains: async () => [] },
+      {} as Parameters<typeof managedWorker>[1]);
+    await expect(assertWorkerPausable("test", "/script", [])).rejects.toThrow(/schedules/);
+    await expect(worker.checkRemoval("project")).rejects.toThrow(/schedules/);
+    await expect(worker.remove("project")).rejects.toThrow(/schedules/);
+    expect(state.writes).toEqual([]);
+    state.schedules = [];
+    await assertWorkerPausable("test", "/script", []);
+    await worker.remove("project");
+    expect(state.writes).toEqual(["DELETE /client/v4/script"]);
+  });
+
   it("does not offer an HTTP-only pause version for event handlers", () => {
     const project = { activeDeploymentId: "current", cloudflareRelease: { events: approval } };
     expect(projectLifecycleCapabilities({

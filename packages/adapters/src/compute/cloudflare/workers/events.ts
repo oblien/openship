@@ -17,13 +17,17 @@ export async function readSchedules(token: string, path: string) {
   return result.schedules;
 }
 
+export async function assertNoWorkerSchedules(token: string, script: string) {
+  if ((await readSchedules(token, script + "/schedules")).length)
+    throw conflict("The Worker has unapproved schedules. Review its cron triggers in Cloudflare.");
+}
+
 export async function assertWorkerPausable(token: string, script: string, tags: string[]) {
   if (tags.some(isConsumerTag))
     throw conflict("Finish queue consumer setup before pausing the Worker.");
   const markers = tags.filter(tag => tag.startsWith(prefix));
-  if (!markers.length) return;
-  if (markers.length === 1 && markers[0] === eventMarker(EMPTY_WORKER_SCHEDULE) &&
-      !(await readSchedules(token, script + "/schedules")).length) return;
+  if (!markers.length || (markers.length === 1 && markers[0] === eventMarker(EMPTY_WORKER_SCHEDULE)))
+    return assertNoWorkerSchedules(token, script);
   throw conflict("A temporary HTTP-only Worker cannot replace an event-driven Worker.");
 }
 
@@ -258,7 +262,7 @@ export function workerEvents(
   async function checkRemoval() {
     if (config.durable_objects || config.exports || config.migrations)
       throw conflict("This Worker owns Durable Object state. Transfer or remove the Worker in Cloudflare before deleting the project.");
-    if (schedules || consumers.length) await scheduled();
+    await scheduled();
     const plan = [];
     for (const row of consumers) {
       const attached = await forRemoval(row);
