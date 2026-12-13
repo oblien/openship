@@ -20,8 +20,8 @@ export function CloudflareResources({ credentialId }: { credentialId: string }) 
   const [kind, select] = useState<Kind>("Worker");
   return (
     <ProviderSection title={copy.inventory}>
-      <div className="space-y-3">
-        <select aria-label={copy.inventory} className="rounded-md border bg-background px-3 py-2 text-sm"
+      <div className="space-y-3 px-5 py-4">
+        <select aria-label={copy.inventory} className="h-11 w-full rounded-xl border border-input bg-background px-3 text-sm"
           value={kind} onChange={event => select(event.target.value as Kind)}>
           {Object.entries(kinds).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </select>
@@ -49,16 +49,21 @@ function Resources({ credentialId, kind }: { credentialId: string; kind: Kind })
     [row.name, row.worker, row.id].some(value => value?.toLowerCase().includes(query.trim().toLowerCase())));
   return (
     <div className="space-y-2 text-sm" aria-busy={items === undefined}>
-      <div className="flex gap-2">
-        <Input aria-label={copy.filter} placeholder={copy.filter} value={query} onChange={e => search(e.target.value)} />
+      <div className="flex items-center gap-2">
+        <Input className="min-w-0" aria-label={copy.filter} placeholder={copy.filter} value={query} onChange={e => search(e.target.value)} />
         <Button type="button" variant="secondary" disabled={items === undefined}
           onClick={() => { show(undefined); refresh(v => v + 1); }}>{copy.refresh}</Button>
       </div>
-      {items === null && <p role="alert">{copy.inventoryError}</p>}
+      {items === null && <p role="alert" className="text-danger">{copy.inventoryError}</p>}
       {matches?.length === 0 && <p>{copy.empty}</p>}
-      <ul className="max-h-80 divide-y overflow-auto">
+      {items === undefined && (
+        <div aria-hidden className="space-y-2 motion-safe:animate-pulse">
+          {[1, 2, 3].map(row => <div key={row} className="h-9 rounded-lg bg-muted" />)}
+        </div>
+      )}
+      <ul className="max-h-80 divide-y divide-border overflow-auto">
         {matches?.map(row => (
-          <li key={row.id} className="break-all py-2">
+          <li key={row.id} className="py-2.5 [overflow-wrap:anywhere]">
             <div>{row.name}{row.worker && " · " + row.worker}{row.managed && " · OpenShip"}</div>
             {row.id !== row.name && <code className="text-xs text-muted-foreground">{row.id}</code>}
           </li>
