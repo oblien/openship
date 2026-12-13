@@ -18,6 +18,7 @@ import type { RouteStrategy } from "@/lib/api/settings";
 import { CLOUD_ACCOUNTS, projectLifecycleCapabilities, isServicesFramework, type OpenshipReadiness } from "@repo/core";
 import { workloadOf } from "@/context/deployment/types";
 import ReadinessSection from "@/components/project-settings/ReadinessSection";
+import { canPlaceProject } from "@/components/migration/project-placement";
 import { ProjectMigrationCard } from "@/components/migration/ProjectMigrationCard";
 import { ProjectMigrationHistory } from "@/components/migration/ProjectMigrationHistory";
 import { MigrationWizard } from "@/components/migration/MigrationWizard";
@@ -350,9 +351,6 @@ export const AdvancedSettings = ({ onDeleteProject }: Props) => {
     );
   }
 
-  const canMoveProject =
-    projectData?.deployTarget === "server" && Boolean(projectData?.serverId) && !projectData?.isApp;
-
   return (
     <div className="space-y-5">
       {/* Top row — Info · Status, two up. Three across was the mistake: each card then got
@@ -515,10 +513,8 @@ export const AdvancedSettings = ({ onDeleteProject }: Props) => {
         {/* Migration — a COLLAPSED full-width row, like Routing and Health checks below.
             Collapsed because you migrate a project rarely and read this tab often, and
             full-width because expanded it needs to lay a server picker, a move/duplicate
-            switch and a service scope out side by side without wrapping. Self-hosted,
-            server-bound projects only: Cloud (either direction) is later work, and a
-            catalog app has no source host to move from. */}
-        {canMoveProject && projectData && (
+            switch and a service scope out side by side without wrapping. */}
+        {canPlaceProject(projectData) && (
           <SectionCard
             title={t.projectSettings.advanced.migration.title}
             // A live run takes over the description: collapsed-and-silent is right when
@@ -537,7 +533,9 @@ export const AdvancedSettings = ({ onDeleteProject }: Props) => {
                           activeRun.status as keyof typeof t.migration.tab.status
                         ] ?? activeRun.status,
                     })
-                  : t.projectSettings.advanced.migration.description
+                  : projectData.deployTarget === "cloud"
+                    ? t.projectSettings.advanced.migration.planDescription
+                    : t.projectSettings.advanced.migration.description
             }
             icon={"arrows-left-right"}
             // Amber only when the run has STOPPED and wants something: an advancing transfer
@@ -555,8 +553,9 @@ export const AdvancedSettings = ({ onDeleteProject }: Props) => {
             <ProjectMigrationCard
               projectId={projectData.id}
               projectName={projectData.name}
-              sourceServerId={projectData.serverId as string}
+              sourceServerId={projectData.serverId}
               sourceServerName={projectData.serverName}
+              sourceIsCloud={projectData.deployTarget === "cloud"}
               onStarted={(runId) => {
                 setDismissedRunId(null);
                 setStartedRunId(runId);

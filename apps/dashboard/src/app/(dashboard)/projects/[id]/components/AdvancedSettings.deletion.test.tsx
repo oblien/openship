@@ -35,6 +35,16 @@ const deleteButton = () => {
   )!;
 };
 
+it("offers plan migration only for a deployed Cloud project with a source server", () => {
+  const render = () => renderToStaticMarkup(<AdvancedSettings onDeleteProject={() => {}} />);
+  const hint = baseDictionary.projectSettings.advanced.migration.planDescription;
+  expect(render()).not.toContain(hint);
+  h.project.serverId = "source";
+  expect(render()).toContain(hint);
+  h.project.activeDeploymentId = null;
+  expect(render()).not.toContain(hint);
+});
+
 it("keeps deletion available and omits container lifecycle settings for AWS releases", () => {
   h.project.deployTarget = "aws";
   h.project.awsRelease = { kind: "node" };
