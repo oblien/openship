@@ -705,8 +705,8 @@ export function useDeploymentBuild(
     const transfers = new Set(pending?.change.secretActions?.filter(row => row.action === "manage").map(row => row.name));
     const envPlan = planDeploymentEnvPersistence({
       projectId: config.projectId,
-      envVars: transfers.size ? config.envVars.map(row =>
-        transfers.has(row.key.trim()) ? { ...row, isSecret: true } : row) : config.envVars,
+      envVars: config.envVars,
+      workerTransfers: transfers,
       baseline: config.projectEnvBaseline,
     });
     if (!envPlan.ok) {
@@ -983,10 +983,8 @@ export function useDeploymentBuild(
         resolvedEnvPlan = matchedEnvPlan;
       }
 
-      // Existing-project env is authoritative in its project store. Apply only
-      // the editor diff before build/access; omitting its envVars payload avoids
-      // the endpoint's legacy full-replace behavior. A genuinely new project
-      // still sends its initial values through build/access to create the store.
+      // Save ordinary edits before admission. Initial variables and pending
+      // Worker secret transfers go through build/access with the snapshot.
       await persistProjectEnvDiff(projectData.project_id, resolvedEnvPlan.merge);
       if (usesServiceDeployment(config) && config.projectId === projectData.project_id) await persistServiceEnvironmentDrafts(projectData.project_id, config.services);
 
