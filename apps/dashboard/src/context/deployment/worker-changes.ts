@@ -4,8 +4,9 @@ import type { DeploymentConfig } from "./types";
 // Reuse only explicit build inputs available to the editor. Never send a
 // runtime-only value, a mask or the blank placeholder for a saved secret.
 export function workerBuildEnv(config: DeploymentConfig) {
+  const protectedNames = (config.workerBaseline ?? config.cloudflareRelease)?.linkedWorker?.secrets ?? [];
   return Object.fromEntries((config.envVars ?? []).flatMap(row =>
-    row.key.trim() && row.phase !== "runtime" && !row.preserveValue && !isMaskedValue(row.value)
+    row.key.trim() && !protectedNames.includes(row.key.trim()) && row.phase !== "runtime" && !row.preserveValue && !isMaskedValue(row.value)
       ? [[row.key.trim(), row.value]] : [])) as Record<string, string>;
 }
 
@@ -41,12 +42,27 @@ export function invalidateWorkerLink(prev: DeploymentConfig, next: DeploymentCon
   return { ...next, cloudflareRelease: { ...release, linkedWorker: { name: link.name, version: "", fingerprint: "" } } };
 }
 
+export function workerSecretConflicts(config: DeploymentConfig) {
+  const release = config.cloudflareRelease;
+  const selected = config.workerPlan?.environments.find(row => row.environment === (release?.wranglerEnv ?? ""));
+  return (config.workerBaseline?.linkedWorker?.secrets ?? []).filter(name => {
+    const action = config.workerSecretActions?.find(row => row.name === name)?.action;
+    const vars = config.envVars?.filter(row => row.key.trim() === name) ?? [];
+    if (selected?.bindings?.some(row => row.name === name) || selected?.resources.some(row => row.binding === name) ||
+        release?.storage?.some(row => row.binding === name) || release?.events?.config.queues?.producers?.some(row => row.binding === name) ||
+        release?.events?.config.durable_objects?.bindings.some(row => row.name === name)) return true;
+    if (action === "manage") return vars.length !== 1 || vars[0].phase !== "runtime" ||
+      (!vars[0].preserveValue && !vars[0].value);
+    return !!vars.length || (action === "remove" && !!selected?.requiredSecrets?.includes(name));
+  });
+}
+
 // Only send a change through deployment admission. The ordinary project update
 // must continue to carry the persisted destination until the release is live.
 export function pendingWorkerChange(config: DeploymentConfig) {
   const previous = config.workerBaseline;
   let next = config.cloudflareRelease;
-  const secretActions = config.workerSecretActions;
+  const secretActions = config.workerSecretActions?.slice().sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
   const link = next?.linkedWorker;
   if (next && link && secretActions?.length) {
     const retained = link.secrets?.filter(name => !secretActions.some(row => row.name === name));
@@ -58,7 +74,7 @@ export function pendingWorkerChange(config: DeploymentConfig) {
   const change = { previous, next, activeId: config.workerActiveId ?? "",
     ...(secretActions?.length && { secretActions }) };
   const key = JSON.stringify([workerInputKey(config), change]);
-  return { change, key, approved: !!change.activeId && config.workerApproval === key };
+  return { change, key, approved: !!change.activeId && config.workerApproval === key && !workerSecretConflicts(config).length };
 }
 
 function details(release: CloudflareReleaseDestination) {

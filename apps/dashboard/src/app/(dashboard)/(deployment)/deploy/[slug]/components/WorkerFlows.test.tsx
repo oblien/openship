@@ -136,6 +136,26 @@ it("reviews inherited names as a one-time transfer or removal", async () => {
     expect(pending.change.secretActions).toEqual([{ name: "MOVE", action: "manage" }]);
     expect(pending.change.next.linkedWorker?.secrets).toEqual(["KEEP"]);
     expect(pending.change.previous.linkedWorker?.secrets).toEqual(["MOVE", "KEEP"]);
+    const review = async (state: DeploymentConfig) => {
+      await act(async () => root.render(<WorkerChangeReview config={state} ready update={update} />));
+      return Array.from(host.querySelectorAll("button")).find(button =>
+        button.textContent === baseDictionary.deploy.workerPlan.approveChanges)!.disabled;
+    };
+    expect(await review(proposal)).toBe(true);
+    const row = { key: "MOVE", value: "private", visible: false };
+    const shared = { ...proposal, envVars: [row] };
+    expect(workerBuildEnv(shared)).toEqual({});
+    expect(await review(shared)).toBe(true);
+    expect(pendingWorkerChange({ ...shared, workerApproval: pending.key })?.approved).toBe(false);
+    const runtime = { ...proposal, envVars: [{ ...row, phase: "runtime" }] };
+    expect(await review(runtime)).toBe(false);
+    const remove = { ...proposal, workerSecretActions: [{ name: "MOVE", action: "remove" }] };
+    expect(await review({ ...remove, envVars: runtime.envVars })).toBe(true);
+    expect(await review({ ...remove, workerPlan: { file: "wrangler.json", environments: [{
+      environment: "", resources: [], bindings: [{ name: "MOVE", type: "plain_text" }],
+      conflicts: [], invalid: [], unsupported: [],
+    }] } })).toBe(true);
+    expect(await review(remove)).toBe(false);
     expect(pendingWorkerChange({ ...proposal, workerApproval: pending.key,
       workerSecretActions: [{ name: "MOVE", action: "remove" }] })?.approved).toBe(false);
   } finally {

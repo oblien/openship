@@ -19,6 +19,7 @@ import { useDeployment } from "@/context/DeploymentContext";
 import { useWorkspaceConnections } from "@/hooks/use-workspace-connections";
 import { integrationAccountHref, integrationSettingsHref } from "@/lib/integration-navigation";
 import type { Credential } from "@/lib/api/credentials";
+import EnvironmentVariables from "@/components/import-project/EnvironmentVariables";
 import { WorkerChangeReview } from "./WorkerChangeReview";
 import { WorkerLinkPicker } from "./WorkerLinkPicker";
 import { workerReview } from "./worker-review";
@@ -180,6 +181,10 @@ export function ManagedReleaseFields({ pricing }: { pricing?: PricingState }) {
             new URLSearchParams({ projectId: config.projectId, branch: config.branch || "" })}>
           {t.deploy.workerPlan.reviewDeploy}
         </Link>
+      )}
+      {nativeWorker && !settings && (config.workerPlan?.file === "cloudflare.config.ts" ||
+        (editable && !!config.workerBaseline?.linkedWorker?.secrets?.length)) && (
+        <EnvironmentVariables showPhase showSecretToggle collapsible />
       )}
       {nativeWorker && config.cloudflareRelease && config.workerPlan?.file === "cloudflare.config.ts" && (
         <WorkerCliPreview config={config} locked={!!settings} modeLocked={locked && !editable}

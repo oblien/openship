@@ -1,7 +1,7 @@
 "use client";
 
 import type { DeploymentConfig } from "@/context/deployment/types";
-import { pendingWorkerChange, workerChanges } from "@/context/deployment/worker-changes";
+import { pendingWorkerChange, workerChanges, workerSecretConflicts } from "@/context/deployment/worker-changes";
 import { useI18n } from "@/components/i18n-provider";
 import { Button } from "@/components/ui/button";
 
@@ -12,6 +12,7 @@ export function WorkerChangeReview({ config, ready, update }: {
 }) {
   const copy = useI18n().t.deploy.workerPlan;
   const pending = pendingWorkerChange(config);
+  const conflicts = workerSecretConflicts(config);
   const release = config.cloudflareRelease;
   const actions = config.workerSecretActions ?? [];
   const inherited = config.workerBaseline?.linkedWorker?.secrets ?? [];
@@ -32,6 +33,7 @@ export function WorkerChangeReview({ config, ready, update }: {
         <fieldset className="space-y-2">
           <legend className="font-medium">{copy.inherited}</legend>
           <p className="text-muted-foreground">{copy.secretHint}</p>
+          {!!conflicts.length && <p role="alert" className="text-danger">{copy.secretConflict} · {conflicts.join(", ")}</p>}
           {inherited.map(name => (
             <label key={name} className="flex flex-wrap items-center justify-between gap-2">
               <code className="break-all">{name}</code>
@@ -63,7 +65,7 @@ export function WorkerChangeReview({ config, ready, update }: {
               </li>
             ))}
           </ul>
-          <Button type="button" disabled={!ready || pending.approved}
+          <Button type="button" disabled={!ready || !!conflicts.length || pending.approved}
             onClick={() => update({ workerApproval: pending.key })}>
             {pending.approved ? copy.approved : copy.approveChanges}
           </Button>

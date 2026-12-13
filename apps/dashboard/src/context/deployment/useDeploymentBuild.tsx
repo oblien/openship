@@ -1,7 +1,7 @@
 "use client";
 
 import { useComposeReview } from "@/hooks/useComposeReview";
-import { pendingWorkerChange, staleWorkerPreview } from "./worker-changes";
+import { pendingWorkerChange, staleWorkerPreview, workerSecretConflicts } from "./worker-changes";
 import { draftSourceKey } from "./draft-source";
 import { serializeMonorepoApp } from "./monorepo-config";
 import { persistRouteProtectionDrafts, clearRouteProtectionDrafts } from "./route-protection-drafts";
@@ -641,7 +641,8 @@ export function useDeploymentBuild(
   ): Promise<string | null> => {
     const saveConfigOnly = overrides?.saveConfigOnly === true;
     const pending = pendingWorkerChange(config);
-    if ((!saveConfigOnly && config.framework === "cloudflare-worker" && staleWorkerPreview(config)) ||
+    if ((!saveConfigOnly && config.framework === "cloudflare-worker" &&
+          (staleWorkerPreview(config) || workerSecretConflicts(config).length > 0)) ||
         (pending && (!pending.approved || saveConfigOnly))) {
       showToast("Review and deploy the Worker configuration changes.", "error", "Cloudflare Workers");
       return null;
@@ -701,9 +702,11 @@ export function useDeploymentBuild(
       return null;
     }
 
+    const transfers = new Set(pending?.change.secretActions?.filter(row => row.action === "manage").map(row => row.name));
     const envPlan = planDeploymentEnvPersistence({
       projectId: config.projectId,
-      envVars: config.envVars,
+      envVars: transfers.size ? config.envVars.map(row =>
+        transfers.has(row.key.trim()) ? { ...row, isSecret: true } : row) : config.envVars,
       baseline: config.projectEnvBaseline,
     });
     if (!envPlan.ok) {
