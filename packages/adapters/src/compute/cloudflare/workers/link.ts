@@ -6,7 +6,7 @@ import { currentDeployment } from "./delivery";
 import type { WorkerAlias } from "./index";
 
 export type WorkerLink = NonNullable<CloudflareReleaseDestination["linkedWorker"]>;
-type Binding = { name: string; type: string; id?: string; namespace_id?: string; bucket_name?: string; jurisdiction?: string };
+type Binding = { name: string; type: string; id?: string; namespace_id?: string; bucket_name?: string; queue_name?: string; jurisdiction?: string };
 type Settings = {
   tags?: string[]; bindings?: Binding[]; migration_tag?: string; tail_consumers?: unknown[];
   limits?: unknown; placement?: { mode?: string }; logpush?: boolean; assets?: unknown;
@@ -94,6 +94,12 @@ export async function readExistingWorker(account: string, token: string, name: s
     if (!name || !type) throw incomplete();
     if (type === "secret_text" || type === "plain_text" || type === "json" || type === "assets")
       return { name, type };
+    if (type === "queue") {
+      // Existing producers cannot be adopted. After linking, only the
+      // exact producer targets on the active approval may remain.
+      blocked.add(type);
+      return { name, type, target: row.queue_name };
+    }
     const target = type === "kv_namespace" ? row.namespace_id : type === "d1" ? row.id :
       type === "r2_bucket" && !row.jurisdiction ? row.bucket_name : undefined;
     if (!target) blocked.add(type);
@@ -134,7 +140,13 @@ export function checkLinkedEvents(review: ExistingWorkerReview, approved?: Worke
   }
   include(approved);
   if (repairing) include(repairing);
-  if (review.blocked.some(key => !["OpenShip", "Cron Triggers", "Queues"].includes(key)) ||
+  const producers = approved?.config.queues?.producers ?? [];
+  const live = review.bindings.filter(row => row.type === "queue");
+  if (live.length !== producers.length || producers.some(row => {
+    const target = approved?.queues.find(q => q.source === row.queue);
+    return !target || !live.some(binding => binding.name === row.binding && binding.target === target.name);
+  })) throw conflict("The linked Worker's queue producers differ from the approved bindings.");
+  if (review.blocked.some(key => !["OpenShip", "Cron Triggers", "Queues", "queue"].includes(key)) ||
       review.queues.some(name => !allowedQueues.has(name)) || !schedules.has(JSON.stringify(review.schedules)))
     throw conflict("The linked Worker has unexpected settings or triggers. Review them in Cloudflare.");
 }
