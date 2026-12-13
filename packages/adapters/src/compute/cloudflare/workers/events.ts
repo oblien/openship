@@ -18,6 +18,8 @@ export async function readSchedules(token: string, path: string) {
 }
 
 export async function assertWorkerPausable(token: string, script: string, tags: string[]) {
+  if (tags.some(isConsumerTag))
+    throw conflict("Finish queue consumer setup before pausing the Worker.");
   const markers = tags.filter(tag => tag.startsWith(prefix));
   if (!markers.length) return;
   if (markers.length === 1 && markers[0] === eventMarker(EMPTY_WORKER_SCHEDULE) &&
@@ -47,6 +49,8 @@ export const consumerPrefix = (queueId: string) =>
 
 // Reserve the final tag count on upload, before attaching any consumer.
 // A reservation never proves ownership, even after a lost POST response.
+export const isConsumerTag = (tag: string) =>
+  tag.startsWith("openship-consumer-") || /^openship-pending-[a-f0-9]{32}$/i.test(tag);
 export const consumerReservation = (queueId: string) => "openship-pending-" + queueId;
 
 export function consumerReceipt(queueId: string, row: Consumer) {

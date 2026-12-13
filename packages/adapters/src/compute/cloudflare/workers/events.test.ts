@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { projectLifecycleCapabilities, type WorkerEventApproval } from "@repo/core";
-import { consumerReceipt, workerEvents } from "./events";
+import { assertWorkerPausable, consumerReceipt, consumerReservation, eventMarker, workerEvents } from "./events";
 import { publicationJournal } from "./publication";
 import type { WorkerTransport } from "./index";
 
@@ -331,4 +331,12 @@ describe("Worker event reconciliation", () => {
     expect(next.metadata.migrations).toBeUndefined();
     await expect(next.detach()).rejects.toThrow(/Durable Object state/);
   });
+});
+
+it("blocks pause during consumer retirement even with an empty schedule marker", async () => {
+  const marker = eventMarker({ config: { triggers: { crons: [] } }, queues: [] });
+  const proof = consumerReceipt(queue.id, { consumer_id: "pending", type: "worker" });
+  for (const tag of [proof, consumerReservation(queue.id)]) {
+    await expect(assertWorkerPausable("token", "/script", [marker, tag])).rejects.toThrow(/queue consumer/);
+  }
 });

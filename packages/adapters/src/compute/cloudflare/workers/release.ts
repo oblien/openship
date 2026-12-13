@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { AppError, eventIdentity, isValidCustomHostname, isWildcardHostname } from "@repo/core";
 import type { WorkerEventApproval, WorkerStorageBinding } from "@repo/core";
 import { changedWorkerEvents } from "./event-change";
-import { assertWorkerUnchanged, consumerPrefix, consumerReservation, workerEvents } from "./events";
+import { assertWorkerUnchanged, consumerPrefix, consumerReservation, isConsumerTag, workerEvents } from "./events";
 import { assertLink, checkLinkedEvents, checkLinkedUpload, readExistingWorker, type WorkerLink } from "./link";
 import { workerStorage } from "./storage";
 import type { buildCloudflare, CloudflareBuildOutput } from "../build";
@@ -519,6 +519,11 @@ export function managedWorker(
       throw conflict(
         "Detach the independently configured custom domains in Cloudflare before retrying removal.",
       );
+    const consumers = approval?.config.queues?.consumers ?? [];
+    const queues = approval?.queues.filter(queue => consumers.some(row => row.queue === queue.source)) ?? [];
+    if (tags.some(tag => isConsumerTag(tag) &&
+        !queues.some(queue => tag.startsWith(consumerPrefix(queue.id)) || tag === consumerReservation(queue.id))))
+      throw conflict("Redeploy to finish retiring queue consumers before removing this Worker.");
     const ownership = await consumerTags(project, tags, approval);
     return { id, tags, aliases, events: workerEvents(api, id, ownership, approval) };
   }

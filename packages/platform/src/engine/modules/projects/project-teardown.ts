@@ -43,7 +43,8 @@ import {
   executeCleanup,
 } from "./project-cleanup.service";
 import { removeProjectFromServerManifests } from "../../lib/openship-manifest-sync";
-import { cancelBuildSession } from "../deployments/build.service";
+import { findActiveDeployment } from "../../lib/active-deployment";
+import { cancelBuildSession, type DeploymentConfigSnapshot } from "../deployments/build.service";
 import { restoreOrchestrator } from "../backups/restore.orchestrator";
 import { projectRepositoryRef, repositoryWebhooks } from "../git/provider";
 import type { ExecutionContext as RequestContext } from "@repo/platform";
@@ -385,6 +386,14 @@ async function teardownProjectLocked(
     // Refuse known event conflicts while the deletion claim is still reversible.
     // No cancellations, webhook removal or persistent deletion fence yet.
     const release = project.cloudflareRelease;
+    // A serving release can point at the new destination while the old
+    // consumers are still attached. Keep the repair receipt until verified.
+    if (release && project.activeDeploymentId) {
+      const active = await findActiveDeployment(project);
+      const snapshot = active?.meta as DeploymentConfigSnapshot | undefined;
+      if (snapshot?.workerChange?.previous.events?.config.queues?.consumers?.length && snapshot.cloudflareProgress?.stage === "incomplete")
+        throw new AppError("Redeploy to complete Worker setup before removing the project.", 409, "WORKER_EVENT_CONFLICT");
+    }
     if (release?.events && !release.linkedWorker) {
       const { resolveCloudAccount } = await import("../credentials/cloud-account");
       const { capabilities } = await resolveCloudAccount(ctx.organizationId, release.credentialId);
