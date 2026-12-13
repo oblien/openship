@@ -4,7 +4,7 @@ import type { WorkerTransport } from "./index";
 import type { PublicationJournal } from "./publication";
 import {
   consumerPrefix, consumerReceipt, consumerReservation, eventMarker, readSchedules, settings,
-  workerEvents, type Consumer,
+  workerEvents, retiringConsumers, type Consumer,
 } from "./events";
 
 const conflict = (message: string) => new AppError(message, 409, "WORKER_EVENT_CONFLICT");
@@ -45,7 +45,9 @@ export function changedWorkerEvents(
       return;
     }
     const previous = workerEvents(api, id, tags, before);
-    await previous?.verify(change.revision);
+    const retained = new Set(after.queues.map(queue => queue.id));
+    const retiring = before?.queues.filter(queue => !retained.has(queue.id)) ?? [];
+    await previous?.verify(change.revision, new Set(retiring.map(queue => queue.id)));
     if (await schedules() !== oldCrons)
       throw conflict("The live schedule differs from the reviewed Worker.");
     await next.preflight(tags, new Set(retired.map(item => item.id)));
@@ -62,12 +64,12 @@ export function changedWorkerEvents(
     if (initial !== oldCrons && initial !== newCrons) throw conflict("An unreviewed schedule is active.");
     for (const queue of retired) {
       const url = "/accounts/" + api.account + "/queues/" + queue.id + "/consumers";
-      const read = () => cloudflareList<Consumer>(api.token, url);
+      const replace = upcoming.some(row => row.id === queue.id);
+      const read = () => replace ? cloudflareList<Consumer>(api.token, url) : retiringConsumers(api, queue.id);
       const prefix = consumerPrefix(queue.id);
       const rows = await read();
       const current = await guard();
       const proof = current.find(tag => tag.startsWith(prefix));
-      const replace = upcoming.some(row => row.id === queue.id);
       // A completed replacement can be present after a process restart.
       if (replace && journal.consumer(queue.id)) continue;
       // A remote receipt proves ownership, not that this change created it.
@@ -118,8 +120,7 @@ export function changedWorkerEvents(
           throw conflict("Cannot confirm the replacement queue consumer. Redeploy to finish setup.");
         continue; // next.verify checked the journal against the live subscription.
       }
-      const url = "/accounts/" + api.account + "/queues/" + queue.id + "/consumers";
-      const rows = await cloudflareList<Consumer>(api.token, url);
+      const rows = await retiringConsumers(api, queue.id);
       const current = await api.inspect(id);
       if (!current?.includes(revision) || !current.includes(marker) ||
           current.some(tag => tag.startsWith(consumerPrefix(queue.id)) || tag === consumerReservation(queue.id)))

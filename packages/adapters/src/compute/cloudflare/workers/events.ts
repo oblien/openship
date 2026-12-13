@@ -67,6 +67,19 @@ export async function assertWorkerUnchanged(api: WorkerTransport, id: string, ex
     throw conflict("The Worker changed during cleanup. Review its ownership before retrying.");
 }
 
+// A missing consumer endpoint can also mean insufficient access. Treat
+// it as retired only if a successful account inventory excludes the ID.
+export async function retiringConsumers(api: WorkerTransport, queue: string) {
+  try {
+    return await cloudflareList<Consumer>(api.token, "/accounts/" + api.account + "/queues/" + queue + "/consumers");
+  } catch (error) {
+    if (!(error instanceof CloudflareApiError) || error.providerStatus !== 404) throw error;
+    const inventory = await workerStorage(api.account, api.token).manage({ action: "list", kind: "Queue" });
+    if (inventory.some(item => item.id === queue)) throw error;
+    return [];
+  }
+}
+
 /** A revision owns one approved event configuration. Tag it atomically with
  * the uploaded revision so crash recovery can safely finish trigger setup. */
 export function workerEvents(
@@ -94,15 +107,22 @@ export function workerEvents(
   const schedulePath = api.script(id) + "/schedules";
   const consumerPath = (source: string) => "/accounts/" + account + "/queues/" + target(source).id + "/consumers";
 
-  async function checkTargets() {
-    if (!queues.length) return;
+  async function checkTargets(retiring?: Set<string>) {
+    const missing = new Set<string>();
+    if (!queues.length) return missing;
     const available = await workerStorage(account, token).manage({ action: "list", kind: "Queue" });
-    if (queues.some(q => !available.some(item => item.id === q.id && item.name === q.name)))
-      throw conflict("A selected queue was renamed, replaced or removed. Check the Cloudflare account.");
+    for (const queue of queues) {
+      const found = available.find(item => item.id === queue.id);
+      if (!found && retiring?.has(queue.id)) missing.add(queue.id);
+      else if (found?.name !== queue.name)
+        throw conflict("A selected queue was renamed, replaced or removed. Check the Cloudflare account.");
+    }
+    return missing;
   }
 
-  async function consumer(row: WorkerConsumer, ownership: string[] | null, creating = false) {
-    const found = await cloudflareList<Consumer>(token, consumerPath(row.queue));
+  async function consumer(row: WorkerConsumer, ownership: string[] | null, mode: "read" | "creating" | "removing" = "read") {
+    const found = mode === "removing" ? await retiringConsumers(api, target(row.queue).id)
+      : await cloudflareList<Consumer>(token, consumerPath(row.queue));
     if (!found.length) return;
     const current = found[0];
     if (found.length !== 1 || current.type !== "worker" || current.script_name !== script ||
@@ -115,7 +135,7 @@ export function workerEvents(
     const owned = pending
       ? pending.id === current.consumer_id && pending.proof === proof
       : ownership?.includes(proof);
-    if (!creating && !owned)
+    if (mode !== "creating" && !owned)
       throw conflict("A queue consumer already exists without matching ownership and settings. Review the consumer in Cloudflare before retrying.");
     return current;
   }
@@ -143,18 +163,19 @@ export function workerEvents(
     return current;
   }
 
-  async function verifyConsumers(revision: string) {
+  async function verifyConsumers(revision: string, missing?: Set<string>) {
     const current = await currentTags(revision);
     for (const row of consumers) {
+      if (missing?.has(target(row.queue).id)) continue;
       const attached = await consumer(row, current);
       if (!attached || !current.includes(consumerReceipt(target(row.queue).id, attached)))
         throw conflict("The approved queue consumer or its ownership tag is missing. Review it before redeploying.");
     }
   }
 
-  async function verify(revision: string) {
-    await checkTargets();
-    await verifyConsumers(revision);
+  async function verify(revision: string, retiring?: Set<string>) {
+    const missing = await checkTargets(retiring);
+    await verifyConsumers(revision, missing);
     if ((schedules || consumers.length) && !await scheduled() && schedules?.length)
       throw conflict("The approved Worker schedules are missing. Review them before redeploying.");
   }
@@ -195,7 +216,7 @@ export function workerEvents(
         // means no proof, even when a matching script is subsequently visible.
         const proof = consumerReceipt(queueId, created);
         await journal?.created(queueId, { id: created.consumer_id, proof });
-        attached = await consumer(row, null, true);
+        attached = await consumer(row, null, "creating");
         if (!attached || consumerReceipt(queueId, attached) !== proof)
           throw conflict("The queue consumer changed before ownership could be confirmed.");
       }
@@ -232,18 +253,7 @@ export function workerEvents(
     }
   }
 
-  // A consumer 404 alone can also mean insufficient access. Only skip
-  // cleanup if a successful account inventory confirms the queue ID is gone.
-  async function forRemoval(row: WorkerConsumer) {
-    try {
-      return await consumer(row, tags);
-    } catch (error) {
-      if (!(error instanceof CloudflareApiError) || error.providerStatus !== 404) throw error;
-      const inventory = await workerStorage(account, token).manage({ action: "list", kind: "Queue" });
-      if (inventory.some(queue => queue.id === target(row.queue).id)) throw error;
-      return undefined;
-    }
-  }
+  const forRemoval = (row: WorkerConsumer) => consumer(row, tags, "removing");
 
   async function checkRemoval() {
     if (config.durable_objects || config.exports || config.migrations)
