@@ -36,8 +36,9 @@ export function readCliWorker(raw: unknown, mode = "") {
     "triggers", "exports", "observability",
   ]);
   const manifest = object(worker.manifest, ["type", "mainModule", "modules"]);
-  if (manifest.type !== "complete") throw new Error("Build a complete Worker before deployment.");
-  const modules = object(manifest.modules);
+  const partial = manifest.type === "partial";
+  if (!partial && manifest.type !== "complete") throw new Error("Unsupported Worker module manifest.");
+  const modules = object(partial && manifest.modules === undefined ? {} : manifest.modules);
   const main = text(manifest.mainModule);
   const storage: Source[] = [];
   const events: WorkerEvents = {};
@@ -117,7 +118,7 @@ export function readCliWorker(raw: unknown, mode = "") {
   const assets = object(worker.assets ?? {}, ["htmlHandling", "notFoundHandling", "runWorkerFirst"]);
   if (!output.assets && (assetBinding || worker.assets)) throw new Error("Worker assets are missing.");
   return {
-    main, modules,
+    main, modules, partial,
     requirements: { storage, events: Object.keys(events).length ? events : undefined, secrets },
     settings: {
       vars, compatibilityDate: worker.compatibilityDate, compatibilityFlags: worker.compatibilityFlags ?? [],

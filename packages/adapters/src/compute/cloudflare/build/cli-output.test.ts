@@ -43,3 +43,15 @@ it("requires the selected mode, complete module set and production output", () =
   const raw = Buffer.from(JSON.stringify({ cli, mainModule: "index.js", files: [] }) + "\n");
   expect(() => decodeOutput(raw, "cf", "stage")).toThrow(/missing a declared/);
 });
+
+it("resolves partial Vite bundles without uploading source maps or unrecognized files", () => {
+  const manifest = { type: "partial", mainModule: "index.js", modules: {} };
+  function bundle(paths: string[]) {
+    const files = paths.map(path => ({ path, module: true, size: 1 }));
+    const raw = { cli: { ...cli, worker: { ...worker, manifest } }, mainModule: "index.js", files };
+    return decodeOutput(Buffer.from(JSON.stringify(raw) + "\n" + "x".repeat(paths.length)), "cf", "stage");
+  }
+  expect(bundle(["index.js", "a/chunk.mjs", "index.js.map"]).modules.map(m => m.name))
+    .toEqual(["index.js", "a/chunk.mjs"]);
+  expect(() => bundle(["index.js", ".env"])).toThrow(/undeclared/);
+});

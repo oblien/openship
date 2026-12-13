@@ -172,8 +172,13 @@ export function decodeOutput(raw: Buffer, kind: WorkerBuildKind, mode?: string):
     if (module) {
       if (kind === "static") throw new Error("A static build cannot publish a Worker module.");
       if (config) {
-        const entry = config.modules[path];
+        // Cloudflare Vite emits partial manifests. Only JavaScript and
+        // source maps have implicit types. Other files need explicit entries.
+        const entry = Object.hasOwn(config.modules, path) ? config.modules[path] :
+          config.partial && /\.m?js$/.test(path) ? { type: "esm" } :
+          config.partial && path.endsWith(".map") ? { type: "sourcemap" } : undefined;
         const type = entry && typeof entry === "object" && "type" in entry ? entry.type : undefined;
+        if (type === "sourcemap" && path.endsWith(".map")) continue;
         const mime = type === "esm" ? "application/javascript+module" : type === "commonjs" ? "application/javascript"
           : type === "compiled-wasm" ? "application/wasm" : type === "text" ? "text/plain"
           : type === "data" ? "application/octet-stream" : undefined;
@@ -188,7 +193,7 @@ export function decodeOutput(raw: Buffer, kind: WorkerBuildKind, mode?: string):
       result.assets.push({ path: "/" + path, contentType, bytes });
     }
   }
-  if (config && Object.keys(config.modules).length !== result.modules.length)
+  if (config && Object.keys(config.modules).some(name => !seen.has("true:" + name)))
     throw new Error("Cloudflare bundle is missing a declared module.");
   if (offset !== raw.length) throw new Error("Unexpected data in Cloudflare build output.");
   if (result.native && !!result.native.assets !== !!result.assets.length)
