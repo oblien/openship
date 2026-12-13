@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 
 import { act } from "react";
+import { pendingWorkerChange } from "./worker-changes";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { baseDictionary } from "@/i18n";
@@ -288,6 +289,28 @@ describe("saved Cloudflare Workers", () => {
     expect(api.setOptions).toHaveBeenCalledWith("worker-1", expect.objectContaining({
       framework: "cloudflare-worker", startCommand: "", workloadType: "web",
     }));
+  });
+
+  it("separates the saved destination from the approved Worker proposal on an existing project", async () => {
+    api.query = "projectId=worker-1";
+    const saved = loadWorker({});
+    api.prepare.mockResolvedValueOnce(scan("main", { stack: "cloudflare-worker", startCommand: "",
+      workerPlan: { file: "wrangler.json", environments: [{ environment: "staging", resources: [],
+        invalid: [], unsupported: [], conflicts: [] }] } }));
+    await act(async () => {
+      await current.initializeFromRepo("example", "demo", undefined, { projectId: "worker-1", branch: "main" });
+    });
+    expect(current.config.workerBaseline).toEqual(saved);
+    expect(api.prepare).toHaveBeenCalledWith(expect.objectContaining({ rootDirectory: ".", projectId: "worker-1" }));
+    const next = { ...current.config.cloudflareRelease!, wranglerEnv: "staging" };
+    await act(async () => current.updateConfig({ cloudflareRelease: next }));
+    expect(deploymentDestinationReady(current.config, true, true)).toBe(false);
+    await act(async () => current.updateConfig({ workerApproval: pendingWorkerChange(current.config)!.key }));
+    expect(deploymentDestinationReady(current.config, true, true)).toBe(true);
+    api.ensure.mockResolvedValueOnce({ success: true, project_id: "worker-1" });
+    await act(async () => { await build.startDeployment(); });
+    expect(api.ensure).toHaveBeenCalledWith(expect.objectContaining({ cloudflareRelease: saved }));
+    expect(api.buildAccess).toHaveBeenCalledWith(expect.objectContaining({ workerChange: { previous: saved, next } }));
   });
 
   it.each(["main", "openship"])("restores the locked Git destination on %s and checks the next scan", async branch => {

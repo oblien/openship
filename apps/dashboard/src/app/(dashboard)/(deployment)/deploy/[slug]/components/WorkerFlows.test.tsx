@@ -5,7 +5,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import type { WorkerPlan } from "@repo/contracts";
 import type { DeploymentConfig } from "@/context/deployment/types";
-import { pendingWorkerChange, workerChanges } from "@/context/deployment/worker-changes";
+import { pendingWorkerChange, workerChanges, workerInputKey, staleWorkerPreview, invalidateWorkerLink } from "@/context/deployment/worker-changes";
 import { credentialsApi } from "@/lib/api/credentials";
 import { baseDictionary } from "@/i18n";
 import { WorkerLinkPicker } from "./WorkerLinkPicker";
@@ -78,4 +78,20 @@ it("blocks replacing a live Worker with mismatched storage until explicitly appr
   } finally {
     await act(async () => root.unmount());
   }
+});
+
+it("invalidates completed previews and link approvals when their inputs change", () => {
+  const linkedWorker = { name: "web", version: "original", fingerprint: "a".repeat(64) };
+  const source = { ...config, projectId: undefined, cloudflareRelease: { ...release, linkedWorker },
+    workerPlan: { file: "cloudflare.config.ts", environments: [
+      { environment: "", resources: [], invalid: [], conflicts: [], unsupported: [] },
+    ] } };
+  const previewed = { ...source, workerPreviewKey: workerInputKey(source) };
+  expect(staleWorkerPreview(previewed)).toBe(false);
+  const edited = { ...previewed, options: { ...previewed.options, installCommand: "npm ci" } };
+  expect(staleWorkerPreview(edited)).toBe(true);
+  expect(invalidateWorkerLink(previewed, edited).cloudflareRelease?.linkedWorker?.fingerprint).toBe("");
+  expect(invalidateWorkerLink(previewed, { ...previewed, cloudflareRelease: {
+    ...previewed.cloudflareRelease, storage: [{ binding: "CACHE", kind: "KV", target: "b".repeat(32) }],
+  } }).cloudflareRelease?.linkedWorker?.fingerprint).toBe("");
 });
