@@ -641,8 +641,8 @@ export function useDeploymentBuild(
   ): Promise<string | null> => {
     const saveConfigOnly = overrides?.saveConfigOnly === true;
     const pending = pendingWorkerChange(config);
-    if ((!saveConfigOnly && config.framework === "cloudflare-worker" &&
-          (staleWorkerPreview(config) || workerSecretConflicts(config).length > 0)) ||
+    if ((config.framework === "cloudflare-worker" &&
+          ((!saveConfigOnly && staleWorkerPreview(config)) || workerSecretConflicts(config).length > 0)) ||
         (pending && (!pending.approved || saveConfigOnly))) {
       showToast("Review and deploy the Worker configuration changes.", "error", "Cloudflare Workers");
       return null;

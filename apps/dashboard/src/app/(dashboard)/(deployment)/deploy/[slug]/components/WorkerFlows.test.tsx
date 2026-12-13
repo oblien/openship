@@ -5,7 +5,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import type { WorkerPlan } from "@repo/contracts";
 import type { DeploymentConfig } from "@/context/deployment/types";
-import { workerBuildEnv, pendingWorkerChange, workerChanges, workerInputKey, staleWorkerPreview, invalidateWorkerLink } from "@/context/deployment/worker-changes";
+import { workerBuildEnv, workerSecretConflicts, pendingWorkerChange, workerChanges, workerInputKey, staleWorkerPreview, invalidateWorkerLink } from "@/context/deployment/worker-changes";
 import { credentialsApi } from "@/lib/api/credentials";
 import { baseDictionary } from "@/i18n";
 import { WorkerChangeReview } from "./WorkerChangeReview";
@@ -123,6 +123,8 @@ it("reviews inherited names as a one-time transfer or removal", async () => {
   const root = createRoot(host);
   const linkedWorker = { name: "app", version: "v", fingerprint: "a".repeat(64), secrets: ["MOVE", "KEEP"] };
   const cloudflareRelease = { ...release, linkedWorker };
+  expect(workerSecretConflicts({ ...config, cloudflareRelease, workerBaseline: undefined,
+    envVars: [{ key: "KEEP", value: "draft", visible: true }] })).toEqual(["KEEP"]);
   const current = { ...config, cloudflareRelease, workerBaseline: cloudflareRelease, workerActiveId: "active" };
   const update = vi.fn();
   try {

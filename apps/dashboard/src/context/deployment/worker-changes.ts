@@ -45,7 +45,7 @@ export function invalidateWorkerLink(prev: DeploymentConfig, next: DeploymentCon
 export function workerSecretConflicts(config: DeploymentConfig) {
   const release = config.cloudflareRelease;
   const selected = config.workerPlan?.environments.find(row => row.environment === (release?.wranglerEnv ?? ""));
-  return (config.workerBaseline?.linkedWorker?.secrets ?? []).filter(name => {
+  return ((config.workerBaseline ?? release)?.linkedWorker?.secrets ?? []).filter(name => {
     const action = config.workerSecretActions?.find(row => row.name === name)?.action;
     const vars = config.envVars?.filter(row => row.key.trim() === name) ?? [];
     if (selected?.bindings?.some(row => row.name === name) || selected?.resources.some(row => row.binding === name) ||
