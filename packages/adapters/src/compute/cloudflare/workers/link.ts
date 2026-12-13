@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { AppError, type CloudflareReleaseDestination } from "@repo/core";
+import { AppError, type CloudflareReleaseDestination, type WorkerEventApproval } from "@repo/core";
 import type { ExistingWorkerReview } from "@repo/contracts";
 import { cloudflareFetch, cloudflareList } from "../../../cloudflare-api";
 import { currentDeployment } from "./delivery";
@@ -24,13 +24,34 @@ export function checkScriptName(name: string) {
     throw conflict("Select a valid Worker name outside the reserved os- prefix.");
 }
 
+// Zone routes can direct production traffic to a Worker independently of
+// its custom domains. Inspect every visible zone in this account, failing
+// closed if a route list is unavailable.
+async function workerRoutes(account: string, token: string, name: string) {
+  const zones = await cloudflareList<{ id: string; account?: { id: string } }>(
+    token, "/zones?account.id=" + encodeURIComponent(account), 50);
+  const result: { id: string; pattern: string }[] = [];
+  for (const zone of zones) {
+    if (zone.account?.id !== account || !zone.id) throw incomplete();
+    const routes = await cloudflareFetch<{ id: string; pattern: string; script?: string }[]>(
+      token, "/zones/" + encodeURIComponent(zone.id) + "/workers/routes");
+    if (!Array.isArray(routes)) throw incomplete();
+    for (const route of routes) {
+      if (route.script !== name) continue;
+      if (!route.id || !route.pattern) throw incomplete();
+      result.push({ id: route.id, pattern: route.pattern });
+    }
+  }
+  return result;
+}
+
 // Only this projection leaves the server. In particular, neither secret values
 // nor plaintext environment values are returned, logged or persisted.
 export async function readExistingWorker(account: string, token: string, name: string) {
   checkScriptName(name);
   const base = "/accounts/" + account;
   const path = base + "/workers/scripts/" + name;
-  const [settings, deployment, routes, aliases, triggers, queues, namespaces] = await Promise.all([
+  const [settings, deployment, routes, aliases, triggers, queues, namespaces, patterns] = await Promise.all([
     cloudflareFetch<Settings>(token, path + "/settings"),
     currentDeployment(token, path),
     cloudflareFetch<{ enabled: boolean; previews_enabled: boolean }>(token, path + "/subdomain"),
@@ -38,6 +59,7 @@ export async function readExistingWorker(account: string, token: string, name: s
     cloudflareFetch<{ schedules: { cron: string }[] }>(token, path + "/schedules"),
     cloudflareList<Queue>(token, base + "/queues"),
     cloudflareList<{ script?: string }>(token, base + "/workers/durable_objects/namespaces", 50),
+    workerRoutes(account, token, name),
   ]);
   const tags = settings.tags ?? [];
   if (!Array.isArray(tags) || tags.some(tag => typeof tag !== "string") ||
@@ -76,34 +98,57 @@ export async function readExistingWorker(account: string, token: string, name: s
   }).sort((a, b) => a.name.localeCompare(b.name));
   const domains = aliases.filter(row => row.service === name);
   const state = { name, version: route.version_id, workersDev: routes.enabled, previews: routes.previews_enabled,
-    domains: domains.map(a => a.hostname).sort(), schedules, queues: consumers, bindings, blocked: [...blocked].sort() };
+    domains: [...domains.map(a => a.hostname), ...patterns.map(route => route.pattern)].sort(), schedules, queues: consumers, bindings, blocked: [...blocked].sort() };
   const fingerprint = createHash("sha256").update(JSON.stringify([
-    account, current.id, state, tags.slice().sort(), domains.map(a => a.id).sort(),
+    account, current.id, state, tags.slice().sort(), domains.map(a => a.id).sort(), patterns.map(route => route.id).sort(),
   ])).digest("hex");
   const review: ExistingWorkerReview = { ...state, fingerprint };
   return { review, tags };
 }
 
 export function assertLink(review: ExistingWorkerReview, link: WorkerLink) {
+  const inherited = review.bindings.filter(row => row.type === "secret_text").map(row => row.name);
+  if (JSON.stringify(inherited) !== JSON.stringify(link.secrets ?? []))
+    throw conflict("Review the existing Worker's secret names.");
   if (review.blocked.length || review.name !== link.name || review.version !== link.version ||
       review.fingerprint !== link.fingerprint)
     throw conflict("The existing Worker changed or has unsupported settings. Review it again.");
 }
 
-export function checkLinkedUpload(body: FormData, review: ExistingWorkerReview, first: boolean) {
+export function checkLinkedEvents(review: ExistingWorkerReview, approved?: WorkerEventApproval, repairing?: WorkerEventApproval) {
+  const allowedQueues = new Set<string>();
+  const schedules = new Set<string>();
+  function include(events?: WorkerEventApproval) {
+    schedules.add(JSON.stringify([...(events?.config.triggers?.crons ?? [])].sort()));
+    for (const row of events?.config.queues?.consumers ?? []) {
+      const queue = events?.queues.find(item => item.source === row.queue);
+      if (queue) allowedQueues.add(queue.name);
+    }
+  }
+  include(approved);
+  if (repairing) include(repairing);
+  if (review.blocked.some(key => !["OpenShip", "Cron Triggers", "Queues"].includes(key)) ||
+      review.queues.some(name => !allowedQueues.has(name)) || !schedules.has(JSON.stringify(review.schedules)))
+    throw conflict("The linked Worker has unexpected settings or triggers. Review them in Cloudflare.");
+}
+
+export function checkLinkedUpload(body: FormData, review: ExistingWorkerReview, first: boolean, inherited: string[]) {
   const metadata = JSON.parse(String(body.get("metadata")));
   if (!metadata.main_module) throw conflict("A linked Worker requires a module entry point.");
   for (const binding of review.bindings) {
     const next = metadata.bindings.find((row: Binding) => row.name === binding.name);
     if (binding.type === "secret_text") {
-      if (next && (first || next.type !== "secret_text"))
-        throw conflict("An existing Worker secret conflicts with " + binding.name + ".");
+      if (inherited.includes(binding.name)) {
+        if (next) throw conflict("An existing Worker secret conflicts with " + binding.name + ".");
+        metadata.bindings.push({ type: "inherit", name: binding.name });
+      }
       continue;
     }
     if (first && (!next || next.type !== binding.type ||
         binding.target !== (next.id ?? next.namespace_id ?? next.bucket_name)))
       throw conflict("Match the existing Worker binding " + binding.name + " before linking.");
   }
-  metadata.keep_bindings = ["secret_text"];
+  if (inherited.some(name => !review.bindings.some(row => row.name === name && row.type === "secret_text")))
+    throw conflict("An inherited Worker secret is missing. Check the linked Worker.");
   body.set("metadata", JSON.stringify(metadata));
 }

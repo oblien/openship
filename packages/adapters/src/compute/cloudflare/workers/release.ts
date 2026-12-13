@@ -3,7 +3,7 @@ import { AppError, eventIdentity, isValidCustomHostname, isWildcardHostname } fr
 import type { WorkerEventApproval, WorkerStorageBinding } from "@repo/core";
 import { changedWorkerEvents } from "./event-change";
 import { assertWorkerUnchanged, consumerPrefix, consumerReservation, workerEvents } from "./events";
-import { assertLink, checkLinkedUpload, readExistingWorker, type WorkerLink } from "./link";
+import { assertLink, checkLinkedEvents, checkLinkedUpload, readExistingWorker, type WorkerLink } from "./link";
 import { workerStorage } from "./storage";
 import type { buildCloudflare, CloudflareBuildOutput } from "../build";
 import type { ManagedReleaseRequest, SiteDomainChange } from "../../managed-release";
@@ -294,13 +294,15 @@ export function managedWorker(
     if (linked && remote) {
       if (first) assertLink(remote.review, linked);
       else {
+        checkLinkedEvents(remote.review, options.change && !options.change.repair ? options.change.previous.events : approval,
+          options.change?.repair ? options.change.previous.events : undefined);
         const revisions = remote.tags.filter(tag => tag.startsWith("openship-rev-"));
         if (revisions.length !== 1)
           throw conflict("Cannot confirm the linked Worker's previous deployment.");
         await servingVersion(api, id, revisions[0]);
       }
     }
-    const inherited = remote?.review.bindings.filter(row => row.type === "secret_text").map(row => row.name) ?? [];
+    const inherited = linked?.secrets ?? [];
     for (const secret of output.cliRequirements?.secrets ?? []) {
       if (!Object.hasOwn(runtimeEnv, secret) && !inherited.includes(secret))
         throw new AppError("Set the Worker runtime secret " + secret + " before deployment.", 400);
@@ -369,7 +371,7 @@ export function managedWorker(
       }
       const body = workerUpload(name(id), tags, revision, output, runtimeEnv, assets, storage, events);
       if (remote && linked) {
-        checkLinkedUpload(body, remote.review, first);
+        checkLinkedUpload(body, remote.review, first, inherited);
         const latest = await readExistingWorker(account, token, linked.name);
         if (latest.review.fingerprint !== remote.review.fingerprint)
           throw conflict("The linked Worker changed during publication. Review it again.");
