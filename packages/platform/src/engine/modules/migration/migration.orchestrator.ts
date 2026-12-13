@@ -1352,6 +1352,12 @@ class MigrationOrchestratorImpl {
           if (ref && ref !== service.image) adopt.handover[rowNameOf(service)] = ref;
         }
         pendingItems = move.pendingItems;
+        // A move retains the project's live routes. Starting it with incomplete
+        // storage could accept writes that a later resume would overwrite.
+        if (input.projectMove?.intent === "move" && pendingItems.length) {
+          const first = pendingItems[0]!;
+          throw new Error(`Project data transfer incomplete. Failed to copy ${first.key}: ${first.message ?? first.reason}`);
+        }
         // Copies have independent ports and storage. Resume production as soon
         // as its snapshot is complete, without waiting for the copy to deploy.
         if (input.projectMove?.intent === "copy" && pendingItems.length === 0) {

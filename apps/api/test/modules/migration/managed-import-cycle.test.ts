@@ -106,10 +106,17 @@ beforeEach(async () => {
           Mounts: source && sourceVolume ? [{ Type: "volume", Name: sourceVolume, Destination: "/data" }] : [],
         }) }),
         listContainers: async () => [],
-        getVolume: (name: string) => ({ inspect: async () => {
-          if (!targetVolumes.has(name)) throw Object.assign(new Error("Missing volume"), { statusCode: 404 });
-          return targetVolumes.get(name);
-        } }),
+        getVolume: (name: string) => ({
+          inspect: async () => {
+            if (!targetVolumes.has(name)) throw Object.assign(new Error("Missing volume"), { statusCode: 404 });
+            return targetVolumes.get(name);
+          },
+          remove: async () => {
+            expect(source).toBe(false);
+            targetVolumes.delete(name);
+            events.push(`remove:${name}`);
+          },
+        }),
         createVolume: async (volume: { Name: string; Labels: Record<string, string> }) => {
           expect(source).toBe(false);
           targetVolumes.set(volume.Name, volume);
@@ -191,6 +198,19 @@ it("streams a managed volume once under the same project name while the source i
   expect(await repos.service.listByProject(project.id)).toMatchObject([
     { volumes: [`${sourceVolume}:/data`], namespaceVolumes: true },
   ]);
+});
+
+it("never deploys a project with an incomplete volume transfer", async () => {
+  const { start, project, previous } = await planMove();
+  sourceVolume = scopedVolumeName(project.slug, "data");
+  vi.spyOn(DockerBackupExecutor.prototype, "streamPath").mockRejectedValue(new Error("volume read interrupted"));
+  const run = await settled((await start()).migrationId);
+  expect(h.build).not.toHaveBeenCalled();
+  expect(run.status, run.errorMessage ?? run.logs ?? "").toBe("rolled_back");
+  expect(run.errorMessage).toContain("volume read interrupted");
+  expect(run.targetVolumes).toEqual([]);
+  expect(await repos.project.findById(project.id)).toMatchObject(previous);
+  expect(events).toEqual(["ensure", `stop:${runningId}`, `start:${runningId}`, `remove:${sourceVolume}`]);
 });
 
 it("restores the original plan and deployment when the new release fails", async () => {
