@@ -21,6 +21,7 @@ export function WorkerLinkPicker({ release, locked, ready, onChange }: {
   const { credentialId, linkedWorker: link, storage } = release;
   const [workers, setWorkers] = useState<string[]>();
   const [review, show] = useState<ExistingWorkerReview>();
+  const [acknowledged, acknowledge] = useState(false);
   const [failed, fail] = useState(false);
   const [refresh, reload] = useState(0);
   const picking = !!link && !link.fingerprint && !locked;
@@ -40,6 +41,7 @@ export function WorkerLinkPicker({ release, locked, ready, onChange }: {
 
   function select(value?: Link) {
     fail(false);
+    acknowledge(false);
     show(undefined);
     onChange(value);
   }
@@ -57,13 +59,20 @@ export function WorkerLinkPicker({ release, locked, ready, onChange }: {
           {workers?.map(value => <option key={value}>{value}</option>)}
         </select>
       ) : <p className="break-all">{name} · {link.version}</p>}
-      {failed && <p role="alert">{copy.inventoryError}</p>}
+      {failed && <p role="alert">{copy.inventoryError} Zone Read · Workers Routes Read · Workflows Read · Queues Read</p>}
       {live && (
         <>
           <p className="break-all">{live.name} · {live.version}</p>
           <p>workers.dev {live.workersDev ? "✓" : "–"} · Preview URLs {live.previews ? "✓" : "–"}</p>
           <ul className="break-all">
-            {[...live.domains, ...live.schedules, ...live.queues].map(value => <li key={value}>{value}</li>)}
+            {live.customDomains.map(row => (
+              <li key={row.hostname}>
+                {row.hostname} · HTTP {row.enabled === undefined ? "?" : row.enabled ? "✓" : "–"}
+                {" · Preview "}{row.previews === undefined ? "?" : row.previews ? "✓" : "–"}
+              </li>
+            ))}
+            {[...live.domains.filter(name => !live.customDomains.some(row => row.hostname === name)),
+              ...live.schedules, ...live.queues].map(value => <li key={value}>{value}</li>)}
             {live.bindings.map(row => (
               <li key={row.name}>
                 {row.name} · {row.type} {row.target}
@@ -74,7 +83,11 @@ export function WorkerLinkPicker({ release, locked, ready, onChange }: {
           {!!live.blocked.length && <p role="alert">{copy.unsupported} · {live.blocked.join(", ")}</p>}
           {!!mismatch?.length && <p role="alert">{copy.matchBindings} {mismatch.map(row => row.name).join(", ")}</p>}
           <p>{copy.linkWarning}</p>
-          <Button type="button" disabled={!ready || !!mismatch?.length || !!live.blocked.length || failed}
+          <label className="flex items-start gap-2">
+            <input type="checkbox" checked={acknowledged} onChange={e => acknowledge(e.target.checked)} />
+            {copy.routeCoverage}
+          </label>
+          <Button type="button" disabled={!acknowledged || !ready || !!mismatch?.length || !!live.blocked.length || failed}
             onClick={() => {
               const secrets = live.bindings.filter(row => row.type === "secret_text").map(row => row.name);
               select({ name: live.name, fingerprint: live.fingerprint, version: live.version,
@@ -85,7 +98,7 @@ export function WorkerLinkPicker({ release, locked, ready, onChange }: {
         </>
       )}
       {picking && <Button type="button" variant="secondary" onClick={() => {
-        fail(false); show(undefined); reload(r => r + 1);
+        fail(false); acknowledge(false); show(undefined); reload(r => r + 1);
       }}>{copy.refresh}</Button>}
       {!locked && <Button type="button" variant="secondary" onClick={() => select()}>{copy.newWorker}</Button>}
     </div>

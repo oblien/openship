@@ -39,7 +39,7 @@ export const credentialsApi = {
   cloudflareInventory: (id: string, input: CloudflareInventoryRequest) =>
     api.post<{ data: CloudflareInventory }>(endpoints.credentials.byId(id) + "/cloudflare-inventory", input),
   workerReview: (id: string, input: WorkerReviewRequest) =>
-    api.post<{ data: ExistingWorkerReview }>(endpoints.credentials.byId(id) + "/worker-review", input),
+    api.post<{ data: ExistingWorkerReview }>(endpoints.credentials.byId(id) + "/worker-review", input, { timeout: 120_000 }),
   workerStorage: (id: string, input: WorkerStorageRequest) =>
     api.post<{ data: WorkerStorageOption[] }>(endpoints.credentials.byId(id) + "/worker-storage", input),
   connectCli: (input: { provider: "gitlab"; name: string }) =>

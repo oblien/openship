@@ -60,7 +60,7 @@ it("blocks replacing a live Worker with mismatched storage until explicitly appr
   const target = "a".repeat(32);
   vi.spyOn(credentialsApi, "cloudflareInventory").mockResolvedValue({ data: { items: [{ name: "web", id: "web" }] } });
   vi.spyOn(credentialsApi, "workerReview").mockResolvedValue({ data: {
-    ...link, domains: ["app.example.org"], blocked: [], schedules: [], queues: [], workersDev: true, previews: false,
+    ...link, customDomains: [{ hostname: "app.example.org", enabled: true }], domains: ["app.example.org"], blocked: [], schedules: [], queues: [], workersDev: true, previews: false,
     bindings: [{ name: "CACHE", target, type: "kv_namespace" }],
   } });
   const render = (matched: boolean) => root.render(<WorkerLinkPicker ready locked={false} onChange={onChange}
@@ -74,6 +74,8 @@ it("blocks replacing a live Worker with mismatched storage until explicitly appr
     expect(approve().disabled).toBe(true);
     await act(async () => render(true));
     expect(onChange).not.toHaveBeenCalled();
+    expect(approve().disabled).toBe(true);
+    await act(async () => host.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
     await act(async () => approve().click());
     expect(onChange).toHaveBeenCalledWith(link);
   } finally {
