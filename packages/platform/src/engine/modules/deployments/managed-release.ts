@@ -105,7 +105,9 @@ export async function cancelManagedRelease(dep: Deployment, project: Project) {
 export async function requireManagedReleaseAccount(
   org: string,
   destination: ManagedDestination,
-  { needsDomainAccess, newWorkerLink }: { needsDomainAccess?: boolean; newWorkerLink?: boolean } = {},
+  { needsDomainAccess, newWorkerLink, renewWorkerLink }: {
+    needsDomainAccess?: boolean; newWorkerLink?: boolean; renewWorkerLink?: string;
+  } = {},
 ) {
   if (destination.provider === "cloudflare") {
     assertLocalHostExecutionAllowed();
@@ -136,8 +138,16 @@ export async function requireManagedReleaseAccount(
     );
   if (destination.kind === "compose" && record.publicFields.administratorAccess !== "on")
     throw unsupported("Choose an AWS connection with administrator access for managed Compose.");
-  if (newWorkerLink && capabilities.provider === "cloudflare" && destination.provider === "cloudflare" && destination.linkedWorker)
-    await capabilities.checkLink(destination.linkedWorker.name);
+  if (capabilities.provider === "cloudflare" && destination.provider === "cloudflare" && destination.linkedWorker) {
+    if (newWorkerLink) await capabilities.checkLink(destination.linkedWorker.name);
+    if (renewWorkerLink) {
+      const { assertWorkerReplacement } = await import("@repo/adapters/compute");
+      const review = await capabilities.workerReview(destination.linkedWorker.name, {
+        projectId: renewWorkerLink, credentialId: destination.credentialId,
+      });
+      assertWorkerReplacement(review, destination.linkedWorker);
+    }
+  }
   return capabilities.releases();
 }
 

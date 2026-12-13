@@ -12,7 +12,7 @@ import type { NewService } from "./service.repo";
 import { personalAccessTokenGrant } from "../schema/personal-access-token-grant";
 import { personalAccessToken } from "../schema/personal-access-token";
 import { assertCloudWorkspacePlacement } from "./cloud-workspace.repo";
-import { assertWorkerAvailable, reserveWorker, workerOwners, type WorkerOwner } from "./worker-ownership";
+import { assertWorkerAvailable, reserveWorker, workerOwners, workerLinkUnpublished, type WorkerOwner } from "./worker-ownership";
 import { projectWorkspaceScope } from "./workspace-scope";
 import { assertProjectSwapResources } from "./service-swap-resources";
 import { assertProjectConfigurationWritable, withProjectConfigurationWrite } from "./project-work-admission";
@@ -501,6 +501,14 @@ export function createProjectRepo(db: Database, encryption: ConfigurationEncrypt
         );
     },
 
+    async canReviewWorkerLink(org: string, id: string, credentialId: string, name: string) {
+      const [row] = await db.select({ id: project.id }).from(project).where(and(
+        eq(project.id, id), eq(project.organizationId, org), eq(project.cloudflareCredentialId, credentialId),
+        sql`${project.cloudflareRelease}->'linkedWorker'->>'name' = ${name}`, workerLinkUnpublished(),
+      ));
+      return !!row;
+    },
+
     workerOwners(org: string, account: string) {
       return workerOwners(db, org, account);
     },
@@ -808,7 +816,8 @@ export function createProjectRepo(db: Database, encryption: ConfigurationEncrypt
           const [saved] = await tx.update(project).set({ ...data, updatedAt: new Date() }).where(and(
             eq(project.id, id), eq(project.cloudflareRelease, workerDraft), isNull(project.activeDeploymentId),
             isNull(project.deletedAt), eq(project.deletionInProgress, false),
-            sql`not exists (select 1 from ${deployment} where ${deployment.projectId} = ${project.id})`,
+            workerDraft.linkedWorker ? workerLinkUnpublished() :
+              sql`not exists (select 1 from ${deployment} where ${deployment.projectId} = ${project.id})`,
           )).returning();
           if (!saved) throw new ConflictError("Worker draft changed. Reload before reviewing resources.");
           return;

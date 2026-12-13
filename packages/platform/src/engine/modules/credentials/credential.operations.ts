@@ -77,7 +77,8 @@ export const credentialDependencies: CredentialDependencies = {
       const { capabilities } = await resolveCloudAccount(ctx.organizationId, id);
       if (capabilities.provider !== "cloudflare")
         throw new AppError("Select a Cloudflare account.", 400);
-      return capabilities.workerReview(input.name);
+      return capabilities.workerReview(input.name,
+        input.projectId ? { projectId: input.projectId, credentialId: id } : undefined);
     },
     async workerStorage(ctx, id, input) {
       const { capabilities } = await resolveCloudAccount(ctx.organizationId, id);

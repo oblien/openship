@@ -154,6 +154,7 @@ const WorkerPreviewInput = Type.Object({
 export type WorkerPreviewRequest = Static<typeof WorkerPreviewInput>;
 
 const WorkerReviewInput = Type.Object({
+  projectId: Type.Optional(Type.String({ minLength: 1, maxLength: 512 })),
   name: Type.String({ pattern: "^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$" }),
 }, { additionalProperties: false });
 const WorkerReviewOutput = Type.Object({

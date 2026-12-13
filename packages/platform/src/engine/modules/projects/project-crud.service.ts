@@ -1039,7 +1039,7 @@ async function authorizeHostingPlacement(
   organizationId: string,
   binding: Parameters<typeof managedDestination>[0] & { framework?: string | null },
   workload: WorkloadType,
-  creating = false,
+  linkCheck?: "create" | { renewWorkerLink: string },
 ) {
   const issue = cloudflareFrameworkIssue(binding.cloudflareRelease, normalizeFramework(binding.framework), workload);
   if (issue) throw new ValidationError(issue);
@@ -1064,8 +1064,8 @@ async function authorizeHostingPlacement(
     resourceType: "server", resourceId: "*", action: "admin",
   });
   const { requireManagedReleaseAccount } = await import("../deployments/managed-release");
-  if (creating && binding.cloudflareRelease?.linkedWorker)
-    await requireManagedReleaseAccount(organizationId, hosting, { newWorkerLink: true });
+  if (linkCheck && binding.cloudflareRelease?.linkedWorker)
+    await requireManagedReleaseAccount(organizationId, hosting, linkCheck === "create" ? { newWorkerLink: true } : linkCheck);
   else await requireManagedReleaseAccount(organizationId, hosting);
 }
 
@@ -1103,7 +1103,7 @@ async function createProductionProject(
   // atomic (no orphan project-group row).
   const hosting = managedDestination(data);
   if (hosting && data.serverId) throw new ValidationError("Choose a single deployment destination.");
-  await authorizeHostingPlacement(ctx, organizationId, data, workload.workloadType, true);
+  await authorizeHostingPlacement(ctx, organizationId, data, workload.workloadType, "create");
   if (normalizeFramework(data.framework) === "cloudflare-worker") assertWorkerBuild(data);
   const selectedServer = data.serverId ? await requireOrgServer(data.serverId, organizationId) : null;
   assertDestinationRoutingCapabilities(data.routingConfig, { awsRelease: data.awsRelease, cloudflareRelease: data.cloudflareRelease, workspaceId: selectedServer?.workspaceId });
@@ -1706,11 +1706,19 @@ export async function ensureProject(data: EnsureProjectBody, organizationId: str
     ? sameManagedDestination(managedDestination({ cloudflareRelease: savedWorker })!,
         managedDestination({ cloudflareRelease: expected })!) && savedWorker.entrypoint === expected.entrypoint
     : savedWorker.reviewRequired);
-  const workerDraft = project && savedWorker && matchesDraft && data.expectDraft &&
+  // A linked project can renew only its approval. Keep the same script,
+  // account and resource selections, including after a failed pre-upload build.
+  const nextWorker = data.cloudflareRelease;
+  const renewing = !!(expected && savedWorker?.linkedWorker && nextWorker?.linkedWorker &&
+    savedWorker.linkedWorker.name === nextWorker.linkedWorker.name &&
+    savedWorker.entrypoint === nextWorker.entrypoint &&
+    sameManagedDestination(managedDestination({ cloudflareRelease: savedWorker })!,
+      managedDestination({ cloudflareRelease: { ...nextWorker, linkedWorker: savedWorker.linkedWorker } })!));
+  const workerDraft = project && savedWorker && matchesDraft &&
+    (renewing || (data.expectDraft && !savedWorker.linkedWorker && !nextWorker?.linkedWorker)) &&
     data.projectId === project.id && project.framework === "cloudflare-worker" &&
-    data.framework === "cloudflare-worker" && data.cloudflareRelease?.kind === "node" &&
-    !savedWorker.linkedWorker && !data.cloudflareRelease.linkedWorker && !data.awsRelease && !data.serverId &&
-    data.cloudflareRelease.credentialId === savedWorker.credentialId
+    data.framework === "cloudflare-worker" && nextWorker?.kind === "node" &&
+    !data.awsRelease && !data.serverId && nextWorker.credentialId === savedWorker.credentialId
     ? savedWorker : undefined;
   if (expected && !workerDraft)
     throw new ConflictError("Worker draft changed. Reload before reviewing resources.");
@@ -1766,7 +1774,8 @@ export async function ensureProject(data: EnsureProjectBody, organizationId: str
       const { requireOrganizationAdmin } = await import("../../lib/organization-authorization");
       if (!ctx) throw new ValidationError("Review Worker resources as an organization administrator.");
       await requireOrganizationAdmin(ctx);
-      await authorizeHostingPlacement(ctx, organizationId, data, projectToClass(project).workload);
+      await authorizeHostingPlacement(ctx, organizationId, data, projectToClass(project).workload,
+        renewing ? { renewWorkerLink: project.id } : undefined);
       update.cloudflareRelease = data.cloudflareRelease;
     }
     if (project.awsRelease && data.awsRelease) {

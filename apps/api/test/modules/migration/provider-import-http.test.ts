@@ -6,13 +6,15 @@ import { db, schema, repos, seedOwner } from "../jobs/_harness";
 import { mintPatToken } from "@repo/platform/engine/lib/pat";
 import { Hono } from "hono";
 import { afterEach, expect, it, vi } from "vitest";
-import { writeCredentialSecrets } from "@repo/platform/engine/modules/credentials/credential.service";
+import { updateCredential, writeCredentialSecrets } from "@repo/platform/engine/modules/credentials/credential.service";
+import { credentialRoutes } from "../../../src/modules/credentials/credential.routes";
 import { migrationRoutes } from "../../../src/modules/migration/migration.routes";
 import { projectRoutes } from "../../../src/modules/projects/project.routes";
 import { handleApiError } from "../../../src/middleware/error-handler";
 
 const app = new Hono()
   .onError(handleApiError)
+  .route("/api/credentials", credentialRoutes)
   .route("/api/migration", migrationRoutes)
   .route("/api/projects", projectRoutes);
 async function post(auth: Record<string, string>, path: string, body: unknown) {
@@ -470,4 +472,108 @@ it("cancels a reserved version switch if Git ownership appears before send", asy
   expect(result.status).toBe(409);
   expect(fetcher.mock.calls.every(([, init]) => (init?.method ?? "GET") === "GET")).toBe(true);
   expect((await repos.project.findById(projectId))!.providerImport).toEqual(before);
+});
+
+it("refuses an account move when a Worker is claimed during credential verification", async () => {
+  const { git, orgId, fetcher } = await workerFixture();
+  const moving = await connect(orgId, "on", "Moving connection");
+  const otherAccount = "b".repeat(32);
+  const other = await connect(orgId, "on", "Other account", otherAccount);
+  await git("already-owned", other.id);
+  let claimed: string | undefined;
+  fetcher.mockImplementation(async url => {
+    if (new URL(String(url)).pathname.endsWith("/workers/subdomain")) {
+      claimed = (await git("claimed-during-verification", moving.id)).project_id;
+      return Response.json({ success: true, result: { subdomain: "tester" } });
+    }
+    return Response.json({ success: true, result: [] });
+  });
+  await expect(updateCredential(orgId, moving.id, { values: { accountId: otherAccount } }))
+    .rejects.toMatchObject({ statusCode: 409 });
+  expect(claimed).toBeTruthy();
+  expect((await repos.credential.findById(orgId, moving.id))?.publicFields.accountId).toBe(accountId);
+  expect((await repos.project.workerOwners(orgId, accountId)).get("shop")).toEqual([{ id: claimed, kind: "git" }]);
+  expect((await repos.project.workerOwners(orgId, otherAccount)).get("shop")).toHaveLength(1);
+  await expect(updateCredential(orgId, moving.id, { name: "Renamed" })).resolves.toMatchObject({ name: "Renamed" });
+});
+
+it("renews only the owning project's pre-upload Worker approval and checks it again at save", async () => {
+  const { auth, orgId, userId } = await seedOwner();
+  const connection = await connect(orgId);
+  const ctx = buildBackgroundContext({ userId, organizationId: orgId, role: "owner" });
+  const { capabilities } = await resolveCloudAccount(orgId, connection.id);
+  if (capabilities.provider !== "cloudflare") throw Error("Expected Cloudflare");
+  let version = "first";
+  const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation(async url => {
+    const path = new URL(String(url)).pathname.split("/workers/")[1];
+    const result = {
+      "scripts/shop/settings": { tags: [], bindings: [{ type: "secret_text", name: "TOKEN" }] },
+      "scripts/shop/deployments": { deployments: [{ id: version, versions: [{ version_id: version, percentage: 100 }] }] },
+      "scripts/shop/subdomain": { enabled: true, previews_enabled: false },
+      "scripts/shop/schedules": { schedules: [] },
+    }[path!] ?? [];
+    return Response.json({ success: true, result });
+  });
+  async function review(projectId?: string) {
+    const { version, fingerprint } = await capabilities.workerReview("shop",
+      projectId ? { projectId, credentialId: connection.id } : undefined);
+    return { credentialId: connection.id, kind: "node" as const,
+      linkedWorker: { name: "shop", version, fingerprint, secrets: ["TOKEN"] } };
+  }
+  const original = await review();
+  const source = { name: "git-shop", framework: "cloudflare-worker", gitOwner: "acme", gitRepo: "shop",
+    gitBranch: "main", gitProvider: "github", projectType: "app" as const, hasServer: true,
+    hasBuild: true, publicEndpoints: [] };
+  const ensure = (data: Partial<Parameters<typeof ensureProject>[0]>) =>
+    ensureProject({ ...source, ...data }, orgId, ctx);
+  const { project_id: projectId } = await ensure({ cloudflareRelease: original });
+  version = "second";
+  await expect(review()).rejects.toMatchObject({ statusCode: 409 });
+  await expect(review("wrong-project")).rejects.toMatchObject({ statusCode: 409 });
+  const requestReview = (credentialId: string) => app.request("/api/credentials/" + credentialId + "/worker-review", {
+    method: "POST", headers: { ...auth, "Content-Type": "application/json" },
+    body: JSON.stringify({ projectId, name: "shop" }),
+  });
+  const other = await connect(orgId, "on", "Same account, different credential");
+  expect((await requestReview(other.id)).status).toBe(409);
+  const result = await requestReview(connection.id);
+  expect(result.status).toBe(200);
+  const second = await review(projectId);
+  expect(await result.json()).toMatchObject({ data: { version, fingerprint: second.linkedWorker.fingerprint } });
+  const correction = { projectId, expectedWorkerDraft: original, cloudflareRelease: second };
+  await expect(ensure({ ...correction, cloudflareRelease: { ...second, wranglerEnv: "other" } }))
+    .rejects.toMatchObject({ statusCode: 409 });
+  await expect(ensure({ ...correction, cloudflareRelease: { ...second,
+    linkedWorker: { ...second.linkedWorker, name: "other" } } })).rejects.toMatchObject({ statusCode: 409 });
+  await expect(ensure({ ...correction, cloudflareRelease: { ...second,
+    linkedWorker: { ...second.linkedWorker, secrets: [] } } })).rejects.toMatchObject({ statusCode: 409 });
+  version = "third";
+  await expect(ensure(correction)).rejects.toMatchObject({ statusCode: 409 });
+  const third = await review(projectId);
+  await ensure({ ...correction, cloudflareRelease: third });
+  await expect(ensure(correction)).rejects.toMatchObject({ statusCode: 409 });
+  const id = "attempt-" + projectId;
+  await db.insert(schema.deployment).values({ id, organizationId: orgId, projectId, status: "failed", branch: "main" });
+  version = "fourth";
+  const fourth = await review(projectId);
+  await ensure({ projectId, expectedWorkerDraft: third, cloudflareRelease: fourth });
+  expect((await repos.project.findById(projectId))?.cloudflareRelease).toEqual(fourth);
+  version = "fifth";
+  const fifth = await review(projectId);
+  // A deployment can start between the live read and saving the approval.
+  const update = repos.project.update;
+  vi.spyOn(repos.project, "update").mockImplementationOnce(async (...args) => {
+    await db.update(schema.deployment).set({ status: "deploying" }).where(eq(schema.deployment.id, id));
+    return update(...args);
+  });
+  await expect(ensure({ projectId, expectedWorkerDraft: fourth, cloudflareRelease: fifth }))
+    .rejects.toMatchObject({ statusCode: 409 });
+  expect((await repos.project.findById(projectId))?.cloudflareRelease).toEqual(fourth);
+  for (const patch of [{ status: "deploying" }, { status: "failed", meta: { cloudflareProgress: { stage: "unconfirmed" } } }]) {
+    await db.update(schema.deployment).set(patch).where(eq(schema.deployment.id, id));
+    await expect(review(projectId)).rejects.toMatchObject({ statusCode: 409 });
+    await expect(ensure({ projectId, expectedWorkerDraft: fourth, cloudflareRelease: fifth }))
+      .rejects.toMatchObject({ statusCode: 409 });
+  }
+  expect(fetcher.mock.calls.every(([, init]) => (init?.method ?? "GET") === "GET")).toBe(true);
 });

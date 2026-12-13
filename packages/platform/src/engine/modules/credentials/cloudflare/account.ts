@@ -1,7 +1,8 @@
+import { repos } from "@repo/db";
 import { assertWorkerLink, workerInventoryOwner } from "../../compute/cloudflare/ownership";
 import { createProvisionLock } from "../../../lib/provision-lock";
 import type { CloudflareInventoryRequest, WorkerStorageRequest } from "@repo/contracts";
-import { AppError, type WorkerEventApproval } from "@repo/core";
+import { AppError, ConflictError, type WorkerEventApproval } from "@repo/core";
 import { assertWorkerEventApproval } from "../../compute/cloudflare/approval";
 import {
   cloudflareManagedReleases,
@@ -26,8 +27,10 @@ export function cloudflareAccount({ org, fields, secrets, billingAccess, linkedW
     verify: workers.verify,
     compute: workers,
     imports: () => cloudflareImports(fields.accountId, secrets.apiToken),
-    async workerReview(name: string) {
-      await checkLink(name);
+    async workerReview(name: string, owner?: { projectId: string; credentialId: string }) {
+      if (owner && !await repos.project.canReviewWorkerLink(org, owner.projectId, owner.credentialId, name))
+        throw new ConflictError("Only the owning project can renew a Worker link before its first upload.");
+      await assertWorkerLink(org, fields.accountId, secrets.apiToken, name, owner?.projectId);
       return (await readExistingWorker(fields.accountId, secrets.apiToken, name)).review;
     },
     async cloudflareInventory(input: CloudflareInventoryRequest) {

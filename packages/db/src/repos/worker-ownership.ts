@@ -2,7 +2,7 @@ import { and, eq, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { ConflictError } from "@repo/core";
 import { workerProjectKey, workerScriptName } from "@repo/core/cloudflare-worker";
 import type { Database, DatabaseTransaction } from "../connection";
-import { credential, organization, project } from "../schema";
+import { credential, deployment, organization, project } from "../schema";
 import type { NewProject } from "./project.repo";
 
 export type WorkerOwner = { id: string; kind: "git" | "import" };
@@ -66,4 +66,18 @@ export async function reserveWorker(tx: DatabaseTransaction, row: WorkerProject)
   if (!account) throw new ConflictError("Refresh the Cloudflare connection.");
   const name = imported?.name ?? workerScriptName(workerProjectKey(row.id), release?.linkedWorker?.name);
   await assertWorkerAvailable(tx, org, account, name);
+}
+
+// A rejected link check can leave a failed deployment before any upload.
+// Once a PUT might have been sent, only publication recovery may proceed.
+export function workerLinkUnpublished() {
+  return and(
+    isNull(project.activeDeploymentId), isNull(project.deletedAt), eq(project.deletionInProgress, false),
+    sql`not exists (select 1 from ${deployment} where ${deployment.projectId} = ${project.id} and (
+      ${deployment.status} not in ('failed', 'cancelled', 'action_required')
+      or ${deployment.meta}->'cloudflareProgress' is not null
+      or ${deployment.meta}->'cloudflareUpload' is not null
+      or ${deployment.meta}->'cloudflarePublication' is not null
+    ))`,
+  );
 }
