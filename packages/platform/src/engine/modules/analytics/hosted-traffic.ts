@@ -8,13 +8,12 @@ type Hosted = Extract<ProjectTrafficSource, { kind: "cloudfront" | "worker" }>;
 type Hour = { timestamp: number; requests: number; upload?: number; download?: number };
 
 async function hostingAccount(org: string, source: Hosted) {
-  const { capabilities } = await resolveCloudAccount(
-    org,
-    source.destination.credentialId,
-    source.kind === "cloudfront" ? source.destination.region : undefined,
-    "compute",
-    source.kind === "worker" ? source.destination.linkedWorker : undefined,
-  );
+  const { credentialId } = source.destination;
+  const region = source.kind === "cloudfront" ? source.destination.region : undefined;
+  const link = source.kind === "worker" ? source.destination.linkedWorker : undefined;
+  const { capabilities } = link
+    ? await resolveCloudAccount(org, credentialId, region, "compute", link)
+    : await resolveCloudAccount(org, credentialId, region);
   if (capabilities.provider !== source.deployTarget || !capabilities.hostingTraffic)
     throw new AppError(
       "Select the account that owns this release.",
