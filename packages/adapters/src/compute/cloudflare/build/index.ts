@@ -1,8 +1,8 @@
-import { safeReleasePath, validNodeReleaseEntry, type DeploymentPhaseTiming } from "@repo/core";
+import { eventIdentity, safeReleasePath, validNodeReleaseEntry, type DeploymentPhaseTiming } from "@repo/core";
 import type { ManagedReleaseRequest } from "../../managed-release";
 import { createWorker } from "./worker";
 import { checkout } from "./checkout";
-import { probe, install, build, bundle, bundleNative, collect } from "./scripts";
+import { probe, install, build, bundle, bundleNative, bundleCli, collect } from "./scripts";
 import { decodeOutput, type CloudflareBuildOutput } from "./output";
 
 export { cancelCloudflareBuild } from "./worker";
@@ -26,6 +26,29 @@ export type CloudflareBuildRequest = Pick<
 export async function buildCloudflare(
   request: CloudflareBuildRequest,
 ): Promise<CloudflareBuildOutput> {
+  const output = await prepare(request, false);
+  const declared = output.cliRequirements;
+  if (declared) {
+    const approved = request.instructions.storage ?? [];
+    if (declared.storage.length !== approved.length || declared.storage.some(row =>
+      !approved.some(item => item.kind === row.kind && item.binding === row.binding &&
+        item.sourceId === row.sourceId && item.sourceName === row.sourceName)))
+      throw new Error("Review Cloudflare storage bindings for this mode before deploying.");
+    if (eventIdentity(declared.events) !== eventIdentity(request.instructions.events?.config))
+      throw new Error("Review Cloudflare triggers and Durable Objects for this mode before deploying.");
+  }
+  return output;
+}
+
+/** Return only requirements from an explicit isolated preview. Never publish
+ * this build or pass asset bytes, variables or project logs to the caller. */
+export async function previewCloudflare(request: CloudflareBuildRequest) {
+  const output = await prepare(request, true);
+  if (!output.cliRequirements) throw new Error("Select a project with cloudflare.config.ts.");
+  return output.cliRequirements;
+}
+
+async function prepare(request: CloudflareBuildRequest, preview: boolean) {
   const { projectId, deploymentId, progress } = request;
   // Keep account targets on the controller. The builder only compares source declarations.
   const instructions = {
@@ -67,9 +90,10 @@ export async function buildCloudflare(
     const kind = (
       await worker.run("Detecting the framework", probe, instructions, true)
     ).toString();
-    if ((instructions.storage?.length || instructions.events) && kind !== "native")
+    if (preview && kind !== "cf") throw new Error("Select a project with cloudflare.config.ts.");
+    if ((instructions.storage?.length || instructions.events) && kind !== "native" && kind !== "cf")
       throw new Error("Managed bindings require a native Cloudflare Worker.");
-    if (kind !== "static" && kind !== "node" && kind !== "vinext" && kind !== "opennext" && kind !== "native")
+    if (kind !== "static" && kind !== "node" && kind !== "vinext" && kind !== "opennext" && kind !== "native" && kind !== "cf")
       throw new Error("Unsupported Cloudflare build kind.");
     const settings = { ...instructions, port: request.port, kind };
     const input = { ...settings, env: request.buildEnv };
@@ -87,7 +111,10 @@ export async function buildCloudflare(
       );
       await timed("buildCommand", () => worker.run("Project build", build, input));
     }
-    if (kind === "native") {
+    if (kind === "cf") {
+      progress("Building cloudflare.config.ts with the Cloudflare CLI");
+      await timed("buildCommand", () => worker.run("Cloudflare CLI build", bundleCli, input));
+    } else if (kind === "native") {
       progress("Bundling the native Cloudflare Worker");
       await worker.run("Native Worker packaging", bundleNative, settings);
     } else if (kind === "node" || kind === "opennext") {
@@ -97,7 +124,7 @@ export async function buildCloudflare(
     progress("Reading Cloudflare build output");
     const output = decodeOutput(
       await worker.run("Reading Worker output", collect, settings, true),
-      kind,
+      kind, instructions.wranglerEnv,
     );
     signal.throwIfAborted();
     progress(

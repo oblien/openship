@@ -1,7 +1,7 @@
 import { NODE_HTTP_ARTIFACT_SCRIPT } from "../../../runtime/node-http-artifact";
 import { nativeBundle } from "./native";
 
-export type WorkerBuildKind = "static" | "node" | "vinext" | "opennext" | "native";
+export type WorkerBuildKind = "static" | "node" | "vinext" | "opennext" | "native" | "cf";
 
 // These scripts run in separate Docker exec sessions. Embedded JS stays
 // independent of any transpiler and works in the compiled desktop binary.
@@ -38,7 +38,9 @@ export const probe =
   String.raw`
 const p = pkg();
 const dependencies = { ...p.devDependencies, ...p.dependencies };
-let kind = cfg.stack === "cloudflare-worker" ? "native" : cfg.kind;
+let kind = cfg.stack === "cloudflare-worker"
+  ? (fs.existsSync("cloudflare.config.ts") ? "cf" : "native")
+  : cfg.kind;
 if (kind === "node" && (cfg.stack === "nextjs" || dependencies.next || dependencies.vinext)) {
   kind = dependencies["@opennextjs/cloudflare"] && !dependencies.vinext ? "opennext" : "vinext";
 }
@@ -108,6 +110,25 @@ if (cfg.kind === "opennext" && !fs.existsSync(".open-next/worker.js")) {
 `;
 
 export const bundleNative = prelude + nativeBundle;
+
+// cf evaluates TypeScript and build plugins only in the disposable container.
+// The CLI never receives publication credentials or the selected account.
+export const bundleCli = prelude + String.raw`
+confined(root, "cloudflare.config.ts");
+const bin = path.resolve("node_modules/.bin/cf");
+const workspaceBin = path.join(source, "node_modules/.bin/cf");
+if (!fs.existsSync(bin) && !fs.existsSync(workspaceBin)) {
+  run("npm", ["install", "--no-save", "--package-lock=false", "--ignore-scripts", "cf@1.1.0", "wrangler@4.173.1"]);
+}
+const directory = path.resolve(".cloudflare");
+if (fs.existsSync(directory)) {
+  confined(root, directory);
+  const previous = path.join(directory, "output");
+  if (fs.existsSync(previous)) fs.renameSync(previous, fs.mkdtempSync(home + "/old-output-") + "/output");
+}
+run(fs.existsSync(bin) ? bin : workspaceBin, ["build", ...(cfg.wranglerEnv ? ["--mode", cfg.wranglerEnv] : [])]);
+`;
+
 
 export const bundle =
   prelude +
@@ -179,7 +200,22 @@ function collect(dir, module, parent = "", allowed) {
   }
 }
 const manifest = { files };
-if (cfg.kind === "vinext") {
+if (cfg.kind === "cf") {
+  const output = confined(root, ".cloudflare/output/v1");
+  const read = (dir, name) => {
+    const file = confined(dir, name);
+    if (fs.statSync(file).size > 2 * 1024 ** 2) throw new Error("Cloudflare configuration is too large.");
+    return JSON.parse(fs.readFileSync(file, "utf8"));
+  };
+  const workers = confined(output, "workers");
+  if (fs.readdirSync(workers).length !== 1) throw new Error("Select a single Worker project.");
+  const worker = confined(workers, "default");
+  const assets = fs.existsSync(path.join(worker, "assets"));
+  manifest.cli = { root: read(output, "config.json"), worker: read(worker, "worker.config.json"), assets };
+  manifest.mainModule = manifest.cli.worker.manifest?.mainModule;
+  collect(confined(worker, "bundle"), true);
+  if (assets) collect(confined(worker, "assets"), false);
+} else if (cfg.kind === "vinext") {
   const output = confined(root, ".cloudflare/output");
   const versions = fs.readdirSync(output).filter(name => /^v\d+$/.test(name));
   if (versions.length !== 1 || !["v1", "v0"].includes(versions[0])) throw new Error("Unsupported Cloudflare Build Output version.");

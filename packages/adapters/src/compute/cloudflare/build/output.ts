@@ -1,3 +1,4 @@
+import { readCliWorker } from "./cli-output";
 import { WORKER_VARIABLE_NAME } from "@repo/core";
 import type { WorkerBuildKind } from "./scripts";
 
@@ -9,6 +10,7 @@ export interface CloudflareBuildOutput {
   compatibilityDate: string;
   compatibilityFlags: string[];
   native?: NativeSettings;
+  cliRequirements?: ReturnType<typeof readCliWorker>["requirements"];
   next: boolean;
   vinext?: boolean;
   spa?: boolean;
@@ -107,11 +109,11 @@ const moduleTypes: Record<string, string> = {
 
 // Read an untrusted, length-delimited manifest followed by the raw bytes. No
 // repository or archive paths are ever extracted onto the controller.
-export function decodeOutput(raw: Buffer, kind: WorkerBuildKind): CloudflareBuildOutput {
+export function decodeOutput(raw: Buffer, kind: WorkerBuildKind, mode?: string): CloudflareBuildOutput {
   const end = raw.indexOf(10);
   if (end < 0 || end > 4 * 1024 ** 2 || raw.length > MAX_OUTPUT_BYTES)
     throw new Error("Invalid Cloudflare build output.");
-  const { files, mainModule, compatibilityDate, spa, native } = JSON.parse(raw.toString("utf8", 0, end));
+  const { files, mainModule, compatibilityDate, spa, native, cli } = JSON.parse(raw.toString("utf8", 0, end));
   if (!Array.isArray(files) || files.length > 22000)
     throw new Error("Invalid Cloudflare build manifest.");
   const vinext = kind === "vinext";
@@ -135,8 +137,13 @@ export function decodeOutput(raw: Buffer, kind: WorkerBuildKind): CloudflareBuil
     spa: kind === "static" && spa === true,
   };
   const seen = new Set<string>();
-  if (kind === "native") {
-    result.native = nativeSettings(native);
+  const config = kind === "cf" ? readCliWorker(cli, mode) : undefined;
+  if (config) {
+    if (config.main !== mainModule) throw new Error("Cloudflare entry module changed.");
+    result.cliRequirements = config.requirements;
+  }
+  if (kind === "native" || config) {
+    result.native = nativeSettings(config ? config.settings : native);
     result.compatibilityDate = result.native.compatibilityDate;
     result.compatibilityFlags = result.native.compatibilityFlags;
   }
@@ -164,7 +171,15 @@ export function decodeOutput(raw: Buffer, kind: WorkerBuildKind): CloudflareBuil
     const contentType = Object.hasOwn(types, ext) ? types[ext]! : "application/octet-stream";
     if (module) {
       if (kind === "static") throw new Error("A static build cannot publish a Worker module.");
-      result.modules.push({ name: path, contentType, bytes });
+      if (config) {
+        const entry = config.modules[path];
+        const type = entry && typeof entry === "object" && "type" in entry ? entry.type : undefined;
+        const mime = type === "esm" ? "application/javascript+module" : type === "commonjs" ? "application/javascript"
+          : type === "compiled-wasm" ? "application/wasm" : type === "text" ? "text/plain"
+          : type === "data" ? "application/octet-stream" : undefined;
+        if (!mime) throw new Error("Unsupported or undeclared Cloudflare module.");
+        result.modules.push({ name: path, contentType: mime, bytes });
+      } else result.modules.push({ name: path, contentType, bytes });
     } else if (path === "_headers" || path === "_redirects") {
       if (size > 256 * 1024) throw new Error("Cloudflare routing file is too large.");
       if (path === "_headers") result.headers = bytes.toString("utf8");
@@ -173,6 +188,8 @@ export function decodeOutput(raw: Buffer, kind: WorkerBuildKind): CloudflareBuil
       result.assets.push({ path: "/" + path, contentType, bytes });
     }
   }
+  if (config && Object.keys(config.modules).length !== result.modules.length)
+    throw new Error("Cloudflare bundle is missing a declared module.");
   if (offset !== raw.length) throw new Error("Unexpected data in Cloudflare build output.");
   if (result.native && !!result.native.assets !== !!result.assets.length)
     throw new Error("The Worker assets configuration does not match the uploaded files.");

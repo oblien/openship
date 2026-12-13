@@ -282,6 +282,10 @@ export function managedWorker(
     options: WorkerPublishOptions = {},
   ) {
     const { storage = [], approval, checkpoint, initialDomainCount = 0 } = options;
+    for (const secret of output.cliRequirements?.secrets ?? []) {
+      if (!Object.hasOwn(runtimeEnv, secret))
+        throw new AppError("Set the Worker runtime secret " + secret + " before deployment.", 400);
+    }
     const id = key(project);
     const [subdomain, existing] = await Promise.all([api.subdomain(), api.inspect(id)]);
     const revision = releaseTag(deploymentId);

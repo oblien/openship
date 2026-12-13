@@ -19,6 +19,7 @@ export {
 } from "./cloudflare/workers/analytics";
 export {
   buildCloudflare,
+  previewCloudflare,
   cancelCloudflareBuild,
   type CloudflareBuildRequest,
   type CloudflareBuildOutput,
