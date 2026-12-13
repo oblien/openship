@@ -137,8 +137,9 @@ export function ManagedReleaseFields({ pricing }: { pricing?: PricingState }) {
   const nativeWorker = cloudflare && config.framework === "cloudflare-worker";
   const editable = !!(locked && nativeWorker && config.workerBaseline && config.workerActiveId && !settings);
   const plan = staleWorkerPreview(config) ? { file: "cloudflare.config.ts", environments: [] } : config.workerPlan;
-  const reviewed = config.cloudflareRelease && !workerReview(plan, config.cloudflareRelease.wranglerEnv,
-    config.cloudflareRelease.storage, config.cloudflareRelease.events).blocked;
+  const review = workerReview(plan, config.cloudflareRelease?.wranglerEnv,
+    config.cloudflareRelease?.storage, config.cloudflareRelease?.events);
+  const reviewed = !!config.cloudflareRelease && !review.blocked;
   const nextOnWorkers = cloudflare && value.kind === "node" && config.framework === "nextjs";
   return (
     <div className="space-y-4">
@@ -181,7 +182,7 @@ export function ManagedReleaseFields({ pricing }: { pricing?: PricingState }) {
         </Link>
       )}
       {nativeWorker && config.cloudflareRelease && config.workerPlan?.file === "cloudflare.config.ts" && (
-        <WorkerCliPreview config={config} locked={locked && !editable}
+        <WorkerCliPreview config={config} locked={!!settings} modeLocked={locked && !editable}
           onMode={wranglerEnv => {
             if (config.cloudflareRelease) updateConfig({
               workerPlan: { file: "cloudflare.config.ts", environments: [] },
@@ -219,6 +220,8 @@ export function ManagedReleaseFields({ pricing }: { pricing?: PricingState }) {
       {editable && <WorkerChangeReview config={config} ready={!!reviewed} update={updateConfig} />}
       {nativeWorker && config.cloudflareRelease && currentId && (
         <WorkerLinkPicker key={currentId} release={config.cloudflareRelease} locked={locked}
+          bindings={review.selected?.bindings}
+          runtimeNames={config.envVars?.filter(row => row.phase !== "build").map(row => row.key.trim())}
           ready={!!reviewed}
           onChange={linkedWorker => {
             if (config.cloudflareRelease) updateConfig({ cloudflareRelease: { ...config.cloudflareRelease, linkedWorker } });

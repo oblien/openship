@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { hasWorkerObjects, type CloudflareReleaseDestination } from "@repo/core";
-import type { ExistingWorkerReview } from "@repo/contracts";
+import type { ExistingWorkerReview, WorkerPlan } from "@repo/contracts";
 import { useI18n } from "@/components/i18n-provider";
 import { Button } from "@/components/ui/button";
 import { credentialsApi } from "@/lib/api/credentials";
@@ -11,10 +11,12 @@ type Link = CloudflareReleaseDestination["linkedWorker"];
 const pending = { name: "", fingerprint: "", version: "" };
 const types = { D1: "d1", KV: "kv_namespace", R2: "r2_bucket" };
 
-export function WorkerLinkPicker({ release, locked, ready, onChange }: {
+export function WorkerLinkPicker({ release, locked, ready, bindings, runtimeNames, onChange }: {
   release: CloudflareReleaseDestination;
   locked: boolean;
   ready: boolean;
+  bindings?: WorkerPlan["environments"][number]["bindings"];
+  runtimeNames?: string[];
   onChange(value?: Link): void;
 }) {
   const copy = useI18n().t.deploy.workerPlan;
@@ -33,7 +35,14 @@ export function WorkerLinkPicker({ release, locked, ready, onChange }: {
     credentialsApi.cloudflareInventory(credentialId, { kind: "Worker" }).then(({ data }) => {
       if (current) setWorkers(data.items.filter(row => !row.managed && !row.name.startsWith("os-")).map(row => row.name));
     }, error);
-    if (name) credentialsApi.workerReview(credentialId, { name }).then(({ data }) => {
+    return () => { current = false; };
+  }, [credentialId, picking, refresh]);
+
+  useEffect(() => {
+    if (!picking || !name) return;
+    let current = true;
+    const error = () => { if (current) fail(true); };
+    credentialsApi.workerReview(credentialId, { name }).then(({ data }) => {
       if (current) show(data);
     }, error);
     return () => { current = false; };
@@ -49,8 +58,15 @@ export function WorkerLinkPicker({ release, locked, ready, onChange }: {
     <Button type="button" variant="secondary" onClick={() => select(pending)}>{copy.linkWorker}</Button>;
   const live = picking && review?.name === name ? review : undefined;
   const hasObjects = hasWorkerObjects(release);
-  const mismatch = live?.bindings.filter(row => row.type !== "queue" && row.target && !storage?.some(item =>
-    item.binding === row.name && types[item.kind] === row.type && item.target === row.target));
+  const mismatch = live?.bindings.filter(row => {
+    const runtime = runtimeNames?.includes(row.name);
+    if (row.type === "secret_text") return runtime || bindings?.some(item => item.name === row.name) ||
+      storage?.some(item => item.binding === row.name);
+    if (["assets", "json", "plain_text"].includes(row.type))
+      return runtime || !bindings?.some(item => item.name === row.name && item.type === row.type);
+    return row.type !== "queue" && row.target && (runtime || !storage?.some(item =>
+      item.binding === row.name && types[item.kind] === row.type && item.target === row.target));
+  });
   return (
     <div className="space-y-3 rounded-lg border p-3 text-sm">
       {picking ? (
