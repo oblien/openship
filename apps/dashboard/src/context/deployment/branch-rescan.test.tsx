@@ -27,6 +27,7 @@ const api = vi.hoisted(() => ({
   folderScan: vi.fn(),
   getInfo: vi.fn(),
   getEnv: vi.fn(),
+  mergeEnv: vi.fn(),
   listServices: vi.fn(),
   syncServices: vi.fn(),
   saveComposeSettings: vi.fn(),
@@ -50,6 +51,7 @@ vi.mock("@/lib/api", () => ({
   projectsApi: {
     getInfo: api.getInfo,
     getEnv: api.getEnv,
+    mergeEnv: api.mergeEnv,
     setOptions: api.setOptions,
     setBranch: api.setBranch,
     ensure: api.ensure,
@@ -504,6 +506,52 @@ describe("unsaved Worker imports", () => {
     await act(async () => { expect(await build.startDeployment()).toBeNull(); });
     expect(api.ensure).not.toHaveBeenCalled();
     expect(api.buildAccess).not.toHaveBeenCalled();
+  });
+
+  it("corrects a newly created Worker after preflight fails and remembers each saved selection", async () => {
+    await openWorker("first");
+    const original = { credentialId: "first-account", kind: "node" as const, wranglerEnv: "staging" };
+    const corrected = { credentialId: original.credentialId, kind: original.kind };
+    api.ensure.mockResolvedValueOnce({ success: true, created: true, project_id: "draft" })
+      .mockResolvedValue({ success: true, created: false, project_id: "draft" });
+    api.getEnv.mockResolvedValue({ data: [] });
+    api.buildAccess.mockRejectedValueOnce(new Error("Check domain configuration"))
+      .mockResolvedValueOnce({ success: false, message: "Retry" });
+    for (const cloudflareRelease of [original, corrected, original]) {
+      await act(async () => current.updateConfig({ cloudflareRelease }));
+      expect(deploymentDestinationReady(current.config, true, true)).toBe(true);
+      await act(async () => { await build.startDeployment(); });
+    }
+    const requests = api.ensure.mock.calls.map(([request]) => request);
+    expect(requests[0].projectId).toBeUndefined();
+    expect(requests[1]).toMatchObject({
+      projectId: "draft", expectDraft: true, expectedWorkerDraft: original, cloudflareRelease: corrected,
+    });
+    expect(requests[2]).toMatchObject({
+      projectId: "draft", expectDraft: true, expectedWorkerDraft: corrected, cloudflareRelease: original,
+    });
+    expect(api.buildAccess.mock.calls.map(([request]) => request.projectId)).toEqual(["draft", "draft", "draft"]);
+    expect(api.mergeEnv).toHaveBeenCalledWith("draft", expect.objectContaining({
+      upserts: [expect.objectContaining({ key: "UI_THEME", value: "green" })],
+    }));
+  });
+
+  it.each(["account", "matched", "started"])("does not reuse a fresh Worker approval after %s", async reason => {
+    await openWorker("first");
+    const original = { credentialId: "first-account", kind: "node" as const, wranglerEnv: "staging" };
+    await act(async () => current.updateConfig({ cloudflareRelease: original }));
+    api.ensure.mockResolvedValueOnce({ success: true, created: reason !== "matched", project_id: "draft" });
+    api.getEnv.mockResolvedValue({ data: [] });
+    if (reason !== "started") api.buildAccess.mockResolvedValueOnce({ success: false, message: "Retry" });
+    await act(async () => { await build.startDeployment(); });
+    await act(async () => current.updateConfig({
+      cloudflareRelease: { ...original, credentialId: reason === "account" ? "other" : original.credentialId, wranglerEnv: undefined },
+    }));
+    await act(async () => { await build.startDeployment(); });
+    const retry = api.ensure.mock.calls[1][0];
+    expect(retry.projectId).toBeUndefined();
+    expect(retry.expectedWorkerDraft).toBeUndefined();
+    expect(retry.expectDraft).toBeUndefined();
   });
 
   it("reuses an ensured project only when retrying the same app root", async () => {
