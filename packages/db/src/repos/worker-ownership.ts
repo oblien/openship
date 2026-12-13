@@ -44,17 +44,20 @@ export async function assertWorkerAvailable(
     throw new ConflictError("Another project controls this Cloudflare Worker. Open that project or unlink the import first.");
 }
 
-export async function reserveWorker(tx: DatabaseTransaction, row: NewProject & { id: string }) {
+type WorkerProject = Pick<NewProject, "organizationId" | "providerImport" | "cloudflareRelease"> & { id: string };
+
+export async function reserveWorker(tx: DatabaseTransaction, row: WorkerProject) {
   const imported = row.providerImport?.kind === "worker" ? row.providerImport : undefined;
   const release = row.cloudflareRelease;
-  if (!release && !imported) return;
+  const destination = release ?? imported;
+  if (!destination) return;
   const org = row.organizationId;
-  // Both project creation paths hold the same lock through insertion. A
+  // Creation and a change of script name use the same transaction lock. A
   // concurrent claim via a second credential must wait for the first commit.
   await tx.select({ id: organization.id }).from(organization)
     .where(eq(organization.id, org)).for("no key update");
   const [connection] = await tx.select({ fields: credential.publicFields }).from(credential)
-    .where(and(eq(credential.id, (release ?? imported!).credentialId),
+    .where(and(eq(credential.id, destination.credentialId),
       eq(credential.organizationId, org), eq(credential.provider, "cloudflare"))).for("share");
   const account = connection?.fields.accountId;
   if (!account) throw new ConflictError("Refresh the Cloudflare connection.");

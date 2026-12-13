@@ -532,6 +532,10 @@ export function createProjectRepo(db: Database, encryption: ConfigurationEncrypt
       if (previous.identity !== next.identity || previous.credentialId !== next.credentialId)
         throw new ConflictError("The provider deployment changed.");
       await db.transaction(async (tx) => {
+        // Cloudflare can keep the script ID across a rename. Its new name
+        // must be available before this project starts addressing it.
+        if (next.kind === "worker" && previous.name !== next.name)
+          await reserveWorker(tx, { id, organizationId: org, providerImport: next });
         await lockImportCredential(tx, org, next.credentialId, expected);
         const [row] = await tx
           .update(project)

@@ -416,3 +416,25 @@ it("blocks both writers on a legacy duplicate and leaves unlink available", asyn
     .where(eq(schema.project.id, gitId));
   await expect(repos.project.assertWorkerAvailable(orgId, accountId, "shop", { id: gitId, kind: "git" })).rejects.toMatchObject({ statusCode: 409 });
 });
+
+it("does not let a provider refresh move a stable script ID onto a claimed name", async () => {
+  const { git, auth, importWorker } = await workerFixture();
+  const { projectId } = (await importWorker()).data;
+  const previous = (await repos.project.findById(projectId))!.providerImport!;
+  await db.update(schema.project).set({ providerImport: { ...previous, name: "before-rename" } })
+    .where(eq(schema.project.id, projectId));
+  await git();
+  const refresh = await post(auth, "refresh", { projectId, identity: previous.identity });
+  expect(refresh.status).toBe(409);
+  expect((await repos.project.findById(projectId))!.providerImport!.name).toBe("before-rename");
+});
+
+it("allows a single winner when Git and provider import claim the same Worker together", async () => {
+  const { git, importWorker, orgId } = await workerFixture();
+  const results = await Promise.all([
+    git().then(() => 200, error => error.statusCode),
+    importWorker().then(result => result.status),
+  ]);
+  expect(results.sort()).toEqual([200, 409]);
+  expect((await repos.project.workerOwners(orgId, accountId)).get("shop")).toHaveLength(1);
+});
