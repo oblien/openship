@@ -49,26 +49,41 @@ export function managedScript(tags?: string[]) {
 // Keep the stable ID for imports and the name for every script endpoint.
 export async function listWorkerScripts(token: string, base: string) {
   const items = [];
+  const ids = new Set<string>();
+  const names = new Set<string>();
   for (let page = 1; page <= 100; page++) {
     const { result, result_info: info } = await cloudflareRequest<Script[]>(
       token, base + "/workers/scripts?per_page=100&page=" + page,
     );
     if (!Array.isArray(result)) throw new AppError("Invalid Workers inventory.", 502);
     for (const script of result) {
-      if (typeof script.id !== "string" || !script.id.trim() ||
-          (script.tag !== undefined && typeof script.tag !== "string"))
+      const id = script?.tag || script?.id;
+      const name = script?.id;
+      if (typeof id !== "string" || !id.trim() || typeof name !== "string" || !name.trim())
         throw new AppError("Invalid Worker identifier.", 502);
+      if (ids.has(id) || names.has(name))
+        throw new AppError("Workers inventory changed during discovery. Refresh and try again.", 502);
+      ids.add(id);
+      names.add(name);
       items.push({
-        id: script.tag || script.id,
-        name: script.id,
+        id,
+        name,
         managed: managedScript(script.tags),
         hasAssets: script.has_assets === true,
         revision: script.modified_on || script.etag,
       });
     }
     // Some accounts return one complete array without pagination metadata.
-    const more = info?.total_pages !== undefined && page < info.total_pages;
-    if (!more && items.length >= (info?.total_count ?? 0)) return items;
+    const incomplete = info?.total_count !== undefined && items.length < info.total_count;
+    if (info?.total_pages !== undefined) {
+      if (page >= info.total_pages) {
+        if (incomplete) break;
+        return items;
+      }
+    } else if (!incomplete && (info?.total_count !== undefined || !info?.per_page ||
+        result.length < info.per_page)) {
+      return items;
+    }
     if (!result.length) break;
   }
   throw new AppError("The Workers inventory is incomplete.", 502);

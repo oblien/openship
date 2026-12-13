@@ -62,3 +62,22 @@ it("uses the same stable IDs across paginated account browsing and imports", asy
   expect(imported).toMatchObject(inventory.items);
   expect(JSON.stringify(imported)).not.toContain("private");
 });
+
+it("continues through full pages with a page size but no totals", async () => {
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    const page = Number(new URL(url).searchParams.get("page"));
+    return Response.json({ success: true, result_info: { page, per_page: 1 },
+      result: page <= 2 ? [{ id: "site-" + page }] : [] });
+  }));
+  expect((await cloudflareInventory(account, "token", { kind: "Worker" })).items)
+    .toHaveLength(2);
+});
+
+it("rejects ambiguous Worker identities when inventory shifts between pages", async () => {
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    const page = new URL(url).searchParams.get("page");
+    return Response.json({ success: true, result_info: { total_pages: 2, total_count: 2 },
+      result: [{ id: "web-" + page, tag: "same-id" }] });
+  }));
+  await expect(cloudflareImports(account, "token").list("worker")).rejects.toThrow(/inventory/i);
+});
