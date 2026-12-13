@@ -346,7 +346,9 @@ export interface DeploymentConfigSnapshot {
   /** Deploy target: "local" (this machine), "server" (remote SSH), or "cloud" (Oblien) */
   deployTarget?: DeployTarget;
   cloudflareRelease?: import("@repo/core").CloudflareReleaseDestination;
-  cloudflarePublication?: { url: string; resource: string; revision: string; primaryHostname: string | null };
+  cloudflareProgress?: import("@repo/core").WorkerPublicationProgress;
+  cloudflareUpload?: { resource: string; revision: string };
+  cloudflarePublication?: { url: string; resource: string; revision: string; versionId?: string; primaryHostname: string | null };
   awsRelease?: import("@repo/core").AwsReleaseDestination;
   hostingDomains?: DeploymentHostingDomain[];
   routingDnsPlan?: DeploymentDnsPlan;
@@ -1578,7 +1580,13 @@ async function createQueuedDeploymentUnlocked(opts: {
   // executor can find them without re-resolving from request scope.
   // Historical snapshots are configuration inputs for NEW releases. A worker receipt
   // belongs exclusively to the deployment that started that job.
-  const { awsBuildId: _oldJob, awsPublication: _oldPublication, cloudflarePublication: _oldWorker, hostingDomains: _oldDomains, hostingHostname: _oldHostname, hostingDnsCredentialId: _oldDns, hostingDnsReplacement: _oldReview, ...requestedMeta } = opts.meta;
+  const {
+    awsBuildId: _oldJob, awsPublication: _oldPublication,
+    cloudflarePublication: _oldWorker, cloudflareUpload: _oldUpload, cloudflareProgress: _oldProgress,
+    hostingDomains: _oldDomains, hostingHostname: _oldHostname,
+    hostingDnsCredentialId: _oldDns, hostingDnsReplacement: _oldReview,
+    ...requestedMeta
+  } = opts.meta;
   let meta: DeploymentConfigSnapshot = { ...requestedMeta, buildPhaseStartedAt: null };
   // A retry, rollback or redeploy must never reuse an earlier DNS approval.
   delete meta.routingDnsPlan;

@@ -1,3 +1,4 @@
+import { assertWorkerEventApproval } from "../compute/cloudflare/approval";
 import { configureReleaseDomains, releaseDomainValidation } from "../projects/aws/domains";
 import { planAwsCompose, awsComposeRequest } from "./compose/aws/plan";
 import type { ManagedReleaseRequest } from "@repo/adapters/compute";
@@ -8,6 +9,9 @@ import {
   awsComposePrimaryDomain,
   envForPhase,
   cloudflareDnsEnabled,
+  cloudflareFrameworkIssue,
+  managedAppBuildIssue,
+  workerBuildMessages,
   managedHostingKind,
   supportsAwsBuildMachine,
   gitProviderDefinition,
@@ -31,6 +35,7 @@ import {
   nextDomainSetup,
   startHostingDomainVerification,
 } from "../projects/hosting-domain-verification";
+import { CloudflareApiError } from "../../lib/cloudflare-api";
 import { managedReleaseUrls } from "../../lib/managed-release-urls";
 import { findActiveDeployment } from "../../lib/active-deployment";
 import { resolveOrgOwner } from "../../lib/org-actor";
@@ -178,27 +183,30 @@ export function validateManagedRelease(snapshot: DeploymentConfigSnapshot, multi
       );
     return;
   }
+  const buildIssue = managedAppBuildIssue(snapshot);
+  if (buildIssue && snapshot.framework === "cloudflare-worker") throw unsupported(workerBuildMessages[buildIssue]);
   if (
-    !snapshot.gitOwner ||
-    !snapshot.gitRepo ||
-    !gitProviderDefinition(snapshot.gitProvider)?.capabilities.buildCheckout ||
-    snapshot.source !== "git" ||
+    buildIssue ||
     multi ||
     snapshot.composeServices?.length ||
     snapshot.workload === "worker" ||
-    snapshot.build === "dockerfile" ||
     snapshot.volumes?.length ||
     snapshot.runtimeImageOverride ||
-    snapshot.roles?.length ||
-    snapshot.releaseCommands?.length ||
     snapshot.releaseImageRef ||
-    snapshot.localPath ||
     snapshot.refreshAppDeploymentId ||
     snapshot.targetServiceIds?.length
   )
     throw unsupported(
       "Managed releases support single static sites and Node HTTP apps from a Git provider with managed build checkout.",
     );
+  if (dest.provider === "cloudflare") {
+    const issue = cloudflareFrameworkIssue(dest, snapshot.framework, snapshot.workload);
+    if (issue) throw unsupported(issue);
+  } else if (snapshot.framework === "cloudflare-worker") {
+    throw unsupported("Select Cloudflare Workers for a native Worker project.");
+  }
+  if (snapshot.cloudflareRelease?.events !== undefined)
+    assertWorkerEventApproval(snapshot.cloudflareRelease.events);
   if (dest.kind !== managedHostingKind(snapshot.framework, snapshot.workload))
     throw unsupported(
       "The hosting selection supports static sites and Node HTTP applications. Choose a matching workload.",
@@ -245,6 +253,10 @@ export async function executeManagedRelease({
   });
   let step: "build" | "deploy" = dep.status === "deploying" ? "deploy" : "build";
   let publishing = false;
+  let workerStep = "Confirming Worker triggers";
+  let uploaded = snapshot.cloudflareUpload;
+  const verificationPending = () => snapshot.cloudflareProgress?.stage === "unverified" ||
+    snapshot.cloudflareProgress?.stage === "unconfirmed";
   let published = false;
   const ctx: LifecycleContext = {
     project,
@@ -360,6 +372,18 @@ export async function executeManagedRelease({
         else if (grant.auth) logger.protectSecrets([grant.auth.token]);
         return grant;
       },
+      workerDomainCount: aws ? undefined : snapshot.hostingDomains?.length ?? (snapshot.hostingHostname ? 1 : 0),
+      workerJournal: aws ? undefined : {
+        saved: snapshot.cloudflareProgress,
+        async save(next) {
+          const { resource, revision, stage } = next;
+          if (stage !== "uploading" && stage !== "unconfirmed") uploaded = { resource, revision };
+          if (!(await repos.deployment.recordWorkerProgress(dep.id, dep.organizationId, snapshot.cloudflareProgress, next)))
+            throw new AppError("Worker deployment ownership changed.", 409, "HOSTING_RELEASE_MISMATCH");
+          snapshot.cloudflareProgress = next;
+          if (uploaded) snapshot.cloudflareUpload = uploaded;
+        },
+      },
       previousBuildId: snapshot.awsBuildId,
       recovering,
       buildCompleted: step === "deploy" && (!aws || !!snapshot.awsBuildId || !!compose),
@@ -385,11 +409,17 @@ export async function executeManagedRelease({
         install: snapshot.installCommand || "",
         build: snapshot.hasBuild ? snapshot.buildCommand || "" : "",
         entrypoint: dest.entrypoint,
+        wranglerEnv: snapshot.cloudflareRelease?.wranglerEnv,
+        storage: snapshot.cloudflareRelease?.storage,
+        events: snapshot.cloudflareRelease?.events,
       },
       buildEnv: { ...BUILD_ENV_VARS, ...envForPhase(vars, snapshot.envPhases, "build") },
       runtimeEnv,
       signal: cancellationSignal,
-      progress: (message) => logger.log(message),
+      progress: (message) => {
+        if (uploaded) workerStep = message;
+        logger.log(message);
+      },
       publish: async (publishArtifact) =>
         withProjectRuntimeLock(
           project.id,
@@ -453,10 +483,18 @@ export async function executeManagedRelease({
             let result: import("@repo/adapters/compute").ManagedPublication;
             let primaryHostname: string | null;
             if (dest.provider === "cloudflare") {
-              result = await publishArtifact();
+              const rechecking = verificationPending();
+              const { setupWarning, ...publication } = await publishArtifact();
+              result = publication;
               published = true;
               primaryHostname = previousAlias(result.url);
-              if (hosting) {
+              if (setupWarning) {
+                domainWarning = logger.errorMessage(new Error(setupWarning));
+                logger.log(domainWarning, "warn");
+              } else if (hosting && rechecking) {
+                domainWarning = "Worker verified. Review custom domains in Domains & Routes after read-only recovery.";
+                logger.log(domainWarning, "warn");
+              } else if (hosting) {
                 try {
                   const { adapter } = await hosting.releaseDomains(
                     dep.organizationId,
@@ -595,17 +633,19 @@ export async function executeManagedRelease({
     // definitive negative result (including an absent Worker revision) or a
     // failed publish operation can end recovery. Leave the execution lease
     // open across credential outages, lost connections and post-publish errors.
-    const terminal =
-      error instanceof AppError &&
-      ["DEPLOYMENT_INTERRUPTED", "MANAGED_BUILD_FAILED", "HOSTING_RELEASE_MISMATCH"].includes(
-        error.code ?? "",
-      );
+    const worker = snapshot.deployTarget === "cloudflare";
+    const terminal = (worker && error instanceof CloudflareApiError && !error.retryable) ||
+      (error instanceof AppError && [
+        "DEPLOYMENT_INTERRUPTED", "MANAGED_BUILD_FAILED", "HOSTING_RELEASE_MISMATCH",
+        "WORKER_EVENT_CONFLICT", "WORKER_STORAGE_CONFLICT", "WORKER_VERIFICATION_DENIED",
+        "COMPUTE_OWNERSHIP", "WORKER_ROUTING_DISABLED",
+      ].includes(error.code ?? ""));
     const uncertain = error instanceof AppError && error.code === "MANAGED_RELEASE_PENDING";
-    if (
-      published ||
-      (recovering && !cancellationSignal.aborted && (uncertain || (!publishing && !terminal)))
-    ) {
-      logger.log("Provider confirmation pending. OpenShip will retry this release.", "warn");
+    const retry = (worker && (uploaded || uncertain)) || (recovering && (uncertain || !publishing));
+    if (published || (!cancellationSignal.aborted && !terminal && retry)) {
+      logger.log(verificationPending()
+        ? "Worker traffic is unverified. Restore Cloudflare read access. OpenShip will perform one read-only recheck."
+        : "Provider confirmation pending. OpenShip will retry this release.", "warn");
       reportCaughtError(
         new Error(logger.errorMessage(error)),
         "platform/engine/modules/deployments/managed-release/recovery",
@@ -619,9 +659,15 @@ export async function executeManagedRelease({
         "failed",
         step === "deploy" ? "Release publication failed" : "Release build failed",
       );
+      const detail = error instanceof Error ? error.message : "Managed release failed.";
       await onFailure(
         ctx,
-        error instanceof Error ? error.message : "Managed release failed.",
+        uploaded
+          ? "Worker " + uploaded.resource + " (" + uploaded.revision +
+            ") was uploaded and may be running. " + workerStep + " is incomplete. " + detail
+          : snapshot.cloudflareProgress?.stage === "unconfirmed"
+            ? "Cloudflare may already be serving the attempted upload. " + detail
+            : detail,
         completeBuildTiming(ctx),
       );
     }
