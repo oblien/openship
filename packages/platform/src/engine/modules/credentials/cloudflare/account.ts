@@ -50,8 +50,8 @@ export function cloudflareAccount({ org, fields, secrets, billingAccess, linkedW
         );
       return { token: secrets.apiToken, zoneId };
     },
-    checkReleaseRemoval(project: string, events: WorkerEventApproval) {
-      assertWorkerEventApproval(events);
+    checkReleaseRemoval(project: string, events?: WorkerEventApproval) {
+      if (events) assertWorkerEventApproval(events);
       return workers.managed.checkRemoval(project, events);
     },
     removeRelease(project: string, events?: WorkerEventApproval) {

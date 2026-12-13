@@ -40,6 +40,7 @@ const remote = vi.hoisted(() => ({
   recover: vi.fn(),
   domains: vi.fn(),
   detach: vi.fn(),
+  checkRemoval: vi.fn(),
   remove: vi.fn(),
   traffic: vi.fn(),
   delivery: { setEnabled: vi.fn() },
@@ -441,6 +442,7 @@ it.each([
       primaryUrl: "https://" + second,
     });
     expect((await teardownProject(ctx, projectId, {})).ok).toBe(true);
+    expect(remote.checkRemoval).toHaveBeenCalledWith(projectId, undefined);
     expect(remote.remove).toHaveBeenCalledWith(projectId);
   },
 );

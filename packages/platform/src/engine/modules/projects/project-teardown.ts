@@ -394,7 +394,7 @@ async function teardownProjectLocked(
       if (snapshot?.workerChange?.previous.events?.config.queues?.consumers?.length && snapshot.cloudflareProgress?.stage === "incomplete")
         throw new AppError("Redeploy to complete Worker setup before removing the project.", 409, "WORKER_EVENT_CONFLICT");
     }
-    if (release?.events && !release.linkedWorker) {
+    if (release && !release.linkedWorker) {
       const { resolveCloudAccount } = await import("../credentials/cloud-account");
       const { capabilities } = await resolveCloudAccount(ctx.organizationId, release.credentialId);
       if (capabilities.provider !== "cloudflare")
