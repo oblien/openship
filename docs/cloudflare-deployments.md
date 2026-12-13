@@ -39,7 +39,7 @@ To publish to an existing HTTP Worker, import a native Worker repository and sel
 
 ### Change inherited secrets
 
-After the first verified deployment, open the project’s Git deployment review. Under **Inherited secrets**, each name defaults to **Keep in Cloudflare**. Only an administrator can approve changes.
+After the first verified deployment, open the project’s Git deployment review. Under **Inherited secrets**, each name defaults to **Keep in Cloudflare**. Only an administrator can approve changes. Remove matching defaults from `openship.json` and exclude these names from imported `.env` values. OpenShip rejects conflicting defaults before saving them.
 
 - Choose **Manage in OpenShip** and set a runtime-only variable with the same name. Enter the replacement as a separate runtime variable. OpenShip stores it in the encrypted deployment snapshot and makes it a project default only when it records the new release. A failed attempt leaves the previous defaults in place. Enter the replacement again when retrying. After publication, rotate it through the project’s environment editor.
 - Choose **Remove on deploy** and remove any same-named binding from the new configuration and environment. Make sure your code can run without it.
@@ -58,7 +58,7 @@ Select the directory containing one `wrangler.jsonc`, `wrangler.json` or `wrangl
 
 In **Worker resources**, keep **Top-level configuration** or select a named environment during project creation. Use separate projects for independently deployed environments. OpenShip carries over compatibility flags, variables, observability settings and static assets with their configured binding and routing. A runtime secret overrides a same-named Wrangler variable. Keep secrets out of Git. Use a dedicated asset directory and keep private files outside it.
 
-When you create another project environment, such as staging, OpenShip keeps the Cloudflare account and assigns the environment its own Worker. An administrator must open the Git deployment review, choose the Wrangler environment or CLI mode, map storage and approve any triggers for that branch. Use separate targets for staging to keep test writes and queue consumers away from production data. Automatic deployments are blocked until this review is saved. Existing environments keep their current settings.
+When you create another project environment, such as staging, OpenShip keeps the Cloudflare account and assigns the environment its own Worker. An administrator must open the Git deployment review, choose the Wrangler environment or CLI mode, map storage and approve any triggers for that branch. Use separate targets for staging to keep test writes and queue consumers away from production data. Automatic deployments are blocked until this review is saved. If a preflight check fails, you can correct the saved selections until the first deployment starts. If another administrator has changed the draft, reload it before editing. Existing environments keep their current settings.
 
 The builder uses the project's Wrangler 4 installation when it provides both configuration readers. If the project uses Wrangler 3 or lacks a compatible parser, OpenShip installs Wrangler 4.173.1 in the temporary build tools directory. Both the parser and the dry run use that version. The repository and its lockfile stay unchanged.
 
@@ -118,7 +118,7 @@ When a queue was deleted outside OpenShip, remove its declaration and approve th
 
 If consumer removal fails, the previous subscription can still receive messages. Restore the required permissions and redeploy the approved configuration to finish cleanup before pausing or deleting the project. Resetting consumer options to their defaults can replace the subscription and briefly interrupt processing.
 
-If verification fails after a settings upload, including a temporary 404 or repeated permission denial, restore read access and check live traffic. Submit the same approved change against the same active deployment. Storage selections can appear in a different order, but each binding must still point to the same target. OpenShip checks the revision serving all traffic and matches its version ID to the saved ID when available. A different revision or proposal requires a fresh review.
+If verification fails after a settings upload, including a temporary 404 after a lost upload response or repeated permission denial, restore read access and check live traffic. Submit the same approved change against the same active deployment. Storage selections can appear in a different order, but each binding must still point to the same target. OpenShip checks the revision serving all traffic and matches its version ID to the saved ID when available. A different revision or proposal requires a fresh review.
 
 Temporary errors leave setup pending. OpenShip inspects the same revision on recovery without creating another Worker version. After Cloudflare returns a consumer ID, OpenShip saves it before confirming the ownership tag. Recovery can repair the tag only for that exact consumer and its settings. If the creation response itself is lost, OpenShip cannot prove ownership and requires manual review. A confirmed ownership change ends recovery without modifying the replacement.
 
