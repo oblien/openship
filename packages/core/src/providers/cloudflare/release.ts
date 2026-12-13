@@ -1,7 +1,25 @@
 import type { HostingKind } from "../accounts";
 
+import type { WorkerStorageBinding } from "./worker-config";
+import type { WorkerEventApproval } from "./worker-events";
+
 export interface CloudflareReleaseDestination {
   credentialId: string;
   kind: HostingKind;
   entrypoint?: string;
+  wranglerEnv?: string;
+  storage?: WorkerStorageBinding[];
+  events?: WorkerEventApproval;
+}
+
+/** Deployment-local progress, independent of the active publication receipt. */
+export interface WorkerPublicationProgress {
+  resource: string;
+  revision: string;
+  /** Cloudflare's immutable version ID, verified against the upload annotation. */
+  versionId?: string;
+  /** Unconfirmed means even the upload response was lost. Unverified means
+   * Cloudflare acknowledged the upload. Both allow only a read-only recheck. */
+  stage: "uploading" | "unconfirmed" | "configuring" | "activating" | "verifying" | "verified" | "incomplete" | "unverified";
+  consumers?: Record<string, { id: string; proof: string }>;
 }
