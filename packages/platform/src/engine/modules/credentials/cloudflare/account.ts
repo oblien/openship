@@ -1,7 +1,11 @@
-import { AppError } from "@repo/core";
+import { createProvisionLock } from "../../../lib/provision-lock";
+import type { WorkerStorageRequest } from "@repo/contracts";
+import { AppError, type WorkerEventApproval } from "@repo/core";
+import { assertWorkerEventApproval } from "../../compute/cloudflare/approval";
 import {
   cloudflareManagedReleases,
   cloudflareImports,
+  cloudflareWorkerStorage,
   buildCloudflare,
   cancelCloudflareBuild,
 } from "@repo/adapters/compute";
@@ -10,12 +14,18 @@ import { cloudflareBackupStorage } from "../../backup-destinations/cloudflare/r2
 import { cloudflareWorkerAccount } from "../../compute/cloudflare/workers";
 import type { AccountOptions } from "../cloud-account";
 
-export function cloudflareAccount({ fields, secrets, billingAccess }: AccountOptions) {
-  const workers = cloudflareWorkerAccount(fields.accountId, secrets.apiToken);
+export function cloudflareAccount({ org, fields, secrets, billingAccess }: AccountOptions) {
+  const storage = cloudflareWorkerStorage(fields.accountId, secrets.apiToken);
+  const workers = cloudflareWorkerAccount(fields.accountId, secrets.apiToken, org);
   return {
     verify: workers.verify,
     compute: workers,
     imports: () => cloudflareImports(fields.accountId, secrets.apiToken),
+    workerStorage(input: WorkerStorageRequest) {
+      if (input.action === "list") return storage.manage(input);
+      const key = ["worker-storage", fields.accountId, input.kind, input.name].join(":");
+      return createProvisionLock(key).run(() => storage.manage(input));
+    },
     backups: () => cloudflareBackupStorage(fields.accountId, secrets.apiToken),
     delivery: workers.managed.delivery,
     hostingDomains: workers.managed.domains,
@@ -32,7 +42,15 @@ export function cloudflareAccount({ fields, secrets, billingAccess }: AccountOpt
         );
       return { token: secrets.apiToken, zoneId };
     },
-    removeRelease: (project: string) => workers.managed.remove(project),
+    checkReleaseRemoval(project: string, events: WorkerEventApproval) {
+      assertWorkerEventApproval(events);
+      return workers.managed.checkRemoval(project, events);
+    },
+    removeRelease(project: string, events?: WorkerEventApproval) {
+      if (events === undefined) return workers.managed.remove(project);
+      assertWorkerEventApproval(events);
+      return workers.managed.remove(project, events);
+    },
     cancelRelease: cancelCloudflareBuild,
     releases: () => cloudflareManagedReleases(workers.managed, buildCloudflare),
     dns: undefined,

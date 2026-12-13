@@ -55,6 +55,10 @@ export function createCredentialOperations(
       "settings",
       deps && {
         ...deps.resources,
+        async workerStorage(ctx, id, input) {
+          await deps.requireAdmin(ctx);
+          return deps.resources.workerStorage(ctx, id, input);
+        },
         async update(ctx, id, input) {
           await deps.requireAdmin(ctx);
           return deps.resources.update(ctx, id, input);

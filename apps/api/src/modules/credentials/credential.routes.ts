@@ -30,6 +30,17 @@ const r = secureRouter(new Hono(), {
 });
 
 r.post(
+  "/:id/worker-storage",
+  {
+    tag: "settings:admin",
+    body: CredentialResourceSchemas.workerStorage.input,
+    auditHandledByOperation: true,
+    mcpExcluded: "Explicit administrator selection or creation of Worker storage.",
+  },
+  requireRole("admin"),
+  ctrl.workerStorage,
+);
+r.post(
   "/cli",
   {
     tag: "settings:admin",
