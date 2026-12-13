@@ -1,6 +1,7 @@
 "use client";
 
 import { useComposeReview } from "@/hooks/useComposeReview";
+import { pendingWorkerChange } from "./worker-changes";
 import { draftSourceKey } from "./draft-source";
 import { serializeMonorepoApp } from "./monorepo-config";
 import { persistRouteProtectionDrafts, clearRouteProtectionDrafts } from "./route-protection-drafts";
@@ -639,6 +640,11 @@ export function useDeploymentBuild(
     },
   ): Promise<string | null> => {
     const saveConfigOnly = overrides?.saveConfigOnly === true;
+    const pending = pendingWorkerChange(config);
+    if (pending && (!pending.approved || saveConfigOnly)) {
+      showToast("Review and deploy the Worker configuration changes.", "error", "Cloudflare Workers");
+      return null;
+    }
     const workerIssue = workerBuildIssue(config);
     if (workerIssue) {
       showToast(workerBuildMessages[workerIssue], "error", "Cloudflare Workers");
@@ -866,7 +872,7 @@ export function useDeploymentBuild(
       const projectData = await projectsApi.ensure({
         ...(compose && config.savedDraft && { expectDraft: true }),
         awsRelease: config.deployTarget === "aws" ? config.awsRelease : undefined,
-        cloudflareRelease: config.deployTarget === "cloudflare" ? config.cloudflareRelease : undefined,
+        cloudflareRelease: config.deployTarget === "cloudflare" ? pending?.change.previous ?? config.cloudflareRelease : undefined,
         projectId: ensuredProjectId || undefined,
         serverId: config.deployTarget === "server" || config.deployTarget === "cloud" ? config.serverId : undefined,
         name: config.projectName || config.repo || config.localPath?.split("/").pop() || "project",
@@ -988,6 +994,7 @@ export function useDeploymentBuild(
       // Step 2: Create deployment with config snapshot + env vars
       const routingDns = selectedDeploymentDns(config);
       const data = await deployApi.buildAccess({
+        ...(pending && { workerChange: pending.change }),
         ...(routingDns.length ? { routingDns } : {}),
         projectId: projectData.project_id,
         ...(hostingDomains.length ? { hostingDomains } : {}),

@@ -85,6 +85,8 @@ function projectPlacement(project: NonNullable<PersistedProject>) {
     savedDraft: project.savedDraft,
     activeAwsRoutes: project.activeAwsRoutes,
     awsRelease: savedTarget === "aws" ? project.awsRelease ?? undefined : undefined,
+    workerBaseline: savedTarget === "cloudflare" && !project.savedDraft ? project.cloudflareRelease ?? undefined : undefined,
+    workerApproval: undefined,
     cloudflareRelease: savedTarget === "cloudflare" ? project.cloudflareRelease ?? undefined : undefined,
     workspaceId: savedWorkspaceId,
     serverId: hasSavedServer ? savedServerId ?? undefined : undefined,
@@ -949,6 +951,8 @@ export function useDeploymentConfig() {
             hostingDnsReplacement: undefined,
             routingDnsConnections: undefined,
           }),
+          workerBaseline: sameDraft ? prev.workerBaseline : undefined,
+          workerApproval: undefined,
           ...placement,
           ...(project?.awsRelease?.kind === "compose" && {
             deployTarget: "aws",
