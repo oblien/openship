@@ -51,6 +51,12 @@ Review the name, version, domains, schedules, queues and bindings. Select the ma
 
 **Deployment replaces production code, assets and configuration.** It enables workers.dev and disables workers.dev preview URLs. Custom domain routing flags remain unchanged. Match existing text, JSON and asset bindings by name and type in the repository. Values come from the new build. At initial linking, keep existing secrets in Cloudflare and leave their names out of OpenShip runtime variables. Removing an OpenShip-managed runtime variable drops it on the next deploy. Independent domains remain attached. Removing the OpenShip project leaves the linked script, routes, triggers and ownership tags in place. Review these in Cloudflare before retiring or reconnecting the Worker.
 
+### Renew approval before the first upload
+
+If the live version or settings change after approval, reopen the saved Git project and select **Refresh** beside the linked Worker. An administrator must check the new version, routes and bindings, acknowledge the route check again, and choose **Approve replacement**. Retry deployment on the same project. OpenShip rechecks the live Worker before saving the replacement approval and again before upload.
+
+Renewal keeps the same account connection, Worker name and resource selections. It is available after a setup failure or a failed build before upload. If an upload may already have reached Cloudflare, check the deployment status and follow the recovery instructions before retrying.
+
 ### Change inherited secrets
 
 After the first verified deployment, open the project’s Git deployment review. Under **Inherited secrets**, each name defaults to **Keep in Cloudflare**. Only an administrator can approve changes. Remove matching defaults from `openship.json` and exclude these names from imported `.env` values. OpenShip rejects conflicting defaults before saving them.

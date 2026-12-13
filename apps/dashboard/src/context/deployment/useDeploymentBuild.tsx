@@ -707,8 +707,12 @@ export function useDeploymentBuild(
     }
 
     const transfers = new Set(pending?.change.secretActions?.filter(row => row.action === "manage").map(row => row.name));
+    // A newly reserved link has a project ID before this wizard has loaded
+    // its environment. Re-read it on retry and merge only submitted keys.
+    const loadEnvAfterEnsure = !config.projectId ||
+      (!saveConfigOnly && !!config.workerDraft?.linkedWorker && config.projectEnvBaseline === null);
     const envPlan = planDeploymentEnvPersistence({
-      projectId: config.projectId,
+      projectId: loadEnvAfterEnsure ? undefined : config.projectId,
       envVars: config.envVars,
       workerTransfers: transfers,
       baseline: config.projectEnvBaseline,
@@ -981,6 +985,13 @@ export function useDeploymentBuild(
         ? null : { key: draftKey, id: projectData.project_id, workerDraft };
       // ensure has committed the review even if a later preflight fails.
       // Keep the saved baseline separate from edits made during the request.
+      // A linked draft already owns the script even if build access fails.
+      // Keep the identity for a fresh owner-scoped review in this wizard.
+      if (projectData.created && !config.projectId && release?.linkedWorker) {
+        setConfig(prev => !prev.projectId && prev.cloudflareRelease?.linkedWorker?.fingerprint === release.linkedWorker?.fingerprint
+          ? syncActiveModeSnapshot({ ...prev, projectId: projectData.project_id, savedDraft: true, workerDraft: release })
+          : prev);
+      }
       if (draftReview && release && config.projectId) {
         const saved = { ...release, reviewRequired: undefined };
         setConfig(prev => prev.projectId === projectData.project_id && prev.cloudflareRelease
@@ -995,7 +1006,7 @@ export function useDeploymentBuild(
       if (config.actions) await actionsApi.updateProjectPolicy({ ...config.actions, projectId: projectData.project_id! });
 
       let resolvedEnvPlan = envPlan;
-      if (!config.projectId && projectData.created !== true) {
+      if (loadEnvAfterEnsure && projectData.created !== true) {
         // `ensure` de-duplicates by project slug/branch. A wizard opened as a
         // nominally new repo can therefore resolve to an existing project even
         // though it never loaded that project's env. Re-read the authoritative
@@ -1094,7 +1105,7 @@ export function useDeploymentBuild(
         if (workerDraft) ensuredDraftRef.current = null;
         if (config.savedDraft && config.framework === "cloudflare-worker")
           setConfig(prev => prev.projectId === projectData.project_id
-            ? syncActiveModeSnapshot({ ...prev, savedDraft: false, workerDraft: undefined }) : prev);
+            ? syncActiveModeSnapshot({ ...prev, savedDraft: false, workerDraft: prev.workerDraft?.linkedWorker ? prev.workerDraft : undefined }) : prev);
         setState((prev) => ({
           ...prev,
           deploymentId: data.deployment_id,

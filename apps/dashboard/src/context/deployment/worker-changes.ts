@@ -59,7 +59,15 @@ export function workerSecretConflicts(config: DeploymentConfig) {
 
 export function workerDraftReview(config: DeploymentConfig, importedDraft?: CloudflareReleaseDestination) {
   const { cloudflareRelease } = config;
-  if ((!config.savedDraft && !importedDraft) || config.framework !== "cloudflare-worker" || !cloudflareRelease) return;
+  if (config.framework !== "cloudflare-worker" || !cloudflareRelease) return;
+  if (config.projectId && !config.workerActiveId && config.workerDraft?.linkedWorker) {
+    if (cloudflareRelease.linkedWorker?.fingerprint &&
+        !sameManagedDestination(managedDestination({ cloudflareRelease: config.workerDraft })!,
+          managedDestination({ cloudflareRelease })!))
+      return { expectedWorkerDraft: config.workerDraft };
+    return;
+  }
+  if (!config.savedDraft && !importedDraft) return;
   const workerDraft = config.savedDraft ? config.workerDraft : importedDraft;
   if (cloudflareRelease.reviewRequired) return { expectDraft: true };
   if (workerDraft && !sameManagedDestination(managedDestination({ cloudflareRelease: workerDraft })!,

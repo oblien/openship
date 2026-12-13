@@ -261,11 +261,12 @@ afterEach(async () => {
 });
 
 describe("saved Cloudflare Workers", () => {
-  function loadWorker(extra: Record<string, unknown>, draft = false) {
+  function loadWorker(extra: Record<string, unknown>, draft = false, failed = false) {
     const release = { credentialId: "account", kind: "node", ...extra };
     api.listServices.mockResolvedValueOnce({ services: [] });
     api.getInfo.mockResolvedValueOnce({ data: { project: {
-      id: "worker-1", activeDeploymentId: draft ? null : "deployed",
+      id: "worker-1", activeDeploymentId: draft || failed ? null : "deployed",
+      ...(failed && { latestDeploymentId: "attempt", latestDeploymentStatus: "failed" }),
       ...(draft && { latestDeploymentId: null, latestDeploymentStatus: null }),
       name: "Demo", projectType: "app", framework: "cloudflare-worker",
       gitProvider: "github", gitOwner: "example", gitRepo: "demo", gitBranch: "main",
@@ -338,6 +339,27 @@ describe("saved Cloudflare Workers", () => {
     expect(api.buildAccess.mock.calls.at(-1)?.[0]).not.toHaveProperty("workerChange");
     expect(current.config.savedDraft).toBe(false);
     expect(current.config.workerDraft).toBeUndefined();
+  });
+
+  it("reopens an unpublished linked Worker for approval after a failed build", async () => {
+    api.query = "projectId=worker-1";
+    const link = { name: "shop", version: "old", fingerprint: "a".repeat(64) };
+    const saved = loadWorker({ linkedWorker: link }, false, true);
+    api.prepare.mockResolvedValueOnce(scan("main", { stack: "cloudflare-worker", startCommand: "" }));
+    await act(async () => {
+      await current.initializeFromRepo("example", "demo", undefined, { projectId: "worker-1", branch: "main" });
+    });
+    expect(current.config.savedDraft).toBe(false);
+    expect(current.config.workerDraft).toEqual(saved);
+    expect(current.config.workerBaseline).toBeUndefined();
+    const renewed = { ...current.config.cloudflareRelease!, linkedWorker: { ...link, fingerprint: "c".repeat(64) } };
+    await act(async () => current.updateConfig({ cloudflareRelease: renewed }));
+    api.ensure.mockResolvedValueOnce({ success: true, project_id: "worker-1" });
+    await act(async () => { await build.startDeployment(); });
+    expect(api.ensure.mock.calls[0][0]).toMatchObject({
+      projectId: "worker-1", expectedWorkerDraft: saved, cloudflareRelease: renewed,
+    });
+    expect(api.ensure.mock.calls[0][0]).not.toHaveProperty("expectDraft");
   });
 
   it("separates the saved destination from the approved Worker proposal on an existing project", async () => {
@@ -506,6 +528,29 @@ describe("unsaved Worker imports", () => {
     await act(async () => { expect(await build.startDeployment()).toBeNull(); });
     expect(api.ensure).not.toHaveBeenCalled();
     expect(api.buildAccess).not.toHaveBeenCalled();
+  });
+
+  it("retains the linked project and compares against the last saved approval across preflight failures", async () => {
+    await openWorker("shop");
+    const original = { credentialId: "first-account", kind: "node" as const,
+      linkedWorker: { name: "shop", version: "one", fingerprint: "a".repeat(64) } };
+    const renewed = { ...original, linkedWorker: { name: "shop", version: "two", fingerprint: "b".repeat(64) } };
+    api.ensure.mockResolvedValueOnce({ success: true, created: true, project_id: "draft" })
+      .mockResolvedValue({ success: true, created: false, project_id: "draft" });
+    api.buildAccess.mockRejectedValueOnce(new Error("Preflight failed"))
+      .mockRejectedValueOnce(new Error("Second preflight failed"));
+    for (const cloudflareRelease of [original, renewed]) {
+      await act(async () => current.updateConfig({ cloudflareRelease }));
+      await act(async () => { await build.startDeployment(); });
+      expect(current.config.projectId).toBe("draft");
+      expect(current.config.workerDraft).toEqual(cloudflareRelease);
+    }
+    expect(api.ensure.mock.calls[1][0]).toMatchObject({
+      projectId: "draft", expectedWorkerDraft: original, cloudflareRelease: renewed,
+    });
+    expect(api.buildAccess).toHaveBeenCalledTimes(2);
+    expect(api.getEnv).toHaveBeenCalledWith("draft");
+    expect(api.buildAccess.mock.calls[1][0]).not.toHaveProperty("workerChange");
   });
 
   it("corrects a newly created Worker after preflight fails and remembers each saved selection", async () => {

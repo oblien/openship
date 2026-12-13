@@ -211,3 +211,42 @@ it("compares variable and asset binding types without reloading the list on sele
     await act(async () => root.unmount());
   }
 });
+
+it("renews a locked link without offering a new target or reusing consent", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const copy = baseDictionary.deploy.workerPlan;
+  const saved = { name: "shop", version: "first", fingerprint: "a".repeat(64) };
+  const next = { ...saved, version: "second", fingerprint: "b".repeat(64) };
+  const inventory = vi.spyOn(credentialsApi, "cloudflareInventory");
+  const review = vi.spyOn(credentialsApi, "workerReview").mockResolvedValue({ data: {
+    ...next, customDomains: [], bindings: [], domains: [], blocked: [], schedules: [], queues: [],
+    workersDev: true, previews: false,
+  } });
+  const onChange = vi.fn();
+  const render = (linkedWorker: typeof saved, renewProjectId?: string) => root.render(
+    <WorkerLinkPicker locked ready renewProjectId={renewProjectId} release={{ ...release, linkedWorker }} onChange={onChange} />);
+  const button = (label: string) => Array.from(host.querySelectorAll("button")).find(row => row.textContent === label);
+  try {
+    await act(async () => render(saved));
+    expect(button(copy.refresh)).toBeUndefined();
+    await act(async () => render(saved, "draft"));
+    await act(async () => button(copy.refresh)!.click());
+    expect(onChange).toHaveBeenCalledWith({ name: "shop", version: "", fingerprint: "" });
+    await act(async () => render(onChange.mock.calls[0][0], "draft"));
+    expect(review).toHaveBeenCalledWith("cf", { name: "shop", projectId: "draft" });
+    expect(inventory).not.toHaveBeenCalled();
+    expect(host.querySelector("select")).toBeNull();
+    expect(button(copy.newWorker)).toBeUndefined();
+    expect(button(copy.approveLink)!.disabled).toBe(true);
+    await act(async () => host.querySelector<HTMLInputElement>("input")!.click());
+    await act(async () => button(copy.refresh)!.click());
+    expect(button(copy.approveLink)!.disabled).toBe(true);
+    await act(async () => host.querySelector<HTMLInputElement>("input")!.click());
+    await act(async () => button(copy.approveLink)!.click());
+    expect(onChange).toHaveBeenLastCalledWith(next);
+  } finally {
+    await act(async () => root.unmount());
+  }
+});

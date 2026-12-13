@@ -138,7 +138,9 @@ export function ManagedReleaseFields({ pricing }: { pricing?: PricingState }) {
   const nativeWorker = cloudflare && config.framework === "cloudflare-worker";
   const editable = !!(locked && nativeWorker && config.workerBaseline && config.workerActiveId && !settings);
   const reviewingWorker = nativeWorker && config.savedDraft && config.cloudflareRelease?.reviewRequired && !settings;
-  const correctingWorker = nativeWorker && config.savedDraft && !!config.workerDraft && !settings;
+  const correctingWorker = nativeWorker && config.savedDraft && !!config.workerDraft && !config.workerDraft.linkedWorker && !settings;
+  const renewProjectId = !settings && config.workerDraft?.linkedWorker && !config.workerActiveId
+    ? config.projectId : undefined;
   const resourcesLocked = locked && !editable && !reviewingWorker && !correctingWorker;
   const plan = staleWorkerPreview(config) ? { file: "cloudflare.config.ts", environments: [] } : config.workerPlan;
   const review = workerReview(plan, config.cloudflareRelease?.wranglerEnv,
@@ -230,7 +232,8 @@ export function ManagedReleaseFields({ pricing }: { pricing?: PricingState }) {
       )}
       {editable && <WorkerChangeReview config={config} ready={!!reviewed} update={updateConfig} />}
       {nativeWorker && config.cloudflareRelease && currentId && (
-        <WorkerLinkPicker key={currentId} release={config.cloudflareRelease} locked={locked}
+        <WorkerLinkPicker key={JSON.stringify([currentId, config.projectId])} release={config.cloudflareRelease} locked={locked}
+          renewProjectId={renewProjectId}
           bindings={review.selected?.bindings}
           runtimeNames={config.envVars?.filter(row => row.phase !== "build").map(row => row.key.trim())}
           ready={!!reviewed}

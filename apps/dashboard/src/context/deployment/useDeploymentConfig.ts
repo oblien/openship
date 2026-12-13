@@ -81,15 +81,17 @@ function projectPlacement(project: NonNullable<PersistedProject>) {
     typeof project.serverName === "string" && project.serverName ? project.serverName : null;
   const savedWorkspaceId = typeof project.workspaceId === "string" ? project.workspaceId : undefined;
   const hasSavedServer = savedTarget === "server" || (savedTarget === "cloud" && !!savedWorkspaceId);
+  const pendingLink = savedTarget === "cloudflare" && project.activeDeploymentId === null &&
+    !!project.cloudflareRelease?.linkedWorker;
   const savedPlacement = savedTarget ? {
     deployTarget: savedTarget,
     savedDraft: project.savedDraft,
     activeAwsRoutes: project.activeAwsRoutes,
     awsRelease: savedTarget === "aws" ? project.awsRelease ?? undefined : undefined,
     workerActiveId: savedTarget === "cloudflare" ? project.activeDeploymentId ?? undefined : undefined,
-    workerDraft: savedTarget === "cloudflare" && project.savedDraft && !project.cloudflareRelease?.reviewRequired &&
-      !project.cloudflareRelease?.linkedWorker ? project.cloudflareRelease ?? undefined : undefined,
-    workerBaseline: savedTarget === "cloudflare" && !project.savedDraft ? project.cloudflareRelease ?? undefined : undefined,
+    workerDraft: savedTarget === "cloudflare" && (pendingLink || project.savedDraft) && !project.cloudflareRelease?.reviewRequired
+      ? project.cloudflareRelease ?? undefined : undefined,
+    workerBaseline: savedTarget === "cloudflare" && !project.savedDraft && !pendingLink ? project.cloudflareRelease ?? undefined : undefined,
     workerApproval: undefined,
     workerSecretActions: undefined,
     cloudflareRelease: savedTarget === "cloudflare" ? project.cloudflareRelease ?? undefined : undefined,

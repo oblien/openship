@@ -6,15 +6,17 @@ import { workerOwnerLabel } from "@/components/providers/worker-ownership";
 import type { CloudflareInventory, ExistingWorkerReview, WorkerPlan } from "@repo/contracts";
 import { useI18n } from "@/components/i18n-provider";
 import { Button } from "@/components/ui/button";
+import { getApiErrorMessage } from "@/lib/api/client";
 import { credentialsApi } from "@/lib/api/credentials";
 
 type Link = CloudflareReleaseDestination["linkedWorker"];
 const pending = { name: "", fingerprint: "", version: "" };
 const types = { D1: "d1", KV: "kv_namespace", R2: "r2_bucket" };
 
-export function WorkerLinkPicker({ release, locked, ready, bindings, runtimeNames, onChange }: {
+export function WorkerLinkPicker({ release, locked, renewProjectId, ready, bindings, runtimeNames, onChange }: {
   release: CloudflareReleaseDestination;
   locked: boolean;
+  renewProjectId?: string;
   ready: boolean;
   bindings?: WorkerPlan["environments"][number]["bindings"];
   runtimeNames?: string[];
@@ -27,7 +29,9 @@ export function WorkerLinkPicker({ release, locked, ready, bindings, runtimeName
   const [acknowledged, acknowledge] = useState(false);
   const [failed, fail] = useState(false);
   const [refresh, reload] = useState(0);
+  const [reviewError, setReviewError] = useState("");
   const picking = !!link && !link.fingerprint && !locked;
+  const renewing = !!renewProjectId && !!link && !link.fingerprint;
   const name = link?.name;
   useEffect(() => {
     if (!picking) return;
@@ -42,17 +46,18 @@ export function WorkerLinkPicker({ release, locked, ready, bindings, runtimeName
   const candidate = workers?.find(row => row.name === name);
   const eligible = !!candidate && !candidate.managed && !candidate.ownership;
   useEffect(() => {
-    if (!picking || !name || !eligible) return;
+    if (!name || (!renewing && !(picking && eligible))) return;
     let current = true;
-    const error = () => { if (current) fail(true); };
-    credentialsApi.workerReview(credentialId, { name }).then(({ data }) => {
-      if (current) show(data);
-    }, error);
+    credentialsApi.workerReview(credentialId, { name, ...(renewing && { projectId: renewProjectId }) }).then(
+      ({ data }) => { if (current) show(data); },
+      error => { if (current) setReviewError(getApiErrorMessage(error, copy.inventoryError)); },
+    );
     return () => { current = false; };
-  }, [credentialId, name, picking, eligible, refresh]);
+  }, [credentialId, name, picking, eligible, renewing, renewProjectId, refresh, copy.inventoryError]);
 
   function select(value?: Link) {
     fail(false);
+    setReviewError("");
     acknowledge(false);
     show(undefined);
     if (!value || value.fingerprint) setWorkers(undefined);
@@ -60,7 +65,7 @@ export function WorkerLinkPicker({ release, locked, ready, bindings, runtimeName
   }
   if (!link) return locked ? null :
     <Button type="button" variant="secondary" onClick={() => select(pending)}>{copy.linkWorker}</Button>;
-  const live = picking && eligible && review?.name === name ? review : undefined;
+  const live = (renewing || (picking && eligible)) && review?.name === name ? review : undefined;
   const taken = picking && workers && workers.length > 0 &&
     (candidate ? candidate.ownership === "import" : workers.every(row => row.ownership === "import"));
   const hasObjects = hasWorkerObjects(release);
@@ -89,6 +94,7 @@ export function WorkerLinkPicker({ release, locked, ready, bindings, runtimeName
       ) : <p className="break-all">{name} · {link.version}</p>}
       {taken && <p role="status" className="text-muted-foreground">{copy.takenHint}</p>}
       {picking && name && workers && !candidate && <p role="alert">{copy.empty}</p>}
+      {reviewError && <p role="alert">{reviewError}</p>}
       {failed && <p role="alert">{copy.inventoryError} Zone Read · Workers Routes Read · Workflows Read · Queues Read</p>}
       {live && (
         <>
@@ -131,8 +137,12 @@ export function WorkerLinkPicker({ release, locked, ready, bindings, runtimeName
             {copy.approveLink}
           </Button>
         )}
-        {picking && <Button type="button" variant="secondary" onClick={() => {
-          fail(false); acknowledge(false); show(undefined); setWorkers(undefined); reload(r => r + 1);
+        {(picking || renewProjectId) && <Button type="button" variant="secondary" onClick={() => {
+          if (renewProjectId && name) select({ ...link, ...pending, name });
+          else {
+            fail(false); setReviewError(""); acknowledge(false); show(undefined); setWorkers(undefined);
+          }
+          reload(r => r + 1);
         }}>{copy.refresh}</Button>}
         {!locked && <Button type="button" variant="secondary" onClick={() => select()}>{copy.newWorker}</Button>}
       </div>
