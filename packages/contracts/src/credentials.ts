@@ -1,3 +1,4 @@
+import { WorkerPlanSchema } from "./sources";
 import { Type, type Static } from "@sinclair/typebox";
 import { CREDENTIAL_CAPABILITIES, CREDENTIAL_MASK, CONNECTION_OAUTH_PROVIDERS } from "@repo/core";
 import { CreateCredentialBody, UpdateCredentialBody } from "./credential-inputs";
@@ -137,7 +138,20 @@ export const WorkerStorageItem = Type.Object({
 }, { additionalProperties: false });
 export type WorkerStorageOption = Static<typeof WorkerStorageItem>;
 
+const WorkerPreviewInput = Type.Object({
+  provider: Type.String({ minLength: 1, maxLength: 64 }),
+  owner: Type.String({ minLength: 1, maxLength: 256 }),
+  repo: Type.String({ minLength: 1, maxLength: 256 }),
+  branch: Type.String({ minLength: 1, maxLength: 256 }),
+  mode: Type.Optional(Type.String({ pattern: "^[a-zA-Z0-9_][a-zA-Z0-9_-]{0,63}$" })),
+  root: Type.String({ maxLength: 1024 }),
+  install: Type.String({ maxLength: 4096 }),
+  build: Type.String({ maxLength: 4096 }),
+}, { additionalProperties: false });
+export type WorkerPreviewRequest = Static<typeof WorkerPreviewInput>;
+
 export const CredentialResourceSchemas = {
+  workerPreview: { action: "admin", input: WorkerPreviewInput, output: WorkerPlanSchema },
   workerStorage: { action: "admin", input: WorkerStorageInput, output: Type.Array(WorkerStorageItem) },
   get: { action: "read", output: CredentialSchema },
   update: { action: "admin", input: UpdateCredentialBody, output: CredentialSchema },

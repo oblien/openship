@@ -63,6 +63,10 @@ export const credentialDependencies: CredentialDependencies = {
     },
   },
   resources: {
+    async workerPreview(ctx, id, input) {
+      const { previewWorker } = await import("../compute/cloudflare/preview");
+      return previewWorker(ctx, id, input);
+    },
     async workerStorage(ctx, id, input) {
       const { capabilities } = await resolveCloudAccount(ctx.organizationId, id);
       if (capabilities.provider !== "cloudflare")

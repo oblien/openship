@@ -30,6 +30,16 @@ const r = secureRouter(new Hono(), {
 });
 
 r.post(
+  "/:id/worker-preview",
+  {
+    tag: "settings:admin",
+    body: CredentialResourceSchemas.workerPreview.input,
+    mcpExcluded: "Runs a user-requested isolated build of project configuration.",
+  },
+  requireRole("admin"),
+  ctrl.workerPreview,
+);
+r.post(
   "/:id/worker-storage",
   {
     tag: "settings:admin",
