@@ -384,3 +384,35 @@ it("refuses an external ownership tag on review and when applying a signed versi
   expect((await post(auth, "review", resource)).status).toBe(409);
   expect(fetcher.mock.calls.every(([, init]) => (init?.method ?? "GET") === "GET")).toBe(true);
 });
+
+it("blocks both writers on a legacy duplicate and leaves unlink available", async () => {
+  const { auth, orgId, git, importWorker, capabilities, source, fetcher } = await workerFixture();
+  const { project_id: gitId } = await git();
+  const original = (await repos.project.findById(gitId))!.cloudflareRelease!;
+  // Simulate two projects saved before cross-flow ownership was enforced.
+  await db.update(schema.project).set({ cloudflareRelease: { ...original, linkedWorker: undefined } })
+    .where(eq(schema.project.id, gitId));
+  const { projectId } = (await importWorker()).data;
+  const identity = (await repos.project.findById(projectId))!.providerImport!.identity;
+  const link = { projectId, identity };
+  const controls = await post(auth, "controls", link);
+  expect(controls.status).toBe(200);
+  await db.update(schema.project).set({ cloudflareRelease: original }).where(eq(schema.project.id, gitId));
+  expect((await post(auth, "inventory", source)).data[0]).toMatchObject({ projectId, ownership: "conflict" });
+  expect((await post(auth, "change", { ...link, kind: "release", target: "shop", value: "old",
+    confirmed: true, proof: controls.data.proof })).status).toBe(409);
+  const { capabilities: account } = await resolveCloudAccount(orgId, original.credentialId, undefined, "compute", original.linkedWorker);
+  if (account.provider !== "cloudflare") throw Error("Expected Cloudflare");
+  fetcher.mockClear();
+  await expect(account.compute.managed.delivery.setEnabled({
+    project: gitId, kind: "node", url: "https://shop.test.workers.dev",
+  }, false)).rejects.toMatchObject({ statusCode: 409 });
+  await expect(account.compute.managed.recover(gitId, "attempt")).rejects.toMatchObject({ statusCode: 409 });
+  expect(fetcher).not.toHaveBeenCalled();
+  expect((await post(auth, "unlink", link)).status).toBe(200);
+  expect((await capabilities.cloudflareInventory({ kind: "Worker" })).items[0].ownership).toBe("git");
+  // A delayed request for a project that no longer owns this name cannot mutate an unclaimed script.
+  await db.update(schema.project).set({ cloudflareRelease: { ...original, linkedWorker: undefined } })
+    .where(eq(schema.project.id, gitId));
+  await expect(repos.project.assertWorkerAvailable(orgId, accountId, "shop", { id: gitId, kind: "git" })).rejects.toMatchObject({ statusCode: 409 });
+});

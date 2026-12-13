@@ -11,7 +11,7 @@ export function cloudflareWorkerAccount(account: string, token: string, organiza
   const credentials = { accountId: account, apiToken: token };
   return cloudflareWorkers(account, token, {
     assertWritable: organizationId
-      ? (project, name) => repos.project.assertWorkerAvailable(organizationId, account, name, project)
+      ? (project, name) => repos.project.assertWorkerAvailable(organizationId, account, name, { id: project, kind: "git" })
       : undefined,
     lock: (hostname) => createProvisionLock("compute:worker-domain:" + account + ":" + hostname),
     async zoneId(hostname) {

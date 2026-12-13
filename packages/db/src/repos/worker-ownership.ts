@@ -5,9 +5,9 @@ import type { Database, DatabaseTransaction } from "../connection";
 import { credential, organization, project } from "../schema";
 import type { NewProject } from "./project.repo";
 
-type Owner = { id: string; kind: "git" | "import" };
+export type WorkerOwner = { id: string; kind: "git" | "import" };
 
-// The account, not the credential row, identifies a Cloudflare namespace.
+// Different credentials can address the same Cloudflare account.
 // Derive claims from the projects themselves so legacy rows participate and
 // unlinking or deleting a project cannot leave a stale reservation behind.
 export async function workerOwners(db: Database | DatabaseTransaction, org: string, account: string) {
@@ -24,7 +24,7 @@ export async function workerOwners(db: Database | DatabaseTransaction, org: stri
       sql`${credential.publicFields}->>'accountId' = ${account}`,
       or(isNotNull(project.cloudflareRelease), sql`${project.providerImport}->>'kind' = 'worker'`),
     ));
-  const owners = new Map<string, Owner[]>();
+  const owners = new Map<string, WorkerOwner[]>();
   for (const { id, linked, imported } of rows) {
     const name = imported ?? workerScriptName(workerProjectKey(id), linked ?? undefined);
     const list = owners.get(name) ?? [];
@@ -35,10 +35,12 @@ export async function workerOwners(db: Database | DatabaseTransaction, org: stri
 }
 
 export async function assertWorkerAvailable(
-  db: Database | DatabaseTransaction, org: string, account: string, name: string, except?: string,
+  db: Database | DatabaseTransaction, org: string, account: string, name: string, expected?: WorkerOwner,
 ) {
   const owners = (await workerOwners(db, org, account)).get(name);
-  if (owners?.some((owner) => owner.id !== except))
+  if (expected && !owners?.some(owner => owner.id === expected.id && owner.kind === expected.kind))
+    throw new ConflictError("This project no longer controls the Worker. Refresh and review the connection.");
+  if (owners?.some(owner => owner.id !== expected?.id))
     throw new ConflictError("Another project controls this Cloudflare Worker. Open that project or unlink the import first.");
 }
 

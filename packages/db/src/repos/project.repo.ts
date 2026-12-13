@@ -12,7 +12,7 @@ import type { NewService } from "./service.repo";
 import { personalAccessTokenGrant } from "../schema/personal-access-token-grant";
 import { personalAccessToken } from "../schema/personal-access-token";
 import { assertCloudWorkspacePlacement } from "./cloud-workspace.repo";
-import { assertWorkerAvailable, reserveWorker, workerOwners } from "./worker-ownership";
+import { assertWorkerAvailable, reserveWorker, workerOwners, type WorkerOwner } from "./worker-ownership";
 import { projectWorkspaceScope } from "./workspace-scope";
 import { assertProjectSwapResources } from "./service-swap-resources";
 import { assertProjectConfigurationWritable, withProjectConfigurationWrite } from "./project-work-admission";
@@ -505,8 +505,8 @@ export function createProjectRepo(db: Database, encryption: ConfigurationEncrypt
       return workerOwners(db, org, account);
     },
 
-    assertWorkerAvailable(org: string, account: string, name: string, except?: string) {
-      return assertWorkerAvailable(db, org, account, name, except);
+    assertWorkerAvailable(org: string, account: string, name: string, expected?: WorkerOwner) {
+      return assertWorkerAvailable(db, org, account, name, expected);
     },
 
     async providerImportIds(organizationId: string) {

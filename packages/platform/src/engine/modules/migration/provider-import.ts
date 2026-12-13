@@ -576,7 +576,7 @@ async function operations(ctx: ExecutionContext, input: ProviderControlInput) {
       "PROVIDER_CONTROL_DENIED",
     );
   if (snapshot.kind === "worker")
-    await repos.project.assertWorkerAvailable(ctx.organizationId, api.account, snapshot.name, input.projectId);
+    await repos.project.assertWorkerAvailable(ctx.organizationId, api.account, snapshot.name, { id: input.projectId, kind: "import" });
   const available = await read(() => api.operations!(snapshot, input.service));
   // The client selects an operation by name. Credential material, SDK calls
   // and write handles never leave the provider adapter.
