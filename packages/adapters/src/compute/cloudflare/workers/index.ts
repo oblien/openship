@@ -7,6 +7,7 @@ import type { CloudflareBuildOutput } from "../build";
 import type { ProvisionLock } from "../../../types";
 import { CloudflareApiError, cloudflareFetch, cloudflareList } from "../../../cloudflare-api";
 import type { ReadWorkerConsumers } from "./publication";
+import { checkScriptName, type WorkerLink } from "./link";
 import { managedWorker } from "./release";
 
 type WorkerAsset = CloudflareBuildOutput["assets"][number];
@@ -68,13 +69,14 @@ export function validateWorkerBundle(bundle: WorkerBundle) {
     throw new AppError("The Worker bundle exceeds the 3 MB upload limit.", 413);
 }
 
-function workerTransport(account: string, token: string) {
+function workerTransport(account: string, token: string, linked?: WorkerLink) {
+  if (linked) checkScriptName(linked.name);
   if (!/^[a-f0-9]{32}$/.test(account) || !token)
     throw new AppError("Enter a Workers account ID and API token.", 400);
   const base = "/accounts/" + account + "/workers";
   const ownerTag = (id: string) => "openship-" + id;
   // Keep project Workers separate from individually provisioned compute destinations.
-  const name = (id: string) => (/^site-[a-f0-9]{32}$/.test(id) ? "os-" + id : machineName(id));
+  const name = (id: string) => (/^site-[a-f0-9]{32}$/.test(id) ? linked?.name ?? "os-" + id : machineName(id));
   const script = (id: string) => base + "/scripts/" + name(id);
   const subdomain = async () => {
     const result = await cloudflareFetch<{ subdomain: string }>(token, base + "/subdomain");
@@ -205,9 +207,9 @@ function workerTransport(account: string, token: string) {
 export type WorkerTransport = ReturnType<typeof workerTransport>;
 
 export function cloudflareWorkers(
-  account: string, token: string, domains: WorkerDomainAccess, readConsumers?: ReadWorkerConsumers,
+  account: string, token: string, domains: WorkerDomainAccess, readConsumers?: ReadWorkerConsumers, linked?: WorkerLink,
 ) {
-  const transport = workerTransport(account, token);
+  const transport = workerTransport(account, token, linked);
   const {
     ownerTag,
     script,
@@ -223,7 +225,7 @@ export function cloudflareWorkers(
   const accountApi = {
     kind: "worker" as const,
     account,
-    managed: managedWorker(transport, domains, readConsumers),
+    managed: managedWorker(transport, domains, readConsumers, linked),
     async verify() {
       await subdomain();
     },

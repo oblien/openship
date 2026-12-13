@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { AppError, isValidCustomHostname, isWildcardHostname } from "@repo/core";
 import type { WorkerEventApproval, WorkerStorageBinding } from "@repo/core";
 import { assertWorkerUnchanged, consumerPrefix, consumerReservation, workerEvents } from "./events";
+import { assertLink, checkLinkedUpload, readExistingWorker, type WorkerLink } from "./link";
 import { workerStorage } from "./storage";
 import type { buildCloudflare, CloudflareBuildOutput } from "../build";
 import type { ManagedReleaseRequest, SiteDomainChange } from "../../managed-release";
@@ -118,7 +119,7 @@ export interface WorkerPublishOptions {
 }
 
 export function managedWorker(
-  api: WorkerTransport, access: WorkerDomainAccess, readConsumers?: ReadWorkerConsumers,
+  api: WorkerTransport, access: WorkerDomainAccess, readConsumers?: ReadWorkerConsumers, linked?: WorkerLink,
 ) {
   const { account, token, name, script } = api;
   const owned = (id: string, tags: string[], alias: WorkerAlias) =>
@@ -282,12 +283,26 @@ export function managedWorker(
     options: WorkerPublishOptions = {},
   ) {
     const { storage = [], approval, checkpoint, initialDomainCount = 0 } = options;
+    const id = key(project);
+    const remote = linked && await readExistingWorker(account, token, linked.name);
+    const first = !!remote && !remote.tags.includes(api.ownerTag(id));
+    if (linked && remote) {
+      if (first) assertLink(remote.review, linked);
+      else {
+        const revisions = remote.tags.filter(tag => tag.startsWith("openship-rev-"));
+        if (revisions.length !== 1)
+          throw conflict("Cannot confirm the linked Worker's previous deployment.");
+        await servingVersion(api, id, revisions[0]);
+      }
+    }
+    const inherited = remote?.review.bindings.filter(row => row.type === "secret_text").map(row => row.name) ?? [];
     for (const secret of output.cliRequirements?.secrets ?? []) {
-      if (!Object.hasOwn(runtimeEnv, secret))
+      if (!Object.hasOwn(runtimeEnv, secret) && !inherited.includes(secret))
         throw new AppError("Set the Worker runtime secret " + secret + " before deployment.", 400);
     }
-    const id = key(project);
-    const [subdomain, existing] = await Promise.all([api.subdomain(), api.inspect(id)]);
+    const [subdomain, existing] = await Promise.all([
+      api.subdomain(), remote ? (first ? null : remote.tags) : api.inspect(id),
+    ]);
     const revision = releaseTag(deploymentId);
     const journal = publicationJournal(name(id), revision, checkpoint);
     const ownership = existing && await consumerTags(project, existing, approval);
@@ -321,7 +336,7 @@ export function managedWorker(
         measured?.("artifactUpload", Math.round(performance.now() - started));
       }
       const started = performance.now();
-      if (assets || events) {
+      if (!remote && (assets || events)) {
         const current = await api.inspect(id);
         if (JSON.stringify(current?.sort()) !== JSON.stringify(existing?.sort()))
           throw new AppError(
@@ -332,7 +347,7 @@ export function managedWorker(
       }
       // Let Cloudflare evaluate the final tag count before first activation.
       // Only the immutable domain ID proves ownership. Drop unused slots on redeploy.
-      const tags = (ownership ?? [api.ownerTag(id)]).filter(tag =>
+      const tags = (ownership ?? [...(remote?.tags ?? []), api.ownerTag(id)]).filter(tag =>
         !tag.startsWith("openship-rev-") && !tag.startsWith(pendingDomain));
       if (!existing) {
         for (let i = 0; i < initialDomainCount; i++) tags.push(pendingDomain + i);
@@ -342,6 +357,12 @@ export function managedWorker(
         tags.push(...events.reservations);
       }
       const body = workerUpload(name(id), tags, revision, output, runtimeEnv, assets, storage, events);
+      if (remote && linked) {
+        checkLinkedUpload(body, remote.review, first);
+        const latest = await readExistingWorker(account, token, linked.name);
+        if (latest.review.fingerprint !== remote.review.fingerprint)
+          throw conflict("The linked Worker changed during publication. Review it again.");
+      }
       await journal.advance("uploading");
       progress?.("Publishing the Worker and its assets");
       try {
@@ -475,6 +496,7 @@ export function managedWorker(
   }
 
   async function removalPlan(project: string, approval?: WorkerEventApproval) {
+    if (linked) return;
     const id = key(project);
     const tags = await api.inspect(id);
     if (!tags) return;
@@ -524,7 +546,9 @@ export function managedWorker(
   }
 
   return {
-    publish,
+    publish: linked
+      ? (...args: Parameters<typeof publish>) => access.lock("script:" + linked.name).run(() => publish(...args))
+      : publish,
     recover,
     domains,
     detach,
