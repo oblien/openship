@@ -42,6 +42,86 @@ async function seed(id: string, startedAt: Date | null = START) {
   vi.setSystemTime(START.getTime() + 15_000);
 }
 
+it("retains an ambiguous Worker upload as intent until the version and routing are confirmed", async () => {
+  const id = "worker-unconfirmed";
+  await seed(id);
+  const meta = { deployTarget: "cloudflare" };
+  await repo.updateStatus(id, "deploying", { meta });
+  const upload = { resource: "worker", revision: "revision-a" };
+  const intent = { ...upload, stage: "uploading" as const };
+  const denied = { ...upload, stage: "unconfirmed" as const };
+  const pinned = { ...denied, versionId: "v1" };
+  expect(await repo.recordWorkerProgress(id, "org1", undefined, intent)).toBe(true);
+  expect(await repo.recordWorkerProgress(id, "org1", intent, denied)).toBe(true);
+  expect(await repo.recordWorkerProgress(id, "org1", denied, pinned)).toBe(true);
+  expect((await repo.findById(id))?.meta).toEqual({ ...meta, cloudflareProgress: pinned });
+  const verified = { ...pinned, stage: "verified" as const };
+  expect(await repo.recordWorkerProgress(id, "org1", pinned, verified)).toBe(true);
+  expect((await repo.findById(id))?.meta).toEqual({ ...meta, cloudflareProgress: verified, cloudflareUpload: upload });
+});
+
+it("fences Worker intent, upload confirmation and consumer receipts", async () => {
+  const id = "worker-upload";
+  await seed(id);
+  const upload = { resource: "worker", revision: "revision-a" };
+  const intent = { ...upload, stage: "uploading" as const };
+  const confirmed = { ...upload, stage: "configuring" as const };
+  const start = () => repo.recordWorkerProgress(id, "org1", undefined, intent);
+  expect(await start()).toBe(false);
+  await repo.updateStatus(id, "deploying", { meta: { deployTarget: "aws" } });
+  expect(await start()).toBe(false);
+  const meta = { deployTarget: "cloudflare", branch: "main" };
+  await repo.updateStatus(id, "deploying", { meta });
+  expect(await repo.recordWorkerProgress(id, "another-org", undefined, intent)).toBe(false);
+  expect(await start()).toBe(true);
+  expect((await repo.findById(id))?.meta).toEqual({ ...meta, cloudflareProgress: intent });
+  expect(await repo.recordWorkerProgress(id, "org1", intent, { ...confirmed, revision: "revision-b" })).toBe(false);
+  expect(await repo.recordWorkerProgress(id, "org1", intent, confirmed)).toBe(true);
+  const attached = { ...confirmed, versionId: "v1", consumers: { jobs: { id: "id", proof: "proof" } } };
+  expect(await repo.recordWorkerProgress(id, "org1", confirmed, attached)).toBe(true);
+  expect(await repo.recordWorkerProgress(id, "org1", attached, { ...attached, versionId: "v2" })).toBe(false);
+  expect(await repo.recordWorkerProgress(id, "org1", attached, confirmed)).toBe(false);
+  expect(await repo.recordWorkerProgress(id, "org1", confirmed, confirmed)).toBe(false);
+  expect((await repo.findById(id))?.meta).toEqual({ ...meta, cloudflareProgress: attached, cloudflareUpload: upload });
+  await repo.updateStatus(id, "failed");
+  expect(await repo.recordWorkerProgress(id, "org1", attached, attached)).toBe(false);
+});
+
+it("limits unfinished consumer receipts to the original project, credential and revision", async () => {
+  const id = "consumer-recovery";
+  await seed(id);
+  await db.insert(schema.project).values({
+    id,
+    organizationId: "org1",
+    groupId: "group",
+    name: "Worker",
+    slug: id,
+    cloudflareRelease: { credentialId: "cf-1", kind: "node" },
+  });
+  const consumers = { jobs: { id: "consumer", proof: "proof" } };
+  const progress = { resource: "worker", revision: "rev", consumers };
+  const set = (stage: string, credentialId = "cf-1") => repo.updateStatus(id, "failed", {
+    meta: {
+      deployTarget: "cloudflare",
+      cloudflareRelease: { credentialId },
+      cloudflareProgress: { ...progress, stage },
+    },
+  });
+  const lookup = () => repo.unfinishedWorkerConsumers("org1", id, "worker", "rev");
+  await set("configuring");
+  expect(await lookup()).toEqual({ deploymentId: id, consumers });
+  expect(await repo.unfinishedWorkerConsumers("org2", id, "worker", "rev")).toBeUndefined();
+  expect(await repo.unfinishedWorkerConsumers("org1", "other", "worker", "rev")).toBeUndefined();
+  expect(await repo.unfinishedWorkerConsumers("org1", id, "other", "rev")).toBeUndefined();
+  expect(await repo.unfinishedWorkerConsumers("org1", id, "worker", "other")).toBeUndefined();
+  await set("incomplete");
+  expect(await lookup()).toEqual({ deploymentId: id, consumers });
+  await set("incomplete", "cf-2");
+  expect(await lookup()).toBeUndefined();
+  await set("verified");
+  expect(await lookup()).toBeUndefined();
+});
+
 describe("cancelled build timing (#919)", () => {
   it("pins the matching job's measured phase through replay and cancellation", async () => {
     const id = "provider-phase";

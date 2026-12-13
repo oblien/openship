@@ -1481,6 +1481,52 @@ export function createDeploymentRepo(db: Database, encryption: ConfigurationEncr
       return rows.length > 0;
     },
 
+    // A permission failure can end an execution between consumer creation
+    // and the tag write. Only return proof for the exact still-bound release.
+    async unfinishedWorkerConsumers(organizationId: string, projectId: string, resource: string, revision: string) {
+      const [row] = await db.select({
+        deploymentId: deployment.id,
+        consumers: sql<import("@repo/core").WorkerPublicationProgress["consumers"]>
+          `${deployment.meta} #> '{cloudflareProgress,consumers}'`,
+      }).from(deployment).innerJoin(project, eq(project.id, deployment.projectId)).where(and(
+        eq(deployment.organizationId, organizationId), eq(project.organizationId, organizationId),
+        eq(deployment.projectId, projectId),
+        sql`${deployment.meta}->>'deployTarget' = 'cloudflare'`,
+        sql`${deployment.meta} #>> '{cloudflareRelease,credentialId}' = ${project.cloudflareCredentialId}`,
+        sql`${deployment.meta} #>> '{cloudflareProgress,resource}' = ${resource}`,
+        sql`${deployment.meta} #>> '{cloudflareProgress,revision}' = ${revision}`,
+        sql`${deployment.meta} #>> '{cloudflareProgress,stage}' in ('configuring', 'incomplete', 'unverified')`,
+      )).limit(1);
+      return row;
+    },
+
+    // Compare the whole checkpoint so stale recovery cannot discard a consumer receipt.
+    async recordWorkerProgress(
+      id: string,
+      organizationId: string,
+      previous: import("@repo/core").WorkerPublicationProgress | undefined,
+      next: import("@repo/core").WorkerPublicationProgress,
+    ) {
+      const { resource, revision, stage } = next;
+      if (previous && (previous.resource !== resource || previous.revision !== revision)) return false;
+      if (previous?.versionId && previous.versionId !== next.versionId) return false;
+      const upload = { resource, revision };
+      const patch = { cloudflareProgress: next, ...(stage !== "uploading" && stage !== "unconfirmed" && { cloudflareUpload: upload }) };
+      const rows = await db.update(deployment).set({
+        meta: sql`${deployment.meta} || ${JSON.stringify(patch)}::jsonb`,
+        updatedAt: new Date(),
+      }).where(and(
+        eq(deployment.id, id), eq(deployment.organizationId, organizationId),
+        eq(deployment.status, "deploying"),
+        sql`${deployment.meta}->>'deployTarget' = 'cloudflare'`,
+        sql`coalesce(${deployment.meta}->'cloudflareUpload', ${JSON.stringify(upload)}::jsonb) = ${JSON.stringify(upload)}::jsonb`,
+        previous
+          ? sql`${deployment.meta}->'cloudflareProgress' = ${JSON.stringify(previous)}::jsonb`
+          : sql`${deployment.meta}->'cloudflareProgress' is null`,
+      )).returning();
+      return rows.length > 0;
+    },
+
     async recordBuildPhase(id: string, organizationId: string, start: string, durationMs: number | null, job?: string) {
       const changed = await db.update(deployment).set({
         meta: sql`jsonb_set(coalesce(${deployment.meta}, '{}'::jsonb), '{buildPhaseStartedAt}', to_jsonb(${start}::text))`,
