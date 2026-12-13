@@ -551,12 +551,13 @@ export function ProviderImportWizard({
               ) : (
                 <div className="divide-y divide-border/50 px-3 py-1">
                   {filtered?.map((item) => {
+                    const unavailable = item.managed && !item.projectId;
                     const subtitle = [item.detail, item.id].find((v) => v && v !== item.name);
                     return (
                       <button
                         key={item.id}
                         type="button"
-                        disabled={disabled || (item.managed && !item.projectId)}
+                        disabled={disabled || unavailable}
                         onClick={() => void inspect(item)}
                         className="group flex w-full items-center gap-4 rounded-xl px-2 py-4 text-start hover:bg-muted/40 focus-visible:ring-2 focus-visible:ring-ring"
                       >
@@ -572,7 +573,7 @@ export function ProviderImportWizard({
                         <span className="max-w-[40%] text-xs text-muted-foreground [overflow-wrap:anywhere]">
                           {workerOwnerLabel(item, t.deploy.workerPlan) ?? (item.projectId ? copy.linked : item.status)}
                         </span>
-                        {busy === item.id ? (
+                        {unavailable ? null : busy === item.id ? (
                           <Icon name="spinner" className="size-4 animate-spin" />
                         ) : (
                           <Icon

@@ -22,6 +22,7 @@
     "linkWarning": "A implantação substitui código, arquivos e configuração, ativa workers.dev e desativa URLs de prévia. Segredos e domínios são mantidos. Excluir o projeto mantém o Worker ativo.",
     "gitOwner": "Implantação via Git",
     "importOwner": "Projeto importado",
+    "takenHint": "Este Worker já pertence a um projeto. Para implantar via Git, desvincule o projeto importado ou escolha outro Worker.",
     "ownerConflict": "Vários projetos",
     "inventory": "Recursos da Cloudflare",
     "filter": "Filtrar por nome ou ID",

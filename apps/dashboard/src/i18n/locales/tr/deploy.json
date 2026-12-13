@@ -22,6 +22,7 @@
     "linkWarning": "Dağıtım kodu, dosyaları ve yapılandırmayı değiştirir, workers.dev alanını açar ve önizleme URL’lerini kapatır. Gizli değerler ve alan adları korunur. Proje silinse de Worker çalışır.",
     "gitOwner": "Git dağıtımı",
     "importOwner": "İçe aktarılan proje",
+    "takenHint": "Bu Worker zaten bir projeye bağlı. Git ile dağıtım için içe aktarılan projenin bağlantısını kaldırın veya başka bir Worker seçin.",
     "ownerConflict": "Birden fazla proje",
     "inventory": "Cloudflare kaynakları",
     "filter": "Ada veya kimliğe göre filtrele",

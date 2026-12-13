@@ -197,6 +197,16 @@ it("compares variable and asset binding types without reloading the list on sele
     expect(taken?.textContent).toContain(baseDictionary.deploy.workerPlan.importOwner);
     await act(async () => render("two", true, ["TEXT"]));
     expect(host.querySelector('[role="alert"]')?.textContent).toContain("TEXT");
+    list.mockResolvedValueOnce({ data: { items: [
+      { id: "two", name: "two", managed: true, ownership: "import" },
+    ] } });
+    const refresh = [...host.querySelectorAll("button")].find(
+      button => button.textContent === baseDictionary.deploy.workerPlan.refresh,
+    )!;
+    await act(async () => refresh.click());
+    expect(host.querySelector('input[type="checkbox"]')).toBeNull();
+    expect(host.textContent).not.toContain(baseDictionary.deploy.workerPlan.approveLink);
+    expect(credentialsApi.workerReview).toHaveBeenCalledTimes(2);
   } finally {
     await act(async () => root.unmount());
   }

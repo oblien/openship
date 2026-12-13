@@ -22,6 +22,7 @@
     "linkWarning": "Deploying replaces live code, assets and configuration, enables workers.dev and disables its preview URLs. Existing secrets and custom domains stay in place. Deleting the project leaves this Worker running.",
     "gitOwner": "Git deployment",
     "importOwner": "Imported project",
+    "takenHint": "This Worker already belongs to a project. To deploy from Git, unlink the imported project first or choose a different Worker.",
     "ownerConflict": "Multiple projects",
     "inventory": "Cloudflare resources",
     "filter": "Filter by name or ID",

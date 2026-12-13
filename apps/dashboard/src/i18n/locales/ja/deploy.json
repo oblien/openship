@@ -22,6 +22,7 @@
     "linkWarning": "デプロイ時にコード、アセット、設定を置き換え、workers.dev を有効にし、プレビュー URL を無効にします。シークレットとドメインは維持されます。プロジェクトを削除しても Worker は稼働し続けます。",
     "gitOwner": "Git デプロイ",
     "importOwner": "インポートしたプロジェクト",
+    "takenHint": "この Worker は既にプロジェクトに属しています。Git からデプロイするには、インポートしたプロジェクトのリンクを解除するか、別の Worker を選択してください。",
     "ownerConflict": "複数のプロジェクト",
     "inventory": "Cloudflare リソース",
     "filter": "名前または ID で絞り込み",

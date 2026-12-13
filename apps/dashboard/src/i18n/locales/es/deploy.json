@@ -22,6 +22,7 @@
     "linkWarning": "El despliegue sustituye código, archivos y configuración, activa workers.dev y desactiva las URL de vista previa. Se conservan los secretos y dominios. El Worker seguirá activo al eliminar el proyecto.",
     "gitOwner": "Despliegue de Git",
     "importOwner": "Proyecto importado",
+    "takenHint": "Este Worker ya pertenece a un proyecto. Para desplegar desde Git, desvincula primero el proyecto importado o elige otro Worker.",
     "ownerConflict": "Varios proyectos",
     "inventory": "Recursos de Cloudflare",
     "filter": "Filtrar por nombre o ID",

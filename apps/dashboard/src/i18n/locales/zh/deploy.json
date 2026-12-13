@@ -22,6 +22,7 @@
     "linkWarning": "部署将替换线上代码、资源和配置，启用 workers.dev 并禁用预览网址。现有密钥和域名将保留。删除项目后 Worker 仍会运行。",
     "gitOwner": "Git 部署",
     "importOwner": "已导入项目",
+    "takenHint": "此 Worker 已属于一个项目。要从 Git 部署，请先解除导入项目的关联，或选择其他 Worker。",
     "ownerConflict": "多个项目",
     "inventory": "Cloudflare 资源",
     "filter": "按名称或 ID 筛选",

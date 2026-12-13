@@ -22,6 +22,7 @@
     "linkWarning": "Le déploiement remplace le code, les fichiers et la configuration, active workers.dev et désactive les URL de prévisualisation. Les secrets et domaines sont conservés. Supprimer le projet laisse le Worker actif.",
     "gitOwner": "Déploiement Git",
     "importOwner": "Projet importé",
+    "takenHint": "Ce Worker appartient déjà à un projet. Pour déployer depuis Git, dissociez le projet importé ou choisissez un autre Worker.",
     "ownerConflict": "Plusieurs projets",
     "inventory": "Ressources Cloudflare",
     "filter": "Filtrer par nom ou ID",

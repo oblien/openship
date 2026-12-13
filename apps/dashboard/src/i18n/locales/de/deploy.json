@@ -22,6 +22,7 @@
     "linkWarning": "Das Deployment ersetzt Code, Dateien und Konfiguration, aktiviert workers.dev und deaktiviert Vorschau-URLs. Geheimnisse und Domains bleiben erhalten. Nach dem Löschen des Projekts läuft der Worker weiter.",
     "gitOwner": "Git-Deployment",
     "importOwner": "Importiertes Projekt",
+    "takenHint": "Dieser Worker ist bereits einem Projekt zugeordnet. Trenne für das Git-Deployment zuerst das importierte Projekt oder wähle einen anderen Worker.",
     "ownerConflict": "Mehrere Projekte",
     "inventory": "Cloudflare-Ressourcen",
     "filter": "Nach Name oder ID filtern",

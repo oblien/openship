@@ -39,25 +39,30 @@ export function WorkerLinkPicker({ release, locked, ready, bindings, runtimeName
     return () => { current = false; };
   }, [credentialId, picking, refresh]);
 
+  const candidate = workers?.find(row => row.name === name);
+  const eligible = !!candidate && !candidate.managed && !candidate.ownership;
   useEffect(() => {
-    if (!picking || !name) return;
+    if (!picking || !name || !eligible) return;
     let current = true;
     const error = () => { if (current) fail(true); };
     credentialsApi.workerReview(credentialId, { name }).then(({ data }) => {
       if (current) show(data);
     }, error);
     return () => { current = false; };
-  }, [credentialId, name, picking, refresh]);
+  }, [credentialId, name, picking, eligible, refresh]);
 
   function select(value?: Link) {
     fail(false);
     acknowledge(false);
     show(undefined);
+    if (!value || value.fingerprint) setWorkers(undefined);
     onChange(value);
   }
   if (!link) return locked ? null :
     <Button type="button" variant="secondary" onClick={() => select(pending)}>{copy.linkWorker}</Button>;
-  const live = picking && review?.name === name ? review : undefined;
+  const live = picking && eligible && review?.name === name ? review : undefined;
+  const taken = picking && workers && workers.length > 0 &&
+    (candidate ? candidate.ownership === "import" : workers.every(row => row.ownership === "import"));
   const hasObjects = hasWorkerObjects(release);
   const mismatch = live?.bindings.filter(row => {
     const runtime = runtimeNames?.includes(row.name);
@@ -71,7 +76,7 @@ export function WorkerLinkPicker({ release, locked, ready, bindings, runtimeName
   return (
     <div className="space-y-3 rounded-xl border border-border p-4 text-sm [overflow-wrap:anywhere]">
       {picking ? (
-        <select aria-label={copy.linkWorker} className="h-11 w-full rounded-xl border border-input bg-background px-3" value={name}
+        <select disabled={!workers} aria-busy={!workers && !failed} aria-label={copy.linkWorker} className="h-11 w-full rounded-xl border border-input bg-background px-3" value={name}
           onChange={event => select({ ...pending, name: event.target.value })}>
           <option value="">{workers?.length === 0 ? copy.empty : copy.linkWorker}</option>
           {workers?.map(row => {
@@ -82,6 +87,8 @@ export function WorkerLinkPicker({ release, locked, ready, bindings, runtimeName
           })}
         </select>
       ) : <p className="break-all">{name} · {link.version}</p>}
+      {taken && <p role="status" className="text-muted-foreground">{copy.takenHint}</p>}
+      {picking && name && workers && !candidate && <p role="alert">{copy.empty}</p>}
       {failed && <p role="alert">{copy.inventoryError} Zone Read · Workers Routes Read · Workflows Read · Queues Read</p>}
       {live && (
         <>
@@ -125,7 +132,7 @@ export function WorkerLinkPicker({ release, locked, ready, bindings, runtimeName
           </Button>
         )}
         {picking && <Button type="button" variant="secondary" onClick={() => {
-          fail(false); acknowledge(false); show(undefined); reload(r => r + 1);
+          fail(false); acknowledge(false); show(undefined); setWorkers(undefined); reload(r => r + 1);
         }}>{copy.refresh}</Button>}
         {!locked && <Button type="button" variant="secondary" onClick={() => select()}>{copy.newWorker}</Button>}
       </div>
