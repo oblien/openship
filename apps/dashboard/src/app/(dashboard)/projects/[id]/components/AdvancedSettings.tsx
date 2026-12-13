@@ -6,6 +6,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useProjectSettings } from "@/context/ProjectSettingsContext";
 import { DeletionModal } from "./DeletionModal";
 import { ProjectRenameModal } from "./ProjectRenameModal";
+import { WorkspaceMoveModal } from "./WorkspaceMoveModal";
 import DropdownMenu, { type MenuAction } from "@/components/ui/DropdownMenu";
 import { useToast } from "@/context/ToastContext";
 import { useI18n, interpolate } from "@/components/i18n-provider";
@@ -139,6 +140,7 @@ export const AdvancedSettings = ({ onDeleteProject }: Props) => {
   const [isProjectActive, setIsProjectActive] = useState(projectData?.enabled ?? true);
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [showRenameModal, setShowRenameModal] = useState(false);
+  const [showMoveModal, setShowMoveModal] = useState(false);
   const [projectDialog, setProjectDialog] = useState<"icon" | "source" | null>(null);
   const projectInfoHeader = useRef<HTMLDivElement>(null);
   const openProjectDialog = (dialog: "icon" | "source") => {
@@ -318,6 +320,13 @@ export const AdvancedSettings = ({ onDeleteProject }: Props) => {
       onClick: () => void handleDisableProject(),
       disabled: loading.disableProject,
       variant: isProjectActive ? "warning" as const : "success" as const,
+      divider: true,
+    }] : []),
+    ...(selfHosted ? [{
+      id: "move-workspace",
+      label: t.projectSettings.advanced.moveWorkspace.open,
+      icon: <UiIcon name="arrows-left-right" className="size-4" />,
+      onClick: () => setShowMoveModal(true),
       divider: true,
     }] : []),
     {
@@ -730,6 +739,22 @@ export const AdvancedSettings = ({ onDeleteProject }: Props) => {
             <p className="text-[13px] text-muted-foreground leading-relaxed">
               {t.projectSettings.advanced.danger.body}
             </p>
+            {selfHosted && (
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/50 p-3">
+                <div className="min-w-0">
+                  <p className="text-[13px] font-medium text-foreground">{t.projectSettings.advanced.moveWorkspace.title}</p>
+                  <p className="mt-0.5 text-[12px] text-muted-foreground">{t.projectSettings.advanced.moveWorkspace.summary}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowMoveModal(true)}
+                  className="inline-flex h-9 items-center gap-2 rounded-xl border border-border/60 px-4 text-[13px] font-medium text-foreground transition-colors hover:bg-muted/50"
+                >
+                  <UiIcon name="arrows-left-right" className="size-3.5" />
+                  {t.projectSettings.advanced.moveWorkspace.open}
+                </button>
+              </div>
+            )}
             <button
               type="button"
               onClick={() => setShowDeleteModal(true)}
@@ -757,6 +782,10 @@ export const AdvancedSettings = ({ onDeleteProject }: Props) => {
         isOpen={showRenameModal}
         onClose={() => setShowRenameModal(false)}
       />
+
+      {selfHosted && (
+        <WorkspaceMoveModal isOpen={showMoveModal} onClose={() => setShowMoveModal(false)} />
+      )}
 
       <DeletionModal
         isOpen={showDeleteModal && !isDeleting}
