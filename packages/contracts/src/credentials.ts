@@ -150,7 +150,24 @@ const WorkerPreviewInput = Type.Object({
 }, { additionalProperties: false });
 export type WorkerPreviewRequest = Static<typeof WorkerPreviewInput>;
 
+const InventoryInput = Type.Object({
+  kind: Type.Union([
+    Type.Literal("Worker"), Type.Literal("D1"), Type.Literal("KV"), Type.Literal("R2"),
+    Type.Literal("Queue"), Type.Literal("DurableObject"), Type.Literal("Hyperdrive"),
+    Type.Literal("Vectorize"), Type.Literal("Workflow"), Type.Literal("Domain"), Type.Literal("Zone"),
+  ]),
+}, { additionalProperties: false });
+const InventoryOutput = Type.Object({
+  items: Type.Array(Type.Object({
+    id: Type.String(), name: Type.String(), worker: Type.Optional(Type.String()),
+    createdAt: Type.Optional(Type.String()), managed: Type.Optional(Type.Boolean()),
+  }, { additionalProperties: false })),
+});
+export type CloudflareInventoryRequest = Static<typeof InventoryInput>;
+export type CloudflareInventory = Static<typeof InventoryOutput>;
+
 export const CredentialResourceSchemas = {
+  cloudflareInventory: { action: "admin", input: InventoryInput, output: InventoryOutput },
   workerPreview: { action: "admin", input: WorkerPreviewInput, output: WorkerPlanSchema },
   workerStorage: { action: "admin", input: WorkerStorageInput, output: Type.Array(WorkerStorageItem) },
   get: { action: "read", output: CredentialSchema },

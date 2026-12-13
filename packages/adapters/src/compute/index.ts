@@ -34,6 +34,7 @@ export { azureMachineProvider } from "./azure/machine";
 export { awsDnsClient } from "./aws/dns";
 export { azureDnsClient } from "./azure/dns";
 export * from "./dns-record-sets";
+export { cloudflareInventory } from "./cloudflare/workers/inventory";
 export { workerStorage as cloudflareWorkerStorage } from "./cloudflare/workers/storage";
 export { cloudflareManagedReleases } from "./cloudflare/workers/release";
 export { awsManagedReleases, type AwsReleaseRequest } from "./aws/release";
