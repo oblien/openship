@@ -1,0 +1,89 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import type { CloudflareReleaseDestination } from "@repo/core";
+import type { ExistingWorkerReview } from "@repo/contracts";
+import { useI18n } from "@/components/i18n-provider";
+import { Button } from "@/components/ui/button";
+import { credentialsApi } from "@/lib/api/credentials";
+
+type Link = CloudflareReleaseDestination["linkedWorker"];
+const pending = { name: "", fingerprint: "", version: "" };
+const types = { D1: "d1", KV: "kv_namespace", R2: "r2_bucket" };
+
+export function WorkerLinkPicker({ release, locked, ready, onChange }: {
+  release: CloudflareReleaseDestination;
+  locked: boolean;
+  ready: boolean;
+  onChange(value?: Link): void;
+}) {
+  const copy = useI18n().t.deploy.workerPlan;
+  const { credentialId, linkedWorker: link, storage } = release;
+  const [workers, setWorkers] = useState<string[]>();
+  const [review, show] = useState<ExistingWorkerReview>();
+  const [failed, fail] = useState(false);
+  const [refresh, reload] = useState(0);
+  const picking = !!link && !link.fingerprint && !locked;
+  const name = link?.name;
+  useEffect(() => {
+    if (!picking) return;
+    let current = true;
+    const error = () => { if (current) fail(true); };
+    credentialsApi.cloudflareInventory(credentialId, { kind: "Worker" }).then(({ data }) => {
+      if (current) setWorkers(data.items.filter(row => !row.managed && !row.name.startsWith("os-")).map(row => row.name));
+    }, error);
+    if (name) credentialsApi.workerReview(credentialId, { name }).then(({ data }) => {
+      if (current) show(data);
+    }, error);
+    return () => { current = false; };
+  }, [credentialId, name, picking, refresh]);
+
+  function select(value?: Link) {
+    fail(false);
+    show(undefined);
+    onChange(value);
+  }
+  if (!link) return locked ? null :
+    <Button type="button" variant="secondary" onClick={() => select(pending)}>{copy.linkWorker}</Button>;
+  const live = picking && review?.name === name ? review : undefined;
+  const mismatch = live?.bindings.filter(row => row.target && !storage?.some(item =>
+    item.binding === row.name && types[item.kind] === row.type && item.target === row.target));
+  return (
+    <div className="space-y-3 rounded-lg border p-3 text-sm">
+      {picking ? (
+        <select aria-label={copy.linkWorker} className="w-full rounded-md border bg-background p-2" value={name}
+          onChange={event => select({ ...pending, name: event.target.value })}>
+          <option value="">{workers?.length === 0 ? copy.empty : copy.linkWorker}</option>
+          {workers?.map(value => <option key={value}>{value}</option>)}
+        </select>
+      ) : <p className="break-all">{name} · {link.version}</p>}
+      {failed && <p role="alert">{copy.inventoryError}</p>}
+      {live && (
+        <>
+          <p className="break-all">{live.name} · {live.version}</p>
+          <p>workers.dev {live.workersDev ? "✓" : "–"} · Preview URLs {live.previews ? "✓" : "–"}</p>
+          <ul className="break-all">
+            {[...live.domains, ...live.schedules, ...live.queues].map(value => <li key={value}>{value}</li>)}
+            {live.bindings.map(row => (
+              <li key={row.name}>
+                {row.name} · {row.type} {row.target}
+                {row.target && <> → {storage?.find(item => item.binding === row.name)?.target ?? "–"}</>}
+              </li>
+            ))}
+          </ul>
+          {!!live.blocked.length && <p role="alert">{copy.unsupported} · {live.blocked.join(", ")}</p>}
+          {!!mismatch?.length && <p role="alert">{copy.matchBindings} {mismatch.map(row => row.name).join(", ")}</p>}
+          <p>{copy.linkWarning}</p>
+          <Button type="button" disabled={!ready || !!mismatch?.length || !!live.blocked.length || failed}
+            onClick={() => select({ name: live.name, fingerprint: live.fingerprint, version: live.version })}>
+            {copy.approveLink}
+          </Button>
+        </>
+      )}
+      {picking && <Button type="button" variant="secondary" onClick={() => {
+        fail(false); show(undefined); reload(r => r + 1);
+      }}>{copy.refresh}</Button>}
+      {!locked && <Button type="button" variant="secondary" onClick={() => select()}>{copy.newWorker}</Button>}
+    </div>
+  );
+}

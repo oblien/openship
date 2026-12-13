@@ -16,6 +16,8 @@ import { useDeployment } from "@/context/DeploymentContext";
 import { useWorkspaceConnections } from "@/hooks/use-workspace-connections";
 import { integrationAccountHref, integrationSettingsHref } from "@/lib/integration-navigation";
 import type { Credential } from "@/lib/api/credentials";
+import { WorkerLinkPicker } from "./WorkerLinkPicker";
+import { workerReview } from "./worker-review";
 import { WorkerCliPreview } from "./WorkerCliPreview";
 import { WorkerResourceReview } from "./WorkerResourceReview";
 import { AwsReleaseFields } from "./AwsReleaseFields";
@@ -48,7 +50,7 @@ export function ManagedReleaseFields({ pricing }: { pricing?: PricingState }) {
   function selectAccount(credentialId: string) {
     if (cloudflare && config.cloudflareRelease) {
       updateConfig({
-        cloudflareRelease: { ...config.cloudflareRelease, credentialId, storage: undefined, events: undefined },
+        cloudflareRelease: { ...config.cloudflareRelease, credentialId, linkedWorker: undefined, storage: undefined, events: undefined },
         hostingRoutes: undefined,
         composeDomainDrafts: undefined,
         hostingHostname: undefined,
@@ -196,6 +198,14 @@ export function ManagedReleaseFields({ pricing }: { pricing?: PricingState }) {
             });
           }}
         />
+      )}
+      {nativeWorker && config.cloudflareRelease && currentId && (
+        <WorkerLinkPicker key={currentId} release={config.cloudflareRelease} locked={locked}
+          ready={!workerReview(config.workerPlan, config.cloudflareRelease.wranglerEnv,
+            config.cloudflareRelease.storage, config.cloudflareRelease.events).blocked}
+          onChange={linkedWorker => {
+            if (config.cloudflareRelease) updateConfig({ cloudflareRelease: { ...config.cloudflareRelease, linkedWorker } });
+          }} />
       )}
       {value.kind === "node" && !nextOnWorkers && !nativeWorker && !!currentId && !connecting && (
         <details>

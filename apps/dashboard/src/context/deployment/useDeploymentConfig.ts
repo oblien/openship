@@ -704,7 +704,7 @@ export function useDeploymentConfig() {
       const kind = next.projectType === "app" ? managedHostingKind(next.framework, workloadOf(next.options)) : undefined;
       if (kind && next.cloudflareRelease && (kind !== next.cloudflareRelease.kind ||
           (next.framework === "cloudflare-worker" ? next.cloudflareRelease.entrypoint :
-            next.cloudflareRelease.wranglerEnv || next.cloudflareRelease.storage || next.cloudflareRelease.events))) {
+            next.cloudflareRelease.linkedWorker || next.cloudflareRelease.wranglerEnv || next.cloudflareRelease.storage || next.cloudflareRelease.events))) {
         next = { ...next, cloudflareRelease: { credentialId: next.cloudflareRelease.credentialId, kind } };
       }
       if (next.awsRelease && usesServiceDeployment(next) && next.awsRelease.kind !== "compose") {
@@ -1015,8 +1015,8 @@ export function useDeploymentConfig() {
           // config edit on an existing project must show the file's CURRENT state.
           configDiagnostics: response.configDiagnostics ?? undefined,
           workerPlan: response.workerPlan,
-          ...(!projectId && sameSource && (prev.cloudflareRelease?.storage || prev.cloudflareRelease?.events) && {
-            cloudflareRelease: { ...prev.cloudflareRelease, storage: undefined, events: undefined },
+          ...(!projectId && sameSource && (prev.cloudflareRelease?.storage || prev.cloudflareRelease?.events || prev.cloudflareRelease?.linkedWorker) && {
+            cloudflareRelease: { ...prev.cloudflareRelease, storage: undefined, events: undefined, linkedWorker: undefined },
           }),
           modeSnapshots: undefined,
           // For an EXISTING project (projectId set — config edit or redeploy)
