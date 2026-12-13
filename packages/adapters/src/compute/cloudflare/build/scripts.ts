@@ -138,6 +138,15 @@ if (!bin) {
     const target = path.join(deps, pkg);
     if (!fs.existsSync(target)) fs.symlinkSync(path.join(tools, "node_modules", pkg), target, "dir");
   }
+  // cf selects its driver from package.json, even when Wrangler resolves.
+  // Declare the fallback only in this container, after workspace installation.
+  const project = pkg();
+  const depsDeclared = { ...project.dependencies, ...project.devDependencies };
+  if (!depsDeclared.wrangler && !depsDeclared["@cloudflare/vite-plugin"]) {
+    project.devDependencies = { ...project.devDependencies, wrangler: "4.173.1" };
+    if (fs.existsSync("package.json")) confined(root, "package.json");
+    fs.writeFileSync("package.json", JSON.stringify(project));
+  }
 }
 const directory = path.resolve(".cloudflare");
 if (fs.existsSync(directory)) {
