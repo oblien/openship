@@ -87,7 +87,7 @@ it("fences Worker intent, upload confirmation and consumer receipts", async () =
   expect(await repo.recordWorkerProgress(id, "org1", attached, attached)).toBe(false);
 });
 
-it("returns a denied Worker change only while its reviewed deployment is still active", async () => {
+it("returns an interrupted Worker change only while its reviewed deployment is still active", async () => {
   const id = "denied-change";
   await seed(id);
   const previous = { credentialId: "cf-test", kind: "node" as const };
@@ -109,7 +109,10 @@ it("returns a denied Worker change only while its reviewed deployment is still a
   };
   expect(await lookup("unverified", "reviewed", "deploying")).toBeUndefined();
   expect(await lookup("unverified")).toEqual(change);
-  expect(await lookup("unconfirmed")).toEqual(change);
+  for (const stage of ["unconfirmed", "configuring", "activating", "verifying"])
+    expect(await lookup(stage)).toEqual(change);
+  expect(await lookup("uploading")).toBeUndefined();
+  expect(await lookup("verified")).toBeUndefined();
   expect(await lookup("unverified", "outdated")).toBeUndefined();
   expect(await lookup("incomplete")).toBeUndefined();
 });

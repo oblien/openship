@@ -3,7 +3,7 @@ import { CloudflareApiError } from "../../../cloudflare-api";
 import type { ManagedReleaseRequest } from "../../managed-release";
 
 export type ReadWorkerConsumers = (projectId: string, resource: string, revision: string) =>
-  Promise<{ deploymentId: string; failedChange?: ManagedReleaseRequest["workerChange"]; consumers: WorkerPublicationProgress["consumers"] } | undefined>;
+  Promise<{ deploymentId: string; versionId?: string; failedChange?: ManagedReleaseRequest["workerChange"]; consumers: WorkerPublicationProgress["consumers"] } | undefined>;
 
 type Stage = WorkerPublicationProgress["stage"];
 type Consumer = NonNullable<WorkerPublicationProgress["consumers"]>[string];

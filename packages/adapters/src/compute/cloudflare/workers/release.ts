@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import { createHash } from "node:crypto";
-import { AppError, eventIdentity, isValidCustomHostname, isWildcardHostname } from "@repo/core";
+import { AppError, eventIdentity, managedDestination, sameManagedDestination, isValidCustomHostname, isWildcardHostname } from "@repo/core";
 import type { WorkerEventApproval, WorkerStorageBinding, WorkerPublicationProgress, WorkerChange } from "@repo/core";
 import { changedWorkerEvents } from "./event-change";
 import { assertWorkerUnchanged, consumerPrefix, consumerReservation, isConsumerTag, workerEvents } from "./events";
@@ -26,11 +26,16 @@ const production = (alias: WorkerAlias) =>
   alias.environment === undefined || alias.environment === "production";
 const conflict = (message: string) => new AppError(message, 409, "HOSTING_DOMAIN_CHANGED");
 
-// Action order is a UI detail. Keep the old and new destinations, decision
-// per secret, active deployment and Cloudflare receipt pinned on retries.
-function orderedChange(change: WorkerChange) {
-  const secretActions = [...(change.secretActions ?? [])].sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
-  return { ...change, secretActions };
+// Storage picks and secret decisions are unordered. Keep event and migration
+// order intact, just as we do for the deployed configuration and event marker.
+function sameChange(left: WorkerChange, right: WorkerChange) {
+  const destination = (cloudflareRelease: WorkerChange["next"]) => managedDestination({ cloudflareRelease })!;
+  const actions = (change: WorkerChange) => new Map((change.secretActions ?? []).map(row => [row.name, row.action]));
+  return left.activeId === right.activeId && left.revision === right.revision &&
+    left.versionId === right.versionId && left.repair === right.repair &&
+    isDeepStrictEqual(actions(left), actions(right)) &&
+    (["previous", "next"] as const).every(key => left[key].entrypoint === right[key].entrypoint &&
+      sameManagedDestination(destination(left[key]), destination(right[key])));
 }
 
 function workerUpload(
@@ -291,15 +296,16 @@ export function managedWorker(
     return finish(id, subdomain, revision, events, journal, storage, progress);
   }
 
-  // A denied verification may leave the new revision serving while the
+  // A failed verification may leave the new revision serving while the
   // database still points at its predecessor. Only resume the identical
   // approved change, with an account-scoped receipt and live version proof.
   async function resolveChange(id: string, tags: string[] | null, saved: Unfinished, change: WorkerPublishOptions["change"]) {
     if (!saved?.failedChange) {
       if (!change || tags?.includes(change.revision)) return change;
-    } else if (change && isDeepStrictEqual(orderedChange(saved.failedChange), orderedChange(change))) {
+    } else if (change && sameChange(saved.failedChange, change)) {
       const versionId = await servingVersion(api, id, saved.revision);
-      return { ...change, revision: saved.revision, versionId, repair: true };
+      if (!saved.versionId || saved.versionId === versionId)
+        return { ...change, revision: saved.revision, versionId, repair: true };
     }
     throw new AppError("The Worker revision changed. Refresh before redeploying.", 409, "WORKER_CHANGE_CONFLICT");
   }

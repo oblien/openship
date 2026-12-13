@@ -1488,14 +1488,14 @@ export function createDeploymentRepo(db: Database, encryption: ConfigurationEncr
       return rows.length > 0;
     },
 
-    // A permission failure can end an execution between consumer creation
-    // and the tag write. Only return proof for the exact still-bound release.
+    // A failed read can end publication after PUT. Only the reviewed active
+    // deployment may authorize a retry. The adapter also checks live traffic.
     async unfinishedWorkerConsumers(organizationId: string, projectId: string, resource: string, revision: string) {
       const [row] = await db.select({
         deploymentId: deployment.id,
         failedChange: sql<import("@repo/core").WorkerChange | null>`case
           when ${deployment.status} = 'failed'
-            and ${deployment.meta} #>> '{cloudflareProgress,stage}' in ('unverified','unconfirmed')
+            and ${deployment.meta} #>> '{cloudflareProgress,stage}' in ('unverified','unconfirmed','configuring','activating','verifying')
             and ${deployment.meta} #>> '{workerChange,activeId}' = ${project.activeDeploymentId}
           then ${deployment.meta}->'workerChange' end`,
         consumers: sql<import("@repo/core").WorkerPublicationProgress["consumers"]>
@@ -1507,11 +1507,11 @@ export function createDeploymentRepo(db: Database, encryption: ConfigurationEncr
         sql`${deployment.meta} #>> '{cloudflareRelease,credentialId}' = ${project.cloudflareCredentialId}`,
         sql`${deployment.meta} #>> '{cloudflareProgress,resource}' = ${resource}`,
         sql`${deployment.meta} #>> '{cloudflareProgress,revision}' = ${revision}`,
-        sql`${deployment.meta} #>> '{cloudflareProgress,stage}' in ('configuring', 'incomplete', 'unverified', 'unconfirmed')`,
+        sql`${deployment.meta} #>> '{cloudflareProgress,stage}' in ('configuring', 'activating', 'verifying', 'incomplete', 'unverified', 'unconfirmed')`,
       )).limit(1);
       if (!row) return;
-      const { failedChange, ...receipt } = row;
-      return failedChange ? { ...receipt, failedChange } : receipt;
+      const { failedChange, versionId, ...receipt } = row;
+      return failedChange ? { ...receipt, failedChange, ...(versionId && { versionId }) } : receipt;
     },
 
     // Compare the whole checkpoint so stale recovery cannot discard a consumer receipt.
@@ -1520,6 +1520,7 @@ export function createDeploymentRepo(db: Database, encryption: ConfigurationEncr
       organizationId: string,
       previous: import("@repo/core").WorkerPublicationProgress | undefined,
       next: import("@repo/core").WorkerPublicationProgress,
+        versionId: sql<string | null>`${deployment.meta} #>> '{cloudflareProgress,versionId}'`,
     ) {
       const { resource, revision, stage } = next;
       if (previous && (previous.resource !== resource || previous.revision !== revision)) return false;
