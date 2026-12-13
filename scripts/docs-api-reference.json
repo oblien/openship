@@ -1164,6 +1164,12 @@
       "description": "Build a selected Git revision in an isolated container and review its Cloudflare CLI requirements. Requires administrator access and runs project code.",
       "route": "POST /api/credentials/:id/worker-preview"
     },
+    "credentials.cloudflareInventory": {
+      "page": "credentials",
+      "section": "Operations",
+      "description": "List one kind of Cloudflare resource for the connected account. Requires administrator access.",
+      "route": "POST /api/credentials/:id/cloudflare-inventory"
+    },
     "credentials.workerStorage": {
       "page": "credentials",
       "section": "Operations",
