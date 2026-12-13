@@ -86,6 +86,7 @@ export interface ManagedReleaseRequest {
     builtArtifact: (domains?: InitialSiteDomains) => Promise<ManagedPublication>,
   ): Promise<ManagedPublication>;
   /** Reserve domain ownership tags on first Worker upload, before any triggers run. */
+  workerChange?: import("@repo/core").WorkerChange;
   workerDomainCount?: number;
   workerJournal?: {
     saved?: WorkerPublicationProgress;

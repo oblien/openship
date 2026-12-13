@@ -14,6 +14,15 @@ export interface CloudflareReleaseDestination {
   events?: WorkerEventApproval;
 }
 
+/** A reviewed change is valid only against the release that was inspected. */
+export interface WorkerChange {
+  previous: CloudflareReleaseDestination;
+  next: CloudflareReleaseDestination;
+  activeId: string;
+  revision: string;
+  versionId: string;
+}
+
 /** Deployment-local progress, independent of the active publication receipt. */
 export interface WorkerPublicationProgress {
   resource: string;
