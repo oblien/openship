@@ -1,15 +1,12 @@
 import { ConflictError, type ProviderImport } from "@repo/core";
 import { cloudflareFetch } from "../../cloudflare-api";
+import { workerReaders, managedScript } from "./workers/scripts";
 import type { ProviderOperation } from "../provider-import";
 
 interface Version {
   id: string;
   number?: number;
   metadata?: { created_on?: string };
-}
-interface Deployment {
-  id: string;
-  versions?: { version_id: string; percentage: number }[];
 }
 interface PagesDeployment {
   id: string;
@@ -54,10 +51,13 @@ export async function cloudflareImportOperations(
     ];
   }
   if (link.kind !== "worker" || link.id === link.name) return [];
-  const path = base + "/workers/scripts/" + slug;
+  const worker = workerReaders(token, base, target);
+  const { path } = worker;
+  if (link.managed || managedScript((await worker.settings()).tags))
+    throw new ConflictError("This Worker is managed by OpenShip.");
   const [versions, deployments] = await Promise.all([
     cloudflareFetch<{ items: Version[] }>(token, path + "/versions?deployable=true"),
-    cloudflareFetch<{ deployments: Deployment[] }>(token, path + "/deployments"),
+    worker.deployments(),
   ]);
   const active = deployments.deployments[0];
   if (!active || active.id !== link.revision) throw new ConflictError("Refresh the Worker.");

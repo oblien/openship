@@ -1,6 +1,7 @@
 import type { CloudflareInventoryRequest, CloudflareInventory } from "@repo/contracts";
 import { AppError } from "@repo/core";
 import { cloudflareFetch, cloudflareList } from "../../../cloudflare-api";
+import { listWorkerScripts } from "./scripts";
 import { workerStorage } from "./storage";
 
 type Row = Record<string, unknown>;
@@ -27,10 +28,8 @@ export async function cloudflareInventory(
     case "D1": case "KV": case "R2": case "Queue":
       return { items: await workerStorage(account, token).manage({ action: "list", kind }) };
     case "Worker":
-      return { items: (await all("workers/scripts")).map(row => ({
-        id: field(row.id), name: field(row.id),
-        managed: Array.isArray(row.tags) && row.tags.some(tag => typeof tag === "string" && tag.startsWith("openship-")),
-      })) };
+      return { items: (await listWorkerScripts(token, "/accounts/" + account))
+        .map(({ id, name, managed }) => ({ id, name, managed })) };
     case "DurableObject":
       return { items: (await list("workers/durable_objects/namespaces")).map(row => ({
         id: field(row.id), name: field(row.class ?? row.name ?? row.id), worker: row.script ? field(row.script) : undefined,

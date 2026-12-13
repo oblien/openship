@@ -2,15 +2,10 @@ import { createHash } from "node:crypto";
 import { AppError, mapConcurrent, type CloudflareReleaseDestination, type WorkerEventApproval, type WorkerChange } from "@repo/core";
 import type { ExistingWorkerReview } from "@repo/contracts";
 import { cloudflareFetch, cloudflareList } from "../../../cloudflare-api";
+import { workerReaders, managedScript, type WorkerBinding as Binding } from "./scripts";
 import { currentDeployment } from "./delivery";
-import type { WorkerAlias } from "./index";
 
 export type WorkerLink = NonNullable<CloudflareReleaseDestination["linkedWorker"]>;
-type Binding = { name: string; type: string; id?: string; namespace_id?: string; bucket_name?: string; queue_name?: string; jurisdiction?: string };
-type Settings = {
-  tags?: string[]; bindings?: Binding[]; migration_tag?: string; tail_consumers?: unknown[];
-  limits?: unknown; placement?: { mode?: string }; logpush?: boolean; assets?: unknown;
-};
 type Queue = {
   queue_name: string;
   consumers?: { type: string; script_name?: string }[];
@@ -51,12 +46,13 @@ async function workerRoutes(account: string, token: string, name: string) {
 export async function readExistingWorker(account: string, token: string, name: string) {
   checkScriptName(name);
   const base = "/accounts/" + account;
-  const path = base + "/workers/scripts/" + name;
+  const worker = workerReaders(token, base, name);
+  const { path } = worker;
   const [settings, deployment, routes, aliases, triggers, queues, namespaces, patterns, workflows] = await Promise.all([
-    cloudflareFetch<Settings>(token, path + "/settings"),
+    worker.settings(),
     currentDeployment(token, path),
-    cloudflareFetch<{ enabled: boolean; previews_enabled: boolean }>(token, path + "/subdomain"),
-    cloudflareList<WorkerAlias>(token, base + "/workers/domains?service=" + name),
+    worker.subdomain(),
+    worker.domains(),
     cloudflareFetch<{ schedules: { cron: string }[] }>(token, path + "/schedules"),
     cloudflareList<Queue>(token, base + "/queues"),
     cloudflareList<{ script?: string }>(token, base + "/workers/durable_objects/namespaces", 50),
@@ -68,7 +64,7 @@ export async function readExistingWorker(account: string, token: string, name: s
       !Array.isArray(settings.bindings) || !Array.isArray(triggers.schedules) ||
       typeof routes.enabled !== "boolean" || typeof routes.previews_enabled !== "boolean") throw incomplete();
   const blocked = new Set<string>();
-  if (tags.some(tag => tag.startsWith("openship-"))) blocked.add("OpenShip");
+  if (managedScript(tags)) blocked.add("OpenShip");
   const { current, restore } = deployment;
   const [route] = current.versions;
   if (current.versions.length !== 1 || route.percentage !== 100 || restore) blocked.add("deployment");

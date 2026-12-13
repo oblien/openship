@@ -2,14 +2,10 @@ import { AppError } from "@repo/core";
 import type { DeliveryTopology } from "@repo/contracts";
 import { cloudflareFetch } from "../../../cloudflare-api";
 import { assertWorkerPausable, assertWorkerUnchanged } from "./events";
+import { workerDeployments } from "./scripts";
 import type { WorkerTransport } from "./index";
 
 type Release = { project: string; kind: "static" | "node"; url: string };
-interface Deployment {
-  id: string;
-  versions: { version_id: string; percentage: number }[];
-  annotations?: Record<string, string>;
-}
 
 const changed = () =>
   new AppError(
@@ -48,10 +44,7 @@ async function pauseVersion(token: string, path: string) {
 }
 
 export async function currentDeployment(token: string, path: string) {
-  const { deployments } = await cloudflareFetch<{ deployments: Deployment[] }>(
-    token,
-    path + "/deployments",
-  );
+  const { deployments } = await workerDeployments(token, path);
   const current = deployments?.[0];
   if (!current?.id || !current.versions?.length) throw changed();
   const message = current.annotations?.["workers/message"];

@@ -21,7 +21,7 @@ const kind = Type.Union(
 );
 const region = Type.Optional(Type.String({ minLength: 1, maxLength: 32 }));
 const selection = { connectionId: id, provider, kind, region };
-const resource = { id, name: text, status: text, detail: optional, revision: optional };
+const resource = { id, name: text, status: text, detail: optional, revision: optional, managed: Type.Optional(Type.Boolean()) };
 const dataKind = Type.Union([
   Type.Literal("rds"),
   Type.Literal("elasticache"),

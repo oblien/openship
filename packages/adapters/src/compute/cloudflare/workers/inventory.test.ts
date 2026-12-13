@@ -1,4 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
+import { cloudflareImports } from "../import";
 import { cloudflareInventory } from "./inventory";
 
 const account = "a".repeat(32);
@@ -44,4 +45,20 @@ it("lists workflows without assuming that every owner is visible", async () => {
   ] })));
   const result = await cloudflareInventory(account, "token", { kind: "Workflow" });
   expect(result.items).toEqual([{ id: "unknown", name: "unknown" }, { id: "known", name: "known", worker: "web" }]);
+});
+
+it("uses the same stable IDs across paginated account browsing and imports", async () => {
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    const page = new URL(url).searchParams.get("page");
+    return Response.json({ success: true, result_info: { total_pages: 2, total_count: 2 },
+      result: [{ id: "web-" + page, tag: "id-" + page, tags: ["private", "openship-site-123"] }] });
+  }));
+  const inventory = await cloudflareInventory(account, "token", { kind: "Worker" });
+  const imported = await cloudflareImports(account, "token").list("worker");
+  expect(inventory.items).toEqual([
+    { id: "id-1", name: "web-1", managed: true },
+    { id: "id-2", name: "web-2", managed: true },
+  ]);
+  expect(imported).toMatchObject(inventory.items);
+  expect(JSON.stringify(imported)).not.toContain("private");
 });
