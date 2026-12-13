@@ -10,6 +10,7 @@ export const CloudflareReleaseDestinationSchema = Type.Object(
     linkedWorker: Type.Optional(Type.Object({
       name: Type.String({ pattern: "^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$" }),
       version: Type.String({ minLength: 1, maxLength: 128 }),
+      secrets: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 256 }), { maxItems: 256, uniqueItems: true })),
       fingerprint: Type.String({ pattern: "^[a-f0-9]{64}$" }),
     }, { additionalProperties: false })),
     wranglerEnv: Type.Optional(Type.String({ pattern: "^[a-zA-Z0-9_][a-zA-Z0-9_-]{0,63}$" })),

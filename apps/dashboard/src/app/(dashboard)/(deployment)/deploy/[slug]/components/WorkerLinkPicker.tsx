@@ -75,7 +75,11 @@ export function WorkerLinkPicker({ release, locked, ready, onChange }: {
           {!!mismatch?.length && <p role="alert">{copy.matchBindings} {mismatch.map(row => row.name).join(", ")}</p>}
           <p>{copy.linkWarning}</p>
           <Button type="button" disabled={!ready || !!mismatch?.length || !!live.blocked.length || failed}
-            onClick={() => select({ name: live.name, fingerprint: live.fingerprint, version: live.version })}>
+            onClick={() => {
+              const secrets = live.bindings.filter(row => row.type === "secret_text").map(row => row.name);
+              select({ name: live.name, fingerprint: live.fingerprint, version: live.version,
+                ...(secrets.length && { secrets }) });
+            }}>
             {copy.approveLink}
           </Button>
         </>

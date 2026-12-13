@@ -38,7 +38,7 @@ export type ManagedDestination = NonNullable<ReturnType<typeof managedDestinatio
 export function sameManagedDestination(left: ManagedDestination, right: ManagedDestination) {
   if (left.provider === "cloudflare" && right.provider === "cloudflare") {
     const identity = (value: CloudflareReleaseDestination) =>
-      JSON.stringify([value.linkedWorker?.name, value.linkedWorker?.version, value.linkedWorker?.fingerprint, value.wranglerEnv, (value.storage ?? []).map(row =>
+      JSON.stringify([value.linkedWorker?.name, value.linkedWorker?.version, value.linkedWorker?.fingerprint, value.linkedWorker?.secrets, value.wranglerEnv, (value.storage ?? []).map(row =>
         [row.kind, row.binding, row.target, row.createdAt, row.sourceId, row.sourceName]).sort()]);
     if (identity(left) !== identity(right) || eventIdentity(left.events) !== eventIdentity(right.events)) return false;
   }
