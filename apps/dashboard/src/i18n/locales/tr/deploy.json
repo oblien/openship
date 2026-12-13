@@ -1,5 +1,6 @@
 {
   "workerPlan": {
+    "reviewDeploy": "Worker değişikliklerini incele ve dağıt",
     "clearChoices": "Seçimleri temizle",
     "changeWarning": "Değişiklikleri inceleyin. Kaldırılan depolama Cloudflare üzerinde kalır. Tüketici değişiklikleri işlemeyi kesintiye uğratabilir.",
     "approveChanges": "Değişiklikleri onayla",

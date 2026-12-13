@@ -1,5 +1,6 @@
 {
   "workerPlan": {
+    "reviewDeploy": "Review and deploy Worker changes",
     "clearChoices": "Clear selections",
     "changeWarning": "Review these deployment changes. Removed storage stays in Cloudflare. Changing consumers can interrupt processing.",
     "approveChanges": "Approve changes",

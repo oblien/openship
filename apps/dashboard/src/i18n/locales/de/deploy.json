@@ -1,5 +1,6 @@
 {
   "workerPlan": {
+    "reviewDeploy": "Worker-Änderungen prüfen und bereitstellen",
     "clearChoices": "Auswahl löschen",
     "changeWarning": "Deployment prüfen. Entfernte Speicher bleiben in Cloudflare. Änderungen an Consumern können die Verarbeitung unterbrechen.",
     "approveChanges": "Änderungen bestätigen",

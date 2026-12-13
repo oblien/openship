@@ -1,5 +1,6 @@
 {
   "workerPlan": {
+    "reviewDeploy": "مراجعة تغييرات Worker ونشرها",
     "clearChoices": "مسح الاختيارات",
     "changeWarning": "راجع التغييرات. يبقى التخزين في Cloudflare بعد إلغاء الربط. قد يؤدي تغيير المستهلكين إلى انقطاع المعالجة.",
     "approveChanges": "الموافقة على التغييرات",

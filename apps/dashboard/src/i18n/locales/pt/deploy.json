@@ -1,5 +1,6 @@
 {
   "workerPlan": {
+    "reviewDeploy": "Revisar e implantar alterações do Worker",
     "clearChoices": "Limpar seleção",
     "changeWarning": "Confira as alterações. O armazenamento desvinculado permanece na Cloudflare. Alterar consumidores pode interromper o processamento.",
     "approveChanges": "Aprovar alterações",
