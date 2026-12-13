@@ -190,6 +190,7 @@
     "routeHint": "Deine Dienste bleiben privat, bis Routen eingerichtet sind. Füge ihre Domains im Tab Domains des Projekts hinzu oder prüfe sie dort.",
     "title": "Ihr Stack wird migriert",
     "queued": "In Warteschlange…",
+    "preparingMove": "Ziel wird vorbereitet…",
     "adopting": "OpenShip-Projekt wird erstellt…",
     "moving_data": "Volume-Daten werden auf das Ziel verschoben…",
     "deploying": "Wird auf dem Zielserver bereitgestellt…",

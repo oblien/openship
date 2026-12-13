@@ -127,6 +127,7 @@
   "run": {
     "title": "Teknoloji yığınınız taşınıyor",
     "queued": "Sıraya alındı…",
+    "preparingMove": "Hedef hazırlanıyor…",
     "adopting": "OpenShip projesi oluşturuluyor…",
     "moving_data": "Disk birimi verileri hedefe taşınıyor…",
     "deploying": "Hedef sunucuya dağıtılıyor…",

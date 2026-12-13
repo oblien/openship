@@ -127,6 +127,7 @@
   "run": {
     "title": "Migrating your stack",
     "queued": "Queued…",
+    "preparingMove": "Preparing the destination…",
     "adopting": "Creating the OpenShip project…",
     "moving_data": "Moving volume data to the target…",
     "deploying": "Deploying on the target server…",

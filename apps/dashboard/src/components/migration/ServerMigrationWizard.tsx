@@ -247,6 +247,13 @@ function autoMatchCompose(discoveredName: string, composeNames: string[]): strin
   return fuzzy ?? null;
 }
 
+function migrationRunLabels(
+  labels: ReturnType<typeof useI18n>["t"]["migration"]["run"],
+  run: MigrationRun | null,
+): Record<string, string> {
+  return run?.mode === "project_move" ? { ...labels, adopting: labels.preparingMove } : labels;
+}
+
 /**
  * Migrate existing Docker deployment(s) into Openship: pick a server → inspect →
  * organise the discovered stack into one or more PROJECTS (tabs) → migrate.
@@ -1375,14 +1382,10 @@ export function ServerMigrationWizard({
 
   const allDone = Boolean(queue) && completed.length >= (queue?.length ?? 0);
 
-  // Domains land automatically when a migrated service carried a route (a kept
-  // foreign-proxy domain or a free/custom one added in step 3) — those get
-  // applied on verify (see applyRoutes above). Only nag "Add domains" when
-  // NOTHING got a domain; otherwise the stack is already public, so the done
-  // screen leads with "Open project" instead.
-  const anyDomainAssigned = Boolean(
-    queue?.some((it) => it.routesByServiceName && Object.keys(it.routesByServiceName).length > 0),
-  );
+  // Moves keep the existing project's domains. The import queue only knows
+  // about routes explicitly chosen for a newly created project.
+  const showDomainSetup = run?.mode !== "project_move" &&
+    !queue?.some((it) => it.routesByServiceName && Object.keys(it.routesByServiceName).length > 0);
 
   const lastProjectId = () => completed[completed.length - 1]?.projectId ?? run?.projectId;
 
@@ -1672,6 +1675,7 @@ export function ServerMigrationWizard({
 
   // Compact header lives inside the modal shell only; the page route renders its
   // own Jobs-style header above the wizard.
+  const projectHeader = projectRun || origin === "project";
   const modalHeader = (
     <div className="shrink-0 flex items-center justify-between gap-4 px-6 py-4 border-b border-border/60 bg-muted/[0.18]">
       <div className="flex items-center gap-3 min-w-0">
@@ -1680,9 +1684,11 @@ export function ServerMigrationWizard({
         </div>
         <div className="min-w-0">
           <h2 className="text-base font-semibold text-foreground leading-tight">
-            {m.wizard.title}
+            {projectHeader ? t.projectSettings.advanced.migration.title : m.wizard.title}
           </h2>
-          <p className="text-xs text-muted-foreground truncate max-w-3xl">{m.wizard.intro}</p>
+          <p className="text-xs text-muted-foreground truncate max-w-3xl">
+            {projectHeader ? run?.projectName : m.wizard.intro}
+          </p>
         </div>
       </div>
       <button
@@ -1954,14 +1960,14 @@ export function ServerMigrationWizard({
           queueTotal={queue?.length ?? 1}
           completed={completed}
           deployServices={deploy?.services}
-          hasDomains={anyDomainAssigned}
+          showDomainSetup={showDomainSetup}
           progress={progress}
         />
       </div>
       <div className="shrink-0 flex items-center justify-between gap-4 px-6 py-4 border-t border-border/60">
         {run?.status === "awaiting_cutover" || cutoverNeedsRetry ? (
-          <>
-            <span className="text-xs text-muted-foreground flex-1 min-w-0">{cutoverWarning}</span>
+          <div className="flex w-full flex-wrap items-center justify-end gap-3">
+            <span className="min-w-0 flex-[1_1_18rem] text-xs leading-relaxed text-muted-foreground">{cutoverWarning}</span>
             <div className="flex flex-wrap items-center justify-end gap-2">
               {run?.status === "awaiting_cutover" && run.mode === "cross_server" && (
                 <button
@@ -1997,7 +2003,7 @@ export function ServerMigrationWizard({
                 {m.cutover.stopRemove}
               </button>
             </div>
-          </>
+          </div>
         ) : allDone ? (
           <>
             <span />
@@ -2013,15 +2019,15 @@ export function ServerMigrationWizard({
                 type="button"
                 onClick={openProject}
                 className={
-                  anyDomainAssigned
+                  !showDomainSetup
                     ? "inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-primary text-primary-foreground text-sm font-semibold hover:bg-primary/90 transition-all hover:shadow-lg hover:shadow-primary/25 hover:-translate-y-0.5"
                     : "px-4 py-2.5 rounded-xl border border-border text-sm font-medium text-foreground hover:bg-muted transition-colors"
                 }
               >
-                {anyDomainAssigned && <UiIcon name="arrow-right" className="size-4" />}
+                {!showDomainSetup && <UiIcon name="arrow-right" className="size-4" />}
                 {m.run.openProject}
               </button>
-              {!anyDomainAssigned && (
+              {showDomainSetup && (
                 <button
                   type="button"
                   onClick={openDomains}
@@ -2074,7 +2080,7 @@ export function ServerMigrationWizard({
     // keeps the live status, a clean error, and the actions pinned in view.
     if (inProgress) {
       const queueTotal = queue?.length ?? 1;
-      const runText = m.run as Record<string, string>;
+      const runText = migrationRunLabels(m.run, run);
       const runStatus = run?.status ?? "queued";
       const awaiting = runStatus === "awaiting_cutover";
       const cutoverAction = awaiting || cutoverNeedsRetry;
@@ -2188,7 +2194,7 @@ export function ServerMigrationWizard({
               </p>
             ) : done ? (
               <>
-                {!anyDomainAssigned && (
+                {showDomainSetup && (
                   <button
                     type="button"
                     onClick={openDomains}
@@ -2202,12 +2208,12 @@ export function ServerMigrationWizard({
                   type="button"
                   onClick={openProject}
                   className={
-                    anyDomainAssigned
+                    !showDomainSetup
                       ? "inline-flex w-full items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-primary text-primary-foreground text-sm font-semibold hover:bg-primary/90 transition-colors"
                       : "w-full px-4 py-2.5 rounded-xl border border-border text-sm font-medium text-foreground hover:bg-muted transition-colors"
                   }
                 >
-                  {anyDomainAssigned && <UiIcon name="arrow-right" className="size-4" />}
+                  {!showDomainSetup && <UiIcon name="arrow-right" className="size-4" />}
                   {m.run.openProject}
                 </button>
                 <button
@@ -2361,7 +2367,7 @@ export function ServerMigrationWizard({
                 queueTotal={queueTotal}
                 completed={completed}
                 deployServices={deploy?.services}
-                hasDomains={anyDomainAssigned}
+                showDomainSetup={showDomainSetup}
                 progress={progress}
               />
             </div>
@@ -3133,7 +3139,7 @@ export function MigrationProgress({
   queueTotal,
   completed,
   deployServices,
-  hasDomains,
+  showDomainSetup,
   progress,
 }: {
   run: MigrationRun | null;
@@ -3143,15 +3149,13 @@ export function MigrationProgress({
   queueTotal: number;
   completed: Array<{ name: string; projectId?: string | null; warning?: string | null }>;
   deployServices?: Array<{ name: string; status: string; error?: string }>;
-  /** True when at least one migrated service got a domain — suppresses the
-   *  "not public yet, add a domain" hint (the stack is already reachable). */
-  hasDomains?: boolean;
+  showDomainSetup: boolean;
   /** Live data-move progress (bytes streamed) during moving_data. */
   progress?: TransferProgress | null;
 }) {
   const { t } = useI18n();
   const m = t.migration;
-  const runText = m.run as Record<string, string>;
+  const runText = migrationRunLabels(m.run, run);
   const status: MigrationStatus = run?.status ?? "queued";
   /**
    * Show per-line times only once the run is OVER.
@@ -3248,7 +3252,7 @@ export function MigrationProgress({
                 : m.run.succeeded}
             </span>
           </div>
-          {!hasDomains && (
+          {showDomainSetup && (
             <p className="px-1 text-xs leading-relaxed text-muted-foreground/80">
               {m.run.routeHint}
             </p>

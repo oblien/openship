@@ -190,6 +190,7 @@
     "routeHint": "配置路由之前，服务保持私有。请在项目的“域名”标签页中添加或检查域名。",
     "title": "正在迁移您的技术栈",
     "queued": "排队中…",
+    "preparingMove": "正在准备目标环境…",
     "adopting": "正在创建 OpenShip 项目…",
     "moving_data": "正在将卷数据移动到目标服务器…",
     "deploying": "正在目标服务器上部署…",
