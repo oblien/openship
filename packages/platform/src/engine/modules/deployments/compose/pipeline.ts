@@ -52,7 +52,7 @@ import {
   type LifecycleContext,
 } from "../deployment-lifecycle";
 import type { DeployableService } from "../../../lib/deployable-service";
-import { webhookProxyTarget } from "../../../config/index";
+import { webhookRouteOptions } from "../../../lib/webhook-route";
 
 import { buildComposeImages } from "./build.service";
 import { ServiceCutoverRecoveryError } from "./cutover-recovery";
@@ -461,12 +461,7 @@ export async function executeComposePipeline(opts: ComposePipelineOpts): Promise
       onArtifactActivationStart: () => {
         artifactActivationStarted = true;
       },
-      routeOptions: project.webhookDomain
-        ? {
-            webhookDomain: project.webhookDomain,
-            webhookProxy: webhookProxyTarget,
-          }
-        : undefined,
+      routeOptions: webhookRouteOptions(project.webhookDomain, hostPortTarget),
       signal: opts.signal,
     });
   } catch (err) {

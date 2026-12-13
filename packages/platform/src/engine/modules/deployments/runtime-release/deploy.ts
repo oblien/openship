@@ -44,7 +44,7 @@ import {
   usesHostLoopbackUpstream,
 } from "../../../lib/upstream-url";
 import { compileProjectRoutingFields } from "../../../lib/project-routing-fields";
-import { webhookProxyTarget } from "../../../config/index";
+import { webhookRouteOptions } from "../../../lib/webhook-route";
 import { resolveDeploymentRuntime } from "../../../lib/deployment-runtime";
 import { isRealContainerRef } from "../../../lib/container-ref";
 import { ensureRoutingReady } from "../../../lib/edge-reconcile";
@@ -1303,9 +1303,7 @@ async function executeServerDeploy(phase: DeployPhaseInputs, deployConfig: Deplo
       routing: createProjectRouteRegistrar(project, routing, hostname => routedHostnames.push(hostname)),
       ssl: deploySsl,
       routeOptions: {
-        ...(project.webhookDomain
-          ? { webhookDomain: project.webhookDomain, webhookProxy: webhookProxyTarget }
-          : {}),
+        ...webhookRouteOptions(project.webhookDomain, phase.hostPortTarget),
         ...(proxySettings ? { proxy: proxySettings } : {}),
         // The project's vercel.json rules. Required, not optional: registerRoute REPLACES
         // the vhost, so without them this deploy DELETES any redirects/headers/cleanUrls a
