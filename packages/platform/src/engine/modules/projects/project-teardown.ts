@@ -382,6 +382,17 @@ async function teardownProjectLocked(
       recordOnly = !server.workspaceId;
     }
 
+    // Refuse known event conflicts while the deletion claim is still reversible.
+    // No cancellations, webhook removal or persistent deletion fence yet.
+    const release = project.cloudflareRelease;
+    if (release?.events) {
+      const { resolveCloudAccount } = await import("../credentials/cloud-account");
+      const { capabilities } = await resolveCloudAccount(ctx.organizationId, release.credentialId);
+      if (capabilities.provider !== "cloudflare")
+        throw new AppError("The Cloudflare connection is unavailable.", 409);
+      await capabilities.checkReleaseRemoval(project.id, release.events);
+    }
+
     // ── Step 1: Cancel in-flight work (force=true or forceOrphan). ───────
     // Cancellation only requests/records the stop here. Runtime cleanup happens
     // after confirmed worker quiescence below; record-only then skips that later
@@ -945,7 +956,9 @@ async function stepRuntimeCleanup(
         if (!(await repos.project.beginDeletionCleanup(project.id, message)))
           throw new Error("Project cleanup is no longer claimed.");
       };
-      if(kind==="compose") await capabilities.removeRelease(project.id, kind, onProgress, wipeVolumes);
+      if (capabilities.provider === "cloudflare")
+        await capabilities.removeRelease(project.id, project.cloudflareRelease?.events);
+      else if (kind === "compose") await capabilities.removeRelease(project.id, kind, onProgress, wipeVolumes);
       else await capabilities.removeRelease(project.id, kind, onProgress);
       push({ step: "runtime_cleanup", status: "ok", details: "Removed the managed application and its provider resources." });
     } catch (error) {

@@ -1,4 +1,4 @@
-import { managedDestination, sameManagedDestination, awsDestinationReady, awsComposeRoutes } from "@repo/core";
+import { type ManagedAppBuildInput, managedAppBuildIssue, workerBuildMessages, cloudflareFrameworkIssue, validateWorkerStorage, managedDestination, sameManagedDestination, awsDestinationReady, awsComposeRoutes } from "@repo/core";
 import { managedReleaseUrls } from "../../lib/managed-release-urls";
 import { isCustomerServer } from "../billing/management.service";
 import { attachedProviderAccount } from "../system/server-view";
@@ -16,7 +16,7 @@ import {
   type Project,
   type Server,
 } from "@repo/db";
-import { DEFAULT_GIT_PROVIDER, isImageUrl, slugify,
+import { DEFAULT_GIT_PROVIDER, isImageUrl, slugify, matchesProjectRepository, normalizeProjectRootDirectory,
   runtimeProjectUpdate,
   isAwsBuildSize,
   supportsAwsBuildMachine,
@@ -84,7 +84,7 @@ import { applyProjectRouting } from "../domains/routing-apply.service";
 import { markRoutingWarning, syncProjectManagedEdge } from "./project-runtime.service";
 import { normalizeStoredPublicEndpoints, publicEndpointHostname } from "../../lib/public-endpoints";
 import { resolveDeploymentEnvironment } from "../deployments/deployment-environment";
-import { projectToClass } from "../deployments/deployment-class";
+import { projectToClass, type ProjectClassInput } from "../deployments/deployment-class";
 import { hasComposeFileSource, isMultiServiceProject } from "../deployments/compose/project-services";
 import { isMaterializedAppRow } from "../services/materialized-app-row";
 import { assertFreeEndpointsAllowed, composeEndpointChanges } from "../../lib/free-domain-guard";
@@ -107,18 +107,39 @@ import { requireOrgServer } from "../../lib/server-target";
 import { resolveCloudProjectServer, requireCloudWorkspace } from "../../lib/cloud-workspace-scope";
 export { resolveProjectDeployTarget } from "./project-deploy-target";
 
+function normalizeFrameworkEdit(value: unknown) {
+  if (value !== null && typeof value !== "string") throw new ValidationError("Choose a valid framework.");
+  return normalizeFramework(value);
+}
+
+function assertWorkerBuild(project: ProjectClassInput & Omit<ManagedAppBuildInput, "source" | "build">) {
+  const classification = projectToClass({ ...project, gitProvider: project.gitProvider ?? DEFAULT_GIT_PROVIDER });
+  const issue = managedAppBuildIssue({ ...project, ...classification });
+  if (issue) throw new ValidationError(workerBuildMessages[issue]);
+}
+
 /**
  * Reject explicitly blank required commands before saving the rest of an edit.
  * Unrelated edits to an incomplete draft remain possible. Service-first projects
  * validate their own recipes at deployment; adding a sidecar does not exempt the app.
  */
-async function assertBuildCommandUpdate(
+async function assertProjectBuildUpdate(
   project: Project,
   changes: Record<string, unknown>,
   incomingCommandOwner?: "project" | "services",
 ) {
-  if (changes.installCommand === undefined && changes.startCommand === undefined) return;
   const next = { ...project, ...changes };
+  const framework = normalizeFramework(next.framework);
+  if (next.cloudflareRelease || framework === "cloudflare-worker") {
+    const issue = cloudflareFrameworkIssue(next.cloudflareRelease, framework, projectToClass(next).workload);
+    if (issue) throw new ValidationError(issue);
+    // The Worker builder bundles the handler without a server start command.
+    if (framework === "cloudflare-worker") {
+      assertWorkerBuild(next);
+      return;
+    }
+  }
+  if (changes.installCommand === undefined && changes.startCommand === undefined) return;
   if (incomingCommandOwner === "services" || isMultiServiceProject(next)) return;
   const missing = missingBuildCommands({
     ...next,
@@ -706,6 +727,12 @@ async function ensureProjectApp(data: ResolvedCreateProjectBody, slug: string, o
   });
 }
 
+interface WorkloadColumns {
+  workloadType: WorkloadType;
+  hasServer: boolean;
+  productionMode: ProductionMode;
+}
+
 /**
  * The workload axis is THREE columns kept in lockstep (issue #538): the explicit
  * `workloadType` (the source of truth — `web` | `worker` | `static`) and its two
@@ -722,7 +749,7 @@ function resolveWorkloadColumns(intent: {
   workloadType?: string | null;
   hasServer?: boolean;
   productionMode?: ProductionMode;
-}): { workloadType: WorkloadType; hasServer: boolean; productionMode: ProductionMode } | null {
+}): WorkloadColumns | null {
   const explicit = toWorkloadType(intent.workloadType);
   // Fold the weaker signals into a workload only when nothing stronger was
   // given. `worker` is NOT reachable from a legacy signal — a portless worker
@@ -762,21 +789,11 @@ function buildProductionProjectInput(
   slug: string,
   routing: ProjectRouteState,
   organizationId: string,
+  workload: WorkloadColumns,
 ): Omit<NewProject, "id"> {
   const source = resolveProjectSource(data);
   const isReleaseImage =
     source.releaseSource !== null && releaseArtifactKind(source.releaseSource) === "image";
-  // Workload triad, resolved once. Absent any axis signal a new project is a web
-  // app (hasServer=true / host) — the historical create default.
-  const workload = resolveWorkloadColumns({
-    workloadType: data.workloadType,
-    hasServer: data.hasServer,
-    productionMode: data.productionMode,
-  }) ?? {
-    workloadType: "web" as WorkloadType,
-    hasServer: true,
-    productionMode: "host" as ProductionMode,
-  };
   return {
     organizationId,
     groupId,
@@ -1019,12 +1036,25 @@ async function validateComposeImport(data: ResolvedCreateProjectBody) {
 async function authorizeHostingPlacement(
   ctx: RequestContext | undefined,
   organizationId: string,
-  binding: Parameters<typeof managedDestination>[0],
+  binding: Parameters<typeof managedDestination>[0] & { framework?: string | null },
+  workload: WorkloadType,
 ) {
+  const issue = cloudflareFrameworkIssue(binding.cloudflareRelease, normalizeFramework(binding.framework), workload);
+  if (issue) throw new ValidationError(issue);
   const hosting = managedDestination(binding);
   if (!hosting) return;
   if (!ctx || ctx.organizationId !== organizationId || (binding.cloudflareRelease && binding.awsRelease))
     throw new ValidationError("Choose a single deployment destination in the active organization.");
+  if (binding.cloudflareRelease) {
+    const { storage, events } = binding.cloudflareRelease;
+    if (events !== undefined) {
+      const { assertWorkerEventApproval } = await import("../compute/cloudflare/approval");
+      assertWorkerEventApproval(events);
+    }
+    if (storage) {
+      validateWorkerStorage(storage);
+    }
+  }
   if (binding.awsRelease && !awsDestinationReady(binding.awsRelease))
     throw new ValidationError("Choose a build machine available for this AWS region and build image.");
   const { authorization } = await import("../../lib/authorization");
@@ -1057,15 +1087,20 @@ async function createProductionProject(
       "A monorepo project requires detected app metadata (monorepoApps). Scan/import the workspace first, or create separate projects for independently managed processes.",
     );
   }
+  // Authorize the same effective workload we persist, including legacy inputs.
+  const workload: WorkloadColumns = resolveWorkloadColumns(data) ?? {
+    workloadType: "web",
+    hasServer: true,
+    productionMode: "host",
+  };
   // A server id is a host-root capability, not an arbitrary foreign key. Verify
   // it through the same org-scoped repository used by deployment preflight,
   // and do it before ensureProjectApp writes anything so a rejected binding is
   // atomic (no orphan project-group row).
   const hosting = managedDestination(data);
-  if (hosting) {
-    if (data.serverId) throw new ValidationError("Choose a single deployment destination.");
-    await authorizeHostingPlacement(ctx, organizationId, data);
-  }
+  if (hosting && data.serverId) throw new ValidationError("Choose a single deployment destination.");
+  await authorizeHostingPlacement(ctx, organizationId, data, workload.workloadType);
+  if (normalizeFramework(data.framework) === "cloudflare-worker") assertWorkerBuild(data);
   const selectedServer = data.serverId ? await requireOrgServer(data.serverId, organizationId) : null;
   assertDestinationRoutingCapabilities(data.routingConfig, { awsRelease: data.awsRelease, cloudflareRelease: data.cloudflareRelease, workspaceId: selectedServer?.workspaceId });
   if (selectedServer && !env.CLOUD_MODE) {
@@ -1157,7 +1192,7 @@ async function createProductionProject(
 
   try {
     const created = await repos.project.create(
-      buildProductionProjectInput(app.id, data, slug, routing, organizationId),
+      buildProductionProjectInput(app.id, data, slug, routing, organizationId, workload),
       access,
     );
     await persistProjectRouteState(created.id, routing.publicEndpoints);
@@ -1665,6 +1700,18 @@ export async function ensureProject(data: EnsureProjectBody, organizationId: str
     if (!existing || !next || !sameManagedDestination(existing, next) || existing.entrypoint !== next.entrypoint)
       throw new ConflictError("This project already has a different destination. Choose a new project name.");
   }
+  // Slug and branch alone can match a Worker from another repository or
+  // monorepo app. Never merge a fresh import into that project's settings.
+  if (project?.cloudflareRelease && !data.projectId &&
+      (project.framework === "cloudflare-worker" || normalizeFramework(data.framework) === "cloudflare-worker")) {
+    const sameRepo = matchesProjectRepository(project, {
+      provider: data.gitProvider, namespace: data.gitOwner ?? null, name: data.gitRepo ?? null,
+    });
+    const sameRoot = normalizeProjectRootDirectory(project.rootDirectory ?? "") ===
+      normalizeProjectRootDirectory(data.rootDirectory);
+    if (!sameRepo || !sameRoot)
+      throw new ConflictError("This Worker uses a different source. Choose a new project name.");
+  }
   if (project && options?.mustCreate)
     throw new ConflictError("A project with this name already exists. Choose another name for the import.");
   // A second tab may have deployed while this wizard was open. Check the
@@ -1698,7 +1745,7 @@ export async function ensureProject(data: EnsureProjectBody, organizationId: str
     if (project.awsRelease && data.awsRelease) {
       if (data.awsRelease.kind === "compose") {
         await validateComposeImport(data);
-        await authorizeHostingPlacement(ctx, organizationId, data);
+        await authorizeHostingPlacement(ctx, organizationId, data, projectToClass(project).workload);
       }
       const { buildSize, buildCache, pageCache, compose } = data.awsRelease;
       update.awsRelease = { ...project.awsRelease,
@@ -1782,7 +1829,7 @@ export async function ensureProject(data: EnsureProjectBody, organizationId: str
     } else if (data.projectType === "services" && data.services?.length) {
       incomingCommandOwner = "services";
     }
-    await assertBuildCommandUpdate(project, update, incomingCommandOwner);
+    await assertProjectBuildUpdate(project, update, incomingCommandOwner);
 
     // Validate explicit route changes before saving any of the accompanying
     // field edits. In particular, ensure must not silently accept a refused URL.
@@ -2007,7 +2054,7 @@ async function updateProjectUnlocked(
     // either (deriving it from an owner/repo we don't apply would desync it).
     if (GIT_SOURCE_IDENTITY_KEYS.has(key)) continue;
     if (PROJECT_IDENTITY_KEYS.has(key)) continue;
-    if (raw[key] !== undefined) update[key] = raw[key];
+    if (raw[key] !== undefined) update[key] = key === "framework" ? normalizeFrameworkEdit(raw[key]) : raw[key];
   }
   if (data.iconUrl !== undefined) {
     const iconUrl = typeof data.iconUrl === "string" ? data.iconUrl.trim() || null : data.iconUrl;
@@ -2016,7 +2063,7 @@ async function updateProjectUnlocked(
   }
   Object.assign(update, runtimeProjectUpdate(p, update));
   assertRuntimeVersionTarget({ ...p, ...update });
-  await assertBuildCommandUpdate(p, update);
+  await assertProjectBuildUpdate(p, update);
   if (data.runtimeInstallCommand !== undefined) update.runtimeInstallCommand = data.runtimeInstallCommand?.trim() || null;
   // A rename changes the DISPLAY NAME only — `slug` is deliberately NOT
   // recomputed. The slug is this project's infrastructure identity, not a label:
@@ -2256,7 +2303,7 @@ export async function createProjectEnvironment(
   const base = await repos.project.findById(projectId);
   assertResourceInOrg(base, "Project", organizationId, projectId);
   if (base.providerImport) throw new ConflictError("Linked projects are read-only.");
-  await authorizeHostingPlacement(ctx, organizationId, base);
+  await authorizeHostingPlacement(ctx, organizationId, base, projectToClass(base).workload);
   if (base.workspaceId) {
     const { authorization } = await import("../../lib/authorization");
     const { requireWorkspaceServer } = await import("../../lib/cloud-workspace-scope");
@@ -2985,7 +3032,7 @@ export async function updateOptions(
   if (options.productionPort !== undefined) update.port = options.productionPort;
   if (options.packageManager !== undefined) update.packageManager = options.packageManager;
   if (options.buildImage !== undefined) update.buildImage = options.buildImage;
-  if (options.framework !== undefined) update.framework = options.framework;
+  if (options.framework !== undefined) update.framework = normalizeFrameworkEdit(options.framework);
   // Workload axis — same single choke point as the update path above (#538).
   const optWorkload = resolveWorkloadColumns({
     workloadType: options.workloadType as string | null | undefined,
@@ -3010,7 +3057,7 @@ export async function updateOptions(
 
   Object.assign(update, runtimeProjectUpdate(p, options));
   assertRuntimeVersionTarget({ ...p, ...update });
-  await assertBuildCommandUpdate(p, update);
+  await assertProjectBuildUpdate(p, update);
 
   // Persist the canonical config FIRST, then reconcile routes (best-effort) on a
   // port change. Ordering the project write before route-sync means a route-sync
