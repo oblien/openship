@@ -19,11 +19,18 @@ it("does not verify a read-only recovery until every retired consumer is gone", 
   const tags = ["after", eventMarker({ config: { triggers: { crons: [] } }, queues: [] }), consumerReceipt(queue.id, row)];
   const api = { token: "test", account: "account", inspect: async () => tags,
     name: () => "web", script: () => "/script" } as unknown as WorkerTransport;
+  const consumers = [row];
   const fetch = vi.fn(async (url: string, init: RequestInit) => {
     expect(init.method).toBeUndefined();
-    return Response.json({ success: true, result: url.endsWith("/schedules") ? { schedules: [] } : [row] });
+    return Response.json({ success: true, result: url.endsWith("/schedules") ? { schedules: [] } : consumers });
   });
   vi.stubGlobal("fetch", fetch);
   const events = changedWorkerEvents(api, "id", tags, change, true, vi.fn(), publicationJournal("web", "after"));
-  await expect(events.verify("after")).rejects.toThrow(/retired consumer/);
+  consumers.length = 0;
+  await expect(events.verify("after")).rejects.toThrow(/retired consumer cleanup/);
+  tags.pop();
+  consumers.push(row);
+  await expect(events.verify("after")).rejects.toThrow(/still attached/);
+  consumers.length = 0;
+  await expect(events.verify("after")).resolves.toBeUndefined();
 });

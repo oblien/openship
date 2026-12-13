@@ -70,11 +70,8 @@ export function changedWorkerEvents(
       const replace = upcoming.some(row => row.id === queue.id);
       // A completed replacement can be present after a process restart.
       if (replace && journal.consumer(queue.id)) continue;
-      if (change.repair && replace && rows.length === 1 && proof === consumerReceipt(queue.id, rows[0])) {
-        const desired = upcoming.find(row => row.id === queue.id)!;
-        if (Object.entries(JSON.parse(desired.settings)).every(([key, value]) => rows[0].settings?.[key] === value))
-          continue;
-      }
+      // A remote receipt proves ownership, not that this change created it.
+      // In particular, omitting a setting must restore the provider default.
       if (rows.length) {
         const [row] = rows;
         if (rows.length !== 1 || !row.consumer_id || row.type !== "worker" ||
@@ -116,9 +113,17 @@ export function changedWorkerEvents(
     await next.verify(revision);
     if (await schedules() !== newCrons) throw conflict("Cloudflare could not confirm schedule changes.");
     for (const queue of retired) {
-      if (upcoming.some(row => row.id === queue.id)) continue; // verified by next.verify
+      if (upcoming.some(row => row.id === queue.id)) {
+        if (!journal.consumer(queue.id))
+          throw conflict("Cannot confirm the replacement queue consumer. Redeploy to finish setup.");
+        continue; // next.verify checked the journal against the live subscription.
+      }
       const url = "/accounts/" + api.account + "/queues/" + queue.id + "/consumers";
       const rows = await cloudflareList<Consumer>(api.token, url);
+      const current = await api.inspect(id);
+      if (!current?.includes(revision) || !current.includes(marker) ||
+          current.some(tag => tag.startsWith(consumerPrefix(queue.id)) || tag === consumerReservation(queue.id)))
+        throw conflict("Cannot confirm retired consumer cleanup. Redeploy to finish setup.");
       if (rows.some(row => row.script_name === api.name(id)))
         throw conflict("A retired consumer is still attached to the Worker.");
     }
