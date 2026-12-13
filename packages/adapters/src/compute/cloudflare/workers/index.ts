@@ -6,6 +6,7 @@ import { machineName } from "../../machine";
 import type { CloudflareBuildOutput } from "../build";
 import type { ProvisionLock } from "../../../types";
 import { CloudflareApiError, cloudflareFetch, cloudflareList } from "../../../cloudflare-api";
+import type { ReadWorkerConsumers } from "./publication";
 import { managedWorker } from "./release";
 
 type WorkerAsset = CloudflareBuildOutput["assets"][number];
@@ -170,12 +171,12 @@ function workerTransport(account: string, token: string) {
       method: "POST",
       body: JSON.stringify({ enabled: true, previews_enabled: false }),
     });
-  const enabled = async (id: string) => {
+  const routingStatus = async (id: string) => {
     const state = await cloudflareFetch<{ enabled: boolean; previews_enabled: boolean }>(
       token,
       script(id) + "/subdomain",
     );
-    return state?.enabled === true && state.previews_enabled === false;
+    return { serving: state?.enabled === true, previewsDisabled: state?.previews_enabled === false };
   };
   const upload = (id: string, body: FormData) =>
     cloudflareFetch(token, script(id), {
@@ -197,13 +198,15 @@ function workerTransport(account: string, token: string) {
     attach,
     detach,
     enable,
-    enabled,
+    routingStatus,
     upload,
   };
 }
 export type WorkerTransport = ReturnType<typeof workerTransport>;
 
-export function cloudflareWorkers(account: string, token: string, domains: WorkerDomainAccess) {
+export function cloudflareWorkers(
+  account: string, token: string, domains: WorkerDomainAccess, readConsumers?: ReadWorkerConsumers,
+) {
   const transport = workerTransport(account, token);
   const {
     ownerTag,
@@ -220,7 +223,7 @@ export function cloudflareWorkers(account: string, token: string, domains: Worke
   const accountApi = {
     kind: "worker" as const,
     account,
-    managed: managedWorker(transport, domains),
+    managed: managedWorker(transport, domains, readConsumers),
     async verify() {
       await subdomain();
     },

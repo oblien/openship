@@ -1,6 +1,7 @@
 import { AppError } from "@repo/core";
 import type { DeliveryTopology } from "@repo/contracts";
 import { cloudflareFetch } from "../../../cloudflare-api";
+import { assertWorkerPausable } from "./events";
 import type { WorkerTransport } from "./index";
 
 type Release = { project: string; kind: "static" | "node"; url: string };
@@ -59,6 +60,30 @@ async function currentDeployment(token: string, path: string) {
   return { current, restore };
 }
 
+// Script tags establish ownership, but a rollback or split deployment can
+// change the code serving traffic without changing the script's settings.
+export async function servingVersion(api: WorkerTransport, id: string, revision: string, pinned?: string) {
+  const { current } = await currentDeployment(api.token, api.script(id));
+  const [route] = current.versions;
+  if (current.versions.length !== 1 || route?.percentage !== 100 || !route.version_id)
+    throw new AppError("Confirm a single Worker version serves all traffic in Cloudflare.", 409, "HOSTING_RELEASE_MISMATCH");
+  const versionId = route.version_id;
+  if (pinned) {
+    if (versionId !== pinned) throw changed();
+    return versionId;
+  }
+  // The script PUT may lose its reply. Resolve the version from the active
+  // deployment and prove it belongs to this upload before saving its ID.
+  const version = await cloudflareFetch<{ id: string; annotations?: Record<string, string> }>(
+    api.token,
+    "/accounts/" + api.account + "/workers/workers/" + api.name(id) + "/versions/" + encodeURIComponent(versionId),
+  );
+  if (version?.id !== versionId || version.annotations?.["workers/tag"] !== revision)
+    throw new AppError("Cloudflare could not confirm the uploaded Worker version. Check deployments before retrying.",
+      409, "HOSTING_RELEASE_MISMATCH");
+  return versionId;
+}
+
 export function workerDelivery(
   api: WorkerTransport,
   key: (project: string) => string,
@@ -70,7 +95,8 @@ export function workerDelivery(
     async setEnabled(release: Release, enabled: boolean) {
       const id = key(release.project);
       const path = script(id);
-      await active(id, new URL(release.url).hostname);
+      const tags = await active(id, new URL(release.url).hostname);
+      if (!enabled) await assertWorkerPausable(token, path, tags);
       const { current, restore } = await currentDeployment(token, path);
       if (current.versions.length !== 1 || current.versions[0].percentage !== 100)
         throw new AppError(

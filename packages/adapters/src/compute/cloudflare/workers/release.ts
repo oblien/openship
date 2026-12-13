@@ -1,15 +1,20 @@
 import { createHash } from "node:crypto";
 import { AppError, isValidCustomHostname, isWildcardHostname } from "@repo/core";
+import type { WorkerEventApproval, WorkerStorageBinding } from "@repo/core";
+import { assertWorkerUnchanged, consumerPrefix, consumerReservation, workerEvents } from "./events";
+import { workerStorage } from "./storage";
 import type { buildCloudflare, CloudflareBuildOutput } from "../build";
 import type { ManagedReleaseRequest, SiteDomainChange } from "../../managed-release";
-import { cloudflareFetch } from "../../../cloudflare-api";
+import { publicationJournal, type PublicationJournal, type ReadWorkerConsumers } from "./publication";
+import { CloudflareApiError, cloudflareFetch } from "../../../cloudflare-api";
 import { workerInvocations } from "./analytics";
-import { workerDelivery } from "./delivery";
+import { servingVersion, workerDelivery } from "./delivery";
 import type { WorkerAlias, WorkerDomainAccess, WorkerTransport } from "./index";
 
 const digest = (value: string) => createHash("sha256").update(value).digest("hex").slice(0, 32);
 const key = (project: string) => "site-" + digest(project);
 const releaseTag = (deploymentId: string) => "openship-rev-" + digest(deploymentId);
+const pendingDomain = "openship-pending-domain-";
 const domainTag = (alias: WorkerAlias) =>
   "openship-domain-" + digest(JSON.stringify([alias.id, alias.zone_id, alias.hostname]));
 // Cloudflare deprecated the environment field. Some responses omit the
@@ -21,14 +26,18 @@ const conflict = (message: string) => new AppError(message, 409, "HOSTING_DOMAIN
 function workerUpload(
   name: string,
   tags: string[],
+  revision: string,
   output: CloudflareBuildOutput,
   runtime: Record<string, string>,
   assets?: string,
+  storage: WorkerStorageBinding[] = [],
+  events?: ReturnType<typeof workerEvents>,
 ) {
   const body = new FormData();
   const { mainModule, modules, compatibilityDate, compatibilityFlags, next, vinext } = output;
   if (!mainModule && !assets) throw new AppError("The build produced no Worker or assets.", 400);
-  const bindings: { type: string; name: string; text?: string; service?: string }[] = [];
+  const bindings: { type: string; name: string; text?: string; json?: unknown; service?: string;
+    id?: string; namespace_id?: string; bucket_name?: string }[] = [];
   for (const part of modules) {
     if (
       !part.name ||
@@ -45,7 +54,20 @@ function workerUpload(
   }
   if (mainModule) {
     if (!body.has(mainModule)) throw new AppError("The Worker entry module is missing.", 400);
-    if (assets) bindings.push({ type: "assets", name: "ASSETS" });
+    const assetName = output.native ? output.native.assets?.binding : "ASSETS";
+    if (assets && assetName) bindings.push({ type: "assets", name: assetName });
+    for (const [name, value] of Object.entries(output.native?.vars ?? {})) {
+      // An explicit runtime secret overrides a same-named config default.
+      if (!Object.hasOwn(runtime, name)) bindings.push(typeof value === "string"
+        ? { type: "plain_text", name, text: value }
+        : { type: "json", name, json: value });
+    }
+    for (const { kind, binding: name, target } of storage) {
+      bindings.push(kind === "D1" ? { type: "d1", name, id: target }
+        : kind === "KV" ? { type: "kv_namespace", name, namespace_id: target }
+        : { type: "r2_bucket", name, bucket_name: target });
+    }
+    if (events) bindings.push(...events.bindings);
     if (next) {
       bindings.push({ type: "images", name: "IMAGES" });
       if (!vinext) bindings.push({ type: "service", name: "WORKER_SELF_REFERENCE", service: name });
@@ -60,6 +82,9 @@ function workerUpload(
     }
   }
   const config = {
+    run_worker_first: output.native?.assets?.run_worker_first,
+    html_handling: output.native?.assets?.html_handling,
+    not_found_handling: output.native?.assets?.not_found_handling,
     ...(output.spa && { not_found_handling: "single-page-application" }),
     ...(vinext && {
       html_handling: "none",
@@ -72,9 +97,12 @@ function workerUpload(
   body.set(
     "metadata",
     JSON.stringify({
-      tags,
+      tags: [...tags, revision],
+      annotations: { "workers/tag": revision },
       compatibility_date: compatibilityDate,
       compatibility_flags: compatibilityFlags,
+      observability: output.native?.observability,
+      ...events?.metadata,
       ...(assets && { assets: { jwt: assets, config } }),
       ...(mainModule && { main_module: mainModule, bindings }),
     }),
@@ -82,10 +110,40 @@ function workerUpload(
   return body;
 }
 
-export function managedWorker(api: WorkerTransport, access: WorkerDomainAccess) {
+export interface WorkerPublishOptions {
+  storage?: WorkerStorageBinding[];
+  approval?: WorkerEventApproval;
+  checkpoint?: ManagedReleaseRequest["workerJournal"];
+  initialDomainCount?: number;
+}
+
+export function managedWorker(
+  api: WorkerTransport, access: WorkerDomainAccess, readConsumers?: ReadWorkerConsumers,
+) {
   const { account, token, name, script } = api;
   const owned = (id: string, tags: string[], alias: WorkerAlias) =>
     alias.service === name(id) && production(alias) && tags.includes(domainTag(alias));
+
+  // This fallback is only for a previously confirmed POST whose tag write
+  // never completed. Normal event checks still compare the remote consumer
+  // ID, script and effective settings before any upload or removal.
+  async function consumerTags(project: string, tags: string[], approval?: WorkerEventApproval) {
+    if (!readConsumers || !approval?.config.queues?.consumers?.length) return tags;
+    const revisions = tags.filter(tag => tag.startsWith("openship-rev-"));
+    if (revisions.length !== 1) return tags;
+    const saved = await readConsumers(project, name(key(project)), revisions[0]);
+    if (!saved?.consumers || releaseTag(saved.deploymentId) !== revisions[0]) return tags;
+    // A recreated consumer can leave the old tag behind. Never accept both
+    // identities. The live ID and effective settings must match the new proof.
+    let result = tags;
+    for (const queue of approval.queues) {
+      const proof = saved.consumers[queue.id]?.proof;
+      const prefix = consumerPrefix(queue.id);
+      if (proof?.startsWith(prefix))
+        result = [...result.filter(tag => !tag.startsWith(prefix) && tag !== consumerReservation(queue.id)), proof];
+    }
+    return result;
+  }
 
   async function active(id: string, domain: string) {
     const [subdomain, tags] = await Promise.all([api.subdomain(), api.inspect(id)]);
@@ -98,36 +156,120 @@ export function managedWorker(api: WorkerTransport, access: WorkerDomainAccess) 
     return tags;
   }
 
-  async function finish(id: string, subdomain: string, revision: string) {
-    try {
-      await api.enable(id);
-    } catch (error) {
-      // A retry after a committed upload may lose the enabling response too.
-      // Reconcile both the remote revision and its actual routing state.
-      const [tags, enabled] = await Promise.all([api.inspect(id), api.enabled(id)]);
-      if (!tags?.includes(revision) || !enabled) throw error;
+  async function finish(
+    id: string,
+    subdomain: string,
+    revision: string,
+    events: ReturnType<typeof workerEvents>,
+    journal: PublicationJournal,
+    storage: WorkerStorageBinding[],
+    progress?: (message: string) => void,
+  ) {
+    const resource = name(id);
+    if (!journal.stage || journal.stage === "uploading") {
+      await journal.advance("configuring");
+      progress?.("Confirming Worker version and triggers");
     }
-    return {
-      url: "https://" + name(id) + "." + subdomain + ".workers.dev",
-      resource: name(id),
-      revision,
-    };
+    const versionId = await journal.confirm(() => servingVersion(api, id, revision, journal.versionId));
+    await journal.pinVersion(versionId);
+    const receipt = { url: "https://" + resource + "." + subdomain + ".workers.dev", resource, revision, versionId };
+
+    async function confirmCurrent() {
+      await servingVersion(api, id, revision, versionId);
+      const tags = await api.inspect(id);
+      if (!tags?.includes(revision))
+        throw new AppError("The published Worker revision changed.", 409, "HOSTING_RELEASE_MISMATCH");
+    }
+
+    const inspectRouting = () => journal.confirm(async () => {
+      const routing = await api.routingStatus(id);
+      await confirmCurrent();
+      return routing;
+    });
+
+    async function incomplete(message: string) {
+      await journal.advance("incomplete");
+      return { ...receipt, setupWarning: "Worker is live, but " + message };
+    }
+
+    const configure = journal.stage === "configuring";
+    let setup = "trigger";
+    try {
+      // Storage can change during the upload, even without a restart.
+      if (storage.length) {
+        setup = "storage";
+        progress?.("Rechecking approved Worker storage");
+        await workerStorage(account, token).verify(storage);
+        setup = "trigger";
+      }
+      if (configure) {
+        await events?.reconcile(revision, () =>
+          journal.confirm(() => servingVersion(api, id, revision, versionId)), progress);
+      }
+      // Both the initial setup and a resumed activation must still have
+      // their approved consumers and schedules before reporting success.
+      await events?.verify(revision);
+    } catch (error) {
+      const rejected = error instanceof CloudflareApiError && !error.retryable;
+      const conflict = error instanceof AppError &&
+        (error.code === "WORKER_EVENT_CONFLICT" || error.code === "WORKER_STORAGE_CONFLICT");
+      if (!rejected && !conflict) throw error;
+      const routing = await inspectRouting();
+      if (!routing.serving) throw error;
+      const previews = routing.previewsDisabled ? "" : " Check preview URL settings in Cloudflare.";
+      return incomplete(setup + " setup is incomplete. " + error.message + previews);
+    }
+    if (configure) await journal.advance("activating");
+
+    let activationError: unknown;
+    if (journal.stage === "activating") {
+      // A version annotation identifies the code. Check the script owner too
+      // before changing public access, even for Workers without event handlers.
+      await journal.confirm(confirmCurrent);
+      progress?.("Enabling workers.dev routing");
+      try {
+        await api.enable(id);
+      } catch (error) {
+        // A lost reply may still mean the route is serving this version.
+        activationError = error;
+      }
+      if (!activationError) await journal.advance("verifying");
+    }
+    if (!activationError) progress?.("Verifying Worker revision and workers.dev routing");
+    const routing = await inspectRouting();
+    if (!routing.serving) {
+      if (activationError) throw activationError;
+      throw new AppError("Check workers.dev routing in Cloudflare.", 409, "WORKER_ROUTING_DISABLED");
+    }
+    if (!routing.previewsDisabled)
+      return incomplete("OpenShip could not confirm preview URLs are disabled. Check preview URL settings in Cloudflare and redeploy.");
+    await journal.advance("verified");
+    return receipt;
   }
 
   // A process crash can leave the upload committed but the URL unrecorded.
   // inspect verifies ownership. Only finish the exact revision that was in
   // flight, without checking out another commit or replacing a newer Worker.
-  async function recover(project: string, deploymentId: string) {
+  async function recover(
+    project: string,
+    deploymentId: string,
+    approval?: WorkerEventApproval,
+    checkpoint?: ManagedReleaseRequest["workerJournal"],
+    progress?: (message: string) => void,
+    storage: WorkerStorageBinding[] = [],
+  ) {
     const id = key(project);
-    const [subdomain, tags] = await Promise.all([api.subdomain(), api.inspect(id)]);
     const revision = releaseTag(deploymentId);
+    const journal = publicationJournal(name(id), revision, checkpoint);
+    const [subdomain, tags] = await journal.confirm(() => Promise.all([api.subdomain(), api.inspect(id)]));
     if (!tags?.includes(revision))
       throw new AppError(
         "Cloudflare could not confirm the interrupted release. Redeploy to try again.",
         409,
         "HOSTING_RELEASE_MISMATCH",
       );
-    return finish(id, subdomain, revision);
+    const events = workerEvents(api, id, tags, approval, editTags, journal);
+    return finish(id, subdomain, revision, events, journal, storage, progress);
   }
 
   async function publish(
@@ -137,11 +279,36 @@ export function managedWorker(api: WorkerTransport, access: WorkerDomainAccess) 
     runtimeEnv: Record<string, string> = {},
     progress?: (message: string) => void,
     measured?: ManagedReleaseRequest["onPhaseMeasured"],
+    options: WorkerPublishOptions = {},
   ) {
+    const { storage = [], approval, checkpoint, initialDomainCount = 0 } = options;
     const id = key(project);
     const [subdomain, existing] = await Promise.all([api.subdomain(), api.inspect(id)]);
     const revision = releaseTag(deploymentId);
+    const journal = publicationJournal(name(id), revision, checkpoint);
+    const ownership = existing && await consumerTags(project, existing, approval);
+    const events = workerEvents(api, id, ownership, approval, editTags, journal);
+    if (events) {
+      if (!output.native || !output.mainModule) throw new AppError("Events require a native Worker.", 400);
+      const names = new Set([...Object.keys(runtimeEnv), ...Object.keys(output.native.vars),
+        output.native.assets?.binding, ...storage.map(row => row.binding)]);
+      if (events.bindings.some(row => names.has(row.name)))
+        throw new AppError("A Worker event binding conflicts with another binding.", 400);
+      progress?.("Checking queues and scheduled triggers");
+      await events.preflight();
+    }
     if (!existing?.includes(revision)) {
+      if (storage.length) {
+        if (!output.native || !output.mainModule)
+          throw new AppError("Storage bindings require a native Worker.", 400);
+        for (const { binding } of storage) {
+          if (Object.hasOwn(runtimeEnv, binding) || Object.hasOwn(output.native.vars, binding) ||
+              output.native.assets?.binding === binding)
+            throw new AppError("A Worker storage binding conflicts with a variable or asset binding.", 400);
+        }
+        progress?.("Checking approved Cloudflare storage bindings");
+        await workerStorage(account, token).verify(storage);
+      }
       let assets: string | undefined;
       if (output.assets.length) {
         const started = performance.now();
@@ -150,7 +317,7 @@ export function managedWorker(api: WorkerTransport, access: WorkerDomainAccess) 
         measured?.("artifactUpload", Math.round(performance.now() - started));
       }
       const started = performance.now();
-      if (assets) {
+      if (assets || events) {
         const current = await api.inspect(id);
         if (JSON.stringify(current?.sort()) !== JSON.stringify(existing?.sort()))
           throw new AppError(
@@ -159,18 +326,39 @@ export function managedWorker(api: WorkerTransport, access: WorkerDomainAccess) 
             "HOSTING_RELEASE_MISMATCH",
           );
       }
-      const tags = (existing ?? [api.ownerTag(id)]).filter((t) => !t.startsWith("openship-rev-"));
-      const body = workerUpload(name(id), [...tags, revision], output, runtimeEnv, assets);
+      // Let Cloudflare evaluate the final tag count before first activation.
+      // Only the immutable domain ID proves ownership. Drop unused slots on redeploy.
+      const tags = (ownership ?? [api.ownerTag(id)]).filter(tag =>
+        !tag.startsWith("openship-rev-") && !tag.startsWith(pendingDomain));
+      if (!existing) {
+        for (let i = 0; i < initialDomainCount; i++) tags.push(pendingDomain + i);
+      }
+      if (events) {
+        if (!tags.includes(events.marker)) tags.push(events.marker);
+        tags.push(...events.reservations);
+      }
+      const body = workerUpload(name(id), tags, revision, output, runtimeEnv, assets, storage, events);
+      await journal.advance("uploading");
       progress?.("Publishing the Worker and its assets");
       try {
         await api.upload(id, body);
       } catch (error) {
-        // Retrying the upload would create another version if only the response was lost.
-        if (!(await api.inspect(id))?.includes(revision)) throw error;
+        // An ambiguous PUT must be inspected, never replayed. If the read
+        // also fails, keep the execution open for the recovery sweep.
+        if (error instanceof CloudflareApiError && !error.retryable) throw error;
+        let current;
+        try {
+          current = await journal.confirm(() => api.inspect(id));
+        } catch (inspection) {
+          if (inspection instanceof CloudflareApiError && inspection.retryable)
+            throw new AppError("Worker upload confirmation is pending.", 503, "MANAGED_RELEASE_PENDING");
+          throw inspection;
+        }
+        if (!current?.includes(revision)) throw error;
       }
       measured?.("edgePublish", Math.round(performance.now() - started));
     }
-    return finish(id, subdomain, revision);
+    return finish(id, subdomain, revision, events, journal, storage, progress);
   }
 
   async function routing(id: string, domain: string) {
@@ -225,7 +413,8 @@ export function managedWorker(api: WorkerTransport, access: WorkerDomainAccess) 
         throw conflict("Cloudflare could not confirm the Worker's custom domain.");
       const marker = domainTag(result);
       try {
-        await editTags(id, [...tags, marker]);
+        const slot = tags.findIndex(tag => tag.startsWith(pendingDomain));
+        await editTags(id, [...tags.filter((_, index) => index !== slot), marker]);
       } catch (error) {
         // The tag PATCH may have succeeded despite a lost response. Otherwise
         // undo only our freshly created route, identified by its immutable ID.
@@ -281,7 +470,7 @@ export function managedWorker(api: WorkerTransport, access: WorkerDomainAccess) 
     });
   }
 
-  async function remove(project: string) {
+  async function removalPlan(project: string, approval?: WorkerEventApproval) {
     const id = key(project);
     const tags = await api.inspect(id);
     if (!tags) return;
@@ -290,18 +479,44 @@ export function managedWorker(api: WorkerTransport, access: WorkerDomainAccess) 
       throw conflict(
         "Detach the independently configured custom domains in Cloudflare before retrying removal.",
       );
-    for (const alias of aliases) {
-      await access.lock(alias.hostname).run(async () => {
-        const current = await api.domainsForHost(alias.hostname);
-        if (!current.length) return;
-        if (current.length !== 1 || !owned(id, tags, current[0]) || current[0].id !== alias.id)
-          throw conflict("The Worker domain changed during cleanup.");
-        await api.detach(alias.id);
-      });
+    const ownership = await consumerTags(project, tags, approval);
+    return { id, tags, aliases, events: workerEvents(api, id, ownership, approval) };
+  }
+
+  async function checkRemoval(project: string, approval?: WorkerEventApproval) {
+    const plan = await removalPlan(project, approval);
+    await plan?.events?.checkRemoval();
+  }
+
+  async function remove(project: string, approval?: WorkerEventApproval) {
+    const plan = await removalPlan(project, approval);
+    if (!plan) return;
+    const { id, tags, aliases, events } = plan;
+    await events?.detach(tags);
+    try {
+      for (const alias of aliases) {
+        await access.lock(alias.hostname).run(async () => {
+          const current = await api.domainsForHost(alias.hostname);
+          if (!current.length) return;
+          if (current.length !== 1 || !owned(id, tags, current[0]) || current[0].id !== alias.id)
+            throw conflict("The Worker domain changed during cleanup.");
+          await assertWorkerUnchanged(api, id, tags);
+          await api.detach(alias.id);
+        });
+      }
+      if ((await api.listDomains(id)).length)
+        throw conflict("Cloudflare is still detaching custom domains.");
+      const current = await api.inspect(id);
+      if (!current) return;
+      if (current.length !== tags.length || !tags.every(tag => current.includes(tag)))
+        throw conflict("The Worker changed during cleanup.");
+      await cloudflareFetch(token, script(id), { method: "DELETE" });
+    } catch (error) {
+      if (!approval?.config.queues?.consumers?.length) throw error;
+      const detail = error instanceof Error ? error.message : "Cloudflare did not confirm removal.";
+      throw new AppError("Queue consumers were detached, but the Worker may still serve requests. " +
+        "Retry project removal. " + detail, 409, "WORKER_CLEANUP_INCOMPLETE");
     }
-    if ((await api.listDomains(id)).length)
-      throw conflict("Cloudflare is still detaching custom domains.");
-    if (await api.inspect(id)) await cloudflareFetch(token, script(id), { method: "DELETE" });
   }
 
   return {
@@ -309,6 +524,7 @@ export function managedWorker(api: WorkerTransport, access: WorkerDomainAccess) 
     recover,
     domains,
     detach,
+    checkRemoval,
     remove,
     delivery: workerDelivery(api, key, active, routing),
     async traffic(project: string, domain: string, from: number, to: number) {
@@ -328,7 +544,10 @@ export function cloudflareManagedReleases(
   return async (request: ManagedReleaseRequest) => {
     if (request.buildCompleted) {
       request.progress("Checking the published Worker revision");
-      await request.publish(() => worker.recover(request.projectId, request.deploymentId));
+      const { projectId, deploymentId, instructions } = request;
+      await request.publish(() => worker.recover(
+        projectId, deploymentId, instructions.events, request.workerJournal, request.progress, instructions.storage,
+      ));
       return;
     }
     const start = new Date().toISOString();
@@ -343,7 +562,15 @@ export function cloudflareManagedReleases(
     signal.throwIfAborted();
     await request.publish(async () => {
       signal.throwIfAborted();
-      return worker.publish(projectId, deploymentId, output, request.runtimeEnv, progress, onPhaseMeasured);
+      return worker.publish(
+        projectId, deploymentId, output, request.runtimeEnv, progress, onPhaseMeasured,
+        {
+          storage: instructions.storage,
+          approval: instructions.events,
+          checkpoint: request.workerJournal,
+          initialDomainCount: request.workerDomainCount,
+        },
+      );
     });
   };
 }
