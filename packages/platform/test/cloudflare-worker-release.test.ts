@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { WorkerPublicationProgress } from "@repo/core";
 import type { CloudflareBuildOutput, WorkerAlias } from "@repo/adapters/compute";
 import { createProvisionLock } from "../src/engine/lib/provision-lock";
 import { cloudflareWorkerAccount } from "../src/engine/modules/compute/cloudflare/workers";
@@ -54,6 +55,14 @@ function fixture() {
     uploads: [] as FormData[],
     cached: false,
     loseUpload: false,
+    loseConfirmation: false,
+    denyConfirmation: false,
+    replaceDuringDomainLookup: false,
+    deploymentReadStatus: 200,
+    replaceOwner: false,
+    schedules: [] as { cron: string }[],
+    bucketStatus: 200,
+    replaceBucketOnUpload: false,
     failUpload: false,
     failedActivation: false,
     enabled: false,
@@ -103,6 +112,12 @@ function fixture() {
         return response(
           remote.records.map((type) => ({ type, name: hostname, content: "192.0.2.1" })),
         );
+      if (path === "/accounts/" + account + "/r2/buckets") {
+        const replaced = remote.replaceBucketOnUpload && remote.uploads.length > 0;
+        return response({ buckets: [{
+          name: "uploads", creation_date: replaced ? "2026-10-01T00:00:00Z" : "2026-09-01T00:00:00Z",
+        }] }, remote.bucketStatus);
+      }
       const base = "/accounts/" + account + "/workers";
       if (path === base + "/subdomain") return response({ subdomain: "fixture" });
       if (path === base + "/domains") {
@@ -111,6 +126,7 @@ function fixture() {
           remote.aliases.push(row);
           return response(row);
         }
+        if (remote.replaceDuringDomainLookup) remote.tags = ["replacement-owner"];
         return response(remote.aliases);
       }
       if (path.startsWith(base + "/domains/") && method === "DELETE") {
@@ -118,10 +134,19 @@ function fixture() {
         remote.aliases = remote.aliases.filter((alias) => !path.endsWith("/" + alias.id));
         return response(null);
       }
+      if (path.startsWith(base + "/workers/" + remote.service + "/versions/")) {
+        const id = path.split("/").at(-1);
+        const index = id === "first" ? 0 : Number(id) - 1;
+        const form = remote.uploads[index];
+        return form ? response({ id, annotations: JSON.parse(String(form.get("metadata"))).annotations }) : response(null, 404);
+      }
       const service = path.split("/scripts/")[1].split("/")[0];
       const script = base + "/scripts/" + service;
-      if (path === script + "/settings")
+      if (path === script + "/settings") {
+        if (remote.denyConfirmation && remote.uploads.length > 1) return response(null, 403);
+        if (remote.loseConfirmation && remote.uploads.length) return response(null, 503);
         return remote.tags ? response({ tags: remote.tags }) : response(null, 404);
+      }
       if (path === script + "/assets-upload-session") {
         const { manifest } = payload();
         remote.manifests.push(manifest);
@@ -136,11 +161,17 @@ function fixture() {
         if (remote.failUpload) return response(null, 400);
         const form = init.body as FormData;
         remote.uploads.push(form);
-        remote.tags = JSON.parse(String(form.get("metadata"))).tags;
+        if (remote.uploads.length > 1) remote.deployments.unshift({
+          id: "deployment-" + remote.uploads.length,
+          versions: [{ version_id: String(remote.uploads.length), percentage: 100 }],
+          annotations: {},
+        });
+        remote.tags = remote.replaceOwner ? ["foreign"] : JSON.parse(String(form.get("metadata"))).tags;
         remote.service = service;
         if (remote.loseUpload) throw new Error("Connection lost");
         return response({});
       }
+      if (path === script + "/schedules" && method === "GET") return response({ schedules: remote.schedules });
       if (path === script + "/subdomain") {
         if (method === "GET")
           return response({ enabled: remote.enabled, previews_enabled: remote.previews });
@@ -174,7 +205,7 @@ function fixture() {
       if (path === script + "/deployments") {
         if (method === "POST")
           remote.deployments.unshift({ id: "d-" + remote.deployments.length, ...payload() });
-        return response({ deployments: remote.deployments });
+        return response({ deployments: remote.deployments }, remote.deploymentReadStatus);
       }
       throw new Error("Unexpected request to " + url);
     }),
@@ -192,6 +223,39 @@ function fixture() {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("managed Worker publication", () => {
+  it("refuses to shadow runtime secrets or assets with approved storage before staging assets", async () => {
+    const { worker, remote } = fixture();
+    for (const binding of ["TOKEN", "FILES", "REGION"]) {
+      await expect(worker.publish("project", "one", {
+        ...node, assets: site.assets, native: {
+          compatibilityDate: node.compatibilityDate, compatibilityFlags: node.compatibilityFlags,
+          vars: { REGION: "west" }, assets: { binding: "FILES" },
+        },
+      }, { TOKEN: "runtime-only" }, undefined, undefined,
+      { storage: [{ binding, kind: "KV", target: "a".repeat(32) }] })).rejects.toThrow(/conflicts/);
+    }
+    expect(remote.uploads).toHaveLength(0);
+    expect(remote.assetUploads).toBe(0);
+  });
+  it("publishes native Worker variables, asset routing and runtime overrides", async () => {
+    const { publish, last } = fixture();
+    await publish("native", {
+      ...node, assets: site.assets,
+      native: {
+        compatibilityDate: node.compatibilityDate, compatibilityFlags: node.compatibilityFlags,
+        vars: { REGION: "west", OPTIONS: { size: 5 }, USER_SECRET: "default" },
+        assets: { binding: "FILES", run_worker_first: true },
+      },
+    });
+    const metadata = last();
+    expect(metadata.bindings).toEqual([
+      { type: "assets", name: "FILES" },
+      { type: "plain_text", name: "REGION", text: "west" },
+      { type: "json", name: "OPTIONS", json: { size: 5 } },
+      { type: "secret_text", name: "USER_SECRET", text: "runtime-only" },
+    ]);
+    expect(metadata.assets.config.run_worker_first).toBe(true);
+  });
   it("allows more time for multipart uploads while keeping control requests bounded", async () => {
     const { publish } = fixture();
     const timer = vi.spyOn(globalThis, "setTimeout");
@@ -236,6 +300,129 @@ describe("managed Worker publication", () => {
     );
   });
 
+  it("recovers a bare Worker from upload intent when PUT and confirmation responses are lost", async () => {
+    const { worker, remote } = fixture();
+    const progress: WorkerPublicationProgress[] = [];
+    const save = async (entry: WorkerPublicationProgress) => { progress.push(entry); };
+    remote.loseUpload = remote.loseConfirmation = true;
+    await expect(worker.publish("project", "one", node, {}, undefined, undefined, { checkpoint: { save } }))
+      .rejects.toMatchObject({ code: "MANAGED_RELEASE_PENDING" });
+    expect(progress.map(entry => entry.stage)).toEqual(["uploading"]);
+    remote.loseConfirmation = false;
+    const result = await worker.recover("project", "one", undefined, { saved: progress[0], save });
+    expect(progress.map(entry => entry.stage)).toEqual([
+      "uploading", "configuring", "configuring", "activating", "verifying", "verified",
+    ]);
+    expect(progress.slice(2).every(entry => entry.versionId === "first")).toBe(true);
+    expect(progress.every(entry => entry.revision === result.revision && entry.resource === result.resource)).toBe(true);
+    expect(remote.uploads).toHaveLength(1);
+    expect(remote.activations).toBe(1);
+  });
+
+  it("checks the owner again before activating an uploaded bare Worker", async () => {
+    const { publish, remote } = fixture();
+    remote.replaceOwner = true;
+    await expect(publish("one", node)).rejects.toMatchObject({ code: "COMPUTE_OWNERSHIP" });
+    expect(remote.uploads).toHaveLength(1);
+    expect(remote.activations).toBe(0);
+  });
+
+  it.each([401, 403])("settles a repeated %i after upload without enabling routing or reuploading", async status => {
+    const { worker, remote } = fixture();
+    const progress: WorkerPublicationProgress[] = [];
+    const save = async (entry: WorkerPublicationProgress) => { progress.push(entry); };
+    remote.deploymentReadStatus = status;
+    await expect(worker.publish("project", "one", node, {}, undefined, undefined, { checkpoint: { save } }))
+      .rejects.toMatchObject({ code: "MANAGED_RELEASE_PENDING" });
+    const saved = progress.at(-1)!;
+    expect(saved.stage).toBe("unverified");
+    await expect(worker.recover("project", "one", undefined, { saved, save }))
+      .rejects.toMatchObject({ code: "WORKER_VERIFICATION_DENIED" });
+    expect(remote.activations).toBe(0);
+    expect(remote.uploads).toHaveLength(1);
+  });
+
+  it("blocks first activation if the approved R2 bucket was replaced during upload", async () => {
+    const { worker, remote } = fixture();
+    remote.replaceBucketOnUpload = true;
+    await expect(worker.publish("project", "one", {
+      ...node,
+      native: { compatibilityDate: node.compatibilityDate, compatibilityFlags: node.compatibilityFlags, vars: {} },
+    }, {}, undefined, undefined, { storage: [
+      { kind: "R2", binding: "FILES", target: "uploads", createdAt: "2026-09-01T00:00:00Z" },
+    ] })).rejects.toMatchObject({ code: "WORKER_STORAGE_CONFLICT" });
+    expect(remote.uploads).toHaveLength(1);
+    expect(remote.activations).toBe(0);
+  });
+
+  it("retries storage outages and warns about replaced storage on an already serving release", async () => {
+    const { publish, worker, remote } = fixture();
+    const { resource, revision, versionId } = await publish("one", node);
+    const save = vi.fn(async (_entry: WorkerPublicationProgress) => {});
+    const saved = { resource, revision, versionId, stage: "activating" as const };
+    const recover = () => worker.recover("project", "one", undefined, { saved, save }, undefined, [
+      { kind: "R2", binding: "FILES", target: "uploads", createdAt: "2026-08-01T00:00:00Z" },
+    ]);
+    remote.bucketStatus = 503;
+    await expect(recover()).rejects.toMatchObject({ retryable: true });
+    expect(save).not.toHaveBeenCalled();
+    remote.bucketStatus = 200;
+    await expect(recover()).resolves.toMatchObject({
+      versionId, setupWarning: expect.stringMatching(/storage.*R2 bucket was replaced/),
+    });
+    expect(save).toHaveBeenCalledWith({ ...saved, stage: "incomplete" });
+    expect(remote.activations).toBe(1);
+    expect(remote.uploads).toHaveLength(1);
+  });
+
+  it("keeps a lost upload read-only after a denial and refuses to promote a rollback", async () => {
+    const { worker, remote, publish } = fixture();
+    await publish("one", node);
+    const progress: WorkerPublicationProgress[] = [];
+    const save = async (entry: WorkerPublicationProgress) => { progress.push(entry); };
+    remote.loseUpload = remote.denyConfirmation = true;
+    await expect(worker.publish("project", "two", node, {}, undefined, undefined, { checkpoint: { save } }))
+      .rejects.toMatchObject({ code: "MANAGED_RELEASE_PENDING" });
+    const saved = progress.at(-1)!;
+    expect(saved.stage).toBe("unconfirmed");
+    remote.denyConfirmation = false;
+    remote.deployments.shift();
+    await expect(worker.recover("project", "two", undefined, { saved, save }))
+      .rejects.toMatchObject({ code: "HOSTING_RELEASE_MISMATCH" });
+    expect(remote.uploads).toHaveLength(2);
+    expect(remote.activations).toBe(1);
+    expect(progress.at(-1)).toEqual(saved);
+  });
+
+  it("rechecks Worker ownership before deleting the first custom domain", async () => {
+    const { publish, remote, worker } = fixture();
+    const domain = new URL((await publish()).url).hostname;
+    const { revision } = await worker.domains("project", domain);
+    await worker.domains("project", domain, { hostnames: [hostname], revision });
+    remote.replaceDuringDomainLookup = true;
+    await expect(worker.remove("project")).rejects.toMatchObject({ code: "COMPUTE_OWNERSHIP" });
+    expect(remote.deleted).toEqual([]);
+    expect(remote.aliases).toHaveLength(1);
+  });
+
+  it("resumes verification without enabling the Worker a second time", async () => {
+    const { worker, publish, remote } = fixture();
+    const { resource, revision } = await publish("one", node);
+    const save = vi.fn(async (_entry: WorkerPublicationProgress) => {});
+    const saved = { resource, revision, stage: "verifying" as const };
+    await worker.recover("project", "one", undefined, { saved, save });
+    expect(save).toHaveBeenCalledWith({ resource, revision, versionId: "first", stage: "verified" });
+    expect(remote.activations).toBe(1);
+    await expect(worker.recover("project", "one", undefined, {
+      saved: { ...saved, revision: "other" }, save,
+    })).rejects.toMatchObject({ code: "HOSTING_RELEASE_MISMATCH" });
+    remote.enabled = false;
+    await expect(worker.recover("project", "one", undefined, { saved, save }))
+      .rejects.toMatchObject({ code: "WORKER_ROUTING_DISABLED" });
+    expect(remote.activations).toBe(1);
+    expect(remote.uploads).toHaveLength(1);
+  });
+
   it("does not duplicate a published revision when the workers.dev enable step is retried", async () => {
     const { remote, publish } = fixture();
     remote.failedActivation = true;
@@ -265,11 +452,57 @@ describe("managed Worker publication", () => {
     remote.failedActivation = true;
     await expect(worker.recover("project", "one")).resolves.toEqual(first);
     remote.previews = true;
-    await expect(worker.recover("project", "one")).rejects.toThrow();
+    await expect(worker.recover("project", "one")).resolves.toMatchObject({
+      ...first, setupWarning: expect.stringMatching(/preview URL/),
+    });
     remote.previews = false;
     remote.enabled = false;
     await expect(worker.recover("project", "one")).rejects.toThrow();
     expect(remote.uploads).toHaveLength(1);
+  });
+
+  it("keeps an enabled release visible when preview verification fails", async () => {
+    const { remote, publish } = fixture();
+    remote.previews = true;
+    const result = await publish();
+    expect(result.setupWarning).toMatch(/preview URL/);
+    expect(remote.enabled).toBe(true);
+  });
+
+  it.each(["rollback", "split"])("rejects a %s after pinning before writing a cron", async drift => {
+    const { remote, worker } = fixture();
+    const send = vi.mocked(fetch).getMockImplementation()!;
+    const writes: string[] = [];
+    vi.mocked(fetch).mockImplementation(async (url, init) => {
+      if (String(url).endsWith("/schedules")) {
+        if (init?.method === "PUT") writes.push("cron");
+        // Simulate an external traffic change with unchanged script tags.
+        remote.deployments[0].versions = drift === "rollback"
+          ? [{ version_id: "previous", percentage: 100 }]
+          : [{ version_id: "first", percentage: 90 }, { version_id: "previous", percentage: 10 }];
+      }
+      return send(url, init);
+    });
+    await expect(worker.publish("project", "one", {
+      ...node, native: { compatibilityDate: node.compatibilityDate, compatibilityFlags: [], vars: {} },
+    }, {}, undefined, undefined, { approval: { config: { triggers: { crons: ["0 * * * *"] } }, queues: [] } }))
+      .rejects.toMatchObject({ code: "HOSTING_RELEASE_MISMATCH" });
+    expect(writes).toEqual([]);
+    expect(remote.activations).toBe(0);
+  });
+
+  it("refuses split traffic and an older version despite current script tags", async () => {
+    const { remote, publish, worker } = fixture();
+    const first = await publish();
+    const next = await publish("two");
+    expect(first.versionId).not.toBe(next.versionId);
+    const current = remote.deployments[0];
+    current.versions = [{ version_id: "first", percentage: 10 }, { version_id: "2", percentage: 90 }];
+    await expect(worker.recover("project", "two")).rejects.toMatchObject({ code: "HOSTING_RELEASE_MISMATCH" });
+    current.versions = [{ version_id: "first", percentage: 100 }];
+    await expect(worker.recover("project", "two")).rejects.toThrow(/confirm the uploaded Worker version/);
+    expect(remote.activations).toBe(2);
+    expect(remote.uploads).toHaveLength(2);
   });
 
   it("never enables a missing, superseded or foreign Worker during recovery", async () => {
@@ -340,6 +573,25 @@ describe("managed Worker publication", () => {
     await expect(publish("two", node)).rejects.toThrow();
     expect(remote.tags).toContain(first.revision);
     expect(remote.uploads).toHaveLength(1);
+  });
+
+  it("reserves initial domain tags without mistaking slots for ownership or retaining unused slots", async () => {
+    const { worker, remote, publish } = fixture();
+    const { url } = await worker.publish("project", "one", site, {}, undefined, undefined, {
+      initialDomainCount: 2,
+    });
+    const domain = new URL(url).hostname;
+    const { revision } = await worker.domains("project", domain);
+    const pending = () => remote.tags!.filter(tag => tag.startsWith("openship-pending-domain-"));
+    expect(pending()).toHaveLength(2);
+    expect(remote.tags).toHaveLength(4);
+    await worker.domains("project", domain, { hostnames: [hostname], revision });
+    expect(pending()).toHaveLength(1);
+    expect(remote.tags).toHaveLength(4);
+    await publish("two");
+    expect(pending()).toEqual([]);
+    expect(remote.tags).toHaveLength(3);
+    expect((await worker.domains("project", domain)).aliases).toEqual([hostname]);
   });
 
   it("honors the project mutation guard and locks the same account and hostname for cleanup", async () => {
@@ -436,6 +688,22 @@ describe("managed Worker publication", () => {
       }
     },
   );
+
+  it("allows pause for an explicitly disabled cron list but blocks other event markers", async () => {
+    const { worker, remote } = fixture();
+    const { url } = await worker.publish("project", "one", {
+      ...node, native: { compatibilityDate: node.compatibilityDate, compatibilityFlags: [], vars: {} },
+    }, {}, undefined, undefined, { approval: { config: { triggers: { crons: [] } }, queues: [] } });
+    const release = { project: "project", kind: "node" as const, url };
+    remote.tags!.push("openship-events-other");
+    await expect(worker.delivery.setEnabled(release, false)).rejects.toThrow(/event-driven/);
+    remote.tags!.pop();
+    remote.schedules.push({ cron: "0 * * * *" });
+    await expect(worker.delivery.setEnabled(release, false)).rejects.toThrow(/event-driven/);
+    remote.schedules = [];
+    await worker.delivery.setEnabled(release, false);
+    expect(remote.deployments[0].versions[0].version_id).toBe("paused");
+  });
 
   it("pauses every route with a temporary version and restores the original deployment idempotently", async () => {
     const { worker, remote, publish } = fixture();
