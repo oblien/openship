@@ -6,6 +6,7 @@ import { credentialsApi } from "@/lib/api/credentials";
 import { useI18n } from "@/components/i18n-provider";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { workerOwnerLabel } from "./worker-ownership";
 import { ProviderSection } from "./ProviderLayout";
 
 type Kind = CloudflareInventoryRequest["kind"];
@@ -64,7 +65,12 @@ function Resources({ credentialId, kind }: { credentialId: string; kind: Kind })
       <ul className="max-h-80 divide-y divide-border overflow-auto">
         {matches?.map(row => (
           <li key={row.id} className="py-2.5 [overflow-wrap:anywhere]">
-            <div>{row.name}{row.worker && " · " + row.worker}{row.managed && " · OpenShip"}</div>
+            <div className="flex flex-wrap items-baseline justify-between gap-1">
+              <span>{row.name}{row.worker && " · " + row.worker}</span>
+              {(row.managed || row.ownership) && (
+                <span className="text-xs font-medium">{workerOwnerLabel(row, copy)}</span>
+              )}
+            </div>
             {row.id !== row.name && <code className="text-xs text-muted-foreground">{row.id}</code>}
           </li>
         ))}

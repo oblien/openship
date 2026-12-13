@@ -2,7 +2,8 @@
 
 import { useEffect, useState } from "react";
 import { hasWorkerObjects, type CloudflareReleaseDestination } from "@repo/core";
-import type { ExistingWorkerReview, WorkerPlan } from "@repo/contracts";
+import { workerOwnerLabel } from "@/components/providers/worker-ownership";
+import type { CloudflareInventory, ExistingWorkerReview, WorkerPlan } from "@repo/contracts";
 import { useI18n } from "@/components/i18n-provider";
 import { Button } from "@/components/ui/button";
 import { credentialsApi } from "@/lib/api/credentials";
@@ -21,7 +22,7 @@ export function WorkerLinkPicker({ release, locked, ready, bindings, runtimeName
 }) {
   const copy = useI18n().t.deploy.workerPlan;
   const { credentialId, linkedWorker: link, storage } = release;
-  const [workers, setWorkers] = useState<string[]>();
+  const [workers, setWorkers] = useState<CloudflareInventory["items"]>();
   const [review, show] = useState<ExistingWorkerReview>();
   const [acknowledged, acknowledge] = useState(false);
   const [failed, fail] = useState(false);
@@ -33,7 +34,7 @@ export function WorkerLinkPicker({ release, locked, ready, bindings, runtimeName
     let current = true;
     const error = () => { if (current) fail(true); };
     credentialsApi.cloudflareInventory(credentialId, { kind: "Worker" }).then(({ data }) => {
-      if (current) setWorkers(data.items.filter(row => !row.managed && !row.name.startsWith("os-")).map(row => row.name));
+      if (current) setWorkers(data.items.filter(row => row.managed || !row.name.startsWith("os-")));
     }, error);
     return () => { current = false; };
   }, [credentialId, picking, refresh]);
@@ -73,7 +74,12 @@ export function WorkerLinkPicker({ release, locked, ready, bindings, runtimeName
         <select aria-label={copy.linkWorker} className="h-11 w-full rounded-xl border border-input bg-background px-3" value={name}
           onChange={event => select({ ...pending, name: event.target.value })}>
           <option value="">{workers?.length === 0 ? copy.empty : copy.linkWorker}</option>
-          {workers?.map(value => <option key={value}>{value}</option>)}
+          {workers?.map(row => {
+            const owner = workerOwnerLabel(row, copy);
+            return <option key={row.id} value={row.name} disabled={!!owner}>
+              {row.name}{owner && " · " + owner}
+            </option>;
+          })}
         </select>
       ) : <p className="break-all">{name} · {link.version}</p>}
       {failed && <p role="alert">{copy.inventoryError} Zone Read · Workers Routes Read · Workflows Read · Queues Read</p>}

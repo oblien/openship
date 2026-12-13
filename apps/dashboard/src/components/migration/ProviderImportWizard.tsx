@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { workerOwnerLabel } from "@/components/providers/worker-ownership";
 import { useRouter } from "next/navigation";
 import {
   providerImportOptions,
@@ -150,6 +151,7 @@ export function ProviderImportWizard({
       open(item.projectId);
       return;
     }
+    if (item.managed) return;
     const current = sourceFor(group);
     if (!isProviderProjectKind(current.kind)) return;
     setBusy(item.id);
@@ -554,7 +556,7 @@ export function ProviderImportWizard({
                       <button
                         key={item.id}
                         type="button"
-                        disabled={disabled}
+                        disabled={disabled || (item.managed && !item.projectId)}
                         onClick={() => void inspect(item)}
                         className="group flex w-full items-center gap-4 rounded-xl px-2 py-4 text-start hover:bg-muted/40 focus-visible:ring-2 focus-visible:ring-ring"
                       >
@@ -567,8 +569,8 @@ export function ProviderImportWizard({
                             </span>
                           )}
                         </span>
-                        <span className="max-w-[30%] truncate text-xs text-muted-foreground">
-                          {item.projectId ? copy.linked : item.status}
+                        <span className="max-w-[40%] text-xs text-muted-foreground [overflow-wrap:anywhere]">
+                          {workerOwnerLabel(item, t.deploy.workerPlan) ?? (item.projectId ? copy.linked : item.status)}
                         </span>
                         {busy === item.id ? (
                           <Icon name="spinner" className="size-4 animate-spin" />

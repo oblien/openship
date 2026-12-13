@@ -171,7 +171,10 @@ it("compares variable and asset binding types without reloading the list on sele
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const host = document.createElement("div");
   const root = createRoot(host);
-  const items = ["one", "two"].map(name => ({ name, id: name }));
+  const items = [
+    ...["one", "two"].map(name => ({ name, id: name })),
+    { name: "claimed", id: "stable", ownership: "import" as const, managed: true },
+  ];
   const list = vi.spyOn(credentialsApi, "cloudflareInventory").mockResolvedValue({ data: { items } });
   const bindings = [{ name: "TEXT", type: "plain_text" as const }, { name: "DATA", type: "json" as const },
     { name: "PUBLIC", type: "assets" as const }];
@@ -189,6 +192,9 @@ it("compares variable and asset binding types without reloading the list on sele
     await act(async () => render("two", true));
     expect(list).toHaveBeenCalledTimes(1);
     expect(host.querySelector('[role="alert"]')).toBeNull();
+    const taken = host.querySelector<HTMLOptionElement>('option[value="claimed"]');
+    expect(taken?.disabled).toBe(true);
+    expect(taken?.textContent).toContain(baseDictionary.deploy.workerPlan.importOwner);
     await act(async () => render("two", true, ["TEXT"]));
     expect(host.querySelector('[role="alert"]')?.textContent).toContain("TEXT");
   } finally {

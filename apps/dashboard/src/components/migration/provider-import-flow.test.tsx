@@ -662,3 +662,11 @@ it("bounds a large account scan and labels an incomplete inventory", async () =>
   expect(host.textContent).toContain("Show more");
   expect(api.discover.mock.calls.some(([input]) => input.page?.scope === "south")).toBe(false);
 });
+
+it("opens a Git-owned Worker instead of starting another import", async () => {
+  api.inventory.mockResolvedValue([{ ...worker, projectId: "git", ownership: "git" }]);
+  await render();
+  await click("Git deployment");
+  expect(api.push).toHaveBeenCalledWith("/projects/git/overview");
+  expect(api.review).not.toHaveBeenCalled();
+});
