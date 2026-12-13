@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import type { CloudflareReleaseDestination } from "@repo/core";
+import { hasWorkerObjects, type CloudflareReleaseDestination } from "@repo/core";
 import type { ExistingWorkerReview } from "@repo/contracts";
 import { useI18n } from "@/components/i18n-provider";
 import { Button } from "@/components/ui/button";
@@ -48,7 +48,8 @@ export function WorkerLinkPicker({ release, locked, ready, onChange }: {
   if (!link) return locked ? null :
     <Button type="button" variant="secondary" onClick={() => select(pending)}>{copy.linkWorker}</Button>;
   const live = picking && review?.name === name ? review : undefined;
-  const mismatch = live?.bindings.filter(row => row.target && !storage?.some(item =>
+  const hasObjects = hasWorkerObjects(release);
+  const mismatch = live?.bindings.filter(row => row.type !== "queue" && row.target && !storage?.some(item =>
     item.binding === row.name && types[item.kind] === row.type && item.target === row.target));
   return (
     <div className="space-y-3 rounded-lg border p-3 text-sm">
@@ -76,10 +77,11 @@ export function WorkerLinkPicker({ release, locked, ready, onChange }: {
             {live.bindings.map(row => (
               <li key={row.name}>
                 {row.name} · {row.type} {row.target}
-                {row.target && <> → {storage?.find(item => item.binding === row.name)?.target ?? "–"}</>}
+                {row.type !== "queue" && row.target && <> → {storage?.find(item => item.binding === row.name)?.target ?? "–"}</>}
               </li>
             ))}
           </ul>
+          {hasObjects && <p role="alert">{copy.unsupported} · Durable Objects</p>}
           {!!live.blocked.length && <p role="alert">{copy.unsupported} · {live.blocked.join(", ")}</p>}
           {!!mismatch?.length && <p role="alert">{copy.matchBindings} {mismatch.map(row => row.name).join(", ")}</p>}
           <p>{copy.linkWarning}</p>
@@ -87,7 +89,7 @@ export function WorkerLinkPicker({ release, locked, ready, onChange }: {
             <input type="checkbox" checked={acknowledged} onChange={e => acknowledge(e.target.checked)} />
             {copy.routeCoverage}
           </label>
-          <Button type="button" disabled={!acknowledged || !ready || !!mismatch?.length || !!live.blocked.length || failed}
+          <Button type="button" disabled={hasObjects || !acknowledged || !ready || !!mismatch?.length || !!live.blocked.length || failed}
             onClick={() => {
               const secrets = live.bindings.filter(row => row.type === "secret_text").map(row => row.name);
               select({ name: live.name, fingerprint: live.fingerprint, version: live.version,
