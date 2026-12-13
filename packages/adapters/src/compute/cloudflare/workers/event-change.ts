@@ -37,6 +37,13 @@ export function changedWorkerEvents(
   const next = workerEvents(api, id, recovering ? tags : uploadTags, after, save, journal)!;
 
   async function preflight() {
+    if (change.repair) {
+      const live = await schedules();
+      if (!tags.includes(marker) || (live !== oldCrons && live !== newCrons))
+        throw conflict("The incomplete Worker no longer matches the approved transition.");
+      await next.preflight(tags, new Set(retired.map(item => item.id)));
+      return;
+    }
     const previous = workerEvents(api, id, tags, before);
     await previous?.verify(change.revision);
     if (await schedules() !== oldCrons)
@@ -63,6 +70,11 @@ export function changedWorkerEvents(
       const replace = upcoming.some(row => row.id === queue.id);
       // A completed replacement can be present after a process restart.
       if (replace && journal.consumer(queue.id)) continue;
+      if (change.repair && replace && rows.length === 1 && proof === consumerReceipt(queue.id, rows[0])) {
+        const desired = upcoming.find(row => row.id === queue.id)!;
+        if (Object.entries(JSON.parse(desired.settings)).every(([key, value]) => rows[0].settings?.[key] === value))
+          continue;
+      }
       if (rows.length) {
         const [row] = rows;
         if (rows.length !== 1 || !row.consumer_id || row.type !== "worker" ||
@@ -84,20 +96,33 @@ export function changedWorkerEvents(
         await save(id, remaining);
       }
     }
-    if (oldCrons !== newCrons && await schedules() !== newCrons) {
-      await guard();
-      if (await schedules() !== oldCrons) throw conflict("An unreviewed schedule is active.");
-      try {
-        await cloudflareFetch(api.token, path, {
-          method: "PUT", body: JSON.stringify(crons.map(cron => ({ cron }))),
-        });
-      } catch (error) {
-        if (await schedules() !== newCrons) throw error;
+    await next.reconcile(revision, confirm, progress, async () => {
+      if (oldCrons !== newCrons && await schedules() !== newCrons) {
+        await guard();
+        if (await schedules() !== oldCrons) throw conflict("An unreviewed schedule is active.");
+        try {
+          await cloudflareFetch(api.token, path, {
+            method: "PUT", body: JSON.stringify(crons.map(cron => ({ cron }))),
+          });
+        } catch (error) {
+          if (await schedules() !== newCrons) throw error;
+        }
       }
-    }
-    if (await schedules() !== newCrons) throw conflict("Cloudflare could not confirm schedule changes.");
-    await next.reconcile(revision, confirm, progress);
+      if (await schedules() !== newCrons) throw conflict("Cloudflare could not confirm schedule changes.");
+    });
   }
 
-  return { ...next, preflight, reconcile };
+  async function verify(revision: string) {
+    await next.verify(revision);
+    if (await schedules() !== newCrons) throw conflict("Cloudflare could not confirm schedule changes.");
+    for (const queue of retired) {
+      if (upcoming.some(row => row.id === queue.id)) continue; // verified by next.verify
+      const url = "/accounts/" + api.account + "/queues/" + queue.id + "/consumers";
+      const rows = await cloudflareList<Consumer>(api.token, url);
+      if (rows.some(row => row.script_name === api.name(id)))
+        throw conflict("A retired consumer is still attached to the Worker.");
+    }
+  }
+
+  return { ...next, preflight, reconcile, verify };
 }

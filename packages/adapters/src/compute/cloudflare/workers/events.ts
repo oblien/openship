@@ -157,11 +157,12 @@ export function workerEvents(
 
   async function reconcile(
     revision: string, confirmServing: () => Promise<unknown>, progress?: (message: string) => void,
+    replaceSchedules?: () => Promise<void>,
   ) {
     // Upload can outlast a queue rename or a schedule edit. Even on first
     // publish the script now exists, so check schedules with fresh ownership.
     let current = await currentTags(revision);
-    await preflight(current);
+    await preflight(current, replaceSchedules ? new Set() : undefined);
 
     // Script tags can survive a rollback. Check traffic as well as ownership
     // immediately before each write, outside the lost-reply handlers.
@@ -205,6 +206,11 @@ export function workerEvents(
       }
       current = await currentTags(revision);
       if (!current.includes(proof)) throw conflict("Could not confirm queue consumer ownership.");
+    }
+    if (replaceSchedules) {
+      await verifyConsumers(revision);
+      await replaceSchedules();
+      return;
     }
     if (schedules?.length) progress?.("Registering Worker schedules");
     if (schedules?.length && !await scheduled()) {
