@@ -193,6 +193,7 @@ export interface ScanProjectResponse {
   rootEnv?: PrepareProjectResponse["rootEnv"];
   openshipEnvKeys?: PrepareProjectResponse["openshipEnvKeys"];
   configDiagnostics?: PrepareProjectResponse["configDiagnostics"];
+  workerPlan?: PrepareProjectResponse["workerPlan"];
 }
 
 /** A route_rule row as returned by the API. */

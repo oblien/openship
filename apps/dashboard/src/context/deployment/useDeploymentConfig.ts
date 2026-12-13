@@ -59,10 +59,57 @@ import { createProjectEnvEditState, type ProjectEnvEditState } from "@/lib/proje
 import { normalizeSubdomain } from "@/utils/subdomain";
 import { useDefaultDomainType } from "@/context/CloudContext";
 
+import { draftSourceKey } from "./draft-source";
 import { monorepoAppFromScan, reconcileMonorepoApps, normalizeAppRoot } from "./monorepo-config";
 import { snapshotComposeServices } from "./compose-service-payload";
 
 type PersistedProject = Record<string, any> | null;
+
+function projectPlacement(project: NonNullable<PersistedProject>) {
+  const rawTarget = project.deployTarget;
+  const savedTarget: DeployTarget | null =
+    rawTarget === "cloud" || rawTarget === "server" || rawTarget === "local" || rawTarget === "cluster" || rawTarget === "aws" || rawTarget === "cloudflare"
+      ? rawTarget
+      : null;
+  const savedServerId = typeof project.serverId === "string" ? project.serverId : null;
+  // Carried with the id, not derived later: the progress screens name the target
+  // machine, and with only an id they fell back to the bare word "Server" — which
+  // is the one fact a wizard-driven deploy can't recover from anything else on the
+  // page. The API already resolves it (`server.name || server.sshHost`).
+  const savedServerName =
+    typeof project.serverName === "string" && project.serverName ? project.serverName : null;
+  const savedWorkspaceId = typeof project.workspaceId === "string" ? project.workspaceId : undefined;
+  const hasSavedServer = savedTarget === "server" || (savedTarget === "cloud" && !!savedWorkspaceId);
+  const savedPlacement = savedTarget ? {
+    deployTarget: savedTarget,
+    savedDraft: project.savedDraft,
+    activeAwsRoutes: project.activeAwsRoutes,
+    awsRelease: savedTarget === "aws" ? project.awsRelease ?? undefined : undefined,
+    cloudflareRelease: savedTarget === "cloudflare" ? project.cloudflareRelease ?? undefined : undefined,
+    workspaceId: savedWorkspaceId,
+    serverId: hasSavedServer ? savedServerId ?? undefined : undefined,
+    serverName: hasSavedServer ? savedServerName ?? undefined : undefined,
+  } : {};
+  return { savedTarget, savedPlacement };
+}
+
+// Config-only visits have no checkout. Project the locked approvals into the
+// review UI only for this view. A real scan must supply its own plan, even
+// when the selected branch has removed its Wrangler file.
+function savedWorkerPlan(release: DeploymentConfig["cloudflareRelease"]): DeploymentConfig["workerPlan"] {
+  if (!release?.wranglerEnv && !release?.storage?.length && !release?.events) return;
+  return {
+    file: "",
+    environments: [{
+      environment: release.wranglerEnv ?? "",
+      resources: (release.storage ?? []).map(({ kind, binding, sourceId, sourceName }) => ({
+        kind, binding, id: sourceId, name: sourceName, action: "reference",
+      })),
+      events: release.events?.config,
+      invalid: [], conflicts: [], unsupported: [],
+    }],
+  };
+}
 
 interface PreparedConfigArgs {
   provider?: string;
@@ -305,7 +352,7 @@ function buildPreparedOptions(response: PrepareProjectResponse): DeploymentConfi
     ? declaredWorkload === "web"
     : response.productionMode
       ? response.productionMode !== "static"
-      : response.projectType === "docker" || !!response.startCommand;
+      : response.stack === "cloudflare-worker" || response.projectType === "docker" || !!response.startCommand;
   // A worker keeps its explicit type; web/static are equally described by
   // hasServer, so derive (null) rather than pin a redundant value.
   const workloadType: WorkloadType | undefined =
@@ -655,7 +702,9 @@ export function useDeploymentConfig() {
     // Existing projects have an immutable destination and runtime kind.
     if (!next.projectId && (next.cloudflareRelease || next.awsRelease)) {
       const kind = next.projectType === "app" ? managedHostingKind(next.framework, workloadOf(next.options)) : undefined;
-      if (kind && next.cloudflareRelease && kind !== next.cloudflareRelease.kind) {
+      if (kind && next.cloudflareRelease && (kind !== next.cloudflareRelease.kind ||
+          (next.framework === "cloudflare-worker" ? next.cloudflareRelease.entrypoint :
+            next.cloudflareRelease.wranglerEnv || next.cloudflareRelease.storage || next.cloudflareRelease.events))) {
         next = { ...next, cloudflareRelease: { credentialId: next.cloudflareRelease.credentialId, kind } };
       }
       if (next.awsRelease && usesServiceDeployment(next) && next.awsRelease.kind !== "compose") {
@@ -846,8 +895,18 @@ export function useDeploymentConfig() {
         preparedContext,
         routingState,
       );
+      // The wizard can stay mounted across imports. Two missing IDs alone
+      // cannot establish that a new scan belongs to the current draft.
+      const gitProvider = args.provider ?? project?.gitProvider;
+      const sameSource = projectId
+        ? prev.projectId === projectId
+        : !prev.projectId && draftSourceKey(prev) === draftSourceKey({
+            gitProvider, owner, repo: repoName, localPath, uploadSessionId, options: runtimeConfig.options,
+          });
+      const sameDraft = sameSource && args.preserveDraftSettings;
       const sourceEnv = mergePreparedSourceEnv(
-        prev.envVars,
+        // Saved projects already have their own rows from seedLoadedProjectEnv.
+        projectId || sameSource ? prev.envVars : [],
         response.rootEnv,
         response.openshipEnvKeys,
       );
@@ -856,7 +915,21 @@ export function useDeploymentConfig() {
         ...service,
         publicEndpoints: service.publicEndpoints?.map(createPublicEndpoint),
       }));
-      const sameDraft = args.preserveDraftSettings && prev.projectId === projectId;
+      // An existing project's picker is locked. Load its actual destination
+      // on direct Git visits too. Branch rescans have no project payload and
+      // retain the current placement, never the previous project's credentials.
+      const placement = project?.deployTarget === "cloudflare" || project?.deployTarget === "aws"
+        ? projectPlacement(project).savedPlacement
+        : !sameSource && (prev.deployTarget === "cloudflare" || prev.deployTarget === "aws")
+          ? { deployTarget: DEFAULT_CONFIG.deployTarget, cloudflareRelease: undefined, awsRelease: undefined }
+          : {};
+      // A branch can introduce Wrangler on a project whose destination is
+      // locked. Keep the detection visible but require a compatible framework.
+      const framework = projectId && project?.framework ? project.framework
+        : projectId && sameDraft && prev.framework === "cloudflare-worker" && prev.cloudflareRelease
+          ? prev.framework : preparedContext.detectedStack;
+      const workerMismatch = projectId && framework === "cloudflare-worker" &&
+        !(project ? project.cloudflareRelease : sameSource && prev.cloudflareRelease);
       const savedDraft = project?.savedDraft ?? (sameDraft && prev.savedDraft);
       const savedImagesOnly = project?.savedImagesOnly ?? (sameDraft && prev.savedImagesOnly);
       return normalizePreparedConfig(
@@ -876,6 +949,7 @@ export function useDeploymentConfig() {
             hostingDnsReplacement: undefined,
             routingDnsConnections: undefined,
           }),
+          ...placement,
           ...(project?.awsRelease?.kind === "compose" && {
             deployTarget: "aws",
             awsRelease: sameDraft && savedDraft && prev.savedDraft &&
@@ -887,7 +961,7 @@ export function useDeploymentConfig() {
           }),
           repo: repoName,
           owner,
-          gitProvider: args.provider ?? project?.gitProvider,
+          gitProvider,
           localPath,
           uploadSessionId,
           projectName: project?.name || repoName,
@@ -900,13 +974,13 @@ export function useDeploymentConfig() {
           composeDefaults: preparedContext.composeDefaults,
           singleAppCandidate: preparedContext.singleAppCandidate,
           monorepoApps:
-            args.preserveDraftSettings &&
+            sameDraft &&
             prev.projectType === "monorepo" &&
             preparedContext.projectType === "monorepo"
               ? reconcileMonorepoApps(prev.monorepoApps ?? [], preparedContext.monorepoApps ?? [])
               : preparedContext.monorepoApps,
           monorepoWorkspace:
-            args.preserveDraftSettings &&
+            sameDraft &&
             prev.projectType === "monorepo" &&
             preparedContext.projectType === "monorepo"
               ? (prev.monorepoWorkspace ?? preparedContext.monorepoWorkspace)
@@ -926,7 +1000,7 @@ export function useDeploymentConfig() {
           readiness: projectId
             ? (project?.readiness ?? undefined)
             : (response.readiness ?? undefined),
-          githubChecks: args.preserveDraftSettings ? prev.githubChecks : project?.githubChecks ?? undefined,
+          githubChecks: sameDraft ? prev.githubChecks : project?.githubChecks ?? undefined,
           // A saved empty list is an explicit opt-out; a rescan must not enable
           // database-changing commands that the operator already disabled.
           releaseCommands: projectId
@@ -940,14 +1014,17 @@ export function useDeploymentConfig() {
           // the scan just observed in the repo, not a value the operator owns, so a
           // config edit on an existing project must show the file's CURRENT state.
           configDiagnostics: response.configDiagnostics ?? undefined,
+          workerPlan: response.workerPlan,
+          ...(!projectId && sameSource && (prev.cloudflareRelease?.storage || prev.cloudflareRelease?.events) && {
+            cloudflareRelease: { ...prev.cloudflareRelease, storage: undefined, events: undefined },
+          }),
           modeSnapshots: undefined,
           // For an EXISTING project (projectId set — config edit or redeploy)
           // prefer the SAVED framework so a fresh re-detection can't silently
           // rewrite it on save. Fall back to detection for a brand-new deploy
           // (or if the saved value is somehow missing). detectedFramework stays
           // the fresh detection for informational/UI purposes.
-          framework:
-            projectId && project?.framework ? project.framework : preparedContext.detectedStack,
+          framework: workerMismatch ? "unknown" : framework,
           detectedFramework:
             preparedContext.detectedStack === "unknown" ? null : preparedContext.detectedStack,
           buildStrategy: normalizeBuildStrategy(
@@ -987,7 +1064,7 @@ export function useDeploymentConfig() {
           branchPage: branchPage ?? 0,
           branchesHasMore: branchesHasMore ?? false,
           services,
-          ...(!projectId && prev.awsRelease?.kind === "compose" && usesServiceDeployment(preparedContext) && {
+          ...(!projectId && sameSource && prev.awsRelease?.kind === "compose" && usesServiceDeployment(preparedContext) && {
             awsRelease: { ...prev.awsRelease, compose: awsComposeDefaults(services) },
           }),
           composeRevision: response.composeRevision,
@@ -996,6 +1073,7 @@ export function useDeploymentConfig() {
           // openship.json is an explicit deploy contract, so its env is already
           // active. A generic adjacent `.env` remains opt-in through Import .env.
           envVars: sourceEnv.envVars,
+          projectEnvBaseline: projectId ? prev.projectEnvBaseline : null,
           rootEnvVars: sourceEnv.rootEnvVars,
           productionPortTouched: routingState.hasStoredPort,
           lastAutoDetectedEnvPort: null,
@@ -1170,6 +1248,9 @@ export function useDeploymentConfig() {
                     activeAwsRoutes: project?.activeAwsRoutes,
                     savedImagesOnly: project?.savedImagesOnly,
                     awsRelease: project?.awsRelease,
+                    deployTarget: project?.deployTarget,
+                    cloudflareRelease: project?.cloudflareRelease,
+                    framework: project?.framework === "cloudflare-worker" ? project.framework : undefined,
                     runtimeMode: project?.runtimeMode,
                     readiness: project?.readiness,
                     githubChecks: project?.githubChecks,
@@ -1505,6 +1586,7 @@ export function useDeploymentConfig() {
             releaseCommands: scan.releaseCommands,
             roles: scan.roles,
             configDiagnostics: scan.configDiagnostics,
+            workerPlan: scan.workerPlan,
             buildImage: getBuildImage(context.stack as StackId, pm),
             outputDirectory: stackDef.outputDirectory ?? "",
             rootDirectory: "",
@@ -1546,6 +1628,7 @@ export function useDeploymentConfig() {
             // The upload scan reads the tarball's openship.json too, so a refused
             // field has to reach the wizard from here as well (#641).
             configDiagnostics: scan.configDiagnostics,
+            workerPlan: scan.workerPlan,
           } as unknown as PrepareProjectResponse;
         }
 
@@ -1619,6 +1702,8 @@ export function useDeploymentConfig() {
 
         const savedResponse = buildSavedProjectResponse(project, serviceRows);
         const savedComposeServices = snapshotComposeServices(projectId, savedResponse.services, serviceRows);
+        if (savedResponse.stack === "cloudflare-worker" && project.deployTarget === "cloudflare")
+          savedResponse.workerPlan = savedWorkerPlan(project.cloudflareRelease);
         let response: PrepareProjectResponse = savedResponse;
         const repoName = project.gitRepo || project.name || "project";
         const branch = project.savedImagesOnly ? "" : context?.branch || (typeof project.gitBranch === "string" ? project.gitBranch : "");
@@ -1639,33 +1724,7 @@ export function useDeploymentConfig() {
           }
         }
 
-        // Re-validated rather than trusted: an older API build omits the field entirely,
-        // and anything but the three members means "no saved target", which is the same
-        // answer the server sends for a project bound to nothing that never deployed.
-        const rawTarget = project.deployTarget;
-        const savedTarget: DeployTarget | null =
-          rawTarget === "cloud" || rawTarget === "server" || rawTarget === "local" || rawTarget === "cluster" || rawTarget === "aws" || rawTarget === "cloudflare"
-            ? rawTarget
-            : null;
-        const savedServerId = typeof project.serverId === "string" ? project.serverId : null;
-        // Carried with the id, not derived later: the progress screens name the target
-        // machine, and with only an id they fell back to the bare word "Server" — which
-        // is the one fact a wizard-driven deploy can't recover from anything else on the
-        // page. The API already resolves it (`server.name || server.sshHost`).
-        const savedServerName =
-          typeof project.serverName === "string" && project.serverName ? project.serverName : null;
-        const savedWorkspaceId = typeof project.workspaceId === "string" ? project.workspaceId : undefined;
-        const hasSavedServer = savedTarget === "server" || (savedTarget === "cloud" && !!savedWorkspaceId);
-        const savedPlacement = savedTarget ? {
-          deployTarget: savedTarget,
-          savedDraft: project.savedDraft,
-          activeAwsRoutes: project.activeAwsRoutes,
-          awsRelease: project.awsRelease ?? undefined,
-          cloudflareRelease: project.cloudflareRelease ?? undefined,
-          workspaceId: savedWorkspaceId,
-          serverId: hasSavedServer ? savedServerId ?? undefined : undefined,
-          serverName: hasSavedServer ? savedServerName ?? undefined : undefined,
-        } : {};
+        const { savedTarget, savedPlacement } = projectPlacement(project);
 
         setConfig((prev) => {
           // Guard: don't let an EMPTY service-row fetch collapse an already-loaded

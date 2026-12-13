@@ -6,6 +6,7 @@ import type { RouteProtectionDraft } from "@/components/routing/RouteProtectionB
 import type { PrepareComposeService, PrepareSingleAppCandidate } from "@/lib/api/deploy";
 import {
   getBuildImage,
+  managedAppBuildIssue,
   STACKS,
   resolveWorkload,
   type WorkloadType,
@@ -432,6 +433,7 @@ export interface DeploymentConfig {
   /** Where the app deploys to: "local" (this machine), "server" (remote SSH), or "cloud" (Oblien) */
   deployTarget: DeployTarget;
   awsRelease?: import("@repo/core").AwsReleaseDestination;
+  workerPlan?: import("@repo/contracts").WorkerPlan;
   cloudflareRelease?: import("@repo/core").CloudflareReleaseDestination;
   hostingRoutes?: HostingRouteDraft[];
   /** DNS authorization stays in the wizard, separate from the saved AWS service plan. */
@@ -779,6 +781,15 @@ export function syncPublicEndpointState(config: DeploymentConfig): DeploymentCon
         : config.options.productionPort,
     },
   };
+}
+
+export function workerBuildIssue(config: DeploymentConfig) {
+  if (config.framework !== "cloudflare-worker") return;
+  return managedAppBuildIssue({
+    gitProvider: config.gitProvider, gitOwner: config.owner, gitRepo: config.repo,
+    source: config.uploadSessionId || config.isApp ? "upload" : "git",
+    localPath: config.localPath, roles: config.roles, releaseCommands: config.releaseCommands,
+  });
 }
 
 export function usesServiceDeployment(

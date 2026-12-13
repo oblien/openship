@@ -1,6 +1,7 @@
 "use client";
 
 import { useComposeReview } from "@/hooks/useComposeReview";
+import { draftSourceKey } from "./draft-source";
 import { serializeMonorepoApp } from "./monorepo-config";
 import { persistRouteProtectionDrafts, clearRouteProtectionDrafts } from "./route-protection-drafts";
 
@@ -8,7 +9,7 @@ import { actionsApi } from "@/lib/api/actions";
 import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
 import type { IconName } from "@repo/ui/icons";
 import { deploymentRoutingIssue, selectedDeploymentDns, selectedHostingDomains } from "@/lib/deployment-dns";
-import { DEFAULT_GIT_PROVIDER, hasProjectRepository, isProviderManagedRelease, projectDomainCapabilities, type DeploymentVerification } from "@repo/core";
+import { workerBuildMessages, DEFAULT_GIT_PROVIDER, hasProjectRepository, isProviderManagedRelease, projectDomainCapabilities, type DeploymentVerification } from "@repo/core";
 import { useState, useRef, useCallback, useEffect } from "react";
 import type { Terminal } from "@xterm/xterm";
 import { useToast } from "@/context/ToastContext";
@@ -43,6 +44,7 @@ import {
   ensurePublicEndpoints,
   syncPublicEndpointState,
   usesServiceDeployment,
+  workerBuildIssue,
   deploymentRouteSource,
   workloadOf,
 } from "./types";
@@ -637,6 +639,16 @@ export function useDeploymentBuild(
     },
   ): Promise<string | null> => {
     const saveConfigOnly = overrides?.saveConfigOnly === true;
+    const workerIssue = workerBuildIssue(config);
+    if (workerIssue) {
+      showToast(workerBuildMessages[workerIssue], "error", "Cloudflare Workers");
+      return null;
+    }
+    if (config.framework === "cloudflare-worker" &&
+        (config.deployTarget !== "cloudflare" || !config.cloudflareRelease?.credentialId)) {
+      showToast("Choose a Cloudflare Workers account before continuing.", "error", "Cloudflare Workers");
+      return null;
+    }
     const compose = config.deployTarget === "aws" && config.awsRelease?.kind === "compose"
       ? config.awsRelease.compose : undefined;
     if (config.awsRelease?.kind === "compose") {
@@ -742,8 +754,8 @@ export function useDeploymentBuild(
     // Keep the same draft after a setup/preflight error, even when retrying with
     // the regular Deploy button. Never carry it into a different source or scope.
     const draftKey = JSON.stringify([cloudScope, getActiveOrganizationId(), config.deployTarget,
-      config.awsRelease, config.cloudflareRelease, config.serverId, config.owner, config.repo, config.branch, config.projectName,
-      config.localPath, config.uploadSessionId, config.isApp]);
+      config.awsRelease, config.cloudflareRelease, config.serverId, draftSourceKey(config),
+      config.branch, config.projectName, config.isApp]);
     let ensuredProjectId: string | null = overrides?.projectId ?? config.projectId ??
       (ensuredDraftRef.current?.key === draftKey ? ensuredDraftRef.current.id : null);
 

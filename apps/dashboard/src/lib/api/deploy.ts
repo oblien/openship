@@ -175,6 +175,7 @@ export interface PrepareMonorepoWorkspace {
 }
 
 export interface PrepareProjectResponse extends PrepareAppConfig {
+  workerPlan?: import("@repo/contracts").WorkerPlan;
   repository: {
     name: string;
     full_name: string;
