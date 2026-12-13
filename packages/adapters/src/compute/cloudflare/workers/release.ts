@@ -135,15 +135,20 @@ export function managedWorker(
   const owned = (id: string, tags: string[], alias: WorkerAlias) =>
     alias.service === name(id) && production(alias) && tags.includes(domainTag(alias));
 
+  async function unfinished(project: string, tags: string[] | null) {
+    const revisions = tags?.filter(tag => tag.startsWith("openship-rev-")) ?? [];
+    if (!readConsumers || revisions.length !== 1) return;
+    const [revision] = revisions;
+    const saved = await readConsumers(project, name(key(project)), revision);
+    if (saved && releaseTag(saved.deploymentId) === revision) return { ...saved, revision };
+  }
+  type Unfinished = Awaited<ReturnType<typeof unfinished>>;
+
   // A confirmed POST can survive a failed tag write or verification. Only
   // carry its receipt across revisions when repairing that same transition.
-  async function consumerTags(project: string, tags: string[], approval?: WorkerEventApproval) {
+  function consumerTags(saved: Unfinished, tags: string[], approval?: WorkerEventApproval) {
     const consumers: NonNullable<WorkerPublicationProgress["consumers"]> = {};
-    const revisions = tags.filter(tag => tag.startsWith("openship-rev-"));
-    if (!readConsumers || !approval?.config.queues?.consumers?.length || revisions.length !== 1)
-      return { tags, consumers };
-    const saved = await readConsumers(project, name(key(project)), revisions[0]);
-    if (!saved?.consumers || releaseTag(saved.deploymentId) !== revisions[0]) return { tags, consumers };
+    if (!saved?.consumers || !approval?.config.queues?.consumers?.length) return { tags, consumers };
     for (const row of approval.config.queues.consumers) {
       const queue = approval.queues.find(queue => queue.source === row.queue);
       if (!queue) continue;
@@ -289,17 +294,12 @@ export function managedWorker(
   // A denied verification may leave the new revision serving while the
   // database still points at its predecessor. Only resume the identical
   // approved change, with an account-scoped receipt and live version proof.
-  async function resolveChange(project: string, id: string, tags: string[] | null, change: WorkerPublishOptions["change"]) {
-    if (!change || tags?.includes(change.revision)) return change;
-    const revisions = tags?.filter(tag => tag.startsWith("openship-rev-")) ?? [];
-    if (readConsumers && revisions.length === 1) {
-      const [revision] = revisions;
-      const saved = await readConsumers(project, name(id), revision);
-      if (saved?.failedChange && releaseTag(saved.deploymentId) === revision &&
-          isDeepStrictEqual(orderedChange(saved.failedChange), orderedChange(change))) {
-        const versionId = await servingVersion(api, id, revision);
-        return { ...change, revision, versionId, repair: true };
-      }
+  async function resolveChange(id: string, tags: string[] | null, saved: Unfinished, change: WorkerPublishOptions["change"]) {
+    if (!saved?.failedChange) {
+      if (!change || tags?.includes(change.revision)) return change;
+    } else if (change && isDeepStrictEqual(orderedChange(saved.failedChange), orderedChange(change))) {
+      const versionId = await servingVersion(api, id, saved.revision);
+      return { ...change, revision: saved.revision, versionId, repair: true };
     }
     throw new AppError("The Worker revision changed. Refresh before redeploying.", 409, "WORKER_CHANGE_CONFLICT");
   }
@@ -318,12 +318,15 @@ export function managedWorker(
     const remote = linked && await readExistingWorker(account, token, linked.name);
     const first = !!remote && !remote.tags.includes(api.ownerTag(id));
     const existing = remote ? (first ? null : remote.tags) : await api.inspect(id);
-    const change = await resolveChange(project, id, existing, options.change);
+    const saved = await unfinished(project, existing);
+    const change = await resolveChange(id, existing, saved, options.change);
     if (linked && remote) {
       if (first) assertLink(remote.review, linked);
       else {
-        checkLinkedEvents(remote.review, change && !change.repair ? change.previous.events : approval,
-          change?.repair ? change.previous : undefined);
+        // A first link starts with no schedules. If its upload succeeded
+        // before cron setup failed, the empty schedule is still expected.
+        const previous = change?.repair ? change.previous : !change && saved ? {} : undefined;
+        checkLinkedEvents(remote.review, change && !change.repair ? change.previous.events : approval, previous);
         const revisions = remote.tags.filter(tag => tag.startsWith("openship-rev-"));
         if (revisions.length !== 1)
           throw conflict("Cannot confirm the linked Worker's previous deployment.");
@@ -338,7 +341,7 @@ export function managedWorker(
     const subdomain = await api.subdomain();
     const revision = releaseTag(deploymentId);
     const journal = publicationJournal(name(id), revision, checkpoint);
-    const prior = existing && await consumerTags(project, existing, change && !change.repair ? change.previous.events : approval);
+    const prior = existing && consumerTags(saved, existing, change && !change.repair ? change.previous.events : approval);
     const ownership = prior?.tags ?? null;
     const events = change && eventIdentity(change.previous.events) !== eventIdentity(change.next.events)
       ? changedWorkerEvents(api, id, ownership!, change, false, editTags, journal)
@@ -548,7 +551,7 @@ export function managedWorker(
     if (tags.some(tag => isConsumerTag(tag) &&
         !queues.some(queue => tag.startsWith(consumerPrefix(queue.id)) || tag === consumerReservation(queue.id))))
       throw conflict("Redeploy to finish retiring queue consumers before removing this Worker.");
-    const { tags: ownership } = await consumerTags(project, tags, approval);
+    const { tags: ownership } = consumerTags(await unfinished(project, tags), tags, approval);
     return { id, tags, aliases, events: workerEvents(api, id, ownership, approval) };
   }
 

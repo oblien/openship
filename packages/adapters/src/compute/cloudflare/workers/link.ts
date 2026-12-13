@@ -129,7 +129,7 @@ export function assertLink(review: ExistingWorkerReview, link: WorkerLink) {
     throw conflict("The existing Worker changed or has unsupported settings. Review it again.");
 }
 
-export function checkLinkedEvents(review: ExistingWorkerReview, approved?: WorkerEventApproval, repairing?: CloudflareReleaseDestination) {
+export function checkLinkedEvents(review: ExistingWorkerReview, approved?: WorkerEventApproval, repairing?: Pick<CloudflareReleaseDestination, "events">) {
   const allowedQueues = new Set<string>();
   const schedules = new Set<string>();
   function include(events?: WorkerEventApproval) {
