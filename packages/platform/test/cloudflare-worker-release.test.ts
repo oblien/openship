@@ -61,6 +61,7 @@ function fixture() {
     deploymentReadStatus: 200,
     replaceOwner: false,
     schedules: [] as { cron: string }[],
+    onPauseUpload: () => {},
     bucketStatus: 200,
     replaceBucketOnUpload: false,
     failUpload: false,
@@ -200,6 +201,7 @@ function fixture() {
         expect(metadata.keep_bindings).toEqual(["secret_text"]);
         expect(metadata.assets).toBeUndefined();
         expect(await (form.get(metadata.main_module) as Blob).text()).toMatch(/status:503/);
+        remote.onPauseUpload();
         return response({ id: "paused" });
       }
       if (path === script + "/deployments") {
@@ -703,6 +705,18 @@ describe("managed Worker publication", () => {
     remote.schedules = [];
     await worker.delivery.setEnabled(release, false);
     expect(remote.deployments[0].versions[0].version_id).toBe("paused");
+  });
+
+  it.each(["schedule", "ownership"])("rechecks %s after uploading the pause version", async drift => {
+    const { worker, remote, publish } = fixture();
+    const { url } = await publish();
+    remote.onPauseUpload = () => {
+      if (drift === "schedule") remote.schedules.push({ cron: "0 * * * *" });
+      else remote.tags!.push("changed");
+    };
+    await expect(worker.delivery.setEnabled({ project: "project", kind: "node", url }, false))
+      .rejects.toThrow(drift === "schedule" ? /unapproved schedules/ : /ownership/);
+    expect(remote.deployments).toHaveLength(1);
   });
 
   it("pauses every route with a temporary version and restores the original deployment idempotently", async () => {

@@ -68,7 +68,7 @@ export function consumerReceipt(queueId: string, row: Consumer) {
 export async function assertWorkerUnchanged(api: WorkerTransport, id: string, expected: string[]) {
   const current = await api.inspect(id);
   if (!current || current.length !== expected.length || !expected.every(tag => current.includes(tag)))
-    throw conflict("The Worker changed during cleanup. Review its ownership before retrying.");
+    throw conflict("The Worker changed. Review its ownership before retrying.");
 }
 
 // A missing consumer endpoint can also mean insufficient access. Treat

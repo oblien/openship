@@ -1,7 +1,7 @@
 import { AppError } from "@repo/core";
 import type { DeliveryTopology } from "@repo/contracts";
 import { cloudflareFetch } from "../../../cloudflare-api";
-import { assertWorkerPausable } from "./events";
+import { assertWorkerPausable, assertWorkerUnchanged } from "./events";
 import type { WorkerTransport } from "./index";
 
 type Release = { project: string; kind: "static" | "node"; url: string };
@@ -107,6 +107,11 @@ export function workerDelivery(
       const prior = current.versions[0].version_id;
       const target = restore ?? (await pauseVersion(token, path));
       if ((await currentDeployment(token, path)).current.id !== current.id) throw changed();
+      if (!enabled) {
+        // Schedules and tags can change independently of the active version.
+        await assertWorkerUnchanged(api, id, tags);
+        await assertWorkerPausable(token, path, tags);
+      }
       await cloudflareFetch(token, path + "/deployments", {
         method: "POST",
         body: JSON.stringify({
