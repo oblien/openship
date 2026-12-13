@@ -14,6 +14,7 @@ export async function workerOwners(db: Database | DatabaseTransaction, org: stri
   const rows = await db.select({
     id: project.id,
     linked: sql<string | null>`${project.cloudflareRelease}->'linkedWorker'->>'name'`,
+    scriptId: sql<string | null>`${project.providerImport}->>'id'`,
     imported: sql<string | null>`${project.providerImport}->>'name'`,
   }).from(project)
     .innerJoin(credential, eq(credential.id,
@@ -24,11 +25,11 @@ export async function workerOwners(db: Database | DatabaseTransaction, org: stri
       sql`${credential.publicFields}->>'accountId' = ${account}`,
       or(isNotNull(project.cloudflareRelease), sql`${project.providerImport}->>'kind' = 'worker'`),
     ));
-  const owners = new Map<string, WorkerOwner[]>();
-  for (const { id, linked, imported } of rows) {
+  const owners = new Map<string, (WorkerOwner & { scriptId?: string })[]>();
+  for (const { id, linked, imported, scriptId } of rows) {
     const name = imported ?? workerScriptName(workerProjectKey(id), linked ?? undefined);
     const list = owners.get(name) ?? [];
-    list.push({ id, kind: imported ? "import" : "git" });
+    list.push(imported ? { id, kind: "import", scriptId: scriptId ?? undefined } : { id, kind: "git" });
     owners.set(name, list);
   }
   return owners;

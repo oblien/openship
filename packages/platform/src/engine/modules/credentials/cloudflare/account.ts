@@ -1,3 +1,4 @@
+import { workerInventoryOwner } from "../../compute/cloudflare/ownership";
 import { repos } from "@repo/db";
 import { createProvisionLock } from "../../../lib/provision-lock";
 import type { CloudflareInventoryRequest, WorkerStorageRequest } from "@repo/contracts";
@@ -31,12 +32,12 @@ export function cloudflareAccount({ org, fields, secrets, billingAccess, linkedW
     async cloudflareInventory(input: CloudflareInventoryRequest) {
       const inventory = await cloudflareInventory(fields.accountId, secrets.apiToken, input);
       if (input.kind !== "Worker") return inventory;
-      const owners = await repos.project.workerOwners(org, fields.accountId);
+      const lookup = await workerInventoryOwner(org, fields.accountId);
       for (const item of inventory.items) {
-        const claims = owners.get(item.name);
-        if (!claims) continue;
+        const owner = lookup(item);
+        if (!owner) continue;
         item.managed = true;
-        item.ownership = claims.length > 1 ? "conflict" : claims[0]!.kind;
+        item.ownership = owner.ownership;
       }
       return inventory;
     },

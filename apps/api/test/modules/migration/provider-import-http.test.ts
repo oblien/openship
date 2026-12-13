@@ -417,12 +417,17 @@ it("blocks both writers on a legacy duplicate and leaves unlink available", asyn
 });
 
 it("does not let a provider refresh move a stable script ID onto a claimed name", async () => {
-  const { git, auth, importWorker } = await workerFixture();
+  const { git, auth, source, capabilities, importWorker } = await workerFixture();
   const { projectId } = (await importWorker()).data;
   const previous = (await repos.project.findById(projectId))!.providerImport!;
   await db.update(schema.project).set({ providerImport: { ...previous, name: "before-rename" } })
     .where(eq(schema.project.id, projectId));
+  expect((await post(auth, "inventory", source)).data[0]).toMatchObject({ projectId, ownership: "import" });
+  expect((await capabilities.cloudflareInventory({ kind: "Worker" })).items[0])
+    .toMatchObject({ managed: true, ownership: "import" });
   await git();
+  expect((await post(auth, "inventory", source)).data[0]).toMatchObject({ projectId, ownership: "conflict" });
+  expect((await capabilities.cloudflareInventory({ kind: "Worker" })).items[0].ownership).toBe("conflict");
   const refresh = await post(auth, "refresh", { projectId, identity: previous.identity });
   expect(refresh.status).toBe(409);
   expect((await repos.project.findById(projectId))!.providerImport!.name).toBe("before-rename");

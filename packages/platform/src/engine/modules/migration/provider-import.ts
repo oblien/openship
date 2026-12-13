@@ -1,3 +1,4 @@
+import { workerInventoryOwner } from "../compute/cloudflare/ownership";
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import {
   AppError,
@@ -239,21 +240,19 @@ async function inspectRelated(
 
 export async function providerInventory(ctx: ExecutionContext, input: ProviderSelection) {
   const { api, identity } = await connection(ctx, input);
+  if (input.kind === "worker") {
+    const [items, lookup] = await Promise.all([
+      read(() => api.list(input.kind)),
+      workerInventoryOwner(ctx.organizationId, api.account),
+    ]);
+    return items.map(item => ({ ...item, ...lookup(item) }));
+  }
   const [items, links] = await Promise.all([
     read(() => api.list(input.kind)),
     repos.project.providerImportIds(ctx.organizationId),
   ]);
   const linked = new Map(links.map((row) => [row.identity, row.id]));
-  const owners = input.kind === "worker"
-    ? await repos.project.workerOwners(ctx.organizationId, api.account)
-    : undefined;
-  return items.map((item) => {
-    // Prefer an existing import so legacy duplicates can still be unlinked.
-    const claims = owners?.get(item.name);
-    const projectId = linked.get(identity(item.id)) ?? claims?.[0]?.id;
-    const ownership = claims && (claims.length > 1 ? "conflict" as const : claims[0]!.kind);
-    return { ...item, projectId, ownership };
-  });
+  return items.map(item => ({ ...item, projectId: linked.get(identity(item.id)) }));
 }
 
 async function inspect(ctx: ExecutionContext, input: InspectionInput, expected?: string) {
