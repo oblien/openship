@@ -293,7 +293,7 @@ describe("saved Cloudflare Workers", () => {
     }));
   });
 
-  it("submits a new environment’s first resource selections as a draft review", async () => {
+  it.each([false, true])("retries after Worker review with corrected selections=%s", async correct => {
     api.query = "projectId=worker-1";
     loadWorker({ reviewRequired: true }, true);
     api.prepare.mockResolvedValueOnce(scan("main", { stack: "cloudflare-worker", startCommand: "",
@@ -311,14 +311,31 @@ describe("saved Cloudflare Workers", () => {
       cloudflareRelease: { ...current.config.cloudflareRelease!, wranglerEnv: "staging", storage },
     }));
     expect(deploymentDestinationReady(current.config, true, true)).toBe(true);
-    api.ensure.mockResolvedValueOnce({ success: true, project_id: "worker-1" });
+    api.ensure.mockResolvedValue({ success: true, project_id: "worker-1" });
+    api.buildAccess.mockRejectedValueOnce(new Error("Preflight failed"));
     await act(async () => { await build.startDeployment(); });
     expect(api.ensure).toHaveBeenCalledWith(expect.objectContaining({
       projectId: "worker-1", expectDraft: true,
       cloudflareRelease: { credentialId: "account", kind: "node", wranglerEnv: "staging", storage },
     }));
     expect(api.buildAccess).toHaveBeenCalledWith(expect.objectContaining({ projectId: "worker-1" }));
+    expect(current.config.cloudflareRelease?.reviewRequired).toBeUndefined();
+    const saved = { credentialId: "account", kind: "node", wranglerEnv: "staging", storage };
+    expect(current.config.workerDraft).toEqual(saved);
+    const updated = [{ ...storage[0], target: "c".repeat(32) }];
+    if (correct) await act(async () => current.updateConfig({
+      cloudflareRelease: { ...current.config.cloudflareRelease!, storage: updated },
+    }));
+    await act(async () => { await build.startDeployment(); });
+    const retry = api.ensure.mock.calls.at(-1)?.[0];
+    if (correct) expect(retry).toMatchObject({
+      expectDraft: true, expectedWorkerDraft: saved, cloudflareRelease: { storage: updated },
+    });
+    else expect(retry).not.toHaveProperty("expectDraft");
+    expect(api.buildAccess).toHaveBeenCalledTimes(2);
     expect(api.buildAccess.mock.calls.at(-1)?.[0]).not.toHaveProperty("workerChange");
+    expect(current.config.savedDraft).toBe(false);
+    expect(current.config.workerDraft).toBeUndefined();
   });
 
   it("separates the saved destination from the approved Worker proposal on an existing project", async () => {

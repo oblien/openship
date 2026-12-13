@@ -57,6 +57,15 @@ export function workerSecretConflicts(config: DeploymentConfig) {
   });
 }
 
+export function workerDraftReview(config: DeploymentConfig) {
+  const { workerDraft, cloudflareRelease } = config;
+  if (!config.savedDraft || config.framework !== "cloudflare-worker" || !cloudflareRelease) return;
+  if (cloudflareRelease.reviewRequired) return { expectDraft: true };
+  if (workerDraft && !sameManagedDestination(managedDestination({ cloudflareRelease: workerDraft })!,
+      managedDestination({ cloudflareRelease })!))
+    return { expectDraft: true, expectedWorkerDraft: workerDraft };
+}
+
 // Only send a change through deployment admission. The ordinary project update
 // must continue to carry the persisted destination until the release is live.
 export function pendingWorkerChange(config: DeploymentConfig) {

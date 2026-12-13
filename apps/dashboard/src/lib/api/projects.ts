@@ -287,6 +287,7 @@ export const projectsApi = {
   /** Create or update a project (mandatory before build access) */
   ensure: (body: {
     expectDraft?: boolean;
+    expectedWorkerDraft?: import("@repo/core").CloudflareReleaseDestination;
     awsRelease?: import("@repo/core").AwsReleaseDestination;
     cloudflareRelease?: import("@repo/core").CloudflareReleaseDestination;
     githubChecks?: import("@repo/core").GitHubDeploymentChecks | null;

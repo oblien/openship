@@ -434,6 +434,8 @@ export interface DeploymentConfig {
   deployTarget: DeployTarget;
   awsRelease?: import("@repo/core").AwsReleaseDestination;
   workerActiveId?: string;
+  /** Saved selections for an undeployed Worker, used to fence corrections. */
+  workerDraft?: import("@repo/core").CloudflareReleaseDestination;
   workerBaseline?: import("@repo/core").CloudflareReleaseDestination;
   workerApproval?: string;
   workerSecretActions?: import("@repo/core").WorkerChange["secretActions"];

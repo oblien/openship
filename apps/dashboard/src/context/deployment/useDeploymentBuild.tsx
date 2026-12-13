@@ -1,7 +1,7 @@
 "use client";
 
 import { useComposeReview } from "@/hooks/useComposeReview";
-import { pendingWorkerChange, staleWorkerPreview, workerSecretConflicts } from "./worker-changes";
+import { workerDraftReview, pendingWorkerChange, staleWorkerPreview, workerSecretConflicts } from "./worker-changes";
 import { draftSourceKey } from "./draft-source";
 import { serializeMonorepoApp } from "./monorepo-config";
 import { persistRouteProtectionDrafts, clearRouteProtectionDrafts } from "./route-protection-drafts";
@@ -874,9 +874,10 @@ export function useDeploymentBuild(
 
       // Step 1: Ensure project exists
       const release = pending?.change.previous ?? config.cloudflareRelease;
-      const reviewingWorker = config.savedDraft && release?.reviewRequired && !saveConfigOnly;
+      const draftReview = !saveConfigOnly && workerDraftReview(config);
       const projectData = await projectsApi.ensure({
-        ...(((compose && config.savedDraft) || reviewingWorker) && { expectDraft: true }),
+        ...(compose && config.savedDraft && { expectDraft: true }),
+        ...draftReview,
         awsRelease: config.deployTarget === "aws" ? config.awsRelease : undefined,
         cloudflareRelease: config.deployTarget === "cloudflare" && release
           ? { ...release, reviewRequired: undefined } : undefined,
@@ -962,6 +963,15 @@ export function useDeploymentBuild(
       // errors but the project row already exists at this point.
       ensuredProjectId = projectData.project_id;
       ensuredDraftRef.current = { key: draftKey, id: projectData.project_id };
+      // ensure has committed the review even if a later preflight fails.
+      // Keep the saved baseline separate from edits made during the request.
+      if (draftReview && release) {
+        const saved = { ...release, reviewRequired: undefined };
+        setConfig(prev => prev.projectId === projectData.project_id && prev.cloudflareRelease
+          ? syncActiveModeSnapshot({ ...prev, workerDraft: saved,
+              cloudflareRelease: { ...prev.cloudflareRelease, reviewRequired: undefined } })
+          : prev);
+      }
       // Configure automation before any build is started. A failed setup keeps
       // the draft project recoverable through the existing deployment error path.
       const savedProtection = await persistRouteProtectionDrafts(projectData.project_id!, config);
@@ -1065,6 +1075,9 @@ export function useDeploymentBuild(
       });
 
       if (data.success && data.deployment_id) {
+        if (config.savedDraft && config.framework === "cloudflare-worker")
+          setConfig(prev => prev.projectId === projectData.project_id
+            ? syncActiveModeSnapshot({ ...prev, savedDraft: false, workerDraft: undefined }) : prev);
         setState((prev) => ({
           ...prev,
           deploymentId: data.deployment_id,

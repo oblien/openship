@@ -87,6 +87,8 @@ function projectPlacement(project: NonNullable<PersistedProject>) {
     activeAwsRoutes: project.activeAwsRoutes,
     awsRelease: savedTarget === "aws" ? project.awsRelease ?? undefined : undefined,
     workerActiveId: savedTarget === "cloudflare" ? project.activeDeploymentId ?? undefined : undefined,
+    workerDraft: savedTarget === "cloudflare" && project.savedDraft && !project.cloudflareRelease?.reviewRequired &&
+      !project.cloudflareRelease?.linkedWorker ? project.cloudflareRelease ?? undefined : undefined,
     workerBaseline: savedTarget === "cloudflare" && !project.savedDraft ? project.cloudflareRelease ?? undefined : undefined,
     workerApproval: undefined,
     workerSecretActions: undefined,
@@ -955,6 +957,7 @@ export function useDeploymentConfig() {
             routingDnsConnections: undefined,
           }),
           workerActiveId: sameDraft ? prev.workerActiveId : undefined,
+          workerDraft: sameDraft ? prev.workerDraft : undefined,
           workerBaseline: sameDraft ? prev.workerBaseline : undefined,
           workerApproval: undefined,
           workerSecretActions: undefined,

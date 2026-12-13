@@ -138,7 +138,8 @@ export function ManagedReleaseFields({ pricing }: { pricing?: PricingState }) {
   const nativeWorker = cloudflare && config.framework === "cloudflare-worker";
   const editable = !!(locked && nativeWorker && config.workerBaseline && config.workerActiveId && !settings);
   const reviewingWorker = nativeWorker && config.savedDraft && config.cloudflareRelease?.reviewRequired && !settings;
-  const resourcesLocked = locked && !editable && !reviewingWorker;
+  const correctingWorker = nativeWorker && config.savedDraft && !!config.workerDraft && !settings;
+  const resourcesLocked = locked && !editable && !reviewingWorker && !correctingWorker;
   const plan = staleWorkerPreview(config) ? { file: "cloudflare.config.ts", environments: [] } : config.workerPlan;
   const review = workerReview(plan, config.cloudflareRelease?.wranglerEnv,
     config.cloudflareRelease?.storage, config.cloudflareRelease?.events);
