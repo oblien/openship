@@ -121,7 +121,7 @@ export function createManagedMailRepo(db: Database) {
     async reserveSubmission(row: typeof submissions.$inferInsert) {
       await db.insert(submissions).values(row);
     },
-    async updateSubmission(org: string, request: string, patch: Pick<Partial<typeof submissions.$inferInsert>, "receiptId" | "status" | "createdAt" | "checkedAt">) {
+    async updateSubmission(org: string, request: string, patch: Pick<Partial<typeof submissions.$inferInsert>, "receiptId" | "status" | "createdAt" | "checkedAt" | "replayEncrypted" | "replayExpiresAt">) {
       await db.update(submissions).set(patch).where(and(eq(submissions.organizationId, org), eq(submissions.requestId, request)));
     },
     async settleReceipt(org: string, receipt: string, status: typeof submissions.$inferSelect.status) {
@@ -129,6 +129,18 @@ export function createManagedMailRepo(db: Database) {
       if (status === "pending") return;
       await db.update(submissions).set({ status }).where(and(eq(submissions.organizationId, org), eq(submissions.receiptId, receipt),
         status === "released" ? ne(submissions.status, "released") : eq(submissions.status, "pending")));
+    },
+    // Keep the batch small and read ciphertext only after taking the workspace lock.
+    async dueReplays(limit: number, before: Date) {
+      return db.select({ organizationId: submissions.organizationId, requestId: submissions.requestId })
+        .from(submissions).where(and(isNotNull(submissions.replayExpiresAt), lt(submissions.checkedAt, before)))
+        .orderBy(submissions.checkedAt).limit(limit);
+    },
+    async expireReplays(before: Date) {
+      const rows = await db.update(submissions).set({ replayEncrypted: null, replayExpiresAt: null })
+        .where(lte(submissions.replayExpiresAt, before))
+        .returning();
+      return rows.map(({ organizationId, requestId }) => ({ organizationId, requestId }));
     },
     async pendingReceipts(limit: number, before: Date) {
       return db.select().from(submissions).where(and(eq(submissions.status, "pending"), isNotNull(submissions.receiptId), lt(submissions.checkedAt, before)))

@@ -1,8 +1,8 @@
-import { enablePlanAccounting, submitForPlan } from "./sending-quota";
+import { enablePlanAccounting, sendingLock, submitForPlan } from "./sending-quota";
 import { env } from "../../config/env";
 import { createHash } from "node:crypto";
 import type { ExecutionContext } from "../../../context";
-import { checkPermission } from "../../lib/authorization";
+import { assertOwner, getSendingDomain, mailKeyDomain, readyDomain } from "./sending-access";
 import { createMailSendToken } from "../tokens/token.service";
 import { dedicatedSendingOwner, sendingEntitlement, sendingOwner, type SendingOwner } from "./sending-owner";
 import { repos } from "@repo/db";
@@ -11,10 +11,9 @@ import { mailEntitlementLimits, ensureMailAccount, mailEntitlement, sendingNames
 import { AppError } from "@repo/core";
 import { OblienError } from "@repo/adapters";
 import { getOblienClient } from "../../lib/oblien-client";
-import { createProvisionLock } from "../../lib/provision-lock";
 import type { MailSendRequest, ManagedTestEmailRequest, ManagedMailReceipt, SendingIdentityKind } from "@repo/contracts/managed-mail";
 
-export const sendingLock = (org: string) => createProvisionLock("managed-mail:sending:" + org);
+export { getSendingDomain };
 
 export async function reconcileSending(org: string) {
   return sendingLock(org).run(async () => {
@@ -75,7 +74,8 @@ async function syncPolicy(org: string) {
     daily: grant.dailyRecipients,
     burst: 10,
     domains: grant.domains,
-    keys: grant.domains * 3,
+    // Only domain-scoped OpenShip credentials go through plan accounting.
+    keys: 0,
     periodStart: start.toISOString(),
     periodEnd: periodEnd.toISOString(),
   };
@@ -187,9 +187,6 @@ export function listSendingDomains(namespace: string) {
     getOblienClient().mail.domains.list(namespace, { limit: 100, cursor }),
   );
 }
-function assertOwner(owner: SendingOwner, serviceId: string | null | undefined) {
-  if ((serviceId ?? null) !== (owner.serviceId ?? null)) throw new AppError("Sender domain not found.", 404);
-}
 
 export async function ownedSendingDomains(owner: SendingOwner) {
   const [page, bindings] = await Promise.all([listSendingDomains(owner.namespace), repos.managedMail.senderBindings(owner.org)]);
@@ -199,14 +196,6 @@ export async function ownedSendingDomains(owner: SendingOwner) {
     return !binding?.released && (!binding?.providerId || binding.providerId === domain.id) &&
       (binding?.serviceId ?? null) === (owner.serviceId ?? null);
   }) };
-}
-
-export async function getSendingDomain(owner: SendingOwner, id: string) {
-  const domain = await getOblienClient().mail.domains.get(owner.namespace, id);
-  const binding = await repos.managedMail.senderByDomain(owner.org, domain.domain);
-  assertOwner(owner, binding?.serviceId);
-  if (domain.id !== id || binding?.released || (binding?.providerId && binding.providerId !== id)) throw new AppError("Sender domain not found.", 404);
-  return domain;
 }
 
 export async function verifySendingDomain(owner: SendingOwner, id: string) {
@@ -274,41 +263,11 @@ export async function verifySenderOwnership(owner: SendingOwner, id: string, dom
     throw new AppError("The sending provider has not confirmed domain ownership yet. If you have published the TXT record shown here, leave it in place and try again.", 409, "MAIL_DNS_PROOF_REQUIRED");
 }
 
-async function readyDomain(owner: SendingOwner, id: string) {
-  const mail = getOblienClient().mail;
-  const domain = await getSendingDomain(owner, id);
-  if (domain.state !== "ready")
-    throw new AppError("Verify this sending domain first.", 409, "MAIL_DOMAIN_PENDING");
-  return { namespace: owner.namespace, mail, domain };
-}
-
 export async function verifiedSendingKey(ctx: ExecutionContext, id: string, owner: SendingOwner) {
   await activateSending(owner);
-  const { domain } = await readyDomain(owner, id);
+  const domain = await readyDomain(owner, id);
   const key = await createMailSendToken(ctx, domain.id, domain.domain);
   return { id: key.id, key: key.token };
-}
-
-/** Postfix needs an SMTP credential. Its single SASL map serves the selected
- * domains of this installation. The tenant enforces verified From and quota. */
-export async function linkedSmtpKey(owner: SendingOwner, domainId: string, installation: string, installedId?: string) {
-  const { org } = owner;
-  if (owner.serviceId) throw new AppError("Use the OpenShip API relay to send from this mail plan.", 409);
-  await activateSending(owner);
-  const { namespace, mail } = await readyDomain(owner, domainId);
-  const name = "OpenShip SMTP · " + installation;
-  return sendingLock(org).run(async () => {
-    if ((await repos.managedMail.account(org))?.sendingBaseline) throw new AppError("Use the OpenShip API relay for a workspace with separate mail plans.", 409);
-    const keys = (await listSendingKeys(namespace)).data.filter(key => key.name === name && key.domainId === null);
-    // The worker supplies only the ID whose password it still has. This also
-    // recovers credentials left behind by an interrupted installation.
-    for (const key of keys) {
-      if (key.id !== installedId) await mail.keys.revoke(namespace, key.id);
-    }
-    if (installedId && keys.some(key => key.id === installedId)) return { namespace, id: installedId };
-    const key = await mail.keys.create(namespace, { name });
-    return { namespace, id: key.id, secret: key.secret };
-  });
 }
 
 // Older dashboard versions issued provider keys with this name. The same
@@ -377,13 +336,6 @@ export async function submitMail(ctx: ExecutionContext, input: MailSendRequest) 
   if (!env.CLOUD_MODE) throw new AppError("Submit managed email to the connected OpenShip Cloud API.", 404);
   if (ctx.principalKind !== "pat" || !ctx.tokenScope || ctx.credential?.organizationId !== ctx.organizationId)
     throw new AppError("An email sending key is required.", 401, "MAIL_KEY_REQUIRED");
-  const grants = await repos.patGrant.listByToken(ctx.tokenScope.tokenId);
-  const grant = grants[0];
-  if (grants.length !== 1 || grant?.resourceType !== "mail_sender" || grant.resourceId === "*" ||
-      grant.permissions.length !== 1 || grant.permissions[0] !== "write" || !await checkPermission(ctx.userId, ctx.organizationId, {
-        resourceType: "billing", resourceId: "*", action: "admin",
-      })) throw new AppError("This email key cannot send.", 403, "MAIL_KEY_SCOPE");
-
   const { idempotencyKey, ...message } = input;
   if (!message.text && !message.html)
     throw new AppError("Supply a text or HTML body.", 400, "MAIL_BODY_REQUIRED");
@@ -393,21 +345,25 @@ export async function submitMail(ctx: ExecutionContext, input: MailSendRequest) 
 
   // Resolve the plan from the stored sender grant for every transport.
   try {
-    const domainId = grant.resourceId;
+    const tokenId = ctx.tokenScope.tokenId;
+    const domainId = await mailKeyDomain(ctx.organizationId, ctx.userId, tokenId);
     const binding = await repos.managedMail.senderById(ctx.organizationId, domainId);
     const owner = await sendingOwner(ctx.organizationId, binding?.serviceId ?? undefined);
-    const { domain } = await readyDomain(owner, domainId);
+    const domain = await readyDomain(owner, domainId);
     if (owner.serviceId && !(await repos.managedMail.account(owner.org))?.sendingBaseline) await activateSending(owner);
     if (message.from.split("@")[1]?.toLowerCase() !== domain.domain.toLowerCase())
       throw new AppError("The From address must belong to this key’s domain.", 403, "MAIL_KEY_SCOPE");
     const requestId = createHash("sha256").update(JSON.stringify([domain.id, idempotencyKey])).digest("hex");
-    const receipt = await submitForPlan(owner, message, "openship-api-" + requestId);
+    const receipt = await submitForPlan(owner, message, "openship-api-" + requestId, { domainId, userId: ctx.userId, tokenId });
     return { context: ctx, data: publicReceipt(receipt) };
   } catch (error) {
     if (!(error instanceof OblienError)) throw error;
     if (error.status === 413 || error.code === "mail_attachment_too_large" || error.code === "PAYLOAD_TOO_LARGE")
       throw new AppError("The provider rejected the message size. Reduce the attachments and try again.", 413, "mail_attachment_too_large");
     switch (error.code) {
+      case "mail_insufficient_credits":
+      case "mail_credit_quota_exhausted":
+        throw new AppError("The sending provider declined this email. Contact support if this continues.", 503, "MAIL_UNAVAILABLE");
       case "mail_invalid_attachment":
         throw new AppError("The provider declined an attachment. Check its file type, name and encoding.", 400, error.code);
       case "mail_invalid_thread":
@@ -432,13 +388,13 @@ function publicReceipt({ id, state, reason }: ManagedMailReceipt): ManagedMailRe
   return { id, state, reason };
 }
 
-export async function sendManagedTestEmail(owner: SendingOwner, domainId: string, input: ManagedTestEmailRequest) {
+export async function sendManagedTestEmail(owner: SendingOwner, domainId: string, input: ManagedTestEmailRequest, userId: string) {
   await activateSending(owner);
-  const { domain } = await readyDomain(owner, domainId);
+  const domain = await readyDomain(owner, domainId);
   const from = "openship@" + domain.domain;
   const receipt = await submitForPlan(owner, {
     from, to: [input.to], subject: "OpenShip Mail test",
     text: `This test email was sent from ${from} through the OpenShip Mail dashboard.`,
-  }, "openship-test-" + input.idempotencyKey);
+  }, "openship-test-" + input.idempotencyKey, { domainId, userId });
   return { from, to: input.to, receipt: publicReceipt(receipt) };
 }

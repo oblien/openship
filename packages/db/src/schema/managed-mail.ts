@@ -165,6 +165,8 @@ export const managedMailSubmission = pgTable("managed_mail_submission", {
   requestId: text("request_id").notNull(),
   serviceId: text("service_id"),
   payloadHash: text("payload_hash").notNull(),
+  replayEncrypted: text("replay_encrypted"),
+  replayExpiresAt: timestamp("replay_expires_at", { withTimezone: true }),
   recipients: integer("recipients").notNull(),
   attachmentSends: integer("attachment_sends").notNull().default(0),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
@@ -176,6 +178,10 @@ export const managedMailSubmission = pgTable("managed_mail_submission", {
   check("managed_mail_submission_attachment_sends", sql`${t.attachmentSends} >= 0`),
   check("managed_mail_submission_recipients", sql`${t.recipients} > 0`),
   check("managed_mail_submission_status", sql`${t.status} IN ('pending', 'accepted', 'released')`),
+  check("managed_mail_submission_replay", sql`
+    (${t.replayEncrypted} IS NULL AND ${t.replayExpiresAt} IS NULL) OR
+    (${t.replayEncrypted} IS NOT NULL AND ${t.replayExpiresAt} IS NOT NULL AND ${t.status} = 'pending' AND ${t.receiptId} IS NULL)`),
+  index("managed_mail_submission_replay_due").on(t.checkedAt).where(sql`${t.replayExpiresAt} IS NOT NULL`),
   index("managed_mail_submission_pending").on(t.checkedAt).where(sql`${t.status} = 'pending' AND ${t.receiptId} IS NOT NULL`),
   index("managed_mail_submission_usage").on(t.organizationId, t.serviceId, t.createdAt)]);
 

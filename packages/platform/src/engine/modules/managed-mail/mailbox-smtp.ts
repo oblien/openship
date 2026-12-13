@@ -4,8 +4,8 @@ import { repos } from "@repo/db";
 import { getOblienClient } from "../../lib/oblien-client";
 import { createProvisionLock } from "../../lib/provision-lock";
 import { engineRequest, hostedMailboxScope, type MailTarget } from "./engine-client";
-import { requireMailEntitlement } from "./service";
-import { getSendingDomain, listSendingKeys, sendingLock } from "./sending";
+import { listSendingKeys } from "./sending";
+import { getSendingDomain } from "./sending-access";
 import { sendingEntitlement, sendingOwner, type SendingOwner } from "./sending-owner";
 
 export type MailboxSmtpAction = { kind: "list" } | { kind: "create"; label: string } | { kind: "revoke"; id: string };
@@ -47,7 +47,7 @@ export async function mailboxSmtpPasswords(org: string, serviceId: string, engin
       throw new AppError("Mailbox not found.", 404);
     const domainId = await senderBinding(owner, mailbox.domain);
     const settings: MailboxSmtpSettings = {
-      host: "smtp.oblien.com", port: 587, security: "STARTTLS required", username: owner.namespace, from: mailbox.username,
+      host: engine.publicHostname ?? engine.hostname, port: 587, security: "STARTTLS required", username: mailbox.username, from: mailbox.username,
     };
     if (action.kind === "revoke") {
       if (!domainId || !(await scopedKeys(owner.namespace, domainId, mailbox.username)).some(key => key.id === action.id))
@@ -55,43 +55,28 @@ export async function mailboxSmtpPasswords(org: string, serviceId: string, engin
       await getOblienClient().mail.keys.revoke(owner.namespace, action.id);
       return { revoked: true };
     }
-    const account = await repos.managedMail.account(org);
+    // Keep listing and revocation for old devices. A direct provider key would skip Cloud accounting.
+    if (action.kind === "create") {
+      if (!action.label.trim() || /[\u0000-\u001f\u007f]/.test(action.label))
+        throw new AppError("Enter a valid device label.", 400);
+      throw new AppError("Use the outgoing server and mailbox login shown in SMTP settings.", 409, "mail_api_relay_required");
+    }
     const { domain: inbox } = await engineRequest<{ domain: { domain: string; active: boolean } }>(
       engine, root + "/domains/" + encodeURIComponent(mailbox.domain),
     );
     if (inbox.domain !== mailbox.domain) throw new AppError("Mailbox not found.", 404);
-    let unavailable: MailboxSmtpPasswords["unavailable"] = null;
+    let unavailable: MailboxSmtpPasswords["unavailable"] = "mail-server";
     if (!mailbox.active || !inbox.active || !owner.enabled || !await sendingEntitlement(owner)) unavailable = "inactive";
-    else if (owner.serviceId || account?.sendingBaseline) unavailable = "mail-server";
     else if (!domainId) unavailable = "verify-domain";
     else {
       const identity = await getSendingDomain(owner, domainId);
       if (identity.domain !== mailbox.domain || identity.state !== "ready" || identity.ownership !== "verified") unavailable = "verify-domain";
     }
-
-    if (action.kind === "list") {
-      const keys = domainId ? await scopedKeys(owner.namespace, domainId, mailbox.username) : [];
-      const mailboxLogin = unavailable === "mail-server"
-        ? { ...settings, host: engine.publicHostname ?? engine.hostname, username: mailbox.username }
-        : undefined;
-      return { settings, mailboxLogin, unavailable, passwords: keys.map(({ id, name }) => ({ id, label: name })) } satisfies MailboxSmtpPasswords;
-    }
-    if (unavailable || !domainId) throw new AppError(unavailable === "mail-server"
-      ? "Use the outgoing server and mailbox login shown in SMTP settings."
-      : "Activate the mailbox and verify its sending domain first.", 409);
-    await requireMailEntitlement(org, serviceId);
-    const name = action.label.trim();
-    if (!name || name.length > 100 || /[\u0000-\u001f\u007f]/.test(name)) throw new AppError("Enter a label of up to 100 characters.", 400);
-    const keys = getOblienClient().mail.keys;
-    const key = await keys.create(owner.namespace, { name, domainId, sender: mailbox.username });
-    if (key.sender !== mailbox.username || key.domainId !== domainId) {
-      await keys.revoke(owner.namespace, key.id);
-      throw new AppError("The provider returned an incorrectly scoped password.", 502);
-    }
-    return { settings, secret: key.secret };
+    const keys = domainId ? await scopedKeys(owner.namespace, domainId, mailbox.username) : [];
+    return {
+      settings, unavailable, mailboxLogin: unavailable === "mail-server" ? settings : undefined,
+      passwords: keys.map(({ id, name }) => ({ id, label: name })),
+    } satisfies MailboxSmtpPasswords;
   };
-  const accountLock = createProvisionLock("managed-mail:account:" + serviceId);
-  // Only mutations need to serialize against a sending-plan cutover. Reviewing
-  // device labels should not hold up other API sends in the workspace.
-  return accountLock.run(() => action.kind === "list" ? manage() : sendingLock(org).run(manage));
+  return createProvisionLock("managed-mail:account:" + serviceId).run(manage);
 }

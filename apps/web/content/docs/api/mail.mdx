@@ -28,6 +28,8 @@ curl https://api.openship.io/api/mail/send \
 
 Supply `text`, `html`, or both. Each recipient in `to`, `cc` and `bcc` uses one send before attachment charges, with up to 50 recipients per request. Use a distinct `idempotencyKey` per message. Reuse the same key and payload when retrying. Changing the payload with the same key returns HTTP 409.
 
+If a response is lost, retry with the original key and payload. OpenShip may already have queued the email. A new key could send a second copy. For sends reserved against a Cloud plan, OpenShip encrypts a temporary retry copy of the message and its files. A receipt or an initial confirmed refusal clears the copy. If delivery is uncertain, Cloud can retry for up to 15 minutes. The next cleanup pass removes expired copies. The sending allowance stays reserved while the outcome is unknown.
+
 The example sets the From header to `Acme <noreply@example.com>`. Keep the address in `from` and pass the display name separately in `fromName`. The API and SDK accept a single-line Unicode name of up to 128 characters. Omitting `fromName` sends just the address, even if the same mailbox has a name saved in Webmail. Permissions and sending limits use the address.
 
 HTTP 202 returns a receipt such as `{"id":"msg_…","state":"queued","reason":null}`. A queued receipt means OpenShip has accepted the submission for processing. Delivery can occur later.
@@ -609,7 +611,7 @@ Use `--schema` for JSON configuration commands. Mail is a remote, self-hosted fe
 | Disable API delivery for native submissions on a linked server. | HTTP only | `DELETE /api/mail/managed/:serverId/sending/:id/api-relay`<br />`billing:admin` |
 | Read the API relay state for a linked server. | HTTP only | `GET /api/mail/managed/:serverId/sending/:id/api-relay`<br />`billing:admin` |
 | Enable the API relay for native submissions on a linked server. | HTTP only | `POST /api/mail/managed/:serverId/sending/:id/api-relay`<br />`billing:admin` |
-| Configure SMTP delivery for this sender domain on a linked server. | HTTP only | `POST /api/mail/managed/:serverId/sending/:id/smtp`<br />`billing:admin` |
+| Route authenticated SMTP submissions through the OpenShip API relay on a linked server. | HTTP only | `POST /api/mail/managed/:serverId/sending/:id/smtp`<br />`billing:admin` |
 | Set or clear a domain’s monthly recipient cap. | HTTP only | `PUT /api/mail/sending/caps/domains`<br />`billing:admin` |
 | Set or clear an address’s monthly recipient cap. | HTTP only | `PUT /api/mail/sending/caps/senders`<br />`billing:admin` |
 | List the workspace’s sending domains. | HTTP only | `GET /api/mail/sending/domains`<br />`billing:admin` |
@@ -619,10 +621,10 @@ Use `--schema` for JSON configuration commands. Mail is a remote, self-hosted fe
 | Issue a send-only OpenShip API key for a verified domain. | HTTP only | `POST /api/mail/sending/domains/:id/key`<br />`billing:admin` |
 | Preview the sender domain’s DNS records against the workspace’s connected provider. | HTTP only | `POST /api/mail/sending/domains/:id/dns/plan`<br />`billing:admin` |
 | Apply the sender domain’s DNS records using the workspace’s connected provider. | HTTP only | `POST /api/mail/sending/domains/:id/dns/apply`<br />`billing:admin` |
-| List device labels and IDs for this hosted mailbox, its SMTP settings, and issuance availability. Requires a signed-in mail service and billing administrator. | HTTP only | `GET /api/mail/managed/services/:serverId/mailboxes/:email/smtp-passwords`<br />`billing:admin` |
-| Supply a device label to issue a send-only password for this mailbox. The response includes the secret once. | HTTP only | `POST /api/mail/managed/services/:serverId/mailboxes/:email/smtp-passwords`<br />`billing:admin` |
+| Read the hosted mailbox SMTP login settings and list any previous device credentials. Requires a signed-in mail service and billing administrator. | HTTP only | `GET /api/mail/managed/services/:serverId/mailboxes/:email/smtp-passwords`<br />`billing:admin` |
+| Retired. Returns HTTP 409. Use the mailbox login on the managed SMTP server. | HTTP only | `POST /api/mail/managed/services/:serverId/mailboxes/:email/smtp-passwords`<br />`billing:admin` |
 | Revoke the named device credential after checking that its sender and domain belong to this mailbox. | HTTP only | `DELETE /api/mail/managed/services/:serverId/mailboxes/:email/smtp-passwords/:id`<br />`billing:admin` |
-| Issue an SMTP relay credential for the linked installation. | HTTP only | `POST /api/mail/sending/domains/:id/smtp-key`<br />`billing:admin` |
+| Retired. Returns HTTP 409. Enable the API relay on the linked installation. | HTTP only | `POST /api/mail/sending/domains/:id/smtp-key`<br />`billing:admin` |
 | Submit a test message from a verified sender domain. | HTTP only | `POST /api/mail/sending/domains/:id/test-email`<br />`billing:admin` |
 | Recheck the domain’s DNS verification records. | HTTP only | `POST /api/mail/sending/domains/:id/verify`<br />`billing:admin` |
 | List mail API keys for the selected plan. | HTTP only | `GET /api/mail/sending/keys`<br />`billing:admin` |
