@@ -105,7 +105,7 @@ export async function cancelManagedRelease(dep: Deployment, project: Project) {
 export async function requireManagedReleaseAccount(
   org: string,
   destination: ManagedDestination,
-  needsDomainAccess = false,
+  { needsDomainAccess, newWorkerLink }: { needsDomainAccess?: boolean; newWorkerLink?: boolean } = {},
 ) {
   if (destination.provider === "cloudflare") {
     assertLocalHostExecutionAllowed();
@@ -136,6 +136,8 @@ export async function requireManagedReleaseAccount(
     );
   if (destination.kind === "compose" && record.publicFields.administratorAccess !== "on")
     throw unsupported("Choose an AWS connection with administrator access for managed Compose.");
+  if (newWorkerLink && capabilities.provider === "cloudflare" && destination.provider === "cloudflare" && destination.linkedWorker)
+    await capabilities.checkLink(destination.linkedWorker.name);
   return capabilities.releases();
 }
 

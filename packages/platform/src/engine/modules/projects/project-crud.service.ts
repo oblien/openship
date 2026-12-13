@@ -1039,6 +1039,7 @@ async function authorizeHostingPlacement(
   organizationId: string,
   binding: Parameters<typeof managedDestination>[0] & { framework?: string | null },
   workload: WorkloadType,
+  creating = false,
 ) {
   const issue = cloudflareFrameworkIssue(binding.cloudflareRelease, normalizeFramework(binding.framework), workload);
   if (issue) throw new ValidationError(issue);
@@ -1063,7 +1064,9 @@ async function authorizeHostingPlacement(
     resourceType: "server", resourceId: "*", action: "admin",
   });
   const { requireManagedReleaseAccount } = await import("../deployments/managed-release");
-  await requireManagedReleaseAccount(organizationId, hosting);
+  if (creating && binding.cloudflareRelease?.linkedWorker)
+    await requireManagedReleaseAccount(organizationId, hosting, { newWorkerLink: true });
+  else await requireManagedReleaseAccount(organizationId, hosting);
 }
 
 async function createProductionProject(
@@ -1100,7 +1103,7 @@ async function createProductionProject(
   // atomic (no orphan project-group row).
   const hosting = managedDestination(data);
   if (hosting && data.serverId) throw new ValidationError("Choose a single deployment destination.");
-  await authorizeHostingPlacement(ctx, organizationId, data, workload.workloadType);
+  await authorizeHostingPlacement(ctx, organizationId, data, workload.workloadType, true);
   if (normalizeFramework(data.framework) === "cloudflare-worker") assertWorkerBuild(data);
   const selectedServer = data.serverId ? await requireOrgServer(data.serverId, organizationId) : null;
   assertDestinationRoutingCapabilities(data.routingConfig, { awsRelease: data.awsRelease, cloudflareRelease: data.cloudflareRelease, workspaceId: selectedServer?.workspaceId });

@@ -209,7 +209,7 @@ export async function runDeploymentPreflight(
     if (routeState.publicEndpoints.length || routeState.primaryCustomDomain)
       throw new ValidationError("Set provider custom domains with hostingDomains, and leave server endpoints empty.");
     validateManagedRelease(snapshot, opts.multiService);
-    await requireManagedReleaseAccount(opts.ctx.organizationId, managedDestination(snapshot)!, opts.needsDomainAccess);
+    await requireManagedReleaseAccount(opts.ctx.organizationId, managedDestination(snapshot)!, { needsDomainAccess: opts.needsDomainAccess });
     return;
   }
   assertRuntimeVersionTarget({ runtimeVersion: snapshot.runtimeVersion, runtimeImage: snapshot.runtimeImageOverride ? snapshot.runtimeImage : undefined, framework: snapshot.framework, runtimeMode: snapshot.runtimeMode, workloadType: snapshot.workload, buildKind: snapshot.build, sourceKind: snapshot.source, projectType: opts.multiService ? "compose" : null });

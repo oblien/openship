@@ -1,5 +1,4 @@
-import { workerInventoryOwner } from "../../compute/cloudflare/ownership";
-import { repos } from "@repo/db";
+import { assertWorkerLink, workerInventoryOwner } from "../../compute/cloudflare/ownership";
 import { createProvisionLock } from "../../../lib/provision-lock";
 import type { CloudflareInventoryRequest, WorkerStorageRequest } from "@repo/contracts";
 import { AppError, type WorkerEventApproval } from "@repo/core";
@@ -21,12 +20,14 @@ import type { AccountOptions } from "../cloud-account";
 export function cloudflareAccount({ org, fields, secrets, billingAccess, linkedWorker }: AccountOptions) {
   const storage = cloudflareWorkerStorage(fields.accountId, secrets.apiToken);
   const workers = cloudflareWorkerAccount(fields.accountId, secrets.apiToken, org, linkedWorker);
+  const checkLink = (name: string) => assertWorkerLink(org, fields.accountId, secrets.apiToken, name);
   return {
+    checkLink,
     verify: workers.verify,
     compute: workers,
     imports: () => cloudflareImports(fields.accountId, secrets.apiToken),
     async workerReview(name: string) {
-      await repos.project.assertWorkerAvailable(org, fields.accountId, name);
+      await checkLink(name);
       return (await readExistingWorker(fields.accountId, secrets.apiToken, name)).review;
     },
     async cloudflareInventory(input: CloudflareInventoryRequest) {

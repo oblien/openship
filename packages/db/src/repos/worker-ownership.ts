@@ -38,11 +38,13 @@ export async function workerOwners(db: Database | DatabaseTransaction, org: stri
 export async function assertWorkerAvailable(
   db: Database | DatabaseTransaction, org: string, account: string, name: string, expected?: WorkerOwner,
 ) {
-  const owners = (await workerOwners(db, org, account)).get(name);
+  const claims = await workerOwners(db, org, account);
+  const owners = claims.get(name);
   if (expected && !owners?.some(owner => owner.id === expected.id && owner.kind === expected.kind))
     throw new ConflictError("This project no longer controls the Worker. Refresh and review the connection.");
   if (owners?.some(owner => owner.id !== expected?.id))
     throw new ConflictError("Another project controls this Cloudflare Worker. Open that project or unlink the import first.");
+  return claims;
 }
 
 type WorkerProject = Pick<NewProject, "organizationId" | "providerImport" | "cloudflareRelease"> & { id: string };

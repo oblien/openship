@@ -1,3 +1,4 @@
+import { assertWorkerLink } from "./ownership";
 import { repos } from "@repo/db";
 import { AppError, type CloudflareReleaseDestination } from "@repo/core";
 import { cloudflareWorkers } from "@repo/adapters/compute";
@@ -11,7 +12,10 @@ export function cloudflareWorkerAccount(account: string, token: string, organiza
   const credentials = { accountId: account, apiToken: token };
   return cloudflareWorkers(account, token, {
     assertWritable: organizationId
-      ? (project, name) => repos.project.assertWorkerAvailable(organizationId, account, name, { id: project, kind: "git" })
+      ? async (project, name) => {
+          if (linkedWorker) return assertWorkerLink(organizationId, account, token, name, project);
+          await repos.project.assertWorkerAvailable(organizationId, account, name, { id: project, kind: "git" });
+        }
       : undefined,
     lock: (hostname) => createProvisionLock("compute:worker-domain:" + account + ":" + hostname),
     async zoneId(hostname) {

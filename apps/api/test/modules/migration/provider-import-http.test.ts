@@ -417,7 +417,7 @@ it("blocks both writers on a legacy duplicate and leaves unlink available", asyn
 });
 
 it("does not let a provider refresh move a stable script ID onto a claimed name", async () => {
-  const { git, auth, source, capabilities, importWorker } = await workerFixture();
+  const { git, orgId, auth, source, capabilities, importWorker } = await workerFixture();
   const { projectId } = (await importWorker()).data;
   const previous = (await repos.project.findById(projectId))!.providerImport!;
   await db.update(schema.project).set({ providerImport: { ...previous, name: "before-rename" } })
@@ -425,7 +425,18 @@ it("does not let a provider refresh move a stable script ID onto a claimed name"
   expect((await post(auth, "inventory", source)).data[0]).toMatchObject({ projectId, ownership: "import" });
   expect((await capabilities.cloudflareInventory({ kind: "Worker" })).items[0])
     .toMatchObject({ managed: true, ownership: "import" });
-  await git();
+  await expect(capabilities.workerReview("shop")).rejects.toMatchObject({ statusCode: 409 });
+  await expect(git()).rejects.toMatchObject({ statusCode: 409 });
+  // Simulate a legacy Git target that already held the new name.
+  await db.update(schema.project).set({ providerImport: { ...previous, id: "other", name: "before-rename" } })
+    .where(eq(schema.project.id, projectId));
+  const { project_id: gitId } = await git();
+  await db.update(schema.project).set({ providerImport: { ...previous, name: "before-rename" } })
+    .where(eq(schema.project.id, projectId));
+  const target = (await repos.project.findById(gitId))!.cloudflareRelease!;
+  const { capabilities: account } = await resolveCloudAccount(orgId, target.credentialId, undefined, "compute", target.linkedWorker);
+  if (account.provider !== "cloudflare") throw Error("Expected Cloudflare");
+  await expect(account.compute.managed.recover(gitId, "attempt")).rejects.toMatchObject({ statusCode: 409 });
   expect((await post(auth, "inventory", source)).data[0]).toMatchObject({ projectId, ownership: "conflict" });
   expect((await capabilities.cloudflareInventory({ kind: "Worker" })).items[0].ownership).toBe("conflict");
   const refresh = await post(auth, "refresh", { projectId, identity: previous.identity });
