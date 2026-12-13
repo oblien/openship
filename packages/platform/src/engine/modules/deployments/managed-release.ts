@@ -315,6 +315,14 @@ export async function executeManagedRelease({
         ...runtimeSecrets.layer(null, null),
       }) ?? {};
     logger.protectSecrets([...Object.values(vars), ...Object.values(runtimeEnv)]);
+    const buildVars = envForPhase(vars, snapshot.envPhases, "build");
+    // Check materialized inputs too, including external secrets and repair builds.
+    const inherited = (snapshot.workerChange?.previous ?? snapshot.cloudflareRelease)?.linkedWorker?.secrets ?? [];
+    for (const name of inherited) {
+      const manage = snapshot.workerChange?.secretActions?.some(row => row.name === name && row.action === "manage");
+      if (Object.hasOwn(buildVars, name) || Object.hasOwn(runtimeEnv, name) !== !!manage)
+        throw unsupported("Set a runtime secret only for names being transferred to OpenShip. Check " + name + ".");
+    }
     if (dep.buildDurationMs != null) completeBuildTiming(ctx, dep.buildDurationMs);
     if (step === "build")
       logger.step(
@@ -420,7 +428,7 @@ export async function executeManagedRelease({
         storage: proposed?.storage,
         events: proposed?.events,
       },
-      buildEnv: { ...BUILD_ENV_VARS, ...envForPhase(vars, snapshot.envPhases, "build") },
+      buildEnv: { ...BUILD_ENV_VARS, ...buildVars },
       runtimeEnv,
       signal: cancellationSignal,
       progress: (message) => {

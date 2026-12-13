@@ -28,7 +28,7 @@ export function assertWorkerChange(
   const remaining = link?.secrets?.filter(name => !released.has(name));
   const allowed = {
     ...previous, events: next.events, storage: next.storage, wranglerEnv: next.wranglerEnv,
-    linkedWorker: link && { ...link, secrets: remaining?.length ? remaining : undefined },
+    linkedWorker: actions.length && link ? { ...link, secrets: remaining?.length ? remaining : undefined } : link,
   };
   if (cloudflareFrameworkIssue(next, "cloudflare-worker", "web") ||
       !sameManagedDestination(dest(allowed), dest(next)))

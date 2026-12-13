@@ -1965,6 +1965,13 @@ export async function requestBuildAccess(
     : [];
   const values = { ...savedEnv.values, ...Object.fromEntries(submittedProjectEnv.map(row => [row.key, row.value])) };
   let deploymentEnvVars = Object.keys(values).length ? values : null;
+  // Reject shared secret replacements before writing project defaults.
+  for (const { name, action } of workerChange?.secretActions ?? []) {
+    if (Object.hasOwn(deploymentEnvVars ?? {}, name) && (action !== "manage" || envPhases[name] !== "runtime"))
+      throw new ValidationError("Use a runtime-only variable for a transferred secret and clear retired variables.");
+    const submitted = submittedProjectEnv.find(row => row.key === name);
+    if (submitted && action === "manage") submitted.isSecret = true;
+  }
   const composeInterpolationEnv = decryptEnvMap(envForPhase(deploymentEnvVars ?? {}, envPhases, "build"));
 
   // A folder scan happens before the wizard collects project env. Re-read the
