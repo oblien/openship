@@ -1,3 +1,4 @@
+import type { WorkerPublicationProgress } from "@repo/core";
 import { buildBackgroundContext } from "@repo/platform/engine/lib/background-context";
 import { ensureProject } from "@repo/platform/engine/modules/projects/project-crud.service";
 import { resolveCloudAccount } from "@repo/platform/engine/modules/credentials/cloud-account";
@@ -474,6 +475,28 @@ it("cancels a reserved version switch if Git ownership appears before send", asy
   expect((await repos.project.findById(projectId))!.providerImport).toEqual(before);
 });
 
+it("rejects a new Git Worker if the credential moved after placement authorization", async () => {
+  const { orgId, userId } = await seedOwner();
+  const ctx = buildBackgroundContext({ userId, organizationId: orgId, role: "owner" });
+  const connection = await connect(orgId);
+  const otherAccount = "b".repeat(32);
+  vi.spyOn(globalThis, "fetch").mockImplementation(async url => Response.json({
+    success: true, result: new URL(String(url)).pathname.endsWith("/workers/subdomain") ? { subdomain: "tester" } : [],
+  }));
+  const create = repos.project.create;
+  vi.spyOn(repos.project, "create").mockImplementationOnce(async (...args) => {
+    await updateCredential(orgId, connection.id, { values: { accountId: otherAccount } });
+    return create(...args);
+  });
+  await expect(ensureProject({
+    name: "git-new", framework: "cloudflare-worker", gitOwner: "acme", gitRepo: "shop", gitBranch: "main",
+    gitProvider: "github", projectType: "app", hasServer: true, hasBuild: true, publicEndpoints: [],
+    cloudflareRelease: { credentialId: connection.id, kind: "node" },
+  }, orgId, ctx)).rejects.toMatchObject({ statusCode: 409, message: expect.stringContaining("account changed") });
+  expect((await repos.project.workerOwners(orgId, accountId)).size).toBe(0);
+  expect((await repos.project.workerOwners(orgId, otherAccount)).size).toBe(0);
+});
+
 it("refuses an account move when a Worker is claimed during credential verification", async () => {
   const { git, orgId, fetcher } = await workerFixture();
   const moving = await connect(orgId, "on", "Moving connection");
@@ -497,16 +520,19 @@ it("refuses an account move when a Worker is claimed during credential verificat
   await expect(updateCredential(orgId, moving.id, { name: "Renamed" })).resolves.toMatchObject({ name: "Renamed" });
 });
 
-it("renews only the owning project's pre-upload Worker approval and checks it again at save", async () => {
+async function linkedDraftFixture() {
   const { auth, orgId, userId } = await seedOwner();
   const connection = await connect(orgId);
   const ctx = buildBackgroundContext({ userId, organizationId: orgId, role: "owner" });
   const { capabilities } = await resolveCloudAccount(orgId, connection.id);
   if (capabilities.provider !== "cloudflare") throw Error("Expected Cloudflare");
   let version = "first";
-  const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation(async url => {
+  const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
     const path = new URL(String(url)).pathname.split("/workers/")[1];
+    if (path === "scripts/shop" && init?.method === "PUT")
+      return Response.json({ success: false, errors: [{ message: "Upload denied" }] }, { status: 403 });
     const result = {
+      subdomain: { subdomain: "tester" },
       "scripts/shop/settings": { tags: [], bindings: [{ type: "secret_text", name: "TOKEN" }] },
       "scripts/shop/deployments": { deployments: [{ id: version, versions: [{ version_id: version, percentage: 100 }] }] },
       "scripts/shop/subdomain": { enabled: true, previews_enabled: false },
@@ -527,7 +553,41 @@ it("renews only the owning project's pre-upload Worker approval and checks it ag
   const ensure = (data: Partial<Parameters<typeof ensureProject>[0]>) =>
     ensureProject({ ...source, ...data }, orgId, ctx);
   const { project_id: projectId } = await ensure({ cloudflareRelease: original });
-  version = "second";
+  return { auth, orgId, connection, projectId, original, ensure, review, fetcher,
+    setVersion: (next: string) => { version = next; } };
+}
+
+it("allows a fresh review after a denied PUT without recording an upload", async () => {
+  const { orgId, connection, projectId, original, ensure, review, setVersion } = await linkedDraftFixture();
+  const { capabilities } = await resolveCloudAccount(orgId, connection.id, undefined, "compute", original.linkedWorker);
+  if (capabilities.provider !== "cloudflare") throw Error("Expected Cloudflare");
+  const id = "attempt-" + projectId;
+  await db.insert(schema.deployment).values({ id, organizationId: orgId, projectId, status: "deploying",
+    branch: "main", meta: { deployTarget: "cloudflare" } });
+  let progress: WorkerPublicationProgress | undefined;
+  const compatibility = { compatibilityDate: "2026-07-01", compatibilityFlags: [] };
+  await expect(capabilities.compute.managed.publish(projectId, id, {
+    ...compatibility, next: false, mainModule: "app.js", assets: [], native: { ...compatibility, vars: {} },
+    modules: [{ name: "app.js", contentType: "application/javascript+module", bytes: new TextEncoder().encode("export default {}") }],
+  }, {}, undefined, undefined, { checkpoint: {
+    async save(next) {
+      expect(await repos.deployment.recordWorkerProgress(id, orgId, progress, next)).toBe(true);
+      progress = next;
+    },
+  } })).rejects.toMatchObject({ providerStatus: 403 });
+  await db.update(schema.deployment).set({ status: "failed" }).where(eq(schema.deployment.id, id));
+  const meta = (await repos.deployment.findById(id))?.meta;
+  expect(meta).toMatchObject({ cloudflareProgress: { stage: "rejected" } });
+  expect(meta).not.toHaveProperty("cloudflareUpload");
+  setVersion("new");
+  const renewed = await review(projectId);
+  await ensure({ projectId, expectedWorkerDraft: original, cloudflareRelease: renewed });
+  expect((await repos.project.findById(projectId))?.cloudflareRelease).toEqual(renewed);
+});
+
+it("renews only the owning project's pre-upload Worker approval and checks it again at save", async () => {
+  const { auth, orgId, connection, projectId, original, ensure, review, fetcher, setVersion } = await linkedDraftFixture();
+  setVersion("second");
   await expect(review()).rejects.toMatchObject({ statusCode: 409 });
   await expect(review("wrong-project")).rejects.toMatchObject({ statusCode: 409 });
   const requestReview = (credentialId: string) => app.request("/api/credentials/" + credentialId + "/worker-review", {
@@ -539,7 +599,7 @@ it("renews only the owning project's pre-upload Worker approval and checks it ag
   const result = await requestReview(connection.id);
   expect(result.status).toBe(200);
   const second = await review(projectId);
-  expect(await result.json()).toMatchObject({ data: { version, fingerprint: second.linkedWorker.fingerprint } });
+  expect(await result.json()).toMatchObject({ data: { version: "second", fingerprint: second.linkedWorker.fingerprint } });
   const correction = { projectId, expectedWorkerDraft: original, cloudflareRelease: second };
   await expect(ensure({ ...correction, cloudflareRelease: { ...second, wranglerEnv: "other" } }))
     .rejects.toMatchObject({ statusCode: 409 });
@@ -547,18 +607,18 @@ it("renews only the owning project's pre-upload Worker approval and checks it ag
     linkedWorker: { ...second.linkedWorker, name: "other" } } })).rejects.toMatchObject({ statusCode: 409 });
   await expect(ensure({ ...correction, cloudflareRelease: { ...second,
     linkedWorker: { ...second.linkedWorker, secrets: [] } } })).rejects.toMatchObject({ statusCode: 409 });
-  version = "third";
+  setVersion("third");
   await expect(ensure(correction)).rejects.toMatchObject({ statusCode: 409 });
   const third = await review(projectId);
   await ensure({ ...correction, cloudflareRelease: third });
   await expect(ensure(correction)).rejects.toMatchObject({ statusCode: 409 });
   const id = "attempt-" + projectId;
   await db.insert(schema.deployment).values({ id, organizationId: orgId, projectId, status: "failed", branch: "main" });
-  version = "fourth";
+  setVersion("fourth");
   const fourth = await review(projectId);
   await ensure({ projectId, expectedWorkerDraft: third, cloudflareRelease: fourth });
   expect((await repos.project.findById(projectId))?.cloudflareRelease).toEqual(fourth);
-  version = "fifth";
+  setVersion("fifth");
   const fifth = await review(projectId);
   // A deployment can start between the live read and saving the approval.
   const update = repos.project.update;
@@ -569,7 +629,12 @@ it("renews only the owning project's pre-upload Worker approval and checks it ag
   await expect(ensure({ projectId, expectedWorkerDraft: fourth, cloudflareRelease: fifth }))
     .rejects.toMatchObject({ statusCode: 409 });
   expect((await repos.project.findById(projectId))?.cloudflareRelease).toEqual(fourth);
-  for (const patch of [{ status: "deploying" }, { status: "failed", meta: { cloudflareProgress: { stage: "unconfirmed" } } }]) {
+  for (const patch of [
+    { status: "deploying" },
+    { status: "failed", meta: { cloudflareProgress: { stage: "uploading" } } },
+    { status: "failed", meta: { cloudflareProgress: { stage: "unconfirmed" } } },
+    { status: "failed", meta: { cloudflareProgress: { stage: "rejected" }, cloudflareUpload: {} } },
+  ]) {
     await db.update(schema.deployment).set(patch).where(eq(schema.deployment.id, id));
     await expect(review(projectId)).rejects.toMatchObject({ statusCode: 409 });
     await expect(ensure({ projectId, expectedWorkerDraft: fourth, cloudflareRelease: fifth }))

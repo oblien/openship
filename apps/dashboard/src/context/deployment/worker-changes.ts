@@ -34,12 +34,15 @@ export function invalidateWorkerLink(prev: DeploymentConfig, next: DeploymentCon
   }
   const release = next.cloudflareRelease;
   const link = release?.linkedWorker;
-  if (next.projectId || !release || !link?.fingerprint || link.fingerprint !== prev.cloudflareRelease?.linkedWorker?.fingerprint)
+  // A saved draft owns the script name, but its first replacement still needs review.
+  const unpublishedLink = next.workerDraft?.linkedWorker && !next.workerActiveId;
+  if ((next.projectId && !unpublishedLink) || !release || !link?.fingerprint ||
+      link.fingerprint !== prev.cloudflareRelease?.linkedWorker?.fingerprint)
     return next;
   if (workerInputKey(prev) === workerInputKey(next) &&
       JSON.stringify([prev.cloudflareRelease?.storage, prev.cloudflareRelease?.events]) ===
       JSON.stringify([release.storage, release.events])) return next;
-  return { ...next, cloudflareRelease: { ...release, linkedWorker: { name: link.name, version: "", fingerprint: "" } } };
+  return { ...next, cloudflareRelease: { ...release, linkedWorker: { ...link, version: "", fingerprint: "" } } };
 }
 
 export function workerSecretConflicts(config: DeploymentConfig) {

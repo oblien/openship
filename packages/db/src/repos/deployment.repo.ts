@@ -1,7 +1,7 @@
 import type { RoleContainerRef, DeploymentVerification, HostedTarget } from "@repo/core";
 import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
 import { ilike, type SQL, eq, and, asc, desc, gt, gte, lte, inArray, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
-import { DEFAULT_GIT_PROVIDER, generateId, AppError, redactUrlCredentials, summarizeDeploymentHistory, DEPLOYMENT_HISTORY_STATUSES, type DeploymentHistoryQuery, type ResourceValues } from "@repo/core";
+import { DEFAULT_GIT_PROVIDER, generateId, AppError, workerUploadAcknowledged, redactUrlCredentials, summarizeDeploymentHistory, DEPLOYMENT_HISTORY_STATUSES, type DeploymentHistoryQuery, type ResourceValues } from "@repo/core";
 import { isDeepStrictEqual } from "node:util";
 import type { Database, DatabaseTransaction } from "../connection";
 import { createConfigurationSecrets, type ConfigurationEncryption } from "../configuration-secrets";
@@ -1553,7 +1553,8 @@ export function createDeploymentRepo(db: Database, encryption: ConfigurationEncr
       if (previous && (previous.resource !== resource || previous.revision !== revision)) return false;
       if (previous?.versionId && previous.versionId !== next.versionId) return false;
       const upload = { resource, revision };
-      const patch = { cloudflareProgress: next, ...(stage !== "uploading" && stage !== "unconfirmed" && { cloudflareUpload: upload }) };
+      if (previous?.stage === "rejected" || (stage === "rejected" && previous?.stage !== "uploading")) return false;
+      const patch = { cloudflareProgress: next, ...(workerUploadAcknowledged(stage) && { cloudflareUpload: upload }) };
       const rows = await db.update(deployment).set({
         meta: sql`${deployment.meta} || ${JSON.stringify(patch)}::jsonb`,
         updatedAt: new Date(),

@@ -55,7 +55,9 @@ Review the name, version, domains, schedules, queues and bindings. Select the ma
 
 If the live version or settings change after approval, reopen the saved Git project and select **Refresh** beside the linked Worker. An administrator must check the new version, routes and bindings, acknowledge the route check again, and choose **Approve replacement**. Retry deployment on the same project. OpenShip rechecks the live Worker before saving the replacement approval and again before upload.
 
-Renewal keeps the same account connection, Worker name and resource selections. It is available after a setup failure or a failed build before upload. If an upload may already have reached Cloudflare, check the deployment status and follow the recovery instructions before retrying.
+Renewal keeps the same account connection, Worker name and resource selections. If you change branches or build inputs in the wizard before the first publication, approve the replacement again.
+
+You can renew after a setup failure, a failed build before upload, or a confirmed upload rejection such as a permissions error. If the connection drops during upload, check the deployment status and follow the recovery instructions before retrying.
 
 ### Change inherited secrets
 

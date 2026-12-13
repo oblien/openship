@@ -49,7 +49,7 @@ export async function assertWorkerAvailable(
 
 type WorkerProject = Pick<NewProject, "organizationId" | "providerImport" | "cloudflareRelease"> & { id: string };
 
-export async function reserveWorker(tx: DatabaseTransaction, row: WorkerProject) {
+export async function reserveWorker(tx: DatabaseTransaction, row: WorkerProject, expectedAccountId?: string) {
   const imported = row.providerImport?.kind === "worker" ? row.providerImport : undefined;
   const release = row.cloudflareRelease;
   const destination = release ?? imported;
@@ -64,18 +64,22 @@ export async function reserveWorker(tx: DatabaseTransaction, row: WorkerProject)
       eq(credential.organizationId, org), eq(credential.provider, "cloudflare"))).for("share");
   const account = connection?.fields.accountId;
   if (!account) throw new ConflictError("Refresh the Cloudflare connection.");
+  // The connection can move after placement authorization but before this lock.
+  if (expectedAccountId !== undefined && account !== expectedAccountId)
+    throw new ConflictError("The Cloudflare account changed. Review the destination again.");
   const name = imported?.name ?? workerScriptName(workerProjectKey(row.id), release?.linkedWorker?.name);
   await assertWorkerAvailable(tx, org, account, name);
 }
 
 // A rejected link check can leave a failed deployment before any upload.
-// Once a PUT might have been sent, only publication recovery may proceed.
+// A definitive PUT rejection is also safe. Unknown outcomes still require recovery.
 export function workerLinkUnpublished() {
   return and(
     isNull(project.activeDeploymentId), isNull(project.deletedAt), eq(project.deletionInProgress, false),
     sql`not exists (select 1 from ${deployment} where ${deployment.projectId} = ${project.id} and (
       ${deployment.status} not in ('failed', 'cancelled', 'action_required')
-      or ${deployment.meta}->'cloudflareProgress' is not null
+      or (${deployment.meta}->'cloudflareProgress' is not null
+        and ${deployment.meta} #>> '{cloudflareProgress,stage}' is distinct from 'rejected')
       or ${deployment.meta}->'cloudflareUpload' is not null
       or ${deployment.meta}->'cloudflarePublication' is not null
     ))`,

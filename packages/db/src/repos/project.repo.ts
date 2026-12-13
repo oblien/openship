@@ -633,11 +633,11 @@ export function createProjectRepo(db: Database, encryption: ConfigurationEncrypt
       };
     },
 
-    async create(data: Omit<NewProject, "id"> & { id?: string }, access?: { tokenId: string }) {
+    async create(data: Omit<NewProject, "id"> & { id?: string; expectedCloudflareAccountId?: string }, access?: { tokenId: string }) {
       // `id` is normally generated, but re-import (recovering an Openship project
       // from a server's `.openship/manifest.json`) passes the ORIGINAL id so the
       // still-running containers' `openship.project` labels re-attach immediately.
-      const { id: providedId, ...rest } = data;
+      const { id: providedId, expectedCloudflareAccountId, ...rest } = data;
       const id = providedId ?? generateId("proj");
       const row = { id, ...rest };
       let inserted: Project;
@@ -645,7 +645,7 @@ export function createProjectRepo(db: Database, encryption: ConfigurationEncrypt
         // A create-only credential must acquire access in the same commit as
         // its new project. A revoked/missing token rolls back the project too.
         await db.transaction(async tx => {
-          await reserveWorker(tx, row);
+          await reserveWorker(tx, row, expectedCloudflareAccountId);
           await assertCloudWorkspacePlacement(tx, row);
           if (access) {
           const [token] = await tx.select().from(personalAccessToken)

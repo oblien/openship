@@ -1065,8 +1065,8 @@ async function authorizeHostingPlacement(
   });
   const { requireManagedReleaseAccount } = await import("../deployments/managed-release");
   if (linkCheck && binding.cloudflareRelease?.linkedWorker)
-    await requireManagedReleaseAccount(organizationId, hosting, linkCheck === "create" ? { newWorkerLink: true } : linkCheck);
-  else await requireManagedReleaseAccount(organizationId, hosting);
+    return requireManagedReleaseAccount(organizationId, hosting, linkCheck === "create" ? { newWorkerLink: true } : linkCheck);
+  return requireManagedReleaseAccount(organizationId, hosting);
 }
 
 async function createProductionProject(
@@ -1103,7 +1103,7 @@ async function createProductionProject(
   // atomic (no orphan project-group row).
   const hosting = managedDestination(data);
   if (hosting && data.serverId) throw new ValidationError("Choose a single deployment destination.");
-  await authorizeHostingPlacement(ctx, organizationId, data, workload.workloadType, "create");
+  const placement = await authorizeHostingPlacement(ctx, organizationId, data, workload.workloadType, "create");
   if (normalizeFramework(data.framework) === "cloudflare-worker") assertWorkerBuild(data);
   const selectedServer = data.serverId ? await requireOrgServer(data.serverId, organizationId) : null;
   assertDestinationRoutingCapabilities(data.routingConfig, { awsRelease: data.awsRelease, cloudflareRelease: data.cloudflareRelease, workspaceId: selectedServer?.workspaceId });
@@ -1196,7 +1196,10 @@ async function createProductionProject(
 
   try {
     const created = await repos.project.create(
-      buildProductionProjectInput(app.id, data, slug, routing, organizationId, workload),
+      {
+        ...buildProductionProjectInput(app.id, data, slug, routing, organizationId, workload),
+        expectedCloudflareAccountId: placement?.cloudflareAccountId,
+      },
       access,
     );
     await persistProjectRouteState(created.id, routing.publicEndpoints);
@@ -2339,7 +2342,7 @@ export async function createProjectEnvironment(
   const base = await repos.project.findById(projectId);
   assertResourceInOrg(base, "Project", organizationId, projectId);
   if (base.providerImport) throw new ConflictError("Linked projects are read-only.");
-  await authorizeHostingPlacement(ctx, organizationId, base, projectToClass(base).workload);
+  const placement = await authorizeHostingPlacement(ctx, organizationId, base, projectToClass(base).workload);
   if (base.workspaceId) {
     const { authorization } = await import("../../lib/authorization");
     const { requireWorkspaceServer } = await import("../../lib/cloud-workspace-scope");
@@ -2391,6 +2394,7 @@ export async function createProjectEnvironment(
   const created = await repos.project.create({
     organizationId,
     groupId: base.groupId,
+    expectedCloudflareAccountId: placement?.cloudflareAccountId,
     // A sibling has its own script and resource approvals. Carry only the
     // account and runtime until an admin reviews the new branch.
     ...(base.cloudflareRelease && { cloudflareRelease: base.framework === "cloudflare-worker"

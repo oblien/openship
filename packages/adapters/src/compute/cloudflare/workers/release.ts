@@ -421,9 +421,14 @@ export function managedWorker(
       try {
         await api.upload(id, body);
       } catch (error) {
-        // An ambiguous PUT must be inspected, never replayed. If the read
-        // also fails, keep the execution open for the recovery sweep.
-        if (error instanceof CloudflareApiError && !error.retryable) throw error;
+        if (error instanceof CloudflareApiError && !error.retryable) {
+          // Only a direct client-error response to this PUT disproves an upload.
+          if (error.providerStatus >= 400 && error.providerStatus < 500)
+            await journal.advance("rejected");
+          throw error;
+        }
+        // Inspect an ambiguous PUT without replaying it. If the read also
+        // fails, keep the execution open for the recovery sweep.
         let current;
         try {
           current = await journal.confirm(() => api.inspect(id));

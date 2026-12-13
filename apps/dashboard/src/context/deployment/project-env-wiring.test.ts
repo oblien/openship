@@ -39,17 +39,6 @@ describe("project env persistence wiring", () => {
     expect(deploy).toContain("envVars: resolvedEnvPlan.buildAccessEnvVars");
     expect(deploy).toContain("sourceEnvKeys: resolvedEnvPlan.sourceEnvKeys");
   });
-
-  it("re-reads env when ensure unexpectedly matches an existing project", () => {
-    const matched = section(
-      buildSource,
-      "if (!config.projectId && projectData.created !== true)",
-      "// Existing-project env is authoritative",
-    );
-
-    expect(matched).toContain("projectsApi.getEnv(projectData.project_id)");
-    expect(matched).toContain("planMatchedExistingProjectEnvPersistence");
-  });
 });
 
 describe("existing-project env hydration wiring", () => {

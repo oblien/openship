@@ -7,6 +7,7 @@ import { isHostedTarget, type HostingKind } from "./providers/accounts";
 import type { AwsReleaseDestination } from "./providers/aws/release";
 
 import type { CloudflareReleaseDestination } from "./providers/cloudflare/release";
+export { workerUploadAcknowledged } from "./providers/cloudflare/release";
 export type { CloudflareReleaseDestination, WorkerChange, WorkerPublicationProgress } from "./providers/cloudflare/release";
 
 interface HostingBinding {

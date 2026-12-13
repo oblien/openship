@@ -35,8 +35,13 @@ export interface WorkerPublicationProgress {
   revision: string;
   /** Cloudflare's immutable version ID, verified against the upload annotation. */
   versionId?: string;
-  /** Unconfirmed means even the upload response was lost. Unverified means
-   * Cloudflare acknowledged the upload. Both allow only a read-only recheck. */
-  stage: "uploading" | "unconfirmed" | "configuring" | "activating" | "verifying" | "verified" | "incomplete" | "unverified";
+  /** Rejected means Cloudflare refused the PUT. Unconfirmed means the response
+   * was lost. Unverified means Cloudflare acknowledged the upload but the live
+   * version or routing could not be verified. */
+  stage: "uploading" | "rejected" | "unconfirmed" | "configuring" | "activating" | "verifying" | "verified" | "incomplete" | "unverified";
   consumers?: Record<string, { id: string; proof: string }>;
+}
+
+export function workerUploadAcknowledged(stage: WorkerPublicationProgress["stage"]) {
+  return stage !== "uploading" && stage !== "rejected" && stage !== "unconfirmed";
 }

@@ -13,6 +13,7 @@ import {
   cloudflareFrameworkIssue,
   managedAppBuildIssue,
   workerBuildMessages,
+  workerUploadAcknowledged,
   managedHostingKind,
   supportsAwsBuildMachine,
   gitProviderDefinition,
@@ -148,7 +149,10 @@ export async function requireManagedReleaseAccount(
       assertWorkerReplacement(review, destination.linkedWorker);
     }
   }
-  return capabilities.releases();
+  const cloudflareAccountId = destination.provider === "cloudflare" ? record.publicFields.accountId : undefined;
+  if (destination.provider === "cloudflare" && !cloudflareAccountId)
+    throw unsupported("Refresh the Cloudflare connection.");
+  return { run: capabilities.releases(), cloudflareAccountId };
 }
 
 export function validateManagedRelease(snapshot: DeploymentConfigSnapshot, multi?: boolean) {
@@ -317,7 +321,7 @@ export async function executeManagedRelease({
       (!checkout || !matchesSource || !commit || !/^[a-f0-9]{40}$/i.test(commit))
     )
       throw unsupported("Choose a supported repository and a full commit SHA for this build.");
-    const run = await requireManagedReleaseAccount(dep.organizationId, dest);
+    const { run } = await requireManagedReleaseAccount(dep.organizationId, dest);
     const vars = decryptEnvMap((dep.envVars ?? {}) as Record<string, string>, () => {
       throw unsupported("A deployment variable could not be decrypted.");
     });
@@ -406,7 +410,7 @@ export async function executeManagedRelease({
         saved: snapshot.cloudflareProgress,
         async save(next) {
           const { resource, revision, stage } = next;
-          if (stage !== "uploading" && stage !== "unconfirmed") uploaded = { resource, revision };
+          if (workerUploadAcknowledged(stage)) uploaded = { resource, revision };
           if (!(await repos.deployment.recordWorkerProgress(dep.id, dep.organizationId, snapshot.cloudflareProgress, next)))
             throw new AppError("Worker deployment ownership changed.", 409, "HOSTING_RELEASE_MISMATCH");
           snapshot.cloudflareProgress = next;

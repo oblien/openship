@@ -10,7 +10,7 @@ import { actionsApi } from "@/lib/api/actions";
 import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
 import type { IconName } from "@repo/ui/icons";
 import { deploymentRoutingIssue, selectedDeploymentDns, selectedHostingDomains } from "@/lib/deployment-dns";
-import { workerBuildMessages, DEFAULT_GIT_PROVIDER, hasProjectRepository, isProviderManagedRelease, projectDomainCapabilities, type DeploymentVerification } from "@repo/core";
+import { cloudflareFrameworkIssue, workerBuildMessages, DEFAULT_GIT_PROVIDER, hasProjectRepository, isProviderManagedRelease, projectDomainCapabilities, type DeploymentVerification } from "@repo/core";
 import { useState, useRef, useCallback, useEffect } from "react";
 import type { Terminal } from "@xterm/xterm";
 import { useToast } from "@/context/ToastContext";
@@ -660,6 +660,13 @@ export function useDeploymentBuild(
         (config.deployTarget !== "cloudflare" || !config.cloudflareRelease?.credentialId)) {
       showToast("Choose a Cloudflare Workers account before continuing.", "error", "Cloudflare Workers");
       return null;
+    }
+    if (config.deployTarget === "cloudflare") {
+      const issue = cloudflareFrameworkIssue(config.cloudflareRelease, config.framework);
+      if (issue) {
+        showToast(issue, "error", "Cloudflare Workers");
+        return null;
+      }
     }
     const compose = config.deployTarget === "aws" && config.awsRelease?.kind === "compose"
       ? config.awsRelease.compose : undefined;

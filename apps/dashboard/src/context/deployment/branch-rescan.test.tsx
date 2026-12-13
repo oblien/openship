@@ -341,6 +341,19 @@ describe("saved Cloudflare Workers", () => {
     expect(current.config.workerDraft).toBeUndefined();
   });
 
+  it("keeps the existing link when changing the branch of a published Worker", async () => {
+    api.query = "projectId=worker-1";
+    const saved = loadWorker({ linkedWorker: { name: "shop", version: "live", fingerprint: "a".repeat(64) } });
+    api.prepare.mockResolvedValueOnce(scan("main", { stack: "cloudflare-worker", startCommand: "" }))
+      .mockResolvedValueOnce(scan("feature", { stack: "cloudflare-worker", startCommand: "" }));
+    await act(async () => {
+      await current.initializeFromRepo("example", "demo", undefined, { projectId: "worker-1", branch: "main" });
+    });
+    await act(async () => { expect((await current.rescanWithBranch("feature")).success).toBe(true); });
+    expect(current.config.workerActiveId).toBe("deployed");
+    expect(current.config.cloudflareRelease).toEqual(saved);
+  });
+
   it("reopens an unpublished linked Worker for approval after a failed build", async () => {
     api.query = "projectId=worker-1";
     const link = { name: "shop", version: "old", fingerprint: "a".repeat(64) };
@@ -553,6 +566,43 @@ describe("unsaved Worker imports", () => {
     expect(api.buildAccess.mock.calls[1][0]).not.toHaveProperty("workerChange");
   });
 
+  it.each(["branch", "install command"])("requires fresh approval after changing the %s of a saved linked draft", async input => {
+    await openWorker("shop");
+    const original = { credentialId: "first-account", kind: "node" as const,
+      linkedWorker: { name: "shop", version: "one", fingerprint: "a".repeat(64), secrets: ["TOKEN"] } };
+    api.ensure.mockResolvedValueOnce({ success: true, created: true, project_id: "draft" })
+      .mockResolvedValue({ success: true, created: false, project_id: "draft" });
+    api.buildAccess.mockRejectedValueOnce(new Error("Preflight failed"))
+      .mockRejectedValueOnce(new Error("Second preflight failed"));
+    await act(async () => current.updateConfig({ cloudflareRelease: original }));
+    await act(async () => { await build.startDeployment(); });
+    if (input === "branch") {
+      api.prepare.mockResolvedValueOnce(scan("feature", {
+        stack: "cloudflare-worker", installCommand: "", buildCommand: "", startCommand: "",
+        workerPlan: current.config.workerPlan,
+      }));
+      await act(async () => { expect((await current.rescanWithBranch("feature")).success).toBe(true); });
+      expect(current.config.branch).toBe("feature");
+    } else {
+      await act(async () => current.updateOptions({ installCommand: "npm ci" }));
+    }
+    expect(current.config.projectId).toBe("draft");
+    expect(current.config.workerDraft).toEqual(original);
+    expect(current.config.cloudflareRelease?.linkedWorker).toEqual({
+      name: "shop", version: "", fingerprint: "", secrets: ["TOKEN"],
+    });
+    expect(deploymentDestinationReady(current.config, true, true)).toBe(false);
+    await act(async () => { await build.startDeployment(); });
+    expect(api.ensure).toHaveBeenCalledTimes(1);
+    expect(api.buildAccess).toHaveBeenCalledTimes(1);
+    // The remote Worker can be unchanged when the operator approves the new source.
+    await act(async () => current.updateConfig({ cloudflareRelease: original }));
+    expect(deploymentDestinationReady(current.config, true, true)).toBe(true);
+    await act(async () => { await build.startDeployment(); });
+    expect(api.buildAccess).toHaveBeenCalledTimes(2);
+    expect(api.ensure.mock.calls[1][0]).toMatchObject({ projectId: "draft", cloudflareRelease: original });
+  });
+
   it("corrects a newly created Worker after preflight fails and remembers each saved selection", async () => {
     await openWorker("first");
     const original = { credentialId: "first-account", kind: "node" as const, wranglerEnv: "staging" };
@@ -579,6 +629,19 @@ describe("unsaved Worker imports", () => {
     expect(api.mergeEnv).toHaveBeenCalledWith("draft", expect.objectContaining({
       upserts: [expect.objectContaining({ key: "UI_THEME", value: "green" })],
     }));
+  });
+
+  it("re-reads env and preserves omitted secrets when ensure matches an existing project", async () => {
+    api.ensure.mockResolvedValueOnce({ success: true, created: false, project_id: "matched" });
+    api.getEnv.mockResolvedValueOnce({ data: [
+      { id: "secret", key: "TOKEN", value: "********", environment: "production", isSecret: true },
+    ] });
+    await act(async () => { await build.startDeployment(); });
+    expect(api.getEnv).toHaveBeenCalledWith("matched");
+    expect(api.mergeEnv).toHaveBeenCalledWith("matched", expect.objectContaining({
+      upserts: [expect.objectContaining({ key: "UI_THEME", value: "green" })], deletes: [],
+    }));
+    expect(api.buildAccess.mock.calls[0][0].envVars).toBeUndefined();
   });
 
   it.each(["account", "matched", "started"])("does not reuse a fresh Worker approval after %s", async reason => {

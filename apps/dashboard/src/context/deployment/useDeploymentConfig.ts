@@ -1372,7 +1372,7 @@ export function useDeploymentConfig() {
             prepared.projectType === "services" || prepared.projectType === "docker";
           // Source defaults are fresh; operator-owned project settings and env
           // edits remain staged. In particular, never rehydrate masked env here.
-          return normalizePreparedConfig({
+          return normalizePreparedConfig(invalidateWorkerLink(prev, {
             ...prepared,
             projectName: prev.projectName,
             // Keep single-app domains and redirects; normalization updates the
@@ -1394,7 +1394,7 @@ export function useDeploymentConfig() {
             routingConfig: prev.routingConfig,
             cloudResourceTier: prev.cloudResourceTier,
             cloudResourceCustom: prev.cloudResourceCustom,
-          });
+          }));
         });
         return { success: true };
       } catch (err) {

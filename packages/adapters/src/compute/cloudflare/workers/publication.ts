@@ -17,6 +17,9 @@ export function publicationJournal(
   if (current && (current.resource !== resource || current.revision !== revision))
     throw new AppError("The saved Worker publication changed.", 409, "HOSTING_RELEASE_MISMATCH");
 
+  if (current?.stage === "rejected")
+    throw new AppError("Cloudflare rejected this upload. Redeploy to try again.", 409, "HOSTING_RELEASE_MISMATCH");
+
   async function save(next: WorkerPublicationProgress) {
     await journal?.save(next);
     current = next;
