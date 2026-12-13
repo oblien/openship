@@ -1215,6 +1215,7 @@ export function createDeploymentRepo(db: Database, encryption: ConfigurationEncr
     async recordManagedPublication(input: {
       id: string; projectId: string; organizationId: string; provider: HostedTarget;
       url?: string; receipt: unknown; deployWarning?: string;
+      workerChange?: import("@repo/core").WorkerChange;
       version?: number; buildDurationMs?: number | null;
     }): Promise<void> {
       const receipt = input.receipt as Record<string, unknown> | null;
@@ -1224,7 +1225,10 @@ export function createDeploymentRepo(db: Database, encryption: ConfigurationEncr
         .every(value => typeof value === "string" && value.trim().length > 0))
         throw new Error("Missing managed release receipt.");
       const key = input.provider === "aws" ? "awsPublication" : "cloudflarePublication";
-      const patch = { [key]: receipt, deployWarning: input.deployWarning };
+      const change = input.workerChange;
+      if (change && input.provider !== "cloudflare") throw new Error("Invalid Worker publication.");
+      const patch = { [key]: receipt, deployWarning: input.deployWarning,
+        ...(change && { cloudflareRelease: change.next }) };
       const owner = and(eq(project.id, input.projectId), eq(project.organizationId, input.organizationId))!;
       await withProjectConfigurationWrite(db, owner, async tx => {
         const now = new Date();
@@ -1234,12 +1238,15 @@ export function createDeploymentRepo(db: Database, encryption: ConfigurationEncr
           meta: sql`${deployment.meta} || ${JSON.stringify(patch)}::jsonb`,
         }).where(and(eq(deployment.id, input.id), eq(deployment.projectId, input.projectId),
           eq(deployment.organizationId, input.organizationId), eq(deployment.status, "deploying"),
+          change ? sql`${deployment.meta}->'workerChange' = ${JSON.stringify(change)}::jsonb` : undefined,
           privateCompose ? sql`${deployment.meta} #>> '{awsRelease,kind}' = 'compose'` : undefined,
           sql`${deployment.meta}->>'deployTarget' = ${input.provider}`)).returning();
         if (!saved) throw new Error("Managed publication ownership changed.");
         const [active] = await tx.update(project).set({
           activeDeploymentId: input.id, updatedAt: now,
-        }).where(owner).returning();
+          ...(change && { cloudflareRelease: change.next }),
+        }).where(change ? and(owner, eq(project.activeDeploymentId, change.activeId),
+          eq(project.cloudflareRelease, change.previous), eq(project.deletionInProgress, false)) : owner).returning();
         if (!active) throw new Error("Managed publication project is unavailable.");
       });
     },

@@ -935,6 +935,9 @@ export async function onSuccess(
       await repos.deployment.recordManagedPublication({
         id: dep.id, projectId: project.id, organizationId: dep.organizationId,
         provider: hostedPublication, url: result.url, version, buildDurationMs: result.durationMs,
+        ...(hostedPublication === "cloudflare" && {
+          workerChange: (dep.meta as { workerChange?: import("@repo/core").WorkerChange })?.workerChange,
+        }),
         receipt: hostedPublication === "aws" ? patch?.awsPublication : patch?.cloudflarePublication,
         deployWarning: typeof patch?.deployWarning === "string" ? patch.deployWarning : undefined,
       });
