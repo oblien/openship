@@ -1,5 +1,6 @@
 "use client";
 
+import { invalidateWorkerLink } from "./worker-changes";
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { useState, useCallback, useEffect, useRef } from "react";
 import type { EnvironmentVariable, FrameworkId } from "@/components/import-project/types";
@@ -813,7 +814,7 @@ export function useDeploymentConfig() {
               release.buildSize !== prev.awsRelease?.buildSize || release.compose.services !== prev.awsRelease?.compose?.services)) {
           next.awsRelease = { ...release, compose: { ...release.compose, confirmed: false } };
         }
-        return normalizeConfig(next);
+        return normalizeConfig(invalidateWorkerLink(prev, next));
       });
     },
     [normalizeConfig],
@@ -823,7 +824,7 @@ export function useDeploymentConfig() {
     (updates: Partial<DeploymentConfig["options"]>) => {
       setConfig((prev) => {
         const next = { ...prev, options: { ...prev.options, ...updates } };
-        return normalizeConfig(next);
+        return normalizeConfig(invalidateWorkerLink(prev, next));
       });
     },
     [normalizeConfig],
@@ -1019,6 +1020,7 @@ export function useDeploymentConfig() {
           // config edit on an existing project must show the file's CURRENT state.
           configDiagnostics: response.configDiagnostics ?? undefined,
           workerPlan: response.workerPlan,
+          workerPreviewKey: undefined,
           ...(!projectId && sameSource && (prev.cloudflareRelease?.storage || prev.cloudflareRelease?.events || prev.cloudflareRelease?.linkedWorker) && {
             cloudflareRelease: { ...prev.cloudflareRelease, storage: undefined, events: undefined, linkedWorker: undefined },
           }),
@@ -1188,6 +1190,7 @@ export function useDeploymentConfig() {
           branch: requestedBranch,
           serverId: context?.serverId ?? project?.serverId ?? config.serverId,
           force,
+          ...(project?.framework === "cloudflare-worker" && project.rootDirectory && { rootDirectory: project.rootDirectory }),
           ...scanComposePath(context?.composePath, changesSavedBranch ? null : project),
           ...(context?.env ? { env: { ...context.env } } : {}),
         };

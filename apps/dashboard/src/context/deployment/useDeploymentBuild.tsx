@@ -1,7 +1,7 @@
 "use client";
 
 import { useComposeReview } from "@/hooks/useComposeReview";
-import { pendingWorkerChange } from "./worker-changes";
+import { pendingWorkerChange, staleWorkerPreview } from "./worker-changes";
 import { draftSourceKey } from "./draft-source";
 import { serializeMonorepoApp } from "./monorepo-config";
 import { persistRouteProtectionDrafts, clearRouteProtectionDrafts } from "./route-protection-drafts";
@@ -641,7 +641,8 @@ export function useDeploymentBuild(
   ): Promise<string | null> => {
     const saveConfigOnly = overrides?.saveConfigOnly === true;
     const pending = pendingWorkerChange(config);
-    if (pending && (!pending.approved || saveConfigOnly)) {
+    if ((!saveConfigOnly && config.framework === "cloudflare-worker" && staleWorkerPreview(config)) ||
+        (pending && (!pending.approved || saveConfigOnly))) {
       showToast("Review and deploy the Worker configuration changes.", "error", "Cloudflare Workers");
       return null;
     }

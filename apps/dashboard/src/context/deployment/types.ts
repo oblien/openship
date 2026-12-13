@@ -435,6 +435,7 @@ export interface DeploymentConfig {
   awsRelease?: import("@repo/core").AwsReleaseDestination;
   workerBaseline?: import("@repo/core").CloudflareReleaseDestination;
   workerApproval?: string;
+  workerPreviewKey?: string;
   workerPlan?: import("@repo/contracts").WorkerPlan;
   cloudflareRelease?: import("@repo/core").CloudflareReleaseDestination;
   hostingRoutes?: HostingRouteDraft[];

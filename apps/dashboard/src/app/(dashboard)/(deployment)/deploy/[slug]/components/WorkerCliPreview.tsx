@@ -10,10 +10,11 @@ import type { DeploymentConfig } from "@/context/deployment/types";
 import { credentialsApi } from "@/lib/api/credentials";
 import { getApiErrorMessage } from "@/lib/api/client";
 
-export function WorkerCliPreview({ config, locked, onMode, onPreview }: {
+export function WorkerCliPreview({ config, locked, onMode, onPreview, onStart }: {
   config: DeploymentConfig;
   locked: boolean;
   onMode(mode?: string): void;
+  onStart?(): void;
   onPreview(plan: WorkerPlan): void;
 }) {
   const { t } = useI18n();
@@ -34,6 +35,7 @@ export function WorkerCliPreview({ config, locked, onMode, onPreview }: {
   async function preview() {
     if (!id || busy) return;
     const current = ++generation.current;
+    onStart?.();
     setBusy(true);
     setError("");
     try {

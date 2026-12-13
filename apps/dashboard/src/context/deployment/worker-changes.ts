@@ -1,6 +1,31 @@
 import { eventIdentity, managedDestination, sameManagedDestination, type CloudflareReleaseDestination } from "@repo/core";
 import type { DeploymentConfig } from "./types";
 
+export function workerInputKey(config: DeploymentConfig) {
+  const { installCommand, buildCommand, hasBuild, rootDirectory } = config.options;
+  return JSON.stringify([config.projectId, config.gitProvider, config.owner, config.repo, config.branch,
+    config.cloudflareRelease?.credentialId, config.cloudflareRelease?.wranglerEnv,
+    rootDirectory, installCommand, hasBuild, buildCommand]);
+}
+
+export function staleWorkerPreview(config: DeploymentConfig) {
+  return config.workerPlan?.file === "cloudflare.config.ts" &&
+    (!config.workerPlan.environments.length || config.workerPreviewKey !== workerInputKey(config));
+}
+
+// A link authorizes the reviewed source and resource selections. Keep the
+// selected script visible but require another comparison if they change.
+export function invalidateWorkerLink(prev: DeploymentConfig, next: DeploymentConfig) {
+  const release = next.cloudflareRelease;
+  const link = release?.linkedWorker;
+  if (next.projectId || !release || !link?.fingerprint || link.fingerprint !== prev.cloudflareRelease?.linkedWorker?.fingerprint)
+    return next;
+  if (workerInputKey(prev) === workerInputKey(next) &&
+      JSON.stringify([prev.cloudflareRelease?.storage, prev.cloudflareRelease?.events]) ===
+      JSON.stringify([release.storage, release.events])) return next;
+  return { ...next, cloudflareRelease: { ...release, linkedWorker: { name: link.name, version: "", fingerprint: "" } } };
+}
+
 // Only send a change through deployment admission. The ordinary project update
 // must continue to carry the persisted destination until the release is live.
 export function pendingWorkerChange(config: DeploymentConfig) {
@@ -10,7 +35,7 @@ export function pendingWorkerChange(config: DeploymentConfig) {
       sameManagedDestination(managedDestination({ cloudflareRelease: previous })!, managedDestination({ cloudflareRelease: next })!))
     return;
   const change = { previous, next };
-  const key = JSON.stringify([config.projectId, config.owner, config.repo, config.branch, config.options.rootDirectory, change]);
+  const key = JSON.stringify([workerInputKey(config), change]);
   return { change, key, approved: config.workerApproval === key };
 }
 
