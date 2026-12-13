@@ -967,6 +967,7 @@ Every remaining route has an explicit boundary: browser authorization, streaming
 | `POST /api/cloud/token` | Internal Cloud relay or browser credential handoff. Use the authenticated project, domain, GitHub, analytics and Cloud status tools instead. |
 | `POST /api/credentials/:id/cloudflare-inventory` | Account inventory requires administrator access. |
 | `POST /api/credentials/:id/worker-preview` | Runs a user-requested isolated build of project configuration. |
+| `POST /api/credentials/:id/worker-review` | Connecting an existing Worker requires administrator access. |
 | `POST /api/credentials/:id/worker-storage` | Explicit administrator selection or creation of Worker storage. |
 | `POST /api/credentials/authorization/complete` | Browser OAuth callback, bound to the initiating authenticated session. |
 | `POST /api/credentials/cli` | Interactive instance administrator consent to link the controller's CLI. |

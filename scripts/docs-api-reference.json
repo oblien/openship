@@ -1170,6 +1170,12 @@
       "description": "List one kind of Cloudflare resource for the connected account. Requires administrator access.",
       "route": "POST /api/credentials/:id/cloudflare-inventory"
     },
+    "credentials.workerReview": {
+      "page": "credentials",
+      "section": "Operations",
+      "description": "Inspect an existing Worker version, binding names, routes and triggers before linking. Requires administrator access.",
+      "route": "POST /api/credentials/:id/worker-review"
+    },
     "credentials.workerStorage": {
       "page": "credentials",
       "section": "Operations",
