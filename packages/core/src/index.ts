@@ -182,4 +182,7 @@ export * from "./managed-release";
 export * from "./providers/aws/regions";
 export * from "./project-domain-capabilities";
 export * from "./provider-import";
+export * from "./provider-topology";
+export * from "./provider-discovery";
+export * from "./providers/aws/imports";
 export * from "./providers/aws/import-compose";

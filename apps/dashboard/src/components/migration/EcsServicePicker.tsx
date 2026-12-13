@@ -3,6 +3,7 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { type EcsInspection, type EcsSelection, providerImportLabel } from "@repo/core";
 import { Icon } from "@repo/ui/icons";
+import { DisclosureSummary } from "@/components/ui/DisclosureSummary";
 import { AppLogo } from "@/components/AppLogo";
 import { useI18n, interpolate } from "@/components/i18n-provider";
 import { Button } from "@/components/ui/button";
@@ -183,27 +184,27 @@ export function EcsServicePicker({
                 const assigned = changes.get(key) ?? new Set(r.services);
                 const current = scope.services.filter((n) => assigned.has(n));
                 return (
-                  <details key={key} className="group">
-                    <summary className="flex cursor-pointer list-none items-center gap-3 py-3 [&::-webkit-details-marker]:hidden">
-                      <AppLogo
-                        src={`/provider-logos/aws-${r.kind}.svg`}
-                        className="size-7 shrink-0 rounded-lg"
-                      />
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate text-sm font-medium">{r.name}</span>
-                        <span className="block truncate text-xs text-muted-foreground">
-                          {providerImportLabel(r.kind)}
-                          {r.detail && " · " + r.detail}
+                  <details key={key}>
+                    <DisclosureSummary
+                      className="py-3"
+                      valueLabel={
+                        <span className="block truncate">{current.join(", ") || copy.assign}</span>
+                      }
+                    >
+                      <span className="flex items-center gap-3">
+                        <AppLogo
+                          src={`/provider-logos/aws-${r.kind}.svg`}
+                          className="size-7 shrink-0 rounded-lg"
+                        />
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-sm font-medium">{r.name}</span>
+                          <span className="block truncate text-xs text-muted-foreground">
+                            {providerImportLabel(r.kind)}
+                            {r.detail && " · " + r.detail}
+                          </span>
                         </span>
                       </span>
-                      <span className="max-w-[38%] truncate text-xs text-muted-foreground">
-                        {current.join(", ") || copy.assign}
-                      </span>
-                      <Icon
-                        name="chevron-down"
-                        className="size-4 shrink-0 text-muted-foreground group-open:rotate-180"
-                      />
-                    </summary>
+                    </DisclosureSummary>
                     <div className="mb-3 flex flex-wrap gap-2">
                       {scope.services.map((name) => (
                         <button

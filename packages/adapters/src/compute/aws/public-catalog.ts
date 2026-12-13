@@ -49,11 +49,19 @@ function hourlyMetersBySize(rows: Record<string, string>[]) {
   return meters;
 }
 
-async function regionalLinuxRows(region: string) {
-  const signal = AbortSignal.timeout(15_000);
+async function regionalLinuxRows(region: string, signal = AbortSignal.timeout(15_000)) {
   const location = await awsLocation(region, signal);
   const catalog = await linuxCatalog(location, signal);
   return Object.values(catalog.regions[location]);
+}
+
+export async function discoveryMachineRates(signal: AbortSignal) {
+  const rows = await regionalLinuxRows(
+    "us-east-1",
+    AbortSignal.any([signal, AbortSignal.timeout(6000)]),
+  );
+  const meters = hourlyMetersBySize(rows);
+  return (size: string) => optionalCatalogRate(meters.get(size) ?? []);
 }
 
 function applyHourlyRates(sizes: ComputeMachineSize[], rows: Record<string, string>[]) {
@@ -69,7 +77,10 @@ export async function priceAwsMachineSizes(region: string, sizes: ComputeMachine
   try {
     return applyHourlyRates(sizes, await regionalLinuxRows(region));
   } catch {
-    diagnostics.warn("aws-release", "The public EC2 price list is unavailable. Showing sizes without prices.");
+    diagnostics.warn(
+      "aws-release",
+      "The public EC2 price list is unavailable. Showing sizes without prices.",
+    );
     // The public pricing service is independent of authenticated EC2 discovery.
     return sizes;
   }

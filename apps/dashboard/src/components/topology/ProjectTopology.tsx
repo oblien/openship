@@ -99,7 +99,8 @@ export default function ProjectTopology({
   const showCloudPricing = useCloudDeployPricing(projectData.workspaceId);
   const showComposeReview = useComposeReview(id);
   const clusterTarget = project.deployTarget === "cluster" || !!project.clusterId;
-  const managed = isProviderManagedRelease(project);
+  const imported = projectData.providerImport;
+  const managed = !!imported || isProviderManagedRelease(project);
   const awsCompose = projectData.awsRelease?.kind === "compose";
   const resourcePicker = !managed && selfHosted && project.deployTarget !== "cloud";
   const databases = useClusterDatabases(id, resourcePicker);
@@ -107,11 +108,12 @@ export default function ProjectTopology({
   const runtime = useTopologyData(
     id,
     refreshServices,
-    !!project.activeDeploymentId,
+    !!project.activeDeploymentId || !!imported,
     clusterTarget,
-    project.activeDeploymentId,
+    imported?.syncedAt ?? project.activeDeploymentId,
     managed,
     !!project.domains?.length,
+    !!imported,
   );
   const [changes, setChanges] = useState<TopologyChange[]>([]);
   const [selection, setSelection] = useState<TopologySelection>(null);
@@ -632,12 +634,13 @@ export default function ProjectTopology({
           : undefined
         : `${changes.length} services`
       : undefined);
+  const showDomains = managed && !awsCompose && !imported;
   const topologyActions: MenuAction[] = [
     {
-      id: managed && !awsCompose ? "domains" : "services",
-      label: managed && !awsCompose ? t.projects.sidebar.tabs.domains : t.projects.sidebar.tabs.services,
+      id: showDomains ? "domains" : "services",
+      label: showDomains ? t.projects.sidebar.tabs.domains : t.projects.sidebar.tabs.services,
       icon: <UiIcon name="list" className="size-4" />,
-      onClick: () => navigate(`/projects/${id}/${managed && !awsCompose ? "domains" : "services"}`),
+      onClick: () => navigate(`/projects/${id}/${showDomains ? "domains" : "services"}`),
     },
     {
       id: "deployments",
@@ -718,6 +721,7 @@ export default function ProjectTopology({
                   ? runtime.cluster?.observedAt
                     ? `Instances · checked ${new Date(runtime.cluster.observedAt).toLocaleTimeString()}`
                     : "Instances"
+                  : imported ? t.migration.linked.resources
                   : awsCompose ? "AWS Compose resources"
                   : managed ? "Public delivery" : `${serviceCount} service${serviceCount === 1 ? "" : "s"} · ${runtime.connections.length} shared connection${runtime.connections.length === 1 ? "" : "s"}`}
               </p>

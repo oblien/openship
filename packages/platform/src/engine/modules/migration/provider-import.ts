@@ -2,6 +2,14 @@ import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import {
   AppError,
   providerImportRegions,
+  isProviderProjectKind,
+  providerProject,
+  mapConcurrent,
+  maxRelatedResources,
+  resourceRefKey,
+  providerImportOptions,
+  type ResourceRef,
+  type ProviderImportKind,
   ecsSelection,
   ecsComposeDraft,
   supportsAwsBuildMachine,
@@ -17,6 +25,8 @@ import {
 } from "@repo/core";
 import type {
   ProviderImportInput,
+  ProviderDiscoveryInput,
+  ProviderDiscoveryResult,
   ProviderChangeInput,
   ProviderControlInput,
   ProviderLinkInput,
@@ -37,8 +47,7 @@ async function authorize(ctx: ExecutionContext) {
   await authorization.authorize(ctx, { resourceType: "project", resourceId: "*", action: "admin" });
 }
 
-async function connection(ctx: ExecutionContext, input: ProviderSelection) {
-  await authorize(ctx);
+function validateSelection(input: ProviderSelection) {
   const { provider, kind } = input;
   if (
     !Object.hasOwn(providerImportKinds, provider) ||
@@ -49,6 +58,15 @@ async function connection(ctx: ExecutionContext, input: ProviderSelection) {
   const region = regions.length ? input.region : undefined;
   if (regions.length && !regions.some((r) => r.id === region))
     throw new ValidationError("Select a supported region for this deployment.");
+  return region;
+}
+
+async function resolveImport(
+  ctx: ExecutionContext,
+  input: ProviderDiscoveryInput,
+  region?: string,
+) {
+  const { provider } = input;
   const { capabilities, record } = await resolveCloudAccount(
     ctx.organizationId,
     input.connectionId,
@@ -56,11 +74,26 @@ async function connection(ctx: ExecutionContext, input: ProviderSelection) {
   );
   if (capabilities.provider !== provider || !("imports" in capabilities))
     throw new ValidationError("Select a matching connection.");
-  const api = capabilities.imports();
-  const identity = (id: string) =>
-    createHash("sha256")
-      .update(JSON.stringify([provider, api.account, region, kind, id]))
-      .digest("hex");
+  return { api: capabilities.imports(), record };
+}
+
+function identityOf(
+  provider: string,
+  account: string,
+  region: string | undefined,
+  kind: ProviderImportKind,
+  id: string,
+) {
+  return createHash("sha256")
+    .update(JSON.stringify([provider, account, region, kind, id]))
+    .digest("hex");
+}
+
+async function connection(ctx: ExecutionContext, input: ProviderSelection) {
+  await authorize(ctx);
+  const region = validateSelection(input);
+  const { api, record } = await resolveImport(ctx, input, region);
+  const identity = (id: string) => identityOf(input.provider, api.account, region, input.kind, id);
   return { api, record, region, identity };
 }
 
@@ -87,6 +120,123 @@ async function read<T>(call: () => Promise<T>): Promise<T> {
   }
 }
 
+// Stateless pages may run on any API replica. Each one rechecks authorization
+// and binds the scope to the user, workspace and exact connection revision.
+export async function discoverProvider(
+  ctx: ExecutionContext,
+  input: ProviderDiscoveryInput,
+): Promise<ProviderDiscoveryResult> {
+  await authorize(ctx);
+  const { api, record } = await resolveImport(ctx, input);
+  const { provider, page } = input;
+  const driver = api.discovery;
+  if (!providerImportOptions[provider].discovery || !driver)
+    throw new ValidationError("This connection does not support account discovery.");
+  const sign = (purpose: string, expires: number) =>
+    createHmac("sha256", env.BETTER_AUTH_SECRET)
+      .update(
+        JSON.stringify([
+          "discover-v1",
+          ctx.organizationId,
+          ctx.userId,
+          provider,
+          record.id,
+          record.updatedAt,
+          api.account,
+          expires,
+          purpose,
+        ]),
+      )
+      .digest("hex");
+  if (!page) {
+    const plan = await read(() => driver.plan());
+    const expires = Date.now() + 30 * 60_000;
+    return {
+      resources: [],
+      issues: plan.issues,
+      pages: plan.scopes.map((scope) => ({
+        scope,
+        ticket: expires + "." + sign("scope:" + scope, expires),
+      })),
+    };
+  }
+  const { scope, ticket } = page;
+  const expires = Number(ticket.slice(0, 13));
+  if (
+    !/^\d{13}\.[a-f0-9]{64}$/.test(ticket) ||
+    expires <= Date.now() ||
+    !timingSafeEqual(Buffer.from(ticket.slice(14)), Buffer.from(sign("scope:" + scope, expires)))
+  )
+    throw new ConflictError("This discovery plan changed or expired. Scan the account again.");
+  const result = await read(() => driver.scan(scope, sign("references", expires)));
+  const ids = result.resources.map((item) =>
+    identityOf(provider, api.account, item.region, item.kind, item.id),
+  );
+  const links = await repos.project.discoveryLinks(ctx.organizationId, [...new Set(ids)]);
+  const byId = new Map<string, string>();
+  for (const link of links) {
+    if (!link.services.length) byId.set(link.identity, link.id);
+    for (const name of link.services) byId.set(link.identity + "/" + name, link.id);
+  }
+  result.resources.forEach((item, i) => {
+    const id = ids[i]!;
+    item.projectId = (item.service && byId.get(id + "/" + item.service)) || byId.get(id);
+  });
+  return { ...result, pages: [] };
+}
+
+// Refresh must still recognize inventory-only links created by earlier versions.
+type InspectionInput = ProviderSelection & Omit<ProviderReviewInput, "kind">;
+
+// Related resources are read-only context. Rebuild every entry from the same
+// account before signing and saving. Never accept a displayed graph as proof.
+async function inspectRelated(
+  ctx: ExecutionContext,
+  input: InspectionInput,
+  primary: Awaited<ReturnType<typeof connection>>,
+) {
+  const items = input.related ?? [];
+  const keys = new Set([
+    resourceRefKey({ kind: input.kind, region: primary.region, id: input.resourceId }),
+  ]);
+  const groups = new Map<string, ResourceRef[]>();
+  if (items.length > maxRelatedResources || !primary.api.discovery)
+    throw new ValidationError("Choose a smaller set of related resources on a supported account.");
+  for (const item of items) {
+    const region = validateSelection({ ...input, kind: item.kind, region: item.region });
+    const key = resourceRefKey(item);
+    if (region !== item.region || keys.has(key) || item.kind === "ecs")
+      throw new ValidationError(
+        "Select distinct related resources. Choose ECS services in the cluster picker.",
+      );
+    keys.add(key);
+    const group = JSON.stringify([item.kind, region]);
+    const rows = groups.get(group) ?? [];
+    rows.push(item);
+    groups.set(group, rows);
+  }
+  const result = await mapConcurrent([...groups.values()], 3, async (refs) => {
+    const { kind, region } = refs[0]!;
+    const { api, record } =
+      region === primary.region ? primary : await resolveImport(ctx, input, region);
+    if (
+      api.account !== primary.api.account ||
+      record.updatedAt?.getTime() !== primary.record.updatedAt?.getTime()
+    )
+      throw new ConflictError("The account changed. Review again.");
+    const rows = await read(() => api.list(kind));
+    return refs.map((ref) => {
+      const item = rows.find((r) => r.id === ref.id);
+      if (!item)
+        throw new ConflictError(
+          "A related resource is no longer available. Review your selection.",
+        );
+      return { ...item, kind, region };
+    });
+  });
+  return result.flat().sort((a, b) => resourceRefKey(a).localeCompare(resourceRefKey(b)));
+}
+
 export async function providerInventory(ctx: ExecutionContext, input: ProviderSelection) {
   const { api, identity } = await connection(ctx, input);
   const [items, links] = await Promise.all([
@@ -97,8 +247,13 @@ export async function providerInventory(ctx: ExecutionContext, input: ProviderSe
   return items.map((item) => ({ ...item, projectId: linked.get(identity(item.id)) }));
 }
 
-async function inspect(ctx: ExecutionContext, input: ProviderReviewInput, expected?: string) {
-  const { api, record, region, identity } = await connection(ctx, input);
+async function inspect(ctx: ExecutionContext, input: InspectionInput, expected?: string) {
+  if (!expected && !isProviderProjectKind(input.kind))
+    throw new ValidationError(
+      "Choose an application deployment. Infrastructure can only be added to a project as a related resource.",
+    );
+  const primary = await connection(ctx, input);
+  const { api, record, region, identity } = primary;
   if (input.ecs && input.kind !== "ecs")
     throw new ValidationError("Select services only for ECS applications.");
   if (input.ecs) {
@@ -133,6 +288,7 @@ async function inspect(ctx: ExecutionContext, input: ProviderReviewInput, expect
           deployment.ecs.services.some((s) => !input.ecs!.services.includes(s.name)))))
   )
     throw new ConflictError("The selected services changed. Review the cluster again.");
+  if (input.related?.length) deployment.related = await inspectRelated(ctx, input, primary);
   const snapshot: ProviderImport = {
     ...deployment,
     provider: input.provider,
@@ -150,7 +306,8 @@ type Inspection = Awaited<ReturnType<typeof inspect>>;
 // A stateless confirmation works across API replicas. Re-read on import so a
 // client can neither inject metadata nor accept a different live revision.
 function sign(ctx: ExecutionContext, { record, snapshot }: Inspection, expiry: number) {
-  const { syncedAt, ...observed } = snapshot;
+  const { syncedAt, related, ...base } = snapshot;
+  const observed = { ...base, related: related?.map(({ status, ...item }) => item) };
   // A rollout can finish and a file system can become available while the
   // review is open. Bind configuration and membership, not runtime counters.
   const reviewed = snapshot.ecs
@@ -213,6 +370,9 @@ export async function importProvider(ctx: ExecutionContext, input: ProviderImpor
     !timingSafeEqual(Buffer.from(input.proof.slice(14)), Buffer.from(sign(ctx, reviewed, expiry)))
   )
     throw new ConflictError("This review expired or the deployment changed. Review it again.");
+  const model = providerProject(reviewed.snapshot);
+  if (!model || (input.kind === "ecs" && !reviewed.snapshot.ecs?.services.length))
+    throw new ValidationError("Choose an application or at least one deployed service.");
   const organizationId = ctx.organizationId;
   if (await repos.project.findBySlugInOrg(organizationId, slug))
     throw new ConflictError("A project with this name already exists. Choose another name.");
@@ -259,7 +419,13 @@ export async function importProvider(ctx: ExecutionContext, input: ProviderImpor
         autoDeploy: false,
         ...(draft
           ? { framework: "docker-compose", awsRelease: draft.awsRelease }
-          : { providerImport: reviewed.snapshot }),
+          : {
+              providerImport: reviewed.snapshot,
+              framework: model.framework,
+              workloadType: model.workloadType,
+              hasServer: model.hasServer,
+              hasBuild: model.hasBuild,
+            }),
       },
       importCredential: reviewed.record,
       services:
@@ -325,6 +491,7 @@ async function inspectLinked(
       kind: previous.kind,
       region: previous.region,
       resourceId: previous.id,
+      related: previous.related?.map(({ kind, region, id }) => ({ kind, region, id })),
       ecs: scope,
     },
     legacy ? undefined : previous.identity,

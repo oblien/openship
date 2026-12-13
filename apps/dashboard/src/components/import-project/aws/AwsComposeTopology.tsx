@@ -8,25 +8,22 @@ import { buildProjectTopology, type TopologyResource } from "@/components/topolo
 import { awsComposeServiceDescription, awsComposeServiceLabel } from "./AwsComposeSummary";
 
 import { useCallback } from "react";
-import {
-  AwsTopologyPreview,
-  awsPreviewLayout as layout,
-} from "@/components/topology/AwsTopologyPreview";
+import { ResourceTopologyPreview } from "@/components/topology/ResourceTopologyPreview";
 
 function previewLabel(node: TopologyResource, plan: AwsComposeOptions) {
   switch (node.deliveryService) {
     case "cloudfront":
-      return { label: "Public HTTPS", hint: "CloudFront" };
+      return { label: "CloudFront", hint: node.description };
     case "alb":
-      return { label: "Load balancer", hint: "AWS ALB" };
+      return { label: "Load balancer", hint: node.description };
     case "eventbridge":
-      return { label: "Schedule", hint: "EventBridge" };
+      return { label: "EventBridge", hint: node.description };
     case "efs":
       return { label: "Shared files", hint: "Amazon EFS" };
     default: {
       const service = plan.services[node.name];
       const hints = {
-        fargate: `Always on × ${service.replicas ?? 1}`,
+        fargate: `ECS Fargate × ${service.replicas ?? 1}`,
         schedule: "Scheduled task",
         job: "Run on deploy",
         valkey: "Valkey",
@@ -41,11 +38,7 @@ function previewLabel(node: TopologyResource, plan: AwsComposeOptions) {
 
 // Project topology reads the deployed stack. Review projects the same graph from
 // the current service placements and source dependencies, without querying AWS.
-export function awsComposePreview(
-  config: DeploymentConfig,
-  plan: AwsComposeOptions,
-  narrow = false,
-) {
+export function awsComposePreview(config: DeploymentConfig, plan: AwsComposeOptions) {
   const dependencies = new Map(config.services.map((service) => [service.name, service.dependsOn]));
   const delivery = awsComposeTopology({
     ingress: awsComposePublic(plan)
@@ -72,7 +65,7 @@ export function awsComposePreview(
         .join(" · "),
     })),
   });
-  const graph = buildProjectTopology({
+  return buildProjectTopology({
     project: {
       id: config.projectId || "draft",
       name: config.projectName,
@@ -85,22 +78,11 @@ export function awsComposePreview(
     containers: null,
     connections: [],
   });
-  for (const node of graph.nodes) {
-    node.layoutWidth = layout.width;
-    // Fold ingress above the workloads instead of shrinking four columns to phone width.
-    if (narrow)
-      node.layoutColumn =
-        node.deliveryService === "cloudfront" || node.deliveryService === "ecs" ? 0 : 1;
-  }
-  return graph;
 }
 
 export function AwsComposeTopology({ plan }: { plan: AwsComposeOptions }) {
   const { config } = useDeployment();
-  const build = useCallback(
-    (narrow: boolean) => awsComposePreview(config, plan, narrow),
-    [config, plan],
-  );
+  const build = useCallback(() => awsComposePreview(config, plan), [config, plan]);
   const describe = useCallback(
     (node: TopologyResource) => ({
       ...previewLabel(node, plan),
@@ -109,7 +91,7 @@ export function AwsComposeTopology({ plan }: { plan: AwsComposeOptions }) {
     [plan],
   );
   return (
-    <AwsTopologyPreview
+    <ResourceTopologyPreview
       build={build}
       describe={describe}
       title="Planned AWS topology"

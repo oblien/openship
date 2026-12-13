@@ -13,6 +13,11 @@ export function createRemoteMigrationOperations(http: HttpClient): MigrationOper
   const run = (id: string) => `/migration/migrations/${encodeURIComponent(id)}`;
   return Object.freeze({
     ...createRemoteScopedOperations(http, MigrationScopedSchemas, {
+      discoverProvider: {
+        method: "POST",
+        path: () => "/migration/providers/discover",
+        redactInvalidResponse: true,
+      },
       providerInventory: {
         method: "POST",
         path: () => "/migration/providers/inventory",

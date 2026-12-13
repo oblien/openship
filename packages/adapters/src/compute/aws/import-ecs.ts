@@ -32,7 +32,7 @@ const changed = (): never => {
 
 // Extract only exact hosts for matching. Substrings (e.g. a password or a
 // query parameter containing a hostname) are not evidence of an association.
-function dependencies(task: TaskDefinition) {
+export function dependencies(task: TaskDefinition) {
   const hosts = new Set<string>();
   const volumes = new Set<string>();
   for (const container of task.containerDefinitions ?? []) {
@@ -58,11 +58,12 @@ function dependencies(task: TaskDefinition) {
   return { hosts, volumes };
 }
 
-async function describe(
+export async function describeClusterServices(
   cluster: string,
   config: Config,
   request: Request,
   selection?: EcsSelection,
+  budget?: { remaining: number; limited: () => void },
 ) {
   return usingClient(new ECSClient(config), async (c) => {
     const arns = await pages<string>(async (nextToken) => {
@@ -72,6 +73,13 @@ async function describe(
       );
       return [d.serviceArns, d.nextToken];
     });
+    if (budget) {
+      if (arns.length > budget.remaining) {
+        arns.length = budget.remaining;
+        budget.limited();
+      }
+      budget.remaining -= arns.length;
+    }
     const index = new Map(arns.map((arn) => [arn.split("/").pop()!, arn]));
     const selected = selection
       ? selection.services.map((name) => index.get(name) ?? changed())
@@ -180,7 +188,7 @@ export async function inspectCluster(
   request: Request,
   selection?: EcsSelection,
 ) {
-  const rows = await describe(view.id, config, request, selection);
+  const rows = await describeClusterServices(view.id, config, request, selection);
   const services = rows.map(({ service, id, task }) => workload(service, id, task));
   const matches = rows.map(({ task }) => dependencies(task ?? {}));
   if (rows.some((row) => !row.task))
@@ -211,7 +219,11 @@ export async function inspectCluster(
   );
   const [inventory, [routing]] = await Promise.all([
     Promise.allSettled(
-      requested.map((kind) => dataInventory(kind, config, request, view.warnings)),
+      requested.map((kind) =>
+        dataInventory(kind, config, request, (name) => {
+          view.warnings.push("Could not list " + name + ". Refresh to check again.");
+        }),
+      ),
     ),
     Promise.allSettled([routeRules(arns, config, request)]),
   ]);
@@ -255,9 +267,7 @@ export async function inspectCluster(
     const kind = requested[i]!;
     if (result.status === "rejected") {
       if (selection) throw result.reason;
-      view.warnings.push(
-        `Could not list ${kind.toUpperCase()} resources. Check the connection’s read permissions.`,
-      );
+      view.warnings.push(`Could not list ${kind.toUpperCase()} resources. Refresh to check again.`);
       continue;
     }
     for (const { resource, endpoints } of result.value) {

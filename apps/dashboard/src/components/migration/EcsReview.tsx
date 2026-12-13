@@ -7,46 +7,38 @@ import {
   providerImportLabel,
   type EcsInspection as Cluster,
 } from "@repo/core";
-import { Icon } from "@repo/ui/icons";
+import { DisclosureSummary } from "@/components/ui/DisclosureSummary";
 import { AppLogo } from "@/components/AppLogo";
 import { useI18n, interpolate } from "@/components/i18n-provider";
-import { AwsTopologyPreview, awsPreviewLayout } from "@/components/topology/AwsTopologyPreview";
+import { ResourceTopologyPreview } from "@/components/topology/ResourceTopologyPreview";
 import { Tabs } from "@/components/ui/Tabs";
 import { importTopology, resourceKey } from "./ecs-import-model";
 
-export function EcsReview({ ecs }: { ecs: Cluster }) {
+export function EcsReview({ ecs, showTopology = true }: { ecs: Cluster; showTopology?: boolean }) {
   const { t } = useI18n();
   const { discover: d, linked: copy } = t.migration;
   const [view, setView] = useState<"services" | "topology">("services");
-  const build = useCallback(
-    (narrow: boolean) => {
-      const graph = importTopology(ecs);
-      for (const node of graph.nodes) {
-        node.layoutWidth = awsPreviewLayout.width;
-        if (narrow) node.layoutColumn = node.deliveryService === "ecs" ? 0 : 1;
-      }
-      return graph;
-    },
-    [ecs],
-  );
+  const build = useCallback(() => importTopology(ecs), [ecs]);
   return (
     <section className="min-w-0 rounded-2xl bg-card">
       <div className="flex flex-wrap items-center justify-between gap-3 px-5 pt-4">
         <h3 className="font-semibold">{copy.resources}</h3>
-        <Tabs
-          tabs={[
-            { key: "services", label: d.servicesTitle, count: ecs.services.length },
-            { key: "topology", icon: "topology", label: d.topology },
-          ]}
-          size="sm"
-          variant="pills"
-          value={view}
-          onChange={setView}
-          ariaLabel={d.viewLabel}
-        />
+        {showTopology && (
+          <Tabs
+            tabs={[
+              { key: "services", label: d.servicesTitle, count: ecs.services.length },
+              { key: "topology", icon: "topology", label: d.topology },
+            ]}
+            size="sm"
+            variant="pills"
+            value={view}
+            onChange={setView}
+            ariaLabel={d.viewLabel}
+          />
+        )}
       </div>
       {view === "topology" ? (
-        <AwsTopologyPreview
+        <ResourceTopologyPreview
           build={build}
           title={d.topology}
           hint={copy.graphHint}
@@ -61,25 +53,26 @@ export function EcsReview({ ecs }: { ecs: Cluster }) {
       ) : (
         <div className="divide-y divide-border/50 px-5 pb-2">
           {ecs.services.map((s) => (
-            <details key={s.id} className="group">
-              <summary className="flex cursor-pointer list-none items-center gap-3 py-4 [&::-webkit-details-marker]:hidden">
-                <AppLogo src="/provider-logos/aws-ecs.svg" className="size-7 shrink-0 rounded-lg" />
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-sm font-medium">{s.name}</span>
-                  <span className="mt-0.5 block truncate text-xs text-muted-foreground">
-                    {[s.launch, s.cpu && s.cpu / 1024 + " vCPU", s.memory && s.memory + " MiB"]
-                      .filter(Boolean)
-                      .join(" · ")}
+            <details key={s.id}>
+              <DisclosureSummary
+                className="py-4"
+                valueLabel={`${s.running}/${s.desired} ${d.running}`}
+              >
+                <span className="flex items-center gap-3">
+                  <AppLogo
+                    src="/provider-logos/aws-ecs.svg"
+                    className="size-7 shrink-0 rounded-lg"
+                  />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-sm font-medium">{s.name}</span>
+                    <span className="mt-0.5 block truncate text-xs text-muted-foreground">
+                      {[s.launch, s.cpu && s.cpu / 1024 + " vCPU", s.memory && s.memory + " MiB"]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </span>
                   </span>
                 </span>
-                <span className="text-xs text-muted-foreground">
-                  {s.running}/{s.desired} {d.running}
-                </span>
-                <Icon
-                  name="chevron-down"
-                  className="size-4 text-muted-foreground group-open:rotate-180"
-                />
-              </summary>
+              </DisclosureSummary>
               <div className="mb-4 space-y-3 break-words rounded-xl bg-muted/40 p-4 text-xs leading-relaxed [overflow-wrap:anywhere]">
                 {s.revision && <p className="text-muted-foreground">{s.revision}</p>}
                 {s.containers.map((c) => (

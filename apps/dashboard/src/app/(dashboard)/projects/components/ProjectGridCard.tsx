@@ -1,6 +1,6 @@
 "use client";
 
-import { hasProjectRepository } from "@repo/core";
+import { hasProjectRepository, isProviderProjectKind } from "@repo/core";
 import { Icon, type IconName } from "@repo/ui/icons";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -40,14 +40,23 @@ export default function ProjectGridCard({ project, updateAvailable }: {
 
   const shortcuts: Shortcut[] = [];
   const { serviceCount, activeVersion } = project;
-  if (serviceCount && Number.isInteger(serviceCount) && serviceCount > 0) {
+  const imported = project.providerImport;
+  if (!imported && serviceCount && Number.isInteger(serviceCount) && serviceCount > 0) {
     shortcuts.push({
       tab: project.activeDeploymentId ? "services" : "topology",
       label: card.services, value: serviceCount,
     });
   }
-  if (project.providerImport) {
-    shortcuts.push({ tab: "overview", label: t.migration.linked.details });
+  if (imported) {
+    if (isProviderProjectKind(imported.kind)) {
+      shortcuts.push(
+        { tab: "services", label: card.services, value: serviceCount || undefined },
+        { tab: "deployments", label: sidebar.tabs.deployments },
+        { tab: "topology", label: sidebar.tabs.topology },
+      );
+    } else {
+      shortcuts.push({ tab: "advanced", label: sidebar.tabs.settings });
+    }
   } else if (!setup) {
     shortcuts.push({
       tab: "deployments", label: sidebar.tabs.deployments,

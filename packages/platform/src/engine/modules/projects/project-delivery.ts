@@ -3,6 +3,7 @@ import { managedReleaseUrls } from "../../lib/managed-release-urls";
 import {
   AppError,
   isProviderManagedRelease,
+  providerDelivery,
   isWildcardHostname,
   mapConcurrent,
   normalizeServedHostname,
@@ -142,6 +143,7 @@ async function addProxyRoutes(
 export async function projectDeliveryTopology(org: string, id: string): Promise<DeliveryTopology> {
   const project = await repos.project.findById(id);
   assertResourceInOrg(project, "Project", org, id);
+  if (project.providerImport) return providerDelivery(project.providerImport);
   const active = await findActiveDeployment(project);
   const graph: DeliveryTopology = { nodes: [], routes: [], warnings: [] };
   if (!active) return graph;

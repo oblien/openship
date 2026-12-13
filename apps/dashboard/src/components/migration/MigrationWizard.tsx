@@ -3,7 +3,12 @@
 import { useEffect, useState, type ComponentProps } from "react";
 import { Icon } from "@repo/ui/icons";
 import { useI18n, interpolate } from "@/components/i18n-provider";
-import type { MigrationSourceKind } from "@repo/core";
+import {
+  CLOUD_ACCOUNTS,
+  importProviders,
+  isImportProvider,
+  type MigrationSourceKind,
+} from "@repo/core";
 import { AppLogo } from "@/components/AppLogo";
 import { useSession } from "@/lib/auth-client";
 import { getApiBaseUrl, getApiErrorMessage } from "@/lib/api/client";
@@ -17,6 +22,7 @@ import { PlatformMigrationWizard } from "./PlatformMigrationWizard";
 
 type Props = ComponentProps<typeof ServerMigrationWizard> & {
   source?: MigrationSourceKind | null;
+  initialConnectionId?: string;
   onSourceChange?: (source: MigrationSourceKind | null) => void;
 };
 
@@ -25,7 +31,7 @@ export function MigrationWizard(props: Props) {
   const scope = `${data?.user.id ?? "local"}:${data?.session.activeOrganizationId ?? ""}:${getApiBaseUrl()}`;
   return (
     <ScopedMigrationWizard
-      key={`${scope}:${props.initialRunId ?? ""}:${props.serverId ?? ""}`}
+      key={JSON.stringify([scope, props.initialRunId, props.serverId, props.initialConnectionId])}
       {...props}
     />
   );
@@ -34,6 +40,7 @@ export function MigrationWizard(props: Props) {
 function ScopedMigrationWizard(props: Props) {
   const { t } = useI18n();
   const copy = t.migration.platform.source;
+  const descriptions = { cloudflare: t.migration.linked.cfDesc, aws: t.migration.linked.awsDesc };
   const sources: Array<{
     id: MigrationSourceKind;
     name: string;
@@ -44,8 +51,11 @@ function ScopedMigrationWizard(props: Props) {
       name: copy.serverName,
       description: copy.serverDesc,
     },
-    { id: "cloudflare", name: "Cloudflare", description: t.migration.linked.cfDesc },
-    { id: "aws", name: "Amazon Web Services", description: t.migration.linked.awsDesc },
+    ...importProviders.map((id) => ({
+      id,
+      name: CLOUD_ACCOUNTS[id].label,
+      description: descriptions[id],
+    })),
     {
       id: "railway",
       name: "Railway",
@@ -103,14 +113,20 @@ function ScopedMigrationWizard(props: Props) {
     );
   const back = props.initialRunId ? (props.onBack ?? props.onClose) : () => selectSource(null);
   const content =
-    source === "aws" || source === "cloudflare" ? (
-      <ProviderImportWizard key={source} provider={source} onBack={back} />
+    isImportProvider(source) ? (
+      <ProviderImportWizard
+        key={source}
+        provider={source}
+        initialConnectionId={props.initialConnectionId}
+        onBack={back}
+      />
     ) : source ? (
       <PlatformMigrationWizard
         key={source}
         provider={source}
         onBack={back}
         initialRunId={props.initialRunId}
+        initialConnectionId={props.initialConnectionId}
         initialTargetId={props.serverId}
       />
     ) : props.initialRunId ? (
@@ -137,23 +153,23 @@ function ScopedMigrationWizard(props: Props) {
         )}
       </div>
     ) : (
-      <div className="w-full space-y-7 py-3">
+      <div className="@container/migration w-full space-y-7 py-3">
         <div className="space-y-2">
           <h2 className="text-xl font-semibold">{copy.heading}</h2>
           <p className="text-sm text-muted-foreground">{copy.intro}</p>
         </div>
-        <div className="grid gap-3 sm:grid-cols-2">
+        <div className="grid auto-rows-fr grid-cols-1 gap-3 @2xl/migration:grid-cols-2 @5xl/migration:grid-cols-3">
           {sources.map((item) => (
             <button
               type="button"
               key={item.id}
               onClick={() => selectSource(item.id)}
-              className={`group flex h-full items-center gap-4 rounded-2xl bg-card p-5 text-start transition-colors hover:bg-muted/60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring ${item.id === "server" ? "sm:col-span-2" : ""}`}
+              className="group flex min-w-0 items-center gap-3 rounded-2xl bg-card p-5 text-start transition-colors hover:bg-muted/60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
             >
               <span className="flex size-11 shrink-0 items-center justify-center">
                 {item.id === "server" ? (
                   <Icon name="docker" className="size-8" />
-                ) : item.id === "aws" || item.id === "cloudflare" ? (
+                ) : isImportProvider(item.id) ? (
                   <InfrastructureProviderLogo providerId={item.id} className="size-10 rounded-xl" />
                 ) : (
                   <AppLogo slug={item.id} className="size-9" />

@@ -1,5 +1,15 @@
 import type { HostingKind } from "../accounts";
 
+export const cloudflareImportKinds = {
+  worker: "Workers & Static Assets",
+  pages: "Pages",
+} as const;
+
+export const cloudflareProjectKinds = {
+  worker: "function",
+  pages: "site",
+} as const satisfies Record<keyof typeof cloudflareImportKinds, string>;
+
 export const CLOUDFLARE_ACCOUNT = {
   shortName: "Cloudflare",
   label: "Cloudflare",

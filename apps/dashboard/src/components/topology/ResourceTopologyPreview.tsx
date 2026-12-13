@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useLayoutEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import dynamic from "next/dynamic";
 import { Icon } from "@repo/ui/icons";
 import type { ProjectTopologyGraph, TopologyResource } from "@/components/topology/model";
@@ -16,47 +16,27 @@ const TopologyCanvas = dynamic(
   { ssr: false, loading: () => <TopologySkeleton /> },
 );
 
-export const awsPreviewLayout = {
-  width: 168,
-  height: 68,
-  gapX: 46,
-  gapY: 40,
-  maxIndependentRows: 3,
-};
-const narrowLayout = { ...awsPreviewLayout, gapX: 40, gapY: 32, maxIndependentRows: undefined };
-
-export function AwsTopologyPreview({
+export function ResourceTopologyPreview({
   build,
   describe,
   title,
   hint,
   summary,
   status,
+  fitOnOpen = false,
 }: {
-  build: (narrow: boolean) => ProjectTopologyGraph;
+  build: () => ProjectTopologyGraph;
   describe: (node: TopologyResource) => { label: string; hint: string; ariaLabel: string };
   title: string;
   hint: string;
   summary: string;
   status: string;
+  fitOnOpen?: boolean;
 }) {
   const [selection, setSelection] = useState<TopologySelection>(null);
   const [fullscreen, setFullscreen] = useState(false);
-  const [narrow, setNarrow] = useState(false);
   const { workspaceRef, toggleRef, trapFocus } = useTopologyFullscreen(fullscreen);
-  useLayoutEffect(() => {
-    const element = workspaceRef.current;
-    if (!element) return;
-    const measure = () => {
-      if (element.clientWidth) setNarrow(element.clientWidth < 600);
-    };
-    measure();
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [workspaceRef]);
-  const graph = useMemo(() => build(narrow), [build, narrow]);
+  const graph = useMemo(build, [build]);
   const open = useCallback((id: string) => setSelection({ kind: "node", id }), []);
   const node = graph.nodes.find((item) => item.id === selection?.id);
   const edge = graph.edges.find((item) => item.id === selection?.id);
@@ -105,14 +85,12 @@ export function AwsTopologyPreview({
         </Button>
       </div>
       <div
-        className={`topology-workspace overflow-hidden border-y border-border/50 ${fullscreen ? "min-h-0 flex-1" : "h-[26rem]"}`}
+        className={`topology-workspace overflow-hidden border-y border-border/50 ${fullscreen ? "min-h-0 flex-1" : graph.nodes.length > 6 ? "h-[clamp(28rem,64vh,44rem)]" : "h-[26rem]"}`}
       >
         <TopologyCanvas
-          key={narrow ? "narrow" : "wide"}
           layoutKey={null}
+          fitOnOpen={fitOnOpen}
           graph={graph}
-          nodeLayout={narrow ? narrowLayout : awsPreviewLayout}
-          showEdgeLabels={false}
           nodeActions={actions}
           onOpen={open}
           onSelect={setSelection}

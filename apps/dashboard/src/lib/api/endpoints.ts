@@ -490,6 +490,7 @@ export const endpoints = {
   /*  Provider imports and Docker migration                           */
   /* ---------------------------------------------------------------- */
   providerImport: {
+    discover: "migration/providers/discover",
     inventory: "migration/providers/inventory",
     review: "migration/providers/review",
     import: "migration/providers/import",

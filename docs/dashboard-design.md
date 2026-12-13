@@ -1277,11 +1277,25 @@ Migration retries reuse the shared destination picker after a fresh scan, even w
 from an existing run. Keep loading, fetch errors and empty inventory distinct, and preserve
 the selected destination's validation and transfer review before enabling Migrate.
 
-Cloudflare and AWS share the **Import an existing project** entry point and the saved
-connection form. Let the user filter deployments by account, type and applicable region.
-Open an existing link directly. For a new link, show the same deployment details in review
-and on the linked project. Explain that refresh reads provider metadata and unlink removes
-the local project only. Offer **Manage deployment** for supported resources. Load live
+Use equal-width source cards in **Import an existing project**. Let the container fit one,
+two or three columns. Cloudflare, AWS, Railway and Vercel share a saved connection picker.
+Place **Add connection** in the menu, or in a compact empty state when no accounts exist.
+Open the provider in **Settings → Connections** for credentials and return to the original
+import source after saving. Check the returned connection ID against the active workspace
+and provider before loading projects.
+
+For account discovery, show suggested applications first and keep the full inventory one
+tab away. Only deployments can be primary. Label infrastructure as supporting resources.
+If exactly one app uses a resource, let its row lead to that app for review. Explain detected
+and inferred links. Adding a reference alone never draws a traffic edge. Show selected resources in the topology preview.
+Group partial checks by scope with a retry action and use the shared disclosure control.
+
+For Cloudflare and AWS, filter deployments by account, type and applicable region.
+Open an existing link in the regular project shell. Reuse Overview, Apps & Services,
+Topology, Domains & Routes, Deployments and Settings, including mobile navigation.
+Show only supported tabs and controls. Older infrastructure-only imports offer a fresh
+application import from Overview and safe removal from Settings. Explain that refresh
+reads provider metadata and unlink removes the local project only. Offer **Manage deployment** for supported resources. Load live
 actions for one target, show the current setting and impact, and require explicit confirmation.
 Keep provider changes separate from creating a new Compose draft.
 
@@ -1309,9 +1323,8 @@ heading and Change source action belong in one compact `bg-card p-5` sidebar
 throughout setup and review. Use the standard 340px right column across these steps, with
 the provider mark beside the title. Keep setup brief: the token action stays visible, while
 connection access, data-transfer guidance and secondary links sit under Import details.
-Keep the current step's primary action in this sidebar too: connect or save the connection,
-test access, choose services, check the import, then start it. The shared connection form
-owns submission and validation even when its native form buttons appear in the sidebar.
+Keep the current step's primary action in this sidebar too. Test access, choose services,
+check the import, then start it. The connection form in Settings owns submission and validation.
 API token inputs show the
 entered text with autocomplete, capitalization and correction disabled; they retain secret
 storage and never prefill saved token values. Keep service cards
@@ -1557,6 +1570,18 @@ values, preserve untouched secrets and drafts across local tabs, and retain impo
 text editing and download in the shared editor.
 
 Webhook delivery rows show a short, localized explanation below the repository when change analysis records a decision. Reuse the existing feed; keep unknown reason codes out of user-facing text.
+
+## Resource topology
+
+Use the shared topology canvas for projects, import and AWS review. Let service
+names wrap and measure the rendered cards before choosing a horizontal or vertical
+layout. Reserve space for route and binding labels. Keep repeated relationship
+details available on selection. Use a grid for unconnected resources.
+
+Open large diagrams at a readable zoom near the public entry point. Fit shows the
+entire graph. Arrange clears manual positions and recalculates the layout. Store
+manual positions only for saved projects. Workflow steps and expanded replicas
+keep their explicit coordinates.
 
 ## Topology scaling
 

@@ -3,26 +3,36 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
+  providerImportOptions,
   providerImportRegions,
   type EcsSelection,
   type ProviderInspection,
   CLOUD_ACCOUNTS,
   computeProviderForCredential,
   providerImportKinds,
-  type CredentialProvider,
+  isProviderProjectKind,
+  providerProjectKind,
   type ImportProvider,
   type ProviderImportKind,
 } from "@repo/core";
 import { Icon } from "@repo/ui/icons";
 import { useI18n, interpolate } from "@/components/i18n-provider";
-import { AppLogo } from "@/components/AppLogo";
+import { AccountDiscovery } from "./AccountDiscovery";
+import { useAccountDiscovery } from "./useAccountDiscovery";
+import type { DiscoveryChoice } from "./provider-discovery-model";
+import { selectedEcs } from "./ecs-import-model";
+import { ImportResourceLogo } from "./ImportResourceLogo";
 import { InfrastructureProviderLogo } from "@/components/servers/InfrastructureProviderLogo";
-import { CredentialForm } from "@/components/credentials/CredentialForm";
+import {
+  ImportConnectionPicker,
+  connectionSettings,
+  loadImportConnections,
+} from "./ImportConnectionPicker";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { CustomSelect } from "@/components/ui/CustomSelect";
 import { RegionSelect } from "@/components/ui/RegionSelect";
-import { credentialsApi, type Credential } from "@/lib/api/credentials";
+import type { Credential } from "@/lib/api/credentials";
 import { providerImportApi, type InventoryItem } from "@/lib/api/provider-import";
 import { invalidateSidebarNavCounts } from "@/lib/sidebar-nav-counts";
 import { getApiErrorMessage } from "@/lib/api/client";
@@ -33,9 +43,11 @@ import { DeploymentDetails } from "./ProviderDeployment";
 type Review = Awaited<ReturnType<typeof providerImportApi.review>>;
 export function ProviderImportWizard({
   provider,
+  initialConnectionId,
   onBack,
 }: {
   provider: ImportProvider;
+  initialConnectionId?: string;
   onBack: () => void;
 }) {
   const router = useRouter();
@@ -43,17 +55,14 @@ export function ProviderImportWizard({
   const copy = t.migration.linked;
   const common = t.migration.platform.wizard;
   const account = CLOUD_ACCOUNTS[provider];
-  const kinds = providerImportKinds[provider];
-  const [kind, setKind] = useState<ProviderImportKind>(
-    provider === "aws" ? "cloudfront" : "worker",
-  );
-  const mark = kind === "lambda-web" ? "lambda" : kind === "ec2" ? "ec2-instance" : kind;
-  const [catalog, setCatalog] = useState<CredentialProvider>();
+  const kinds = Object.entries(providerImportKinds[provider])
+    .filter(([value]) => isProviderProjectKind(value))
+    .map(([value, label]) => ({ value, label }));
+  const [kind, setKind] = useState<ProviderImportKind>(providerImportOptions[provider].defaultKind);
+  const [choice, setChoice] = useState<DiscoveryChoice>();
   const [accounts, setAccounts] = useState<Credential[]>();
   const [selected, setSelected] = useState("");
   const [preferredRegion, setRegion] = useState("");
-  const [form, setForm] = useState<"add" | Credential>();
-  const [saving, setSaving] = useState(false);
   const [deployments, setDeployments] = useState<InventoryItem[]>();
   const [query, setQuery] = useState("");
   const [busy, setBusy] = useState("");
@@ -71,10 +80,25 @@ export function ProviderImportWizard({
   const regions = providerImportRegions(kind);
   const regional = regions.length > 0;
   const region = regions.find((r) => r.id === preferredRegion)?.id ?? regions[0]?.id;
-  const source = { connectionId: selected, provider, kind, ...(regional && { region }) };
-  const disabled = !!busy || saving;
+  const discovery = useAccountDiscovery(provider, selected);
+  const scanning = !!discovery.scan;
+  const sourceFor = (group?: DiscoveryChoice) =>
+    group
+      ? {
+          connectionId: selected,
+          provider,
+          kind: group.primary.kind,
+          region: group.primary.region,
+          ...(group.related.length ? { related: group.related } : {}),
+        }
+      : { connectionId: selected, provider, kind, ...(regional && { region }) };
+  const source = sourceFor(choice);
+  const category = providerProjectKind(source.kind);
+  const disabled = !!busy;
   const open = (id: string) => router.push(`/projects/${encodeURIComponent(id)}/overview`);
   const reset = () => {
+    discovery.clear();
+    setChoice(undefined);
     setDeployments(undefined);
     setError("");
     setQuery("");
@@ -82,23 +106,13 @@ export function ProviderImportWizard({
   useEffect(() => {
     let cancelled = false;
     setError("");
-    void Promise.all([credentialsApi.providers(), credentialsApi.list()])
-      .then(([providers, rows]) => {
+    void loadImportConnections(provider, initialConnectionId)
+      .then(({ accounts: saved, current, available }) => {
         if (cancelled) return;
-        const definition = providers.data.find((p) => p.id === account.credential);
-        const saved = rows.data.filter((r) => r.provider === account.credential);
-        const current =
-          saved.find(
-            (r) =>
-              r.status === "active" &&
-              computeProviderForCredential(r.provider, r.publicFields) === provider,
-          ) ?? saved[0];
-        if (!definition && !current) throw new Error(common.connectionsError);
-        setCatalog(definition);
+        if (!available && !current) throw new Error(common.connectionsError);
         setAccounts(saved);
         setSelected(current?.id ?? "");
         setRegion(current?.publicFields.defaultRegion || "");
-        if (!current) setForm("add");
       })
       .catch((cause) => {
         if (!cancelled) setError(getApiErrorMessage(cause, common.connectionsError));
@@ -106,9 +120,9 @@ export function ProviderImportWizard({
     return () => {
       cancelled = true;
     };
-  }, [account.credential, provider, retry, common.connectionsError]);
+  }, [provider, initialConnectionId, retry, common.connectionsError]);
   useEffect(() => {
-    if (!enabled || form) return;
+    if (!enabled || scanning) return;
     let cancelled = false;
     setError("");
     setDeployments(undefined);
@@ -123,25 +137,37 @@ export function ProviderImportWizard({
     return () => {
       cancelled = true;
     };
-  }, [enabled, form, selected, kind, region, regional, provider, reload, copy.failed]);
+  }, [enabled, scanning, selected, kind, region, regional, provider, reload, copy.failed]);
 
-  async function inspect(item: InventoryItem, keepName = false, selection?: EcsSelection) {
+  async function inspect(
+    item: InventoryItem,
+    keepName = false,
+    selection?: EcsSelection,
+    group = choice,
+  ) {
     if (disabled) return;
     if (item.projectId) {
       open(item.projectId);
       return;
     }
+    const current = sourceFor(group);
+    if (!isProviderProjectKind(current.kind)) return;
     setBusy(item.id);
     setError("");
     try {
       const result = await providerImportApi.review({
-        ...source,
+        ...current,
+        kind: current.kind,
         resourceId: item.id,
         ...(selection && { ecs: selection }),
       });
       if (result.deployment.ecs && !selection) {
         setCluster(result.deployment);
-        setScope(undefined);
+        setScope(
+          group
+            ? selectedEcs(result.deployment.ecs, new Set(group.services), new Map())
+            : undefined,
+        );
         return;
       }
       setScope(selection);
@@ -156,7 +182,7 @@ export function ProviderImportWizard({
                 names?.every((n) => n.startsWith(prefix + "-") || n.startsWith(prefix + "_"))
               ? prefix
               : result.deployment.name;
-        setName(suggested.slice(0, 100));
+        setName((group?.name || suggested).slice(0, 100));
       }
     } catch (cause) {
       setError(getApiErrorMessage(cause, copy.failed));
@@ -165,12 +191,13 @@ export function ProviderImportWizard({
     }
   }
   async function save() {
-    if (!review?.proof || disabled || !name.trim()) return;
+    if (!review?.proof || disabled || !name.trim() || !isProviderProjectKind(source.kind)) return;
     setBusy("import");
     setError("");
     try {
       const result = await providerImportApi.import({
         ...source,
+        kind: source.kind,
         resourceId: review.deployment.id,
         ...(scope && { ecs: scope }),
         name: name.trim(),
@@ -196,8 +223,8 @@ export function ProviderImportWizard({
       setReload((n) => n + 1);
       return;
     }
-    if (form && accounts?.length) {
-      setForm(undefined);
+    if (scanning) {
+      reset();
       return;
     }
     onBack();
@@ -232,7 +259,7 @@ export function ProviderImportWizard({
           <Icon name="refresh" />
           {copy.refresh}
         </Button>
-      ) : (
+      ) : scanning ? null : (
         <Button
           variant="secondary"
           size="sm"
@@ -258,12 +285,16 @@ export function ProviderImportWizard({
                 ? copy.review
                 : cluster
                   ? t.migration.discover.chooseProject
-                  : interpolate(common.importFrom, { name: account.shortName })}
+                  : scanning
+                    ? interpolate(t.migration.accountDiscovery.title, { name: account.shortName })
+                    : interpolate(common.importFrom, { name: account.shortName })}
             </h2>
             <p className="mt-0.5 text-sm text-muted-foreground">
               {review || cluster
-                ? [active?.name, regional ? region : null].filter(Boolean).join(" · ")
-                : copy.lead}
+                ? [active?.name, source.region].filter(Boolean).join(" · ")
+                : scanning
+                  ? t.migration.accountDiscovery.guide
+                  : copy.lead}
             </p>
           </div>
         </div>
@@ -272,12 +303,39 @@ export function ProviderImportWizard({
           {common.back}
         </Button>
       </div>
+      {discovery.scan && (
+        <div hidden={!!review || !!cluster} className="space-y-4">
+          {!review && !cluster && errorPanel}
+          <AccountDiscovery
+            scan={discovery.scan}
+            account={active?.name ?? ""}
+            disabled={disabled}
+            stop={discovery.stop}
+            retryScope={discovery.retryScope}
+            restart={() => {
+              setError("");
+              void discovery.start();
+            }}
+            review={(group) => {
+              setChoice(group);
+              void inspect(group.primary, false, undefined, group);
+            }}
+          />
+        </div>
+      )}
       {review ? (
         <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_340px]">
           <DeploymentDetails deployment={review.deployment} />
           <aside className="space-y-4 lg:sticky lg:top-5">
             <div className="space-y-4 rounded-2xl bg-card p-5">
-              <h3 className="font-semibold">{copy.summary}</h3>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="font-semibold">{copy.summary}</h3>
+                {category && (
+                  <span className="text-xs text-muted-foreground">
+                    {t.migration.accountDiscovery[category]}
+                  </span>
+                )}
+              </div>
               <div className="space-y-2">
                 <label htmlFor="linked-name" className="text-sm font-medium">
                   {t.migration.wizard.projectName}
@@ -300,15 +358,20 @@ export function ProviderImportWizard({
             {errorPanel}
             <Button
               className="w-full"
-              disabled={disabled || !review.proof || !name.trim()}
+              disabled={disabled || !category || !review.proof || !name.trim()}
               onClick={() => void save()}
             >
               {busy ? <Icon name="spinner" className="animate-spin" /> : <Icon name="plus" />}
               {copy.action}
             </Button>
-            {scope && review.deployment.ecs && (
+            {scope && source.kind === "ecs" && review.deployment.ecs && (
               <ComposeDraftButton
-                source={{ ...source, resourceId: review.deployment.id, ecs: scope }}
+                source={{
+                  ...source,
+                  kind: source.kind,
+                  resourceId: review.deployment.id,
+                  ecs: scope,
+                }}
                 review={review}
                 name={name}
                 disabled={disabled}
@@ -335,25 +398,7 @@ export function ProviderImportWizard({
             onReview={(selection) => void inspect(cluster, false, selection)}
           />
         </div>
-      ) : form && catalog ? (
-        <div className="mx-auto max-w-2xl rounded-2xl bg-card p-5">
-          <CredentialForm
-            key={form === "add" ? "new" : form.id}
-            provider={catalog}
-            existing={form === "add" ? undefined : form}
-            cloudflareService={provider === "cloudflare" ? "workers" : undefined}
-            onBusyChange={setSaving}
-            onCancel={back}
-            onSaved={(row) => {
-              reset();
-              setAccounts((current) => [...(current ?? []).filter((r) => r.id !== row.id), row]);
-              setSelected(row.id);
-              setRegion(row.publicFields.defaultRegion || "");
-              setForm(undefined);
-            }}
-          />
-        </div>
-      ) : (
+      ) : scanning ? null : (
         <>
           {!accounts && !error && (
             <div
@@ -366,62 +411,47 @@ export function ProviderImportWizard({
           {accounts && (
             <div className="space-y-4 rounded-2xl bg-card p-5">
               <div
-                className={`grid items-end gap-4 ${regional ? "md:grid-cols-3" : "sm:grid-cols-2"}`}
+                className={
+                  enabled
+                    ? `grid items-end gap-4 ${regional ? "md:grid-cols-3" : "sm:grid-cols-2"}`
+                    : undefined
+                }
               >
-                <div className="min-w-0 space-y-1.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <label className="text-sm font-medium" htmlFor="linked-account">
-                      {common.connection}
+                <ImportConnectionPicker
+                  id="linked-account"
+                  provider={provider}
+                  connections={accounts}
+                  value={selected}
+                  disabled={disabled}
+                  onChange={(value) => {
+                    if (value === selected) return;
+                    reset();
+                    setSelected(value);
+                    setRegion(
+                      accounts.find((row) => row.id === value)?.publicFields.defaultRegion || "",
+                    );
+                  }}
+                />
+                {enabled && (
+                  <div className="min-w-0 space-y-1.5">
+                    <label className="block text-sm font-medium" htmlFor="linked-kind">
+                      {copy.resourceType}
                     </label>
-                    {catalog && (
-                      <button
-                        type="button"
-                        disabled={disabled}
-                        onClick={() => setForm("add")}
-                        className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
-                      >
-                        <Icon name="plus" className="size-3.5" />
-                        {common.addConnection}
-                      </button>
-                    )}
+                    <CustomSelect
+                      id="linked-kind"
+                      variant="filled"
+                      value={kind}
+                      disabled={disabled}
+                      options={kinds}
+                      onChange={(value) => {
+                        if (value === kind) return;
+                        reset();
+                        setKind(value as ProviderImportKind);
+                      }}
+                    />
                   </div>
-                  <CustomSelect
-                    id="linked-account"
-                    variant="filled"
-                    value={selected}
-                    disabled={disabled}
-                    options={accounts.map((row) => ({
-                      value: row.id,
-                      label: row.name,
-                      description: row.publicFields.email || row.publicFields.accountId,
-                    }))}
-                    onChange={(value) => {
-                      if (value === selected) return;
-                      reset();
-                      setSelected(value);
-                      const next = accounts.find((r) => r.id === value)?.publicFields.defaultRegion;
-                      setRegion(next || "");
-                    }}
-                  />
-                </div>
-                <div className="min-w-0 space-y-1.5">
-                  <label className="block text-sm font-medium" htmlFor="linked-kind">
-                    {copy.resourceType}
-                  </label>
-                  <CustomSelect
-                    id="linked-kind"
-                    variant="filled"
-                    value={kind}
-                    disabled={disabled}
-                    options={Object.entries(kinds).map(([value, label]) => ({ value, label }))}
-                    onChange={(value) => {
-                      if (value === kind) return;
-                      reset();
-                      setKind(value as ProviderImportKind);
-                    }}
-                  />
-                </div>
-                {regional && (
+                )}
+                {enabled && regional && (
                   <RegionSelect
                     regions={regions}
                     value={region ?? ""}
@@ -434,6 +464,25 @@ export function ProviderImportWizard({
                   />
                 )}
               </div>
+              {enabled && providerImportOptions[provider].discovery && (
+                <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/60 pt-4">
+                  <p className="min-w-0 flex-1 text-sm text-muted-foreground">
+                    {t.migration.accountDiscovery.lead}
+                  </p>
+                  <Button
+                    size="sm"
+                    disabled={disabled}
+                    onClick={() => {
+                      setError("");
+                      setChoice(undefined);
+                      void discovery.start();
+                    }}
+                  >
+                    <Icon name="topology" />
+                    {interpolate(t.migration.accountDiscovery.title, { name: account.shortName })}
+                  </Button>
+                </div>
+              )}
               {active && !enabled && (
                 <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-muted/50 p-4 text-sm">
                   <span>
@@ -441,11 +490,13 @@ export function ProviderImportWizard({
                       ? copy.access
                       : copy.disconnected}
                   </span>
-                  {catalog && (
-                    <Button variant="secondary" size="sm" onClick={() => setForm(active)}>
-                      {copy.edit}
-                    </Button>
-                  )}
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => router.push(connectionSettings(provider, active))}
+                  >
+                    {copy.edit}
+                  </Button>
                 </div>
               )}
             </div>
@@ -507,16 +558,7 @@ export function ProviderImportWizard({
                         onClick={() => void inspect(item)}
                         className="group flex w-full items-center gap-4 rounded-xl px-2 py-4 text-start hover:bg-muted/40 focus-visible:ring-2 focus-visible:ring-ring"
                       >
-                        {provider === "aws" ? (
-                          <AppLogo
-                            src={`/provider-logos/aws-${mark}.svg`}
-                            className="size-8 shrink-0 rounded-lg"
-                          />
-                        ) : (
-                          <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-muted/60 text-muted-foreground">
-                            <Icon name={kind === "pages" ? "globe" : "cloud"} className="size-5" />
-                          </span>
-                        )}
+                        <ImportResourceLogo kind={kind} />
                         <span className="min-w-0 flex-1">
                           <span className="block truncate text-sm font-medium">{item.name}</span>
                           {subtitle && (

@@ -1,6 +1,8 @@
 "use client";
 
 import { projectEnvironmentHref } from "@/context/project-environments";
+import { ProviderResources } from "@/components/migration/ProviderDeployment";
+import { ProviderDeploymentCard } from "./ProviderProject";
 import { serviceRepositorySource } from "./services/repository-source";
 
 import {
@@ -65,6 +67,11 @@ const fmtDriftVal = (v: unknown): string => {
 
 export const ServicesTab = () => {
   const { projectData } = useProjectSettings();
+  const link = projectData.providerImport;
+  if (link) return <>
+    <ProviderDeploymentCard link={link} />
+    <ProviderResources deployment={link} project />
+  </>;
   const release = projectData.awsRelease;
   if (release?.kind === "compose" && release.compose)
     return <AwsComposeServices plan={release.compose} region={release.region} />;

@@ -1,4 +1,6 @@
 import type {
+  DiscoveryPlan,
+  DiscoveryPage,
   EcsSelection,
   ProviderControl,
   ProviderImport,
@@ -17,6 +19,10 @@ export interface ProviderOperation {
 export interface ProviderImportDriver {
   operations?(link: ProviderImport, service?: string): Promise<ProviderOperation[]>;
   account: string;
+  discovery?: {
+    plan(): Promise<DiscoveryPlan>;
+    scan(scope: string, key: string): Promise<DiscoveryPage>;
+  };
   list(kind: ProviderImportKind): Promise<ProviderResource[]>;
   // Resources are always obtained from this account's inventory, never from a request body.
   inspect(

@@ -108,7 +108,29 @@ it("reviews, links, syncs and unlinks a Worker via the authenticated API without
   });
   const info = await app.request(target + "/info", { headers: auth });
   const result = await info.json();
-  expect(result.data?.project.canManageProviderImport).toBe(true);
+  expect(result.data?.project).toMatchObject({
+    canManageProviderImport: true,
+    projectType: "app",
+    serviceCount: 1,
+    deployTarget: "cloudflare",
+    options: {
+      hasBuild: false,
+      hasServer: true,
+      workloadType: "web",
+      productionPort: "",
+      resolvedVolumes: [],
+    },
+  });
+  const topology = await (
+    await app.request(target + "/topology/delivery", { headers: auth })
+  ).json();
+  expect(topology.nodes).toEqual(
+    expect.arrayContaining([expect.objectContaining({ name: "hello", service: "worker" })]),
+  );
+  expect(topology.routes).toEqual([
+    { source: "deployment", target: "component/0", label: "kv_namespace", kind: "binding" },
+  ]);
+  expect(JSON.stringify(topology)).not.toMatch(/never-echo|fixture-token/);
   expect(result.data?.project.providerImport).toMatchObject({ name: "hello" });
   const removed = await app.request(target, { headers: auth, method: "DELETE" });
   expect(removed.ok).toBe(false);

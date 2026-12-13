@@ -45,7 +45,7 @@ import { useI18n, interpolate } from "@/components/i18n-provider";
 import { ApiError, getApiErrorMessage, projectsApi } from "@/lib/api";
 import { invalidateSidebarNavCounts } from "@/lib/sidebar-nav-counts";
 import ErrorState from "@/components/shared/ErrorState";
-import { LinkedProject } from "@/components/migration/ProviderDeployment";
+import { ProviderSync } from "../components/ProviderProject";
 import { PageContainer } from "@/components/ui/PageContainer";
 import { Button } from "@/components/ui/button";
 import { HelpMenu } from "@/components/HelpMenu";
@@ -928,7 +928,7 @@ const ProjectSettingsContent = () => {
         return (
           <ProjectTopologyPage
             key={id}
-            environmentControl={<EnvironmentSwitcher disabled={topologyHasPending} />}
+            environmentControl={projectData.providerImport ? null : <EnvironmentSwitcher disabled={topologyHasPending} />}
             onPendingChange={setTopologyHasPending}
           />
         );
@@ -1056,23 +1056,6 @@ const ProjectSettingsContent = () => {
       </PageContainer>
     );
   }
-  if (projectData.providerImport) {
-    return (
-      <PageContainer>
-        <LinkedProject
-          key={id}
-          id={id}
-          name={projectData.name}
-          link={projectData.providerImport}
-          canManage={!!projectData.canManageProviderImport}
-          onRefresh={(link) =>
-            setProjectData((prev) => prev.id === id ? { ...prev, providerImport: link } : prev)
-          }
-        />
-      </PageContainer>
-    );
-  }
-
   // Draft / never-successfully-deployed projects (no active deployment)
   // get a focused screen instead of the analytics dashboard, which would
   // otherwise render empty. In-flight first builds (queued/building/
@@ -1182,7 +1165,9 @@ const ProjectSettingsContent = () => {
           </div>
 
           <div className="flex items-center gap-2">
-            <EnvironmentSwitcher disabled={topologyHasPending} />
+            {projectData.providerImport
+              ? <ProviderSync key={id} link={projectData.providerImport} />
+              : <EnvironmentSwitcher disabled={topologyHasPending} />}
             {/* Shared definition — the same ⋮ the Apps page header carries. */}
             <HelpMenu />
           </div>

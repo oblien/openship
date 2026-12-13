@@ -57,6 +57,9 @@ import type { PlatformMigrationReview, PlatformMigrationSource } from "@repo/con
 
 import * as providerImports from "@repo/platform/engine/modules/migration/provider-import";
 
+export async function discoverProvider(c: Context) {
+  return c.json(await providerImports.discoverProvider(getRequestContext(c), await c.req.json()));
+}
 export async function providerInventory(c: Context) {
   return c.json(await providerImports.providerInventory(getRequestContext(c), await c.req.json()));
 }

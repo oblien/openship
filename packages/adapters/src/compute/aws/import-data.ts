@@ -15,7 +15,7 @@ import { pages, usingClient } from "./import-utils";
 
 export type Config = ReturnType<typeof awsAccountAccess>["config"];
 export type Request = { abortSignal: AbortSignal };
-type DataItem = { resource: ProviderResource; endpoints: string[] };
+type DataItem = { resource: ProviderResource; endpoints: string[]; arn?: string };
 
 // Endpoints exist only for exact matches inside the adapter. Even when the
 // caller has account access, do not return raw connection strings or AWS replies.
@@ -23,7 +23,7 @@ export async function dataInventory(
   kind: ImportDataKind,
   config: Config,
   request: Request,
-  warnings?: string[],
+  onIncomplete?: (name: string, cause: unknown) => void,
 ): Promise<DataItem[]> {
   const item = (
     id?: string,
@@ -31,9 +31,11 @@ export async function dataInventory(
     status?: string,
     detail?: string,
     endpoints: (string | undefined)[] = [],
+    arn?: string,
   ): DataItem => {
     if (!id || !name) throw new Error("Missing resource identity");
     return {
+      arn,
       resource: { id, name, status: status ?? "Available", detail },
       endpoints: endpoints.flatMap((host) => (host ? [host.toLowerCase()] : [])),
     };
@@ -45,8 +47,8 @@ export async function dataInventory(
     try {
       return await fetch;
     } catch (error) {
-      if (!warnings) throw error;
-      warnings.push("Could not list " + name + ". Check this connection’s read permissions.");
+      if (!onIncomplete) throw error;
+      onIncomplete(name, error);
       return [];
     }
   };
@@ -62,6 +64,8 @@ export async function dataInventory(
                 fs.Name || fs.FileSystemId,
                 fs.LifeCycleState,
                 fs.PerformanceMode,
+                [],
+                fs.FileSystemArn,
               ),
             ),
             d.NextMarker,
@@ -82,13 +86,13 @@ export async function dataInventory(
                   db.DBInstanceStatus,
                   [db.Engine, db.EngineVersion, db.DBInstanceClass].filter(Boolean).join(" · "),
                   [db.Endpoint?.Address],
+                  db.DBInstanceArn,
                 ),
               ),
               d.Marker,
             ];
           }),
         );
-        if (!warnings) return instances;
         const clusters = subset(
           "RDS clusters",
           pages<DataItem>(async (Marker) => {
@@ -101,13 +105,21 @@ export async function dataInventory(
                   db.Status,
                   [db.Engine, db.EngineVersion, "Cluster"].filter(Boolean).join(" · "),
                   [db.Endpoint, db.ReaderEndpoint, ...(db.CustomEndpoints ?? [])],
+                  db.DBClusterArn,
                 ),
               ),
               d.Marker,
             ];
           }),
         );
-        return (await Promise.all([instances, clusters])).flat();
+        // Existing inventory roles may only be allowed to read one RDS API.
+        const results = await Promise.allSettled([instances, clusters]);
+        const available = results.flatMap((result) =>
+          result.status === "fulfilled" ? result.value : [],
+        );
+        const failure = results.find((result) => result.status === "rejected");
+        if (!available.length && failure) throw failure.reason;
+        return available;
       });
     case "elasticache":
       return usingClient(new ElastiCacheClient(config), async (c) => {

@@ -1,37 +1,72 @@
-import { AWS_REGIONS } from "./providers/aws/regions";
+import { awsImportKinds, awsImportRegions, awsProjectKinds } from "./providers/aws/imports";
+import { cloudflareImportKinds, cloudflareProjectKinds } from "./providers/cloudflare/account";
+import type { CloudAccountProvider, ProviderRegion } from "./providers/accounts";
 
 /** A provider link records an observation, never authority to operate a release.
  * Keep secrets, environment values, raw API replies and source out of these DTOs. */
 export const providerImportKinds = {
-  cloudflare: {
-    worker: "Workers & Static Assets",
-    pages: "Pages",
-  },
-  aws: {
-    cloudfront: "CloudFront sites",
-    lambda: "Lambda functions",
-    "lambda-web": "Lambda Web Functions",
-    ecs: "ECS applications",
-    s3: "S3 websites",
-    ec2: "EC2 instances",
-    rds: "RDS databases",
-    elasticache: "ElastiCache",
-    efs: "EFS file systems",
-  },
-} as const;
+  cloudflare: cloudflareImportKinds,
+  aws: awsImportKinds,
+} as const satisfies Partial<Record<CloudAccountProvider, Record<string, string>>>;
 export type ImportProvider = keyof typeof providerImportKinds;
 export type ProviderImportKind = {
   [K in ImportProvider]: keyof (typeof providerImportKinds)[K];
 }[ImportProvider];
-const webRegions = AWS_REGIONS.filter((region) => region.webFunctions);
+
+// The provider owns the mapping. Discovery can inventory more kinds than
+// OpenShip can represent as an application. Never infer eligibility from a
+// display label, discovery rank or the presence of a hostname.
+const projectKinds = { ...awsProjectKinds, ...cloudflareProjectKinds } as const;
+export type ProviderProjectKind = keyof typeof projectKinds;
+export function isProviderProjectKind(kind: string): kind is ProviderProjectKind {
+  return Object.hasOwn(projectKinds, kind);
+}
+export function providerProjectKind(kind: ProviderImportKind) {
+  return isProviderProjectKind(kind) ? projectKinds[kind] : undefined;
+}
+
+export const importProviders = Object.keys(providerImportKinds) as ImportProvider[];
+
+export function isImportProvider(value: unknown): value is ImportProvider {
+  return typeof value === "string" && Object.hasOwn(providerImportKinds, value);
+}
+
+// The same catalog drives the account picker, schema, discovery capability and
+// validation. Region availability is defined by each provider.
+export const providerImportOptions: {
+  [P in ImportProvider]: {
+    defaultKind: keyof (typeof providerImportKinds)[P] & ProviderProjectKind;
+    discovery: boolean;
+    regions: (kind: keyof (typeof providerImportKinds)[P]) => readonly ProviderRegion[];
+  };
+} = {
+  cloudflare: { defaultKind: "worker", discovery: false, regions: () => [] },
+  aws: { defaultKind: "cloudfront", discovery: true, regions: awsImportRegions },
+};
+
+function importEntries<P extends ImportProvider>(provider: P) {
+  const kinds = providerImportKinds[provider];
+  const { regions } = providerImportOptions[provider];
+  return Object.keys(kinds).map((key) => {
+    const kind = key as keyof typeof kinds;
+    return [
+      key as ProviderImportKind,
+      { provider, label: kinds[kind] as string, regions: regions(kind) },
+    ] as const;
+  });
+}
+const importResources = new Map(importProviders.flatMap(importEntries));
+
+export function providerForImportKind(kind: ProviderImportKind) {
+  return importResources.get(kind)!.provider;
+}
 
 export function providerImportRegions(kind: ProviderImportKind) {
-  if (kind === "cloudfront" || Object.hasOwn(providerImportKinds.cloudflare, kind)) return [];
-  return kind === "lambda-web" ? webRegions : AWS_REGIONS;
+  return importResources.get(kind)!.regions;
 }
 
 export function providerImportLabel(kind: ProviderImportKind) {
-  return { ...providerImportKinds.cloudflare, ...providerImportKinds.aws }[kind];
+  return importResources.get(kind)!.label;
 }
 
 export interface ProviderResource {
@@ -87,7 +122,14 @@ export function ecsSelection(ecs: EcsInspection): EcsSelection {
   };
 }
 
+export interface ResourceRef {
+  kind: ProviderImportKind;
+  region?: string;
+  id: string;
+}
 export interface ProviderInspection extends ProviderResource {
+  /** Read-only references. Never grant control or teardown authority. */
+  related?: (ResourceRef & ProviderResource)[];
   ecs?: EcsInspection;
   domains: string[];
   components: { name: string; detail: string }[];
@@ -96,6 +138,40 @@ export interface ProviderInspection extends ProviderResource {
   warnings: string[];
   consoleUrl: string;
 }
+
+function isImportedService({ kind }: Pick<ResourceRef, "kind">) {
+  return isProviderProjectKind(kind) || ["rds", "elasticache", "dynamodb"].includes(kind);
+}
+
+/** Feed the standard project read model without fabricating a local runtime,
+ * a release we own, credentials, or executable Docker service records. */
+export function providerProject(
+  link: Pick<ProviderImport, "kind" | "domains" | "ecs" | "related">,
+) {
+  const category = providerProjectKind(link.kind);
+  if (!category) return undefined; // Legacy inventory-only link. Permit safe unlinking.
+  const workloadType =
+    category === "assets" || category === "site"
+      ? "static"
+      : category === "function" && !link.domains.length
+        ? "worker"
+        : "web";
+  const serviceCount =
+    (link.ecs?.services.length ?? 1) +
+    (link.ecs?.resources.filter(isImportedService).length ?? 0) +
+    (link.related?.filter(isImportedService).length ?? 0);
+  return {
+    category,
+    serviceCount,
+    projectType: category === "services" ? ("services" as const) : ("app" as const),
+    workloadType,
+    hasServer: workloadType === "web",
+    hasBuild: false,
+    framework: workloadType === "static" ? "static" : "unknown",
+    providerUrl: link.domains[0] ? "https://" + link.domains[0] : undefined,
+  };
+}
+
 export const providerChangeKinds = ["scale", "redeploy", "release", "invalidate"] as const;
 export type ProviderChangeKind = (typeof providerChangeKinds)[number];
 export interface ProviderControl {

@@ -16,6 +16,11 @@ const r = secureRouter(new Hono(), {
   ids: { server: "serverId" },
 });
 
+r.post("/providers/discover", {
+  tag: "settings:admin", collection: true,
+  body: ProviderImportSchemas.discoverProvider.input,
+  mcp: { description: "Discover applications on a workspace connection. Request a plan, then read each signed page with limited parallelism. No resources are changed." },
+}, migration.discoverProvider);
 r.post("/providers/inventory", {
   tag: "settings:admin", collection: true,
   body: ProviderImportSchemas.providerInventory.input,

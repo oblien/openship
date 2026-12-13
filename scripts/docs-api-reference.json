@@ -3543,6 +3543,11 @@
       "description": "Test a public SSH source without saving it and return its host fingerprint.",
       "route": "POST /api/migration/sources/test"
     },
+    "migrations.discoverProvider": {
+      "page": "migration",
+      "description": "Plan an account scan or read a signed page of resources, relationships, and coverage issues.",
+      "route": "POST /api/migration/providers/discover"
+    },
     "migrations.providerInventory": {
       "page": "migration",
       "description": "List deployments visible to an AWS or Cloudflare connection and identify projects already linked in this workspace.",

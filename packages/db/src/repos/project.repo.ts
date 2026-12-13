@@ -478,6 +478,28 @@ export function createProjectRepo(db: Database, encryption: ConfigurationEncrypt
       );
     },
 
+    // Match a discovery page in one tenant-scoped query. Service names are
+    // sufficient to mark linked ECS members, even on shared clusters.
+    async discoveryLinks(organizationId: string, identities: string[]) {
+      if (!identities.length) return [];
+      const identity = sql<string>`coalesce(${project.providerImport}->>'clusterIdentity', ${project.providerImport}->>'identity')`;
+      return db
+        .select({
+          id: project.id,
+          identity,
+          services: sql<string[]>`jsonb_path_query_array(${project.providerImport}, '$.ecs.services[*].name')`,
+        })
+        .from(project)
+        .where(
+          and(
+            eq(project.organizationId, organizationId),
+            isNull(project.deletedAt),
+            isNotNull(project.providerImport),
+            inArray(identity, identities),
+          ),
+        );
+    },
+
     async providerImportIds(organizationId: string) {
       return db
         .select({ id: project.id, identity: sql<string>`${project.providerImport}->>'identity'` })

@@ -3,6 +3,10 @@ import { repos, seedOwner } from "../jobs/_harness";
 import { RDSClient } from "@aws-sdk/client-rds";
 import { EFSClient } from "@aws-sdk/client-efs";
 import { ElastiCacheClient } from "@aws-sdk/client-elasticache";
+import { EC2Client } from "@aws-sdk/client-ec2";
+import { CloudFrontClient } from "@aws-sdk/client-cloudfront";
+import { Route53Client } from "@aws-sdk/client-route-53";
+import { EKSClient } from "@aws-sdk/client-eks";
 import { ECSClient } from "@aws-sdk/client-ecs";
 import { STSClient } from "@aws-sdk/client-sts";
 import { Hono } from "hono";
@@ -184,6 +188,27 @@ it("imports disjoint service groups, freezes their membership and converts a rev
   expect(imported.status).toBe(200);
   const project = (await repos.project.findById(imported.data.projectId))!;
   expect(project.awsRelease).toBeNull();
+  const shopPath = "/api/projects/" + project.id;
+  const shopInfo = await (await app.request(shopPath + "/info", { headers: auth })).json();
+  expect(shopInfo.data.project).toMatchObject({
+    projectType: "services",
+    deployTarget: "aws",
+    hasMultipleServices: true,
+  });
+  expect(shopInfo.data.project.serviceCount).toBe(2 + shop.ecs.resources.length);
+  const topology = await (
+    await app.request(shopPath + "/topology/delivery", { headers: auth })
+  ).json();
+  expect(topology.nodes.filter((n: any) => n.service === "ecs").map((n: any) => n.name)).toEqual([
+    "shop-web",
+    "shop-worker",
+  ]);
+  expect(topology.routes.length).toBeGreaterThan(0);
+  const clusterKey = project.providerImport!.clusterIdentity!;
+  expect(await repos.project.discoveryLinks(orgId, [clusterKey])).toEqual([
+    { id: project.id, identity: clusterKey, services: ["shop-web", "shop-worker"] },
+  ]);
+  expect(await repos.project.discoveryLinks(other.orgId, [clusterKey])).toEqual([]);
   const link = { projectId: project.id, identity: project.providerImport!.identity };
   const next = await send("review", input);
   expect(
@@ -313,4 +338,187 @@ it("imports disjoint service groups, freezes their membership and converts a rev
     "ListTaskDefinitionsCommand",
     "UpdateServiceCommand",
   ]);
+});
+
+it("scopes signed account scans to the connection and binds in-place related references to the review", async () => {
+  const { auth, orgId } = await seedOwner();
+  const other = await seedOwner();
+  const connect = () =>
+    repos.credential.create({
+      organizationId: orgId,
+      name: "AWS " + crypto.randomUUID(),
+      provider: "aws-compute",
+      publicFields: {
+        defaultRegion: "us-east-1",
+        roleArn: "arn:aws:iam::123456789012:role/openship",
+      },
+      secretsEnc: writeCredentialSecrets({}),
+    });
+  const credential = await connect();
+  const sameAccount = await connect();
+  const input = { provider: "aws", connectionId: credential.id };
+  async function send(op: string, body: object, headers = auth) {
+    const r = await app.request("/api/migration/providers/" + op, {
+      method: "POST",
+      headers: { ...headers, "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    return { status: r.status, data: await r.json() };
+  }
+  const ec2 = vi.spyOn(EC2Client.prototype, "send").mockResolvedValue({
+    Regions: [{ RegionName: "us-east-1" }, { RegionName: "us-west-2" }],
+  } as never);
+  const cloudfront = vi
+    .spyOn(CloudFrontClient.prototype, "send")
+    .mockImplementation(async (cmd: any) => {
+      if (cmd.constructor.name === "ListDistributionsCommand")
+        return {
+          DistributionList: {
+            Items: [{ Id: "DIST", DomainName: "demo.cloudfront.net", Enabled: true }],
+          },
+        };
+      if (cmd.constructor.name === "GetDistributionCommand")
+        return {
+          Distribution: {
+            DomainName: "demo.cloudfront.net",
+            DistributionConfig: {
+              Origins: { Items: [{ DomainName: "origin.demo.test" }] },
+            },
+          },
+          ETag: "rev1",
+        };
+      throw new Error("Unexpected operation");
+    });
+  vi.spyOn(Route53Client.prototype, "send").mockImplementation(async (cmd: any) => {
+    if (cmd.constructor.name === "ListHostedZonesCommand")
+      return { HostedZones: [{ Id: "/hostedzone/ZONE", Name: "demo.test." }] };
+    if (cmd.constructor.name === "ListResourceRecordSetsCommand")
+      return {
+        ResourceRecordSets: [{ Type: "TXT", ResourceRecords: [{ Value: "private-data" }] }],
+      };
+    throw new Error("Unexpected operation");
+  });
+  const eks = vi
+    .spyOn(EKSClient.prototype, "send")
+    .mockResolvedValue({ clusters: ["apps"] } as never);
+  expect((await send("discover", input, other.auth)).status).toBeGreaterThanOrEqual(400);
+  expect(ec2).not.toHaveBeenCalled();
+  const plan = await send("discover", input);
+  expect(plan.status).toBe(200);
+  expect(plan.data.pages.map((p: any) => p.scope)).toEqual(["global", "us-east-1", "us-west-2"]);
+  const page = plan.data.pages[0];
+  expect((await send("discover", { ...input, page: { ...page, scope: "us-west-2" } })).status).toBe(
+    409,
+  );
+  expect((await send("discover", { ...input, page, connectionId: sameAccount.id })).status).toBe(
+    409,
+  );
+  expect((await send("discover", { ...input, page }, other.auth)).status).toBeGreaterThanOrEqual(
+    400,
+  );
+  const now = vi.spyOn(Date, "now").mockReturnValue(Number(page.ticket.split(".")[0]) + 1);
+  try {
+    expect((await send("discover", { ...input, page })).status).toBe(409);
+  } finally {
+    now.mockRestore();
+  }
+  expect(cloudfront).not.toHaveBeenCalled();
+  const result = await send("discover", { ...input, page });
+  expect(result.status).toBe(200);
+  expect(result.data.resources.map((n: any) => n.kind).sort()).toEqual(["cloudfront", "route53"]);
+  expect(JSON.stringify(result.data)).not.toContain("private-data");
+  const ref = { kind: "route53", id: "ZONE" };
+  for (const kind of ["acm", "route53", "efs", "sqs", "ec2", "eks", "alb", "rds"]) {
+    const invalid = {
+      ...input,
+      kind,
+      resourceId: ref.id,
+      related: [{ kind: "cloudfront", id: "DIST" }],
+    };
+    expect((await send("review", invalid)).status).toBe(400);
+    expect((await send("import", { ...invalid, name: "Invalid", proof: "invalid" })).status).toBe(
+      400,
+    );
+  }
+  const source = {
+    ...input,
+    kind: "cloudfront",
+    resourceId: "DIST",
+    related: [
+      ref,
+      { kind: "eks", id: "arn:aws:eks:us-west-2:123456789012:cluster/apps", region: "us-west-2" },
+    ],
+  };
+  for (const related of [
+    [ref, ref],
+    [{ ...ref, region: "us-east-1" }],
+    [{ kind: "cloudfront", id: "DIST" }],
+    [{ kind: "worker", id: "foreign" }],
+    [{ ...ref, detail: "injected" }],
+  ]) {
+    expect((await send("review", { ...source, related })).status).toBeGreaterThanOrEqual(400);
+  }
+  const reviewed = await send("review", source);
+  expect(reviewed).toMatchObject({
+    status: 200,
+    data: {
+      deployment: {
+        related: [
+          { kind: "eks", name: "apps" },
+          { ...ref, name: "demo.test" },
+        ],
+      },
+    },
+  });
+  const confirm = { ...source, name: "My site", proof: reviewed.data.proof };
+  expect((await send("import", { ...confirm, related: [ref] })).status).toBe(409);
+  const saved = await send("import", confirm);
+  expect(saved.status).toBe(200);
+  const { projectId } = saved.data;
+  const row = await repos.project.findById(projectId);
+  expect(row).toMatchObject({
+    organizationId: orgId,
+    autoDeploy: false,
+    serverId: null,
+    awsRelease: null,
+    workloadType: "static",
+    hasBuild: false,
+    hasServer: false,
+    providerImport: { kind: "cloudfront", related: reviewed.data.deployment.related },
+  });
+  const repeated = await send("discover", { ...input, page });
+  expect(repeated.data.resources.find((n: any) => n.kind === "cloudfront").projectId).toBe(
+    projectId,
+  );
+  expect(repeated.data.resources.find((n: any) => n.kind === "route53").projectId).toBeUndefined();
+  const target = "/api/projects/" + projectId;
+  const info = await (await app.request(target + "/info", { headers: auth })).json();
+  expect(info.data.project).toMatchObject({
+    projectType: "app",
+    deployTarget: "aws",
+    serviceCount: 1,
+    access: { host: "demo.cloudfront.net", kind: "provider" },
+    options: { workloadType: "static", hasBuild: false, hasServer: false },
+  });
+  const topology = await (
+    await app.request(target + "/topology/delivery", { headers: auth })
+  ).json();
+  expect(topology.nodes.map((n: any) => n.name)).toEqual([
+    "demo.cloudfront.net",
+    "origin.demo.test",
+    "apps",
+    "demo.test",
+  ]);
+  expect(topology.routes).toHaveLength(1);
+  const link = { projectId, identity: row!.providerImport!.identity };
+  expect((await send("refresh", link)).status).toBe(200);
+  eks.mockResolvedValue({ clusters: [] } as never);
+  expect((await send("refresh", link)).status).toBe(409);
+  expect((await repos.project.findById(projectId))?.providerImport?.related).toHaveLength(2);
+  expect((await send("unlink", link)).status).toBe(200);
+  expect(
+    cloudfront.mock.calls.every(([cmd]) =>
+      ["ListDistributionsCommand", "GetDistributionCommand"].includes(cmd.constructor.name),
+    ),
+  ).toBe(true);
 });

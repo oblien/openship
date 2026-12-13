@@ -4,7 +4,7 @@ import type { ResourceServices } from "../../../resource-operations";
 import type { ProjectDependencies } from "../../../projects";
 
 import { repos } from "@repo/db";
-import { resolveProjectVolumes } from "@repo/core";
+import { providerProject, resolveProjectVolumes } from "@repo/core";
 import { presentProject } from "../../../projects";
 import { authorization } from "../../lib/authorization";
 import { isOrganizationAdmin } from "../../lib/organization-authorization";
@@ -50,14 +50,15 @@ export function createProjectInspectionOperations(
         observeCaughtError(diagnosticFailure, "platform/engine/modules/projects/project-inspection.operations");
         return null;
       });
-      const hasServer = project.hasServer ?? project.productionMode === "host";
+      const imported = project.providerImport && providerProject(project.providerImport);
+      const hasServer = imported?.hasServer ?? project.hasServer ?? project.productionMode === "host";
       // The resolved runtime workload (web | worker | static). A worker and a web app
       // both run a long-lived process (start command + volumes), but only a web app
       // listens on a port; a static site does neither (#538-B).
-      const workloadType = deploymentWorkload(project);
-      const runsProcess = workloadType !== "static";
+      const workloadType = imported?.workloadType ?? deploymentWorkload(project);
+      const runsProcess = !project.providerImport && workloadType !== "static";
       const serviceRows = await repos.service.listByProject(id);
-      const serviceCount = serviceRows.length;
+      const serviceCount = imported?.serviceCount ?? serviceRows.length;
       // Deployment shape, derived from the service rows (kind-discriminated) — not a
       // project column. The dashboard's config-edit path uses this to hydrate from
       // saved data without re-detecting the repo. Single-app → "app" (Dockerfile
@@ -80,10 +81,10 @@ export function createProjectInspectionOperations(
         installCommand: project.installCommand ?? "",
         runtimeInstallCommand: project.runtimeInstallCommand ?? "",
         startCommand: runsProcess ? (project.startCommand ?? "") : "",
-        productionPort: workloadType === "web" ? String(project.port ?? 3000) : "",
+        productionPort: !project.providerImport && workloadType === "web" ? String(project.port ?? 3000) : "",
         hasServer,
         workloadType,
-        hasBuild: project.hasBuild ?? true,
+        hasBuild: imported?.hasBuild ?? project.hasBuild ?? true,
         rootDirectory: project.rootDirectory ?? "./",
         // Two fields, because "" and "inherits the framework default" are different
         // answers: `volumes` is what the project declared (null = not declared) and
@@ -167,7 +168,7 @@ export function createProjectInspectionOperations(
           routingRetry: getProjectRoutingRetry(organizationId, id),
           serviceCount,
           hasMultipleServices: serviceCount > 1,
-          projectType,
+          projectType: imported?.projectType ?? projectType,
           // The saved deploy target, same shape the LIST emits. The deploy wizard hydrates
           // from this payload: without it, opening a saved project kept
           // DEFAULT_CONFIG.deployTarget ("cloud") and submitted that as the destination for

@@ -1,15 +1,22 @@
 import { Type, type Static } from "@sinclair/typebox";
-import { providerChangeKinds, providerImportKinds, type ProviderImportKind } from "@repo/core";
+import {
+  maxRelatedResources,
+  providerChangeKinds,
+  providerImportKinds,
+  isProviderProjectKind,
+  importProviders,
+  type ProviderImportKind,
+} from "@repo/core";
 import type { ResourceOperationSchema } from "./resource-operations";
 
 const text = Type.String();
 const optional = Type.Optional(text);
 const id = Type.String({ minLength: 1, maxLength: 512 });
 const strict = { additionalProperties: false };
-const provider = Type.Union([Type.Literal("aws"), Type.Literal("cloudflare")]);
+const provider = Type.Union(importProviders.map((p) => Type.Literal(p)));
 const kind = Type.Union(
-  Object.keys({ ...providerImportKinds.aws, ...providerImportKinds.cloudflare }).map((k) =>
-    Type.Literal(k as ProviderImportKind),
+  importProviders.flatMap((p) =>
+    Object.keys(providerImportKinds[p]).map((k) => Type.Literal(k as ProviderImportKind)),
   ),
 );
 const region = Type.Optional(Type.String({ minLength: 1, maxLength: 32 }));
@@ -75,7 +82,54 @@ const ecs = Type.Object(
   },
   strict,
 );
+const related = Type.Optional(
+  Type.Array(Type.Object({ kind, region, id }, strict), { maxItems: maxRelatedResources }),
+);
+const discoveryIssue = Type.Object(
+  {
+    source: text,
+    reason: Type.Union([
+      Type.Literal("denied"),
+      Type.Literal("unavailable"),
+      Type.Literal("limit"),
+      Type.Literal("timeout"),
+    ]),
+  },
+  strict,
+);
+const discoveryResource = Type.Object(
+  {
+    ...resource,
+    kind,
+    region,
+    service: optional,
+    projectId: Type.Optional(id),
+    addresses: strings,
+    targets: Type.Array(
+      Type.Object(
+        {
+          address: text,
+          label: text,
+          inferred: Type.Optional(Type.Boolean()),
+          reverse: Type.Optional(Type.Boolean()),
+          supporting: Type.Optional(Type.Boolean()),
+        },
+        strict,
+      ),
+    ),
+    group: Type.Optional(
+      Type.Object(
+        { id, name: text, by: Type.Union([Type.Literal("stack"), Type.Literal("tag")]) },
+        strict,
+      ),
+    ),
+    monthlyUsd: Type.Optional(Type.Number({ minimum: 0 })),
+    priority: number,
+  },
+  strict,
+);
 const inspection = {
+  related: Type.Optional(Type.Array(Type.Object({ ...resource, kind, region }, strict))),
   ecs: Type.Optional(ecs),
   ...resource,
   consoleUrl: text,
@@ -123,7 +177,20 @@ export const ProviderImportSchema = Type.Object(
   },
   strict,
 );
-const review = { ...selection, resourceId: id, ecs: Type.Optional(ecsSelection) };
+const projectKind = Type.Union(
+  importProviders.flatMap((p) =>
+    Object.keys(providerImportKinds[p])
+      .filter(isProviderProjectKind)
+      .map((k) => Type.Literal(k)),
+  ),
+);
+const review = {
+  ...selection,
+  kind: projectKind,
+  resourceId: id,
+  ecs: Type.Optional(ecsSelection),
+  related,
+};
 const link = Type.Object(
   { projectId: id, identity: Type.String({ pattern: "^[a-f0-9]{64}$" }) },
   strict,
@@ -142,6 +209,25 @@ export const ProviderImportSchemas = {
       strict,
     ),
     output: ProviderImportSchema,
+  },
+  discoverProvider: {
+    action: "read",
+    input: Type.Object(
+      {
+        connectionId: id,
+        provider,
+        page: Type.Optional(Type.Object({ scope: id, ticket: id }, strict)),
+      },
+      strict,
+    ),
+    output: Type.Object(
+      {
+        pages: Type.Array(Type.Object({ scope: id, ticket: id }, strict)),
+        resources: Type.Array(discoveryResource),
+        issues: Type.Array(discoveryIssue),
+      },
+      strict,
+    ),
   },
   providerInventory: {
     action: "read",
@@ -186,6 +272,8 @@ export const ProviderImportSchemas = {
     output: Type.Object({ success: Type.Literal(true) }, strict),
   },
 } as const satisfies Record<string, ResourceOperationSchema>;
+export type ProviderDiscoveryInput = Static<typeof ProviderImportSchemas.discoverProvider.input>;
+export type ProviderDiscoveryResult = Static<typeof ProviderImportSchemas.discoverProvider.output>;
 export type ProviderControlInput = Static<typeof ProviderImportSchemas.providerControls.input>;
 export type ProviderChangeInput = Static<typeof ProviderImportSchemas.changeProvider.input>;
 export type ProviderSelection = Static<typeof ProviderImportSchemas.providerInventory.input>;

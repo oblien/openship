@@ -38,6 +38,7 @@ export function ConnectionAccountRow({
   editing,
   onManage,
   onEdit,
+  onSaved,
   onChanged,
 }: {
   row: Credential;
@@ -48,6 +49,7 @@ export function ConnectionAccountRow({
   editing: boolean;
   onManage: () => void;
   onEdit: (open: boolean) => void;
+  onSaved?: (id: string) => void;
   onChanged: () => void;
 }) {
   const { t } = useI18n();
@@ -247,7 +249,8 @@ export function ConnectionAccountRow({
             provider={provider}
             existing={row}
             onCancel={() => onEdit(false)}
-            onSaved={() => {
+            onSaved={(saved) => {
+              if (onSaved) return onSaved(saved.id);
               onEdit(false);
               onChanged();
             }}

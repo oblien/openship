@@ -5,6 +5,8 @@ import type {
   ProviderResource,
 } from "@repo/core";
 import type {
+  ProviderDiscoveryInput,
+  ProviderDiscoveryResult,
   ProviderSelection,
   ProviderReviewInput,
   ProviderImportInput,
@@ -18,6 +20,11 @@ import { endpoints } from "./endpoints";
 export type InventoryItem = ProviderResource & { projectId?: string };
 const options = { timeout: 120_000 };
 export const providerImportApi = {
+  discover: (input: ProviderDiscoveryInput, signal?: AbortSignal) =>
+    api.post<ProviderDiscoveryResult>(endpoints.providerImport.discover, input, {
+      ...options,
+      signal,
+    }),
   inventory: (input: ProviderSelection) =>
     api.post<InventoryItem[]>(endpoints.providerImport.inventory, input, options),
   review: (input: ProviderReviewInput) =>

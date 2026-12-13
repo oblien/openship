@@ -2,7 +2,7 @@
 
 import { routingProgress } from "@/lib/aws/compose-editor";
 import { useProjectTabNavigation } from "@/hooks/useProjectTabNavigation";
-import { isProviderManagedRelease, projectDomainCapabilities, gitProviderDefinition, gitRepositoryLink } from "@repo/core";
+import { isProviderProjectKind, isProviderManagedRelease, projectDomainCapabilities, gitProviderDefinition, gitRepositoryLink } from "@repo/core";
 import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
 import { useCloudResourceKey } from "./CloudResourceContext";
 import type { IconName } from "@repo/ui/icons";
@@ -1077,7 +1077,7 @@ const ProjectSettingsState: React.FC<ProviderProps> = ({
     const tl = t.projects.sidebar.tabs;
     const domainCapabilities = projectDomainCapabilities(projectData);
     const healthAvailable = !isProviderManagedRelease(projectData) && projectData.deployTarget !== "cloud" && (selfHosted || !!projectData.serverId);
-    return [
+    const catalog: ProjectTab[] = [
       { id: "overview", label: tl.overview, icon: "chart-pie" },
       { id: "topology", label: tl.topology, icon: "topology" },
       { id: "services", label: tl.services, icon: "layers" },
@@ -1120,14 +1120,27 @@ const ProjectSettingsState: React.FC<ProviderProps> = ({
       { id: "backup", label: tl.backup, icon: "database-backup" },
       { id: "advanced", label: tl.settings, icon: "wrench" },
     ];
-  }, [t, projectData.deployTarget, projectData.awsRelease, projectData.cloudflareRelease, projectData.clusterId, projectData.workspaceId, projectData.serverId, selfHosted]);
+    const link = projectData.providerImport;
+    if (!link) return catalog;
+    // Use the same tab definitions, URLs and mobile navigation. A provider
+    // binding grants no server, DNS, or repository configuration rights.
+    const visible = new Set(["overview", "advanced"]);
+    if (isProviderProjectKind(link.kind)) {
+      visible.add("topology");
+      visible.add("services");
+      visible.add("deployments");
+      if (link.domains.length) visible.add("domains");
+    }
+    return catalog.filter(tab => visible.has(tab.id))
+      .map(tab => tab.sections ? { ...tab, sections: undefined } : tab);
+  }, [t, projectData.providerImport, projectData.deployTarget, projectData.awsRelease, projectData.cloudflareRelease, projectData.clusterId, projectData.workspaceId, projectData.serverId, selfHosted]);
 
   const defaultTab = tabs[0].id;
   const requested = resolveTab(slug?.[0]) || defaultTab;
   const group = findTabGroup(tabs, requested);
   const activeTab = group
     ? requested
-    : ["routing", "access", "edge-pages", "proxy"].includes(requested) ? "domains" : defaultTab;
+    : !projectData.providerImport && ["routing", "access", "edge-pages", "proxy"].includes(requested) ? "domains" : defaultTab;
   const activeTabGroup = group?.id ?? activeTab;
   const [pendingDomainAction, setPendingDomainAction] = useState<"add" | null>(null);
 
