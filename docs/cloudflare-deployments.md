@@ -21,6 +21,26 @@ Self-hosted OpenShip builds the selected Git commit in a disposable Docker conta
 
 Cloudflare's [Next.js guide](https://developers.cloudflare.com/workers/framework-guides/web-apps/nextjs/) labels vinext beta. Exercise your application's dynamic routes, middleware and image handling before switching a production hostname. Applications requiring native Node add-ons, durable local files, additional custom Worker bindings, multiple services or long-running background processes may require changes or a server destination.
 
+## Build from Cloudflare CLI configuration
+
+Select the directory containing `cloudflare.config.ts`. A passive scan only recognizes the file. Select the Cloudflare account, enter an optional mode and choose **Preview resources**. This step checks out the selected Git revision and executes repository code in a disposable Docker builder. Use trusted repositories. OpenShip supplies neither the Cloudflare token nor runtime secrets to the build.
+
+The builder runs `cf build` and reads the complete default Worker from Cloudflare's build output. Use a single module Worker. Select storage, approve event settings and supply required secret names as runtime variables. A deployment builds the actual commit again and checks its declarations against those choices before uploading. No commit or migration of your repository is required. Multiple Workers in a single output and unsupported binding types are blocked.
+
+## Browse and connect existing resources
+
+Open the connected Cloudflare account in **Providers**. Administrators can filter by resource name or ID without selecting a repository. Each category requests its own permissions. The browser lists Workers, D1, Workers KV, default-jurisdiction R2, Queues, Durable Object namespaces, Hyperdrive, Vectorize, Workflows, Worker custom domains and DNS zones. Listing a product does not enable it as a deployment binding.
+
+To publish to an existing HTTP Worker, import a native Worker repository and select **Connect an existing Worker**. Review the name, version, domains, schedules, queues and bindings. Select the matching storage targets and choose **Approve replacement**. OpenShip checks the account and active version again before upload. Allow read access to Workers, custom domains, schedules, Durable Object namespaces and queue consumers for review. Split traffic, existing event consumers or schedules, Durable Objects and unsupported bindings prevent adoption.
+
+**Deployment replaces production code, assets and configuration.** It enables workers.dev and disables preview URLs. Match existing variable names and types in the repository. Values come from the new build. Existing secret values remain in Cloudflare. Do not redeclare those secrets for the initial link. Independent domains remain attached. Removing the OpenShip project leaves the linked script, routes, triggers and ownership tags in place. Review these in Cloudflare before retiring or reconnecting the Worker.
+
+## Review changes to a deployed Worker
+
+After a verified release, open a Git deployment for the same project. Choose the environment or CLI mode and preview the updated source. Use **Clear selections** to remove obsolete mappings. Choose the new targets and approve any new events. Review the removed and added values and select **Approve changes**. This requires administrator access. The account, linked script and Durable Object declarations stay fixed.
+
+OpenShip checks the previous settings, revision and active version. If a newer deployment wins, refresh and review again. A failed build leaves the previous settings in place. On publication OpenShip commits the new settings and the active deployment together and retains the before and after values on the deployment. A consumer change can briefly interrupt processing. OpenShip removes only subscriptions with matching ownership proofs and leaves the queues and stored data intact. Check deployment warnings because a provider upload can go live before event setup finishes.
+
 ## Import a native Worker
 
 Select the directory containing one `wrangler.jsonc`, `wrangler.json` or `wrangler.toml`. Set `main` and `compatibility_date`. OpenShip detects the framework, uses the installed Wrangler when available and otherwise installs Wrangler 4.173.1 inside the temporary builder. It bundles the module using a [Wrangler dry run](https://developers.cloudflare.com/workers/wrangler/commands/workers-commands/). OpenShip publishes to the selected account under a stable project-owned Worker name. Repository account IDs and Worker names never choose the production target.
@@ -59,9 +79,9 @@ An organization administrator can connect storage during project creation. Selec
 
 For example, a declaration of `{ "binding": "DB", "database_name": "orders" }` under `d1_databases` lets you select an existing staging database for `env.DB`. A newly created database is empty. OpenShip does not apply D1 migrations.
 
-Changing the account, environment or source during setup clears draft selections. After project creation these mappings are fixed. Redeploys reuse them. A changed declaration or missing resource detected before upload stops publication. Restore the original configuration or create a project with the new mapping. **Storage remains in Cloudflare when you cancel setup, a deployment fails or a project is deleted.** Remove unused resources separately after checking who uses them.
+Changing the account, environment or source during setup clears draft selections. Redeploys reuse the approved mappings unless an administrator reviews a change. A changed declaration or missing resource detected before upload stops publication. Restore the original configuration or review the new mapping. **Storage remains in Cloudflare when you cancel setup, a deployment fails or a project is deleted.** Remove unused resources separately after checking who uses them.
 
-R2 supports default-jurisdiction buckets only. OpenShip backup buckets are excluded. Approval records both the bucket name and its creation date. A replacement with the same name or a legacy mapping without a date requires a fresh selection. For a saved project, create a project with the new mapping.
+R2 supports default-jurisdiction buckets only. OpenShip backup buckets are excluded. Approval records both the bucket name and its creation date. A replacement with the same name or a legacy mapping without a date requires a fresh selection. For a saved project, review the new mapping before deploying.
 
 ### Approve Queues, cron triggers and Durable Objects
 
@@ -87,7 +107,7 @@ On a first deployment, permission failures can leave an uploaded Worker without 
 
 Cross-script Durable Objects, class deletion, rename or transfer, dead-letter queues and service bindings are unsupported. OpenShip blocks these declarations before publication.
 
-This path requires module Workers. Wrangler-managed routes, custom Wrangler build commands and `cloudflare.config.ts` are unsupported. Configure domains in OpenShip.
+This path requires module Workers. Wrangler-managed routes and custom Wrangler build commands are unsupported. Configure domains in OpenShip.
 
 ## Release lifecycle
 
@@ -99,7 +119,7 @@ OpenShip checks ownership before attaching or detaching a queue consumer. It che
 
 If Cloudflare denies a version, ownership or routing check after a confirmed upload, OpenShip marks the upload **unverified**. If the upload response was lost and Cloudflare denies the follow-up inspection, the upload remains **unconfirmed**. In both cases, restore read access. OpenShip rechecks the same revision without uploading again, enabling routing or attaching domains. A second denial ends the attempt and releases the deployment lock. The previous verified deployment stays selected in OpenShip, even though Cloudflare may already serve the new code. Check the live version and routing in Cloudflare before redeploying.
 
-For HTTP-only Workers, disabling the project serves a temporary 503 response. Enabling it restores the prior version. OpenShip blocks this pause operation for Workers with approved events. An empty cron list alone allows pausing after OpenShip confirms that the live schedule list is empty. For Workers with queue consumers, deletion first clears approved cron schedules and confirms the empty schedule list through the API. [Cron changes can take up to 15 minutes to propagate](https://developers.cloudflare.com/workers/configuration/cron-triggers/), so allow for late invocations. Unexpected schedules block cleanup. OpenShip then detaches matching consumers, removes managed domains and deletes the Worker. Queues remain. If the last step fails, the Worker may still serve HTTP requests. Restore permissions and retry project removal. If a queue was removed separately, OpenShip checks the account inventory for the original queue ID before skipping its consumer. Independently attached domains block deletion until detached in Cloudflare. OpenShip also blocks removal of a Worker that owns Durable Objects to protect its state. Plan a data transfer or retirement in Cloudflare before removing that Worker.
+For HTTP-only Workers, disabling the project serves a temporary 503 response. Enabling it restores the prior version. OpenShip blocks this pause operation for Workers with approved events. An empty cron list alone allows pausing after OpenShip confirms that the live schedule list is empty. For OpenShip-created Workers with queue consumers, deletion first clears approved cron schedules and confirms the empty schedule list through the API. [Cron changes can take up to 15 minutes to propagate](https://developers.cloudflare.com/workers/configuration/cron-triggers/), so allow for late invocations. Unexpected schedules block cleanup. OpenShip then detaches matching consumers, removes managed domains and deletes the Worker. Queues remain. If the last step fails, the Worker may still serve HTTP requests. Restore permissions and retry project removal. If a queue was removed separately, OpenShip checks the account inventory for the original queue ID before skipping its consumer. Independently attached domains block deletion until detached in Cloudflare. OpenShip also blocks removal of a Worker that owns Durable Objects to protect its state. Plan a data transfer or retirement in Cloudflare before removing that Worker.
 
 ## Understand traffic
 
