@@ -5,7 +5,7 @@ import { DEFAULT_GIT_PROVIDER, generateId, AppError, redactUrlCredentials, summa
 import { isDeepStrictEqual } from "node:util";
 import type { Database, DatabaseTransaction } from "../connection";
 import { createConfigurationSecrets, type ConfigurationEncryption } from "../configuration-secrets";
-import { deployment, deploymentRegistryCleanup, buildSession, project, service, serviceDeployment, cloudBuildActivity, cloudWorkspace, pullRequestPreview } from "../schema";
+import { envVar, deployment, deploymentRegistryCleanup, buildSession, project, service, serviceDeployment, cloudBuildActivity, cloudWorkspace, pullRequestPreview } from "../schema";
 import { actionDeployment, actionProject, actionRun, actionWorkflow } from "../schema/actions";
 import { settleAutomaticDeploymentDeliveries } from "./automatic-deployment-deliveries";
 import { detailOf } from "./storable-detail";
@@ -25,6 +25,31 @@ export interface AutomaticBuildCancellation {
   projectId: string;
   requestId: string;
   owner: string;
+}
+
+// The project row is locked by recordManagedPublication. Only copy ciphertext
+// from the admitted deployment, never from approval metadata or a retry input.
+async function promoteWorkerSecrets(
+  tx: DatabaseTransaction, saved: Deployment, actions: NonNullable<import("@repo/core").WorkerChange["secretActions"]>,
+) {
+  const values = saved.envVars as Record<string, string> | null;
+  const phases = (saved.meta as { envPhases?: import("@repo/core").EnvPhases }).envPhases;
+  const keys = actions.filter(row => row.action === "manage" && Object.hasOwn(values ?? {}, row.name)).map(row => row.name);
+  if (!keys.length) return; // External secrets remain in their provider.
+  const scope = and(eq(envVar.projectId, saved.projectId), eq(envVar.environment, saved.environment),
+    isNull(envVar.serviceId), inArray(envVar.key, keys));
+  const existing = await tx.select().from(envVar).where(scope);
+  const rows = keys.flatMap(key => {
+    if (phases?.[key] !== "runtime" || typeof values?.[key] !== "string")
+      throw new Error("Missing runtime-only Worker replacement.");
+    // Preserve a newer operator edit or external secret connection.
+    if (existing.some(row => row.key === key && (row.externalSecret || row.updatedAt > saved.createdAt))) return [];
+    return [{ id: generateId("env"), projectId: saved.projectId, environment: saved.environment,
+      key, value: values[key], phase: "runtime" as const, isSecret: true }];
+  });
+  if (!rows.length) return;
+  await tx.delete(envVar).where(and(scope, inArray(envVar.key, rows.map(row => row.key))));
+  await tx.insert(envVar).values(rows);
 }
 
 function pendingRoleHandoverCondition() {
@@ -1248,6 +1273,8 @@ export function createDeploymentRepo(db: Database, encryption: ConfigurationEncr
         }).where(change ? and(owner, eq(project.activeDeploymentId, change.activeId),
           eq(project.cloudflareRelease, change.repair ? change.next : change.previous), eq(project.deletionInProgress, false)) : owner).returning();
         if (!active) throw new Error("Managed publication project is unavailable.");
+        if (change?.secretActions?.length && !change.repair)
+          await promoteWorkerSecrets(tx, saved, change.secretActions);
       });
     },
 
@@ -1493,6 +1520,7 @@ export function createDeploymentRepo(db: Database, encryption: ConfigurationEncr
     async unfinishedWorkerConsumers(organizationId: string, projectId: string, resource: string, revision: string) {
       const [row] = await db.select({
         deploymentId: deployment.id,
+        versionId: sql<string | null>`${deployment.meta} #>> '{cloudflareProgress,versionId}'`,
         failedChange: sql<import("@repo/core").WorkerChange | null>`case
           when ${deployment.status} = 'failed'
             and ${deployment.meta} #>> '{cloudflareProgress,stage}' in ('unverified','unconfirmed','configuring','activating','verifying')
@@ -1520,7 +1548,6 @@ export function createDeploymentRepo(db: Database, encryption: ConfigurationEncr
       organizationId: string,
       previous: import("@repo/core").WorkerPublicationProgress | undefined,
       next: import("@repo/core").WorkerPublicationProgress,
-        versionId: sql<string | null>`${deployment.meta} #>> '{cloudflareProgress,versionId}'`,
     ) {
       const { resource, revision, stage } = next;
       if (previous && (previous.resource !== resource || previous.revision !== revision)) return false;

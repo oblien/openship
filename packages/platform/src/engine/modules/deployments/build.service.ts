@@ -1965,12 +1965,13 @@ export async function requestBuildAccess(
     : [];
   const values = { ...savedEnv.values, ...Object.fromEntries(submittedProjectEnv.map(row => [row.key, row.value])) };
   let deploymentEnvVars = Object.keys(values).length ? values : null;
-  // Reject shared secret replacements before writing project defaults.
+  // Transfers belong to this deployment until the publication transaction
+  // promotes them. Do not leak a failed attempt into later ordinary builds.
+  const transfers = new Set<string>();
   for (const { name, action } of workerChange?.secretActions ?? []) {
     if (Object.hasOwn(deploymentEnvVars ?? {}, name) && (action !== "manage" || envPhases[name] !== "runtime"))
       throw new ValidationError("Use a runtime-only variable for a transferred secret and clear retired variables.");
-    const submitted = submittedProjectEnv.find(row => row.key === name);
-    if (submitted && action === "manage") submitted.isSecret = true;
+    if (action === "manage") transfers.add(name);
   }
   const composeInterpolationEnv = decryptEnvMap(envForPhase(deploymentEnvVars ?? {}, envPhases, "build"));
 
@@ -2094,6 +2095,8 @@ export async function requestBuildAccess(
     sourceEnvKeys,
   );
   deploymentEnvVars = sourceEnv.encrypted;
+  if (sourceEnv.additions.some(row => transfers.has(row.key)))
+    throw new ValidationError("Provide a runtime secret explicitly before transferring it to OpenShip.");
   for (const key of Object.keys(input.envPhases ?? {})) {
     if (!Object.hasOwn(deploymentEnvVars ?? {}, key)) {
       throw new AppError(`Unknown deployment variable "${key}"`, 400);
@@ -2493,12 +2496,13 @@ export async function requestBuildAccess(
   });
 
   // Store env vars on project as "latest defaults"
-  if (submittedProjectEnv.length || Object.keys(input.envPhases ?? {}).length) {
-    // Imported .env defaults receive their phase in the insert below.
-    const additions = new Set(sourceEnv.additions.map(row => row.key));
-    const editedPhases = Object.fromEntries(Object.entries(input.envPhases ?? {}).filter(([key]) => !additions.has(key)));
-    await repos.project.mergeEnvVars(project.id, deployEnvironment, submittedProjectEnv, [], null, editedPhases);
-  }
+  const defaults = submittedProjectEnv.filter(row => !transfers.has(row.key));
+  // Imported .env defaults receive their phase in the insert below.
+  const additions = new Set(sourceEnv.additions.map(row => row.key));
+  const editedPhases = Object.fromEntries(Object.entries(input.envPhases ?? {}).filter(([key]) =>
+    !additions.has(key) && !transfers.has(key)));
+  if (defaults.length || Object.keys(editedPhases).length)
+    await repos.project.mergeEnvVars(project.id, deployEnvironment, defaults, [], null, editedPhases);
   if (sourceEnv.additions.length > 0) {
     // Add only missing source defaults after the optional wizard overlay.
     // This preserves the ownership rule: a saved/operator value always wins,

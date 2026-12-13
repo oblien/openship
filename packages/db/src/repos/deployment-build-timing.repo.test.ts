@@ -2,6 +2,7 @@ import { afterAll, beforeAll, afterEach, describe, expect, it, vi } from "vitest
 import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
 import { PGlite } from "@electric-sql/pglite";
+import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
 import * as schema from "../schema";
@@ -115,6 +116,44 @@ it("returns an interrupted Worker change only while its reviewed deployment is s
   expect(await lookup("verified")).toBeUndefined();
   expect(await lookup("unverified", "outdated")).toBeUndefined();
   expect(await lookup("incomplete")).toBeUndefined();
+});
+
+it("commits a transferred secret together with its Worker publication or rolls both back", async () => {
+  const id = "worker-transfer";
+  const linkedWorker = { name: "worker", version: "v1", fingerprint: "a".repeat(64) };
+  const next = { credentialId: "cf-test", kind: "node" as const, linkedWorker };
+  const previous = { ...next, linkedWorker: { ...linkedWorker, secrets: ["MOVE"] } };
+  const workerChange = {
+    previous, next, activeId: "before", versionId: "v1", revision: "old",
+    secretActions: [{ name: "MOVE", action: "manage" as const }],
+  };
+  const meta = { deployTarget: "cloudflare", cloudflareRelease: previous, workerChange };
+  const value = createEncryption("repository-test-secret").encrypt("replacement");
+  await db.insert(schema.project).values({
+    id, organizationId: "org1", groupId: id, name: "Worker transfer", slug: id,
+    cloudflareRelease: previous, activeDeploymentId: "before",
+  });
+  await db.insert(schema.deployment).values({
+    id, projectId: id, organizationId: "org1", branch: "main", status: "deploying",
+    envVars: { MOVE: value }, meta: { ...meta, envPhases: { MOVE: "both" } },
+  });
+  const url = "https://worker.example.workers.dev";
+  const publish = () => repo.recordManagedPublication({
+    id, projectId: id, organizationId: "org1", provider: "cloudflare", workerChange, url,
+    receipt: { resource: "worker", revision: "new", url },
+  });
+  const project = () => db.query.project.findFirst({ where: eq(schema.project.id, id) });
+  const defaults = () => db.select().from(schema.envVar).where(eq(schema.envVar.projectId, id));
+
+  await expect(publish()).rejects.toThrow(/runtime-only/);
+  expect(await project()).toMatchObject({ activeDeploymentId: "before", cloudflareRelease: previous });
+  expect((await repo.findById(id))?.status).toBe("deploying");
+  expect(await defaults()).toEqual([]);
+
+  await repo.updateStatus(id, "deploying", { meta: { ...meta, envPhases: { MOVE: "runtime" } } });
+  await publish();
+  expect(await project()).toMatchObject({ activeDeploymentId: id, cloudflareRelease: next });
+  expect(await defaults()).toMatchObject([{ key: "MOVE", value, isSecret: true, phase: "runtime" }]);
 });
 
 it("limits unfinished consumer receipts to the original project, credential and revision", async () => {
