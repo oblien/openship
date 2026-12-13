@@ -1,3 +1,4 @@
+import { assertWorkerChange } from "../src/engine/modules/compute/cloudflare/change";
 import { describe, expect, it } from "vitest";
 import { Value } from "@sinclair/typebox/value";
 import { WorkerPlanSchema } from "@repo/contracts";
@@ -190,4 +191,20 @@ service = "identity"
     expect(scan('{"__proto__":{"main":"x"}}').environments[0].invalid).toContain("main");
     expect(scan(" ".repeat(512 * 1024) + "{}").error).toBe("invalid");
   });
+});
+
+it("matches every change to inheritance with one admin decision and a fixed Worker identity", () => {
+  const linkedWorker = { name: "app", version: "v", fingerprint: "f".repeat(64), secrets: ["KEY"] };
+  const previous = { kind: "node" as const, credentialId: "cf", linkedWorker };
+  const next = { ...previous, linkedWorker: { ...linkedWorker, secrets: undefined } };
+  const action = { name: "KEY", action: "remove" as const };
+  const change = { previous, next, secretActions: [action] };
+  expect(() => assertWorkerChange(previous, change)).not.toThrow();
+  expect(() => assertWorkerChange(next, change, true)).not.toThrow();
+  expect(() => assertWorkerChange(previous, { previous, next })).toThrow();
+  expect(() => assertWorkerChange(next, { previous: next, next: previous })).toThrow();
+  expect(() => assertWorkerChange(previous, { ...change, secretActions: [action, action] })).toThrow();
+  expect(() => assertWorkerChange(previous, { ...change, next: {
+    ...next, linkedWorker: { ...next.linkedWorker, name: "another" },
+  } })).toThrow();
 });
