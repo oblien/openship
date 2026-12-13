@@ -107,6 +107,13 @@ export const mailGrant = sqliteTable(
     mailboxId: text('mailbox_id').notNull(),
     name: text('name').notNull(),
     tokenHash: text('token_hash').notNull().unique(),
+    lastUsedAt: integer('last_used_at'),
+    oauth: text('oauth', { mode: 'json' }).$type<{
+      clientHash: string;
+      resource: string;
+      accessUntil: number;
+      refreshHash: string;
+    }>(),
     scopes: text('scopes', { mode: 'json' }).$type<string[]>().notNull(),
     credentials: blob('credentials', { mode: 'buffer' }),
     createdAt: integer('created_at').notNull(),

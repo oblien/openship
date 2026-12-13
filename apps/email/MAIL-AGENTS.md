@@ -9,14 +9,18 @@ For sample inboxes and a real local IMAP/SMTP cycle, run `bun run dev:email:samp
 - **Send later** uses the existing composer and SMTP driver. Scheduled mail is persisted in SQLite, survives a server restart and browser sign-out, and appears in **Mail → Scheduled**. Users can change its time or cancel before processing starts.
 - **Undo Send** now cancels a real delayed job. The delay follows the existing Undo Send preference. A message already handed to SMTP cannot be recalled.
 - **Snooze** persists a wake-up time and uses the existing IMAP snooze/unsnooze operations. Re-snoozing or manually waking a message supersedes its old schedule.
-- **Settings → AI & agents** offers a compact AI connection dialog and a separate MCP connection dialog. Opening Connect AI prepares the mailbox runtime and shows progress before accepting the key. The global assistant and the existing **Write with AI** composer share the same integration. Compose suggestions use separate temporary chats with no mailbox MCP tools.
+- **Settings → AI & agents** separates AI provider setup from external MCP connections. Opening Connect AI prepares the mailbox runtime and shows progress before accepting the key. The global assistant and the existing **Write with AI** composer share the same integration. Compose suggestions use separate temporary chats with no mailbox MCP tools.
 - Agents can search/read mail, save drafts, or prepare send proposals, according to the selected scopes. Every agent send needs approval of its immutable recipients, body, attachments and schedule in **Scheduled**. Approval leaves at least 15 seconds to cancel. There is no MCP approval or direct-send tool.
 
 The server uses the same mailbox identity and IMAP/SMTP operations for the browser and MCP. Mailbox identity includes the instance namespace, email address and backend hosts/ports. A dashboard administrator or Cloud API credential does not authenticate to the mail MCP endpoint.
 
 ## Connecting an external agent
 
-Create a connection in **Settings → AI & agents**, select its permissions, and copy its token once. The UI creates a 30-day token; the API permits up to 90 days. Configure a Streamable HTTP MCP client with:
+Shared, dedicated and self-hosted users can connect external agents in **Settings → AI & agents**. The **Connect via MCP** action on shared mailboxes opens the same setup. Select a client for its setup instructions. Check the client callback and the mailbox before approving browser access. Read is the only permission selected by default when requested. Saving drafts and proposing sends require separate consent.
+
+For browser sign-in, set `MAIL_PUBLIC_URL` to the public HTTPS webmail origin or include that origin in `TRUSTED_ORIGINS` when no public URL is set. Preserve the public Host header through the reverse proxy. Local loopback also supports HTTP. Route `/.well-known/oauth-*`, `/oauth/*`, `/settings/agents` and `/mcp` to this instance. The single webmail process keeps authorization codes for two minutes. Public clients use dynamic registration, PKCE S256 and an exact callback. Hourly access tokens and rotating refresh tokens are bound to this MCP resource. Reuse of a rotated refresh token revokes the connection.
+
+For clients with manual headers, choose **Access token → Create token**, name the connection and copy the secret once. A Streamable HTTP configuration looks like this.
 
 ```json
 {
@@ -29,7 +33,7 @@ Create a connection in **Settings → AI & agents**, select its permissions, and
 }
 ```
 
-Some clients call the header field `httpHeaders`. This first implementation uses scoped bearer tokens, **not OAuth discovery/consent**. Clients must support configuring an Authorization header. Revoking a connection prevents new calls, withholds data from in-flight reads and cancels queued proposals. It cannot recall a message whose SMTP dispatch has already begun.
+Some clients call the header field `httpHeaders`. Keep all copies out of logs and source control. Both methods default to 30 days and allow up to 90 days. Under **Manage**, removing send permission cancels pending proposals. Broader access requires fresh consent. Revocation blocks new calls, withholds data from in-flight reads and cancels queued proposals. It cannot recall a message whose SMTP dispatch has already begun.
 
 ## Built-in AI connections
 
@@ -39,7 +43,7 @@ Users choose **Connect AI**, select OpenAI, Anthropic or Custom API, and enter t
 
 Dedicated Webmail runs Mindwire inside the Webmail server on its assigned VM. Each turn uses an in-memory MCP connection to the existing mail tools. The signed-in mailbox supplies the identity and its own model key. Webmail keeps the key encrypted and stores chat history per mailbox. Disconnecting revokes mail access and removes the local key. Mailboxes moving from an older assistant runtime reconnect their provider in Webmail. Revoke the old runtime’s key with its provider when retiring it. Compose receives no mailbox tools. Reading, saving drafts and proposing a send follow the mailbox owner's consent. The owner approves proposals in Scheduled.
 
-Shared Cloud mailboxes display the dedicated-plan upgrade. The server enforces this for Assistant setup, chat, compose and internal grants, including when a previous grant exists. Self-hosted installations can opt into the embedded runtime with `MAIL_LOCAL_ASSISTANT=true`. Dedicated placement uses the installation’s existing hosting binding and IMAP server.
+Shared Cloud mailboxes offer external MCP connections and a dedicated-plan upgrade. The server enforces this for Assistant setup, chat, compose and internal grants, including when a previous grant exists. Self-hosted installations can opt into the embedded runtime with `MAIL_LOCAL_ASSISTANT=true`. Dedicated placement uses the installation’s existing hosting binding and IMAP server.
 
 For a private dedicated or self-hosted image, supply the native Mindwire SDK archive matching `server/mindwire/mindwire.sha256` at build time. The currently published npm release of `mindwire@0.1.61` contains the standalone coding harness. The native SDK has its own frozen dependency lock. Put the verified archive in a separate directory as `mindwire.tgz`. Run the build from the OpenShip repository root.
 

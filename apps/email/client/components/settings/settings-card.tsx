@@ -1,14 +1,13 @@
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import type { ReactNode, HTMLAttributes } from 'react';
-import { PricingDialog } from '../ui/pricing-dialog';
 import { cn } from '@/lib/utils';
 
-interface SettingsCardProps extends HTMLAttributes<HTMLDivElement> {
+interface SettingsCardProps extends HTMLAttributes<HTMLElement> {
   title: string;
   description?: string;
   children: ReactNode;
   footer?: ReactNode;
   action?: ReactNode;
+  secondary?: boolean;
 }
 
 export function SettingsCard({
@@ -18,24 +17,35 @@ export function SettingsCard({
   footer,
   action,
   className,
+  secondary,
+  ...props
 }: SettingsCardProps) {
+  const Heading = secondary ? 'h2' : 'h1';
   return (
-    <Card
-      className={cn(
-        'bg-panelLight dark:bg-panelDark w-full border-none px-0 shadow-none',
-        className,
-      )}
-    >
-      <CardHeader className="flex flex-row items-start justify-between px-0 pt-0">
-        <div>
-          <CardTitle>{title}</CardTitle>
-          {description && <CardDescription>{description}</CardDescription>}
+    <section className={cn('min-w-0 space-y-7 text-sm', className)} {...props}>
+      <header className="flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0 flex-[1_1_220px] space-y-1.5">
+          <Heading
+            className={
+              secondary ? 'text-base font-medium' : 'text-2xl font-semibold tracking-tight'
+            }
+          >
+            {title}
+          </Heading>
+          {description && (
+            <p className="max-w-xl text-[13px] leading-relaxed text-muted-foreground">
+              {description}
+            </p>
+          )}
         </div>
-        {action && <div>{action}</div>}
-      </CardHeader>
-      <CardContent className="space-y-6 px-0">{children}</CardContent>
-      {footer && <div className="border-t py-4">{footer}</div>}
-      <PricingDialog />
-    </Card>
+        {action}
+      </header>
+      <div className="space-y-6">{children}</div>
+      {footer && (
+        <footer className="flex flex-wrap justify-end gap-2 border-t border-border/60 pt-5 [&_button]:rounded-xl">
+          {footer}
+        </footer>
+      )}
+    </section>
   );
 }

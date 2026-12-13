@@ -27,7 +27,7 @@ export function BlockedSenders() {
     }
   }
   return (
-    <SettingsCard
+    <SettingsCard secondary className="border-t border-border/60 pt-6"
       title={m["pages.settings.privacy.blockedSenders.title"]()}
       description={m["pages.settings.privacy.blockedSenders.description"]()}
     >
