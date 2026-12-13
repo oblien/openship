@@ -1,10 +1,11 @@
 import { createProvisionLock } from "../../../lib/provision-lock";
-import type { WorkerStorageRequest } from "@repo/contracts";
+import type { CloudflareInventoryRequest, WorkerStorageRequest } from "@repo/contracts";
 import { AppError, type WorkerEventApproval } from "@repo/core";
 import { assertWorkerEventApproval } from "../../compute/cloudflare/approval";
 import {
   cloudflareManagedReleases,
   cloudflareImports,
+  cloudflareInventory,
   cloudflareWorkerStorage,
   buildCloudflare,
   cancelCloudflareBuild,
@@ -21,6 +22,9 @@ export function cloudflareAccount({ org, fields, secrets, billingAccess }: Accou
     verify: workers.verify,
     compute: workers,
     imports: () => cloudflareImports(fields.accountId, secrets.apiToken),
+    cloudflareInventory(input: CloudflareInventoryRequest) {
+      return cloudflareInventory(fields.accountId, secrets.apiToken, input);
+    },
     workerStorage(input: WorkerStorageRequest) {
       if (input.action === "list") return storage.manage(input);
       const key = ["worker-storage", fields.accountId, input.kind, input.name].join(":");

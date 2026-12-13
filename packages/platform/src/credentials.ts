@@ -59,6 +59,10 @@ export function createCredentialOperations(
           await deps.requireAdmin(ctx);
           return deps.resources.workerPreview(ctx, id, input);
         },
+        async cloudflareInventory(ctx, id, input) {
+          await deps.requireAdmin(ctx);
+          return deps.resources.cloudflareInventory(ctx, id, input);
+        },
         async workerStorage(ctx, id, input) {
           await deps.requireAdmin(ctx);
           return deps.resources.workerStorage(ctx, id, input);

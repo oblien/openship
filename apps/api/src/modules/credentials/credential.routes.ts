@@ -40,6 +40,16 @@ r.post(
   ctrl.workerPreview,
 );
 r.post(
+  "/:id/cloudflare-inventory",
+  {
+    tag: "settings:admin",
+    body: CredentialResourceSchemas.cloudflareInventory.input,
+    mcpExcluded: "Account inventory requires administrator access.",
+  },
+  requireRole("admin"),
+  ctrl.cloudflareInventory,
+);
+r.post(
   "/:id/worker-storage",
   {
     tag: "settings:admin",

@@ -9,6 +9,9 @@ const operations = () => getPlatformKernel().credentials;
 export async function workerPreview(c: Context) {
   return c.json({ data: await operationData(c, operations().workerPreview(operationContext(c), param(c, "id"), await c.req.json())) });
 }
+export async function cloudflareInventory(c: Context) {
+  return c.json({ data: await operationData(c, operations().cloudflareInventory(operationContext(c), param(c, "id"), await c.req.json())) });
+}
 export async function workerStorage(c: Context) {
   return c.json({ data: await operationData(c, operations().workerStorage(operationContext(c), param(c, "id"), await c.req.json())) });
 }
