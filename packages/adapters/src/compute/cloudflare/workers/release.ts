@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
-import { AppError, isValidCustomHostname, isWildcardHostname } from "@repo/core";
+import { AppError, eventIdentity, isValidCustomHostname, isWildcardHostname } from "@repo/core";
 import type { WorkerEventApproval, WorkerStorageBinding } from "@repo/core";
+import { changedWorkerEvents } from "./event-change";
 import { assertWorkerUnchanged, consumerPrefix, consumerReservation, workerEvents } from "./events";
 import { assertLink, checkLinkedUpload, readExistingWorker, type WorkerLink } from "./link";
 import { workerStorage } from "./storage";
@@ -116,6 +117,7 @@ export interface WorkerPublishOptions {
   approval?: WorkerEventApproval;
   checkpoint?: ManagedReleaseRequest["workerJournal"];
   initialDomainCount?: number;
+  change?: ManagedReleaseRequest["workerChange"];
 }
 
 export function managedWorker(
@@ -258,6 +260,7 @@ export function managedWorker(
     checkpoint?: ManagedReleaseRequest["workerJournal"],
     progress?: (message: string) => void,
     storage: WorkerStorageBinding[] = [],
+    change?: ManagedReleaseRequest["workerChange"],
   ) {
     const id = key(project);
     const revision = releaseTag(deploymentId);
@@ -269,7 +272,9 @@ export function managedWorker(
         409,
         "HOSTING_RELEASE_MISMATCH",
       );
-    const events = workerEvents(api, id, tags, approval, editTags, journal);
+    const events = change && eventIdentity(change.previous.events) !== eventIdentity(change.next.events)
+      ? changedWorkerEvents(api, id, tags, change, true, editTags, journal)
+      : workerEvents(api, id, tags, approval, editTags, journal);
     return finish(id, subdomain, revision, events, journal, storage, progress);
   }
 
@@ -305,8 +310,13 @@ export function managedWorker(
     ]);
     const revision = releaseTag(deploymentId);
     const journal = publicationJournal(name(id), revision, checkpoint);
-    const ownership = existing && await consumerTags(project, existing, approval);
-    const events = workerEvents(api, id, ownership, approval, editTags, journal);
+    const { change } = options;
+    const ownership = existing && await consumerTags(project, existing, change ? change.previous.events : approval);
+    if (change && !ownership?.includes(change.revision))
+      throw new AppError("The Worker revision changed. Refresh before redeploying.", 409, "WORKER_CHANGE_CONFLICT");
+    const events = change && eventIdentity(change.previous.events) !== eventIdentity(change.next.events)
+      ? changedWorkerEvents(api, id, ownership!, change, false, editTags, journal)
+      : workerEvents(api, id, ownership, approval, editTags, journal);
     if (events) {
       if (!output.native || !output.mainModule) throw new AppError("Events require a native Worker.", 400);
       const names = new Set([...Object.keys(runtimeEnv), ...Object.keys(output.native.vars),
@@ -348,7 +358,8 @@ export function managedWorker(
       // Let Cloudflare evaluate the final tag count before first activation.
       // Only the immutable domain ID proves ownership. Drop unused slots on redeploy.
       const tags = (ownership ?? [...(remote?.tags ?? []), api.ownerTag(id)]).filter(tag =>
-        !tag.startsWith("openship-rev-") && !tag.startsWith(pendingDomain));
+        !tag.startsWith("openship-rev-") && !tag.startsWith(pendingDomain) &&
+        !(change && tag.startsWith("openship-events-")));
       if (!existing) {
         for (let i = 0; i < initialDomainCount; i++) tags.push(pendingDomain + i);
       }
@@ -363,6 +374,7 @@ export function managedWorker(
         if (latest.review.fingerprint !== remote.review.fingerprint)
           throw conflict("The linked Worker changed during publication. Review it again.");
       }
+      if (change) await servingVersion(api, id, change.revision, change.versionId);
       await journal.advance("uploading");
       progress?.("Publishing the Worker and its assets");
       try {
@@ -575,6 +587,7 @@ export function cloudflareManagedReleases(
       const { projectId, deploymentId, instructions } = request;
       await request.publish(() => worker.recover(
         projectId, deploymentId, instructions.events, request.workerJournal, request.progress, instructions.storage,
+        ...(request.workerChange ? [request.workerChange] : []),
       ));
       return;
     }
@@ -596,6 +609,7 @@ export function cloudflareManagedReleases(
           storage: instructions.storage,
           approval: instructions.events,
           checkpoint: request.workerJournal,
+          change: request.workerChange,
           initialDomainCount: request.workerDomainCount,
         },
       );

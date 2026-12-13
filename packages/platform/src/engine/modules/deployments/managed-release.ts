@@ -1,3 +1,4 @@
+import { assertWorkerChange } from "../compute/cloudflare/change";
 import { assertWorkerEventApproval } from "../compute/cloudflare/approval";
 import { configureReleaseDomains, releaseDomainValidation } from "../projects/aws/domains";
 import { planAwsCompose, awsComposeRequest } from "./compose/aws/plan";
@@ -118,12 +119,9 @@ export async function requireManagedReleaseAccount(
         "HOST_EXECUTION_DISABLED",
       );
   }
-  const { capabilities, record } = await resolveCloudAccount(
-    org,
-    destination.credentialId,
-    destination.region,
-    "compute", destination.provider === "cloudflare" ? destination.linkedWorker : undefined,
-  );
+  const { capabilities, record } = destination.provider === "cloudflare" && destination.linkedWorker
+    ? await resolveCloudAccount(org, destination.credentialId, destination.region, "compute", destination.linkedWorker)
+    : await resolveCloudAccount(org, destination.credentialId, destination.region);
   if (capabilities.provider !== destination.provider || !capabilities.releases)
     throw unsupported("Choose an active hosting account for this destination.");
   if (
@@ -206,6 +204,11 @@ export function validateManagedRelease(snapshot: DeploymentConfigSnapshot, multi
   } else if (snapshot.framework === "cloudflare-worker") {
     throw unsupported("Select Cloudflare Workers for a native Worker project.");
   }
+  if (snapshot.workerChange) {
+    if (dest.provider !== "cloudflare" || snapshot.framework !== "cloudflare-worker")
+      throw unsupported("Only native Workers accept Worker configuration changes.");
+    assertWorkerChange(snapshot.cloudflareRelease, snapshot.workerChange);
+  }
   if (snapshot.cloudflareRelease?.events !== undefined)
     assertWorkerEventApproval(snapshot.cloudflareRelease.events);
   if (dest.kind !== managedHostingKind(snapshot.framework, snapshot.workload))
@@ -272,6 +275,7 @@ export async function executeManagedRelease({
     assertReleaseCanPublish(project);
     const dest = managedDestination(snapshot)!;
     const bound = managedDestination(project);
+    const proposed = snapshot.workerChange?.next ?? snapshot.cloudflareRelease;
     const aws = dest.provider === "aws";
     const name = CLOUD_ACCOUNTS[dest.provider].shortName;
     if (
@@ -373,6 +377,7 @@ export async function executeManagedRelease({
         else if (grant.auth) logger.protectSecrets([grant.auth.token]);
         return grant;
       },
+      workerChange: snapshot.workerChange,
       workerDomainCount: aws ? undefined : snapshot.hostingDomains?.length ?? (snapshot.hostingHostname ? 1 : 0),
       workerJournal: aws ? undefined : {
         saved: snapshot.cloudflareProgress,
@@ -410,9 +415,9 @@ export async function executeManagedRelease({
         install: snapshot.installCommand || "",
         build: snapshot.hasBuild ? snapshot.buildCommand || "" : "",
         entrypoint: dest.entrypoint,
-        wranglerEnv: snapshot.cloudflareRelease?.wranglerEnv,
-        storage: snapshot.cloudflareRelease?.storage,
-        events: snapshot.cloudflareRelease?.events,
+        wranglerEnv: proposed?.wranglerEnv,
+        storage: proposed?.storage,
+        events: proposed?.events,
       },
       buildEnv: { ...BUILD_ENV_VARS, ...envForPhase(vars, snapshot.envPhases, "build") },
       runtimeEnv,
@@ -433,6 +438,10 @@ export async function executeManagedRelease({
               throw new Error("The project is being removed.");
             assertReleaseCanPublish(current);
             const live = await findActiveDeployment(current);
+            const destination = managedDestination(current);
+            if (!destination || !sameManagedDestination(dest, destination) ||
+                (snapshot.workerChange && snapshot.workerChange.activeId !== live?.id))
+              throw new AppError("The active destination changed. Review the Worker again.", 409, "HOSTING_RELEASE_MISMATCH");
             if (live && live.id !== dep.id && live.createdAt > dep.createdAt)
               throw new Error("A newer release is already live.");
             const buildDurationMs = completeBuildTiming(ctx, dep.buildDurationMs);
@@ -638,7 +647,7 @@ export async function executeManagedRelease({
     const terminal = (worker && error instanceof CloudflareApiError && !error.retryable) ||
       (error instanceof AppError && [
         "DEPLOYMENT_INTERRUPTED", "MANAGED_BUILD_FAILED", "HOSTING_RELEASE_MISMATCH",
-        "WORKER_EVENT_CONFLICT", "WORKER_STORAGE_CONFLICT", "WORKER_VERIFICATION_DENIED",
+        "WORKER_CHANGE_CONFLICT", "WORKER_LINK_CONFLICT", "WORKER_EVENT_CONFLICT", "WORKER_STORAGE_CONFLICT", "WORKER_VERIFICATION_DENIED",
         "COMPUTE_OWNERSHIP", "WORKER_ROUTING_DISABLED",
       ].includes(error.code ?? ""));
     const uncertain = error instanceof AppError && error.code === "MANAGED_RELEASE_PENDING";
