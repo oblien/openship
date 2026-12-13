@@ -7,6 +7,8 @@ export interface CloudflareReleaseDestination {
   credentialId: string;
   kind: HostingKind;
   entrypoint?: string;
+  /** Present only after explicit approval to replace a pre-existing script. */
+  linkedWorker?: { name: string; version: string; fingerprint: string };
   wranglerEnv?: string;
   storage?: WorkerStorageBinding[];
   events?: WorkerEventApproval;
