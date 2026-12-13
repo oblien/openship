@@ -310,6 +310,25 @@ it("rejects inherited Worker names before saving submitted or imported defaults"
   expect(await repos.deployment.findLatestByProject(project.id)).toBeFalsy();
 });
 
+it("fences Worker draft corrections by saved selections and deployment history", async () => {
+  const { ctx, organizationId, project, destination } = await fixture("node", "cloudflare-worker");
+  const corrected = { ...destination, wranglerEnv: "test" };
+  const input = {
+    name: project.name, projectId: project.id, framework: "cloudflare-worker", hasServer: true,
+    gitProvider: "github", gitOwner: "acme", gitRepo: "site", gitBranch: "main", publicEndpoints: [],
+    projectType: "app" as const, expectedWorkerDraft: destination, expectDraft: true, cloudflareRelease: corrected,
+  };
+  await ensureProject(input, organizationId, ctx);
+  await expect(ensureProject({ ...input, cloudflareRelease: destination }, organizationId, ctx))
+    .rejects.toThrow(/draft changed/);
+  await db.insert(schema.deployment).values({
+    id: "attempt-" + project.id, organizationId, projectId: project.id, status: "failed", branch: "main",
+  });
+  await expect(ensureProject({ ...input, expectedWorkerDraft: corrected, cloudflareRelease: destination }, organizationId, ctx))
+    .rejects.toThrow(/no longer a draft/);
+  expect((await repos.project.findById(project.id))?.cloudflareRelease).toEqual(corrected);
+});
+
 it("accepts native Worker settings without server commands and rejects incompatible edits atomically", async () => {
   const { ctx, organizationId, project, destination } = await fixture("node", "cloudflare-worker");
   const settings = {

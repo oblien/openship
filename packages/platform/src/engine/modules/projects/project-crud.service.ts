@@ -1695,12 +1695,22 @@ export async function ensureProject(data: EnsureProjectBody, organizationId: str
   }
   if (project?.providerImport)
     throw new ConflictError("This project is linked to a provider. Choose a different project name.");
-  const workerDraft = project?.cloudflareRelease?.reviewRequired && data.expectDraft &&
+  // First review consumes the server-only flag. A subsequent correction must
+  // name the saved selections, so a stale tab cannot replace another review.
+  const savedWorker = project?.cloudflareRelease;
+  const expected = data.expectedWorkerDraft;
+  const matchesDraft = savedWorker && (expected
+    ? sameManagedDestination(managedDestination({ cloudflareRelease: savedWorker })!,
+        managedDestination({ cloudflareRelease: expected })!) && savedWorker.entrypoint === expected.entrypoint
+    : savedWorker.reviewRequired);
+  const workerDraft = project && savedWorker && matchesDraft && data.expectDraft &&
     data.projectId === project.id && project.framework === "cloudflare-worker" &&
     data.framework === "cloudflare-worker" && data.cloudflareRelease?.kind === "node" &&
-    !data.cloudflareRelease.linkedWorker && !data.awsRelease && !data.serverId &&
-    data.cloudflareRelease.credentialId === project.cloudflareRelease.credentialId
-    ? project.cloudflareRelease : undefined;
+    !savedWorker.linkedWorker && !data.cloudflareRelease.linkedWorker && !data.awsRelease && !data.serverId &&
+    data.cloudflareRelease.credentialId === savedWorker.credentialId
+    ? savedWorker : undefined;
+  if (expected && !workerDraft)
+    throw new ConflictError("Worker draft changed. Reload before reviewing resources.");
   if (!workerDraft && project && (managedDestination(data) || (managedDestination(project) && data.serverId))) {
     const existing = managedDestination(project);
     const next = managedDestination(data);
