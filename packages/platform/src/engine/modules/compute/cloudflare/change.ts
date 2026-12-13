@@ -1,0 +1,32 @@
+import { AppError, cloudflareFrameworkIssue, eventIdentity, managedDestination, sameManagedDestination,
+  validateWorkerStorage, type CloudflareReleaseDestination, type WorkerChange } from "@repo/core";
+import { CloudflareReleaseDestinationSchema } from "@repo/contracts";
+import { Value } from "@sinclair/typebox/value";
+import { assertWorkerEventApproval } from "./approval";
+
+const conflict = (message: string) => new AppError(message, 409, "WORKER_CHANGE_CONFLICT");
+
+export function assertWorkerChange(
+  current: CloudflareReleaseDestination | null | undefined,
+  change: Pick<WorkerChange, "previous" | "next">,
+) {
+  const { previous, next } = change;
+  if (!current || !Value.Check(CloudflareReleaseDestinationSchema, previous) ||
+      !Value.Check(CloudflareReleaseDestinationSchema, next))
+    throw conflict("Review the current and proposed Worker configuration.");
+  const dest = (cloudflareRelease: CloudflareReleaseDestination) => managedDestination({ cloudflareRelease })!;
+  if (!sameManagedDestination(dest(current), dest(previous)) || previous.entrypoint !== current.entrypoint)
+    throw conflict("Worker settings have changed. Refresh and review the deployment again.");
+  if (cloudflareFrameworkIssue(next, "cloudflare-worker", "web") ||
+      !sameManagedDestination(dest({ ...current, events: next.events, storage: next.storage, wranglerEnv: next.wranglerEnv }), dest(next)))
+    throw conflict("A Worker change cannot move accounts or replace the linked script.");
+  const classes = (release: CloudflareReleaseDestination) => {
+    const { exports, migrations, durable_objects } = release.events?.config ?? {};
+    return eventIdentity({ exports, migrations, durable_objects });
+  };
+  if (classes(current) !== classes(next))
+    throw conflict("Changing Durable Object classes requires a separate migration.");
+  if (current.events) assertWorkerEventApproval(current.events);
+  if (next.events) assertWorkerEventApproval(next.events);
+  validateWorkerStorage(next.storage ?? []);
+}

@@ -346,6 +346,7 @@ export interface DeploymentConfigSnapshot {
   /** Deploy target: "local" (this machine), "server" (remote SSH), or "cloud" (Oblien) */
   deployTarget?: DeployTarget;
   cloudflareRelease?: import("@repo/core").CloudflareReleaseDestination;
+  workerChange?: import("@repo/core").WorkerChange;
   cloudflareProgress?: import("@repo/core").WorkerPublicationProgress;
   cloudflareUpload?: { resource: string; revision: string };
   cloudflarePublication?: { url: string; resource: string; revision: string; versionId?: string; primaryHostname: string | null };
@@ -1525,6 +1526,7 @@ export async function createQueuedDeployment(opts: Parameters<typeof createQueue
 
 async function createQueuedDeploymentUnlocked(opts: {
   /** Explicit domain attachment belongs only to this deployment request. */
+  workerChange?: import("@repo/core").WorkerChange;
   hostingDomains?: DeploymentHostingDomain[];
   routingDnsPlan?: DeploymentDnsPlan;
   actionRequestId?: string;
@@ -1582,6 +1584,7 @@ async function createQueuedDeploymentUnlocked(opts: {
   // belongs exclusively to the deployment that started that job.
   const {
     awsBuildId: _oldJob, awsPublication: _oldPublication,
+    workerChange: _oldChange,
     cloudflarePublication: _oldWorker, cloudflareUpload: _oldUpload, cloudflareProgress: _oldProgress,
     hostingDomains: _oldDomains, hostingHostname: _oldHostname,
     hostingDnsCredentialId: _oldDns, hostingDnsReplacement: _oldReview,
@@ -1592,6 +1595,7 @@ async function createQueuedDeploymentUnlocked(opts: {
   delete meta.routingDnsPlan;
   delete meta.routingDnsWarning;
   if (opts.routingDnsPlan) meta.routingDnsPlan = opts.routingDnsPlan;
+  if (opts.workerChange) meta.workerChange = opts.workerChange;
   if (opts.hostingDomains?.length) meta.hostingDomains = opts.hostingDomains;
   if (isHostedTarget(meta.deployTarget)) {
     delete meta.deployWarning;
@@ -1848,6 +1852,26 @@ export async function requestBuildAccess(
   if (project.organizationId !== ctx.organizationId) throw new NotFoundError("Project", projectId);
   const deployEnvironment = resolveDeploymentEnvironment(project, environment);
   const resolvedTarget = await resolveSnapshotTarget(project, { deployTarget, serverId, runtimeMode });
+  let workerChange: DeploymentConfigSnapshot["workerChange"];
+  if (input.workerChange) {
+    const { requireOrganizationAdmin } = await import("../../lib/organization-authorization");
+    const { authorization } = await import("../../lib/authorization");
+    await requireOrganizationAdmin(ctx);
+    await authorization.authorize({ ...ctx, scopeMode: "fixed" }, {
+      resourceType: "server", resourceId: "*", action: "admin",
+    });
+    const { assertWorkerChange } = await import("../compute/cloudflare/change");
+    assertWorkerChange(project.cloudflareRelease, input.workerChange);
+    const active = await findActiveDeployment(project);
+    const current = active?.meta as DeploymentConfigSnapshot | undefined;
+    const receipt = current?.cloudflarePublication;
+    if (project.framework !== "cloudflare-worker" || !active || active.status !== "ready" ||
+        !receipt?.versionId || !receipt.revision || current?.cloudflareProgress?.stage !== "verified")
+      throw new ValidationError("Verify the active Worker deployment before changing its settings.");
+    assertWorkerChange(current.cloudflareRelease, input.workerChange);
+    workerChange = { previous: project.cloudflareRelease!, next: input.workerChange.next, activeId: active.id,
+      revision: receipt.revision, versionId: receipt.versionId };
+  }
   if (input.hostingDomain && input.hostingDomains)
     throw new ValidationError("Submit custom domains in one list.");
   const requestedDomains = input.hostingDomains ?? (input.hostingDomain ? [input.hostingDomain] : []);
@@ -2418,6 +2442,7 @@ export async function requestBuildAccess(
 
   const dep = await createQueuedDeployment({
     hostingDomains,
+    workerChange,
     routingDnsPlan,
     projectId: project.id,
     organizationId: project.organizationId,
