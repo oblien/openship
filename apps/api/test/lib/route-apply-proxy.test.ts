@@ -197,17 +197,16 @@ describe("webhook domain routing", () => {
   const local = { targetKey: "local" as const, legacyTargetKeys: [], stable: true };
   it("writes the hook only to the requested local vhost and confirms registration", async () => {
     const { routing, registerRoute } = fakeRouting();
-    const onApplied = vi.fn();
-    await reconcileProjectRoutes(project(), {
+    const result = await reconcileProjectRoutes(project(), {
       routing, hostPortTarget: local,
       registers: [...REGISTER, { ...REGISTER[0]!, hostname: "other.example.com" }],
-      webhookEdit: { hostname, enabled: true, onApplied },
+      webhookEdit: { hostname, enabled: true },
     });
     expect(registerRoute).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
       domain: hostname,
       webhookProxy: expect.stringMatching(/^http:\/\/127\.0\.0\.1:\d+\/api\/webhooks\/$/),
     }));
-    expect(onApplied).toHaveBeenCalledOnce();
+    expect(result?.appliedHostnames).toEqual(new Set([hostname]));
   });
 
   it("never installs a controller loopback proxy when repairing a remote deployment", async () => {
@@ -223,11 +222,10 @@ describe("webhook domain routing", () => {
   it("does not acknowledge a failed edge write", async () => {
     const { routing, registerRoute } = fakeRouting();
     registerRoute.mockRejectedValueOnce(new Error("Edge reload failed"));
-    const onApplied = vi.fn();
-    await reconcileProjectRoutes(project(), {
+    const result = await reconcileProjectRoutes(project(), {
       routing, hostPortTarget: local, registers: REGISTER,
-      webhookEdit: { hostname, enabled: true, onApplied },
+      webhookEdit: { hostname, enabled: true },
     });
-    expect(onApplied).not.toHaveBeenCalled();
+    expect(result?.appliedHostnames.size).toBe(0);
   });
 });

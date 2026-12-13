@@ -41,7 +41,9 @@ That's the whole thing — from now on, pushes to your deploy branch are evaluat
 
 GitHub needs to reach the OpenShip API that controls deployments. If the desktop app deploys to a remote server over SSH, a domain on that server cannot forward requests to the desktop's loopback address. OpenShip does not create a reverse tunnel for webhooks.
 
-Use a public HTTPS address that reaches your OpenShip instance and configure `OPENSHIP_PUBLIC_URL` for that address, or use a GitHub App with a reachable webhook endpoint. If you previously selected a domain on a remote server, clear it with the CLI command below before enabling Auto Deploy again. Use **Retry routing** to refresh any old proxy configuration on that server.
+Set `OPENSHIP_PUBLIC_URL` to a public HTTPS address that reaches your OpenShip instance, or use a GitHub App with a reachable webhook endpoint.
+
+If you previously selected a domain on a remote server, clear it with the CLI command below. OpenShip updates the route on that server and switches active delivery to the configured endpoint. If you haven’t configured a replacement yet, turn off Auto Deploy before clearing the domain.
 
 If the project runs on the API host, you can use a [verified project domain](/docs/guides/custom-domains) instead. Set the domain with the CLI before turning on Auto Deploy.
 

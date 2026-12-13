@@ -11,10 +11,9 @@ import { presentProject } from "../../../projects";
 import { failOperation } from "../../lib/operation-errors";
 import { assertResourceInOrg } from "../../lib/resource-access";
 import * as projectService from "./project.service";
-import { requireGitCapability, projectGitProvider, projectRepository, projectRepositoryRef, repositoryWebhooks } from "../git/provider";
-import { ensureSharedWebhook } from "./project-git-webhook";
+import { projectGitProvider, projectRepository, projectRepositoryRef, repositoryWebhooks } from "../git/provider";
 import { withLiveProjectRuntimeMutation } from "../../lib/project-runtime-lock";
-import { applyProjectWebhookDomain, canProxyProjectWebhooks, REMOTE_WEBHOOK_GUIDANCE } from "./project-webhook-route";
+import { changeProjectWebhookDomain, ensureProjectWebhook, canProxyProjectWebhooks, REMOTE_WEBHOOK_GUIDANCE } from "./project-webhook-route";
 
 async function disableSharedWebhookIfUnused(
   ctx: RequestContext,
@@ -238,34 +237,8 @@ export function createProjectGitOperations(
           if (strategy === "app") {
             // GitHub App handles push events natively - just toggle the DB flag
             await repos.project.update(id, { autoDeploy: enabled });
-          } else if (strategy === "domain") {
-            // User has a verified domain - direct webhook delivery
-            if (enabled) {
-              // strategy === "domain" ⟹ webhookDomain is set (resolveWebhookStrategy).
-              const webhookUrl = await requireGitCapability(projectGitProvider(project).connections.domainWebhookUrl, "domain webhooks")(project.webhookDomain!);
-              const webhookId = await ensureSharedWebhook(ctx, project, projectRepositoryRef(project), webhookUrl);
-              if (!webhookId) {
-                return failOperation(
-                  {
-                    success: false,
-                    error:
-                      "Could not create webhook - you may not have admin access to this repository",
-                  },
-                  403,
-                );
-              }
-              await repos.project.update(id, { autoDeploy: true });
-            } else {
-              await repos.project.update(id, { autoDeploy: false });
-              await disableSharedWebhookIfUnused(
-                ctx,
-                projectRepositoryRef(project),
-                project.webhookId,
-              );
-            }
-          } else if (enabled) {
-            // "repo" strategy - manage repo-level webhooks
-            const webhookId = await ensureSharedWebhook(ctx, project, projectRepositoryRef(project));
+          } else if (enabled && strategy !== "none") {
+            const webhookId = await ensureProjectWebhook(ctx, project, projectRepositoryRef(project), strategy);
             if (!webhookId) {
               return failOperation(
                 {
@@ -353,7 +326,7 @@ export function createProjectGitOperations(
       return response ?? failOperation({ error: "Project is being deleted" }, 409);
     },
     async setWebhookDomain(ctx, id, input) {
-      const { userId, organizationId } = ctx;
+      const { organizationId } = ctx;
       const { domain: hostname } = input;
       const initialProject = await repos.project.findById(id);
       try {
@@ -364,40 +337,14 @@ export function createProjectGitOperations(
       }
       const result = await withLiveProjectRuntimeMutation(id, async (project) => {
         assertResourceInOrg(project, "Project", organizationId, id);
-        // ── Clear webhook domain ──────────────────────────────────────────
-        if (!hostname) {
-          // If clearing, remove the webhook location from the old domain's nginx config
-          if (project.webhookDomain) {
-            await applyProjectWebhookDomain(project, project.webhookDomain, false);
-          }
-          await repos.project.update(id, { webhookDomain: null });
-          recordAudit(ctx, {
-            eventType: "project.updated",
-            resourceType: "project",
-            resourceId: id,
-            after: { action: "webhookDomain.cleared" },
-          });
-          return { success: true, webhook_domain: null };
-        }
-        // ── Set webhook domain ────────────────────────────────────────────
-        const formatUrl = requireGitCapability(projectGitProvider(project).connections.domainWebhookUrl, "domain webhooks");
-        const dom = await applyProjectWebhookDomain(project, hostname, true);
-        const webhookUrl = await formatUrl(hostname, dom?.sslStatus === "active" ? "https" : "http");
-        if (project.webhookDomain && project.webhookDomain.toLowerCase() !== hostname.toLowerCase()) {
-          await applyProjectWebhookDomain(project, project.webhookDomain, false);
-        }
-        await repos.project.update(id, { webhookDomain: hostname });
+        const url = await changeProjectWebhookDomain(ctx, project, hostname ?? null);
         recordAudit(ctx, {
           eventType: "project.updated",
           resourceType: "project",
           resourceId: id,
-          after: { action: "webhookDomain.set", webhookDomain: hostname },
+          after: hostname ? { action: "webhookDomain.set", webhookDomain: hostname } : { action: "webhookDomain.cleared" },
         });
-        return {
-          success: true,
-          webhook_domain: hostname,
-          webhook_url: webhookUrl,
-        };
+        return { success: true, webhook_domain: hostname ?? null, ...(url && { webhook_url: url }) };
       });
       return result ?? failOperation({ error: "Project not found" }, 404);
     },

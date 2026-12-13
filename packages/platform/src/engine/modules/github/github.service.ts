@@ -33,6 +33,7 @@ import type {
   RepositoryDetail,
 } from "@repo/contracts";
 import { env } from "../../config/env";
+import { canProxyProjectWebhooks, REMOTE_WEBHOOK_GUIDANCE } from "../projects/project-webhook-route";
 import { resolveApiPublicUrl, sharedWebhookUrl, domainWebhookUrl } from "../../lib/public-url";
 import { hasActiveGitHubSource } from "./github-source.service";
 
@@ -1019,7 +1020,6 @@ export async function registerWebhook(
 // without rewriting the project's edge configuration during startup.
 async function savedWebhookUrl(project: Project) {
   if (!project.webhookDomain) return sharedWebhookUrl();
-  const { canProxyProjectWebhooks, REMOTE_WEBHOOK_GUIDANCE } = await import("../projects/project-webhook-route");
   if (!(await canProxyProjectWebhooks(project))) throw new Error(REMOTE_WEBHOOK_GUIDANCE);
   return domainWebhookUrl(project.webhookDomain);
 }

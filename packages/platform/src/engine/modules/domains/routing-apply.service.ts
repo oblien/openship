@@ -33,7 +33,7 @@ import {
   type DeploymentMeta,
   type ResolvedDeploymentPlatform,
 } from "../../lib/deployment-runtime";
-import { reconcileProjectRoutes, type WebhookRouteEdit } from "../../lib/route-apply.service";
+import { reconcileProjectRoutes, type AppliedRoutes, type WebhookRouteEdit } from "../../lib/route-apply.service";
 import { recoverProjectRouteCleanup } from "../../lib/project-route-recovery";
 import { compileProjectRoutingFields } from "../../lib/project-routing-fields";
 import { resolveServicePort } from "../../lib/deployable-service";
@@ -69,7 +69,7 @@ export async function applyProjectRouting(
     serviceRuntime?: ServiceRuntimeOverride;
     webhookEdit?: WebhookRouteEdit;
   } = {},
-): Promise<void> {
+): Promise<AppliedRoutes | void> {
   const warn = (message: string) => {
     errorDiagnostics.warn("platform/engine/modules/domains/routing-apply.service", message);
     options.onWarning?.(message);
@@ -394,7 +394,7 @@ export async function applyProjectRouting(
       ).values(),
     ].filter((register) => !blockedHostnames.has(register.hostname.toLowerCase()));
     if (registers.length > 0) {
-      await reconcileProjectRoutes(project, {
+      return await reconcileProjectRoutes(project, {
         webhookEdit: options.webhookEdit,
         onWarning: options.onWarning,
         onLog: options.onLog,

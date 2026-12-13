@@ -125,7 +125,11 @@ export interface RouteRegister {
 export interface WebhookRouteEdit {
   hostname: string;
   enabled: boolean;
-  onApplied: () => void;
+}
+
+/** Only a completed edge write counts. A skipped or failed vhost is absent. */
+export interface AppliedRoutes {
+  appliedHostnames: ReadonlySet<string>;
 }
 
 export interface RouteRemove {
@@ -155,7 +159,7 @@ export async function reconcileProjectRoutes(
     onWarning?: (message: string) => void;
     onLog?: (message: string) => void;
   },
-): Promise<void> {
+): Promise<AppliedRoutes | void> {
   const warn = (message: string) => {
     errorDiagnostics.warn("platform/engine/lib/route-apply.service", message);
     opts.onWarning?.(message);
@@ -324,6 +328,7 @@ export async function reconcileProjectRoutes(
       loopbackGuard = { target: hostPortTarget, edgeProxy, publishes };
     }
 
+    const appliedHostnames = new Set<string>();
     const applyRoutes = async () => {
       if (loopbackGuard) {
         // A legacy/deleted DB row can leave a vhost with no durable claim. Import
@@ -411,7 +416,7 @@ export async function reconcileProjectRoutes(
             ...(r.trailingSlash === undefined ? {} : { trailingSlash: r.trailingSlash }),
             ...(r.redirectHost ? { redirectHost: r.redirectHost } : {}),
           });
-          edit?.onApplied();
+          appliedHostnames.add(r.hostname.toLowerCase());
           opts.onLog?.(`Applied route ${r.hostname} → ${r.notFound ? "configured paths (404 otherwise)" : r.staticRoot ?? r.targetUrl}.`);
           successfulPublishes.push(...(loopbackPublishesByRegister.get(r) ?? []));
         } catch (err) {
@@ -450,6 +455,7 @@ export async function reconcileProjectRoutes(
     } else {
       await applyRoutes();
     }
+    return { appliedHostnames };
   } finally {
     // Only ours to release when we resolved it — a caller-supplied `opts.routing`
     // belongs to whoever built it and may still be in use after we return.

@@ -66,10 +66,10 @@ import { resolveLatestImageDigest } from "../../lib/image-registry";
 import { env } from "../../config/index";
 import { assertResourceInOrg } from "../../lib/resource-access";
 import type { ExecutionContext as RequestContext } from "@repo/platform";
-import { getGitProvider, requireGitCapability, hasProjectRepository, gitRepository, projectGitProvider, projectRepository } from "../git/provider";
+import { getGitProvider, hasProjectRepository, gitRepository, projectGitProvider, projectRepository } from "../git/provider";
 import type { GitWebhookStrategy } from "../git/capabilities";
 import { resolveProjectChangeImpact } from "../git/project-change-impact";
-import { ensureSharedWebhook, findSharedWebhookId } from "./project-git-webhook";
+import { findSharedWebhookId } from "./project-git-webhook";
 import {
   deriveNextProjectRouteState,
   listProjectRouteRows,
@@ -100,7 +100,7 @@ import type {
   TSetReleaseSourceBody,
 } from "@repo/contracts";
 import { UpdateProjectBody } from "@repo/contracts";
-import { canProxyProjectWebhooks } from "./project-webhook-route";
+import { canProxyProjectWebhooks, ensureProjectWebhook } from "./project-webhook-route";
 import { readDeployMeta, resolveProjectDeployTarget } from "./project-deploy-target";
 import { assertDestinationRoutingCapabilities, assertProjectRoutingCapabilities } from "./project-routing-capabilities";
 import { withLiveProjectRuntimeMutation, withProjectRuntimeLock } from "../../lib/project-runtime-lock";
@@ -1345,11 +1345,7 @@ export async function linkProjectRepo(
         // — the exact path setAutoDeploy uses, instead of a bespoke registerWebhook.
         // A failure just means no auto-deploy yet; the link still succeeds and the
         // user can enable it later.
-        const webhookUrl =
-          strategy === "domain"
-            ? await requireGitCapability(provider.connections.domainWebhookUrl, "domain webhooks")(project!.webhookDomain!)
-            : undefined;
-        const hookId = await ensureSharedWebhook(ctx, project!, ref, webhookUrl).catch(
+        const hookId = await ensureProjectWebhook(ctx, project!, ref, strategy).catch(
           (diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/projects/project-crud.service"); return null; },
         );
         if (hookId) {
