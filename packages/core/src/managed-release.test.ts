@@ -1,8 +1,20 @@
 import { expect, it } from "vitest";
-import { matchingManagedDestination } from "./managed-release";
+import { cloudflareFrameworkIssue, matchingManagedDestination } from "./managed-release";
 
 const awsRelease = { kind: "compose", credentialId: "first", region: "us-east-1" } as const;
 const cloudflareRelease = { kind: "node", credentialId: "second" } as const;
+it("keeps saved Cloudflare settings compatible with the selected framework", () => {
+  const pinned = { ...cloudflareRelease, wranglerEnv: "staging" };
+  expect(cloudflareFrameworkIssue(pinned, "cloudflare-worker")).toBeUndefined();
+  expect(cloudflareFrameworkIssue(pinned, "cloudflare-worker", "web")).toBeUndefined();
+  expect(cloudflareFrameworkIssue(pinned, "cloudflare-worker", "worker")).toMatch(/web workload/);
+  expect(cloudflareFrameworkIssue(pinned, "cloudflare-worker", "static")).toMatch(/web workload/);
+  expect(cloudflareFrameworkIssue(pinned, "node")).toMatch(/Wrangler/);
+  expect(cloudflareFrameworkIssue({ ...cloudflareRelease, entrypoint: "index.js" }, "cloudflare-worker")).toMatch(/entry point/);
+  expect(cloudflareFrameworkIssue({ ...cloudflareRelease, kind: "static" }, "cloudflare-worker")).toBeTruthy();
+  expect(cloudflareFrameworkIssue(cloudflareRelease, "node")).toBeUndefined();
+});
+
 const project = { awsRelease };
 
 it.each([

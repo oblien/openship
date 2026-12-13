@@ -1,10 +1,13 @@
+import { EMPTY_WORKER_SCHEDULE, eventIdentity, type WorkerEventApproval } from "./providers/cloudflare/worker-events";
+import { gitProviderDefinition } from "./git-providers";
+import { hasProjectRepository, type ProjectGitSource } from "./project-source";
 import { STACKS, type StackId } from "./stacks";
 import type { DeployTarget } from "./types";
 import { isHostedTarget, type HostingKind } from "./providers/accounts";
 import type { AwsReleaseDestination } from "./providers/aws/release";
 
 import type { CloudflareReleaseDestination } from "./providers/cloudflare/release";
-export type { CloudflareReleaseDestination } from "./providers/cloudflare/release";
+export type { CloudflareReleaseDestination, WorkerPublicationProgress } from "./providers/cloudflare/release";
 
 interface HostingBinding {
   awsRelease?: unknown;
@@ -33,6 +36,12 @@ export type ManagedDestination = NonNullable<ReturnType<typeof managedDestinatio
 
 /** Build preferences may change between releases without moving the application. */
 export function sameManagedDestination(left: ManagedDestination, right: ManagedDestination) {
+  if (left.provider === "cloudflare" && right.provider === "cloudflare") {
+    const identity = (value: CloudflareReleaseDestination) =>
+      JSON.stringify([value.wranglerEnv, (value.storage ?? []).map(row =>
+        [row.kind, row.binding, row.target, row.createdAt, row.sourceId, row.sourceName]).sort()]);
+    if (identity(left) !== identity(right) || eventIdentity(left.events) !== eventIdentity(right.events)) return false;
+  }
   return (
     left.provider === right.provider &&
     left.credentialId === right.credentialId &&
@@ -77,10 +86,52 @@ export function managedHostingKind(
   framework: string,
   workload: string | undefined,
 ): HostingKind | undefined {
+  if (framework === "cloudflare-worker") return workload === "web" ? "node" : undefined;
   if (workload === "static") return "static";
   if (workload !== "web" || !Object.hasOwn(STACKS, framework)) return;
   const { language } = STACKS[framework as StackId];
   if (language === "javascript" || language === "typescript") return "node";
+}
+
+/** Shared by draft review, project writes and the frozen single-app build. */
+export interface ManagedAppBuildInput extends ProjectGitSource {
+  source?: string | null;
+  localPath?: string | null;
+  build?: string | null;
+  roles?: readonly unknown[] | null;
+  releaseCommands?: readonly string[] | null;
+}
+
+export function managedAppBuildIssue(input: ManagedAppBuildInput) {
+  if (input.source !== "git" || input.localPath || !hasProjectRepository(input) ||
+      !gitProviderDefinition(input.gitProvider)?.capabilities.buildCheckout) return "requiresGit";
+  if (input.build === "dockerfile") return "noDockerfile";
+  if (input.roles?.length) return "noRoles";
+  if (input.releaseCommands?.length) return "noReleaseCommands";
+}
+
+export const workerBuildMessages = {
+  requiresGit: "Import a Git repository that OpenShip can check out to deploy this Worker.",
+  noDockerfile: "Choose a native Worker build instead of a Dockerfile.",
+  noRoles: "Remove background roles to deploy this Worker.",
+  noReleaseCommands: "Remove release commands to deploy this Worker.",
+} satisfies Record<NonNullable<ReturnType<typeof managedAppBuildIssue>>, string>;
+
+/** A saved Wrangler configuration is part of the destination. A branch
+ * scan or partial settings update cannot turn it into a Node server. */
+export function cloudflareFrameworkIssue(
+  release: CloudflareReleaseDestination | null | undefined,
+  framework: string | null | undefined,
+  workload?: string,
+) {
+  if (framework === "cloudflare-worker") {
+    if (release?.kind !== "node") return "Select Cloudflare Workers for a native Worker project.";
+    if (release.entrypoint) return "Set the Worker entry point in your Wrangler configuration.";
+    if (workload !== undefined && workload !== "web")
+      return "Choose a web workload for this Cloudflare Worker.";
+  } else if (release?.wranglerEnv || release?.storage || release?.events) {
+    return "Select the Cloudflare Worker framework to use Wrangler settings.";
+  }
 }
 
 export function validNodeReleaseEntry(entry?: string): boolean {
@@ -94,8 +145,12 @@ export function isProviderManagedRelease(project: HostingBinding) {
 export function projectLifecycleCapabilities(
   project: HostingBinding & { activeDeploymentId?: string | null },
 ) {
-  if (isProviderManagedRelease(project))
-    return { toggle: !!project.activeDeploymentId, managedDelivery: true };
+  if (isProviderManagedRelease(project)) {
+    const release = project.cloudflareRelease;
+    const events = release && typeof release === "object" && "events" in release && release.events;
+    const httpOnly = !events || eventIdentity(events as WorkerEventApproval) === eventIdentity(EMPTY_WORKER_SCHEDULE);
+    return { toggle: !!project.activeDeploymentId && httpOnly, managedDelivery: true };
+  }
   const supported =
     !project.deployTarget ||
     ["local", "server", "cloud", "cluster"].includes(String(project.deployTarget));
