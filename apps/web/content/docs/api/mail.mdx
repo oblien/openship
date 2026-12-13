@@ -57,6 +57,15 @@ HTTP 202 returns a receipt such as `{"id":"msg_…","state":"queued","reason":nu
 Use the same endpoint for files and replies. For a new conversation, omit `inReplyTo` and `references`. For a reply, append the parent’s Message-ID to its References chain. Each ID must be a bracketed ASCII Message-ID up to 254 characters.
 
 ```ts
+import { readFile } from "node:fs/promises";
+import { OpenshipClient } from "openship/client";
+
+const client = new OpenshipClient({
+  baseUrl: "https://api.openship.io",
+  token: process.env.OPENSHIP_MAIL_API_KEY,
+});
+const invoiceBuffer = await readFile("invoice.pdf");
+
 await client.mail.send({
   from: "billing@example.com",
   to: ["alex@example.net"],
