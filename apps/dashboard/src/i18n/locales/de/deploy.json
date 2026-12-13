@@ -1,5 +1,10 @@
 {
   "workerPlan": {
+    "linkWorker": "Vorhandenen Worker verbinden",
+    "newWorker": "Neuen Worker bereitstellen",
+    "matchBindings": "Aktive Bindungen abgleichen",
+    "approveLink": "Ersetzen bestätigen",
+    "linkWarning": "Das Deployment ersetzt Code, Dateien und Konfiguration, aktiviert workers.dev und deaktiviert Vorschau-URLs. Geheimnisse und Domains bleiben erhalten. Nach dem Löschen des Projekts läuft der Worker weiter.",
     "inventory": "Cloudflare-Ressourcen",
     "filter": "Nach Name oder ID filtern",
     "inventoryError": "Ressourcen nicht verfügbar. Kontoberechtigungen prüfen.",

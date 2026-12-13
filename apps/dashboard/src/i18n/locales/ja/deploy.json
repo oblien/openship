@@ -1,5 +1,10 @@
 {
   "workerPlan": {
+    "linkWorker": "既存の Worker を接続",
+    "newWorker": "新しい Worker をデプロイ",
+    "matchBindings": "既存のバインディングと一致させてください",
+    "approveLink": "置き換えを承認",
+    "linkWarning": "デプロイ時にコード、アセット、設定を置き換え、workers.dev を有効にし、プレビュー URL を無効にします。シークレットとドメインは維持されます。プロジェクトを削除しても Worker は稼働し続けます。",
     "inventory": "Cloudflare リソース",
     "filter": "名前または ID で絞り込み",
     "inventoryError": "リソース一覧を取得できません。アカウント権限を確認してください。",

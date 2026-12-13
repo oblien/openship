@@ -1,5 +1,10 @@
 {
   "workerPlan": {
+    "linkWorker": "Connecter un Worker existant",
+    "newWorker": "Déployer un nouveau Worker",
+    "matchBindings": "Faites correspondre les liaisons actives",
+    "approveLink": "Approuver le remplacement",
+    "linkWarning": "Le déploiement remplace le code, les fichiers et la configuration, active workers.dev et désactive les URL de prévisualisation. Les secrets et domaines sont conservés. Supprimer le projet laisse le Worker actif.",
     "inventory": "Ressources Cloudflare",
     "filter": "Filtrer par nom ou ID",
     "inventoryError": "Liste indisponible. Vérifiez les permissions du compte.",

@@ -1,5 +1,10 @@
 {
   "workerPlan": {
+    "linkWorker": "ربط Worker موجود",
+    "newWorker": "نشر Worker جديد",
+    "matchBindings": "طابق الارتباطات الحالية",
+    "approveLink": "الموافقة على الاستبدال",
+    "linkWarning": "يستبدل النشر التعليمات والملفات والإعدادات ويفعّل workers.dev ويعطّل روابط المعاينة. تبقى الأسرار والنطاقات ويستمر تشغيل Worker بعد حذف المشروع.",
     "inventory": "موارد Cloudflare",
     "filter": "تصفية حسب الاسم أو المعرّف",
     "inventoryError": "تعذر عرض الموارد. تحقق من أذونات الحساب.",

@@ -1,5 +1,10 @@
 {
   "workerPlan": {
+    "linkWorker": "Mevcut Worker bağla",
+    "newWorker": "Yeni Worker dağıt",
+    "matchBindings": "Etkin bağlamaları eşleştirin",
+    "approveLink": "Değişimi onayla",
+    "linkWarning": "Dağıtım kodu, dosyaları ve yapılandırmayı değiştirir, workers.dev alanını açar ve önizleme URL’lerini kapatır. Gizli değerler ve alan adları korunur. Proje silinse de Worker çalışır.",
     "inventory": "Cloudflare kaynakları",
     "filter": "Ada veya kimliğe göre filtrele",
     "inventoryError": "Kaynaklar listelenemedi. Hesap izinlerini kontrol edin.",
