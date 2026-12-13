@@ -491,7 +491,7 @@ const BuildSettings: React.FC<BuildSettingsProps> = ({
   // web → start command + port; worker → start command only (no port); static → none.
   const visibleStartFields =
     workload === "web"
-      ? (workerBundle && config?.framework === "nextjs" ? [] : startFields)
+      ? (workerBundle && (config?.framework === "nextjs" || config?.framework === "cloudflare-worker") ? [] : startFields)
       : workload === "worker"
         ? startFields.filter((f) => f.key !== "productionPort")
         : [];

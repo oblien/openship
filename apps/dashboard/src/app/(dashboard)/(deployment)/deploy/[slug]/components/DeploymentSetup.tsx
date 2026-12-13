@@ -1,6 +1,6 @@
 "use client";
 
-import { deploymentDestinationReady } from "./DeploymentDestinationPicker";
+import { deploymentDestinationReady, workerDestinationDefaults, workerDestinationIssue, WorkerDestinationNotice } from "./DeploymentDestinationPicker";
 import { isProviderManagedRelease, isAwsReleaseRegion, projectDomainCapabilities, awsComposeRoutes, awsComposeRoutingIssue } from "@repo/core";
 import { useSearchParams } from "next/navigation";
 import React, { useCallback, useEffect, useRef, useState } from "react";
@@ -112,7 +112,12 @@ export function DeploymentSetup({
     const search = useSearchParams();
     const configOnly = search.get("mode") === "config" && !!config.projectId;
     const [pendingRoutes, reportRoute] = usePendingEditors();
-    const { baseDomain } = usePlatform();
+    const { baseDomain, selfHosted } = usePlatform();
+    const workerIssue = workerDestinationIssue(config, selfHosted);
+    useEffect(() => {
+        const defaults = workerDestinationDefaults(config, selfHosted);
+        if (defaults) updateConfig(defaults);
+    }, [config, selfHosted, updateConfig]);
     const compose = destination?.kind === "compose";
     const placementLocked = awsComposePlacementLocked(config);
     const isServiceDeployment = usesServiceDeployment(config);
@@ -232,7 +237,7 @@ export function DeploymentSetup({
         if (!destination || !plan) return;
         updateConfig({ awsRelease: { ...destination, compose: { ...plan, confirmed } } });
     };
-    const destinationReady = deploymentDestinationReady(config, serverSelection.ready) &&
+    const destinationReady = deploymentDestinationReady(config, serverSelection.ready, selfHosted) &&
         (!compose || (!!account.data && plan?.confirmed === true));
     const goTo = (step: SetupStep) => {
         if (pendingEditors > 0) return;
@@ -296,7 +301,7 @@ export function DeploymentSetup({
         />
     );
 
-    const summary = !managed && serverSelection.loading && !config.serverName
+    const summary = workerIssue ? <WorkerDestinationNotice issue={workerIssue} onChange={updateConfig} /> : !managed && serverSelection.loading && !config.serverName
         ? <SkeletonRegion label={t.widgets.shared.serverSelector.loadingServers}>
             <SkeletonBlock className="h-12 rounded-xl" />
         </SkeletonRegion>
@@ -328,7 +333,7 @@ export function DeploymentSetup({
                         {guided && active.id === "review" && (
                             <BuildSummary destination={summary} showBuildLocation={!isSingleAppFlow} />
                         )}
-                        {!managed && serverSelection.error && <p role="alert" className="text-sm text-danger">{serverSelection.error}</p>}
+                        {!workerIssue && !managed && serverSelection.error && <p role="alert" className="text-sm text-danger">{serverSelection.error}</p>}
                         <EnvironmentDraftContext.Provider value={reportEditor}>
                             <RoutingDraftContext.Provider value={reportRoute}>
                                 {steps.map(({ id, fields }) => fields && (

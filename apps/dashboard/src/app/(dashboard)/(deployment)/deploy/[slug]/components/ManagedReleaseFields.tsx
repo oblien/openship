@@ -16,6 +16,7 @@ import { useDeployment } from "@/context/DeploymentContext";
 import { useWorkspaceConnections } from "@/hooks/use-workspace-connections";
 import { integrationAccountHref, integrationSettingsHref } from "@/lib/integration-navigation";
 import type { Credential } from "@/lib/api/credentials";
+import { WorkerResourceReview } from "./WorkerResourceReview";
 import { AwsReleaseFields } from "./AwsReleaseFields";
 import type { PricingState } from "./ReleaseEstimate";
 
@@ -46,7 +47,7 @@ export function ManagedReleaseFields({ pricing }: { pricing?: PricingState }) {
   function selectAccount(credentialId: string) {
     if (cloudflare && config.cloudflareRelease) {
       updateConfig({
-        cloudflareRelease: { ...config.cloudflareRelease, credentialId },
+        cloudflareRelease: { ...config.cloudflareRelease, credentialId, storage: undefined, events: undefined },
         hostingRoutes: undefined,
         composeDomainDrafts: undefined,
         hostingHostname: undefined,
@@ -125,6 +126,7 @@ export function ManagedReleaseFields({ pricing }: { pricing?: PricingState }) {
     <Link className="text-sm underline" href={compose ? integrationSettingsHref("aws", "add") : "/providers/" + provider}
       target={compose ? "_blank" : undefined} rel={compose ? "noopener noreferrer" : undefined}>{connectLabel}</Link>
   );
+  const nativeWorker = cloudflare && config.framework === "cloudflare-worker";
   const nextOnWorkers = cloudflare && value.kind === "node" && config.framework === "nextjs";
   return (
     <div className="space-y-4">
@@ -159,7 +161,32 @@ export function ManagedReleaseFields({ pricing }: { pricing?: PricingState }) {
           )}
         </div>
       )}
-      {value.kind === "node" && !nextOnWorkers && !!currentId && !connecting && (
+      {nativeWorker && config.cloudflareRelease && (
+        <WorkerResourceReview
+          events={config.cloudflareRelease.events}
+          onEventsChange={events => {
+            if (config.cloudflareRelease) updateConfig({
+              cloudflareRelease: { ...config.cloudflareRelease, events },
+            });
+          }}
+          credentialId={config.cloudflareRelease.credentialId}
+          storage={config.cloudflareRelease.storage}
+          onStorageChange={storage => {
+            if (config.cloudflareRelease) updateConfig({
+              cloudflareRelease: { ...config.cloudflareRelease, storage },
+            });
+          }}
+          plan={config.workerPlan}
+          environment={config.cloudflareRelease.wranglerEnv}
+          locked={locked}
+          onChange={(wranglerEnv) => {
+            if (config.cloudflareRelease) updateConfig({
+              cloudflareRelease: { ...config.cloudflareRelease, wranglerEnv, storage: undefined, events: undefined },
+            });
+          }}
+        />
+      )}
+      {value.kind === "node" && !nextOnWorkers && !nativeWorker && !!currentId && !connecting && (
         <details>
           <DisclosureSummary
             className="text-sm [overflow-wrap:anywhere]"

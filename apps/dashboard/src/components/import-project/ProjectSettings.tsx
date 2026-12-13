@@ -5,7 +5,7 @@ import { Icon as UiIcon } from "@repo/ui/icons";
 import React, { useCallback, useState, useMemo } from "react";
 import { frameworks, getFrameworkConfig, stackCategories } from "./Frameworks";
 import type { StackCategory } from "./Frameworks";
-import { STACKS, managedDestination, managedHostingKind } from "@repo/core";
+import { STACKS, cloudflareFrameworkIssue, managedDestination, managedHostingKind } from "@repo/core";
 import { useDeployment } from "@/context/DeploymentContext";
 import { useI18n } from "@/components/i18n-provider";
 import type { FrameworkId } from "./types";
@@ -28,12 +28,16 @@ const ProjectSettings: React.FC = () => {
 
   const destinationKind = managedDestination(config)?.kind;
   const available = useMemo(() => {
-    if (!destinationKind) return frameworks;
     return frameworks.filter((fw) => {
+      if (fw.id === "cloudflare-worker" && !config.cloudflareRelease && (config.projectId || destinationKind))
+        return false;
+      if (!destinationKind) return true;
+      if (config.projectId && config.cloudflareRelease && cloudflareFrameworkIssue(config.cloudflareRelease, fw.id))
+        return false;
       const kind = managedHostingKind(fw.id, fw.options.isStatic ? "static" : "web");
       return kind && (!config.projectId || destinationKind === kind);
     });
-  }, [destinationKind, config.projectId]);
+  }, [destinationKind, config.projectId, config.cloudflareRelease]);
   const categories = stackCategories.filter((cat) => available.some((fw) => fw.category === cat.id));
   const category = categories.some((cat) => cat.id === activeTab) ? activeTab : categories[0]?.id;
   const filteredFrameworks = available.filter((fw) => fw.category === category);
@@ -109,7 +113,7 @@ const ProjectSettings: React.FC = () => {
             <p className="text-sm font-semibold text-foreground">
               {t.importProject.projectSettings.framework}
             </p>
-            {showFrameworkPicker && detectedFw && (!destinationKind || available.includes(detectedFw)) && (
+            {showFrameworkPicker && detectedFw && available.some(fw => fw.id === detectedFw.id) && (
               <button
                 type="button"
                 onClick={() => {

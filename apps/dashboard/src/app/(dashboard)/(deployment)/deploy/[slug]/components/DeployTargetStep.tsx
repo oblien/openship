@@ -4,7 +4,7 @@ import { SetupColumns, SetupSidebar } from "./SetupLayout";
 
 import type { PricingState } from "./ReleaseEstimate";
 import { ManagedReleaseFields } from "./ManagedReleaseFields";
-import { DeploymentDestinationPicker, deploymentDestinationReady } from "./DeploymentDestinationPicker";
+import { DeploymentDestinationPicker, deploymentDestinationReady, workerDestinationIssue } from "./DeploymentDestinationPicker";
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { Icon as UiIcon } from "@repo/ui/icons";
 
@@ -312,7 +312,9 @@ const DeployTargetStep: React.FC<DeployTargetStepProps> = ({ children, pricing, 
   const { config, updateConfig } = useDeployment();
   const { selfHosted, deployMode } = usePlatform();
   const managed = isProviderManagedRelease(config);
-  const destinationReady = deploymentDestinationReady(config, serverSelection.ready);
+  const native = config.framework === "cloudflare-worker";
+  const workerIssue = workerDestinationIssue(config, selfHosted);
+  const destinationReady = deploymentDestinationReady(config, serverSelection.ready, selfHosted);
   // Git credential forwarding is desktop-only — the relay forwards the
   // operator's machine-local `gh`, which only exists on a desktop host.
   const isDesktop = deployMode === "desktop";
@@ -455,7 +457,7 @@ const DeployTargetStep: React.FC<DeployTargetStepProps> = ({ children, pricing, 
     onContinue();
   };
 
-  const showSettings = showFullPicker && (serverSelection.ready || !!config.serverId) &&
+  const showSettings = !native && showFullPicker && (serverSelection.ready || !!config.serverId) &&
     (config.deployTarget === "server" || config.deployTarget === "cloud");
   const cloudStatic =
     config.deployTarget === "cloud" &&
@@ -504,7 +506,7 @@ const DeployTargetStep: React.FC<DeployTargetStepProps> = ({ children, pricing, 
     </Button>
   );
 
-  if (config.deployTarget === "cluster") return (
+  if (!native && config.deployTarget === "cluster") return (
     <SetupColumns>
       <div className="min-w-0 space-y-5">
         {children}
@@ -540,8 +542,12 @@ const DeployTargetStep: React.FC<DeployTargetStepProps> = ({ children, pricing, 
               {backButton}
             </div>
             <DeploymentDestinationPicker config={config} selfHosted={selfHosted} onChange={updateConfig} />
-            {managed ? <ManagedReleaseFields key={config.deployTarget} pricing={pricing} /> : <ServerSelectorView selection={serverSelection} label={t.billing.workspaces.destination} compact deploymentReview={guided} />}
-            {!managed && saveDefaultCheckbox}
+            {managed && !workerIssue && (!native || config.deployTarget === "cloudflare") &&
+              <ManagedReleaseFields key={config.deployTarget} pricing={pricing} />}
+            {!managed && !native && <>
+              <ServerSelectorView selection={serverSelection} label={t.billing.workspaces.destination} compact deploymentReview={guided} />
+              {saveDefaultCheckbox}
+            </>}
           </section>
 
           {showSettings && (
