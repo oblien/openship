@@ -1,3 +1,4 @@
+import { workerScriptName } from "@repo/core/cloudflare-worker";
 import { createHash } from "node:crypto";
 import { extname } from "node:path";
 import { WORKER_BUNDLE_LIMITS, AppError } from "@repo/core";
@@ -77,7 +78,7 @@ function workerTransport(account: string, token: string, linked?: WorkerLink) {
   const base = "/accounts/" + account + "/workers";
   const ownerTag = (id: string) => "openship-" + id;
   // Keep project Workers separate from individually provisioned compute destinations.
-  const name = (id: string) => (/^site-[a-f0-9]{32}$/.test(id) ? linked?.name ?? "os-" + id : machineName(id));
+  const name = (id: string) => (/^site-[a-f0-9]{32}$/.test(id) ? workerScriptName(id, linked?.name) : machineName(id));
   const script = (id: string) => base + "/scripts/" + name(id);
   const subdomain = async () => {
     const result = await cloudflareFetch<{ subdomain: string }>(token, base + "/subdomain");

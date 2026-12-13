@@ -12,6 +12,7 @@ import type { NewService } from "./service.repo";
 import { personalAccessTokenGrant } from "../schema/personal-access-token-grant";
 import { personalAccessToken } from "../schema/personal-access-token";
 import { assertCloudWorkspacePlacement } from "./cloud-workspace.repo";
+import { assertWorkerAvailable, reserveWorker, workerOwners } from "./worker-ownership";
 import { projectWorkspaceScope } from "./workspace-scope";
 import { assertProjectSwapResources } from "./service-swap-resources";
 import { assertProjectConfigurationWritable, withProjectConfigurationWrite } from "./project-work-admission";
@@ -500,6 +501,14 @@ export function createProjectRepo(db: Database, encryption: ConfigurationEncrypt
         );
     },
 
+    workerOwners(org: string, account: string) {
+      return workerOwners(db, org, account);
+    },
+
+    assertWorkerAvailable(org: string, account: string, name: string, except?: string) {
+      return assertWorkerAvailable(db, org, account, name, except);
+    },
+
     async providerImportIds(organizationId: string) {
       return db
         .select({ id: project.id, identity: sql<string>`${project.providerImport}->>'identity'` })
@@ -620,10 +629,11 @@ export function createProjectRepo(db: Database, encryption: ConfigurationEncrypt
       const id = providedId ?? generateId("proj");
       const row = { id, ...rest };
       let inserted: Project;
-      if (access || row.workspaceId || row.serverId) {
+      if (access || row.workspaceId || row.serverId || row.cloudflareRelease || row.providerImport?.kind === "worker") {
         // A create-only credential must acquire access in the same commit as
         // its new project. A revoked/missing token rolls back the project too.
         await db.transaction(async tx => {
+          await reserveWorker(tx, row);
           await assertCloudWorkspacePlacement(tx, row);
           if (access) {
           const [token] = await tx.select().from(personalAccessToken)
@@ -704,6 +714,7 @@ export function createProjectRepo(db: Database, encryption: ConfigurationEncrypt
       let inserted: Project;
 
       await db.transaction(async (tx) => {
+        await reserveWorker(tx, projectRow);
         const link = projectRow.providerImport;
         if (link?.clusterIdentity && link.ecs) {
           // Different subsets of one cluster have different project identities.

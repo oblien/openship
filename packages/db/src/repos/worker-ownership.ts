@@ -1,0 +1,61 @@
+import { and, eq, isNotNull, isNull, or, sql } from "drizzle-orm";
+import { ConflictError } from "@repo/core";
+import { workerProjectKey, workerScriptName } from "@repo/core/cloudflare-worker";
+import type { Database, DatabaseTransaction } from "../connection";
+import { credential, organization, project } from "../schema";
+import type { NewProject } from "./project.repo";
+
+type Owner = { id: string; kind: "git" | "import" };
+
+// The account, not the credential row, identifies a Cloudflare namespace.
+// Derive claims from the projects themselves so legacy rows participate and
+// unlinking or deleting a project cannot leave a stale reservation behind.
+export async function workerOwners(db: Database | DatabaseTransaction, org: string, account: string) {
+  const rows = await db.select({
+    id: project.id,
+    linked: sql<string | null>`${project.cloudflareRelease}->'linkedWorker'->>'name'`,
+    imported: sql<string | null>`${project.providerImport}->>'name'`,
+  }).from(project)
+    .innerJoin(credential, eq(credential.id,
+      sql<string>`coalesce(${project.cloudflareCredentialId}, ${project.importCredentialId})`))
+    .where(and(
+      eq(project.organizationId, org), isNull(project.deletedAt),
+      eq(credential.organizationId, org), eq(credential.provider, "cloudflare"),
+      sql`${credential.publicFields}->>'accountId' = ${account}`,
+      or(isNotNull(project.cloudflareRelease), sql`${project.providerImport}->>'kind' = 'worker'`),
+    ));
+  const owners = new Map<string, Owner[]>();
+  for (const { id, linked, imported } of rows) {
+    const name = imported ?? workerScriptName(workerProjectKey(id), linked ?? undefined);
+    const list = owners.get(name) ?? [];
+    list.push({ id, kind: imported ? "import" : "git" });
+    owners.set(name, list);
+  }
+  return owners;
+}
+
+export async function assertWorkerAvailable(
+  db: Database | DatabaseTransaction, org: string, account: string, name: string, except?: string,
+) {
+  const owners = (await workerOwners(db, org, account)).get(name);
+  if (owners?.some((owner) => owner.id !== except))
+    throw new ConflictError("Another project controls this Cloudflare Worker. Open that project or unlink the import first.");
+}
+
+export async function reserveWorker(tx: DatabaseTransaction, row: NewProject & { id: string }) {
+  const imported = row.providerImport?.kind === "worker" ? row.providerImport : undefined;
+  const release = row.cloudflareRelease;
+  if (!release && !imported) return;
+  const org = row.organizationId;
+  // Both project creation paths hold the same lock through insertion. A
+  // concurrent claim via a second credential must wait for the first commit.
+  await tx.select({ id: organization.id }).from(organization)
+    .where(eq(organization.id, org)).for("no key update");
+  const [connection] = await tx.select({ fields: credential.publicFields }).from(credential)
+    .where(and(eq(credential.id, (release ?? imported!).credentialId),
+      eq(credential.organizationId, org), eq(credential.provider, "cloudflare"))).for("share");
+  const account = connection?.fields.accountId;
+  if (!account) throw new ConflictError("Refresh the Cloudflare connection.");
+  const name = imported?.name ?? workerScriptName(workerProjectKey(row.id), release?.linkedWorker?.name);
+  await assertWorkerAvailable(tx, org, account, name);
+}

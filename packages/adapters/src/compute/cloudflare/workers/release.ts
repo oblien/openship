@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
+import { workerProjectKey as key } from "@repo/core/cloudflare-worker";
 import { createHash } from "node:crypto";
 import { AppError, eventIdentity, managedDestination, sameManagedDestination, isValidCustomHostname, isWildcardHostname } from "@repo/core";
 import type { WorkerEventApproval, WorkerStorageBinding, WorkerPublicationProgress, WorkerChange } from "@repo/core";
@@ -15,7 +16,6 @@ import { servingVersion, workerDelivery } from "./delivery";
 import type { WorkerAlias, WorkerDomainAccess, WorkerTransport } from "./index";
 
 const digest = (value: string) => createHash("sha256").update(value).digest("hex").slice(0, 32);
-const key = (project: string) => "site-" + digest(project);
 const releaseTag = (deploymentId: string) => "openship-rev-" + digest(deploymentId);
 const pendingDomain = "openship-pending-domain-";
 const domainTag = (alias: WorkerAlias) =>
