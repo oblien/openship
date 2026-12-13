@@ -712,10 +712,13 @@ async function executeServerDeploy(phase: DeployPhaseInputs, deployConfig: Deplo
   const usesHostLoopback = phase.effectiveTarget !== "cloud" || runtime.name === "bare"
     ? usesHostLoopbackUpstream(routeStrategy, runtime) : false;
 
-  // Pages/file serving has no process to watch. Managed Cloud containers do,
-  // including workers and private apps that have no public HTTP endpoint.
+  // Pages/file serving has no process to watch. Every container deploy does,
+  // including workers and private apps that have no public HTTP endpoint, on
+  // Cloud and self-hosted/remote targets alike (#2041: a restart-looping
+  // container on a remote server was published as ready because only Cloud
+  // armed the watch).
   const readinessGate = resolveReadinessGate(project.readiness, {
-    managedCloud: phase.effectiveTarget === "cloud" && !isStaticFileServe,
+    requireStartupVerification: !isStaticFileServe,
   });
   // Failures the gate chose to WARN about (onFailure: "warn"), folded into the
   // deploy's action-required warning alongside routing issues.

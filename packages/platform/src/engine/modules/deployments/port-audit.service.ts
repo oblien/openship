@@ -62,6 +62,15 @@ export async function auditPorts(
         logger.log(`Port check: port ${port} is listening.\n`, "info");
       } else if (probe.checked) {
         logger.log(`Port check: nothing is listening on port ${port} inside the deployment.\n`, "warn");
+      } else {
+        // Inconclusive is not "fine": a restarting container has no live
+        // process to exec into, so this is often the crash loop's only trace
+        // in the log. Say so instead of ending the deploy log in silence.
+        logger.log(
+          `Port check: could not probe port ${port} inside the deployment ` +
+            `(no live process answered) — if the app is not serving, check its container logs.\n`,
+          "warn",
+        );
       }
       results.push({
         port,

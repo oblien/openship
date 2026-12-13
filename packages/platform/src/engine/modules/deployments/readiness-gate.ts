@@ -1,7 +1,8 @@
 /**
  * Shared deployment verification policy for single apps and Compose services.
- * Managed Cloud containers always get a startup watch. TCP/HTTP probes remain
- * opt-in, with their own warning/failure policy. Other targets remain opt-in.
+ * Container deployments always get a startup watch (Cloud, self-hosted, and
+ * remote alike — a restart loop is a failed deploy on every target). TCP/HTTP
+ * probes remain opt-in, with their own warning/failure policy.
  */
 
 import { SYSTEM } from "@repo/core";
@@ -41,10 +42,11 @@ function secondsToMs(seconds: number | undefined, fallbackMs: number): number {
 /** Resolve optional probes and the target's minimum startup verification. */
 export function resolveReadinessGate(
   config: OpenshipReadiness | null | undefined,
-  options: { managedCloud?: boolean } = {},
+  options: { requireStartupVerification?: boolean } = {},
 ): ResolvedReadinessGate {
   const probeEnabled = config?.enabled === true;
-  const stabilizationEnabled = options.managedCloud === true || config?.stabilization === true;
+  const stabilizationEnabled =
+    options.requireStartupVerification === true || config?.stabilization === true;
   const onFailure = config?.onFailure === "fail" ? "fail" : "warn";
   const requestedWindow = secondsToMs(
     config?.stabilizationSeconds,
@@ -60,10 +62,10 @@ export function resolveReadinessGate(
     },
     stabilization: {
       enabled: stabilizationEnabled,
-      windowMs: options.managedCloud
+      windowMs: options.requireStartupVerification
         ? Math.max(SYSTEM.DEPLOYMENTS.STABILIZE_WINDOW_MS, requestedWindow)
         : requestedWindow,
-      onFailure: options.managedCloud ? "fail" : onFailure,
+      onFailure: options.requireStartupVerification ? "fail" : onFailure,
     },
     // "warn" unless the project explicitly asked for a veto. Defaulting to "fail"
     // here would quietly restore the old behaviour for anyone who enabled a probe
