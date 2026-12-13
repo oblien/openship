@@ -381,7 +381,7 @@ function runtime() {
     capabilities: new Set(["prebuiltImage", "deploy", "containerIp", "releaseCommand"]),
     supports(capability: string): boolean {
       return capability === "prebuiltImage" || capability === "deploy" || capability === "containerIp" || capability === "releaseCommand" ||
-        (capability === "dockerHost" && this.name === "docker") ||
+        ((capability === "dockerHost" || capability === "stabilityProbe") && this.name === "docker") ||
         (capability === "clusterStatus" && ["kubernetes", "swarm"].includes(this.name));
     },
     prepareImage: (...args: unknown[]) => mocks.prepareImage(...args),
@@ -2211,11 +2211,35 @@ describe("single-app prebuilt release-image pipeline", () => {
       expect(executor.forwardPort).not.toHaveBeenCalled();
     });
 
-    it("rechecks Docker if the published port could not be inspected", async () => {
+    it("holds the old route when SSH inspection fails before cutover", async () => {
       useTarget("server", serverExecutor(vi.fn()));
       const { env, containerId, config } = await captureEnvironment({});
-      await env.healthCheck!(containerId, config);
+      vi.mocked(verifyDeployedContainers).mockImplementationOnce(async (_runtime, _targets, _logger, opts) => {
+        opts?.onUnverified?.("SSH connection lost");
+        return [];
+      });
+      await expect(env.healthCheck!(containerId, config)).rejects.toThrow("SSH connection lost");
+    });
+
+    it("keeps a verified deployment if a later inspection loses the host connection", async () => {
+      useTarget("server", serverExecutor(vi.fn()));
       vi.mocked(auditPorts).mockResolvedValueOnce([{ port: 8080, checked: false, listening: false }]);
+      const { env, containerId, config } = await captureEnvironment({});
+      await env.healthCheck!(containerId, config);
+      vi.mocked(verifyDeployedContainers).mockImplementationOnce(async (_runtime, _targets, _logger, opts) => {
+        opts?.onUnverified?.("SSH connection lost");
+        return [];
+      });
+      await expect(env.verifyPublished(containerId, config, [])).resolves.toBeUndefined();
+      expect(verifyDeployedContainers).toHaveBeenLastCalledWith(resolvedRuntime, expect.anything(),
+        expect.anything(), expect.objectContaining({ windowMs: 0 }));
+    });
+
+    it("rechecks Docker if the published port could not be inspected", async () => {
+      useTarget("server", serverExecutor(vi.fn()));
+      vi.mocked(auditPorts).mockResolvedValueOnce([{ port: 8080, checked: false, listening: false }]);
+      const { env, containerId, config } = await captureEnvironment({});
+      await env.healthCheck!(containerId, config);
       vi.mocked(verifyDeployedContainers).mockResolvedValueOnce([
         { verdict: { ok: false }, detail: "Container exited during publication" } as never,
       ]);

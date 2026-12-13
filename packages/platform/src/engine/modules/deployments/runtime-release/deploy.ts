@@ -360,8 +360,9 @@ function buildDeployEnvironment(
 
   // Keep the previous release available throughout the Docker startup watch.
   // Cloud publishes its preview URLs first and retains its own recovery path.
-  const beforeRouting = isHostDockerProcess(phase);
-  const stabilize = (containerId: string) => async (windowMs: number) => {
+  const beforeRouting = readinessGate.stabilization.required && effectiveTarget !== "cloud";
+  const log = (message: string, level?: "info" | "warn") => logger.log(`${message}\n`, level ?? "info");
+  const stabilize = async (containerId: string, windowMs: number, stage: "before-routing" | "published") => {
     let unverified: string | undefined;
     const [finding] = await verifyDeployedContainers(
       runtime,
@@ -370,7 +371,9 @@ function buildDeployEnvironment(
       { windowMs, onUnverified: (detail) => { unverified = detail; } },
     );
     if (unverified) {
-      if (beforeRouting) return unverified;
+      // Before cutover we can retain the incumbent. After publication a
+      // transport failure alone is not evidence that the process crashed.
+      if (stage === "before-routing") return unverified;
       onReadinessWarning(unverified);
     }
     if (finding && !finding.verdict.ok) return finding.detail;
@@ -389,7 +392,7 @@ function buildDeployEnvironment(
       : (containerId, cfg) =>
           runReadinessGate({
             gate: readinessGate,
-            stabilize: beforeRouting ? stabilize(containerId) : undefined,
+            stabilize: beforeRouting ? (windowMs) => stabilize(containerId, windowMs, "before-routing") : undefined,
             // Non-local probes must support the target's transport. Static-output
             // checks always do; running-process checks support Server targets.
             probe:
@@ -398,11 +401,10 @@ function buildDeployEnvironment(
                 : undefined,
             probeSkippedReason: serve.readiness
               ? `Readiness: skipped — dialing the app's port only works for a local ` +
-                `target (this deploy targets "${effectiveTarget}"). Turn on the ` +
-                `restart-loop watch to cover remote targets.`
+                `target (this deploy targets "${effectiveTarget}").`
               : undefined,
             onWarn: onReadinessWarning,
-            log: (message, level) => logger.log(`${message}\n`, level ?? "info"),
+            log,
           }),
     verifyPublished: async (containerId, _cfg, urls) => {
       await beginDeploymentVerification(phase.dep, logger, urls);
@@ -411,17 +413,17 @@ function buildDeployEnvironment(
         // publication. Inspect it while the previous release is still retained.
         const checks = await deps.auditPublishedPorts(containerId);
         if (checks.some(check => !check.checked)) {
-          const failure = await stabilize(containerId)(0);
+          const failure = await stabilize(containerId, 0, "published");
           if (failure) throw new Error(failure);
         }
         return;
       }
+      // Any optional port probe already ran in healthCheck.
       await runReadinessGate({
-        gate: { ...readinessGate, probe: { ...readinessGate.probe, enabled: false } },
-        // A static release is files, not a process; it has no restart loop.
-        stabilize: containerId.includes("/") ? undefined : stabilize(containerId),
+        gate: readinessGate,
+        stabilize: (windowMs) => stabilize(containerId, windowMs, "published"),
         onWarn: onReadinessWarning,
-        log: (message, level) => logger.log(`${message}\n`, level ?? "info"),
+        log,
       });
     },
     restorePublishedRoutes: project.activeDeploymentId
@@ -670,12 +672,6 @@ async function executeReleasePhase(phase: DeployPhaseInputs, config: DeployConfi
   });
 }
 
-function isHostDockerProcess(phase: DeployPhaseInputs): boolean {
-  return phase.runtime.name === "docker" &&
-    (phase.effectiveTarget === "server" || phase.effectiveTarget === "local") &&
-    phase.deployRouting.deployMode !== "static-file-serve";
-}
-
 /** Server deploy via runDeployPipeline (VM / Docker / Bare). Handles static-self-hosted too. */
 async function executeServerDeploy(phase: DeployPhaseInputs, deployConfig: DeployConfig): Promise<void> {
   const {
@@ -740,7 +736,7 @@ async function executeServerDeploy(phase: DeployPhaseInputs, deployConfig: Deplo
 
   // Workers and private containers also need a watch even without a public port.
   const readinessGate = resolveReadinessGate(project.readiness, {
-    requireStartupVerification: isHostDockerProcess(phase) || (phase.effectiveTarget === "cloud" && !isStaticFileServe),
+    runtime, cloudHosted: phase.effectiveTarget === "cloud", staticFiles: isStaticFileServe,
   });
   // Failures the gate chose to WARN about (onFailure: "warn"), folded into the
   // deploy's action-required warning alongside routing issues.
@@ -1160,19 +1156,15 @@ async function executeServerDeploy(phase: DeployPhaseInputs, deployConfig: Deplo
     }
   }
 
-  const auditedPorts = Array.from(
-    new Set(
-      (deployConfig.publicEndpoints && deployConfig.publicEndpoints.length > 0
-        ? deployConfig.publicEndpoints
-        : [{ port: deployConfig.port }]
-      )
-        .map((endpoint) => endpoint.port ?? deployConfig.port)
-        .filter((port): port is number => Number.isFinite(port)),
-    ),
-  );
-  let publishedPorts: Awaited<ReturnType<typeof auditPorts>> | undefined;
-  const auditPublishedPorts = async (id: string) => {
-    publishedPorts = await auditPorts(runtime, id, auditedPorts, logger);
+  // The port auditor owns filtering and deduplication. Read each container
+  // once, whether the result is needed at publication or only for metadata.
+  const ports = deployConfig.publicEndpoints?.length
+    ? deployConfig.publicEndpoints.map(({ port }) => port ?? deployConfig.port)
+    : [deployConfig.port];
+  let publishedPorts: ReturnType<typeof auditPorts> | undefined;
+  const auditPublishedPorts = (id: string) => {
+    if (isStaticFileServe || isWorker) return Promise.resolve([]);
+    publishedPorts ??= auditPorts(runtime, id, ports, logger);
     return publishedPorts;
   };
 
@@ -1573,9 +1565,7 @@ async function executeServerDeploy(phase: DeployPhaseInputs, deployConfig: Deplo
   }
 
   // Host Docker already audited before retiring the previous release.
-  const portCheck = publishedPorts ?? (isStaticFileServe || !deployResult.containerId
-    ? []
-    : await auditPublishedPorts(deployResult.containerId));
+  const portCheck = deployResult.containerId ? await auditPublishedPorts(deployResult.containerId) : [];
 
   // The file-side twin, for the case that HAS no port: a static site 404s when the
   // edge's `root` doesn't resolve to something servable, and until this ran the

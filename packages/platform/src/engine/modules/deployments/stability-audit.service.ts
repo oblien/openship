@@ -10,10 +10,8 @@
  * lines already folded in — so the failure is diagnosable from the deployment
  * record instead of needing an SSH round-trip to the box.
  *
- * Advisory about ITS OWN failures, decisive about the workload's: a runtime that
- * can't be sampled (no probe, unreachable host) yields NO finding, so an
- * unverifiable deploy behaves exactly as it did before this existed. Only a
- * conclusive reading fails a service.
+ * An unavailable inspection yields no finding. Callers use onUnverified to
+ * withhold a pending route switch or warn about an already published service.
  */
 
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
