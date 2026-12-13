@@ -21,6 +21,7 @@ it("separates cf requirements from build values and translates event settings", 
   expect(settings.vars).toEqual({ STAGE: "staging" });
   expect(JSON.stringify(requirements)).not.toContain("staging");
   expect(requirements.secrets).toEqual(["KEY"]);
+  expect(requirements.bindings).toEqual([{ name: "STAGE", type: "plain_text" }, { name: "FILES", type: "assets" }]);
   expect(requirements.storage.map(s => s.kind)).toEqual(["R2", "D1", "KV"]);
   expect(requirements.events).toMatchObject({
     queues: { producers: [{ binding: "JOBS", queue: "orders" }], consumers: [{ queue: "orders", max_batch_size: 5 }] },

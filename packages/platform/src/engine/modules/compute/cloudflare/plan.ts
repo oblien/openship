@@ -16,6 +16,7 @@ const text = (value: unknown) =>
 
 function review(base: Section, environment: string, selected: Section): Plan {
   const resources: WorkerResource[] = [];
+  const declared: NonNullable<Plan["bindings"]> = [];
   const invalid = new Set<string>();
   const conflicts = new Set<string>();
   const unsupported = new Set<string>();
@@ -32,8 +33,10 @@ function review(base: Section, environment: string, selected: Section): Plan {
   if (!text(selected.compatibility_date ?? base.compatibility_date)) invalid.add("compatibility_date");
   if (object(selected.vars)) {
     for (const name of Object.keys(selected.vars)) {
-      if (WORKER_VARIABLE_NAME.test(name)) bind(name);
-      else invalid.add("vars");
+      if (WORKER_VARIABLE_NAME.test(name)) {
+        bind(name);
+        declared.push({ name, type: typeof selected.vars[name] === "string" ? "plain_text" : "json" });
+      } else invalid.add("vars");
     }
   } else if (selected.vars !== undefined) invalid.add("vars");
   const assets = selected.assets ?? base.assets;
@@ -42,8 +45,10 @@ function review(base: Section, environment: string, selected: Section): Plan {
     if (object(assets)) {
       for (const key of Object.keys(assets)) if (!assetKeys.has(key)) unsupported.add("assets." + key);
       const binding = text(assets.binding);
-      if (binding && binding === assets.binding && WORKER_VARIABLE_NAME.test(binding)) bind(binding);
-      else if (assets.binding !== undefined) invalid.add("assets.binding");
+      if (binding && binding === assets.binding && WORKER_VARIABLE_NAME.test(binding)) {
+        bind(binding);
+        declared.push({ name: binding, type: "assets" });
+      } else if (assets.binding !== undefined) invalid.add("assets.binding");
     }
   }
 
@@ -127,7 +132,7 @@ function review(base: Section, environment: string, selected: Section): Plan {
       }
     }
   }
-  return { environment, resources, ...(events && { events }), unsupported: [...unsupported].sort(),
+  return { environment, resources, ...(declared.length && { bindings: declared }), ...(events && { events }), unsupported: [...unsupported].sort(),
     invalid: [...invalid].sort(), conflicts: [...conflicts].sort() };
 }
 
@@ -171,6 +176,7 @@ export function reviewCliRequirements(
   for (const { kind, binding, sourceName: name, sourceId: id } of input.storage) {
     plan.resources.push({ kind, binding, name, id, action: id || (name && kind === "R2") ? "reference" : "create" });
   }
+  if (input.bindings.length) plan.bindings = input.bindings;
   if (input.secrets.length) plan.requiredSecrets = input.secrets;
   return { file: "cloudflare.config.ts", environments: [plan] };
 }

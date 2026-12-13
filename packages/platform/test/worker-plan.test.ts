@@ -208,3 +208,12 @@ it("matches every change to inheritance with one admin decision and a fixed Work
     ...next, linkedWorker: { ...next.linkedWorker, name: "another" },
   } })).toThrow();
 });
+
+it("reviews linked variable and asset types without returning values", () => {
+  const plan = scan(JSON.stringify({ ...entry, vars: { TEXT: "hidden", JSON_DATA: { sensitive: "hidden" } },
+    assets: { directory: "public", binding: "FILES" } }));
+  expect(plan.environments[0].bindings).toEqual([
+    { name: "TEXT", type: "plain_text" }, { name: "JSON_DATA", type: "json" }, { name: "FILES", type: "assets" },
+  ]);
+  expect(JSON.stringify(plan)).not.toContain("hidden");
+});

@@ -140,9 +140,13 @@ export function readCliWorker(raw: unknown, mode = "") {
   }
   const assets = object(worker.assets ?? {}, ["htmlHandling", "notFoundHandling", "runWorkerFirst"]);
   if (!output.assets && (assetBinding || worker.assets)) throw new WorkerOutputError("Worker assets are missing.");
+  // Project only the names and the types the publisher will actually send.
+  const bindings: { name: string; type: "plain_text" | "json" | "assets" }[] =
+    Object.entries(vars).map(([name, value]) => ({ name, type: typeof value === "string" ? "plain_text" : "json" }));
+  if (assetBinding) bindings.push({ name: assetBinding, type: "assets" });
   return {
     main, modules, partial,
-    requirements: { storage, events: Object.keys(events).length ? events : undefined, secrets },
+    requirements: { storage, events: Object.keys(events).length ? events : undefined, secrets, bindings },
     settings: {
       vars, compatibilityDate: worker.compatibilityDate, compatibilityFlags: worker.compatibilityFlags ?? [],
       observability: observability(worker.observability),

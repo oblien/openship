@@ -45,6 +45,10 @@ export const WorkerPlanSchema = Type.Object({
   environments: Type.Array(Type.Object({
     events: Type.Optional(WorkerEventsSchema),
     requiredSecrets: Type.Optional(Type.Array(Type.String())),
+    bindings: Type.Optional(Type.Array(Type.Object({
+      name: Type.String(),
+      type: Type.Union([Type.Literal("plain_text"), Type.Literal("json"), Type.Literal("assets")]),
+    }, { additionalProperties: false }))),
     environment: Type.String(),
     resources: Type.Array(WorkerResourceSchema),
     unsupported: Type.Array(Type.String()),
