@@ -1,5 +1,9 @@
 {
   "workerPlan": {
+    "clearChoices": "Seçimleri temizle",
+    "changeWarning": "Değişiklikleri inceleyin. Kaldırılan depolama Cloudflare üzerinde kalır. Tüketici değişiklikleri işlemeyi kesintiye uğratabilir.",
+    "approveChanges": "Değişiklikleri onayla",
+    "undoChanges": "Geri al",
     "linkWorker": "Mevcut Worker bağla",
     "newWorker": "Yeni Worker dağıt",
     "matchBindings": "Etkin bağlamaları eşleştirin",

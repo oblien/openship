@@ -1,5 +1,9 @@
 {
   "workerPlan": {
+    "clearChoices": "Effacer la sélection",
+    "changeWarning": "Vérifiez les modifications. Le stockage dissocié reste dans Cloudflare. Modifier les consommateurs peut interrompre le traitement.",
+    "approveChanges": "Approuver",
+    "undoChanges": "Annuler les modifications",
     "linkWorker": "Connecter un Worker existant",
     "newWorker": "Déployer un nouveau Worker",
     "matchBindings": "Faites correspondre les liaisons actives",

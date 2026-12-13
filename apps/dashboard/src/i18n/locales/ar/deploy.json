@@ -1,5 +1,9 @@
 {
   "workerPlan": {
+    "clearChoices": "مسح الاختيارات",
+    "changeWarning": "راجع التغييرات. يبقى التخزين في Cloudflare بعد إلغاء الربط. قد يؤدي تغيير المستهلكين إلى انقطاع المعالجة.",
+    "approveChanges": "الموافقة على التغييرات",
+    "undoChanges": "التراجع عن التغييرات",
     "linkWorker": "ربط Worker موجود",
     "newWorker": "نشر Worker جديد",
     "matchBindings": "طابق الارتباطات الحالية",

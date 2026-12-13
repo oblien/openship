@@ -1,5 +1,9 @@
 {
   "workerPlan": {
+    "clearChoices": "清空选择",
+    "changeWarning": "请检查更改。解除绑定的存储将保留在 Cloudflare 中。更改消费者可能导致处理中断。",
+    "approveChanges": "批准更改",
+    "undoChanges": "撤销更改",
     "linkWorker": "连接现有 Worker",
     "newWorker": "部署新 Worker",
     "matchBindings": "请匹配现有绑定",

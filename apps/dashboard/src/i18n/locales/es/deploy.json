@@ -1,5 +1,9 @@
 {
   "workerPlan": {
+    "clearChoices": "Borrar selección",
+    "changeWarning": "Revisa los cambios. El almacenamiento desvinculado permanece en Cloudflare. Cambiar consumidores puede interrumpir el procesamiento.",
+    "approveChanges": "Aprobar cambios",
+    "undoChanges": "Deshacer cambios",
     "linkWorker": "Conectar un Worker existente",
     "newWorker": "Desplegar un nuevo Worker",
     "matchBindings": "Haz coincidir estos enlaces activos",

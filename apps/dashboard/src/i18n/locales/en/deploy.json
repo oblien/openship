@@ -1,5 +1,9 @@
 {
   "workerPlan": {
+    "clearChoices": "Clear selections",
+    "changeWarning": "Review these deployment changes. Removed storage stays in Cloudflare. Changing consumers can interrupt processing.",
+    "approveChanges": "Approve changes",
+    "undoChanges": "Undo changes",
     "linkWorker": "Connect an existing Worker",
     "newWorker": "Deploy a new Worker",
     "matchBindings": "Match these live bindings before connecting",

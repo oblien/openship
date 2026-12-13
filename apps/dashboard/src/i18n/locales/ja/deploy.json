@@ -1,5 +1,9 @@
 {
   "workerPlan": {
+    "clearChoices": "選択をクリア",
+    "changeWarning": "変更を確認してください。解除したストレージは Cloudflare に残ります。コンシューマーの変更で処理が中断する場合があります。",
+    "approveChanges": "変更を承認",
+    "undoChanges": "変更を取り消す",
     "linkWorker": "既存の Worker を接続",
     "newWorker": "新しい Worker をデプロイ",
     "matchBindings": "既存のバインディングと一致させてください",

@@ -1,5 +1,9 @@
 {
   "workerPlan": {
+    "clearChoices": "Сбросить выбор",
+    "changeWarning": "Проверьте изменения. Хранилище останется в Cloudflare. Изменения потребителей могут прервать обработку.",
+    "approveChanges": "Подтвердить изменения",
+    "undoChanges": "Отменить изменения",
     "linkWorker": "Подключить существующий Worker",
     "newWorker": "Развернуть новый Worker",
     "matchBindings": "Сопоставьте действующие привязки",
