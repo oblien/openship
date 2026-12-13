@@ -202,15 +202,9 @@ export type ComposeGpuConfig = Pick<ComposeAdvanced, "gpus" | "runtime">;
  *                         a restart loop. It is the only one that can hold up — or
  *                         veto — a deploy.
  *
- * EVERYTHING HERE IS OFF BY DEFAULT, and that is the point. Omit the block and a
- * deploy does no post-start waiting whatsoever: activate → route → ready. The
- * pipeline still runs *advisory* probes once the deploy is live (`auditPorts` →
- * `meta.portCheck`, `auditStaticOutput` → `meta.outputCheck`, both re-runnable on
- * demand), so "is it listening?" and "will it 404?" are answered without a gate
- * that can delay or fail a working deploy.
- *
- * Turn these on when you want the deploy itself to refuse to go green — e.g. a
- * release pipeline that must not advance on a broken build.
+ * Docker and managed Cloud automatically check container stability. A
+ * confirmed crash fails startup even when the optional TCP/HTTP probe is
+ * disabled or configured to warn. Static releases have no process to watch.
  *
  * Settable per PROJECT (the project's `readiness` column) and per compose SERVICE
  * (`service.advanced.readiness`, which overrides the project's for that service).
@@ -235,13 +229,13 @@ export type OpenshipReadiness = {
   /**
    * Watch the container for a restart loop before reporting ready. Independent of
    * `enabled` — this reads the runtime (so it also covers remote/SSH targets)
-   * rather than dialing anything. `false`/absent ⇒ not watched.
+   * rather than dialing anything. Cannot disable automatic startup checks.
    */
   stabilization?: boolean;
   /** How long to watch for a restart loop. Default 15. */
   stabilizationSeconds?: number;
   /**
-   * What a failed check does.
+   * What a failed optional check does.
    *   "warn" (default) — the deploy stays `ready` and carries an
    *                      action-required warning. Never destroys anything.
    *   "fail"           — the deploy fails and reverts to the previous

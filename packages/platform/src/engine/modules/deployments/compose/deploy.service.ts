@@ -3777,7 +3777,7 @@ async function deployComposeServicesCore(
             svc.id,
             resolveReadinessGate(
               (svc.advanced as ComposeAdvanced | null)?.readiness ?? project.readiness,
-              { managedCloud: cloudHosted },
+              { runtime, cloudHosted },
             ),
           );
         }
@@ -4104,10 +4104,9 @@ async function deployComposeServicesCore(
   // service inline as it was created would fail the deploy for a stack that
   // converges seconds later. Watching them together, after the stack is whole,
   // separates "bouncing hard" from "waited, then settled".
-  // Cloud startup verification is automatic for every started container.
-  // Optional service readiness overrides project readiness, but cannot turn a
-  // confirmed Cloud crash into a successful service. Check the complete stack
-  // together so services have a chance to settle after their peers start.
+  // Docker and Cloud automatically verify every started container.
+  // A confirmed startup crash fails the service. Once services are live,
+  // a lost inspection channel is reported without destroying a healthy stack.
   const watched = stabilityTargets.filter(
     (t) => t.serviceId && readinessByServiceId.get(t.serviceId)?.stabilization.enabled,
   );
