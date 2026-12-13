@@ -44,6 +44,7 @@ export const WorkerPlanSchema = Type.Object({
   error: Type.Optional(Type.Union([Type.Literal("ambiguous"), Type.Literal("invalid")])),
   environments: Type.Array(Type.Object({
     events: Type.Optional(WorkerEventsSchema),
+    requiredSecrets: Type.Optional(Type.Array(Type.String())),
     environment: Type.String(),
     resources: Type.Array(WorkerResourceSchema),
     unsupported: Type.Array(Type.String()),

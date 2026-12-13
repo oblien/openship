@@ -137,7 +137,7 @@ export function workerPlan(files: readonly { name: string; type?: string }[], co
   const matches = WORKER_CONFIG_FILES.filter(file => files.some(f => f.type !== "dir" && f.name === file));
   const file = matches[0];
   if (files.some(f => f.name === "cloudflare.config.ts" && f.type !== "dir"))
-    return { file: "cloudflare.config.ts", error: "invalid", environments: [] };
+    return { file: "cloudflare.config.ts", environments: [] };
   if (!file) return;
   if (matches.length > 1)
     return { file: matches.join(", "), error: "ambiguous", environments: [] };
@@ -158,4 +158,19 @@ export function workerPlan(files: readonly { name: string; type?: string }[], co
   } catch {
     return invalid;
   }
+}
+
+/** Convert only safe requirements, never config values, into the review model. */
+export function reviewCliRequirements(
+  input: Awaited<ReturnType<typeof import("@repo/adapters/compute").previewCloudflare>>,
+  mode = "",
+): WorkerPlan {
+  const section = input.events ?? {};
+  const plan = review({ main: "module", compatibility_date: "managed" }, mode, section as Section);
+  if (input.storage.length > 100) plan.invalid.push("bindings");
+  for (const { kind, binding, sourceName: name, sourceId: id } of input.storage) {
+    plan.resources.push({ kind, binding, name, id, action: id || (name && kind === "R2") ? "reference" : "create" });
+  }
+  if (input.secrets.length) plan.requiredSecrets = input.secrets;
+  return { file: "cloudflare.config.ts", environments: [plan] };
 }

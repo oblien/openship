@@ -41,6 +41,11 @@ describe("Cloudflare module Workers", () => {
     expect(result).toMatchObject({ stack: "cloudflare-worker", category: "backend", startCommand: "", installCommand: "" });
   });
 
+  it("detects programmatic Worker config without reading its code and prefers it after migration", () => {
+    for (const repo of [files("cloudflare.config.ts"), files("cloudflare.config.ts", "wrangler.toml", "vite.config.ts")])
+      expect(detectStack(repo, {}, { "cloudflare.config.ts": "throw Error('do not run')" }).stack).toBe("cloudflare-worker");
+  });
+
   it("keeps Node startup scripts out of Workers and leaves Next and asset-only apps alone", () => {
     const repo = files("wrangler.jsonc", "package.json", "src/");
     expect(detectStack(repo, { dependencies: { hono: "4" }, scripts: { start: "wrangler dev" } }))

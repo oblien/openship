@@ -255,7 +255,7 @@ const FRAMEWORK_RULES: FrameworkRule[] = [
   // Preserve framework-specific adapters and asset-only sites.
   {
     stack: "cloudflare-worker",
-    fileMatch: (fs) => !fs.has("cloudflare.config.ts") &&
+    fileMatch: (fs) => fs.has("cloudflare.config.ts") ||
       hasAnyRootMarker(STACKS["cloudflare-worker"].detection, fs),
     depMatch: (deps) => !deps.next && !deps.vinext && !deps["@opennextjs/cloudflare"],
   },
@@ -481,7 +481,7 @@ export function detectStack(
 
   for (const rule of FRAMEWORK_RULES) {
     const detection = (STACKS[rule.stack] as StackDefinition).detection;
-    if (rule.stack === "cloudflare-worker") {
+    if (rule.stack === "cloudflare-worker" && !fileSet.has("cloudflare.config.ts")) {
       // Assets-only Wrangler and Pages configurations may accompany another
       // framework. Only use the file marker alone when contents aren't available.
       const file = detection?.rootMarkers?.find(name => fc[name] !== undefined);
