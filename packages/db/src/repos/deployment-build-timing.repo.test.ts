@@ -87,6 +87,33 @@ it("fences Worker intent, upload confirmation and consumer receipts", async () =
   expect(await repo.recordWorkerProgress(id, "org1", attached, attached)).toBe(false);
 });
 
+it("returns a denied Worker change only while its reviewed deployment is still active", async () => {
+  const id = "denied-change";
+  await seed(id);
+  const previous = { credentialId: "cf-test", kind: "node" as const };
+  await db.insert(schema.project).values({
+    id, organizationId: "org1", groupId: id, name: "Denied", slug: id,
+    cloudflareRelease: previous, activeDeploymentId: "reviewed",
+  });
+  const change = {
+    previous, next: { ...previous, wranglerEnv: "blue" }, activeId: "reviewed",
+    versionId: "v1", revision: "before",
+  };
+  const lookup = async (stage: string, activeId = "reviewed", status: "failed" | "deploying" = "failed") => {
+    await repo.updateStatus(id, status, { meta: {
+      deployTarget: "cloudflare", cloudflareRelease: previous, workerChange: { ...change, activeId },
+      cloudflareProgress: { resource: "worker", revision: "after", stage },
+    } });
+    const saved = await repo.unfinishedWorkerConsumers("org1", id, "worker", "after");
+    return saved && "failedChange" in saved ? saved.failedChange : undefined;
+  };
+  expect(await lookup("unverified", "reviewed", "deploying")).toBeUndefined();
+  expect(await lookup("unverified")).toEqual(change);
+  expect(await lookup("unconfirmed")).toEqual(change);
+  expect(await lookup("unverified", "outdated")).toBeUndefined();
+  expect(await lookup("incomplete")).toBeUndefined();
+});
+
 it("limits unfinished consumer receipts to the original project, credential and revision", async () => {
   const id = "consumer-recovery";
   await seed(id);
