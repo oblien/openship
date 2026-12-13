@@ -1,7 +1,11 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { hasWorkerObjects, LINKABLE_WORKER_NAME, type CloudflareReleaseDestination } from "@repo/core";
+import {
+  hasWorkerObjects,
+  LINKABLE_WORKER_NAME,
+  type CloudflareReleaseDestination,
+} from "@repo/core";
 import { workerOwnerLabel } from "@/components/providers/worker-ownership";
 import type { CloudflareInventory, ExistingWorkerReview, WorkerPlan } from "@repo/contracts";
 import { useI18n } from "@/components/i18n-provider";

@@ -4,6 +4,21 @@ All notable changes to OpenShip. Versions follow [semver](https://semver.org).
 The in-app updater shows recommended and critical advisories from `release-advisories.json`.
 Runtime security notices use the signed feed published from `security-advisories.json`.
 
+## Unreleased
+
+### Cloudflare Workers
+
+- Deploy native Workers from Git on self-hosted OpenShip. Review a Wrangler
+  configuration or explicitly build a `cloudflare.config.ts` preview in Docker.
+- Connect existing D1 databases, KV namespaces, R2 buckets and queues. Review
+  schedules, consumers and supported Durable Object declarations before publishing.
+  Creating a storage resource during setup takes effect immediately in Cloudflare.
+- Link an eligible existing HTTP Worker to Git after reviewing its live version,
+  routes and bindings. OpenShip checks the approval before reserving the name
+  and again before replacing production code. Inherited secrets stay in
+  Cloudflare unless an administrator explicitly transfers or removes them.
+  For a read-only link, use **Import existing project**.
+
 ## 2.0.1
 
 **Recommended update.** Bring existing AWS and Cloudflare applications into
