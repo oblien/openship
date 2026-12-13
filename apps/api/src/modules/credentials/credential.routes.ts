@@ -50,6 +50,16 @@ r.post(
   ctrl.cloudflareInventory,
 );
 r.post(
+  "/:id/worker-review",
+  {
+    tag: "settings:admin",
+    body: CredentialResourceSchemas.workerReview.input,
+    mcpExcluded: "Connecting an existing Worker requires administrator access.",
+  },
+  requireRole("admin"),
+  ctrl.workerReview,
+);
+r.post(
   "/:id/worker-storage",
   {
     tag: "settings:admin",
