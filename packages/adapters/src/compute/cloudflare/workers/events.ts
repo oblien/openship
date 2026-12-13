@@ -6,12 +6,12 @@ import type { WorkerTransport } from "./index";
 import { workerStorage } from "./storage";
 
 const prefix = "openship-events-";
-const eventMarker = (approval: WorkerEventApproval) =>
+export const eventMarker = (approval: WorkerEventApproval) =>
   prefix + createHash("sha256").update(eventIdentity(approval)).digest("hex").slice(0, 32);
 
 const conflict = (message: string) => new AppError(message, 409, "WORKER_EVENT_CONFLICT");
 
-async function readSchedules(token: string, path: string) {
+export async function readSchedules(token: string, path: string) {
   const result = await cloudflareFetch<{ schedules: { cron: string }[] }>(token, path);
   if (!Array.isArray(result?.schedules)) throw conflict("Could not inspect Worker schedules.");
   return result.schedules;
@@ -25,14 +25,14 @@ export async function assertWorkerPausable(token: string, script: string, tags: 
   throw conflict("A temporary HTTP-only Worker cannot replace an event-driven Worker.");
 }
 
-interface Consumer {
+export interface Consumer {
   consumer_id: string;
   type: string;
   script_name?: string;
   settings?: Record<string, number>;
   dead_letter_queue?: string;
 }
-const settings = (row: WorkerConsumer) => Object.fromEntries(Object.entries({
+export const settings = (row: WorkerConsumer) => Object.fromEntries(Object.entries({
   batch_size: row.max_batch_size,
   max_wait_time_ms: row.max_batch_timeout === undefined ? undefined : row.max_batch_timeout * 1000,
   max_concurrency: row.max_concurrency,
@@ -63,7 +63,7 @@ export async function assertWorkerUnchanged(api: WorkerTransport, id: string, ex
     throw conflict("The Worker changed during cleanup. Review its ownership before retrying.");
 }
 
-/** A project owns one immutable event configuration. Tag it atomically with
+/** A revision owns one approved event configuration. Tag it atomically with
  * the uploaded revision so crash recovery can safely finish trigger setup. */
 export function workerEvents(
   api: WorkerTransport, id: string, tags: string[] | null, approval?: WorkerEventApproval,
@@ -71,6 +71,8 @@ export function workerEvents(
   journal?: PublicationJournal,
 ) {
   const previous = tags?.find(t => t.startsWith(prefix));
+  // A transition to no events keeps the explicit empty schedule proof.
+  if (!approval && previous === eventMarker(EMPTY_WORKER_SCHEDULE)) approval = EMPTY_WORKER_SCHEDULE;
   if (!approval) {
     if (previous) throw conflict("The Worker has event bindings outside the current project configuration.");
     return;
@@ -122,10 +124,12 @@ export function workerEvents(
     return true;
   }
 
-  async function preflight(ownership = tags) {
+  async function preflight(ownership = tags, retiring?: Set<string>) {
     await checkTargets();
-    for (const row of consumers) await consumer(row, ownership);
-    if (ownership && (schedules || consumers.length)) await scheduled();
+    for (const row of consumers) {
+      if (!retiring?.has(target(row.queue).id)) await consumer(row, ownership);
+    }
+    if (!retiring && ownership && (schedules || consumers.length)) await scheduled();
   }
 
   async function currentTags(revision: string) {
