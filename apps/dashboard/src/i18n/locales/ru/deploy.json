@@ -1,5 +1,8 @@
 {
   "workerPlan": {
+    "inventory": "Ресурсы Cloudflare",
+    "filter": "Фильтр по имени или ID",
+    "inventoryError": "Не удалось загрузить ресурсы. Проверьте права доступа.",
     "cliMode": "Режим Cloudflare",
     "previewHint": "Для предпросмотра cf build запускает код в изолированном контейнере без учётных данных Cloudflare.",
     "preview": "Просмотр ресурсов",

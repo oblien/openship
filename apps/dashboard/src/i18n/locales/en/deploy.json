@@ -1,5 +1,8 @@
 {
   "workerPlan": {
+    "inventory": "Cloudflare resources",
+    "filter": "Filter by name or ID",
+    "inventoryError": "Could not list these resources. Check account permissions.",
     "cliMode": "Cloudflare mode",
     "previewHint": "Run cf build in an isolated container to review this mode. Preview runs project code without Cloudflare credentials.",
     "preview": "Preview resources",

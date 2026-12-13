@@ -1,5 +1,8 @@
 {
   "workerPlan": {
+    "inventory": "Ressources Cloudflare",
+    "filter": "Filtrer par nom ou ID",
+    "inventoryError": "Liste indisponible. Vérifiez les permissions du compte.",
     "cliMode": "Mode Cloudflare",
     "previewHint": "cf build exécute le projet dans un conteneur isolé sans identifiants Cloudflare pour cet aperçu.",
     "preview": "Prévisualiser les ressources",

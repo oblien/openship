@@ -1,0 +1,69 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import type { CloudflareInventory, CloudflareInventoryRequest } from "@repo/contracts";
+import { credentialsApi } from "@/lib/api/credentials";
+import { useI18n } from "@/components/i18n-provider";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { ProviderSection } from "./ProviderLayout";
+
+type Kind = CloudflareInventoryRequest["kind"];
+const kinds = {
+  Worker: "Workers", D1: "D1", KV: "Workers KV", R2: "R2", Queue: "Queues",
+  DurableObject: "Durable Objects", Hyperdrive: "Hyperdrive", Vectorize: "Vectorize",
+  Workflow: "Workflows", Domain: "Workers · Custom Domains", Zone: "DNS · Zones",
+} satisfies Record<Kind, string>;
+
+export function CloudflareResources({ credentialId }: { credentialId: string }) {
+  const copy = useI18n().t.deploy.workerPlan;
+  const [kind, select] = useState<Kind>("Worker");
+  return (
+    <ProviderSection title={copy.inventory}>
+      <div className="space-y-3">
+        <select aria-label={copy.inventory} className="rounded-md border bg-background px-3 py-2 text-sm"
+          value={kind} onChange={event => select(event.target.value as Kind)}>
+          {Object.entries(kinds).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+        </select>
+        <Resources key={credentialId + ":" + kind} credentialId={credentialId} kind={kind} />
+      </div>
+    </ProviderSection>
+  );
+}
+
+function Resources({ credentialId, kind }: { credentialId: string; kind: Kind }) {
+  const copy = useI18n().t.deploy.workerPlan;
+  const [query, search] = useState("");
+  const [version, refresh] = useState(0);
+  const [items, show] = useState<CloudflareInventory["items"] | null>();
+  useEffect(() => {
+    let active = true;
+    credentialsApi.cloudflareInventory(credentialId, { kind }).then(
+      ({ data }) => { if (active) show(data.items); },
+      () => { if (active) show(null); },
+    );
+    return () => { active = false; };
+  }, [credentialId, kind, version]);
+
+  const matches = items?.filter(row =>
+    [row.name, row.worker, row.id].some(value => value?.toLowerCase().includes(query.trim().toLowerCase())));
+  return (
+    <div className="space-y-2 text-sm" aria-busy={items === undefined}>
+      <div className="flex gap-2">
+        <Input aria-label={copy.filter} placeholder={copy.filter} value={query} onChange={e => search(e.target.value)} />
+        <Button type="button" variant="secondary" disabled={items === undefined}
+          onClick={() => { show(undefined); refresh(v => v + 1); }}>{copy.refresh}</Button>
+      </div>
+      {items === null && <p role="alert">{copy.inventoryError}</p>}
+      {matches?.length === 0 && <p>{copy.empty}</p>}
+      <ul className="max-h-80 divide-y overflow-auto">
+        {matches?.map(row => (
+          <li key={row.id} className="break-all py-2">
+            <div>{row.name}{row.worker && " · " + row.worker}{row.managed && " · OpenShip"}</div>
+            {row.id !== row.name && <code className="text-xs text-muted-foreground">{row.id}</code>}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}

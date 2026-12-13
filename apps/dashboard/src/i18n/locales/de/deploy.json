@@ -1,5 +1,8 @@
 {
   "workerPlan": {
+    "inventory": "Cloudflare-Ressourcen",
+    "filter": "Nach Name oder ID filtern",
+    "inventoryError": "Ressourcen nicht verfügbar. Kontoberechtigungen prüfen.",
     "cliMode": "Cloudflare-Modus",
     "previewHint": "cf build führt den Projektcode für die Vorschau in einem isolierten Container ohne Cloudflare-Zugangsdaten aus.",
     "preview": "Ressourcen prüfen",

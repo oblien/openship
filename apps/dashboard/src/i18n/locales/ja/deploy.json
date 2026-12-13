@@ -1,5 +1,8 @@
 {
   "workerPlan": {
+    "inventory": "Cloudflare リソース",
+    "filter": "名前または ID で絞り込み",
+    "inventoryError": "リソース一覧を取得できません。アカウント権限を確認してください。",
     "cliMode": "Cloudflare モード",
     "previewHint": "プレビューでは、Cloudflare の認証情報を使用せずに隔離されたコンテナで cf build を実行します。",
     "preview": "リソースをプレビュー",

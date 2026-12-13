@@ -1,5 +1,8 @@
 {
   "workerPlan": {
+    "inventory": "Cloudflare kaynakları",
+    "filter": "Ada veya kimliğe göre filtrele",
+    "inventoryError": "Kaynaklar listelenemedi. Hesap izinlerini kontrol edin.",
     "cliMode": "Cloudflare modu",
     "previewHint": "Önizleme için cf build proje kodunu Cloudflare kimlik bilgileri olmadan yalıtılmış bir konteynerde çalıştırır.",
     "preview": "Kaynakları önizle",

@@ -1,5 +1,8 @@
 {
   "workerPlan": {
+    "inventory": "Recursos de Cloudflare",
+    "filter": "Filtrar por nombre o ID",
+    "inventoryError": "No se pudo cargar la lista. Verifica los permisos de la cuenta.",
     "cliMode": "Modo de Cloudflare",
     "previewHint": "cf build ejecuta el código en un contenedor aislado sin credenciales de Cloudflare para esta vista previa.",
     "preview": "Ver recursos",

@@ -1,5 +1,8 @@
 {
   "workerPlan": {
+    "inventory": "موارد Cloudflare",
+    "filter": "تصفية حسب الاسم أو المعرّف",
+    "inventoryError": "تعذر عرض الموارد. تحقق من أذونات الحساب.",
     "cliMode": "وضع Cloudflare",
     "previewHint": "تشغّل المعاينة أمر cf build ورمز المشروع في حاوية معزولة دون بيانات اعتماد Cloudflare.",
     "preview": "معاينة الموارد",

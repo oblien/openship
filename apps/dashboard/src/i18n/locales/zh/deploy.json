@@ -1,5 +1,8 @@
 {
   "workerPlan": {
+    "inventory": "Cloudflare 资源",
+    "filter": "按名称或 ID 筛选",
+    "inventoryError": "无法列出资源。请检查账户权限。",
     "cliMode": "Cloudflare 模式",
     "previewHint": "预览会在隔离容器中执行 cf build 和项目代码，不使用 Cloudflare 凭据。",
     "preview": "预览资源",
