@@ -41,7 +41,7 @@ export async function cloudflareInventory(
       return { items: (await all("vectorize/v2/indexes")).map(row => ({ id: field(row.name), name: field(row.name) })) };
     case "Workflow":
       return { items: (await list("workflows")).map(row => ({
-        id: field(row.id ?? row.name), name: field(row.name), worker: field(row.script_name),
+        id: field(row.id ?? row.name), name: field(row.name), worker: row.script_name ? field(row.script_name) : undefined,
       })) };
     case "Domain":
       return { items: (await list("workers/domains")).map(row => ({

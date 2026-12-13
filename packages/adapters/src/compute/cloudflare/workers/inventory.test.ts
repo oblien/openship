@@ -37,3 +37,11 @@ it("shows script identities without returning arbitrary tags or bindings", async
     { id: "web", name: "web", managed: true }, { id: "other", name: "other", managed: false },
   ]);
 });
+
+it("lists workflows without assuming that every owner is visible", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ success: true, result: [
+    { name: "unknown" }, { name: "known", script_name: "web" },
+  ] })));
+  const result = await cloudflareInventory(account, "token", { kind: "Workflow" });
+  expect(result.items).toEqual([{ id: "unknown", name: "unknown" }, { id: "known", name: "known", worker: "web" }]);
+});

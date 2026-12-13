@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { AppError, type CloudflareReleaseDestination, type WorkerEventApproval, type WorkerChange } from "@repo/core";
+import { AppError, mapConcurrent, type CloudflareReleaseDestination, type WorkerEventApproval, type WorkerChange } from "@repo/core";
 import type { ExistingWorkerReview } from "@repo/contracts";
 import { cloudflareFetch, cloudflareList } from "../../../cloudflare-api";
 import { currentDeployment } from "./delivery";
@@ -30,8 +30,8 @@ export function checkScriptName(name: string) {
 async function workerRoutes(account: string, token: string, name: string) {
   const zones = await cloudflareList<{ id: string; account?: { id: string } }>(
     token, "/zones?account.id=" + encodeURIComponent(account), 50);
-  const result: { id: string; pattern: string }[] = [];
-  for (const zone of zones) {
+  const groups = await mapConcurrent(zones, 4, async zone => {
+    const result: { id: string; pattern: string }[] = [];
     if (zone.account?.id !== account || !zone.id) throw incomplete();
     const routes = await cloudflareFetch<{ id: string; pattern: string; script?: string }[]>(
       token, "/zones/" + encodeURIComponent(zone.id) + "/workers/routes");
@@ -41,8 +41,9 @@ async function workerRoutes(account: string, token: string, name: string) {
       if (!route.id || !route.pattern) throw incomplete();
       result.push({ id: route.id, pattern: route.pattern });
     }
-  }
-  return result;
+    return result;
+  });
+  return groups.flat();
 }
 
 // Only this projection leaves the server. In particular, neither secret values
