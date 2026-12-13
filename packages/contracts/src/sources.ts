@@ -1,4 +1,5 @@
 import { Type, type Static } from "@sinclair/typebox";
+import { WorkerEventsSchema } from "./compute/cloudflare/events";
 import { Value } from "@sinclair/typebox/value";
 import { BuildServiceInput } from "./deployment-inputs";
 import { EnsureProjectBody, FolderSessionBody } from "./project-inputs";
@@ -30,7 +31,31 @@ export const FolderSessionResultSchema = Type.Object({
     requiresAuth: Type.Boolean(), withCredentials: Type.Boolean(),
   }),
 });
+/** Only whitelisted deployment requirements. No raw configuration or variable values. */
+const WorkerResourceSchema = Type.Object({
+  kind: Type.Union((["D1", "KV", "R2", "Queue", "Consumer", "Durable Object", "Service", "Cron"] as const).map(k => Type.Literal(k))),
+  binding: Type.Optional(Type.String()),
+  name: Type.Optional(Type.String()),
+  id: Type.Optional(Type.String()),
+  action: Type.Union([Type.Literal("create"), Type.Literal("reference"), Type.Literal("review")]),
+}, { additionalProperties: false });
+export const WorkerPlanSchema = Type.Object({
+  file: Type.String(),
+  error: Type.Optional(Type.Union([Type.Literal("ambiguous"), Type.Literal("invalid")])),
+  environments: Type.Array(Type.Object({
+    events: Type.Optional(WorkerEventsSchema),
+    environment: Type.String(),
+    resources: Type.Array(WorkerResourceSchema),
+    unsupported: Type.Array(Type.String()),
+    conflicts: Type.Array(Type.String()),
+    invalid: Type.Array(Type.String()),
+  }, { additionalProperties: false })),
+}, { additionalProperties: false });
+export type WorkerPlan = Static<typeof WorkerPlanSchema>;
+export type WorkerResource = Static<typeof WorkerResourceSchema>;
+
 export const SourceScanSchema = Type.Object({
+  workerPlan: Type.Optional(WorkerPlanSchema),
   serverId: Type.Optional(Type.String()),
   workspaceId: Type.Optional(Type.String()),
   name: Type.String(), stack: Type.String(), projectType: Type.String(), packageManager: Type.String(),

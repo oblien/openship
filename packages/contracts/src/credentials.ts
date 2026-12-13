@@ -123,7 +123,22 @@ export type CompleteConnectionAuthorizationInput = Static<typeof CredentialColle
 
 /** Explicit attestation that the admin revoked the OAuth grant in Cloudflare. */
 export const CLOUDFLARE_REVOCATION_CONFIRMED = "confirmed" as const;
+const storageKind = Type.Union([Type.Literal("D1"), Type.Literal("KV"), Type.Literal("R2"), Type.Literal("Queue")]);
+export const WorkerStorageInput = Type.Union([
+  Type.Object({ action: Type.Literal("list"), kind: storageKind }, { additionalProperties: false }),
+  Type.Object({
+    action: Type.Literal("create"), kind: storageKind,
+    name: Type.String({ minLength: 1, maxLength: 63, pattern: "^[A-Za-z0-9][A-Za-z0-9_-]*$" }),
+  }, { additionalProperties: false }),
+]);
+export type WorkerStorageRequest = Static<typeof WorkerStorageInput>;
+export const WorkerStorageItem = Type.Object({
+  id: Type.String(), name: Type.String(), createdAt: Type.Optional(Type.String()),
+}, { additionalProperties: false });
+export type WorkerStorageOption = Static<typeof WorkerStorageItem>;
+
 export const CredentialResourceSchemas = {
+  workerStorage: { action: "admin", input: WorkerStorageInput, output: Type.Array(WorkerStorageItem) },
   get: { action: "read", output: CredentialSchema },
   update: { action: "admin", input: UpdateCredentialBody, output: CredentialSchema },
   remove: {

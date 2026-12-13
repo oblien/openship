@@ -5,6 +5,7 @@ import type { AcceptedDeploymentResult } from "./deployments";
 export type PrepareDeploymentInput = Static<typeof PrepareDeployBody>;
 export type BuildAccessInput = TBuildAccessBody;
 export interface PreparedProject {
+  workerPlan?: import("./sources").WorkerPlan;
   stack: string;
   projectType: string;
   packageManager: string;
