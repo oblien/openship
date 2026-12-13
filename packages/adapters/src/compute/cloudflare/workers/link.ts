@@ -51,7 +51,7 @@ export async function readExistingWorker(account: string, token: string, name: s
   checkScriptName(name);
   const base = "/accounts/" + account;
   const path = base + "/workers/scripts/" + name;
-  const [settings, deployment, routes, aliases, triggers, queues, namespaces, patterns] = await Promise.all([
+  const [settings, deployment, routes, aliases, triggers, queues, namespaces, patterns, workflows] = await Promise.all([
     cloudflareFetch<Settings>(token, path + "/settings"),
     currentDeployment(token, path),
     cloudflareFetch<{ enabled: boolean; previews_enabled: boolean }>(token, path + "/subdomain"),
@@ -60,6 +60,7 @@ export async function readExistingWorker(account: string, token: string, name: s
     cloudflareList<Queue>(token, base + "/queues"),
     cloudflareList<{ script?: string }>(token, base + "/workers/durable_objects/namespaces", 50),
     workerRoutes(account, token, name),
+    cloudflareList<{ script_name: string }>(token, base + "/workflows", 50),
   ]);
   const tags = settings.tags ?? [];
   if (!Array.isArray(tags) || tags.some(tag => typeof tag !== "string") ||
@@ -71,6 +72,8 @@ export async function readExistingWorker(account: string, token: string, name: s
   const [route] = current.versions;
   if (current.versions.length !== 1 || route.percentage !== 100 || restore) blocked.add("deployment");
   if (!route?.version_id) throw incomplete();
+  if (workflows.some(flow => !flow.script_name)) throw incomplete();
+  if (workflows.some(flow => flow.script_name === name)) blocked.add("Workflows");
   if (settings.migration_tag || namespaces.some(ns => ns.script === name)) blocked.add("Durable Objects");
   if (settings.tail_consumers?.length) blocked.add("tail_consumers");
   if (settings.limits) blocked.add("limits");
@@ -97,10 +100,14 @@ export async function readExistingWorker(account: string, token: string, name: s
     return { name, type, target };
   }).sort((a, b) => a.name.localeCompare(b.name));
   const domains = aliases.filter(row => row.service === name);
-  const state = { name, version: route.version_id, workersDev: routes.enabled, previews: routes.previews_enabled,
+  const customDomains = domains.map(row => ({
+    hostname: row.hostname, enabled: row.enabled, previews: row.previews_enabled,
+  })).sort((a, b) => a.hostname.localeCompare(b.hostname));
+  const state = { name, customDomains, version: route.version_id, workersDev: routes.enabled, previews: routes.previews_enabled,
     domains: [...domains.map(a => a.hostname), ...patterns.map(route => route.pattern)].sort(), schedules, queues: consumers, bindings, blocked: [...blocked].sort() };
   const fingerprint = createHash("sha256").update(JSON.stringify([
-    account, current.id, state, tags.slice().sort(), domains.map(a => a.id).sort(), patterns.map(route => route.id).sort(),
+    account, current.id, state, tags.slice().sort(), domains.map(a => JSON.stringify([a.id, a.hostname, a.zone_id, a.environment])).sort(),
+    patterns.map(route => JSON.stringify([route.id, route.pattern])).sort(),
   ])).digest("hex");
   const review: ExistingWorkerReview = { ...state, fingerprint };
   return { review, tags };

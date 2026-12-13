@@ -5,7 +5,7 @@ it("inherits only approved pre-link secrets and drops removed project secrets", 
   const body = new FormData();
   body.set("metadata", JSON.stringify({ main_module: "index.js", bindings: [] }));
   const live = {
-    name: "web", version: "v", fingerprint: "f", domains: [], schedules: [], queues: [],
+    name: "web", version: "v", fingerprint: "f", customDomains: [], domains: [], schedules: [], queues: [],
     blocked: [], workersDev: true, previews: false,
     bindings: ["ORIGINAL", "REMOVED"].map(name => ({ name, type: "secret_text" })),
   };

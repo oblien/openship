@@ -155,6 +155,9 @@ const WorkerReviewInput = Type.Object({
 }, { additionalProperties: false });
 const WorkerReviewOutput = Type.Object({
   name: Type.String(), version: Type.String(), fingerprint: Type.String(),
+  customDomains: Type.Array(Type.Object({
+    hostname: Type.String(), enabled: Type.Optional(Type.Boolean()), previews: Type.Optional(Type.Boolean()),
+  })),
   domains: Type.Array(Type.String()), schedules: Type.Array(Type.String()), queues: Type.Array(Type.String()),
   bindings: Type.Array(Type.Object({ name: Type.String(), type: Type.String(), target: Type.Optional(Type.String()) })),
   blocked: Type.Array(Type.String()),
