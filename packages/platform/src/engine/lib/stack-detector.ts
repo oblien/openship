@@ -20,6 +20,7 @@
  *   Generic: Node.js, static, Docker
  */
 
+import { hasWorkerEntry, workerManifest } from "./worker-manifest";
 import {
   STACKS,
   STACK_IDS,
@@ -250,6 +251,14 @@ function hasAnyContentMatch(detection: StackDetection | undefined, fileContents:
 const FRAMEWORK_RULES: FrameworkRule[] = [
   // ── Frontend / Fullstack JS (check first - they may also have backend deps) ──
   { stack: "nextjs" },
+  // A Wrangler project exports a fetch handler, including Hono applications.
+  // Preserve framework-specific adapters and asset-only sites.
+  {
+    stack: "cloudflare-worker",
+    fileMatch: (fs) => !fs.has("cloudflare.config.ts") &&
+      hasAnyRootMarker(STACKS["cloudflare-worker"].detection, fs),
+    depMatch: (deps) => !deps.next && !deps.vinext && !deps["@opennextjs/cloudflare"],
+  },
   { stack: "farmjs" },
   { stack: "nuxt" },
   { stack: "sveltekit" },
@@ -472,6 +481,13 @@ export function detectStack(
 
   for (const rule of FRAMEWORK_RULES) {
     const detection = (STACKS[rule.stack] as StackDefinition).detection;
+    if (rule.stack === "cloudflare-worker") {
+      // Assets-only Wrangler and Pages configurations may accompany another
+      // framework. Only use the file marker alone when contents aren't available.
+      const file = detection?.rootMarkers?.find(name => fc[name] !== undefined);
+      if (file && !hasWorkerEntry(workerManifest(fileContents?.[file] !== undefined ? fileContents : fc, file)))
+        continue;
+    }
 
     // File gate: explicit override wins; otherwise any rootMarker in the file set.
     const fileOk = rule.fileMatch
@@ -573,7 +589,8 @@ export function detectStack(
     category: stackDef.category,
     dependencies: deps,
     packageManager: pm,
-    installCommand: projectType === "docker" ? "" : getInstallCommand(pm),
+    installCommand: projectType === "docker" || (matched === "cloudflare-worker" && !fileSet.has("package.json"))
+      ? "" : getInstallCommand(pm),
     buildCommand: getBuildCommand(pm, matched, packageJson, files),
     startCommand,
     buildImage: getBuildImage(matched, pm),
@@ -896,6 +913,7 @@ export function getBuildCommand(
 
 /** Start command - prefers project scripts, then falls back to registry defaults */
 export function getStartCommand(pm: string, stack: StackId, packageJson?: Record<string, unknown>): string {
+  if (stack === "cloudflare-worker") return "";
   // Docker owns these steps; package scripts are not runtime overrides.
   if (stack === "docker" || stack === "docker-compose") return "";
   const scripts = (packageJson?.scripts ?? {}) as Record<string, string>;
