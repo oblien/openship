@@ -22,6 +22,7 @@ import {
 
 import { checkCloudflareZoneAccess } from "../../lib/cloudflare-api";
 import { accountEmail } from "./account-identity";
+import { bindWorkerAccount, workerAccessGranted, workerScopes } from "./cloudflare/oauth";
 import publicCloudflareClient from "./cloudflare-public-client.json";
 
 const CALLBACK = "/connections/callback";
@@ -37,6 +38,7 @@ const digest = (value: string) => createHash("sha256").update(value).digest("bas
 const digitalOceanDnsScopes = ["domain:read", "domain:create", "domain:update", "domain:delete"];
 interface AuthorizationState {
   dnsAccess?: "manage";
+  workerAccess?: ConnectionAuthorizationInput["workerAccess"];
   organizationId: string;
   userId: string;
   session: string;
@@ -133,6 +135,11 @@ export function connectionAuthorizationAvailable(
   return provider === "cloudflare" && !!localCloudflareApplication(desktop);
 }
 
+export function cloudflareOAuthMode() {
+  const mode = process.env.OPENSHIP_CLOUDFLARE_WORKER_OAUTH;
+  return !mode || mode === "deploy" ? "deploy" : mode === "read" ? "read" : "off";
+}
+
 /** Organization connection grants are separate from Better Auth sign-in accounts.
  * The authenticated completion binds state to the initiating user AND session.
  * Redis in Cloud and the shared DB lock make consumption single-use across replicas. */
@@ -140,6 +147,17 @@ export async function beginConnectionAuthorization(
   ctx: ExecutionContext,
   input: ConnectionAuthorizationInput,
 ) {
+  if (input.workerAccess !== undefined) {
+    if (
+      input.provider !== "cloudflare" ||
+      input.dnsAccess ||
+      !["read", "deploy"].includes(input.workerAccess)
+    )
+      throw new AppError("Choose one Cloudflare authorization type.", 400);
+    const mode = cloudflareOAuthMode();
+    if (mode === "off" || (mode === "read" && input.workerAccess !== "read"))
+      throw new AppError("This Cloudflare permission is not configured. Use an API token.", 409);
+  }
   const configured = application(input.provider);
   const local =
     !configured && input.provider === "cloudflare"
@@ -171,6 +189,7 @@ export async function beginConnectionAuthorization(
     provider: input.provider,
     name: input.name.trim(),
     verifier,
+    ...(input.workerAccess && { workerAccess: input.workerAccess }),
     ...(input.provider === "cloudflare" && input.dnsAccess && { dnsAccess: input.dnsAccess }),
     ...(!app.clientSecret && { publicClientId: app.clientId }),
     redirectUri,
@@ -196,7 +215,13 @@ export async function beginConnectionAuthorization(
       client_id: app.clientId,
       redirect_uri: redirectUri,
       ...(input.provider === "cloudflare"
-        ? { scope: binding.dnsAccess === "manage" ? "zone.read dns.write offline_access" : "zone.read offline_access" }
+        ? {
+            scope: binding.workerAccess
+              ? workerScopes(binding.workerAccess).join(" ")
+              : binding.dnsAccess === "manage"
+                ? "zone.read dns.write offline_access"
+                : "zone.read offline_access",
+          }
         : input.provider === "digitalocean" ? { scope: digitalOceanDnsScopes.join(" ") }
         : input.provider === "oblien"
           ? {
@@ -220,6 +245,7 @@ async function exchange(
   fields: Record<string, string>,
   publicClientId?: string,
   manageDns = false,
+  workerAccess?: string,
 ): Promise<TokenResponse> {
   const app =
     (provider === "oblien" || provider === "cloudflare") && publicClientId
@@ -278,19 +304,25 @@ async function exchange(
         : typeof result.scope === "string"
           ? result.scope.split(" ")
           : [];
-    if (
-      (fields.grant_type === "authorization_code" && !result.refresh_token) ||
-      (granted && !granted.includes("zone.read")) ||
-      (manageDns && (fields.grant_type === "authorization_code" || granted !== undefined) && !granted?.includes("dns.write"))
-    ) {
+    const checkScope = fields.grant_type === "authorization_code" || granted !== undefined;
+    const denied = workerAccess
+      ? checkScope &&
+        ((workerAccess !== "read" && workerAccess !== "deploy") ||
+          !workerAccessGranted(workerAccess, granted))
+      : (granted && !granted.includes("zone.read")) ||
+        (manageDns && checkScope && !granted?.includes("dns.write"));
+    if ((fields.grant_type === "authorization_code" && !result.refresh_token) || denied) {
       const refresh = result.refresh_token ?? fields.refresh_token;
       await revokeRejectedGrant(
         refresh ?? result.access_token,
         publicClientId,
-        "Cloudflare did not grant the required zone access.",
+        workerAccess
+          ? "Cloudflare did not grant Worker access."
+          : "Cloudflare did not grant the required zone access.",
         refresh ? "refresh_token" : "access_token",
       );
       throw new AppError(
+        workerAccess ? "Authorize the requested account and Worker permissions in Cloudflare." :
         manageDns ? "Authorize DNS editing for the selected Cloudflare zones." : "Authorize zone discovery to connect Cloudflare.",
         403,
         "CONNECTION_ACCESS_DENIED",
@@ -364,7 +396,7 @@ export async function completeConnectionAuthorization(
       ...(state.provider !== "vercel"
         ? { grant_type: "authorization_code", code_verifier: state.verifier }
         : {}),
-    }, state.publicClientId, state.dnsAccess === "manage");
+    }, state.publicClientId, state.dnsAccess === "manage", state.workerAccess);
     const publicFields: Record<string, string> = { authorization: "oauth" };
     if (state.dnsAccess) publicFields.dnsAccess = state.dnsAccess;
     if (state.provider === "railway") publicFields.tokenType = "oauth";
@@ -421,7 +453,15 @@ export async function completeConnectionAuthorization(
     let failureStage = "Cloudflare zone verification failed.";
     try {
       if (state.provider === "cloudflare") {
-        await checkCloudflareZoneAccess(secrets.apiToken);
+        if (state.workerAccess) {
+          failureStage = "Cloudflare Worker verification failed.";
+          Object.assign(
+            publicFields,
+            await bindWorkerAccount(secrets.apiToken, state.workerAccess),
+          );
+        } else {
+          await checkCloudflareZoneAccess(secrets.apiToken);
+        }
       } else if (state.provider === "digitalocean") {
         const { digitaloceanRequest } = await import("../../lib/digitalocean-api");
         await digitaloceanRequest(secrets.apiToken, "/domains?per_page=1");
@@ -502,6 +542,7 @@ export async function getLockedConnectionAccess<P extends ConnectionOAuthProvide
         },
         secrets._oauthPublicClient,
         row.publicFields.dnsAccess === "manage",
+        row.publicFields.workerAccess,
       );
     } catch (error) {
       if (

@@ -1,5 +1,10 @@
 {
   "workerPlan": {
+    "browse": "浏览资源",
+    "deployAccess": "部署 Workers",
+    "browseHelp": "以只读方式查看所选账户的 Workers 和资源。",
+    "deployHelp": "允许部署 Workers 和更改 D1、KV、R2 及 Queues。DNS 记录保持不变。",
+    "chooseAccount": "为此连接选择一个 Cloudflare 账户",
     "environmentReview": "此环境有独立的 Worker。请在首次部署前检查其资源和触发器。",
     "inherited": "继承的密钥",
     "keepSecret": "保留在 Cloudflare",

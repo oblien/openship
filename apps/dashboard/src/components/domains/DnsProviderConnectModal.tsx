@@ -90,10 +90,16 @@ export function DnsProviderConnectModal({
         );
         setProviders(available);
         setDescriptors(dns.data);
-        const writable = held.data.filter(
+        const dnsAccounts = held.data.filter(
+          (row) =>
+            row.provider !== "cloudflare" ||
+            row.publicFields.authorization !== "oauth" ||
+            !row.publicFields.workerAccess,
+        );
+        const writable = dnsAccounts.filter(
           (row) => discoveryOnly || row.publicFields.authorization !== "oauth" || !cloudflareDiscoveryOnly(row.provider, row.publicFields),
         );
-        setCredentials(held.data);
+        setCredentials(dnsAccounts);
         // A reconnect opens on the credential the failed lookup named. Only when the
         // API did not name one do we guess: the first invalid DNS credential, then
         // whichever provider happens to be listed first.

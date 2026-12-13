@@ -1,5 +1,10 @@
 {
   "workerPlan": {
+    "browse": "Ressourcen anzeigen",
+    "deployAccess": "Workers bereitstellen",
+    "browseHelp": "Workers und Ressourcen des ausgewählten Kontos nur lesen.",
+    "deployHelp": "Workers bereitstellen und D1, KV, R2 und Queues ändern. DNS-Einträge bleiben unverändert.",
+    "chooseAccount": "Ein Cloudflare-Konto für diese Verbindung auswählen",
     "environmentReview": "Diese Umgebung hat einen eigenen Worker. Prüfe vor der ersten Bereitstellung seine Ressourcen und Trigger.",
     "inherited": "Übernommene Secrets",
     "keepSecret": "In Cloudflare behalten",

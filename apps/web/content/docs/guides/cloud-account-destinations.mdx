@@ -77,9 +77,47 @@ Use **Retry** after correcting a failed operation. OpenShip resumes against the 
 
 ## Cloudflare Workers and static sites
 
-Open **Settings → Integrations → Cloudflare**. Choose **Add account → Cloudflare Workers** to connect an account for Workers, or **DNS** to manage DNS records. Open its account resources and choose **Manage Workers**.
+### Connect a Cloudflare account
 
-1. Select a Cloudflare account with a configured `workers.dev` subdomain. Enter the account ID and an account-scoped API token with Workers Scripts Write. The same permission covers attaching Workers custom domains for zones in the account. [Cloudflare Workers API permissions](https://developers.cloudflare.com/api/resources/workers/subresources/domains/methods/update/).
+Your OpenShip administrator needs to [register an OAuth client](#set-up-cloudflare-oauth) once before **Connect Cloudflare** appears. If you only see **API token**, you can still connect with an account ID and a scoped Cloudflare API token.
+
+1. Open **Infrastructure → Cloud providers → Cloudflare → Add account** and give the connection a name.
+2. Choose **Browse resources** for read-only access or **Deploy Workers** to publish. A discovery-only installation opens in browse mode. DNS management uses a separate authorization.
+3. Select **Connect Cloudflare**, sign in to Cloudflare and approve the permissions for your account. If you authorize multiple accounts, choose one when you return to OpenShip. Add another named connection for each additional account or access level.
+
+The account page loads Workers, D1 databases, KV namespaces, R2 buckets, Queues, Durable Objects, Hyperdrive, Vectorize, Workflows, Worker custom domains and DNS zones. Select a category to filter by name or ID. **0** means the list is empty. A dash means the list could not load. Check the permissions for that category and select **Refresh**. OpenShip also refreshes every five minutes while the page is visible.
+
+Browsing lists metadata. It leaves existing Workers, projects and DNS records unchanged. Some Cloudflare storage read permissions also allow reading stored data. You can decline optional permissions for services you do not use.
+
+### Set up Cloudflare OAuth
+
+If you run OpenShip, register a [Cloudflare OAuth client](https://developers.cloudflare.com/fundamentals/oauth/create-an-oauth-client/) for your installation. Workspace owners and admins can then authorize their accounts without handling client secrets.
+
+1. In Cloudflare, select the account and open **Manage Account → OAuth clients → Create client**. Choose **Code** as the response type and enable **Authorization Code** and **Refresh Token**.
+2. Register the exact callback URL for the dashboard where users start the connection. Use the settings below for your installation.
+3. Add the permissions for the modes you want to support. Mark product-specific permissions as optional so users can decline them.
+4. Set the environment variables on the **OpenShip API server** and restart it. Keep the client secret out of application repositories, Worker variables and browser configuration.
+
+| Installation | Callback URL | Token authentication and API settings |
+| --- | --- | --- |
+| Local browser | `http://localhost:3001/connections/callback` | Choose **None (PKCE)**. Set `OPENSHIP_LOCAL_CLOUDFLARE_PUBLIC_CLIENT_ID` to the client ID. |
+| Hosted dashboard | `https://openship.example.com/connections/callback` | Replace the example origin with your public dashboard origin. Choose **Client Secret Basic**. Set `OPENSHIP_CONNECTION_CLOUDFLARE_CLIENT_ID` and `OPENSHIP_CONNECTION_CLOUDFLARE_CLIENT_SECRET`. |
+
+A private client works for members of the registering Cloudflare account. To let other Cloudflare users authorize it, follow Cloudflare’s [public client and domain verification requirements](https://developers.cloudflare.com/fundamentals/oauth/create-an-oauth-client/#private-and-public-clients).
+
+| Access | Scopes to register |
+| --- | --- |
+| Browse resources | `offline_access`, `account-settings.read` and `workers-scripts.metadata_read` |
+| Additional inventory | `zone.read`, `query-cache.read` (Hyperdrive), `vectorize.read`, `d1.read`, `workers-kv-storage.read`, `workers-r2.read` and `queues.read` |
+| Deploy Workers | Also register `workers-scripts.edit`, `workers-routes.read`, `dns.read`, `d1.write`, `workers-kv-storage.write`, `workers-r2.write` and `queues.write`. Make edit and write scopes optional for a client that also supports browsing. |
+
+Set `OPENSHIP_CLOUDFLARE_WORKER_OAUTH=read` for discovery only. The default, `deploy`, offers browsing and deployment. Use `off` for an existing [DNS-only OAuth client](/docs/api/dns). A configured hosted client takes precedence over the local client.
+
+If the callback fails, check that the registered URL matches the dashboard scheme, hostname, port and path exactly. If you set `OPENSHIP_PUBLIC_URL`, use the dashboard origin (for example, `https://openship.example.com`) without the callback path.
+
+### Publish a Worker
+
+1. Choose a connection with **Deploy Workers** access and a configured `workers.dev` subdomain. If you use an API token, grant [Workers Scripts Write](https://developers.cloudflare.com/api/resources/workers/subresources/domains/methods/update/).
 2. Create a Workers destination. Publish a bundled JavaScript module, a directory of static assets, or both. The upload limit is 3 MB and 512 assets per publication. Modules can use the `ASSETS` binding when assets are included. OpenShip returns the published `workers.dev` address. [Cloudflare static asset uploads](https://developers.cloudflare.com/workers/static-assets/direct-upload/).
 3. To attach a custom hostname, enter the hostname and its Cloudflare zone ID on the destination. Detach hostnames before removing the Worker.
 
@@ -103,6 +141,6 @@ Reports include activity outside OpenShip in the selected account or scope. **Ov
 | DigitalOcean | Use a team token with [account:read](https://docs.digitalocean.com/reference/api/reference/account/) and [billing:read](https://docs.digitalocean.com/reference/api/reference/billing/). Current-month estimates use the invoice preview when there is no issued invoice. Usage comes from invoice line items. |
 | Google Cloud and Oblien | Open the provider billing portal from the account. |
 
-Cloudflare and DigitalOcean DNS OAuth connections open the provider portal. For imports, add a token connection with billing access. You can turn off DNS access for a billing-only token.
+Cloudflare OAuth connections and DigitalOcean DNS OAuth connections open the provider portal. For imports, add a token connection with billing access. You can turn off DNS access for a billing-only token.
 
 Select **Refresh report** to check access again. A failed section keeps its last successful values and shows their original date. The current month can change. Disconnecting a credential stops new imports through it and leaves its saved reports in the workspace.

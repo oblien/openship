@@ -41,6 +41,24 @@ export function SavedAccountPermissions({
 }) {
   const { t } = useI18n();
   const values = account.publicFields ?? {};
+  if (descriptor.id === "cloudflare" && values.authorization === "oauth" && values.workerAccess) {
+    const copy = t.deploy.workerPlan;
+    return (
+      <dl className="@container/grants">
+        <PermissionRow
+          icon="cloud"
+          label={copy.inventory}
+          value={
+            !values.accountId
+              ? copy.chooseAccount
+              : values.workerAccess === "deploy"
+                ? copy.deployAccess
+                : copy.browse
+          }
+        />
+      </dl>
+    );
+  }
   const provider = computeProviderForCredential(descriptor.id, values);
   const fields = descriptor.fields.filter((field) => field.permission && field.type === "select");
   const copy = providerCopy(t.settings.credentials, descriptor.id);

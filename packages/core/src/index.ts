@@ -170,6 +170,8 @@ export {
   cloudflareAccountTokensUrl,
   cloudflareDnsEnabled,
   cloudflareWorkersEnabled,
+  cloudflareInventoryEnabled,
+  pendingCloudflareAccount,
   cloudflareCanListZones,
   type ApiTokenOwner,
 } from "./providers/cloudflare/account";

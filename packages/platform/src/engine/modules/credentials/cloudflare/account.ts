@@ -1,6 +1,7 @@
 import { repos } from "@repo/db";
-import { assertWorkerLink, workerInventoryOwner } from "../../compute/cloudflare/ownership";
+import { assertWorkerLink } from "../../compute/cloudflare/ownership";
 import { createProvisionLock } from "../../../lib/provision-lock";
+import { listAccountResources } from "./inventory";
 import type { CloudflareInventoryRequest, WorkerStorageRequest } from "@repo/contracts";
 import { AppError, ConflictError, type WorkerEventApproval } from "@repo/core";
 import { assertWorkerEventApproval } from "../../compute/cloudflare/approval";
@@ -8,7 +9,6 @@ import {
   cloudflareManagedReleases,
   cloudflareImports,
   readExistingWorker,
-  cloudflareInventory,
   cloudflareWorkerStorage,
   buildCloudflare,
   cancelCloudflareBuild,
@@ -42,17 +42,12 @@ export function cloudflareAccount({
       await assertWorkerLink(org, fields.accountId, secrets.apiToken, name, owner?.projectId);
       return (await readExistingWorker(fields.accountId, secrets.apiToken, name)).review;
     },
-    async cloudflareInventory(input: CloudflareInventoryRequest) {
-      const inventory = await cloudflareInventory(fields.accountId, secrets.apiToken, input);
-      if (input.kind !== "Worker") return inventory;
-      const lookup = await workerInventoryOwner(org, fields.accountId);
-      for (const item of inventory.items) {
-        const owner = lookup(item);
-        if (!owner) continue;
-        item.managed = true;
-        item.ownership = owner.ownership;
-      }
-      return inventory;
+    cloudflareInventory({
+      kind,
+    }: {
+      kind: Exclude<CloudflareInventoryRequest["kind"], "Account">;
+    }) {
+      return listAccountResources(org, fields.accountId, secrets.apiToken, kind);
     },
     workerStorage(input: WorkerStorageRequest) {
       if (input.action === "list") return storage.manage(input);

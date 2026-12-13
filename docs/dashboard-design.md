@@ -809,7 +809,9 @@ check retryable before starting the move.
   For AWS deployments, show the included CloudFront address, DNS providers, and manual DNS
   in one radio group. Selecting a DNS provider checks workspace connections inline. The Connect button starts provider
   authorization. Use API token opens the shared token form. Both return to the selected account’s domains.
-  Cloudflare uses one workspace connection. Its token form offers DNS and Workers separately.
+  Cloudflare browser connections default to browsing resources when Worker OAuth is enabled.
+  Keep deployment and DNS consent separate. Its token form offers DNS and Workers separately.
+  Show discovered resource counts on the selected account, with an unavailable state for each denied category.
   If DNS is disabled on a saved token, offer to enable it in place. Keep a zone read refusal
   scoped to the selected domain. A manual token permission denial links to its Cloudflare
   policy settings. Check again retries the same connection and zone after a policy edit.

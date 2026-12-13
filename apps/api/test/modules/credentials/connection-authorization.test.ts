@@ -12,10 +12,12 @@ const h = vi.hoisted(() => ({
   verify: vi.fn(),
   vm: vi.fn(),
   zones: vi.fn(),
+  accounts: vi.fn(),
+  scripts: vi.fn(),
   callback: "https://openship.example",
 }));
 vi.mock("@repo/platform/engine/lib/digitalocean-api", () => ({ digitaloceanRequest: h.zones }));
-vi.mock("@repo/platform/engine/lib/cloudflare-api", () => ({ checkCloudflareZoneAccess: h.zones }));
+vi.mock("@repo/platform/engine/lib/cloudflare-api", () => ({ checkCloudflareZoneAccess: h.zones, cloudflareList: h.accounts, cloudflareFetch: h.scripts }));
 vi.mock("@repo/adapters", () => ({ Oblien: class { vm = h.vm; } }));
 vi.mock("@repo/db", () => ({
   repos: {
@@ -185,6 +187,130 @@ describe("organization platform authorization", () => {
     expect(new URLSearchParams(h.exchange.mock.calls[1][1].body).get("refresh_token")).toBe(
       "rotate-secret",
     );
+  });
+
+  it.each(["read", "deploy"] as const)(
+    "discovers and pins a single Workers account (%s)",
+    async (workerAccess) => {
+      const account = { id: "a".repeat(32), name: "Test account" };
+      const grant = await beginConnectionAuthorization(ctx, {
+        provider: "cloudflare",
+        name: "Test",
+        workerAccess,
+      });
+      const scope = new URL(grant.url).searchParams.get("scope")!;
+      expect(scope).toContain(
+        workerAccess === "deploy" ? "workers-scripts.edit" : "workers-scripts.metadata_read",
+      );
+      expect(scope).not.toContain("dns.write");
+      if (workerAccess === "read") expect(scope).not.toContain(".write");
+      h.exchange.mockResolvedValueOnce({
+        access_token: "secret",
+        refresh_token: "refresh",
+        expires_in: 5,
+        scope,
+      });
+      h.accounts.mockResolvedValueOnce([account]);
+      h.scripts.mockResolvedValueOnce([]);
+      const row = await completeConnectionAuthorization(ctx, { state: grant.state, code: "code" });
+      expect(row.publicFields).toEqual({
+        authorization: "oauth",
+        accountName: account.name,
+        accountId: account.id,
+        manageDns: "off",
+        manageWorkers: workerAccess === "deploy" ? "on" : "off",
+        workerAccess,
+      });
+      expect(h.scripts).toHaveBeenCalledWith(
+        "secret",
+        "/accounts/" + account.id + "/workers/scripts?per_page=1",
+      );
+      expect(h.zones).not.toHaveBeenCalled();
+      h.exchange.mockResolvedValueOnce({
+        access_token: "new",
+        refresh_token: "rotated",
+        expires_in: 3600,
+        scope,
+      });
+      const access = await getConnectionAccess(
+        ctx.organizationId,
+        row.id,
+        (p): p is "cloudflare" => p === "cloudflare",
+      );
+      expect(access.secrets.apiToken).toBe("new");
+      expect(access.publicFields.accountId).toBe(account.id);
+    },
+  );
+
+  it("rejects unrelated grants, mixed grants and deployments on a read-only client", async () => {
+    const read = { provider: "cloudflare", name: "Test", workerAccess: "read" } as const;
+    await expect(
+      beginConnectionAuthorization(ctx, { ...read, provider: "railway" }),
+    ).rejects.toMatchObject({ statusCode: 400 });
+    await expect(
+      beginConnectionAuthorization(ctx, { ...read, dnsAccess: "manage" }),
+    ).rejects.toMatchObject({ statusCode: 400 });
+    vi.stubEnv("OPENSHIP_CLOUDFLARE_WORKER_OAUTH", "read");
+    await expect(
+      beginConnectionAuthorization(ctx, { ...read, workerAccess: "deploy" }),
+    ).rejects.toMatchObject({ statusCode: 409 });
+    expect(h.exchange).not.toHaveBeenCalled();
+  });
+
+  it("leaves multiple accounts unbound instead of choosing the first one", async () => {
+    const grant = await beginConnectionAuthorization(ctx, {
+      provider: "cloudflare",
+      name: "Test",
+      workerAccess: "deploy",
+    });
+    h.exchange.mockResolvedValueOnce({
+      access_token: "secret",
+      refresh_token: "refresh",
+      expires_in: 3600,
+      scope: "account-settings.read workers-scripts.edit offline_access",
+    });
+    h.accounts.mockResolvedValueOnce(["a", "b"].map((id) => ({ id: id.repeat(32), name: id })));
+    const row = await completeConnectionAuthorization(ctx, { state: grant.state, code: "code" });
+    expect(row.publicFields.accountId).toBeUndefined();
+    expect(row.publicFields.manageWorkers).toBe("off");
+    expect(h.scripts).not.toHaveBeenCalled();
+  });
+
+  it("checks account membership again before pinning the chosen ID", async () => {
+    const { bindWorkerAccount } =
+      await import("@repo/platform/engine/modules/credentials/cloudflare/oauth");
+    const team = { id: "b".repeat(32), name: "Team" };
+    h.accounts.mockResolvedValueOnce([team]).mockResolvedValueOnce([team]);
+    await expect(bindWorkerAccount("token", "deploy", "a".repeat(32))).rejects.toMatchObject({
+      statusCode: 403,
+    });
+    expect(h.scripts).not.toHaveBeenCalled();
+    h.scripts.mockResolvedValueOnce([]);
+    await expect(bindWorkerAccount("token", "deploy", team.id)).resolves.toMatchObject({
+      accountId: team.id,
+      accountName: "Team",
+      manageWorkers: "on",
+      manageDns: "off",
+    });
+  });
+
+  it("rejects a read-only grant for deployment and revokes it", async () => {
+    const grant = await beginConnectionAuthorization(ctx, {
+      provider: "cloudflare",
+      name: "Test",
+      workerAccess: "deploy",
+    });
+    h.exchange.mockResolvedValueOnce({
+      access_token: "secret",
+      refresh_token: "refresh",
+      expires_in: 3600,
+      scope: "account-settings.read workers-scripts.metadata_read offline_access",
+    });
+    await expect(
+      completeConnectionAuthorization(ctx, { state: grant.state, code: "code" }),
+    ).rejects.toMatchObject({ code: "CONNECTION_ACCESS_DENIED" });
+    expect(h.exchange.mock.calls[1][0].pathname).toBe("/oauth2/revoke");
+    expect(h.rows.size).toBe(0);
   });
 
   it("authorizes DigitalOcean for DNS and lists domains using the returned credential", async () => {

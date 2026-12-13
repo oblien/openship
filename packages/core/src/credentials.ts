@@ -138,6 +138,7 @@ export interface CredentialProvider {
   readonly authorization?: {
     readonly available: boolean;
     readonly desktopAvailable?: boolean;
+    readonly workerAccess?: "read" | "deploy" | "off";
     readonly hostCli?: boolean;
   };
 }
