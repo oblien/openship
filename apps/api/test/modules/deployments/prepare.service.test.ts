@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import {
+  projectInfoToPublicResponse,
+  projectInfoToScanResponse,
   resolveFromReader,
   resolveProjectInfo,
   resolveProjectSourceEnv,
@@ -14,6 +16,38 @@ describe("resolveProjectInfo", () => {
 
   afterEach(async () => {
     await Promise.all(tempDirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
+  });
+
+  it("recognizes a Worker in a selected Git project directory without a package manifest", async () => {
+    const path = await mkdtemp(join(tmpdir(), "openship-worker-source-"));
+    tempDirs.push(path);
+    await mkdir(join(path, "api"));
+    await writeFile(join(path, "api/wrangler.toml"), 'main = "index.ts"\ncompatibility_date = "2026-07-01"');
+    await writeFile(join(path, "api/index.ts"), "export default { fetch() { return new Response('ok') } }");
+    const info = await resolveProjectInfo({ source: "local", path, rootDirectory: "api" });
+    expect(info).toMatchObject({
+      stack: "cloudflare-worker", rootDirectory: "api", workloadType: "web",
+      installCommand: "", startCommand: "",
+    });
+  });
+
+  it("returns only the selected Worker's plan in both prepare and source scans", async () => {
+    const path = await mkdtemp(join(tmpdir(), "openship-worker-plan-"));
+    tempDirs.push(path);
+    await mkdir(join(path, "api"));
+    await writeFile(join(path, "wrangler.json"), "{}");
+    await writeFile(join(path, "api/wrangler.toml"), [
+      'main = "index.ts"', 'compatibility_date = "2026-07-01"',
+      '[vars]', 'TOKEN = "private-value"', '[[kv_namespaces]]', 'binding = "CACHE"',
+    ].join("\n"));
+    const info = await resolveProjectInfo({ source: "local", path, rootDirectory: "api" });
+    const plan = projectInfoToPublicResponse(info).workerPlan;
+    expect(plan).toMatchObject({
+      file: "wrangler.toml",
+      environments: [{ environment: "", resources: [{ kind: "KV", binding: "CACHE", action: "create" }] }],
+    });
+    expect(projectInfoToScanResponse(info).workerPlan).toEqual(plan);
+    expect(JSON.stringify(plan)).not.toContain("private-value");
   });
 
   async function nativeServicesProject(compose: string) {
