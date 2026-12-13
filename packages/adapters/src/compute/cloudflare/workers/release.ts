@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { createHash } from "node:crypto";
 import { AppError, eventIdentity, isValidCustomHostname, isWildcardHostname } from "@repo/core";
 import type { WorkerEventApproval, WorkerStorageBinding } from "@repo/core";
@@ -278,6 +279,24 @@ export function managedWorker(
     return finish(id, subdomain, revision, events, journal, storage, progress);
   }
 
+  // A denied verification may leave the new revision serving while the
+  // database still points at its predecessor. Only resume the identical
+  // approved change, with an account-scoped receipt and live version proof.
+  async function resolveChange(project: string, id: string, tags: string[] | null, change: WorkerPublishOptions["change"]) {
+    if (!change || tags?.includes(change.revision)) return change;
+    const revisions = tags?.filter(tag => tag.startsWith("openship-rev-")) ?? [];
+    if (readConsumers && revisions.length === 1) {
+      const [revision] = revisions;
+      const saved = await readConsumers(project, name(id), revision);
+      if (saved?.failedChange && releaseTag(saved.deploymentId) === revision &&
+          isDeepStrictEqual(saved.failedChange, change)) {
+        const versionId = await servingVersion(api, id, revision);
+        return { ...change, revision, versionId, repair: true };
+      }
+    }
+    throw new AppError("The Worker revision changed. Refresh before redeploying.", 409, "WORKER_CHANGE_CONFLICT");
+  }
+
   async function publish(
     project: string,
     deploymentId: string,
@@ -291,11 +310,13 @@ export function managedWorker(
     const id = key(project);
     const remote = linked && await readExistingWorker(account, token, linked.name);
     const first = !!remote && !remote.tags.includes(api.ownerTag(id));
+    const existing = remote ? (first ? null : remote.tags) : await api.inspect(id);
+    const change = await resolveChange(project, id, existing, options.change);
     if (linked && remote) {
       if (first) assertLink(remote.review, linked);
       else {
-        checkLinkedEvents(remote.review, options.change && !options.change.repair ? options.change.previous.events : approval,
-          options.change?.repair ? options.change.previous.events : undefined);
+        checkLinkedEvents(remote.review, change && !change.repair ? change.previous.events : approval,
+          change?.repair ? change.previous : undefined);
         const revisions = remote.tags.filter(tag => tag.startsWith("openship-rev-"));
         if (revisions.length !== 1)
           throw conflict("Cannot confirm the linked Worker's previous deployment.");
@@ -307,15 +328,10 @@ export function managedWorker(
       if (!Object.hasOwn(runtimeEnv, secret) && !inherited.includes(secret))
         throw new AppError("Set the Worker runtime secret " + secret + " before deployment.", 400);
     }
-    const [subdomain, existing] = await Promise.all([
-      api.subdomain(), remote ? (first ? null : remote.tags) : api.inspect(id),
-    ]);
+    const subdomain = await api.subdomain();
     const revision = releaseTag(deploymentId);
     const journal = publicationJournal(name(id), revision, checkpoint);
-    const { change } = options;
     const ownership = existing && await consumerTags(project, existing, change && !change.repair ? change.previous.events : approval);
-    if (change && !ownership?.includes(change.revision))
-      throw new AppError("The Worker revision changed. Refresh before redeploying.", 409, "WORKER_CHANGE_CONFLICT");
     const events = change && eventIdentity(change.previous.events) !== eventIdentity(change.next.events)
       ? changedWorkerEvents(api, id, ownership!, change, false, editTags, journal)
       : workerEvents(api, id, ownership, approval, editTags, journal);

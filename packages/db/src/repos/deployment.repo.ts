@@ -1493,6 +1493,11 @@ export function createDeploymentRepo(db: Database, encryption: ConfigurationEncr
     async unfinishedWorkerConsumers(organizationId: string, projectId: string, resource: string, revision: string) {
       const [row] = await db.select({
         deploymentId: deployment.id,
+        failedChange: sql<import("@repo/core").WorkerChange | null>`case
+          when ${deployment.status} = 'failed'
+            and ${deployment.meta} #>> '{cloudflareProgress,stage}' in ('unverified','unconfirmed')
+            and ${deployment.meta} #>> '{workerChange,activeId}' = ${project.activeDeploymentId}
+          then ${deployment.meta}->'workerChange' end`,
         consumers: sql<import("@repo/core").WorkerPublicationProgress["consumers"]>
           `${deployment.meta} #> '{cloudflareProgress,consumers}'`,
       }).from(deployment).innerJoin(project, eq(project.id, deployment.projectId)).where(and(
@@ -1502,9 +1507,11 @@ export function createDeploymentRepo(db: Database, encryption: ConfigurationEncr
         sql`${deployment.meta} #>> '{cloudflareRelease,credentialId}' = ${project.cloudflareCredentialId}`,
         sql`${deployment.meta} #>> '{cloudflareProgress,resource}' = ${resource}`,
         sql`${deployment.meta} #>> '{cloudflareProgress,revision}' = ${revision}`,
-        sql`${deployment.meta} #>> '{cloudflareProgress,stage}' in ('configuring', 'incomplete', 'unverified')`,
+        sql`${deployment.meta} #>> '{cloudflareProgress,stage}' in ('configuring', 'incomplete', 'unverified', 'unconfirmed')`,
       )).limit(1);
-      return row;
+      if (!row) return;
+      const { failedChange, ...receipt } = row;
+      return failedChange ? { ...receipt, failedChange } : receipt;
     },
 
     // Compare the whole checkpoint so stale recovery cannot discard a consumer receipt.

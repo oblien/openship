@@ -128,7 +128,7 @@ export function assertLink(review: ExistingWorkerReview, link: WorkerLink) {
     throw conflict("The existing Worker changed or has unsupported settings. Review it again.");
 }
 
-export function checkLinkedEvents(review: ExistingWorkerReview, approved?: WorkerEventApproval, repairing?: WorkerEventApproval) {
+export function checkLinkedEvents(review: ExistingWorkerReview, approved?: WorkerEventApproval, repairing?: CloudflareReleaseDestination) {
   const allowedQueues = new Set<string>();
   const schedules = new Set<string>();
   function include(events?: WorkerEventApproval) {
@@ -139,7 +139,7 @@ export function checkLinkedEvents(review: ExistingWorkerReview, approved?: Worke
     }
   }
   include(approved);
-  if (repairing) include(repairing);
+  if (repairing) include(repairing.events);
   const producers = approved?.config.queues?.producers ?? [];
   const live = review.bindings.filter(row => row.type === "queue");
   if (live.length !== producers.length || producers.some(row => {
