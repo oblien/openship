@@ -157,7 +157,7 @@ jobs:
               test/e2e/platform-import-project.e2e.test.ts
           # Separate independent daemons keep real-Docker coverage within the job
           # budget. Tests remain serial inside each daemon to preserve isolation.
-          - suite: Compose cutover and rollback
+          - suite: Compose builds and images
             command: >-
               RUN_DOCKER_E2E=1 bun run --cwd apps/api test:e2e
               test/e2e/deployment-artifact-retry.e2e.test.ts
@@ -165,6 +165,13 @@ jobs:
               test/e2e/native-compose-build.e2e.test.ts
               test/e2e/compose-build-target.e2e.test.ts
               test/e2e/compose-port-preflight-atomic.e2e.test.ts
+              test/e2e/image-volume-persistence.e2e.test.ts
+              test/e2e/image-gc-concurrent-build.e2e.test.ts
+              test/e2e/image-refresh.e2e.test.ts
+              test/e2e/local-image-refresh.e2e.test.ts
+          - suite: Compose cutover and rollback
+            command: >-
+              RUN_DOCKER_E2E=1 bun run --cwd apps/api test:e2e
               test/e2e/rollback-compose-cycle.e2e.test.ts
               test/e2e/service-swap.e2e.test.ts
               test/e2e/compose-overlap-cutover.e2e.test.ts
@@ -175,10 +182,6 @@ jobs:
               RUN_DOCKER_E2E=1 bun run --cwd apps/api test:e2e
               test/e2e/runtime-roles.e2e.test.ts
               test/e2e/primary-app-infrastructure.e2e.test.ts
-              test/e2e/image-volume-persistence.e2e.test.ts
-              test/e2e/image-gc-concurrent-build.e2e.test.ts
-              test/e2e/image-refresh.e2e.test.ts
-              test/e2e/local-image-refresh.e2e.test.ts
           - suite: Security advisories
             command: >-
               RUN_DOCKER_E2E=1 bun run --cwd apps/api test:e2e
