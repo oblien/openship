@@ -115,9 +115,9 @@ const ProjectCard: React.FC<Props> = ({ project, iconTone = "tinted", updateAvai
             has room, including when the Projects sidebar narrows a desktop list. */}
         <div className="col-span-2 flex min-w-0 flex-1 items-center gap-3 whitespace-nowrap">
           {/* Stack */}
-          <span className="hidden min-w-0 max-w-[40%] shrink-0 items-center gap-1.5 px-2 py-0.5 rounded-md bg-secondary text-xs th-text-body @xl/project-row:inline-flex" title={fw.name}>
+          {!project.providerImport && <span className="hidden min-w-0 max-w-[40%] shrink-0 items-center gap-1.5 px-2 py-0.5 rounded-md bg-secondary text-xs th-text-body @xl/project-row:inline-flex" title={fw.name}>
             <span className="truncate">{fw.name}</span>
-          </span>
+          </span>}
 
           {/* App marker — catalog-installed (Convex, webmail, …) */}
           {project.isApp && (

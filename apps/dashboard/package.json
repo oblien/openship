@@ -18,6 +18,7 @@
   "dependencies": {
     "@better-auth/oauth-provider": "1.7.15",
     "@better-auth/passkey": "1.7.15",
+    "@dagrejs/dagre": "3.1.4",
     "@mindwire-ai/client": "file:../../vendor/mindwire-client-0.1.0-beta.3-83f1a8478412.tgz",
     "@noble/hashes": "^2.0.1",
     "@radix-ui/react-slot": "^1.2.4",

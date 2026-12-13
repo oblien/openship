@@ -167,6 +167,8 @@ export const ProjectSidebar = () => {
                   <UiIcon name="arrow-up-right" className="size-3 shrink-0" />
                 </a>
               </div>
+            ) : projectData.providerImport ? (
+              <span className="truncate text-sm text-muted-foreground">{t.projects.sidebar.noDomain}</span>
             ) : stack ? (
               routing ? (
                 <Link

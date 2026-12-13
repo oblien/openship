@@ -243,6 +243,8 @@ async function teardownProjectLocked(
   // refuse BEFORE claiming the lock so we never mangle its row. (The controller
   // guards this too; this is defense-in-depth for any other caller.)
   const preload = await repos.project.findById(projectId);
+  if (preload?.organizationId === ctx.organizationId && preload.providerImport)
+    throw new AppError("Unlink this project from its provider overview.", 409, "PROJECT_LINKED");
   if (opts.recordOnly && preload?.organizationId === ctx.organizationId && (preload.awsRelease || preload.cloudflareRelease))
     throw new AppError("Choose full deletion to remove the hosted resources owned by this project.", 409, "MANAGED_RELEASE_DELETE_MODE");
   if (

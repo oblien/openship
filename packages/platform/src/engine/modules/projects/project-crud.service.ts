@@ -51,6 +51,7 @@ import { DEFAULT_GIT_PROVIDER, isImageUrl, slugify,
   parseOpenshipConfig,
   type ReleaseSource,
   type UpdatableIdentity,
+  providerProject,
   type WorkloadType,
   type ProductionMode,
 } from "@repo/core";
@@ -272,7 +273,7 @@ async function loadActiveMigrations(
  *  UI can show "which v is live" and flag a partial deploy that is still
  *  awaiting the operator's keep/reject decision (`awaitingDecision`). Derived
  *  from the active deployment row (already fetched by the enrich callers). */
-function readActiveDeploymentSummary(dep: Deployment | null | undefined): {
+function readActiveDeploymentSummary(dep: Deployment | null | undefined, link: Project["providerImport"]): {
   providerUrl?: string;
   primaryUrl?: string;
   activeVersion: number | null;
@@ -287,7 +288,7 @@ function readActiveDeploymentSummary(dep: Deployment | null | undefined): {
     deployWarning?: string;
   } | null;
   return {
-    ...managedReleaseUrls(dep),
+    ...(link ? { providerUrl: providerProject(link)?.providerUrl } : managedReleaseUrls(dep)),
     activeVersion: dep?.version ?? null,
     activeDeploymentStatus: dep?.status ?? null,
     awaitingDecision: meta?.composeDeployment?.decision === "pending",
@@ -373,7 +374,7 @@ export async function enrichProject(p: Project) {
     activeMigration,
     runtimeUnhealthy: (runtimeHealth.get(p.id)?.length ?? 0) > 0,
     ...readEnabled(p),
-    ...readActiveDeploymentSummary(activeDep),
+    ...readActiveDeploymentSummary(activeDep, p.providerImport),
     ...(p.awsRelease?.kind === "compose" && (!p.activeDeploymentId || deployed?.kind === "compose") && {
       activeAwsRoutes: awsComposeRoutes(deployed?.compose),
     }),
@@ -447,7 +448,7 @@ export async function enrichProjectsBatch(
       activeMigration: readActiveMigration(activeMigrations.get(p.id)),
       runtimeUnhealthy: (runtimeHealth.get(p.id)?.length ?? 0) > 0,
       ...readEnabled(p),
-      ...readActiveDeploymentSummary(activeDep),
+      ...readActiveDeploymentSummary(activeDep, p.providerImport),
       resources: encodeResources(production, build, p.sleepMode ?? "auto_sleep", p.port ?? 3000, {
         automaticBuild: deployTarget === "cloud" && env.CLOUD_MODE,
       }),
@@ -1656,6 +1657,8 @@ export async function ensureProject(data: EnsureProjectBody, organizationId: str
   if (project && project.organizationId !== organizationId) {
     throw new NotFoundError("Project", data.projectId ?? desiredSlug);
   }
+  if (project?.providerImport)
+    throw new ConflictError("This project is linked to a provider. Choose a different project name.");
   if (project && (managedDestination(data) || (managedDestination(project) && data.serverId))) {
     const existing = managedDestination(project);
     const next = managedDestination(data);
@@ -1981,6 +1984,7 @@ async function updateProjectUnlocked(
   const p = await repos.project.findById(projectId);
   assertResourceInOrg(p, "Project", organizationId, projectId);
 
+  if (p.providerImport) throw new ConflictError("Linked projects are read-only.");
   // Shared route validation covers custom hostnames and scoped free-domain
   // allowances before any accompanying project fields are written.
   await assertProjectRoutingCapabilities(p, data.routingConfig);
@@ -2251,6 +2255,7 @@ export async function createProjectEnvironment(
   const { userId, organizationId } = ctx;
   const base = await repos.project.findById(projectId);
   assertResourceInOrg(base, "Project", organizationId, projectId);
+  if (base.providerImport) throw new ConflictError("Linked projects are read-only.");
   await authorizeHostingPlacement(ctx, organizationId, base);
   if (base.workspaceId) {
     const { authorization } = await import("../../lib/authorization");
@@ -2916,6 +2921,7 @@ export async function updateOptions(
   const p = await repos.project.findById(projectId);
   assertResourceInOrg(p, "Project", organizationId, projectId);
 
+  if (p.providerImport) throw new ConflictError("Linked projects are read-only.");
   const update: Record<string, unknown> = {};
   if (options.awsBuildSize !== undefined || options.awsBuildCache !== undefined || options.awsPageCache !== undefined) {
     if (!p.awsRelease) throw new ValidationError("Choose an AWS destination.");

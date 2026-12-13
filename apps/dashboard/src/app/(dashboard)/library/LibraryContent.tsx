@@ -226,6 +226,7 @@ export function LibraryContent() {
           <MigrationWizard
             variant="tab"
             source={migrating ? requestedSource : migrationSource}
+            initialConnectionId={migrating ? searchParams.get("connectionId") ?? undefined : undefined}
             onSourceChange={(source) => router.push(migrationHref(source), { scroll: false })}
             onClose={() => {
               setShowMigrate(false);

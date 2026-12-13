@@ -45,18 +45,20 @@ vi.mock("@/context/ToastContext", () => ({ useToast: () => ({ showToast: h.showT
 vi.mock("@/components/credentials/CredentialForm", () => ({
   CredentialForm: ({
     provider,
+    cloudflareService,
     onCancel,
     onSaved,
   }: {
     provider: { id: string };
+    cloudflareService?: string;
     onCancel: () => void;
-    onSaved: () => void;
+    onSaved: (row: { id: string }) => void;
   }) => (
-    <form aria-label={provider.id}>
+    <form aria-label={provider.id} data-service={cloudflareService}>
       <button type="button" onClick={onCancel}>
         Cancel
       </button>
-      <button type="button" onClick={onSaved}>
+      <button type="button" onClick={() => onSaved({ id: "account/new" })}>
         Save
       </button>
     </form>
@@ -224,6 +226,31 @@ it("keeps saved grants read-only and shows role repair only for the account that
   expect(host.querySelector("details[open] > summary")?.textContent).toContain(
     copy.awsAdministrator,
   );
+});
+
+it("returns to import on cancel or save and requests Cloudflare Workers access", async () => {
+  h.providers.mockResolvedValue({ data: [getCredentialProvider("cloudflare")] });
+  h.search = new URLSearchParams({ provider: "cloudflare", view: "add", from: "migration" });
+  await render();
+  const href = "/library/migrate?from=cloudflare";
+  expect(host.querySelector("a")?.getAttribute("href")).toBe(href);
+  const form = host.querySelector('form[aria-label="cloudflare"]')!;
+  expect(form.getAttribute("data-service")).toBe("workers");
+  const [cancel, save] = form.querySelectorAll("button");
+  await act(async () => cancel.click());
+  expect(h.replace).toHaveBeenLastCalledWith(href, { scroll: false });
+  await act(async () => save.click());
+  expect(h.replace).toHaveBeenLastCalledWith(href + "&connectionId=account%2Fnew");
+});
+
+it("opens the requested import account for editing only in Settings", async () => {
+  h.providers.mockResolvedValue({ data: [getCredentialProvider("cloudflare")] });
+  h.search = new URLSearchParams({ provider: "cloudflare", account: "saved", from: "migration" });
+  await render({ provider: "cloudflare", id: "saved" });
+  const form = host.querySelector('form[aria-label="cloudflare"]')!;
+  expect(host.querySelector("a")?.getAttribute("href")).toBe("/library/migrate?from=cloudflare&connectionId=saved");
+  await act(async () => form.querySelectorAll("button")[1].click());
+  expect(h.replace).toHaveBeenCalledWith("/library/migrate?from=cloudflare&connectionId=account%2Fnew");
 });
 
 it("returns to the provider workspace after saving or cancelling a connection opened there", async () => {

@@ -5,7 +5,7 @@ description: Generated tool descriptions, API mappings, availability, and intent
 
 This catalog is generated from the route metadata used by MCP discovery. Run `tools/list` against your instance for its current input schemas and the tools available to your credential. See [MCP setup](/docs/mcp), [protocol and arguments](/docs/api/mcp), and the [cluster/scaling workflow](/docs/guides/mcp-clusters-and-scaling).
 
-The current API has **614 unique tools**. Permission tags below describe the route's initial authority; shared operations also enforce workspace, resource, source-access and instance-admin requirements. Self-hosted tools are unavailable on the hosted Cloud controller.
+The current API has **622 unique tools**. Permission tags below describe the route's initial authority; shared operations also enforce workspace, resource, source-access and instance-admin requirements. Self-hosted tools are unavailable on the hosted Cloud controller.
 
 ## Tools
 
@@ -418,6 +418,14 @@ The current API has **614 unique tools**. Permission tags below describe the rou
 | `post_migration_platforms_review`<br />`POST /api/migration/platforms/review` | Review selected provider services, destination and data choices. Supply missing environment values here. Does not create projects or deploy. | `settings:admin` |
 | `post_migration_preview`<br />`POST /api/migration/preview` | Preview a Docker migration’s images, volumes, destination conflicts and downtime warnings without moving workloads. Use the same server and service selection for the subsequent migrate call. | `server:write` |
 | `post_migration_project`<br />`POST /api/migration/project` | Move or copy an existing Docker project to a registered server through the migration pipeline. Requires access to the project and both servers. Returns migrationId; poll and explicitly confirm cutover. Does not move k3s projects or convert database replication. | `server:write` |
+| `post_migration_providers_change`<br />`POST /api/migration/providers/change` | Submit one live provider change after explicit user confirmation of its target and impact. Use the proof and an allowed action from providerControls. Refresh to verify before retrying. | `settings:admin` |
+| `post_migration_providers_controls`<br />`POST /api/migration/providers/controls` | Review available changes to a linked deployment. For ECS select one imported service by name. Returns allowed targets, revisions and a short-lived proof. | `settings:admin` |
+| `post_migration_providers_discover`<br />`POST /api/migration/providers/discover` | Discover applications on a workspace connection. Request a plan, then read each signed page with limited parallelism. No resources are changed. | `settings:admin` |
+| `post_migration_providers_import`<br />`POST /api/migration/providers/import` | Link a reviewed deployment without provider changes. For selected ECS services, asDraft creates a separate private Compose draft without deploying. | `settings:admin` |
+| `post_migration_providers_inventory`<br />`POST /api/migration/providers/inventory` | List external deployments available through an active workspace connection. | `settings:admin` |
+| `post_migration_providers_refresh`<br />`POST /api/migration/providers/refresh` | Sync the metadata of a linked deployment from its original provider account. | `settings:admin` |
+| `post_migration_providers_review`<br />`POST /api/migration/providers/review` | Inspect a deployment. For ECS, discover services first, then review the selected ecs.services and ecs.resources to obtain a proof. Returns variable names only. | `settings:admin` |
+| `post_migration_providers_unlink`<br />`POST /api/migration/providers/unlink` | Remove the OpenShip link after confirmation. The external deployment stays in place. | `settings:admin` |
 | `post_migration_reimport`<br />`POST /api/migration/reimport` | Re-register an orphaned Openship project found on this server, preserving its scanned project ID and configuration. Use scan to identify the project; this is recovery of existing workloads. | `server:write`<br />Self-hosted |
 | `post_migration_repo_compose`<br />`POST /api/migration/repo-compose` | Read derived Compose service configuration from an accessible GitHub repository for migration mapping. Environment values are masked; absence of Compose returns an empty services list. | `server:read` |
 | `post_migration_scan`<br />`POST /api/migration/scan` | Inspect Docker workloads on body.serverId, returning groups, container IDs, volumes and detected routes with secrets masked. Does not adopt or stop workloads. Use container IDs when selecting services shared across Compose projects. | `server:write` |

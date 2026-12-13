@@ -1,7 +1,7 @@
 import { resolveProjectAccess } from "../../lib/public-endpoints";
 import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
 import { repos } from "@repo/db";
-import { NotFoundError, isHostedTarget, safeErrorMessage } from "@repo/core";
+import { NotFoundError, isHostedTarget, providerProject, safeErrorMessage } from "@repo/core";
 import { FILTERED_PROJECT_LIST } from "../../../authorization";
 import { OperationError } from "@repo/contracts";
 import type { ExecutionContext } from "../../../context";
@@ -85,7 +85,8 @@ export async function getProjectHome(ctx: ExecutionContext) {
     const original = result.rows[idx];
     const latest = latestByProject.get(original.id);
     const primary = primariesByProject.get(original.id);
-    const services = servicesByProject.get(original.id) ?? [];
+    const imported = original.providerImport && providerProject(original.providerImport);
+    const serviceCount = imported?.serviceCount ?? servicesByProject.get(original.id)?.length ?? 0;
 
     return {
       ...presentProject(enriched),
@@ -95,8 +96,8 @@ export async function getProjectHome(ctx: ExecutionContext) {
       primaryDomain: isHostedTarget(enriched.deployTarget)
         ? resolveProjectAccess({ target: enriched.deployTarget, providerUrl: enriched.providerUrl, primaryUrl: enriched.primaryUrl, rows: [], port: null }).host
         : primary?.hostname ?? null,
-      serviceCount: services.length,
-      hasMultipleServices: services.length > 1,
+      serviceCount,
+      hasMultipleServices: serviceCount > 1,
     };
   });
 

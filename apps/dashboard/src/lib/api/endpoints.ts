@@ -487,8 +487,18 @@ export const endpoints = {
   },
 
   /* ---------------------------------------------------------------- */
-  /*  Docker migration (inspect + adopt an existing Docker server)    */
+  /*  Provider imports and Docker migration                           */
   /* ---------------------------------------------------------------- */
+  providerImport: {
+    discover: "migration/providers/discover",
+    inventory: "migration/providers/inventory",
+    review: "migration/providers/review",
+    import: "migration/providers/import",
+    controls: "migration/providers/controls",
+    change: "migration/providers/change",
+    refresh: "migration/providers/refresh",
+    unlink: "migration/providers/unlink",
+  },
   dockerMigration: {
     sources: "migration/sources",
     testSource: "migration/sources/test",

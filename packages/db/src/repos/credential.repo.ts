@@ -170,7 +170,7 @@ export function createCredentialRepo(db: Database) {
 
     async usedByManagedRelease(organizationId: string, credentialId: string): Promise<boolean> {
       const rows = await db.select({ id: project.id }).from(project)
-        .where(and(eq(project.organizationId, organizationId), or(eq(project.awsCredentialId, credentialId), eq(project.cloudflareCredentialId, credentialId)))).limit(1);
+        .where(and(eq(project.organizationId, organizationId), or(eq(project.importCredentialId, credentialId), eq(project.awsCredentialId, credentialId), eq(project.cloudflareCredentialId, credentialId)))).limit(1);
       return rows.length > 0;
     },
 

@@ -3,7 +3,7 @@ import { type EnvPhase, type EnvPhases, DEFAULT_GIT_PROVIDER, type GitRepository
 import type { Database, DatabaseTransaction } from "../connection";
 import { createConfigurationSecrets, type ConfigurationEncryption } from "../configuration-secrets";
 import { project, projectGroup, envVar, deployment, service, domain, credential } from "../schema";
-import { member } from "../schema/organization";
+import { member, organization } from "../schema/organization";
 // Cloning a project writes its group and service rows in the same transaction, so this repo
 // needs both insert types. Imported from their own repos (where they are already declared)
 // rather than re-derived here, so there is one definition of each row shape.
@@ -19,6 +19,45 @@ import { assertProjectConfigurationWritable, withProjectConfigurationWrite } fro
 // ─── Types ───────────────────────────────────────────────────────────────────
 
 export type Project = typeof project.$inferSelect;
+type ImportCredential = Pick<
+  typeof credential.$inferSelect,
+  "provider" | "publicFields" | "secretsEnc"
+>;
+function clusterLinks(tx: Database | DatabaseTransaction, org: string, identity: string) {
+  return tx
+    .select({ id: project.id, link: project.providerImport })
+    .from(project)
+    .where(and(
+      eq(project.organizationId, org),
+      isNull(project.deletedAt),
+      sql`coalesce(${project.providerImport}->>'clusterIdentity', ${project.providerImport}->>'identity') = ${identity}`,
+    ));
+}
+
+async function lockImportCredential(
+  tx: DatabaseTransaction,
+  org: string,
+  id: string,
+  expected?: ImportCredential,
+) {
+  if (!expected) throw new ConflictError("Refresh the provider connection.");
+  const [current] = await tx
+    .select({ id: credential.id })
+    .from(credential)
+    .where(
+      and(
+        eq(credential.organizationId, org),
+        eq(credential.id, id),
+        eq(credential.status, "active"),
+        eq(credential.provider, expected.provider),
+        eq(credential.publicFields, expected.publicFields),
+        eq(credential.secretsEnc, expected.secretsEnc),
+      ),
+    )
+    .for("share");
+  if (!current) throw new ConflictError("The connection changed. Review the deployment again.");
+}
+
 export type NewProject = typeof project.$inferInsert;
 export type EnvVar = typeof envVar.$inferSelect;
 export type NewEnvVar = typeof envVar.$inferInsert;
@@ -432,6 +471,102 @@ export function createProjectRepo(db: Database, encryption: ConfigurationEncrypt
       });
     },
 
+    async linkedClusterServices(org: string, identity: string) {
+      const links = await clusterLinks(db, org, identity);
+      return links.flatMap(({ id, link }) =>
+        link?.ecs?.services.map((s) => ({ id, name: s.name })) ?? [],
+      );
+    },
+
+    // Match a discovery page in one tenant-scoped query. Service names are
+    // sufficient to mark linked ECS members, even on shared clusters.
+    async discoveryLinks(organizationId: string, identities: string[]) {
+      if (!identities.length) return [];
+      const identity = sql<string>`coalesce(${project.providerImport}->>'clusterIdentity', ${project.providerImport}->>'identity')`;
+      return db
+        .select({
+          id: project.id,
+          identity,
+          services: sql<string[]>`jsonb_path_query_array(${project.providerImport}, '$.ecs.services[*].name')`,
+        })
+        .from(project)
+        .where(
+          and(
+            eq(project.organizationId, organizationId),
+            isNull(project.deletedAt),
+            isNotNull(project.providerImport),
+            inArray(identity, identities),
+          ),
+        );
+    },
+
+    async providerImportIds(organizationId: string) {
+      return db
+        .select({ id: project.id, identity: sql<string>`${project.providerImport}->>'identity'` })
+        .from(project)
+        .where(
+          and(
+            eq(project.organizationId, organizationId),
+            isNotNull(project.providerImport),
+            isNull(project.deletedAt),
+          ),
+        );
+    },
+
+    async refreshProviderImport(
+      org: string,
+      id: string,
+      previous: NonNullable<Project["providerImport"]>,
+      next: NonNullable<Project["providerImport"]>,
+      expected: ImportCredential,
+    ) {
+      if (previous.identity !== next.identity || previous.credentialId !== next.credentialId)
+        throw new ConflictError("The provider deployment changed.");
+      await db.transaction(async (tx) => {
+        await lockImportCredential(tx, org, next.credentialId, expected);
+        const [row] = await tx
+          .update(project)
+          .set({ providerImport: next, updatedAt: new Date() })
+          .where(
+            and(
+              eq(project.id, id),
+              eq(project.organizationId, org),
+              isNull(project.deletedAt),
+              eq(project.providerImport, previous),
+            ),
+          )
+          .returning();
+        if (!row) throw new ConflictError("The project changed. Refresh the page.");
+      });
+    },
+
+    // Linked deployments have no owned infrastructure. Unlink cannot run remote teardown.
+    async unlinkProviderImport(org: string, id: string, previous: NonNullable<Project["providerImport"]>) {
+      await db.transaction(async (tx) => {
+        const [row] = await tx
+          .delete(project)
+          .where(
+            and(
+              eq(project.id, id),
+              eq(project.organizationId, org),
+              eq(project.providerImport, previous),
+              isNull(project.activeDeploymentId),
+            ),
+          )
+          .returning();
+        if (!row) throw new ConflictError("The project changed. Refresh the page.");
+        await tx
+          .delete(projectGroup)
+          .where(
+            and(
+              eq(projectGroup.id, row.groupId),
+              eq(projectGroup.organizationId, org),
+              sql`NOT EXISTS (SELECT 1 FROM ${project} WHERE ${project.groupId} = ${row.groupId})`,
+            ),
+          );
+      });
+    },
+
     /** Org-scoped findById — verifies the project belongs to the org. */
     async findByIdInOrganization(id: string, organizationId: string) {
       return db.query.project.findFirst({
@@ -543,6 +678,7 @@ export function createProjectRepo(db: Database, encryption: ConfigurationEncrypt
      * scoped to a service) resolves a SOURCE service id to the row that now stands for it.
      */
     async createProjectWithRecords(input: {
+      importCredential?: ImportCredential;
       group: Omit<NewProjectGroup, "id">;
       /** Project row minus the two ids this method owns. */
       project: Omit<NewProject, "id" | "groupId">;
@@ -568,6 +704,29 @@ export function createProjectRepo(db: Database, encryption: ConfigurationEncrypt
       let inserted: Project;
 
       await db.transaction(async (tx) => {
+        const link = projectRow.providerImport;
+        if (link?.clusterIdentity && link.ecs) {
+          // Different subsets of one cluster have different project identities.
+          // Serialize the overlap check even across connections to the same account.
+          await tx
+            .select({ id: organization.id })
+            .from(organization)
+            .where(eq(organization.id, projectRow.organizationId))
+            .for("update");
+          const existing = await clusterLinks(tx, projectRow.organizationId, link.clusterIdentity);
+          const names = new Set(link.ecs.services.map((s) => s.name));
+          if (existing.some(({ link }) => !link?.ecs || link.ecs.services.some((s) => names.has(s.name))))
+            throw new ConflictError("One of these services is already linked. Refresh the cluster and select other services.");
+        }
+        const credentialId =
+          link?.credentialId ?? (input.importCredential && projectRow.awsRelease?.credentialId);
+        if (credentialId)
+          await lockImportCredential(
+            tx,
+            projectRow.organizationId,
+            credentialId,
+            input.importCredential,
+          );
         await assertCloudWorkspacePlacement(tx, projectRow);
         await tx.insert(projectGroup).values({ id: groupId, ...input.group });
         [inserted] = await tx.insert(project).values(projectRow).returning();

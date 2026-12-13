@@ -132,10 +132,20 @@ describe("assertDumpSelfContained (cross-tenant ingest guard)", () => {
     ).not.toThrow();
   });
 
-  it.each(["awsRelease", "cloudflareRelease"])("checks the credential generated from project.%s", (key) => {
+  it.each(["awsRelease", "cloudflareRelease", "providerImport"])("checks the credential generated from project.%s", (key) => {
     expect(() => assertDumpSelfContained(dump({
       project: [{ id: "p", [key]: { credentialId: "other-organization" } }],
     }))).toThrow(/credential not present/);
+  });
+
+  it("checks the linked project's source credential even if the generated ID looks valid", () => {
+    const credential = [{ id: "account" }];
+    const project = { id: "p", importCredentialId: "account", providerImport: { credentialId: "account" } };
+    expect(() => assertDumpSelfContained(dump({ credential, project: [project] }))).not.toThrow();
+    expect(() => assertDumpSelfContained(dump({
+      credential,
+      project: [{ ...project, providerImport: { credentialId: "other-account" } }],
+    }))).toThrow(/project\.providerImport references a credential not present/);
   });
 
   it("rejects a backup_run whose destinationId points at a foreign backup_destination (credential-adoption exploit)", () => {

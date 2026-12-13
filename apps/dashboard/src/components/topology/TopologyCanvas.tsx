@@ -1,11 +1,21 @@
 "use client";
 
 import type { TopologyRelation } from "./model";
+import { InfrastructureProviderLogo } from "@/components/servers/InfrastructureProviderLogo";
 import { AppLogo } from "@/components/AppLogo";
 import { Icon as UiIcon } from "@repo/ui/icons";
 import { TopologyNodeCard } from "@repo/ui/topology-node";
 
-import { memo, useEffect, useMemo, useRef, useState, type ComponentType } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentType,
+} from "react";
 import {
   Background,
   BackgroundVariant,
@@ -16,13 +26,18 @@ import {
   ReactFlow,
   ReactFlowProvider,
   applyNodeChanges,
+  getViewportForBounds,
   useNodesInitialized,
   useReactFlow,
   useViewport,
+  useStore,
+  useUpdateNodeInternals,
   type Connection,
   type Node,
   type NodeProps,
   type FitViewOptions,
+  type Rect,
+  type XYPosition,
 } from "@xyflow/react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/Checkbox";
@@ -39,6 +54,7 @@ import {
   type TopologyResource,
   type TopologyState,
 } from "./model";
+import { arrangeResources, labelWidth, type Ports } from "./resource-layout";
 import { readTopologyPositions, saveTopologyPositions } from "./layout";
 import "@xyflow/react/dist/style.css";
 import "@/components/scale/scale.css";
@@ -60,7 +76,14 @@ export interface TopologyNodeAction {
   connectable?: boolean;
 }
 type ResourceFlowNode = Node<
-  { resource: TopologyResource; onOpen: (id: string) => void; action?: TopologyNodeAction },
+  {
+    resource: TopologyResource;
+    onOpen: (id: string) => void;
+    action?: TopologyNodeAction;
+    vertical: boolean;
+    adaptive: boolean;
+    ports?: Ports;
+  },
   "resource"
 >;
 export type TopologyNodeProps = NodeProps<ResourceFlowNode>;
@@ -92,6 +115,7 @@ export function TopologyResourceIcon({
   className?: string;
 }) {
   const logo = resource.deliveryService && deliveryPresentation[resource.deliveryService].logo;
+  if (logo === "aws") return <InfrastructureProviderLogo providerId="aws" className={className} />;
   if (logo) {
     return <AppLogo src={`/provider-logos/${logo}.svg`} className={className} icon="globe" />;
   }
@@ -102,7 +126,8 @@ export function TopologyResourceIcon({
         className={className}
       />
     );
-  if (resource.deliveryService === "external") return <UiIcon name="database" className={className} />;
+  if (resource.deliveryService === "external")
+    return <UiIcon name="database" className={className} />;
   if (resource.volume) return <UiIcon name="hard-drive" className={className} />;
   if (resource.role)
     return (
@@ -135,8 +160,56 @@ export function TopologyStatus({ state }: { state: TopologyState }) {
   );
 }
 
+// Managed resources are read-only. Spread their connections along the card.
+// Editable services keep a single drop target for new dependency connections.
+function ResourcePorts({
+  data,
+  type,
+}: {
+  data: ResourceFlowNode["data"];
+  type: "source" | "target";
+}) {
+  const { resource, vertical, ports, action } = data;
+  const side =
+    type === "target"
+      ? vertical
+        ? Position.Top
+        : Position.Left
+      : vertical
+        ? Position.Bottom
+        : Position.Right;
+  const handles = ports?.[type];
+  if (!handles)
+    return (
+      <Handle
+        className="topology-port"
+        type={type}
+        position={side}
+        isConnectable={(resource.kind === "service" && !action) || action?.connectable === true}
+      />
+    );
+  return handles.map((id, i) => {
+    const offset = 50 + (i - (handles.length - 1) / 2) * Math.min(16, 80 / handles.length);
+    return (
+      <Handle
+        key={id}
+        id={id}
+        type={type}
+        position={side}
+        className="topology-port"
+        style={{ [vertical ? "left" : "top"]: offset + "%" }}
+        isConnectable={false}
+      />
+    );
+  });
+}
+
 const Resource = memo(function Resource({ data }: NodeProps<ResourceFlowNode>) {
   const { resource, onOpen, action } = data;
+  const update = useUpdateNodeInternals();
+  useLayoutEffect(() => {
+    update(resource.id);
+  }, [resource.id, update, data.vertical, data.ports]);
   if (resource.replicaGroup) {
     const voters =
       resource.database?.observation?.pods.filter((pod) => pod.role === "sentinel").length ?? 0;
@@ -194,9 +267,8 @@ const Resource = memo(function Resource({ data }: NodeProps<ResourceFlowNode>) {
       </article>
     );
   }
-  const isService = resource.kind === "service";
   const canInspectInstance =
-    (isService && !!resource.container?.containerId && !resource.pending) ||
+    (resource.kind === "service" && !!resource.container?.containerId && !resource.pending) ||
     !!resource.replicaStatus ||
     !!resource.database?.observation?.pods.length;
   const applicationRelease =
@@ -208,25 +280,28 @@ const Resource = memo(function Resource({ data }: NodeProps<ResourceFlowNode>) {
   return (
     <TopologyNodeCard
       name={preview ? action.label : resource.name}
-      description={preview ? action.hint ?? resource.description : resource.description}
-      icon={<TopologyResourceIcon resource={resource} />}
-      className={`scale-resource-tone ${preview ? "topology-preview-node w-full" : "w-[250px]"} ${action?.selected ? `border ${optionCardSurface(true)}` : ""}`}
+      description={preview ? (action.hint ?? resource.description) : resource.description}
+      icon={
+        <TopologyResourceIcon
+          resource={resource}
+          className={resource.deliveryService ? "size-full rounded-[inherit]" : "size-6"}
+        />
+      }
+      className={`scale-resource-tone ${preview ? "topology-preview-node" : ""} ${data.adaptive ? "topology-adaptive" : "w-[250px]"} ${action?.selected ? `border ${optionCardSurface(true)}` : ""}`}
       data-kind={resource.tone}
+      data-service={resource.deliveryService}
       data-pending={resource.pending}
       data-picked={action?.selected || undefined}
       data-unavailable={action?.disabled || undefined}
       aria-label={`${resource.name}, ${applicationRelease ? `deployed ${resource.version}` : (action?.statusLabel ?? stateLabels[resource.state])}${resource.pending ? ", pending changes" : ""}`}
     >
-      <Handle
-        className="topology-port"
-        type="target"
-        position={Position.Left}
-        isConnectable={(isService && !action) || action?.connectable === true}
-      />
+      <ResourcePorts type="target" data={data} />
       {(resource.ownerName || resource.pending) && (
         <div className="flex flex-wrap items-center gap-2 px-4 pb-2">
           {resource.ownerName && (
-            <p className="truncate text-[11px] text-muted-foreground">From {resource.ownerName}</p>
+            <p className="break-words text-[11px] text-muted-foreground [overflow-wrap:anywhere]">
+              From {resource.ownerName}
+            </p>
           )}
           {resource.pending && (
             <span className="inline-flex items-center gap-1.5 rounded-md bg-warning-bg px-1.5 py-0.5 text-[10px] font-medium text-warning">
@@ -265,7 +340,7 @@ const Resource = memo(function Resource({ data }: NodeProps<ResourceFlowNode>) {
                       : `Configure ${resource.name}`
             }
           >
-            <span className="flex min-w-0 items-center gap-2 truncate">
+            <span className="flex min-w-0 items-center gap-2">
               {action && action.kind !== "open" && (
                 <Checkbox asButton={false} checked={action.selected} />
               )}
@@ -281,7 +356,9 @@ const Resource = memo(function Resource({ data }: NodeProps<ResourceFlowNode>) {
                         ? "View traffic"
                         : resource.kind === "linked"
                           ? "View connection"
-                          : resource.deliveryService ? "View details" : "Configuration"}
+                          : resource.deliveryService
+                            ? "View details"
+                            : "Configuration"}
             </span>
             <span className="flex shrink-0 items-center gap-2">
               {applicationRelease ? (
@@ -302,12 +379,7 @@ const Resource = memo(function Resource({ data }: NodeProps<ResourceFlowNode>) {
           </button>
         </div>
       )}
-      <Handle
-        className="topology-port"
-        type="source"
-        position={Position.Right}
-        isConnectable={(isService && !action) || action?.connectable === true}
-      />
+      <ResourcePorts type="source" data={data} />
     </TopologyNodeCard>
   );
 });
@@ -323,21 +395,23 @@ const ariaLabelConfig = {
   "node.a11yDescription.default": "Press Enter or Space to open details.",
   "edge.a11yDescription.default": "Press Enter or Space to open details.",
 };
-const defaultEdgeOptions = {
-  type: "traffic",
-  markerEnd: { type: MarkerType.ArrowClosed, color: "var(--th-on-30)", width: 15, height: 15 },
+const directionMarker = {
+  type: MarkerType.ArrowClosed,
+  color: "var(--th-on-30)",
+  width: 15,
+  height: 15,
 };
 
 function CanvasTools({
   onArrange,
-  fitOptions,
+  onFit,
   arrangeLabel,
 }: {
   onArrange: () => void;
-  fitOptions: FitViewOptions;
+  onFit: () => void;
   arrangeLabel: string;
 }) {
-  const { zoomIn, zoomOut, fitView } = useReactFlow();
+  const { zoomIn, zoomOut } = useReactFlow();
   const { zoom } = useViewport();
   return (
     <Panel
@@ -359,7 +433,7 @@ function CanvasTools({
         size="icon"
         title="Fit topology to view"
         aria-label="Fit topology to view"
-        onClick={() => void fitView({ ...fitOptions, duration: 200 })}
+        onClick={onFit}
       >
         <UiIcon name="scan" />
       </Button>
@@ -376,30 +450,118 @@ function CanvasTools({
   );
 }
 
-function FitOnChange({
+// A full overview can make a large stack illegible. Focus on the ingress
+// when we have one, keeping the graph inside the padded canvas where possible.
+function readableViewport(bounds: Rect, width: number, height: number, entry?: XYPosition) {
+  const zoom = 0.8;
+  function offset(available: number, start: number, length: number, focus?: number) {
+    const first = 24 - start * zoom;
+    const last = available - 24 - (start + length) * zoom;
+    if (last >= first) return (first + last) / 2;
+    return Math.max(
+      last,
+      Math.min(first, focus === undefined ? first : available / 2 - focus * zoom),
+    );
+  }
+  return {
+    zoom,
+    x: offset(width, bounds.x, bounds.width, entry?.x),
+    y: offset(height - 48, bounds.y, bounds.height, entry?.y),
+  };
+}
+
+// Parallel routes can extend past the outermost cards. React Flow's built-in
+// fit includes only nodes, so include the reserved connection labels as well.
+function diagramBounds(nodes: Rect, edges: ScaleFlowEdge[]): Rect {
+  let { x, y } = nodes;
+  let right = x + nodes.width,
+    bottom = y + nodes.height;
+  for (const edge of edges) {
+    const label = edge.data?.path?.label;
+    if (!label) continue;
+    x = Math.min(x, label.x - label.width / 2);
+    y = Math.min(y, label.y - label.height / 2);
+    right = Math.max(right, label.x + label.width / 2);
+    bottom = Math.max(bottom, label.y + label.height / 2);
+  }
+  return { x, y, width: right - x, height: bottom - y };
+}
+
+function CanvasViewport({
+  adaptive,
   revision,
   fullscreen,
   fitOptions,
+  fitOnOpen,
+  ...tools
 }: {
+  adaptive: boolean;
   revision: number;
   fullscreen: boolean;
   fitOptions: FitViewOptions;
+  fitOnOpen: boolean;
+  arrangeLabel: string;
+  onArrange: () => void;
 }) {
   const initialized = useNodesInitialized();
-  const { fitView } = useReactFlow();
-  // React Flow fits the initial measurements before revealing the nodes.
-  // A separate initial fit would first paint them in the default viewport.
-  const fitted = useRef(`${revision}:${fullscreen}`);
+  const { fitView, getNodes, getEdges, getNodesBounds, setViewport } = useReactFlow<
+    ResourceFlowNode,
+    ScaleFlowEdge
+  >();
+  const width = useStore((s) => s.width);
+  const height = useStore((s) => s.height);
+  const fit = useCallback(
+    (overview: boolean) => {
+      if (!adaptive) {
+        void fitView({ ...fitOptions, duration: overview || revision ? 200 : 0 });
+        return;
+      }
+      const nodes = getNodes();
+      if (!nodes.length || !width || !height) return;
+      const bounds = diagramBounds(getNodesBounds(nodes), getEdges());
+      const view = getViewportForBounds(bounds, width, height, 0.05, 1, fitOptions.padding ?? 0);
+      if (overview || fitOnOpen || view.zoom >= 0.65) {
+        void setViewport(view, { duration: overview ? 200 : 0 });
+        return;
+      }
+      const ingress = nodes.find(
+        ({ data: { resource } }) =>
+          resource.kind === "edge" || resource.deliveryService === "cloudfront",
+      );
+      const entry = ingress
+        ? {
+            x: ingress.position.x + (ingress.measured?.width ?? 0) / 2,
+            y: ingress.position.y + (ingress.measured?.height ?? 0) / 2,
+          }
+        : undefined;
+      void setViewport(readableViewport(bounds, width, height, entry));
+    },
+    [
+      adaptive,
+      fitOnOpen,
+      fitOptions,
+      revision,
+      fitView,
+      getNodes,
+      getEdges,
+      getNodesBounds,
+      setViewport,
+      width,
+      height,
+    ],
+  );
+  // Fit after measurement, without resetting pan/zoom on a status refresh.
+  const fitted = useRef(adaptive ? "" : `${revision}:${fullscreen}`);
   useEffect(() => {
     const view = `${revision}:${fullscreen}`;
-    if (!initialized || fitted.current === view) return;
+    if (!initialized || !width || !height || fitted.current === view) return;
     const frame = requestAnimationFrame(() => {
       fitted.current = view;
-      void fitView({ ...fitOptions, duration: revision === 0 ? 0 : 200 });
+      fit(false);
     });
     return () => cancelAnimationFrame(frame);
-  }, [initialized, revision, fullscreen, fitView, fitOptions]);
-  return null;
+  }, [initialized, revision, fullscreen, width, height, fit]);
+  return <CanvasTools {...tools} onFit={() => fit(true)} />;
 }
 
 interface TopologyCanvasProps {
@@ -421,6 +583,8 @@ interface TopologyCanvasProps {
   arrangeLabel?: string;
   /** Crowded embedded graphs can show connection labels only on selection. */
   showEdgeLabels?: boolean;
+  /** Show all resources initially when inspecting a proposed group. */
+  fitOnOpen?: boolean;
 }
 
 function Canvas({
@@ -439,9 +603,34 @@ function Canvas({
   nodeDescription,
   arrangeLabel = "Arrange services",
   showEdgeLabels = true,
+  fitOnOpen = false,
 }: TopologyCanvasProps) {
-  const fitOptions = nodeActions ? selectionFitViewOptions : fitViewOptions;
-  const positions = useMemo(() => topologyPositions(graph, nodeLayout), [graph, nodeLayout]);
+  const canvasWidth = useStore((state) => state.width);
+  const canvasHeight = useStore((state) => state.height);
+  const [sizes, setSizes] = useState(new Map<string, { width: number; height: number }>());
+  // Workflow steps and expanded database replicas have explicit, parent-relative coordinates.
+  const adaptive =
+    !nodeComponent && !graph.nodes.some((n) => n.parentId || n.layoutPosition || n.replicaGroup);
+  const fitOptions = adaptive || nodeActions ? selectionFitViewOptions : fitViewOptions;
+  const arrangement = useMemo(
+    () =>
+      adaptive && canvasWidth && canvasHeight
+        ? arrangeResources(
+            graph,
+            sizes,
+            { width: canvasWidth, height: canvasHeight },
+            showEdgeLabels,
+          )
+        : null,
+    [graph, canvasWidth, canvasHeight, adaptive, sizes, showEdgeLabels],
+  );
+  const positions = useMemo(
+    () => arrangement?.positions ?? topologyPositions(graph, nodeLayout),
+    [arrangement, graph, nodeLayout],
+  );
+  const vertical = arrangement?.vertical ?? false;
+  const resources = useMemo(() => new Map(graph.nodes.map((n) => [n.id, n])), [graph.nodes]);
+  const ports = arrangement?.ports;
   const renderedNodeTypes = useMemo(
     () => (nodeComponent ? { resource: nodeComponent } : nodeTypes),
     [nodeComponent],
@@ -452,7 +641,7 @@ function Canvas({
   const [nodes, setNodes] = useState<ResourceFlowNode[]>([]);
   const [fitRevision, setFitRevision] = useState(0);
   const previousIds = useRef<string>("");
-  useEffect(() => {
+  useLayoutEffect(() => {
     setNodes((current) => {
       const byId = new Map(current.map((node) => [node.id, node]));
       const rearranged = graph.nodes.some((resource) => {
@@ -465,21 +654,33 @@ function Canvas({
             previous.layoutPosition?.y !== resource.layoutPosition?.y)
         );
       });
-      const occupied = (rearranged ? [] : current)
+      const occupied = (rearranged || adaptive ? [] : current)
         .filter((node) => !node.parentId && graph.nodes.some((resource) => resource.id === node.id))
         .map((node) => ({
           ...node.position,
           width: node.data.resource.layoutWidth ?? nodeLayout.width,
           height: node.data.resource.layoutHeight ?? nodeLayout.height,
         }));
+      if (adaptive) {
+        for (const resource of graph.nodes) {
+          const saved = storedPositions.current?.[resource.id];
+          if (saved)
+            occupied.push({
+              ...saved,
+              ...(sizes.get(resource.id) ?? { width: nodeLayout.width, height: nodeLayout.height }),
+            });
+        }
+      }
       return graph.nodes.map((resource) => {
         const existing = byId.get(resource.id);
-        const height = resource.layoutHeight ?? nodeLayout.height;
-        const width = resource.layoutWidth ?? nodeLayout.width;
+        const height = resource.layoutHeight ?? sizes.get(resource.id)?.height ?? nodeLayout.height;
+        const width = resource.layoutWidth ?? sizes.get(resource.id)?.width ?? nodeLayout.width;
         let position =
           resource.parentId || rearranged
             ? positions[resource.id]
-            : (existing?.position ?? storedPositions.current?.[resource.id]);
+            : adaptive && !existing?.dragging
+              ? storedPositions.current?.[resource.id]
+              : (existing?.position ?? storedPositions.current?.[resource.id]);
         if (!position) {
           position = { ...positions[resource.id] };
           // New nodes must not cover a service whose position was preserved
@@ -514,49 +715,93 @@ function Canvas({
             existing.data.resource.layoutWidth !== resource.layoutWidth)
             ? { measured: { ...existing.measured, width, height } }
             : {}),
-          data: { resource, onOpen, action: nodeActions?.[resource.id] },
+          data: {
+            resource,
+            onOpen,
+            action: nodeActions?.[resource.id],
+            adaptive,
+            vertical,
+            ports: ports?.get(resource.id),
+          },
         };
       });
     });
-    const ids = graph.nodes
-      .map(
-        (node) =>
-          `${node.id}:${node.layoutWidth ?? nodeLayout.width}:${node.layoutHeight ?? nodeLayout.height}:${node.layoutPosition?.x ?? ""}:${node.layoutPosition?.y ?? ""}`,
-      )
-      .sort()
-      .join("|");
+    const ids =
+      (adaptive ? `${canvasWidth}:${canvasHeight}:` : "") +
+      graph.nodes
+        .map(
+          (node) =>
+            `${node.id}:${node.layoutWidth ?? sizes.get(node.id)?.width ?? nodeLayout.width}:${node.layoutHeight ?? sizes.get(node.id)?.height ?? nodeLayout.height}:${positions[node.id].x}:${positions[node.id].y}`,
+        )
+        .sort()
+        .join("|");
     if (previousIds.current && previousIds.current !== ids)
       setFitRevision((revision) => revision + 1);
     previousIds.current = ids;
-  }, [graph, positions, onOpen, nodeActions, nodeLayout]);
+  }, [
+    graph,
+    positions,
+    onOpen,
+    nodeActions,
+    nodeLayout,
+    adaptive,
+    vertical,
+    ports,
+    sizes,
+    canvasWidth,
+    canvasHeight,
+  ]);
+  const moved = useMemo(
+    () =>
+      new Set(
+        nodes
+          .filter((n) => n.position.x !== positions[n.id]?.x || n.position.y !== positions[n.id]?.y)
+          .map((n) => n.id),
+      ),
+    [nodes, positions],
+  );
   const edges = useMemo<ScaleFlowEdge[]>(
     () =>
-      graph.edges.map((relation) => ({
-        id: relation.id,
-        source: relation.source,
-        target: relation.target,
-        sourceHandle: relation.sourceHandle,
-        targetHandle: relation.targetHandle,
-        focusable: inspectableRelation(relation),
-        type: "traffic",
-        className: selection?.kind === "node" && nodeActions?.[selection.id]?.kind === "preview"
-          && (relation.source === selection.id || relation.target === selection.id)
-          ? "topology-related" : undefined,
-        selected: selection?.kind === "edge" && selection.id === relation.id,
-        data: {
-          label: relation.label,
-          showLabel: showEdgeLabels && (relation.kind === "binding" || relation.scope === "delivery"),
-          enabled: !relation.pending && relation.enabled !== false,
-          targetGutter: relation.targetGutter,
-        },
-        ariaLabel: `${relation.kind}: ${relation.label || relation.description}`,
-      })),
-    [graph.edges, selection, nodeActions, showEdgeLabels],
+      graph.edges.map((relation) => {
+        const path = arrangement?.paths.get(relation.id);
+        const related =
+          selection?.kind === "node" &&
+          (relation.source === selection.id || relation.target === selection.id);
+        const source = resources.get(relation.source)?.deliveryService;
+        const tone = source === "ecs" ? resources.get(relation.target)?.deliveryService : source;
+        return {
+          id: relation.id,
+          source: relation.source,
+          target: relation.target,
+          markerEnd: relation.scope === "delivery" ? undefined : directionMarker,
+          sourceHandle: ports?.has(relation.source) ? relation.id : relation.sourceHandle,
+          targetHandle: ports?.has(relation.target) ? relation.id : relation.targetHandle,
+          focusable: inspectableRelation(relation),
+          type: "traffic",
+          className: [related ? "topology-related" : "", tone ? "topology-wire-" + tone : ""].join(
+            " ",
+          ),
+          selected: selection?.kind === "edge" && selection.id === relation.id,
+          data: {
+            label: relation.label,
+            path: moved.has(relation.source) || moved.has(relation.target) ? undefined : path,
+            showLabel: arrangement
+              ? !!path?.label
+              : showEdgeLabels && (relation.kind === "binding" || relation.scope === "delivery"),
+            enabled: !relation.pending && relation.enabled !== false,
+            targetGutter: relation.targetGutter,
+          },
+          ariaLabel: `${relation.kind}: ${relation.label || relation.description}`,
+        };
+      }),
+    [graph.edges, selection, showEdgeLabels, arrangement, moved, ports, resources],
   );
 
   return (
     <div
       className="scale-canvas h-full w-full"
+      data-adaptive={adaptive || undefined}
+      style={{ "--topology-label-width": labelWidth + "px" } as React.CSSProperties}
       inert={inert}
       onKeyDown={(event) => {
         if (inert || event.defaultPrevented || (event.key !== "Enter" && event.key !== " ")) return;
@@ -579,8 +824,22 @@ function Canvas({
         edges={edges}
         nodeTypes={renderedNodeTypes}
         edgeTypes={edgeTypes}
-        defaultEdgeOptions={defaultEdgeOptions}
-        onNodesChange={(changes) => setNodes((current) => applyNodeChanges(changes, current))}
+        onNodesChange={(changes) => {
+          setNodes((current) => applyNodeChanges(changes, current));
+          if (!adaptive || !changes.some((c) => c.type === "dimensions")) return;
+          setSizes((current) => {
+            let next = current;
+            for (const c of changes) {
+              if (c.type !== "dimensions" || !c.dimensions) continue;
+              const old = current.get(c.id);
+              const { width, height } = c.dimensions;
+              if (!width || !height || (old?.width === width && old.height === height)) continue;
+              if (next === current) next = new Map(current);
+              next.set(c.id, { width, height });
+            }
+            return next;
+          });
+        }}
         onNodeDragStop={(_, node, dragged) => {
           const next = { ...storedPositions.current };
           for (const item of dragged.length ? dragged : [node]) next[item.id] = item.position;
@@ -602,7 +861,7 @@ function Canvas({
         deleteKeyCode={null}
         fitView
         fitViewOptions={fitOptions}
-        minZoom={0.25}
+        minZoom={adaptive ? 0.05 : 0.25}
         maxZoom={1.6}
         nodesDraggable={!inert}
         nodesConnectable={!inert && !!onConnect}
@@ -619,13 +878,16 @@ function Canvas({
         }
       >
         <Background variant={BackgroundVariant.Dots} gap={24} size={1} color="var(--th-on-10)" />
-        <FitOnChange revision={fitRevision} fullscreen={fullscreen} fitOptions={fitOptions} />
-        <CanvasTools
+        <CanvasViewport
+          adaptive={adaptive}
+          revision={fitRevision}
+          fullscreen={fullscreen}
+          fitOnOpen={fitOnOpen}
           fitOptions={fitOptions}
           arrangeLabel={arrangeLabel}
           onArrange={() => {
-            storedPositions.current = positions;
-            if (layoutKey) saveTopologyPositions(layoutKey, positions);
+            storedPositions.current = {};
+            if (layoutKey) saveTopologyPositions(layoutKey, {});
             setNodes((current) =>
               current.map((node) => ({ ...node, position: positions[node.id] })),
             );

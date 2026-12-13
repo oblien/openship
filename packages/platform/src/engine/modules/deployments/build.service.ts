@@ -3015,6 +3015,7 @@ async function triggerDeploymentNow(ctx: RequestContext, data: DeploymentTrigger
   if (!project || project.organizationId !== ctx.organizationId) {
     throw new NotFoundError("Project", data.projectId);
   }
+  if (project.providerImport) throw new AppError("This project is linked to an external deployment.", 409, "PROJECT_LINKED");
   if (data.previewAdmission && data.commitSha) {
     const existing = await repos.pullRequestPreview.admittedDeployment(data.previewAdmission.id, data.previewAdmission.token, data.commitSha);
     if (existing && existing.projectId === project.id) {

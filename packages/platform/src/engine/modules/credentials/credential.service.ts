@@ -418,7 +418,7 @@ export async function deleteCredential(
         (await repos.backupDestination.managedBindings(organizationId, id)).length)
       throw new ConflictError("Remove the backup destinations using this connection before disconnecting the account.");
     if ((row.provider === "aws-compute" || row.provider === "cloudflare") && await repos.credential.usedByManagedRelease(organizationId, id))
-      throw new ConflictError("Remove the hosted projects using this connection before disconnecting the account.");
+      throw new ConflictError("Unlink imported projects and remove managed projects using this connection before disconnecting the account.");
     if (computeProviderForCredential(row.provider, row.publicFields) && await repos.computeDestination.forCredential(organizationId, id))
       throw new ConflictError("Remove this connection’s compute destinations before disconnecting the account.");
     await guardHostedDns(organizationId, id, row.provider);

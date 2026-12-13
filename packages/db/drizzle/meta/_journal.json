@@ -1870,6 +1870,13 @@
       "when": 1795223452996,
       "tag": "0266_operator_managed_origin",
       "breakpoints": true
+    },
+    {
+      "idx": 267,
+      "version": "7",
+      "when": 1795223452997,
+      "tag": "0267_provider_imports",
+      "breakpoints": true
     }
   ]
 }

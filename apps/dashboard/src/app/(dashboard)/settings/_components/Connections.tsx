@@ -12,12 +12,18 @@ import { Button } from "@/components/ui/button";
 
 import type { Credential } from "@/lib/api/credentials";
 import { gitSourcesChangedEvent } from "@/lib/api/git";
-import { gitProviderDefinition, type CredentialProvider } from "@repo/core";
+import {
+  gitProviderDefinition,
+  migrationHref,
+  parseMigrationSource,
+  type CredentialProvider,
+  type MigrationSourceKind,
+} from "@repo/core";
 import { GitConnectionPrompt } from "@/components/git/GitConnectionStatusRow";
 import { integrationAccountHref, integrationSettingsHref, providerHref } from "@/lib/integration-navigation";
 import { useWorkspaceConnections } from "@/hooks/use-workspace-connections";
 import { useResourceScope } from "@/hooks/use-scoped-resource";
-import { useI18n } from "@/components/i18n-provider";
+import { interpolate, useI18n } from "@/components/i18n-provider";
 import { ConnectionAccountRow } from "./ConnectionAccountRow";
 import { SettingsSection } from "./SettingsSection";
 import {
@@ -100,7 +106,14 @@ function ProviderConnections({ gitProvider }: ConnectionsProps) {
     const integration = integrations.find((item) => item.id === selected);
     const addingAccount = !!integration?.providers.length && params.get("view") === "add";
     const fromProvider = params.get("from") === "providers" && integration?.section === "cloud";
-    const listHref = fromProvider ? providerHref(selected, params.get("account") ?? undefined) : integrationSettingsHref(selected);
+    const source = params.get("from") === "migration" ? parseMigrationSource(selected) : null;
+    const importSource = source && source !== "server" ? source : undefined;
+    const accountId = params.get("account") ?? undefined;
+    const listHref = importSource
+      ? migrationHref(importSource, accountId)
+      : fromProvider
+        ? providerHref(selected, accountId)
+        : integrationSettingsHref(selected);
     function closeAdd() {
       if (window.history.state?.integrationParent === listHref) router.back();
       else router.replace(listHref, { scroll: false });
@@ -108,8 +121,8 @@ function ProviderConnections({ gitProvider }: ConnectionsProps) {
     return (
       <div className="space-y-4">
         <Link
-          href={addingAccount || fromProvider ? listHref : integrationSettingsHref()}
-          replace={addingAccount}
+          href={addingAccount || fromProvider || importSource ? listHref : integrationSettingsHref()}
+          replace={addingAccount || !!importSource}
           onNavigate={
             addingAccount
               ? (event) => {
@@ -121,14 +134,16 @@ function ProviderConnections({ gitProvider }: ConnectionsProps) {
           className="inline-flex items-center gap-2 rounded-md text-sm text-muted-foreground hover:text-foreground focus-visible:outline-ring"
         >
           <UiIcon name="arrow-left" className="size-4 rtl:rotate-180" />
-          {addingAccount || fromProvider ? integration?.label : t.settings.sidebar.tabs.credentials}
+          {importSource
+            ? t.migration.platform.source.heading
+            : addingAccount || fromProvider ? integration?.label : t.settings.sidebar.tabs.credentials}
         </Link>
         {integration ? (
           <>
             {integration.providers.length > 0 && (
               <ProviderAccounts
-                key={JSON.stringify([integration.id, addingAccount, params.get("account")])}
-                initialAccount={params.get("account")}
+                key={JSON.stringify([integration.id, addingAccount, accountId, importSource])}
+                initialAccount={accountId}
                 onRepairVerified={
                   selected === "aws" && params.get("view") === "repair"
                     ? (account) => router.replace(
@@ -140,6 +155,10 @@ function ProviderConnections({ gitProvider }: ConnectionsProps) {
                     : undefined
                 }
                 addView={addingAccount}
+                importSource={importSource}
+                onConnectionSaved={importSource
+                  ? (id) => router.replace(migrationHref(importSource, id))
+                  : undefined}
                 onStartAdd={() => {
                   window.history.pushState(
                     { integrationParent: listHref },
@@ -147,7 +166,7 @@ function ProviderConnections({ gitProvider }: ConnectionsProps) {
                     integrationSettingsHref(
                       selected,
                       "add",
-                      fromProvider ? "providers" : undefined,
+                      importSource ? "migration" : fromProvider ? "providers" : undefined,
                     ),
                   );
                 }}
@@ -217,6 +236,8 @@ function ProviderAccounts({
   onRepairVerified,
   integration,
   addView = false,
+  importSource,
+  onConnectionSaved,
   onStartAdd,
   onCloseAdd,
   providers,
@@ -228,6 +249,8 @@ function ProviderAccounts({
   onRepairVerified?: (id: string) => void;
   integration?: Integration;
   addView?: boolean;
+  importSource?: Exclude<MigrationSourceKind, "server">;
+  onConnectionSaved?: (id: string) => void;
   onStartAdd?: () => void;
   onCloseAdd?: () => void;
   providers: CredentialProvider[];
@@ -242,7 +265,9 @@ function ProviderAccounts({
   const choosing = addView && !adding;
   const closeForm = onCloseAdd ?? (() => setAdding(null));
   const [managedId, setManagedId] = useState<string | null>(initialAccount ?? null);
-  const [editing, setEditing] = useState<string | null>(null);
+  const [editing, setEditing] = useState<string | null>(
+    importSource && !addView ? initialAccount ?? null : null,
+  );
 
   const refreshConnection = (provider: string) => {
     if (gitProviderDefinition(provider))
@@ -299,8 +324,15 @@ function ProviderAccounts({
               <div className={git ? "rounded-xl bg-muted/30 p-4" : "pt-2"}>
                 <CredentialForm
                   provider={provider}
+                  cloudflareService={importSource === "cloudflare" ? "workers" : undefined}
+                  initialName={
+                    importSource && integration?.section !== "cloud"
+                      ? interpolate(t.migration.platform.wizard.connectionName, { name: provider.label })
+                      : undefined
+                  }
                   onCancel={closeForm}
-                  onSaved={() => {
+                  onSaved={(row) => {
+                    if (onConnectionSaved) return onConnectionSaved(row.id);
                     closeForm();
                     refreshConnection(provider.id);
                   }}
@@ -319,6 +351,7 @@ function ProviderAccounts({
                     managing={managedId === row.id}
                     onRepairVerified={initialAccount === row.id ? onRepairVerified : undefined}
                     editing={editing === row.id}
+                    onSaved={initialAccount === row.id ? onConnectionSaved : undefined}
                     onManage={() => {
                       setManagedId(managedId === row.id ? null : row.id);
                       setEditing(null);

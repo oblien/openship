@@ -33,9 +33,8 @@ describe("AWS Compose topology preview", () => {
         hostingRoutes: [{ id: "primary", hostname: "example.org", dnsCredentialId: "private-credential" }],
       },
       plan,
-      true,
     );
-    expect(new Set(graph.nodes.map((node) => node.layoutColumn))).toEqual(new Set([0, 1]));
+    expect(new Set(graph.nodes.map((node) => node.layoutColumn))).toEqual(new Set([1, 2, 3, 4]));
     const routes = graph.edges.map((edge) => [
       graph.nodes.find((node) => node.id === edge.source)?.name,
       graph.nodes.find((node) => node.id === edge.target)?.name,
