@@ -4,20 +4,38 @@ All notable changes to OpenShip. Versions follow [semver](https://semver.org).
 The in-app updater shows recommended and critical advisories from `release-advisories.json`.
 Runtime security notices use the signed feed published from `security-advisories.json`.
 
-## Unreleased
+## 2.0.2
 
-### Cloudflare Workers
+**Recommended update.** Self-hosted OpenShip can now deploy native Cloudflare
+Workers from Git. Choose a new Worker or connect an existing HTTP Worker after
+reviewing what will change. Thanks to Mahmoud Salem for [#2045](https://github.com/oblien/openship/pull/2045).
 
-- Deploy native Workers from Git on self-hosted OpenShip. Review a Wrangler
-  configuration or explicitly build a `cloudflare.config.ts` preview in Docker.
-- Connect existing D1 databases, KV namespaces, R2 buckets and queues. Review
-  schedules, consumers and supported Durable Object declarations before publishing.
-  Creating a storage resource during setup takes effect immediately in Cloudflare.
-- Link an eligible existing HTTP Worker to Git after reviewing its live version,
-  routes and bindings. OpenShip checks the approval before reserving the name
-  and again before replacing production code. Inherited secrets stay in
-  Cloudflare unless an administrator explicitly transfers or removes them.
-  For a read-only link, use **Import existing project**.
+### Deploy from Git
+
+- Open a repository with a Wrangler configuration, choose the Cloudflare
+  account and environment, and review the required resources. For
+  `cloudflare.config.ts`, an administrator can explicitly run a Docker preview.
+  It executes repository code with the build variables you supply.
+- Select D1 databases, Workers KV namespaces, R2 buckets and queues. Review
+  supported consumers, cron schedules and Durable Object declarations. Creating
+  storage during setup immediately creates it in Cloudflare and may incur charges.
+- Browse resources in **Providers**, check which project owns a Worker and
+  return to that project from the import screen.
+
+### Existing Workers
+
+- Use **Import existing project** to inspect a Worker without changing code,
+  domains or traffic. Choose **Connect an existing Worker** in a Git deployment
+  to replace its live code and configuration on the first approved deploy.
+- OpenShip checks the reviewed version, routes and bindings before reserving the
+  name and again before uploading. Credentials for the same Cloudflare account
+  share ownership checks within an organization.
+- Existing secret values stay in Cloudflare unless an administrator explicitly
+  transfers or removes them. A retry checks the live version and saved progress
+  before continuing. Deleting the OpenShip project preserves a linked Worker.
+
+See the [Cloudflare deployment guide](https://github.com/oblien/openship/blob/v2.0.2/docs/cloudflare-deployments.md)
+for permissions, supported configurations and recovery steps.
 
 ## 2.0.1
 
