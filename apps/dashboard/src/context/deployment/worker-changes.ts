@@ -57,9 +57,10 @@ export function workerSecretConflicts(config: DeploymentConfig) {
   });
 }
 
-export function workerDraftReview(config: DeploymentConfig) {
-  const { workerDraft, cloudflareRelease } = config;
-  if (!config.savedDraft || config.framework !== "cloudflare-worker" || !cloudflareRelease) return;
+export function workerDraftReview(config: DeploymentConfig, importedDraft?: CloudflareReleaseDestination) {
+  const { cloudflareRelease } = config;
+  if ((!config.savedDraft && !importedDraft) || config.framework !== "cloudflare-worker" || !cloudflareRelease) return;
+  const workerDraft = config.savedDraft ? config.workerDraft : importedDraft;
   if (cloudflareRelease.reviewRequired) return { expectDraft: true };
   if (workerDraft && !sameManagedDestination(managedDestination({ cloudflareRelease: workerDraft })!,
       managedDestination({ cloudflareRelease })!))

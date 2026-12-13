@@ -294,7 +294,11 @@ export function useDeploymentBuild(
   const settledBuildStatusRef = useRef<string | null>(null);
   const redeployRequestRef = useRef(false);
   const buildViewGenerationRef = useRef(0);
-  const ensuredDraftRef = useRef<{ key: string; id: string } | null>(null);
+  const ensuredDraftRef = useRef<{
+    key: string;
+    id: string;
+    workerDraft?: DeploymentConfig["cloudflareRelease"];
+  } | null>(null);
   /**
    * Deployment ids whose terminal state has already dropped the project cache.
    *
@@ -763,11 +767,20 @@ export function useDeploymentBuild(
     // clone token" option.
     // Keep the same draft after a setup/preflight error, even when retrying with
     // the regular Deploy button. Never carry it into a different source or scope.
+    // A new Worker can change its resource selections before admission.
+    // Keep linked script approvals and all other destinations bound exactly.
+    const freshWorker = !config.projectId && config.deployTarget === "cloudflare" &&
+      config.framework === "cloudflare-worker" && !config.cloudflareRelease?.linkedWorker
+      ? config.cloudflareRelease : undefined;
+    const destination = freshWorker
+      ? ["cloudflare-worker", freshWorker.credentialId, freshWorker.kind, freshWorker.entrypoint]
+      : config.cloudflareRelease;
     const draftKey = JSON.stringify([cloudScope, getActiveOrganizationId(), config.deployTarget,
-      config.awsRelease, config.cloudflareRelease, config.serverId, draftSourceKey(config),
+      config.awsRelease, destination, config.serverId, draftSourceKey(config),
       config.branch, config.projectName, config.isApp]);
-    let ensuredProjectId: string | null = overrides?.projectId ?? config.projectId ??
-      (ensuredDraftRef.current?.key === draftKey ? ensuredDraftRef.current.id : null);
+    const retry = ensuredDraftRef.current?.key === draftKey ? ensuredDraftRef.current : null;
+    let ensuredProjectId: string | null = overrides?.projectId ?? config.projectId ?? retry?.id ?? null;
+    const importedDraft = retry?.id === ensuredProjectId ? retry.workerDraft : undefined;
 
     // Keep the server draft when switching destinations. Managed builds choose their own images.
     const imageOptions = isProviderManagedRelease(config)
@@ -874,7 +887,7 @@ export function useDeploymentBuild(
 
       // Step 1: Ensure project exists
       const release = pending?.change.previous ?? config.cloudflareRelease;
-      const draftReview = !saveConfigOnly && workerDraftReview(config);
+      const draftReview = !saveConfigOnly && workerDraftReview(config, importedDraft);
       const projectData = await projectsApi.ensure({
         ...(compose && config.savedDraft && { expectDraft: true }),
         ...draftReview,
@@ -962,10 +975,13 @@ export function useDeploymentBuild(
       // Capture for the catch block — buildAccess may throw preflight
       // errors but the project row already exists at this point.
       ensuredProjectId = projectData.project_id;
-      ensuredDraftRef.current = { key: draftKey, id: projectData.project_id };
+      // Matching a pre-existing project by name never grants draft ownership.
+      const workerDraft = projectData.created || importedDraft ? freshWorker : undefined;
+      ensuredDraftRef.current = freshWorker && !workerDraft
+        ? null : { key: draftKey, id: projectData.project_id, workerDraft };
       // ensure has committed the review even if a later preflight fails.
       // Keep the saved baseline separate from edits made during the request.
-      if (draftReview && release) {
+      if (draftReview && release && config.projectId) {
         const saved = { ...release, reviewRequired: undefined };
         setConfig(prev => prev.projectId === projectData.project_id && prev.cloudflareRelease
           ? syncActiveModeSnapshot({ ...prev, workerDraft: saved,
@@ -1075,6 +1091,7 @@ export function useDeploymentBuild(
       });
 
       if (data.success && data.deployment_id) {
+        if (workerDraft) ensuredDraftRef.current = null;
         if (config.savedDraft && config.framework === "cloudflare-worker")
           setConfig(prev => prev.projectId === projectData.project_id
             ? syncActiveModeSnapshot({ ...prev, savedDraft: false, workerDraft: undefined }) : prev);
