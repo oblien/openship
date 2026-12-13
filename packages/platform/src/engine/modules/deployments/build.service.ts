@@ -1422,7 +1422,7 @@ function openshipEnvValue(value: OpenshipEnv[string]): { value: string; isSecret
  * can persist them without replacing unrelated project-owned rows.
  */
 async function mergeSourceEnvDefaults(
-  projectId: string,
+  project: Pick<Project, "id" | "cloudflareRelease">,
   environment: string,
   encryptedProjectEnv: Record<string, string> | null,
   sourceInfo: SourceEnvInfo | undefined,
@@ -1432,6 +1432,8 @@ async function mergeSourceEnvDefaults(
   encrypted: Record<string, string> | null;
   additions: PersistableProjectEnv[];
 }> {
+  const projectId = project.id;
+  const inherited = new Set(project.cloudflareRelease?.linkedWorker?.secrets ?? []);
   const encrypted = { ...(encryptedProjectEnv ?? {}) };
   const sourceDefaults = new Map<string, { value: string; isSecret: boolean }>();
 
@@ -1462,6 +1464,10 @@ async function mergeSourceEnvDefaults(
   const additions: PersistableProjectEnv[] = [];
   for (const [key, source] of sourceDefaults) {
     if (Object.hasOwn(encrypted, key) || linkedKeys.has(key)) continue;
+    // A source default must never become a linked secret, including one
+    // being retired. This runs before any caller can persist additions.
+    if (inherited.has(key))
+      throw new ValidationError("Remove the source default for the inherited Worker secret " + key + ".");
     const row = { key, value: encrypt(source.value), isSecret: source.isSecret };
     encrypted[key] = row.value;
     additions.push(row);
@@ -1967,11 +1973,10 @@ export async function requestBuildAccess(
   let deploymentEnvVars = Object.keys(values).length ? values : null;
   // Transfers belong to this deployment until the publication transaction
   // promotes them. Do not leak a failed attempt into later ordinary builds.
-  const transfers = new Set<string>();
-  for (const { name, action } of workerChange?.secretActions ?? []) {
-    if (Object.hasOwn(deploymentEnvVars ?? {}, name) && (action !== "manage" || envPhases[name] !== "runtime"))
-      throw new ValidationError("Use a runtime-only variable for a transferred secret and clear retired variables.");
-    if (action === "manage") transfers.add(name);
+  const transfers = new Set(workerChange?.secretActions?.filter(row => row.action === "manage").map(row => row.name));
+  for (const name of project.cloudflareRelease?.linkedWorker?.secrets ?? []) {
+    if (Object.hasOwn(deploymentEnvVars ?? {}, name) && (!transfers.has(name) || envPhases[name] !== "runtime"))
+      throw new ValidationError("Only approved transfers may set inherited Worker secrets. Use a runtime-only variable for " + name + ".");
   }
   const composeInterpolationEnv = decryptEnvMap(envForPhase(deploymentEnvVars ?? {}, envPhases, "build"));
 
@@ -2089,14 +2094,12 @@ export async function requestBuildAccess(
   // adapter already consumes deployment env as build args, but the declared
   // values previously never entered that snapshot.
   const sourceEnv = await mergeSourceEnvDefaults(
-    project.id, deployEnvironment, deploymentEnvVars,
+    project, deployEnvironment, deploymentEnvVars,
     sourceInfo,
     envVars,
     sourceEnvKeys,
   );
   deploymentEnvVars = sourceEnv.encrypted;
-  if (sourceEnv.additions.some(row => transfers.has(row.key)))
-    throw new ValidationError("Provide a runtime secret explicitly before transferring it to OpenShip.");
   for (const key of Object.keys(input.envPhases ?? {})) {
     if (!Object.hasOwn(deploymentEnvVars ?? {}, key)) {
       throw new AppError(`Unknown deployment variable "${key}"`, 400);
@@ -2819,7 +2822,7 @@ export async function redeployBuildSession(
     });
   }
   currentSourceInfo ??= await resolveLifecycleSourceEnv(ctx, project, sourceRef);
-  const sourceEnv = await mergeSourceEnvDefaults(project.id, oldDep.environment, currentProjectEnv, currentSourceInfo);
+  const sourceEnv = await mergeSourceEnvDefaults(project, oldDep.environment, currentProjectEnv, currentSourceInfo);
   currentProjectEnv = sourceEnv.encrypted ?? {};
   if (sourceEnv.additions.length > 0) {
     await repos.project.fillMissingEnvVars(project.id, oldDep.environment, sourceEnv.additions);
@@ -3211,7 +3214,7 @@ async function triggerDeploymentNow(ctx: RequestContext, data: DeploymentTrigger
       interpolationEnv: decryptEnvMap(envForPhase(encryptedEnvVars ?? {}, envPhases, "build")),
     });
     sourceInfo ??= await resolveLifecycleSourceEnv(ctx, project, sourceRef);
-    const sourceEnv = await mergeSourceEnvDefaults(project.id, environment, encryptedEnvVars, sourceInfo);
+    const sourceEnv = await mergeSourceEnvDefaults(project, environment, encryptedEnvVars, sourceInfo);
     encryptedEnvVars = sourceEnv.encrypted;
     if (sourceEnv.additions.length > 0) {
       await repos.project.fillMissingEnvVars(project.id, environment, sourceEnv.additions);

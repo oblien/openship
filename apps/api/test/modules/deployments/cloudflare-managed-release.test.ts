@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { db, eq, repos, schema } from "@repo/db";
 import { seedOrg } from "../../helpers/seed";
 import { buildBackgroundContext } from "@repo/platform/engine/lib/background-context";
+import * as prepare from "@repo/platform/engine/modules/deployments/prepare.service";
 import { getBuildSessionStatus } from "@repo/platform/engine/modules/deployments/build-status.service";
 import {
   buildConfigSnapshot,
@@ -290,6 +291,23 @@ it("keeps the canonical framework and rejects incompatible Worker options before
       .rejects.toThrow(/Git repository|release commands|background roles|Dockerfile/);
   }
   expect(await repos.project.findById(project.id)).toEqual(saved);
+});
+
+it("rejects inherited Worker names before saving submitted or imported defaults", async () => {
+  const { ctx, project, destination } = await fixture("node", "cloudflare-worker");
+  const linkedWorker = { name: "existing", version: "one", fingerprint: "a".repeat(64), secrets: ["KEEP"] };
+  await repos.project.update(project.id, { cloudflareRelease: { ...destination, linkedWorker } });
+  const input = { projectId: project.id, deployTarget: "cloudflare" as const, branch: "main",
+    publicEndpoints: [], serviceDeploymentMode: "single" as const };
+  await expect(requestBuildAccess(ctx, { ...input, envVars: { KEEP: "submitted" } }))
+    .rejects.toThrow(/inherited Worker secrets/);
+  const source = vi.spyOn(prepare, "resolveProjectSourceEnv");
+  source.mockResolvedValueOnce({ openshipEnv: { KEEP: "source" } });
+  await expect(requestBuildAccess(ctx, input)).rejects.toThrow(/source default/);
+  source.mockResolvedValueOnce({ rootEnv: { KEEP: "source" } });
+  await expect(requestBuildAccess(ctx, { ...input, sourceEnvKeys: ["KEEP"] })).rejects.toThrow(/source default/);
+  expect(await repos.project.listEnvVars(project.id, "production", null)).toEqual([]);
+  expect(await repos.deployment.findLatestByProject(project.id)).toBeFalsy();
 });
 
 it("accepts native Worker settings without server commands and rejects incompatible edits atomically", async () => {
