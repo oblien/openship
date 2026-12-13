@@ -47,7 +47,7 @@ async function pauseVersion(token: string, path: string) {
   return version.id;
 }
 
-async function currentDeployment(token: string, path: string) {
+export async function currentDeployment(token: string, path: string) {
   const { deployments } = await cloudflareFetch<{ deployments: Deployment[] }>(
     token,
     path + "/deployments",

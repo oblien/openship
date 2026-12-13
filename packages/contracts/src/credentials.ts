@@ -150,6 +150,19 @@ const WorkerPreviewInput = Type.Object({
 }, { additionalProperties: false });
 export type WorkerPreviewRequest = Static<typeof WorkerPreviewInput>;
 
+const WorkerReviewInput = Type.Object({
+  name: Type.String({ pattern: "^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$" }),
+}, { additionalProperties: false });
+const WorkerReviewOutput = Type.Object({
+  name: Type.String(), version: Type.String(), fingerprint: Type.String(),
+  domains: Type.Array(Type.String()), schedules: Type.Array(Type.String()), queues: Type.Array(Type.String()),
+  bindings: Type.Array(Type.Object({ name: Type.String(), type: Type.String(), target: Type.Optional(Type.String()) })),
+  blocked: Type.Array(Type.String()),
+  workersDev: Type.Boolean(), previews: Type.Boolean(),
+});
+export type WorkerReviewRequest = Static<typeof WorkerReviewInput>;
+export type ExistingWorkerReview = Static<typeof WorkerReviewOutput>;
+
 const InventoryInput = Type.Object({
   kind: Type.Union([
     Type.Literal("Worker"), Type.Literal("D1"), Type.Literal("KV"), Type.Literal("R2"),
@@ -167,6 +180,7 @@ export type CloudflareInventoryRequest = Static<typeof InventoryInput>;
 export type CloudflareInventory = Static<typeof InventoryOutput>;
 
 export const CredentialResourceSchemas = {
+  workerReview: { action: "admin", input: WorkerReviewInput, output: WorkerReviewOutput },
   cloudflareInventory: { action: "admin", input: InventoryInput, output: InventoryOutput },
   workerPreview: { action: "admin", input: WorkerPreviewInput, output: WorkerPlanSchema },
   workerStorage: { action: "admin", input: WorkerStorageInput, output: Type.Array(WorkerStorageItem) },
