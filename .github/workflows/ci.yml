@@ -208,15 +208,9 @@ jobs:
           # Both suites rebuild the same native bundle. Keep them sequential on
           # their own runner; the other packages do not share that filesystem.
           - suite: SDK and CLI
-            command: bunx turbo run test --filter=@repo/sdk --filter=@repo/cli --concurrency=1 --log-order=stream
-          # Exclusions keep new workspace test scripts included automatically.
-          # Keep filters on the workspace runner. Script tests run once below,
-          # independently of the root command's argument-forwarding behavior.
+            command: bun run test:sdk-cli
           - suite: Other packages
-            command: |
-              bunx turbo run test --filter=!@repo/api --filter=!@repo/db --filter=!@repo/sdk --filter=!@repo/cli --filter=!@repo/email --concurrency=1 --log-order=stream
-              bun run test:scripts
-              bun run --cwd packages/adapters test:bun
+            command: bun run test:workspace
     steps:
       - name: Checkout
         uses: actions/checkout@v7
