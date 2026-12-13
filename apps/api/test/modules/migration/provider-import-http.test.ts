@@ -1,3 +1,6 @@
+import { buildBackgroundContext } from "@repo/platform/engine/lib/background-context";
+import { ensureProject } from "@repo/platform/engine/modules/projects/project-crud.service";
+import { resolveCloudAccount } from "@repo/platform/engine/modules/credentials/cloud-account";
 import { eq } from "drizzle-orm";
 import { db, schema, repos, seedOwner } from "../jobs/_harness";
 import { mintPatToken } from "@repo/platform/engine/lib/pat";
@@ -21,12 +24,12 @@ async function post(auth: Record<string, string>, path: string, body: unknown) {
   return { status: response.status, data: await response.json() };
 }
 const accountId = "a".repeat(32);
-async function connect(org: string, manageWorkers = "on") {
+async function connect(org: string, manageWorkers = "on", name = "Account", account = accountId) {
   return repos.credential.create({
     organizationId: org,
-    name: "Account",
+    name,
     provider: "cloudflare",
-    publicFields: { accountId, manageWorkers },
+    publicFields: { accountId: account, manageWorkers },
     secretsEnc: writeCredentialSecrets({ apiToken: "fixture-token" }),
   });
 }
@@ -299,4 +302,85 @@ it("reserves each Worker update once, rejects changed targets and reconciles a l
   expect((await post(auth, "change", retry)).status).toBe(409);
   expect(writes).toHaveLength(2);
   expect((await post(auth, "unlink", link)).status).toBe(200);
+});
+
+async function workerFixture() {
+  const { auth, orgId, userId } = await seedOwner();
+  const connection = await connect(orgId);
+  const second = await connect(orgId, "on", "Second token");
+  const ctx = buildBackgroundContext({ userId, organizationId: orgId, role: "owner" });
+  const { capabilities } = await resolveCloudAccount(orgId, second.id);
+  if (capabilities.provider !== "cloudflare") throw Error("Expected Cloudflare");
+  const source = { provider: "cloudflare", connectionId: connection.id, kind: "worker" };
+  const resource = { ...source, resourceId: "stable" };
+  const tags: string[] = [];
+  const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
+    const path = new URL(String(url)).pathname.split("/workers/")[1];
+    const result = {
+      scripts: [{ id: "shop", tag: "stable", tags }],
+      "scripts/shop/settings": { tags, bindings: [] },
+      "scripts/shop/deployments": { deployments: [
+        { id: "current", versions: [{ version_id: "live", percentage: 100 }] },
+      ] },
+      "scripts/shop/subdomain": { enabled: false },
+      "scripts/shop/versions": { items: [{ id: "old" }] },
+      domains: [],
+    }[path!];
+    if (!result || init?.method === "POST") throw new Error("Unexpected Worker request");
+    return Response.json({ success: true, result });
+  });
+  const git = (name = "git-shop", credentialId = second.id) => ensureProject({
+    name, framework: "cloudflare-worker", gitOwner: "acme", gitRepo: "shop", gitBranch: "main",
+    gitProvider: "github", projectType: "app", hasServer: true, hasBuild: true, publicEndpoints: [],
+    cloudflareRelease: {
+      credentialId, kind: "node",
+      linkedWorker: { name: "shop", version: "live", fingerprint: "a".repeat(64) },
+    },
+  }, orgId, ctx);
+  const review = await post(auth, "review", resource);
+  expect(review.status).toBe(200);
+  const importWorker = () => post(auth, "import", { ...resource, name: "import-shop", proof: review.data.proof });
+  return { git, auth, orgId, source, resource, importWorker, capabilities, fetcher, tags };
+}
+
+it("routes an import to the Git owner and rejects a previously reviewed import across credentials", async () => {
+  const { git, auth, orgId, source, resource, importWorker, capabilities } = await workerFixture();
+  const { project_id } = await git();
+  expect((await post(auth, "inventory", source)).data[0].projectId).toBe(project_id);
+  expect((await post(auth, "review", resource)).status).toBe(409);
+  expect((await importWorker()).status).toBe(409);
+  expect((await capabilities.cloudflareInventory({ kind: "Worker" })).items[0])
+    .toMatchObject({ managed: true, ownership: "git" });
+  await expect(git("duplicate")).rejects.toMatchObject({ statusCode: 409 });
+  const other = await connect(orgId, "on", "Other account", "b".repeat(32));
+  expect((await git("other-shop", other.id)).created).toBe(true);
+});
+
+it("prevents direct Git adoption until the imported Worker is unlinked", async () => {
+  const { git, auth, importWorker, capabilities } = await workerFixture();
+  const linked = await importWorker();
+  expect(linked.status).toBe(200);
+  const projectId = linked.data.projectId;
+  const identity = (await repos.project.findById(projectId))!.providerImport!.identity;
+  expect((await capabilities.cloudflareInventory({ kind: "Worker" })).items[0])
+    .toMatchObject({ managed: true, ownership: "import" });
+  await expect(capabilities.workerReview("shop")).rejects.toMatchObject({ statusCode: 409 });
+  await expect(git()).rejects.toMatchObject({ statusCode: 409 });
+  expect((await post(auth, "unlink", { projectId, identity })).status).toBe(200);
+  expect((await git("released-shop")).created).toBe(true);
+});
+
+it("refuses an external ownership tag on review and when applying a signed version switch", async () => {
+  const { auth, resource, importWorker, tags, fetcher } = await workerFixture();
+  const { projectId } = (await importWorker()).data;
+  const identity = (await repos.project.findById(projectId))!.providerImport!.identity;
+  const link = { projectId, identity };
+  const controls = await post(auth, "controls", link);
+  expect(controls.data.controls).toHaveLength(1);
+  tags.push("openship-site-" + "a".repeat(32));
+  expect((await post(auth, "change", { ...link, kind: "release", target: "shop", value: "old",
+    confirmed: true, proof: controls.data.proof })).status).toBe(409);
+  expect((await post(auth, "unlink", link)).status).toBe(200);
+  expect((await post(auth, "review", resource)).status).toBe(409);
+  expect(fetcher.mock.calls.every(([, init]) => (init?.method ?? "GET") === "GET")).toBe(true);
 });
