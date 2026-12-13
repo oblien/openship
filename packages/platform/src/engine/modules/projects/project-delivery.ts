@@ -35,6 +35,7 @@ export async function activeDelivery(project: Project, deployment?: Deployment) 
     project.organizationId,
     dest.credentialId,
     dest.region,
+    "compute", dest.provider === "cloudflare" ? dest.linkedWorker : undefined,
   );
   if (capabilities.provider !== dest.provider)
     throw new AppError(

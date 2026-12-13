@@ -122,6 +122,7 @@ export async function requireManagedReleaseAccount(
     org,
     destination.credentialId,
     destination.region,
+    "compute", destination.provider === "cloudflare" ? destination.linkedWorker : undefined,
   );
   if (capabilities.provider !== destination.provider || !capabilities.releases)
     throw unsupported("Choose an active hosting account for this destination.");

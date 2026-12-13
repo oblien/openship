@@ -385,7 +385,7 @@ async function teardownProjectLocked(
     // Refuse known event conflicts while the deletion claim is still reversible.
     // No cancellations, webhook removal or persistent deletion fence yet.
     const release = project.cloudflareRelease;
-    if (release?.events) {
+    if (release?.events && !release.linkedWorker) {
       const { resolveCloudAccount } = await import("../credentials/cloud-account");
       const { capabilities } = await resolveCloudAccount(ctx.organizationId, release.credentialId);
       if (capabilities.provider !== "cloudflare")
@@ -947,6 +947,12 @@ async function stepRuntimeCleanup(
 ): Promise<RuntimeCleanupOutcome> {
   const destination = managedDestination(project);
   if (destination) {
+    if (destination.provider === "cloudflare" && destination.linkedWorker) {
+      // An imported script and all of its routes and triggers outlive the
+      // project. Never fall through to the managed Worker DELETE path.
+      push({ step: "runtime_cleanup", status: "ok", details: "Preserved the linked Worker and its resources in Cloudflare." });
+      return { orphans: [], forceOrphanEligible: false };
+    }
     try {
       const { resolveCloudAccount } = await import("../credentials/cloud-account");
       const { credentialId, region, kind } = destination;

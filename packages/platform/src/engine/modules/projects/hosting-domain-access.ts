@@ -33,6 +33,7 @@ export async function releaseDomains(
     org,
     destination.credentialId,
     destination.region,
+    "compute", destination.provider === "cloudflare" ? destination.linkedWorker : undefined,
   );
   if (capabilities.provider !== destination.provider || !capabilities.hostingDomains)
     throw new AppError(

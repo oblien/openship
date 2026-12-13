@@ -5,6 +5,7 @@ import { assertWorkerEventApproval } from "../../compute/cloudflare/approval";
 import {
   cloudflareManagedReleases,
   cloudflareImports,
+  readExistingWorker,
   cloudflareInventory,
   cloudflareWorkerStorage,
   buildCloudflare,
@@ -15,13 +16,16 @@ import { cloudflareBackupStorage } from "../../backup-destinations/cloudflare/r2
 import { cloudflareWorkerAccount } from "../../compute/cloudflare/workers";
 import type { AccountOptions } from "../cloud-account";
 
-export function cloudflareAccount({ org, fields, secrets, billingAccess }: AccountOptions) {
+export function cloudflareAccount({ org, fields, secrets, billingAccess, linkedWorker }: AccountOptions) {
   const storage = cloudflareWorkerStorage(fields.accountId, secrets.apiToken);
-  const workers = cloudflareWorkerAccount(fields.accountId, secrets.apiToken, org);
+  const workers = cloudflareWorkerAccount(fields.accountId, secrets.apiToken, org, linkedWorker);
   return {
     verify: workers.verify,
     compute: workers,
     imports: () => cloudflareImports(fields.accountId, secrets.apiToken),
+    async workerReview(name: string) {
+      return (await readExistingWorker(fields.accountId, secrets.apiToken, name)).review;
+    },
     cloudflareInventory(input: CloudflareInventoryRequest) {
       return cloudflareInventory(fields.accountId, secrets.apiToken, input);
     },

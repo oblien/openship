@@ -1,12 +1,13 @@
 import { repos } from "@repo/db";
-import { AppError } from "@repo/core";
+import { AppError, type CloudflareReleaseDestination } from "@repo/core";
 import { cloudflareWorkers } from "@repo/adapters/compute";
 import { createProvisionLock } from "../../../lib/provision-lock";
 import { cloudflareDnsProvider } from "../../dns/providers/cloudflare.provider";
 
 const conflict = (message: string) => new AppError(message, 409, "HOSTING_DOMAIN_CHANGED");
 
-export function cloudflareWorkerAccount(account: string, token: string, organizationId?: string) {
+export function cloudflareWorkerAccount(account: string, token: string, organizationId?: string,
+  linkedWorker?: CloudflareReleaseDestination["linkedWorker"]) {
   const credentials = { accountId: account, apiToken: token };
   return cloudflareWorkers(account, token, {
     lock: (hostname) => createProvisionLock("compute:worker-domain:" + account + ":" + hostname),
@@ -24,5 +25,5 @@ export function cloudflareWorkerAccount(account: string, token: string, organiza
         throw conflict(`${hostname} has existing DNS records. Choose an unused subdomain.`);
     },
   }, organizationId ? (project, resource, revision) =>
-    repos.deployment.unfinishedWorkerConsumers(organizationId, project, resource, revision) : undefined);
+    repos.deployment.unfinishedWorkerConsumers(organizationId, project, resource, revision) : undefined, linkedWorker);
 }

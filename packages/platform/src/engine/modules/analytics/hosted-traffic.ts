@@ -12,6 +12,7 @@ async function hostingAccount(org: string, source: Hosted) {
     org,
     source.destination.credentialId,
     source.kind === "cloudfront" ? source.destination.region : undefined,
+    "compute", source.kind === "worker" ? source.destination.linkedWorker : undefined,
   );
   if (capabilities.provider !== source.deployTarget || !capabilities.hostingTraffic)
     throw new AppError(
