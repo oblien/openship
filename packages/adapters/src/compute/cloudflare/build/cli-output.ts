@@ -23,6 +23,26 @@ function optional(value: unknown) {
   return value === undefined ? undefined : text(value);
 }
 
+// Build Output uses camelCase, while script metadata expects snake_case.
+// Sending a misspelled redaction option can silently expose query strings.
+function observability(raw: unknown, group: "root" | "issues" | "logs" | "traces" = "root"): Section | undefined {
+  if (raw === undefined) return;
+  const common = ["enabled", "headSamplingRate"];
+  const fields = group === "root" ? [...common, "redactQueryString", "issues", "logs", "traces"] :
+    group === "issues" ? ["enabled"] : [...common, "persist", ...(group === "logs" ? ["invocationLogs"] : [])];
+  const result: Section = {};
+  for (const [key, value] of Object.entries(object(raw, fields))) {
+    if (key === "logs" || key === "issues" || key === "traces") {
+      result[key] = observability(value, key);
+      continue;
+    }
+    if (key === "headSamplingRate" ? typeof value !== "number" || !(value >= 0 && value <= 1) :
+      typeof value !== "boolean") throw new Error("Invalid Cloudflare observability setting: " + key);
+    result[key.replace(/[A-Z]/g, letter => "_" + letter.toLowerCase())] = value;
+  }
+  return result;
+}
+
 /** Read data only. Never import project code here. No account, script name or
  * resource identifier from Build Output is used as a publication target. */
 export function readCliWorker(raw: unknown, mode = "") {
@@ -122,7 +142,7 @@ export function readCliWorker(raw: unknown, mode = "") {
     requirements: { storage, events: Object.keys(events).length ? events : undefined, secrets },
     settings: {
       vars, compatibilityDate: worker.compatibilityDate, compatibilityFlags: worker.compatibilityFlags ?? [],
-      observability: worker.observability,
+      observability: observability(worker.observability),
       assets: output.assets ? { binding: assetBinding, html_handling: assets.htmlHandling,
         not_found_handling: assets.notFoundHandling, run_worker_first: assets.runWorkerFirst } : undefined,
     },

@@ -55,3 +55,20 @@ it("resolves partial Vite bundles without uploading source maps or unrecognized 
     .toEqual(["index.js", "a/chunk.mjs"]);
   expect(() => bundle(["index.js", ".env"])).toThrow(/undeclared/);
 });
+
+it("matches Cloudflare output module types and preserves query redaction", () => {
+  const manifest = { ...worker.manifest, modules: { ...worker.manifest.modules,
+    "index.js.map": { type: "sourcemap" }, "x.wasm": { type: "wasm" }, "lib.cjs": { type: "cjs" } } };
+  const observability = { enabled: true, redactQueryString: true, headSamplingRate: 0.5,
+    logs: { invocationLogs: false }, traces: { headSamplingRate: 0 } };
+  const files = ["index.js", "x.wasm", "lib.cjs"].map(path => ({ path, module: true, size: 1 }));
+  const raw = { cli: { ...cli, worker: { ...worker, manifest, observability } }, mainModule: "index.js", files };
+  const bundle = decodeOutput(Buffer.from(JSON.stringify(raw) + "\nxxx"), "cf", "stage");
+  expect(bundle.modules.map(m => m.contentType)).toEqual([
+    "application/javascript+module", "application/wasm", "application/javascript",
+  ]);
+  expect(bundle.native?.observability).toEqual({ enabled: true, redact_query_string: true,
+    head_sampling_rate: 0.5, logs: { invocation_logs: false }, traces: { head_sampling_rate: 0 } });
+  observability.headSamplingRate = 2;
+  expect(() => readCliWorker(raw.cli, "stage")).toThrow(/headSamplingRate/);
+});

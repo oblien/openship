@@ -179,8 +179,8 @@ export function decodeOutput(raw: Buffer, kind: WorkerBuildKind, mode?: string):
           config.partial && path.endsWith(".map") ? { type: "sourcemap" } : undefined;
         const type = entry && typeof entry === "object" && "type" in entry ? entry.type : undefined;
         if (type === "sourcemap" && path.endsWith(".map")) continue;
-        const mime = type === "esm" ? "application/javascript+module" : type === "commonjs" ? "application/javascript"
-          : type === "compiled-wasm" ? "application/wasm" : type === "text" ? "text/plain"
+        const mime = type === "esm" ? "application/javascript+module" : (type === "cjs" || type === "commonjs") ? "application/javascript"
+          : (type === "wasm" || type === "compiled-wasm") ? "application/wasm" : type === "text" ? "text/plain"
           : type === "data" ? "application/octet-stream" : undefined;
         if (!mime) throw new Error("Unsupported or undeclared Cloudflare module.");
         result.modules.push({ name: path, contentType: mime, bytes });
@@ -193,7 +193,12 @@ export function decodeOutput(raw: Buffer, kind: WorkerBuildKind, mode?: string):
       result.assets.push({ path: "/" + path, contentType, bytes });
     }
   }
-  if (config && Object.keys(config.modules).some(name => !seen.has("true:" + name)))
+  // The builder deliberately omits source maps. They never enter the
+  // Worker module set or public assets, even with observability enabled.
+  if (config && Object.entries(config.modules).some(([name, entry]) => {
+    if (name.endsWith(".map") && record(entry) && entry.type === "sourcemap") return false;
+    return !seen.has("true:" + name);
+  }))
     throw new Error("Cloudflare bundle is missing a declared module.");
   if (offset !== raw.length) throw new Error("Unexpected data in Cloudflare build output.");
   if (result.native && !!result.native.assets !== !!result.assets.length)
