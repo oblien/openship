@@ -132,6 +132,7 @@ import {
   resolveProjectRouteState,
   syncProjectRouteState,
 } from "../domains/project-route.service";
+import { assertBuildRuntimeAccess, assertDirectRuntimeAccess } from "./runtime-access";
 import { kickoffBuild, resolveServicePipelineMode } from "./build-pipeline";
 import { createProvisionLock } from "../../lib/provision-lock";
 import { assertExactServiceTargets } from "./exact-service-targets";
@@ -1894,6 +1895,7 @@ export async function requestBuildAccess(
   }
   if (project.organizationId !== ctx.organizationId) throw new NotFoundError("Project", projectId);
   const deployEnvironment = resolveDeploymentEnvironment(project, environment);
+  if (runtimeMode === "bare") await assertDirectRuntimeAccess(ctx);
   const resolvedTarget = await resolveSnapshotTarget(project, {
     deployTarget,
     serverId,
@@ -2430,6 +2432,7 @@ export async function requestBuildAccess(
     snapshot,
   );
   const { useServicePipeline, servicePreflightServices } = serviceMode;
+  await assertBuildRuntimeAccess(ctx, snapshot, useServicePipeline || !!serviceMode.primaryApp);
   freezeResolvedServicePipeline(snapshot, serviceMode);
 
   // Keep the validated upload capability with the snapshot. Cloud transfers
@@ -2919,6 +2922,9 @@ export async function redeployBuildSession(
     composeServices: currentComposeServices.length > 0 ? currentComposeServices : undefined,
   };
 
+  const mode = await resolveServicePipelineMode(project, refreshedMeta);
+  await assertBuildRuntimeAccess(ctx, refreshedMeta, mode.useServicePipeline || !!mode.primaryApp);
+
   // ── Resolve rollback context (shared helper — single default) ─────────
   const { rollbackStrategy, commitShaBefore } = await resolveRollbackContext(project, branch);
 
@@ -2956,7 +2962,7 @@ export async function redeployBuildSession(
   };
 }
 
-export async function startBuild(deploymentId: string) {
+export async function startBuild(ctx: RequestContext, deploymentId: string) {
   const { dep, project } = await loadDeployment(deploymentId);
 
   // Idempotent for already-running / completed deployments. redeploy now
@@ -2990,6 +2996,14 @@ export async function startBuild(deploymentId: string) {
 
   if (!["queued"].includes(dep.status)) {
     throw new ForbiddenError(`Build session is in an unexpected state: ${dep.status}`);
+  }
+
+  // A queued session can outlive the role that originally authorized it.
+  if (ctx.organizationId !== project.organizationId) throw new NotFoundError("Deployment", deploymentId);
+  const snapshot = (dep.meta as DeploymentConfigSnapshot | null) ?? buildConfigSnapshot(project);
+  if (snapshot.runtimeMode !== "docker" && !isHostedTarget(snapshot.deployTarget)) {
+    const mode = await resolveServicePipelineMode(project, snapshot);
+    await assertBuildRuntimeAccess(ctx, snapshot, mode.useServicePipeline || !!mode.primaryApp);
   }
 
   const buildSessionId = await kickoffBuild(project, dep);
@@ -3389,6 +3403,7 @@ async function triggerDeploymentNow(ctx: RequestContext, data: DeploymentTrigger
     snapshot,
   );
   const { useServicePipeline, servicePreflightServices } = serviceMode;
+  await assertBuildRuntimeAccess(ctx, snapshot, useServicePipeline || !!serviceMode.primaryApp);
   freezeResolvedServicePipeline(snapshot, serviceMode);
   if (data.securityApproval) {
     const service = await repos.service.findById(data.securityApproval.serviceId);

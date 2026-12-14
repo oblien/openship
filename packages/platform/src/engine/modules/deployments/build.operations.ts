@@ -118,8 +118,8 @@ export const buildDependencies: BuildDependencies = {
     const service = await import("./build.service");
     return service.requestBuildAccess(ctx, input);
   },
-  async start(_ctx, id) {
-    return (await import("./build.service")).startBuild(id);
+  async start(ctx, id) {
+    return (await import("./build.service")).startBuild(ctx, id);
   },
   recordAudit(ctx, id, after) {
     audit.recordAsync({ organizationId: ctx.organizationId, actorUserId: ctx.userId, source: ctx.source ?? "api", ipAddress: ctx.clientIp, userAgent: ctx.userAgent, sourceClientId: ctx.sourceClientId }, { eventType: "deployment:write", resourceType: "deployment", resourceId: id, ...(after && { after }) });
