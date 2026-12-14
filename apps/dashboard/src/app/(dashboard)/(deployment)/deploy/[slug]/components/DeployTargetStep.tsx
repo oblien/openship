@@ -37,7 +37,7 @@ import { describeBuildTarget, describeBuildStrategy, resolveBuildLocation } from
 
 interface CompactSummaryProps {
   deployTarget: DeployTarget;
-  deployMode?: string;
+  deployMode: string;
   buildStrategy: BuildStrategy;
   awsRelease?: AwsReleaseDestination;
   cloudflareRelease?: CloudflareReleaseDestination;
@@ -662,6 +662,7 @@ const DeployTargetStep: React.FC<DeployTargetStepProps> = ({ children, pricing, 
               <h2 className="text-base font-semibold text-foreground">{ts.previewTitle}</h2>
               <DeployTargetSummary
                 variant="preview"
+                deployMode={deployMode}
                 deployTarget={config.deployTarget}
                 buildStrategy={config.buildStrategy}
                 awsRelease={config.awsRelease}

@@ -20,8 +20,9 @@ vi.mock("@/components/i18n-provider", () => ({
   interpolate: (text: string, values: Record<string, string>) =>
     text.replace(/\{(\w+)\}/g, (_, key) => values[key] ?? key),
 }));
+const platform = vi.hoisted(() => ({ selfHosted: true, deployMode: "desktop", baseDomain: "example.test" }));
 vi.mock("@/context/PlatformContext", () => ({
-  usePlatform: () => ({ selfHosted: true, deployMode: "desktop", baseDomain: "example.test" }),
+  usePlatform: () => platform,
 }));
 vi.mock("@/context/ToastContext", () => ({ useToast: () => ({ showToast: vi.fn() }) }));
 vi.mock("@/components/shared/ServerSelector", () => ({ ServerSelectorView: () => null }));
@@ -48,6 +49,7 @@ const selection = {
 const copy = baseDictionary.deploy.targetStep;
 
 beforeEach(() => {
+  platform.deployMode = "desktop";
   config = {
     ...DEFAULT_CONFIG,
     options: { ...DEFAULT_CONFIG.options },
@@ -106,7 +108,20 @@ describe("build-location controls", () => {
     expect(updateConfig).toHaveBeenCalledExactlyOnceWith({ cloneStrategy: "server" });
     expect(config.buildStrategy).toBe("local");
   });
-  it("keeps both bare build choices in the destination editor", async () => {
+  it("keeps a saved local preference from selecting the Desktop host for a remote bare build", async () => {
+    config.runtimeMode = "bare";
+    await render();
+    expect(host.textContent).not.toContain(copy.build.localLabel);
+    expect(host.textContent).not.toContain(copy.clone.heading);
+    expect(host.textContent).not.toContain(baseDictionary.deploy.summary.buildLocal);
+    expect(host.textContent).toContain(baseDictionary.deploy.summary.buildAndDeploy);
+    expect(updateConfig).not.toHaveBeenCalled();
+    await render(<BuildSummary />);
+    expect(host.textContent).toContain(baseDictionary.deploy.buildSummary.server);
+    expect(host.textContent).not.toContain(baseDictionary.deploy.buildSummary.localMachine);
+  });
+  it("keeps both bare build choices in the self-hosted destination editor", async () => {
+    platform.deployMode = "selfhosted";
     config.runtimeMode = "bare";
     await render();
     expect(host.textContent).toContain(copy.build.localLabel);
@@ -141,7 +156,8 @@ describe("build-location controls", () => {
     await render();
     expect(updateConfig).toHaveBeenCalledExactlyOnceWith({ cloneStrategy: "api-host" });
   });
-  it("uses the same actual location in the build summary", async () => {
+  it("shows the self-hosted build location for Docker and bare builds", async () => {
+    platform.deployMode = "selfhosted";
     await render(<BuildSummary />);
     expect(host.textContent).toContain(baseDictionary.deploy.buildSummary.server);
     expect(host.textContent).not.toContain(baseDictionary.deploy.buildSummary.localMachine);

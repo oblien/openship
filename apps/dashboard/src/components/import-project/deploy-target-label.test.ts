@@ -56,6 +56,7 @@ describe("build location", () => {
     const summary = (runtimeMode: "docker" | "bare") =>
       renderToStaticMarkup(
         createElement(DeployTargetSummary, {
+          deployMode: "selfhosted",
           deployTarget: "server",
           buildStrategy: "local",
           runtimeMode,
@@ -118,6 +119,7 @@ describe("build location", () => {
       for (const variant of ["inline", "preview"] as const) {
         const html = renderToStaticMarkup(
           createElement(DeployTargetSummary, {
+            deployMode: "selfhosted",
             deployTarget: "server",
             buildStrategy: "local",
             runtimeMode: "bare",
