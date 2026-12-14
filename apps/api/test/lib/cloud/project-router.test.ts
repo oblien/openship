@@ -17,7 +17,7 @@ vi.mock("@repo/db", () => ({
 }));
 vi.mock("@repo/platform/engine/config/index", () => ({ env: { CLOUD_MODE: false } }));
 vi.mock("@repo/platform/engine/lib/authorization", () => ({ authorization: { authorize: vi.fn() } }));
-vi.mock("../../../src/lib/request-context", () => ({ getRequestContext: vi.fn(() => ({ organizationId: "org1", scopeMode: "resource" })) }));
+vi.mock("../../../src/lib/request-context", () => ({ getRequestContext: vi.fn(() => ({ organizationId: "org1", role: "owner", scopeMode: "resource" })) }));
 vi.mock("@repo/platform/engine/lib/cloud/transport", () => ({
   cloudFetchAsOrgOwner: vi.fn(),
   resolveOrgCloudUserId: vi.fn(),
@@ -109,6 +109,7 @@ describe("resolveProjectSource", () => {
 });
 
 describe("proxyToSaaS", () => {
+  const resource = { resourceType: "project", resourceId: "p1" } as const;
   beforeEach(() => {
     vi.resetAllMocks();
     (env as { CLOUD_MODE: boolean }).CLOUD_MODE = false;
@@ -116,7 +117,7 @@ describe("proxyToSaaS", () => {
 
   it("refuses fixed tenant forwarding before acquiring or sending an owner credential", async () => {
     vi.mocked(getRequestContext).mockReturnValueOnce({ organizationId: "org1", scopeMode: "fixed" } as never);
-    await expect(proxyToSaaS(fakeCtx({}), "org1")).rejects.toMatchObject({ code: "CLOUD_SCOPE_UNAVAILABLE" });
+    await expect(proxyToSaaS(fakeCtx({}), "org1", resource)).rejects.toMatchObject({ code: "CLOUD_SCOPE_UNAVAILABLE" });
     expect(cloudFetchAsOrgOwner).not.toHaveBeenCalled();
   });
 
@@ -126,7 +127,7 @@ describe("proxyToSaaS", () => {
   ])("refuses credential-scoped forwarding even without a fixed request: %j", async restriction => {
     vi.mocked(getRequestContext).mockReturnValueOnce({ organizationId: "org1", scopeMode: "resource", ...restriction } as never);
     vi.mocked(cloudFetchAsOrgOwner).mockResolvedValue(Response.json({ ok: true }));
-    await expect(proxyToSaaS(fakeCtx({}), "org1")).rejects.toMatchObject({ code: "CLOUD_SCOPE_UNAVAILABLE" });
+    await expect(proxyToSaaS(fakeCtx({}), "org1", resource)).rejects.toMatchObject({ code: "CLOUD_SCOPE_UNAVAILABLE" });
     expect(cloudFetchAsOrgOwner).not.toHaveBeenCalled();
   });
 
@@ -145,7 +146,7 @@ describe("proxyToSaaS", () => {
       body: JSON.stringify({ a: 1 }),
     });
 
-    const res = await proxyToSaaS(c, "org-saas");
+    const res = await proxyToSaaS(c, "org-saas", resource);
     expect(res.status).toBe(200);
     expect(cloudFetchAsOrgOwner).toHaveBeenCalledTimes(1);
 
@@ -169,6 +170,7 @@ describe("proxyToSaaS", () => {
     const res = await proxyToSaaS(
       fakeCtx({ url: "http://localhost/api/projects/p1", method: "GET" }),
       "org-saas",
+      resource,
     );
     expect(res.status).toBe(503);
     const body = (await res.json()) as { code?: string };
