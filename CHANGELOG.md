@@ -4,6 +4,47 @@ All notable changes to OpenShip. Versions follow [semver](https://semver.org).
 The in-app updater shows recommended and critical advisories from `release-advisories.json`.
 Runtime security notices use the signed feed published from `security-advisories.json`.
 
+## 2.1.0
+
+**Critical security update.** Update Desktop and self-hosted installations,
+especially those shared by several users. Review the build location and
+permissions below before your next deployment.
+
+### Deployment permissions
+
+- Desktop now builds remote server projects on the selected server, even
+  with a saved local build preference. Check that the destination has the
+  tools and repository access your build needs. Self-hosted operators keep
+  their build preferences.
+- Reading or deploying from a folder on the controller requires instance
+  administrator access. This includes local Compose scans, queued builds
+  and redeployments from saved folders. For workspace-scoped automation,
+  upload the project files or use a Git repository.
+- Running commands directly on a host in bare mode requires an instance
+  administrator on self-hosted installations or an organization administrator
+  on managed Cloud. The checks also apply when a deployment is retried.
+  Docker builds and containerized services keep their existing permissions.
+- Linked Cloud requests now verify the selected resource in the connected
+  organization before acting for another member. Applying DNS changes through
+  a linked Cloud account requires an organization owner or administrator.
+  Members with read access can still preview the plan.
+
+### Cloudflare
+
+- Connect Cloudflare through OAuth, choose an authorized account and browse
+  Workers, storage, queues and domains. Choose read access to inspect resources
+  or deployment access to publish Workers. Existing API tokens still work.
+  Thanks to Mahmoud Salem for [#2047](https://github.com/oblien/openship/pull/2047).
+
+### Dashboard
+
+- Export the full project topology as a PNG. Updated node colors, status
+  indicators and lighter connections improve readability in light and dark
+  themes. [#2049](https://github.com/oblien/openship/pull/2049)
+- Payment returns keep the billing page layout and workspace selection.
+  Retry a temporary connection failure or sign in again if your session
+  expired. [#2050](https://github.com/oblien/openship/pull/2050)
+
 ## 2.0.2
 
 **Recommended update.** Self-hosted OpenShip can now deploy native Cloudflare
