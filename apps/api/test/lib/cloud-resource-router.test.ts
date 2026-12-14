@@ -18,6 +18,7 @@ import { serverResourceRoutes } from "../../src/modules/system/server-resource.r
 import { domainRoutes } from "../../src/modules/domains/domain.routes";
 import { analyticsRoutes } from "../../src/modules/analytics/analytics.routes";
 import { cloudResourceAccess } from "../../src/modules/cloud/cloud-resource.controller";
+import { confirmCloudResource } from "@repo/platform/engine/lib/cloud/resource-authority";
 import { shutdownRateLimit } from "../../src/lib/rate-limit";
 
 const synthetic = secureRouter(new Hono(), { module: "resource-router-test", basePath: "/api/system" });
@@ -146,6 +147,39 @@ describe("shared Cloud resource gateway", () => {
     expect((await check(local, foreign.orgId)).status).toBe(404);
     for (const id of [other, "missing", "*"]) expect((await check(id)).status).toBe(404);
     expect(h.fetch).not.toHaveBeenCalled();
+  });
+
+  it.each(["cloud-domain", "other-domain"])("checks an older Cloud API against the exact domain (%s)", async (id) => {
+    const member = await seedCollaborator("member");
+    h.fetch.mockResolvedValueOnce(new Response("404 Not Found", { status: 404 }))
+      .mockResolvedValueOnce(Response.json({ data: { id } }));
+    const response = await request("/api/domains/cloud-domain/dns/plan", "GET", undefined, member);
+    expect(h.fetch.mock.calls[1][1]).toBe("/api/domains/cloud-domain");
+    expect(h.fetch.mock.calls[1][2].method).toBe("GET");
+    expect(h.fetch.mock.calls[1][3]).toEqual(h.fetch.mock.calls[0][3]);
+    const matches = id === "cloud-domain";
+    expect(response.status).toBe(matches ? 200 : 404);
+    expect(h.fetch).toHaveBeenCalledTimes(matches ? 3 : 2);
+  });
+
+  it.each([
+    ["server", "/api/system/servers/obj-1", { id: "obj-1" }],
+    ["project", "/api/projects/obj-1", { data: { id: "obj-1" } }],
+    ["deployment", "/api/deployments/obj-1", { data: { id: "obj-1" } }],
+  ] as const)("confirms a legacy %s without changing Cloud identity", async (resourceType, path, body) => {
+    const identity = { apiUrl: "https://cloud.example", userId: "owner", organizationId: "linked-org" };
+    h.fetch.mockResolvedValueOnce(new Response("404 Not Found", { status: 404 }))
+      .mockResolvedValueOnce(Response.json(body));
+    expect(await confirmCloudResource(owner.orgId, { resourceType, resourceId: "obj-1" }, identity)).toBe("allowed");
+    expect(h.fetch).toHaveBeenCalledTimes(2);
+    expect(h.fetch).toHaveBeenLastCalledWith(owner.orgId, path, expect.objectContaining({ method: "GET" }), identity);
+  });
+
+  it("never retries a structured denial as a legacy read", async () => {
+    const member = await seedCollaborator("member");
+    h.fetch.mockResolvedValueOnce(Response.json({ error: "Resource not found" }, { status: 404 }));
+    expect((await request("/api/domains/cloud-domain/dns/plan", "GET", undefined, member)).status).toBe(404);
+    expect(h.fetch).toHaveBeenCalledOnce();
   });
 
   it.each([403, 404, 503])("withholds delegated actions after a failed ownership check (%i)", async (status) => {

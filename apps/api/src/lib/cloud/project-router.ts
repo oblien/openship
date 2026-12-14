@@ -10,7 +10,7 @@ import { authorization } from "@repo/platform/engine/lib/authorization";
 import { env } from "@repo/platform/engine/config/index";
 import { getRequestContext } from "../request-context";
 import { linkedCloudIdentity } from "@repo/platform/engine/lib/cloud/server-link";
-import type { CloudResourceType } from "@repo/platform/engine/lib/cloud/resource-authority";
+import { confirmCloudResource, type CloudResourceRef } from "@repo/platform/engine/lib/cloud/resource-authority";
 import { cloudFetchAsOrgOwner } from "@repo/platform/engine/lib/cloud/transport";
 import { cloudRequestReferences } from "@repo/platform/engine/lib/cloud/server-reference";
 
@@ -42,7 +42,7 @@ export async function resolveProjectSource(
 export async function proxyToSaaS(
   c: Context,
   organizationId: string,
-  resource: { resourceType: CloudResourceType; resourceId: string },
+  resource: CloudResourceRef,
   opts?: { path?: string; body?: string },
 ): Promise<Response> {
   const ctx = getRequestContext(c);
@@ -52,15 +52,11 @@ export async function proxyToSaaS(
   // both calls to the same account for the duration of the handoff.
   const identity = ctx.role === "owner" ? undefined : await linkedCloudIdentity(organizationId);
   if (identity) {
-    const check = await cloudFetchAsOrgOwner(organizationId, "/api/cloud/resource-access", {
-      method: "POST", body: JSON.stringify(resource),
-    }, identity);
-    if (check?.status !== 204) {
-      await check?.body?.cancel();
-      if (!check || check.status >= 500 || check.status === 429)
-        return c.json({ error: "Openship Cloud is unreachable", code: CLOUD_UNREACHABLE_CODE }, 503);
+    const access = await confirmCloudResource(organizationId, resource, identity, c.req.raw?.signal);
+    if (access === "unavailable")
+      return c.json({ error: "Openship Cloud is unreachable", code: CLOUD_UNREACHABLE_CODE }, 503);
+    if (access === "denied")
       return c.json({ error: "Resource not found", code: "NOT_FOUND" }, 404);
-    }
   }
   const url = new URL(c.req.url);
   const target = new URL(opts?.path ?? `${url.pathname}${url.search}`, url.origin);

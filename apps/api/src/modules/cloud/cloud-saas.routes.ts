@@ -87,6 +87,7 @@ r.post("/pages/delete", { tag: "cloud:write" }, saas.pagesDelete);
 r.use("/resource-access", cloudSessionAuth, rateLimiter, bodyLimit({ maxSize: 4096 }));
 r.post("/resource-access", {
   tag: "cloud:read",
+  readOnly: true,
   body: Type.Object({
     resourceType: Type.Union(CLOUD_RESOURCE_TYPES.map((type) => Type.Literal(type))),
     resourceId: ResourceIdSchema,
