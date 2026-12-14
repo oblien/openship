@@ -1,6 +1,6 @@
 /** Real CLI lifecycle against candidate image digests, on a disposable Linux daemon. */
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, lstatSync, mkdtempSync, mkdirSync, readFileSync, readlinkSync, writeFileSync, rmSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { homedir, tmpdir } from "node:os";
@@ -153,6 +153,65 @@ async function verifyAccess(home, savedCookie) {
   return freshCookie;
 }
 
+// Only the skipped-release case needs fault injection. The other runners
+// exercise a normal first update through the same verified payload.
+async function verifyFailedCutover(entry, home, cookie, baselineImages) {
+  const dir = join(home, "compose");
+  const override = join(dir, "docker-compose.override.yml");
+  const env = readFileSync(join(dir, ".env"));
+  const original = state(home, "api");
+  // Recreate the exact pair left behind by older interrupted Compose runs.
+  const temp = docker("create", "--name", original.Id.slice(0, 12) + "_" + original.Name.slice(1),
+    ...["project", "service", "project.config_files"].flatMap(label => {
+      const key = "com.docker.compose." + label;
+      return ["--label", key + "=" + original.Config.Labels[key]];
+    }), original.Image);
+  // The operator override survives rollback. Only the candidate will fail.
+  writeFileSync(override, JSON.stringify({ services: { api: { healthcheck: {
+    test: ["CMD", "node", "-e", `process.exit(process.env.OPENSHIP_VERSION === "${version}" ? 1 : 0)`],
+    interval: "1s", timeout: "2s", retries: 2, start_period: "1s",
+  } } } }), { flag: "wx" });
+  try {
+    assert.throws(() => invoke(entry, home, ["update"]), /Restored the previous control plane/);
+    assert.equal(docker("ps", "-aq", "--filter", "id=" + temp), "");
+    assert(readFileSync(join(dir, ".env")).equals(env), "Rollback changed the original environment");
+    for (const [service, image] of Object.entries(baselineImages))
+      assert.equal(state(home, service).Image, image, service + " did not roll back");
+    await verifyAccess(home, cookie);
+  } finally {
+    rmSync(override, { force: true });
+  }
+}
+
+// Start the CLI in a new foreground process group on this disposable runner.
+// Losing that entire group during Compose replacement must leave the worker alive.
+async function verifyDisconnectedUpdate(entry, home) {
+  const dir = join(home, "compose");
+  const marker = join(dir, ".update-recovery.json");
+  const env = { ...process.env, OPENSHIP_HOME: home, NODE_EXTRA_CA_CERTS: cert,
+    PATH: `${dirname(process.execPath)}:${process.env.PATH}` };
+  delete env.OPENSHIP_VERSION;
+  const child = spawn(entry, ["update"], { env, detached: true, stdio: "ignore" });
+  const deadline = Date.now() + 360_000;
+  let disconnected = false;
+  while (Date.now() < deadline) {
+    if (disconnected) {
+      if (!existsSync(join(dir, ".update.pid"))) {
+        assert(!existsSync(marker), "Disconnected update left a recovery checkpoint");
+        return;
+      }
+    } else {
+      assert(child.pid && child.exitCode === null && child.signalCode === null, "Updater exited before cutover");
+      if (existsSync(marker) && JSON.parse(readFileSync(marker, "utf8")).replacing) {
+        process.kill(-child.pid, "SIGHUP");
+        disconnected = true;
+      }
+    }
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  throw new Error("Timed out testing a disconnected update");
+}
+
 try {
   assert.equal(docker("ps", "-aq"), "", "This test requires an empty, disposable Docker daemon");
   if (payload) {
@@ -254,7 +313,14 @@ try {
     writeFileSync(join(root, "release-state.json"), "{}");
   }
   console.log(payload ? "Running plain openship update through the installed launcher" : "Running candidate CLI update reconciliation");
-  invoke(installed, home, payload ? ["update"] : ["--json", "update", "--apply-only"]);
+  if (payload && from === "2.0.0") {
+    console.log("Testing interrupted replacement cleanup, failed readiness, rollback and loss of terminal");
+    const baselineImages = Object.fromEntries(Object.keys(images).map(service => [service, state(home, service).Image]));
+    await verifyFailedCutover(installed, home, savedCookie, baselineImages);
+    await verifyDisconnectedUpdate(installed, home);
+  } else {
+    invoke(installed, home, payload ? ["update"] : ["--json", "update", "--apply-only"]);
+  }
   if (payload) {
     assert.equal(invoke(installed, home, ["--version"]), version);
     assert.equal(JSON.parse(readFileSync(join(home, "cli-install.json"), "utf8")).tag, `v${version}`);

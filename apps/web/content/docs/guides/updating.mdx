@@ -93,8 +93,8 @@ changes.
 <Callout type="warn" title="Open a separate SSH session before updating">
 Connect to the server from your own terminal or use your VPS provider’s console.
 OpenShip’s built-in terminal depends on the API that the update replaces.
-Running the update there can close the session before the new API starts.
-Keep the external session open until the command finishes.
+Older updaters can stop mid-update when that session closes. Use a separate
+terminal to follow progress, even when the installed updater supports recovery.
 </Callout>
 
 Use the same Linux account and `OPENSHIP_HOME` you used for installation. Back up the
@@ -107,8 +107,15 @@ openship update
 
 The CLI downloads and verifies the release bundle for a script installation, or updates
 the global package for an npm installation. On Compose, the CLI then pulls the images,
-recreates the control plane and waits for readiness. Leave the command running until it
-finishes. An open dashboard can temporarily show an API error during this step.
+recreates the control plane and waits for readiness. An open dashboard can temporarily
+show an API error during this step. On Linux, the replacement continues independently
+if your SSH session drops. Use `openship status` to check the running services.
+
+The updater saves a private recovery checkpoint before changing a running Compose stack.
+If a pull fails, it restores the configuration. If a replacement fails its readiness
+check, the updater tries to bring back the previous control-plane images from the local
+Docker cache and reports the update as failed. This does not undo database migrations,
+restore data volumes, or downgrade the CLI. Keep a separate backup.
 
 After a successful update, reload the original dashboard URL and open **Projects**.
 A successful Compose update needs no separate `openship up`. Running `openship update`
@@ -181,9 +188,20 @@ keeps failing, reinstall by hand with the same install method you used originall
 </Callout>
 
 <Callout title="The CLI update failed partway" type="error">
-Save the error and check the running versions before retrying. The CLI can finish updating
-before the containers do. If a Compose image download failed, resolve the reported problem
-and run `openship update` again from the original account.
+The CLI version can be ahead of the running containers. If your CLI lists
+`--recover` under `openship update --help`, run these commands from a separate
+SSH session using the original installation account.
+
+```bash
+openship update --recover
+openship status
+```
+
+Recovery works offline. It retries a saved rollback or repairs a duplicate left by an
+older Compose update when the replacement has never started and the original is still
+present. It refuses ambiguous duplicates. If recovery fails, keep the checkpoint and
+local images, check the service logs and resolve the reported error before retrying.
+Avoid deleting containers, volumes or the installation directory by hand.
 </Callout>
 
 <Callout title="The update stopped, naming POSTGRES_PASSWORD or BETTER_AUTH_SECRET" type="error">

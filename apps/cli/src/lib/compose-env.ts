@@ -63,3 +63,10 @@ export function readComposeEnvFile(): ComposeEnvRead {
   }
   return { env, unreadable: null };
 }
+
+export const BUILD_FILE = join(COMPOSE_DIR, "docker-compose.build.yml");
+
+/** Was this container created from the compose file we generate? */
+export function fromOurComposeFile(row: { configFiles: string }): boolean {
+  return row.configFiles.split(",").some((f) => f.trim() === COMPOSE_FILE);
+}
