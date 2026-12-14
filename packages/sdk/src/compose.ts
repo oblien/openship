@@ -26,7 +26,9 @@ import {
   composePortToSpec,
   parseComposeNamespace,
   parseContainerHosts,
+  readComposeDependsOnConditions,
   readComposeGpuConfig,
+  readComposeHealthcheckConfig,
   readComposeShmConfig,
   type ComposeAdvanced,
 } from "@repo/core";
@@ -204,6 +206,15 @@ export function mapComposeService(
   Object.assign(advanced, gpu.config);
   const shm = readComposeShmConfig(d.shm_size);
   Object.assign(advanced, shm.config);
+  const healthcheck = readComposeHealthcheckConfig(d.healthcheck);
+  Object.assign(advanced, healthcheck.config);
+  const dependsOnConditions = readComposeDependsOnConditions(d.depends_on);
+  Object.assign(advanced, dependsOnConditions.config);
+  errors.push(
+    ...dependsOnConditions.issues
+      .filter((issue) => issue.blocking)
+      .map((issue) => `  ${name}: ${issue.reason}`),
+  );
   errors.push(...shm.issues.map((issue) => `  ${name}: ${issue.reason}`));
   errors.push(
     ...gpu.issues.filter((issue) => issue.blocking).map((issue) => `  ${name}: ${issue.reason}`),
