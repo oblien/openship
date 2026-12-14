@@ -23,7 +23,11 @@ permissions below before your next deployment.
 - Running commands directly on a host in bare mode requires an instance
   administrator on self-hosted installations or an organization administrator
   on managed Cloud. The checks also apply when a deployment is retried.
-  Docker builds and containerized services keep their existing permissions.
+  Native SDK integrations running bare builds need a trusted instance
+  administrator as well as the host execution policy. Existing identities
+  retain their roles. Docker builds keep their existing runtime permissions.
+- Rollbacks and restores triggered by rejecting a deployment now carry the
+  requesting user's permissions through the build, including token limits.
 - Linked Cloud requests now verify the selected resource in the connected
   organization before acting for another member. Applying DNS changes through
   a linked Cloud account requires an organization owner or administrator.
