@@ -1,6 +1,6 @@
 {
   "name": "@repo/email",
-  "version": "2.0.2",
+  "version": "2.1.0",
   "private": true,
   "description": "Self-hosted email - iRedMail (engine) + Zero Email (server + client). Orchestrator package: install and run server + client together.",
   "scripts": {
