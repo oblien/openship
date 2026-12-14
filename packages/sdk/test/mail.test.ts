@@ -48,6 +48,21 @@ it("submits mail to the OpenShip endpoint with a bearer key and no workspace con
 });
 
 describe("mail administration uses the existing authenticated controller", () => {
+  it("previews a selected mail DNS connection and submits only its reviewed plan", async () => {
+    const { ship, calls } = fixture(url => Response.json({ data: url.pathname.endsWith("/plan")
+      ? { status: "matched", credentialId: "cred_team", planId: "plan_team", records: [] }
+      : { provisioned: true, records: [] },
+    }));
+    const plan = await ship.mail.planDomainDns("srv_mail", "team.test", { credentialId: "cred_team" });
+    await ship.mail.applyDomainDns("srv_mail", "team.test", { planId: plan.planId! });
+    expect(calls[0].url.searchParams.get("credentialId")).toBe("cred_team");
+    expect(calls[0].request.method).toBe("GET");
+    expect(calls[1].request.method).toBe("POST");
+    expect(JSON.parse(String(calls[1].request.body))).toEqual({ planId: "plan_team" });
+    await ship.mail.planDomainDns("srv_mail", "team.test");
+    expect(calls[2].url.search).toBe("");
+  });
+
   it("uses shared Fail2ban contracts and rejects option injection before any HTTP request", async () => {
     const f = fixture((url) => Response.json(url.pathname.endsWith("status") ? { jails: [], details: {}, checkedAt: "2026-11-06T08:00:00Z", canManage: true } : { success: true, output: "1" }));
     await f.ship.mail.fail2banStatus("srv/one", { jail: "postfix" });

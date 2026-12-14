@@ -348,15 +348,6 @@ function CloudMailService({ organizationId, instanceHref }: {
   return (
     <MailPlanScope key={sendingServiceId ?? "account"} serviceId={sendingServiceId} summary={data}>
     <PageContainer>
-      {backHref && (
-        <Link
-          href={backHref}
-          className="mb-3 inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground"
-        >
-          <Icon name="arrow-left" className="size-4 rtl:rotate-180" />
-          {backToMail || choices.length > 1 || selectedService ? copy.title : "Back to instance mail"}
-        </Link>
-      )}
       <header className="mb-5 flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-3">
@@ -375,6 +366,11 @@ function CloudMailService({ organizationId, instanceHref }: {
             </p>
           )}
         </div>
+        {backHref && (connecting || dedicatedSetup || (error && !data)) && (
+          <Button asChild variant="ghost" size="sm"><Link href={backHref}>
+            {connecting ? t.emailsAdmin.shared.cancel : copy.plans}
+          </Link></Button>
+        )}
         {data && !connecting && !access && !dedicatedSetup && (
           <div className="flex flex-wrap items-center gap-2">
             {webmail && (
@@ -407,6 +403,12 @@ function CloudMailService({ organizationId, instanceHref }: {
             <DropdownMenu
               triggerLabel={copy.options}
               actions={[
+                ...(backHref ? [{
+                  id: "mail-home",
+                  label: backHref === instanceHref ? "Back to instance mail" : copy.title,
+                  icon: <Icon name="mail" />,
+                  onClick: () => go(backHref),
+                }] : []),
                 {
                   id: "plans",
                   label: copy.plans,

@@ -10,6 +10,7 @@ import { ModalProvider } from "@/context/ModalContext";
 import { EmailPlans } from "@/components/billing/EmailPlans";
 import { DedicatedMailAppStatus } from "./dedicated-mail-installation";
 import { MailConsole } from "./mail-console";
+import { DnsHoldBanner } from "./dns-hold-banner";
 import { InstanceSending } from "./admin/instance-sending";
 import MailWizardPage from "../../apps/new/mail/page";
 import WebmailPage from "../webmail/page";
@@ -36,6 +37,9 @@ const h = vi.hoisted(() => ({
   replace: vi.fn(),
   stats: vi.fn(),
   mailboxDomains: vi.fn(),
+  dnsConnections: vi.fn(),
+  mailboxPlan: vi.fn(),
+  mailboxApply: vi.fn(),
   addMailboxDomain: vi.fn(),
   mailboxDns: vi.fn(),
   scanDns: vi.fn(),
@@ -75,7 +79,7 @@ vi.mock("@/lib/api", async (importOriginal) => ({
   mailAdminApi: {
     relay: { get: h.relay, save: h.saveRelay },
     dns: { scan: h.scanDns },
-    stats: { get: h.stats }, domains: { list: h.mailboxDomains, create: h.addMailboxDomain, getDns: h.mailboxDns, pendingDns: async () => ({ pending: [] }) },
+    stats: { get: h.stats }, domains: { list: h.mailboxDomains, create: h.addMailboxDomain, getDns: h.mailboxDns, dnsPlan: h.mailboxPlan, dnsApply: h.mailboxApply, pendingDns: async () => ({ pending: [] }) },
     mailboxes: { list: h.mailboxes, create: h.createMailbox, update: h.updateMailbox, softDelete: h.removeMailbox, hardDelete: h.purgeMailbox },
   },
   systemApi: { getServerById: async (id: string) => ({ id, name: "Mail host", sshHost: "192.0.2.1" }) },
@@ -86,9 +90,21 @@ vi.mock("@/lib/api", async (importOriginal) => ({
     webmail: { deployExternal: h.external, deployAsProject: h.managed },
   },
 }));
+vi.mock("@/lib/api/credentials", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/api/credentials")>()),
+  credentialsApi: {
+    list: async () => ({ data: [{ id: "cred_1", name: "Team", provider: "cloudflare", status: "active", publicFields: { manageDns: "on" } }] }),
+    providers: async () => ({ data: [] }),
+  },
+}));
+vi.mock("@/lib/api/dns", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/api/dns")>()),
+  dnsApi: { listCredentials: h.dnsConnections },
+}));
 vi.mock("@/hooks/useServerDestinations", () => ({ useServerDestinations: h.destinations }));
 vi.mock("@/lib/auth-client", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/auth-client")>()),
+  authClient: { organization: { getActiveMemberRole: async () => ({ data: { role: "admin" } }) } },
   useSession: () => ({ data: { user: { id: "user-test" }, session: {} }, isPending: false }),
 }));
 vi.mock("@/components/billing/useCloudBilling", () => ({ useCloudPlans: h.catalog }));
@@ -121,6 +137,8 @@ let container: HTMLDivElement;
 let root: Root;
 beforeEach(() => {
   vi.clearAllMocks();
+  h.dnsConnections.mockResolvedValue({ data: [] });
+  h.inboxDnsPlan.mockResolvedValue({ data: { status: "none", records: [] } });
   h.query = "";
   h.scanDns.mockResolvedValue({ checks: [], scannedAt: 0 });
   h.linked = false;
@@ -379,14 +397,10 @@ function buttonNamed(label: string, root: ParentNode = container) {
   return button!;
 }
 
-async function openDnsProvider(root: ParentNode) {
-  const disclosure = [...root.querySelectorAll("details")].find(el =>
-    el.querySelector("summary")?.textContent?.trim() === "Configure with a DNS provider");
-  expect(disclosure?.open).toBe(false);
-  await act(async () => {
-    disclosure!.open = true;
-    disclosure!.dispatchEvent(new Event("toggle"));
-  });
+async function chooseDnsMethod(root: ParentNode, method = "cloudflare") {
+  const option = root.querySelector<HTMLInputElement>(`input[type="radio"][value="${method}"]`)!;
+  expect(option.checked).toBe(false);
+  await act(async () => option.click());
 }
 
 function domainSetup() {
@@ -445,17 +459,17 @@ it("keeps the inbox preview through activation and opens the first mailbox domai
   const copyButtons = domainSetup().querySelectorAll<HTMLButtonElement>("button[title]");
   expect(copyButtons.length).toBeGreaterThanOrEqual(2);
   expect([...copyButtons].every(button => button.type === "button")).toBe(true);
-  h.inboxDnsPlan.mockResolvedValue({ data: { status: "matched", provider: "cloudflare", zoneName: "team.test",
+  h.inboxDnsPlan.mockResolvedValue({ data: { status: "matched", provider: "cloudflare", zoneName: "team.test", credentialId: "cred_1", planId: "mail-plan",
     records: [{ name: "_openship-mail.team.test", type: "TXT", action: "create", desired: "openship-mail=" + id }] } });
   h.inboxDnsApply.mockResolvedValue({ data: { provisioned: true, records: [] } });
   expect(h.inboxDnsPlan).not.toHaveBeenCalled();
-  await act(async () => domainSetup().querySelector<HTMLButtonElement>('[role="tab"][id$="-tab-provider"]')!.click());
-  expect(h.inboxDnsPlan).toHaveBeenCalledExactlyOnceWith(id, { domain: "team.test", stage: "ownership" });
+  await chooseDnsMethod(domainSetup());
+  expect(h.inboxDnsPlan).toHaveBeenCalledExactlyOnceWith(id, { domain: "team.test", stage: "ownership" }, "cred_1");
   expect(h.inboxDnsApply).not.toHaveBeenCalled();
   const apply = [...domainSetup().querySelectorAll("button")].find(b => b.textContent?.trim() === "Auto-configure DNS");
   expect(apply?.type).toBe("button");
   await act(async () => apply!.click());
-  expect(h.inboxDnsApply).toHaveBeenCalledExactlyOnceWith(id, { domain: "team.test", stage: "ownership" });
+  expect(h.inboxDnsApply).toHaveBeenCalledExactlyOnceWith(id, { domain: "team.test", stage: "ownership" }, "mail-plan");
   expect(h.addMailboxDomain).not.toHaveBeenCalled();
   await act(async () => [...domainSetup().querySelectorAll("button")].find(b => b.textContent?.trim() === "Back")!.click());
   expect(domainSetup().querySelector("input")?.value).toBe("team.test");
@@ -635,8 +649,8 @@ it.each([true, false])("sets up a mailbox and sender from one hostname, sender a
     } finally {
       copy.mockRestore();
     }
-    await act(async () => domainSetup().querySelector<HTMLElement>('[role="tab"][id$="provider"]')!.click());
-    expect(h.inboxDnsPlan).toHaveBeenCalledWith(serviceId, { domain: "studio.test", stage: "ownership", senderId: "studio" });
+    await chooseDnsMethod(domainSetup());
+    expect(h.inboxDnsPlan).toHaveBeenCalledWith(serviceId, { domain: "studio.test", stage: "ownership", senderId: "studio" }, "cred_1");
   } else {
     expect(domainSetup().textContent).toContain("Sender unavailable");
     expect(h.addMailboxDomain).not.toHaveBeenCalled();
@@ -738,6 +752,77 @@ it("shows the receiving MX and advances an existing hosted sender to its provide
   expect(h.connectDomain).not.toHaveBeenCalled();
 });
 
+it("publishes the self-hosted install records without automatically resuming installation", async () => {
+  const resume = vi.fn();
+  const mx = { type: "MX", name: "team.test", value: "mail.team.test", priority: 10 };
+  h.mailboxPlan.mockResolvedValueOnce({ data: {
+    status: "matched", credentialId: "cred_1", planId: "setup-plan", zoneName: mx.name, provider: "cloudflare",
+    records: [{ type: mx.type, name: mx.name, desired: mx.value, priority: mx.priority, action: "create" }],
+  } }).mockResolvedValue({ data: { status: "none", records: [] } });
+  h.mailboxApply.mockResolvedValue({ data: { provisioned: true, records: [] } });
+  await act(async () => root.render(
+    <PlatformProvider selfHosted deployMode="selfhosted" authMode="local">
+      <I18nProvider><ModalProvider>
+        <DnsHoldBanner serverId="srv_mail" domain={mx.name} records={{ mx }} onAcknowledge={resume}
+          acknowledging={false} resumeStep={7} />
+      </ModalProvider></I18nProvider>
+    </PlatformProvider>,
+  ));
+  expect(container.textContent).toContain(mx.value);
+  expect(h.mailboxPlan).not.toHaveBeenCalled();
+  await chooseDnsMethod(container);
+  expect(h.mailboxPlan).toHaveBeenCalledExactlyOnceWith("srv_mail", mx.name, "cred_1");
+  expect(h.mailboxApply).not.toHaveBeenCalled();
+  await act(async () => buttonNamed("Auto-configure DNS").click());
+  expect(h.mailboxApply).toHaveBeenCalledExactlyOnceWith("srv_mail", mx.name, "setup-plan");
+  expect(resume).not.toHaveBeenCalled();
+  await act(async () => buttonNamed("I've set the records - continue").click());
+  expect(resume).toHaveBeenCalledTimes(1);
+});
+
+it("discards late DNS previews when changing providers and only applies the selected account’s review", async () => {
+  const service = { id: "managed-mail-shared", placement: "standard", hostname: "mail.pool.test" };
+  const domain = "studio.test";
+  h.summary.mockResolvedValue({ plan: "included", service });
+  h.mailboxDomains.mockResolvedValue({ domains: [{ domain, active: true }] });
+  h.mailboxDns.mockResolvedValue({ records: { mx: { type: "MX", name: domain, value: service.hostname, priority: 10 } } });
+  h.sendingDomains.mockResolvedValue({ data: [] });
+  h.dnsConnections.mockResolvedValue({ data: [
+    { id: "cred_aws", provider: "aws-compute", name: "Team AWS", status: "active" },
+  ] });
+  const review = (credentialId: string) => ({ data: {
+    status: "matched", credentialId, planId: "review_" + credentialId, zoneName: domain,
+    provider: credentialId === "cred_aws" ? "aws" : "cloudflare",
+    records: [{ type: "MX", name: domain, priority: 10, desired: service.hostname, action: "create" }],
+  } });
+  let resolveCloudflare!: (value: ReturnType<typeof review>) => void;
+  h.mailboxPlan.mockImplementationOnce(() => new Promise(resolve => { resolveCloudflare = resolve; }))
+    .mockResolvedValueOnce(review("cred_1")) // a mismatched response cannot enable Apply
+    .mockResolvedValueOnce(review("cred_aws"))
+    .mockResolvedValue({ data: { status: "none", records: [] } });
+  let finish!: () => void;
+  h.mailboxApply.mockImplementationOnce(() => new Promise(resolve => {
+    finish = () => resolve({ data: { provisioned: true, records: [] } });
+  }));
+  await renderView("tab=dns&serviceId=" + service.id + "&domain=" + domain);
+  expect(h.mailboxPlan).not.toHaveBeenCalled();
+  await chooseDnsMethod(container);
+  expect(h.mailboxPlan).toHaveBeenCalledWith(service.id, domain, "cred_1");
+  await chooseDnsMethod(container, "cred_aws");
+  expect(h.mailboxPlan).toHaveBeenCalledWith(service.id, domain, "cred_aws");
+  expect(container.textContent).not.toContain("Auto-configure DNS");
+  await chooseDnsMethod(container, "manual");
+  await chooseDnsMethod(container, "cred_aws");
+  await act(async () => resolveCloudflare(review("cred_1")));
+  expect(container.textContent).toContain("priority 10");
+  await act(async () => buttonNamed("Auto-configure DNS").click());
+  expect(h.mailboxApply).toHaveBeenCalledExactlyOnceWith(service.id, domain, "review_cred_aws");
+  const choices = container.querySelector<HTMLInputElement>('input[value="manual"]')!.closest("fieldset")!;
+  expect(choices.disabled).toBe(true);
+  await act(async () => finish());
+  expect(choices.disabled).toBe(false);
+});
+
 it("uses an existing mailbox hostname from Domains and Sending without re-entering it", async () => {
   const serviceId = "managed-mail-shared";
   h.summary.mockResolvedValue({ plan: "team", sendingConfigured: false, service: { id: serviceId, placement: "standard" } });
@@ -823,9 +908,20 @@ it("manages a Cloud mailbox on the selected service, with a password-only update
   expect(form.textContent).toContain(username);
   expect(form.querySelector<HTMLButtonElement>('button[type="submit"]')!.disabled).toBe(true);
   await click("Generate");
-  const generated = form.querySelector<HTMLInputElement>(
-    'input[autocomplete="new-password"]',
-  )!.value;
+  const field = form.querySelector<HTMLInputElement>('input[autocomplete="new-password"]')!;
+  const generated = field.value;
+  expect(generated).toHaveLength(24);
+  expect(field.type).toBe("text");
+  await act(async () => form.querySelector<HTMLButtonElement>('button[aria-label="Hide password"]')!.click());
+  expect(field.type).toBe("password");
+  const copy = vi.spyOn(clipboard, "copyText").mockResolvedValue(undefined);
+  try {
+    await act(async () => form.querySelector<HTMLButtonElement>('button[aria-label="Copy password"]')!.click());
+    expect(copy).toHaveBeenCalledWith(generated);
+    expect(h.updateMailbox).not.toHaveBeenCalled();
+  } finally {
+    copy.mockRestore();
+  }
   await act(async () => form.querySelector<HTMLButtonElement>('button[type="submit"]')!.click());
   expect(h.updateMailbox).toHaveBeenCalledExactlyOnceWith(id, username, { password: generated });
   await click("Manage");
@@ -954,8 +1050,8 @@ it("shows dedicated inbox DNS before offering the connected provider and defers 
   expect(container.textContent).toContain("Publish the MX after");
   expect(h.inboxDnsApply).not.toHaveBeenCalled();
   expect(h.inboxDnsPlan).not.toHaveBeenCalled();
-  await act(async () => container.querySelector<HTMLButtonElement>('[role="tab"][id$="-tab-provider"]')!.click());
-  expect(h.inboxDnsPlan).toHaveBeenCalledWith(id, { domain: "example.org", stage: "setup" });
+  await chooseDnsMethod(container);
+  expect(h.inboxDnsPlan).toHaveBeenCalledWith(id, { domain: "example.org", stage: "setup" }, "cred_1");
   expect(h.inboxDnsApply).not.toHaveBeenCalled();
   h.summary.mockResolvedValue({ product: "dedicated", plan: "business", service: {
     ...service, webmailProjectId: "customer-app", customerDns: { ...service.customerDns, domain: "example.org" },
@@ -995,7 +1091,7 @@ it("uses the dedicated inbox draft across tabs and keeps provider activation sep
   const review = [...container.querySelectorAll("a")].find(link => link.textContent === "Review DNS records")!;
   expect(review.search).toContain("serviceId=" + id);
   await renderView(review.search.slice(1) + "&senderId=previous");
-  expect(domainSetup().querySelector("header p")?.textContent).toBe("Domain · " + draft);
+  expect(domainSetup().querySelector("header bdi")?.textContent).toBe(draft);
   for (const record of records) expect(domainSetup().textContent).toContain(record.name);
   expect(domainSetup().textContent).toContain("2001:db8::7");
   expect(domainSetup().textContent).toContain("mail." + draft);
@@ -1472,9 +1568,10 @@ it("opens each domain on DNS and keeps its records visible after verification", 
   expect(h.verifySender).not.toHaveBeenCalled();
   expect(h.senderDnsPlan).not.toHaveBeenCalled();
   h.senderDnsPlan.mockResolvedValue({ data: { status: "none", records: [] } });
-  await openDnsProvider(container);
-  expect(h.senderDnsPlan).toHaveBeenCalledExactlyOnceWith(second.id);
-  expect(container.textContent).toContain("Connect a DNS provider");
+  await chooseDnsMethod(container);
+  expect(h.senderDnsPlan).toHaveBeenCalledExactlyOnceWith(second.id, "cred_1");
+  expect(container.textContent).toContain("No matching domains.");
+  await chooseDnsMethod(container, "manual");
   expect(h.senderDnsApply).not.toHaveBeenCalled();
 
   await act(async () => buttonNamed("Verify").click());
@@ -1594,7 +1691,7 @@ it("opens dedicated setup alongside an active shared mailbox and navigates to th
   expect(cards[1]!.querySelector("dl")).toBeNull();
   expect(h.mailboxDomains).not.toHaveBeenCalled();
   await renderView(cards[1]!.search.slice(1));
-  expect(container.querySelector('a[href="/emails?hosting=cloud"]')?.textContent).toBe("Emails");
+  expect(container.querySelector('a[href="/emails?hosting=cloud"]')?.textContent).toBe("Email plans");
   expect(container.textContent).toContain("Set up your inboxes");
   expect(container.textContent).not.toContain("mail.pool.test");
   expect(h.stats.mock.calls).toEqual([[shared.id]]);

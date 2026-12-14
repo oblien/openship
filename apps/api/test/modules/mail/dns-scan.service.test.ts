@@ -77,16 +77,30 @@ vi.mock("@repo/platform/engine/lib/ssh-manager", () => ({
   },
 }));
 
-vi.mock("@repo/platform/engine/modules/mail/mail-state", () => ({
+vi.mock("@repo/platform/engine/modules/mail/mail-state", async (original) => ({
+  ...(await original<typeof import("@repo/platform/engine/modules/mail/mail-state")>()),
   readState: async () => state,
 }));
 
+import { getPublishableDomainDns } from "@repo/platform/engine/modules/mail/admin/domain-dns.service";
 import { scanDns,
   looksSyntheticAddress,
 } from "../../../src/modules/mail/admin/dns-scan.service";
 
 beforeEach(() => {
   state = BASE_STATE;
+});
+
+test("never uses primary DNS records for a missing or additional domain", async () => {
+  const domain = "secondary.test";
+  const records = { mx: { type: "MX", name: domain, value: "mail.example.com", priority: 10 } };
+  state = { ...BASE_STATE, additionalDomains: { [domain]: { records } } };
+  expect(await getPublishableDomainDns("srv_test", BASE_STATE.domain)).toEqual({ primary: true, records: BASE_STATE.dnsRecords });
+  expect(await getPublishableDomainDns("srv_test", domain)).toEqual({ primary: false, records });
+  expect(await getPublishableDomainDns("srv_test", "missing.test")).toBeNull();
+  expect((await scanDns("srv_test", "missing.test")).checks).toEqual([]);
+  dns.resolveMx.mockResolvedValue([{ exchange: "mail.example.com", priority: 10 }]);
+  expect((await scanDns("srv_test", domain)).checks.map(row => row.key)).toEqual(["mx"]);
 });
 
 describe("scanDns SPF checks", () => {

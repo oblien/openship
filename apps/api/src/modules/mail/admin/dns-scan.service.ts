@@ -42,7 +42,7 @@ const resolveTxt = publicResolver.resolveTxt.bind(publicResolver);
 const reverse = publicResolver.reverse.bind(publicResolver);
 import { sshManager } from "@repo/platform/engine/lib/ssh-manager";
 import { isSyntheticDnsAddress } from "@repo/platform/engine/lib/dns-address";
-import { readState } from "@repo/platform/engine/modules/mail/mail-state";
+import { mailDnsRecords, readState, type PersistedDnsRecord } from "@repo/platform/engine/modules/mail/mail-state";
 import { relayedDomainsFor, safeErrorMessage, mailHostname } from "@repo/core";
 
 export type DnsCheckStatus = "pass" | "warn" | "fail" | "unknown";
@@ -66,28 +66,7 @@ export interface DnsCheck {
   message: string;
 }
 
-interface ExpectedRecord {
-  type?: string;
-  name?: string;
-  value?: string;
-  priority?: number;
-  /** False = optional/recommended → a missing record warns instead of fails. */
-  required?: boolean;
-}
-
-interface ExpectedRecords {
-  a?: ExpectedRecord;
-  aaaa?: ExpectedRecord;
-  mx?: ExpectedRecord;
-  spf?: ExpectedRecord;
-  dkim?: ExpectedRecord;
-  dmarc?: ExpectedRecord;
-  /**
-   * Extra records beyond the fixed set — the outbound-relay send-hop records
-   * (relay DKIM CNAMEs + MAIL FROM MX/TXT). Verified with type-aware lookups.
-   */
-  extraRecords?: ExpectedRecord[];
-}
+type ExpectedRecord = Partial<PersistedDnsRecord>;
 
 export interface DnsScanResult {
   domain: string;
@@ -129,42 +108,18 @@ export async function scanDns(serverId: string, domain?: string): Promise<DnsSca
     (relay !== undefined &&
       relayedDomainsFor({ domains: relay.domains, addresses: relay.addresses }).includes(target));
 
-  if (isPrimary) {
-    if (!state.dnsRecords) {
-      return { domain: "", scannedAt: Date.now(), checks: [] };
-    }
-    const expected = state.dnsRecords as unknown as ExpectedRecords;
-    const checks = await Promise.all([
-      checkA(target, expected.a),
-      checkAaaa(target, expected.aaaa),
-      checkMx(target, expected.mx),
-      checkSpf(target, expected.spf, relayed),
-      checkDkim(target, expected.dkim),
-      checkDmarc(target, expected.dmarc),
-      checkPtr(expected.a, target, relayedAll),
-      // Outbound-relay send-hop records (relay DKIM CNAMEs + MAIL FROM), if any.
-      ...(expected.extraRecords ?? []).map((r, i) => checkExtra(r, i)),
-    ]);
-    return {
-      domain: target,
-      scannedAt: Date.now(),
-      checks: checks.filter((c): c is DnsCheck => c !== null),
-    };
+  const expected = mailDnsRecords(state, target);
+  if (!expected) {
+    return { domain: isPrimary ? "" : target, scannedAt: Date.now(), checks: [] };
   }
 
-  // Additional domain: MX/SPF/DKIM?/DMARC only.
-  const additional = state.additionalDomains?.[target]?.records;
-  if (!additional) {
-    return { domain: target, scannedAt: Date.now(), checks: [] };
-  }
-  const expected = additional as unknown as ExpectedRecords;
   const checks = await Promise.all([
+    ...(isPrimary ? [checkA(target, expected.a), checkAaaa(target, expected.aaaa)] : []),
     checkMx(target, expected.mx),
     checkSpf(target, expected.spf, relayed),
     checkDkim(target, expected.dkim),
     checkDmarc(target, expected.dmarc),
-    // Outbound-relay send-hop records (relay DKIM CNAMEs + MAIL FROM) when this
-    // domain routes through the relay — mirrors the primary-domain branch.
+    ...(isPrimary ? [checkPtr(expected.a, target, relayedAll)] : []),
     ...(expected.extraRecords ?? []).map((r, i) => checkExtra(r, i)),
   ]);
   return {

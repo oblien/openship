@@ -11,10 +11,7 @@ type Availability = Pick<
 function DedicatedMail() {
   return (
     <div className="@container rounded-[26px] bg-[#f3f0fc] dark:bg-[#2a2634]">
-      <div className="flex flex-col items-start gap-4 p-5 @xl:flex-row @xl:items-center @xl:p-6">
-        <span className="grid size-10 shrink-0 place-items-center rounded-2xl bg-[#e5ddff] text-[#664da6] dark:bg-[#42365c] dark:text-[#d6c3ff]">
-          <MailIcon name="server" className="size-5" />
-        </span>
+      <div className="flex flex-col items-start gap-3 p-4 @xl:flex-row @xl:items-center @xl:p-5">
         <div className="min-w-0 flex-1 space-y-1.5">
           <h3 className="text-sm font-medium">Assistant on Dedicated Mail</h3>
           <p className="text-[13px] leading-relaxed text-[#635975] dark:text-[#c6bed5]">

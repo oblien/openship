@@ -142,8 +142,8 @@ export function senderDnsProvider(sender: SendingDomainStatus, sendingApi: Pick<
   return {
     reloadKey: sender.id,
     refreshKey: Date.parse(sender.checkedAt) || 0,
-    plan: () => sendingApi.senderDnsPlan(sender.id).then(r => r.data),
-    apply: () => sendingApi.senderDnsApply(sender.id).then(r => r.data),
+    plan: (credentialId: string) => sendingApi.senderDnsPlan(sender.id, credentialId).then(r => r.data),
+    apply: (planId: string) => sendingApi.senderDnsApply(sender.id, planId).then(r => r.data),
   };
 }
 
@@ -159,6 +159,6 @@ function SenderDnsSetup({ sender, view }: { sender: SendingDomainStatus; view: "
     ? <DnsRecordsPanel records={records} domain={sender.domain} />
     : <DnsRecordsView records={records} columns={1} />;
   return sender.state === "disabled" ? manual : (
-    <DnsSetup layout="manual-first" hostname={sender.domain} {...senderDnsProvider(sender, sendingApi)}>{manual}</DnsSetup>
+    <DnsSetup layout="methods" hostname={sender.domain} {...senderDnsProvider(sender, sendingApi)}>{manual}</DnsSetup>
   );
 }

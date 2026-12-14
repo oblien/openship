@@ -124,7 +124,7 @@ vi.mock("@repo/platform/engine/modules/dns/registry", async (original) => ({
 vi.mock("@repo/platform/engine/modules/dns/dns-credential.service", async original => ({
   ...(await original<object>()),
   planRecords: h.dnsPlan,
-  provisionRecords: h.dnsApply,
+  applyReviewedRecords: h.dnsApply,
 }));
 vi.mock("node:dns/promises", async (original) => ({
   ...(await original<typeof import("node:dns/promises")>()),
@@ -197,20 +197,23 @@ it.each([true, false])("uses the workspace DNS provider for authoritative sender
     { type: "MX", name: "openship-bounce." + domain, content: "feedback.provider.test", priority: 15 },
     { type: "TXT", name: "openship-bounce." + domain, content: "v=spf1 include:provider.test ~all" },
   ];
-  expect((await call(owner, path + "/plan", undefined, "POST")).status).toBe(200);
+  expect((await call(owner, path + "/plan?credentialId=cred_1", undefined, "POST")).status).toBe(200);
   if (cloud) expect(source).toHaveBeenCalledWith(sendingNamespace(owner.orgId), "sender");
   else expect(source).toHaveBeenCalledWith(owner.orgId, "/api/mail/sending/domains/sender", undefined, { organizationId: owner.orgId });
-  expect(h.dnsPlan).toHaveBeenCalledExactlyOnceWith(owner.orgId, domain, records);
+  expect(h.dnsPlan).toHaveBeenCalledExactlyOnceWith(owner.orgId, domain, records, expect.objectContaining({ userId: owner.userId }), "cred_1");
   expect(h.dnsApply).not.toHaveBeenCalled();
-  expect((await call(owner, path + "/apply", undefined, "POST")).status).toBe(200);
-  expect(h.dnsApply).toHaveBeenCalledExactlyOnceWith(owner.orgId, domain, records);
+  expect((await call(owner, path + "/apply", {})).status).toBe(400);
+  expect(h.dnsApply).not.toHaveBeenCalled();
+  expect((await call(owner, path + "/apply", { planId: "review_1" })).status).toBe(200);
+  expect(h.dnsApply.mock.calls[0][3]).toEqual(h.dnsPlan.mock.calls[0][3]);
+  expect(h.dnsApply).toHaveBeenCalledExactlyOnceWith(owner.orgId, domain, records, expect.objectContaining({ userId: owner.userId }), "review_1");
 
   for (const [record, status] of [
     [{ type: "MX", name: domain, value: "10 other.test" }, 409],
     [{ type: "TXT", name: "other.test", value: "outside" }, 502],
   ] as const) {
     source.mockResolvedValue({ ...sender, records: [record] });
-    expect((await call(owner, path + "/apply", undefined, "POST")).status).toBe(status);
+    expect((await call(owner, path + "/apply", { planId: "review_1" })).status).toBe(status);
   }
   expect(h.dnsApply).toHaveBeenCalledTimes(1);
 });
@@ -227,14 +230,14 @@ it("applies a saved mailbox domain through the linked console's DNS provider aft
   h.dnsPlan.mockResolvedValue({ status: "matched", records: [] });
   expect((await call(owner, dns + "/plan")).status).toBe(200);
   expect(h.forward.mock.calls[0]?.[1]).toBe("/api/mail" + dns);
-  expect(h.dnsPlan).toHaveBeenCalledExactlyOnceWith(owner.orgId, record.name, inputs);
+  expect(h.dnsPlan).toHaveBeenCalledExactlyOnceWith(owner.orgId, record.name, inputs, expect.objectContaining({ userId: owner.userId }), undefined);
   expect(h.dnsApply).not.toHaveBeenCalled();
   h.forward.mockRejectedValueOnce(new Error("Cloud denied the record source"));
-  expect((await call(owner, dns + "/apply", undefined, "POST")).ok).toBe(false);
+  expect((await call(owner, dns + "/apply", { planId: "review_1" })).ok).toBe(false);
   expect(h.forward.mock.calls[1]?.[1]).toBe("/api/mail" + dns + "/records");
   expect(h.dnsApply).not.toHaveBeenCalled();
-  expect((await call(owner, dns + "/apply", undefined, "POST")).status).toBe(200);
-  expect(h.dnsApply).toHaveBeenCalledExactlyOnceWith(owner.orgId, record.name, inputs);
+  expect((await call(owner, dns + "/apply", { planId: "review_1" })).status).toBe(200);
+  expect(h.dnsApply).toHaveBeenCalledExactlyOnceWith(owner.orgId, record.name, inputs, expect.objectContaining({ userId: owner.userId }), "review_1");
   expect(h.forward.mock.calls.at(-1)?.slice(1, 3)).toEqual(["/api/mail" + dns + "/acknowledge", { method: "POST" }]);
 });
 
@@ -1032,12 +1035,12 @@ it("routes two Cloud organizations to one shared worker with different sending a
   const proofRecords = [{ type: "TXT", name: "_openship-mail.tenant-0.test", content: "openship-mail=" + services[0].id, append: true }];
   h.dnsPlan.mockResolvedValue({ status: "none", records: [] });
   h.dnsApply.mockResolvedValue({ provisioned: true, records: [] });
-  expect((await call(owners[1], proofPath + "apply", proofRequest)).status).toBe(404);
+  expect((await call(owners[1], proofPath + "apply", { ...proofRequest, planId: "review_1" })).status).toBe(404);
   expect((await call(owners[0], proofPath + "plan", proofRequest)).status).toBe(200);
-  expect(h.dnsPlan).toHaveBeenCalledExactlyOnceWith(owners[0].orgId, proofRequest.domain, proofRecords);
+  expect(h.dnsPlan).toHaveBeenCalledExactlyOnceWith(owners[0].orgId, proofRequest.domain, proofRecords, expect.objectContaining({ userId: owners[0].userId }), undefined);
   expect(h.dnsApply).not.toHaveBeenCalled();
-  expect((await call(owners[0], proofPath + "apply", proofRequest)).status).toBe(200);
-  expect(h.dnsApply).toHaveBeenCalledExactlyOnceWith(owners[0].orgId, proofRequest.domain, proofRecords);
+  expect((await call(owners[0], proofPath + "apply", { ...proofRequest, planId: "review_1" })).status).toBe(200);
+  expect(h.dnsApply).toHaveBeenCalledExactlyOnceWith(owners[0].orgId, proofRequest.domain, proofRecords, expect.objectContaining({ userId: owners[0].userId }), "review_1");
   const sender = { id: "sender", domain: proofRequest.domain, state: "pending_dns",
     records: [{ type: "TXT", name: "_oblien-mail." + proofRequest.domain, value: "verify=fixture" }] };
   h.mail.domains.get.mockResolvedValue(sender);
@@ -1045,9 +1048,9 @@ it("routes two Cloud organizations to one shared worker with different sending a
   expect((await call(owners[0], proofPath + "plan", combined)).status).toBe(200);
   expect(h.mail.domains.get).toHaveBeenCalledWith(tenants[0], sender.id);
   expect(h.dnsPlan).toHaveBeenLastCalledWith(owners[0].orgId, proofRequest.domain,
-    [{ type: "TXT", name: sender.records[0].name, content: "verify=fixture", append: true }]);
+    [{ type: "TXT", name: sender.records[0].name, content: "verify=fixture", append: true }], expect.objectContaining({ userId: owners[0].userId }), undefined);
   h.mail.domains.get.mockResolvedValueOnce({ ...sender, domain: "other.test" });
-  expect((await call(owners[0], proofPath + "apply", combined)).status).toBe(404);
+  expect((await call(owners[0], proofPath + "apply", { ...combined, planId: "review_1" })).status).toBe(404);
   expect(h.dnsApply).toHaveBeenCalledTimes(1);
   const addInbox = "/admin/" + services[0].id + "/domains";
   const input = { domain: "second-domain.test", senderId: sender.id };
@@ -1077,7 +1080,7 @@ it("routes two Cloud organizations to one shared worker with different sending a
     expect((await (await call(owner, savedDns)).json()).records).toEqual({ mx });
     expect((await call(owner, savedDns.replace("/records", "/plan"))).status).toBe(200);
     expect(h.dnsPlan).toHaveBeenLastCalledWith(owner.orgId, domain,
-      [{ type: "MX", name: domain, content: mx.value, priority: 10 }]);
+      [{ type: "MX", name: domain, content: mx.value, priority: 10 }], expect.objectContaining({ userId: owner.userId }), undefined);
     h.discoveryMx.mockResolvedValue([{ exchange: mx.value, priority: 10 }]);
     const scan = await call(owner, `/admin/${services[i].id}/dns-scan?domain=${domain}`);
     expect((await scan.json()).checks).toMatchObject([{ key: "mx", status: "pass" }]);
@@ -1914,7 +1917,7 @@ it.each(["legacy-config", "worker-only", "operator-dns"])("provisions dedicated 
     return;
   }
   const providerDns = (actor: Owner, action: string, stage: string, name = domain) =>
-    call(actor, selected + "/inbox-domain/dns/" + action, { domain: name, stage });
+    call(actor, selected + "/inbox-domain/dns/" + action, { domain: name, stage, ...(action === "apply" && { planId: "review_1" }) });
   const aaaa = { type: "AAAA", name: "mail." + domain, content: networkState.address, proxied: false };
   h.dnsPlan.mockResolvedValue({ status: "none", records: [] });
   h.dnsApply.mockResolvedValue({ provisioned: true, records: [] });
@@ -1927,10 +1930,10 @@ it.each(["legacy-config", "worker-only", "operator-dns"])("provisions dedicated 
     const setupRecords = [
       { type: "TXT", name: "_openship-mail." + domain, content: "openship-mail=" + row!.id, append: true }, aaaa,
     ];
-    expect(h.dnsPlan).toHaveBeenCalledWith(org, domain, setupRecords);
+    expect(h.dnsPlan).toHaveBeenCalledWith(org, domain, setupRecords, expect.objectContaining({ userId: owner.userId }), undefined);
     expect(h.dnsApply).not.toHaveBeenCalled();
     expect((await providerDns(owner, "apply", "setup")).status).toBe(200);
-    expect(h.dnsApply).toHaveBeenCalledExactlyOnceWith(org, domain, setupRecords);
+    expect(h.dnsApply).toHaveBeenCalledExactlyOnceWith(org, domain, setupRecords, expect.objectContaining({ userId: owner.userId }), "review_1");
     expect((await (await call(owner, selected)).json()).service.customerDns).toEqual({ ipv6: networkState.address });
     const configure = (actor: Owner) => call(actor, selected + "/inbox-domain", { domain }, "PUT");
     expect((await configure(other)).status).toBe(404);
@@ -1975,7 +1978,7 @@ it.each(["legacy-config", "worker-only", "operator-dns"])("provisions dedicated 
     expect((await providerDns(owner, "apply", "receiving")).status).toBe(200);
     expect(h.dnsApply).toHaveBeenLastCalledWith(org, domain, [
       aaaa, { type: "MX", name: domain, content: "mail." + domain, priority: 10 },
-    ]);
+    ], expect.objectContaining({ userId: owner.userId }), "review_1");
     const admin = "/admin/" + row!.id;
     expect(await (await call(owner, admin + "/domains")).json()).toEqual({ domains: [{ domain }] });
     expect((await call(owner, admin + "/domains/" + domain, undefined, "DELETE")).status).toBe(409);
@@ -2802,7 +2805,7 @@ it.each(["cloud", "linked"])("isolates Shared and Dedicated in one namespace thr
   expect((await control(owner, "/sending/domains/shared/verify" + business, {})).status).toBe(404);
   expect((await control(owner, "/sending/domains/shared" + business, undefined, "DELETE")).status).toBe(404);
   expect((await control(owner, "/sending/domains" + business, { domain: sharedDomain.domain })).status).toBe(404);
-  expect((await control(owner, "/sending/domains/dedicated/dns/apply", {})).status).toBe(404);
+  expect((await control(owner, "/sending/domains/dedicated/dns/apply", { planId: "review_1" })).status).toBe(404);
   expect((await control(owner, "/sending/caps/domains" + business, { identity: sharedDomain.domain, monthlyCap: 0 }, "PUT")).status).toBe(404);
   expect(h.mail.domains.remove).not.toHaveBeenCalled();
   expect(h.mail.domains.verify).not.toHaveBeenCalled();

@@ -405,6 +405,7 @@ export interface DnsRecordPlan {
   action: RecordPlanAction;
   /** The value apply would write. */
   desired: string;
+  priority?: number;
   /** The value of the record apply would touch, when one already exists. */
   current?: string;
 }
@@ -589,6 +590,7 @@ async function inspectRecords(
         type: input.type,
         action,
         desired: input.content,
+        ...(input.priority !== undefined && { priority: input.priority }),
         ...(current !== undefined ? { current } : {}),
       });
     } catch (err) {

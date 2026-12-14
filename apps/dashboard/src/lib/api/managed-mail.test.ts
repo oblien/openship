@@ -11,7 +11,7 @@ it("keeps each plan bound to its own sending routes across interleaved requests"
   shared.usage();
   managedMailApi.domains();
   dedicated.keys();
-  dedicated.senderDnsApply("sender");
+  dedicated.senderDnsApply("sender", "reviewed-plan");
   dedicated.testEmail("sender", { to: "a@example.test", idempotencyKey: "test-submission-key" });
   dedicated.enableApiRelay("local-vps", "sender");
   dedicated.connect("local-vps", "sender");

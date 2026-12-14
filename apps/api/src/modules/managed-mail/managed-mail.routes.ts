@@ -9,7 +9,8 @@ import { configureInboxDomain, inboxDnsRecords } from "./inbox-domain";
 import { requireMailboxSmtpAdmin, listMailboxPasswords, createMailboxPassword, revokeMailboxPassword } from "./mailbox-smtp.controller";
 import { openCustomerWebmail } from "@repo/platform/engine/modules/managed-mail/customer-webmail";
 import { senderDnsRecords } from "./sender-dns";
-import { planRecords, provisionRecords } from "@repo/platform/engine/modules/dns/dns-credential.service";
+import { mailDnsRequest } from "../mail/dns-request";
+import { reviewMailRecords } from "../mail/admin/domain-dns-provider.service";
 import type { DnsRecordInput } from "@repo/platform/engine/modules/dns/types";
 import type { SendingDomainStatus } from "@repo/contracts/managed-mail";
 import { discoverMailbox } from "./discovery";
@@ -27,6 +28,9 @@ import {
   DedicatedInboxDomainInput,
   SendingDomainInput,
   InboxDnsInput,
+  DnsPlanSelectionSchema,
+  DnsReviewInputSchema,
+  MailRequestSchemas,
   ManagedTestEmailInput,
   MAIL_ATTACHMENT_LIMITS,
   MailSendInput,
@@ -154,21 +158,6 @@ cloudRoute("put", "/managed/services/:serverId/inbox-domain", {
   if (senderId) await permission.assert(getRequestContext(c), { resourceType: "billing", resourceId: "*", action: "admin" });
   return configureInboxDomain(org, c.req.param("serverId")!, domain, draft, senderId);
 });
-// Linked consoles read records from their mail service, then use the DNS connection
-// belonging to the same workspace as their deployment DNS settings.
-function mailDnsHandler(
-  action: "plan" | "apply",
-  resolve: (org: string, c: Context) => Promise<{ domain: string; records: DnsRecordInput[] }>,
-) {
-  return async (c: Context) => {
-    const ctx = getRequestContext(c);
-    await permission.assert(ctx, { resourceType: "settings", resourceId: "*", action: action === "plan" ? "read" : "admin" });
-    const { domain, records } = await resolve(ctx.organizationId, c);
-    const configure = action === "plan" ? planRecords : provisionRecords;
-    c.header("Cache-Control", "no-store");
-    return c.json({ data: await configure(ctx.organizationId, domain, records) });
-  };
-}
 const inboxDnsPath = "/managed/services/:serverId/inbox-domain/dns";
 const inboxDnsSpec = { tag: "mail_server:admin", ids: { mail_server: "serverId" }, body: InboxDnsInput } as const;
 const resolveInboxRecords = async (org: string, c: Context) => {
@@ -181,16 +170,28 @@ const resolveInboxRecords = async (org: string, c: Context) => {
   return { domain: input.domain.trim().toLowerCase(), records };
 };
 cloudRoute("post", inboxDnsPath + "/records", { ...inboxDnsSpec, readOnly: true }, resolveInboxRecords);
-async function readInboxRecords(org: string, c: Context) {
+async function readInboxRecords(org: string, c: Context, input: Static<typeof InboxDnsInput>) {
   if (env.CLOUD_MODE) return resolveInboxRecords(org, c);
   const request = await linkedMailRequest(getRequestContext(c));
-  return request<{ domain: string; records: DnsRecordInput[] }>(mailRoutePath(inboxDnsPath + "/records", c.req.param()), {
-    method: "POST", headers: { "content-type": "application/json" }, body: await c.req.text(),
-  });
+  // Send only the source identifiers. Review IDs and connections stay local.
+  const { domain, stage, senderId } = input;
+  return request<{ domain: string; records: DnsRecordInput[] }>(
+    mailRoutePath(inboxDnsPath + "/records", c.req.param()), {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ domain, stage, senderId }),
+    });
 }
-for (const action of ["plan", "apply"] as const) {
-  r.post(inboxDnsPath + "/" + action, { ...inboxDnsSpec, readOnly: action === "plan" }, mailDnsHandler(action, readInboxRecords));
+
+async function inboxDns(c: Context, action: "plan" | "apply") {
+  const request = await mailDnsRequest(c, action);
+  const serverId = c.req.param("serverId")!;
+  const input = await c.req.json<Static<typeof InboxDnsInput>>();
+  const source = await readInboxRecords(request.organizationId, c, input);
+  const { stage, senderId } = input;
+  const data = await reviewMailRecords({ ...request, serverId }, ["inbox", stage, senderId ?? ""], source.domain, source.records);
+  return c.json({ data });
 }
+r.post(inboxDnsPath + "/plan", { ...inboxDnsSpec, readOnly: true, query: DnsPlanSelectionSchema }, c => inboxDns(c, "plan"));
+r.post(inboxDnsPath + "/apply", { ...inboxDnsSpec, body: MailRequestSchemas.applyInboxDns }, c => inboxDns(c, "apply"));
 const changePath = "/managed/plans/:id/change";
 cloudRoute("get", changePath, { tag: "billing:read" }, (org, c) =>
   mailChangeStatus(org, providerId(c)),
@@ -333,13 +334,16 @@ async function readSender(org: string, c: Context): Promise<SendingDomainStatus>
   return request<SendingDomainStatus>(mailRoutePath(senderRoute, { id }));
 }
 cloudRoute("get", senderRoute, { tag: "billing:admin" }, readSender);
-async function readSenderRecords(org: string, c: Context) {
-  const sender = await readSender(org, c);
-  return { domain: sender.domain, records: senderDnsRecords(sender) };
+async function senderDns(c: Context, action: "plan" | "apply") {
+  const request = await mailDnsRequest(c, action);
+  const sender = await readSender(request.organizationId, c);
+  const data = await reviewMailRecords(
+    { ...request, serverId: c.req.query("serviceId") }, ["sender", providerId(c)], sender.domain, senderDnsRecords(sender),
+  );
+  return c.json({ data });
 }
-for (const action of ["plan", "apply"] as const) {
-  r.post(senderRoute + "/dns/" + action, { tag: "billing:admin", readOnly: action === "plan" }, mailDnsHandler(action, readSenderRecords));
-}
+r.post(senderRoute + "/dns/plan", { tag: "billing:admin", readOnly: true, query: DnsPlanSelectionSchema }, c => senderDns(c, "plan"));
+r.post(senderRoute + "/dns/apply", { tag: "billing:admin", body: DnsReviewInputSchema }, c => senderDns(c, "apply"));
 cloudRoute("post", "/sending/domains/:id/verify", { tag: "billing:admin" }, async (org, c) =>
   verifySendingDomain(await requestSendingOwner(org, c), providerId(c)),
 );

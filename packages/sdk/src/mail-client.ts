@@ -150,6 +150,7 @@ export function createRemoteMailOperations(http: HttpClient): RemoteMailOperatio
       },
       planDomainDns: {
         method: "GET",
+        inputLocation: "query",
         path: (id, name) => `${domain(id, name)}/dns/plan`,
         envelope: "data",
       },

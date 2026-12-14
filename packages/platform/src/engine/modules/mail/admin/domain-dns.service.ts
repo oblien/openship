@@ -21,7 +21,7 @@
  */
 
 import { sshManager } from "../../../lib/ssh-manager";
-import { readState, mutateState } from "../mail-state";
+import { mailDnsRecords, readState, mutateState } from "../mail-state";
 import type { DnsRecordSet, AdditionalDomainDns } from "../mail-state";
 import { buildSpfValue } from "../mail.service";
 import { withSpfInclude } from "./outbound-relay.service";
@@ -122,6 +122,17 @@ export async function recordDomainDns(
         "Mail state file not found - can't record DNS records for new domain.",
       );
     }
+  });
+}
+
+/** Read the same primary or additional records that the operator sees. Only
+ * additional domains have a pending banner. Installation resumes separately. */
+export async function getPublishableDomainDns(serverId: string, domain: string) {
+  return sshManager.withExecutor(serverId, async (exec) => {
+    const state = await readState(exec);
+    if (!state) return null;
+    const records = mailDnsRecords(state, domain);
+    return records ? { records, primary: domain === state.domain } : null;
   });
 }
 
