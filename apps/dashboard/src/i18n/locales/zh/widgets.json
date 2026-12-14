@@ -610,6 +610,7 @@
       "recommended": "推荐",
       "info": "提示"
     },
+    "useExternalTerminal": "请通过 SSH 或 VPS 控制台运行。控制面板会短暂断开连接。",
     "viewChangelog": "查看更新日志",
     "available": "已可用",
     "youreOn": "· 你当前使用的是 {version}",

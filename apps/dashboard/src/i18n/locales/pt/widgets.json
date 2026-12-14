@@ -610,6 +610,7 @@
       "recommended": "Recomendado",
       "info": "Aviso"
     },
+    "useExternalTerminal": "Execute via SSH ou no console do VPS. O painel ficará desconectado por alguns instantes.",
     "viewChangelog": "Ver changelog",
     "available": "está disponível",
     "youreOn": "· você está na {version}",

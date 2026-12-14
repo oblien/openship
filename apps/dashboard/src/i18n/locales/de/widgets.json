@@ -610,6 +610,7 @@
       "recommended": "Empfohlen",
       "info": "Hinweis"
     },
+    "useExternalTerminal": "Über SSH oder die VPS-Konsole ausführen. Die Verbindung zum Dashboard wird kurz unterbrochen.",
     "viewChangelog": "Changelog anzeigen",
     "available": "ist verfügbar",
     "youreOn": "· du nutzt {version}",

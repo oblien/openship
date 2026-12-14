@@ -610,6 +610,7 @@
       "recommended": "推奨",
       "info": "お知らせ"
     },
+    "useExternalTerminal": "SSH または VPS のコンソールで実行してください。ダッシュボードの接続が一時的に切れます。",
     "viewChangelog": "変更履歴を表示",
     "available": "が利用可能です",
     "youreOn": "· 現在のバージョンは {version} です",

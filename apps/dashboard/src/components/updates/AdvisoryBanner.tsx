@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { Icon as UiIcon } from "@repo/ui/icons";
 import { changelogUrl } from "@repo/core";
 import { useI18n, interpolate } from "@/components/i18n-provider";
-import CopyCommand, { SELF_UPDATE_COMMAND } from "@/components/shared/CopyCommand";
+import { SelfUpdateCommand } from "@/components/shared/CopyCommand";
 import DropdownMenu from "@/components/ui/DropdownMenu";
 import { RuntimeSecurityDialog } from "./RuntimeSecurityDialog";
 import { useSecurityBannerPreference } from "./useSecurityBannerPreference";
@@ -175,7 +175,7 @@ export function AdvisoryBanner({
               // plane upgrades itself through the CLI. Show the command
               // instead of dropping the action entirely, which left the
               // operator with a critical banner and no way to act on it.
-              <CopyCommand command={SELF_UPDATE_COMMAND} />
+              <SelfUpdateCommand />
             ) : null}
             {!runtimeAdvisory && (
               <ExternalLinkBtn href={changelog}>{w.viewChangelog}</ExternalLinkBtn>

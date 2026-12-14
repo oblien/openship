@@ -610,6 +610,7 @@
       "recommended": "موصى به",
       "info": "إرشادي"
     },
+    "useExternalTerminal": "شغّل الأمر عبر SSH أو من وحدة تحكم الخادم. سينقطع اتصال لوحة التحكم لفترة وجيزة.",
     "viewChangelog": "عرض سجل التغييرات",
     "available": "متاح",
     "youreOn": "· أنت على {version}",

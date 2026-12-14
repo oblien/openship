@@ -610,6 +610,7 @@
       "recommended": "Önerilen",
       "info": "Duyuru"
     },
+    "useExternalTerminal": "SSH üzerinden veya VPS konsolunda çalıştırın. Panel bağlantısı kısa süreliğine kesilecek.",
     "viewChangelog": "Değişiklik günlüğünü görüntüle",
     "available": "sürümü mevcut",
     "youreOn": "· mevcut sürümünüz: {version}",
