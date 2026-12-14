@@ -4,6 +4,34 @@ All notable changes to OpenShip. Versions follow [semver](https://semver.org).
 The in-app updater shows recommended and critical advisories from `release-advisories.json`.
 Runtime security notices use the signed feed published from `security-advisories.json`.
 
+## 2.1.1
+
+### Self-hosted updates
+
+- On Linux, `openship update` now keeps running if the terminal disconnects
+  while Docker Compose replaces the API. When upgrading from an older CLI,
+  use a separate SSH session and run `openship status` afterward.
+- If an image pull fails, OpenShip restores the previous configuration. If
+  replacement services fail their readiness checks, OpenShip tries to restore
+  the previous API, dashboard and edge images from the local Docker cache.
+  The control plane may be briefly unavailable during replacement.
+- With the new CLI, run `openship update --recover` to retry an interrupted
+  rollback or repair a replacement left behind by an older updater. Recovery
+  works offline and leaves data volumes in place. Back up before upgrading
+  because recovery cannot undo database migrations.
+
+### Dashboard and CLI
+
+- The dashboard keeps your current URL when it temporarily cannot verify
+  your session. The sign-in page also picks up the new login mode immediately
+  after you create the first administrator.
+- Running `curl -fsSL https://get.openship.io | sh` in an interactive terminal
+  now opens the CLI menu after installation. CI and unattended installs still
+  exit automatically. To install only, run
+  `curl -fsSL https://get.openship.io | OPENSHIP_NO_LAUNCH=1 sh`.
+
+[Upgrade and recovery guide](https://github.com/oblien/openship/blob/v2.1.1/apps/web/content/docs/guides/updating.mdx) · [#2051](https://github.com/oblien/openship/pull/2051)
+
 ## 2.1.0
 
 **Critical security update.** Update Desktop and self-hosted installations,
