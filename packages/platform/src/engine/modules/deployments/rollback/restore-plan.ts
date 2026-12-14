@@ -45,6 +45,7 @@
 import { validateImageReference } from "@repo/core";
 import { COMPOSE_SENTINEL, usableRef } from "../../../lib/container-ref";
 import { hasRedactedFrozenConfiguration } from "../compose/redacted-frozen-env";
+import { snapshotNeedsGitSource, withoutPinnedArtifacts, type PinnedArtifactSnapshot } from "../pinned-artifacts";
 
 export { usableRef };
 
@@ -96,6 +97,12 @@ export type RestorePlan =
     }
   | { mode: "rebuild"; commitSha: string }
   | { mode: "ineligible"; code: RollbackErrorCode; message: string };
+
+export const missingRestoreCommit = {
+  mode: "ineligible",
+  code: ROLLBACK_ERROR_CODES.ARTIFACT_GONE,
+  message: "This release still needs repository files but has no commit to restore them from.",
+} as const;
 
 export interface RestorePlanInput {
   target: {
@@ -244,6 +251,16 @@ export function planRestore(input: RestorePlanInput): RestorePlan {
   const handoverAppImage = appRef && present(appRef) ? appRef : undefined;
 
   if (handoverAppImage || Object.keys(handoverImages).length > 0) {
+    // A partial pin can still send triggerDeployment to branch HEAD. Judge
+    // the frozen services with only the pins that survived this inspection.
+    const snapshot = target.meta as PinnedArtifactSnapshot;
+    if (
+      !target.commitSha?.trim() &&
+      snapshot.composeServices?.length &&
+      snapshotNeedsGitSource({ ...withoutPinnedArtifacts(snapshot), handoverImages, handoverAppImage })
+    ) {
+      return missingRestoreCommit;
+    }
     return {
       mode: "redeploy-pinned",
       handoverImages,

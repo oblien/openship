@@ -57,9 +57,10 @@ import { retainedArtifacts, effectiveServiceArtifacts } from "../retained-artifa
 import { withRetentionLock } from "../retention-lock";
 import { reclaimAutomaticRollbackArtifacts } from "../automatic-retention";
 import { getHostDisk } from "../../../lib/host-disk";
-import { withoutPinnedArtifacts } from "../pinned-artifacts";
+import { snapshotNeedsGitSource, withoutPinnedArtifacts } from "../pinned-artifacts";
 import { roleTeardownTimeoutMs } from "../role-runtime";
 import {
+  missingRestoreCommit,
   planRestore,
   planNeedsRepository,
   shouldRetainArtifact,
@@ -223,6 +224,29 @@ export async function resolveRestorePlan(targetDeploymentId: string): Promise<{
     imagePresent: (ref) => presence.get(ref) === true,
     pathPresent: () => staticDirPresent,
   });
+
+  // Older service releases did not freeze the topology. Preview the same
+  // saved rows that deployment admission will resolve, ignoring stale pins.
+  const frozen = target.meta as DeploymentConfigSnapshot;
+  if (
+    plan.mode === "redeploy-pinned" &&
+    !plan.handoverStaticDir &&
+    !target.commitSha?.trim() &&
+    !frozen.composeServices?.length &&
+    serviceImages.some(row => row.serviceName?.trim())
+  ) {
+    const { resolveServicePipelineMode } = await import("../build-pipeline");
+    const replay = {
+      ...withoutPinnedArtifacts(frozen),
+      handoverImages: plan.handoverImages,
+      handoverAppImage: plan.handoverAppImage,
+    };
+    const mode = await resolveServicePipelineMode(project, replay);
+    replay.primaryAppServiceName = mode.primaryApp?.app.name;
+    if (snapshotNeedsGitSource(replay, mode.servicePreflightServices)) {
+      return { target, project, plan: missingRestoreCommit };
+    }
+  }
 
   return { target, project, plan };
 }

@@ -75,6 +75,7 @@ import { decryptEnvMap, encrypt } from "../../lib/encryption";
 import { projectRepository, hasProjectRepository, assertProjectRepositoryAccess } from "../git/provider";
 import { resolveSmartRoute } from "./smart-route";
 import type { SecurityUpdateApproval } from "../updates/security-refresh-guard";
+import { missingRestoreCommit } from "./rollback/restore-plan";
 import { snapshotNeedsGitSource, snapshotNeedsProjectSource, withoutPinnedArtifacts, strictRefreshImages } from "./pinned-artifacts";
 import { deploymentWorkload, projectToClass, snapshotToClass } from "./deployment-class";
 import { needsRunningApplication } from "./build-execution-plan";
@@ -3481,6 +3482,11 @@ async function triggerDeploymentNow(ctx: RequestContext, data: DeploymentTrigger
   // project — and reaching for GitHub there would fail a rollback that has
   // everything it needs on disk).
   if (!commitSha && !data.refresh && snapshotNeedsGitSource(snapshot)) {
+    // Legacy snapshots resolve saved services at admission. They may have
+    // changed since rollback planning, so never substitute today's branch.
+    if (data.trigger === "rollback") {
+      throw new AppError(missingRestoreCommit.message, 409, missingRestoreCommit.code);
+    }
     const head = await resolveLatestCommitInfo(ctx, project, branch);
     commitSha = head.commitSha;
     commitMessage = commitMessage ?? head.commitMessage;
