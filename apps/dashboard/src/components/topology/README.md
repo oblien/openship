@@ -27,6 +27,11 @@ routes, and shared project connections. `/scale` redirects to the project list.
 There is no second provisioning engine, deployment queue, or migration model.
 The canvas does not call mutation APIs when a node is moved or selected.
 
+The download button exports the full diagram as a PNG in the current theme.
+It captures the rendered nodes, connections and labels, including those outside
+the visible area. The export stays in the browser and preserves the current zoom
+and saved layout. Check hostnames and service names before sharing the image.
+
 Import discovery defaults to Cards and offers `TopologyCanvas`, projected from the scan by
 `migration/discovery-model.ts`. Each Compose group is independent, keyed by
 container identity. Connections show only detected startup dependencies, and

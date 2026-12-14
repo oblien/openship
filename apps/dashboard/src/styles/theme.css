@@ -153,6 +153,22 @@
 .th-spinner-fill  { stroke: var(--th-spinner-fill); }
 
 
+/* Keep the resource palette independent of runtime health and provider logos. */
+:is([data-theme="dim"], [data-theme="dark"]) {
+  --topology-web: var(--color-emerald-300);
+  --topology-edge: var(--color-indigo-300);
+  --topology-cache: var(--color-rose-300);
+  --topology-database: var(--color-blue-400);
+  --topology-worker: var(--color-violet-300);
+  --topology-api: var(--color-sky-300);
+  --topology-dashboard: var(--color-amber-200);
+  --topology-queue: var(--color-orange-300);
+  --topology-scheduler: var(--color-pink-300);
+  --topology-mail: var(--color-red-300);
+  --topology-search: var(--color-fuchsia-300);
+  --topology-storage: var(--color-teal-300);
+}
+
 /* ══════════════════════════════════════════════════════════════
    SHADCN/UI BRIDGE
    Maps --th-* tokens → standard shadcn variable names.

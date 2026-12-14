@@ -36,16 +36,29 @@ function labelSize(text: string): Size {
 function edgeLabels(graph: ProjectTopologyGraph) {
   const labels = new Map<string, Size>();
   const frequency = new Map<string, number>();
+  const outgoing = new Map<string, number>();
   const byId = new Map(graph.nodes.map((n) => [n.id, n]));
   const ingress = new Set(
     graph.nodes.filter((n) => n.kind === "edge" || n.deliveryService === "alb").map((n) => n.id),
   );
-  for (const { label } of graph.edges) frequency.set(label, (frequency.get(label) ?? 0) + 1);
+  for (const { label, source } of graph.edges) {
+    frequency.set(label, (frequency.get(label) ?? 0) + 1);
+    outgoing.set(source, (outgoing.get(source) ?? 0) + 1);
+  }
   for (const edge of graph.edges) {
     const route = edge.kind === "route" && ingress.has(edge.source);
     // Keep individual routes and bindings visible. A repeated relationship
     // caption on a busy map is available when inspecting the edge.
     if (!edge.label || (!route && edge.kind !== "binding" && edge.scope !== "delivery")) continue;
+    // A single delivery hop can repeat the exact hostnames on its source card.
+    // Keep every branch labelled when the same node has multiple destinations.
+    if (
+      edge.scope === "delivery" &&
+      edge.kind === "route" &&
+      outgoing.get(edge.source) === 1 &&
+      byId.get(edge.source)?.description === edge.label
+    )
+      continue;
     if (
       !route &&
       (((frequency.get(edge.label) ?? 0) > 1 && graph.edges.length > 8) ||
