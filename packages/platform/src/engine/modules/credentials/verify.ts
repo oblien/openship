@@ -240,25 +240,18 @@ export function cloudflareServiceChecks(fields: Record<string, string>, previous
 const verifyCloudflare: Verifier = async ({ secrets, publicFields, cloudflareChecks }) => {
   const apiToken = secrets.apiToken ?? "";
   if (!apiToken) return { ok: false, reason: "An API token is required." };
-  if (publicFields.authorization === "oauth" && publicFields.workerAccess) {
-    const { verifyWorkerInventory, authorizedAccounts } = await import("./cloudflare/oauth");
-    try {
+  let service = "list zones";
+  try {
+    if (publicFields.authorization === "oauth" && publicFields.workerAccess) {
+      service = "verify Worker access";
+      const { verifyWorkerInventory, authorizedAccounts } = await import("./cloudflare/oauth");
       if (publicFields.accountId) await verifyWorkerInventory(apiToken, publicFields.accountId);
       else await authorizedAccounts(apiToken);
       return { ok: true };
-    } catch (error) {
-      return {
-        ok: false,
-        credentialRejected: error instanceof CloudflareApiError && error.providerStatus === 401,
-        reason: "Could not verify Cloudflare Worker access.",
-      };
     }
-  }
-  const checks = cloudflareChecks ?? cloudflareServiceChecks(publicFields);
-  if (!Object.values(checks).some(Boolean))
-    return { ok: false, credentialRejected: false, reason: "Choose a Cloudflare service to verify this token." };
-  let service = "list zones";
-  try {
+    const checks = cloudflareChecks ?? cloudflareServiceChecks(publicFields);
+    if (!Object.values(checks).some(Boolean))
+      return { ok: false, credentialRejected: false, reason: "Choose a Cloudflare service to verify this token." };
     if (checks.billing) {
       service = "read billing history in the selected account";
       await cloudflareBilling(publicFields.accountId, apiToken).verify();
