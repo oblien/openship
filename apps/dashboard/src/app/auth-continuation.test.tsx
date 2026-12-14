@@ -39,6 +39,7 @@ vi.mock("@/components/auth-shell", () => ({ AuthShell: ({ children }: { children
 vi.mock("@/components/sidebar", () => ({ Sidebar: () => null }));
 vi.mock("@/components/not-found-content", () => ({ NotFoundContent: () => <p>Page not found</p> }));
 
+import { ApiUnavailable } from "@/components/api-unavailable";
 import DashboardLayout from "./(dashboard)/layout";
 import NotFound from "./not-found";
 import AuthLayout from "./(auth)/layout";
@@ -117,4 +118,16 @@ it.each([
     new Promise<string>((resolve) => setImmediate(() => resolve("Waiting for GitHub home"))),
   ]);
   expect(html).toContain(content);
+});
+
+it("keeps the current URL on an API outage instead of sending the user to sign in", async () => {
+  h.session.mockResolvedValue(undefined);
+  expect((await DashboardLayout({ children: null })).type).toBe(ApiUnavailable);
+  expect((await AuthLayout({ children: null })).type).toBe(ApiUnavailable);
+});
+
+it("refreshes the login mode after the CLI creates the first admin", async () => {
+  h.headers.delete("cookie");
+  await AuthLayout({ children: null });
+  expect(h.deployment).toHaveBeenCalledWith({ skipCache: true });
 });
