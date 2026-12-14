@@ -853,6 +853,36 @@ describe("Compose image interpolation lifecycle (#809)", () => {
     ).toThrow(/missing variable: CHANNEL/);
   });
 
+  it.each([
+    { strictServiceScope: true, targets: ["web", "api"], resolvesWorker: false },
+    { strictServiceScope: true, targets: ["web", "worker"], resolvesWorker: true },
+    { strictServiceScope: false, targets: ["web", "api"], resolvesWorker: true },
+    { strictServiceScope: true, targets: undefined, resolvesWorker: true },
+  ])("resolves external images with strict=$strictServiceScope and targets=$targets", async ({
+    strictServiceScope, targets, resolvesWorker,
+  }) => {
+    const { result } = await runCloud([
+      ...["web", "api"].map(name => ({
+        ...repoService({ id: name, name, build: null }), image: `ghcr.io/acme/${name}:latest`,
+      })),
+      {
+        ...repoService({ id: "worker", name: "worker", build: null }),
+        advanced: { imageTemplate: {
+          expression: "ghcr.io/acme/worker:${WORKER_VERSION:?set WORKER_VERSION}",
+          unresolvedVariables: ["WORKER_VERSION"],
+        } },
+      },
+    ], { strictServiceScope }, { targetServiceIds: targets && new Set(targets) });
+
+    if (resolvesWorker) {
+      expect(result.buildFailures.get("worker")).toMatch(/missing variable: WORKER_VERSION/);
+    } else {
+      expect(result.buildFailures.size).toBe(0);
+      expect([...result.imageRefs.keys()]).toEqual(["web", "api"]);
+      expect(result.externalCount).toBe(2);
+    }
+  });
+
   it("records a missing image variable as a build failure without producing a pull ref", async () => {
     const service = {
       ...repoService({ id: "svc-image", name: "api", build: null, dockerfile: null }),

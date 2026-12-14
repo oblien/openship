@@ -574,8 +574,11 @@ export async function buildComposeImages(opts: {
           (hasSourceBuildRecipe(resolveSubAppRecipe(service, opts.snapshot)) ||
             isStaticService(resolveSubAppRecipe(service, opts.snapshot))))),
   );
+  // Ordinary partial deploys may revive siblings. Only strict targets exclude them.
+  const strictTargets = opts.snapshot.strictServiceScope ? opts.targetServiceIds : undefined;
   const external = enabled.filter(
     (service) =>
+      (!strictTargets || strictTargets.has(service.id)) &&
       !isHandedOver(service) &&
       !service.build &&
       !hasInlineBuild(service) &&
