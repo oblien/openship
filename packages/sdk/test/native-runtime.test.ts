@@ -910,9 +910,17 @@ describe("owned native platform on Node", () => {
     });
     let cleanup: (() => Promise<void>) | undefined;
     try {
-      const mapped = await ship.operator!.ensureIdentity({ issuer: "host", subject: "http-owner", email: "http@example.test" });
-      identity = { user: mapped.user, sessionId: "http-session" };
+      const mapped = await ship.operator!.ensureIdentity({ issuer: "host", subject: "http-owner", email: "http@example.test", instanceAdmin: true });
+      const member = await ship.operator!.ensureIdentity({ issuer: "host", subject: "member", email: "member@example.test" });
       await ship.start();
+      identity = { user: member.user, sessionId: "member-session" };
+      const memberScope = await ship.scope({ identity: "verified", organizationId: member.personalOrganizationId });
+      await expect(memberScope.deploy({
+        name: "unprivileged-app",
+        source: { type: "files", files: { "index.html": "<h1>Hello</h1>" } },
+      })).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+      identity = { user: mapped.user, sessionId: "http-session" };
       const scope = await ship.scope({ identity: "verified", organizationId: mapped.personalOrganizationId });
       const files = (version: number) => ({
         "package.json": JSON.stringify({ name: "native-http-app", private: true, type: "module", scripts: { start: "node server.mjs" } }),
@@ -965,7 +973,7 @@ describe("owned native platform on Node", () => {
       identity: { resolve: async () => identity },
     });
     try {
-      const mapped = await ship.operator!.ensureIdentity({ issuer: "host", subject: "app", email: "app@example.test" });
+      const mapped = await ship.operator!.ensureIdentity({ issuer: "host", subject: "app", email: "app@example.test", instanceAdmin: true });
       identity = { user: mapped.user, sessionId: "host-session" };
       await ship.start();
       const scope = await ship.scope({ identity: "verified", organizationId: mapped.personalOrganizationId });
