@@ -99,6 +99,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
   if (!session) {
     const controller = await serverApi.get<InstanceStatus>("system/instance", { cache: "no-store" }).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "dashboard/app/(dashboard)/layout"); return null; });
     if (controller && controller.role !== "active") return <InstanceRecovery initial={controller} />;
+    if (session === undefined) return <ApiUnavailable />;
     redirect(authContinuationHref("/login", destination));
   }
 

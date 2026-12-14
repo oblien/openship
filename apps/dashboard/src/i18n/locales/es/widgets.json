@@ -610,6 +610,7 @@
       "recommended": "Recomendado",
       "info": "Aviso"
     },
+    "useExternalTerminal": "Ejecuta el comando por SSH o en la consola de tu VPS. El panel se desconectará brevemente.",
     "viewChangelog": "Ver registro de cambios",
     "available": "está disponible",
     "youreOn": "· estás en la {version}",

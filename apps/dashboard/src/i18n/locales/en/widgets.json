@@ -610,6 +610,7 @@
       "recommended": "Recommended",
       "info": "Advisory"
     },
+    "useExternalTerminal": "Run over SSH or in your VPS console. The dashboard will briefly disconnect.",
     "viewChangelog": "View changelog",
     "available": "is available",
     "youreOn": "· you're on {version}",

@@ -37,7 +37,11 @@ After changing Node versions with nvm, fnm, or Volta, reinstall global npm packa
 
 ## Run Openship
 
-On the machine that will host the control plane, start the guided setup:
+On macOS and Linux, the shell installer opens the CLI automatically in an interactive
+terminal. In CI or with redirected output, the installer exits after installation.
+To skip launching the CLI in a terminal, run `curl -fsSL https://get.openship.io | OPENSHIP_NO_LAUNCH=1 sh`.
+
+To open the CLI again or start guided setup after a package-manager install, run
 
 ```bash
 openship

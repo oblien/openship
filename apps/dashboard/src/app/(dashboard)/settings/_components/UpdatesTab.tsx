@@ -15,7 +15,7 @@ import { changelogUrl } from "@repo/core";
 import { SettingsSection } from "./SettingsSection";
 import { SettingsToggleRow } from "./SettingsToggleRow";
 import { useUpdates } from "@/components/updates/useUpdates";
-import CopyCommand, { SELF_UPDATE_COMMAND } from "@/components/shared/CopyCommand";
+import { SelfUpdateCommand } from "@/components/shared/CopyCommand";
 import { useI18n, interpolate } from "@/components/i18n-provider";
 
 export function UpdatesTab() {
@@ -78,7 +78,7 @@ export function UpdatesTab() {
             {/* Self-hosted: the upgrade runs on the host, so hand over the exact
                 command. The line above only said "re-run your install". */}
             {state?.updateAvailable && mode === "selfhosted" && (
-              <CopyCommand command={SELF_UPDATE_COMMAND} />
+              <SelfUpdateCommand />
             )}
             {state?.updateAvailable && desktop && (
               <button

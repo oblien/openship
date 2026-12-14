@@ -3,10 +3,10 @@ import { Command } from "commander";
 
 const h = vi.hoisted(() => ({
   source: vi.fn(), install: vi.fn(), method: vi.fn(), latest: vi.fn(),
-  compose: vi.fn(), spawn: vi.fn(), payload: vi.fn(), shortSha: vi.fn(), remoteSha: vi.fn(),
+  recover: vi.fn(), compose: vi.fn(), spawn: vi.fn(), payload: vi.fn(), shortSha: vi.fn(), remoteSha: vi.fn(),
 }));
 vi.mock("node:child_process", () => ({ spawnSync: h.spawn }));
-vi.mock("../../src/lib/compose", () => ({ readInstallMethod: h.method, composeUpdate: h.compose }));
+vi.mock("../../src/lib/compose", () => ({ readInstallMethod: h.method, composeUpdate: h.compose, recoverComposeUpdate: h.recover }));
 vi.mock("../../src/lib/github-releases", () => ({ resolveLatestTag: h.latest }));
 vi.mock("../../src/lib/cli-install", () => ({ readCliInstall: h.install, writeCliInstall: vi.fn() }));
 vi.mock("../../src/lib/cli-payload", () => ({ ensureCliPayload: h.payload }));
@@ -21,6 +21,7 @@ beforeEach(() => {
   vi.resetModules();
   vi.stubGlobal("__CLI_VERSION__", "0.9.11");
   vi.stubEnv("OPENSHIP_UPDATE_REEXEC", "");
+  vi.stubEnv("OPENSHIP_UPDATE_WORKER", "1");
   process.exitCode = 0;
   h.source.mockReturnValue(null);
   h.install.mockReturnValue(null);
@@ -79,5 +80,22 @@ describe.each(["tarball", "npm", "source"])("%s update child failure", method =>
     expect(h.spawn).toHaveBeenCalledWith("node", ["cli.js", "--json", "update", "--apply-only"], expect.any(Object));
     expect(process.exitCode).toBe(1);
     expect(h.compose).not.toHaveBeenCalled();
+  });
+});
+
+describe("offline recovery", () => {
+  it("does not resolve a release, download a payload or apply a new version", async () => {
+    h.recover.mockResolvedValue(true);
+    await update(["--recover"]);
+    expect(h.recover).toHaveBeenCalledOnce();
+    expect(h.latest).not.toHaveBeenCalled();
+    expect(h.payload).not.toHaveBeenCalled();
+    expect(h.compose).not.toHaveBeenCalled();
+  });
+
+  it("refuses a bare installation without touching its service", async () => {
+    h.method.mockReturnValue("bare");
+    await expect(update(["--recover"])).rejects.toThrow("existing Compose installation");
+    expect(h.recover).not.toHaveBeenCalled();
   });
 });
