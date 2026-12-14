@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { repos } from "@repo/db";
 import { buildBackgroundContext } from "@repo/platform/engine/lib/background-context";
 import { triggerDeployment, type DeploymentConfigSnapshot } from "@repo/platform/engine/modules/deployments/build.service";
@@ -32,6 +32,10 @@ vi.mock("@repo/platform/engine/modules/deployments/runtime-access", () => ({ ass
 vi.mock("@repo/platform/engine/modules/deployments/preflight", () => ({ runPreflightChecks: async () => ({ ok: true }) }));
 
 describe("rollback admission after service resolution", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
   it.each(["absent", "empty"])("never fetches HEAD for an %s frozen list with an unpinned build", async (list) => {
     const ctx = buildBackgroundContext({ userId: "user", organizationId: "org" });
     const meta: DeploymentConfigSnapshot = {

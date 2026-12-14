@@ -225,15 +225,14 @@ export async function resolveRestorePlan(targetDeploymentId: string): Promise<{
     pathPresent: () => staticDirPresent,
   });
 
-  // Older service releases did not freeze the topology. Preview the same
-  // saved rows that deployment admission will resolve, ignoring stale pins.
+  // Admission discovers services even without historical rows and reclassifies
+  // the primary app even for frozen lists. Only its current primary can use
+  // the app image in place of a service pin.
   const frozen = target.meta as DeploymentConfigSnapshot;
   if (
     plan.mode === "redeploy-pinned" &&
     !plan.handoverStaticDir &&
-    !target.commitSha?.trim() &&
-    !frozen.composeServices?.length &&
-    serviceImages.some(row => row.serviceName?.trim())
+    !target.commitSha?.trim()
   ) {
     const { resolveServicePipelineMode } = await import("../build-pipeline");
     const replay = {

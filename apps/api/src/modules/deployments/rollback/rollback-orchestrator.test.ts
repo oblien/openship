@@ -103,7 +103,7 @@ beforeEach(() => {
   h.pathExists.mockReset();
   h.pathExists.mockResolvedValue(false);
   h.serviceImages = [];
-  h.liveServices.mockReset();
+  h.liveServices.mockReset().mockResolvedValue([]);
   h.imagePresent = false;
   h.missingImages.clear();
   h.inspectedImages = [];
@@ -327,6 +327,25 @@ describe("mixed Compose rollback", () => {
       expect(h.triggerDeployment).not.toHaveBeenCalled();
     });
 
+    it("checks a live source worker even without any deployment service rows", async () => {
+      h.target!.imageRef = "app:old";
+      h.serviceImages = [];
+      h.liveServices.mockResolvedValue([
+        { id: "worker", name: "worker", kind: "compose", enabled: true, build: "./worker" },
+      ]);
+      await expectMissingCommit();
+    });
+
+    it("keeps explicit single-app restores independent of live workers", async () => {
+      h.target!.imageRef = "app:old";
+      h.serviceImages = [];
+      (h.target!.meta as Record<string, unknown>).serviceDeploymentMode = "single";
+      savedServices({ build: "./worker" });
+      await rollback(ctx, "dep-target");
+      expect(h.triggerDeployment).toHaveBeenCalledOnce();
+      expect(h.liveServices).not.toHaveBeenCalled();
+    });
+
     it("checks missing service builds when only the app image survived", async () => {
       h.target!.imageRef = "app:old";
       h.serviceImages = h.serviceImages.filter(row => row.serviceName === "worker");
@@ -352,6 +371,56 @@ describe("mixed Compose rollback", () => {
       expect(request.reuseSnapshot.meta.handoverImages).toEqual(
         kind === "retained" ? { web: "web:old", worker: "worker:old" } : { web: "web:old" },
       );
+    });
+  });
+
+  async function expectMissingCommit() {
+    expect((await resolveRestorePlan("dep-target")).plan).toMatchObject({
+      mode: "ineligible", code: "ROLLBACK_ARTIFACT_GONE",
+    });
+    await expect(rollback(ctx, "dep-target")).rejects.toMatchObject({
+      code: "ROLLBACK_ARTIFACT_GONE",
+    });
+    expect(h.triggerDeployment).not.toHaveBeenCalled();
+  }
+
+  describe("with a frozen primary app", () => {
+    const database = { id: "db", name: "db", kind: "compose", enabled: true, image: "postgres:16" };
+
+    beforeEach(() => {
+      h.target!.imageRef = "app:old";
+      h.serviceImages = [];
+      h.project!.slug = "web";
+      h.target!.meta = {
+        framework: "docker",
+        serviceDeploymentMode: "services",
+        primaryAppServiceName: "web",
+        composeServices: [{ name: "web", kind: "monorepo" }, { name: "db", image: "postgres:16" }],
+      };
+      h.liveServices.mockResolvedValue([database]);
+    });
+
+    it("requires a web pin after the live primary is removed", expectMissingCommit);
+
+    it("accepts the app image when web is still the live primary", async () => {
+      h.liveServices.mockResolvedValue([
+        { id: "web", name: "web", kind: "monorepo", enabled: true, sortOrder: -1 },
+        database,
+      ]);
+      await rollback(ctx, "dep-target");
+      expect(h.triggerDeployment).toHaveBeenCalledOnce();
+    });
+
+    it.each(["matching pin", "recorded commit"])("allows a %s", async (kind) => {
+      if (kind === "matching pin") {
+        h.serviceImages = [{ serviceId: "web", serviceName: "web", imageRef: "web:old" }];
+      } else {
+        h.target!.commitSha = "a".repeat(40);
+      }
+      await rollback(ctx, "dep-target");
+      const [, request] = h.triggerDeployment.mock.calls[0] as [unknown, TriggerRequest];
+      expect(request.commitSha).toBe(h.target!.commitSha ?? undefined);
+      if (kind === "matching pin") expect(request.reuseSnapshot.meta.handoverImages).toEqual({ web: "web:old" });
     });
   });
 
