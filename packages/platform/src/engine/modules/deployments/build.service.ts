@@ -3004,6 +3004,7 @@ export async function startBuild(ctx: RequestContext, deploymentId: string) {
   // A queued session can outlive the role that originally authorized it.
   if (ctx.organizationId !== project.organizationId) throw new NotFoundError("Deployment", deploymentId);
   const snapshot = (dep.meta as DeploymentConfigSnapshot | null) ?? buildConfigSnapshot(project);
+  await assertProjectSourceAccess(ctx, project, snapshot);
   if (snapshot.runtimeMode !== "docker" && !isHostedTarget(snapshot.deployTarget)) {
     const mode = await resolveServicePipelineMode(project, snapshot);
     await assertBuildRuntimeAccess(ctx, snapshot, mode.useServicePipeline || !!mode.primaryApp);

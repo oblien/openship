@@ -173,6 +173,7 @@ import {
   redeployBuildSession,
   requestBuildAccess,
   resolveSnapshotTarget,
+  startBuild,
   triggerDeployment,
   type DeploymentConfigSnapshot,
 } from "@repo/platform/engine/modules/deployments/build.service";
@@ -677,6 +678,17 @@ describe("buildConfigSnapshot: roles", () => {
 });
 
 describe("triggerDeployment", () => {
+  it("rechecks the saved source when a different caller starts a queued build", async () => {
+    repos.project.findById.mockResolvedValue(baseProject({ localPath: null }));
+    repos.deployment.findById.mockResolvedValueOnce({
+      id: "dep-queued", projectId: "project-1", organizationId: "org-1", status: "queued",
+      meta: { localPath: "/srv/my-stack", runtimeMode: "docker" },
+    });
+    await expect(startBuild({ ...ctx, userId: "member" }, "dep-queued"))
+      .rejects.toMatchObject({ code: "FORBIDDEN", statusCode: 403 });
+    expect(resolveProjectInfo).not.toHaveBeenCalled();
+  });
+
   it("checks stored host paths before using the project or a frozen deployment", async () => {
     const member = { ...ctx, userId: "member" };
     const denied = { code: "FORBIDDEN", statusCode: 403 };
