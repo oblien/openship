@@ -4,7 +4,8 @@ import type { ExecutionContext } from "../../../context";
 import { resolveOrgCloudUserId } from "./transport";
 import { canProxyCloudResources } from "./scope";
 
-export type CloudResourceType = "project" | "deployment" | "domain" | "service" | "server";
+export const CLOUD_RESOURCE_TYPES = ["project", "deployment", "domain", "service", "server"] as const;
+export type CloudResourceType = (typeof CLOUD_RESOURCE_TYPES)[number];
 export type ConnectedResourceType =
   | CloudResourceType
   | "actionWorkflow"

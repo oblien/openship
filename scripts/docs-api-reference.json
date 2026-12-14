@@ -4654,6 +4654,10 @@
       "page": "cloud",
       "description": "Cloud deployment preflight — slug / custom-domain availability."
     },
+    "POST /api/cloud/resource-access": {
+      "page": "cloud",
+      "description": "Confirm access to one resource in the linked Cloud organization without returning its contents."
+    },
     "POST /api/cloud/resource-proxy": {
       "page": "cloud",
       "description": "Run an allowed Pages or routing action after verifying customer namespace ownership."

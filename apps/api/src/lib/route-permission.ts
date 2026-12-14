@@ -285,6 +285,8 @@ export interface PermissionSpec {
   /** Explicit target for operations such as a domain preview on a server.
    * Defaults to the tag's root; never inferred from unrelated request fields. */
   cloudResource?: CloudResourceType;
+  /** Require a local organization admin when forwarding as the linked Cloud owner. */
+  cloudProxyRequiresOrganizationAdmin?: true;
   /**
    * Source-access tier for a GitHub route that touches repository CONTENT.
    *

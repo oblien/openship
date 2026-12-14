@@ -66,6 +66,8 @@ r.post(
   "/:id/dns/apply",
   {
     tag: "domain:write",
+    // Applying DNS can publish an ownership record for the parent zone.
+    cloudProxyRequiresOrganizationAdmin: true,
     auditHandledByOperation: true,
     mcp: { description: "Auto-configure this domain's DNS through a connected provider." },
     body: DomainResourceSchemas.dnsApply.input,

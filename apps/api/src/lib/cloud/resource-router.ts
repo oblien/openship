@@ -1,6 +1,7 @@
 import type { MiddlewareHandler } from "hono";
-import { resolveResourceAuthority, type CloudResourceType } from "@repo/platform/engine/lib/cloud/resource-authority";
+import { CLOUD_RESOURCE_TYPES, resolveResourceAuthority } from "@repo/platform/engine/lib/cloud/resource-authority";
 import { assertCloudProxyScope } from "@repo/platform/engine/lib/cloud/scope";
+import { requireOrganizationAdmin } from "@repo/platform/engine/lib/organization-authorization";
 import { permission } from "../permission";
 import { getRequestContext } from "../request-context";
 import { readOptionalJsonBody } from "../request-body";
@@ -12,9 +13,8 @@ import { proxyToSaaS } from "./project-router";
 export function cloudResourceRouter(path: string, spec: PermissionSpec): MiddlewareHandler | null {
   const tag = parsePermissionTag(spec.tag);
   if (spec.skipAuth || spec.localOnly || ((spec.collection || tag.isList) && tag.root === tag.leaf)) return null;
-  const types: readonly string[] = ["project", "deployment", "domain", "service", "server"];
-  if (!types.includes(spec.cloudResource ?? tag.root)) return null;
-  const type = (spec.cloudResource ?? tag.root) as CloudResourceType;
+  const type = CLOUD_RESOURCE_TYPES.find((candidate) => candidate === (spec.cloudResource ?? tag.root));
+  if (!type) return null;
   const param = spec.ids?.[type] ?? DEFAULT_ID_PARAMS[type] ?? "id";
   // Cluster/network IDs also have server permission tags, but are not server
   // identities. Never infer a host from those infrastructure-resource paths.
@@ -33,8 +33,10 @@ export function cloudResourceRouter(path: string, spec: PermissionSpec): Middlew
     // Some routes delegate authorization to their application operation. The
     // gateway replaces that operation, so it must apply the same resource gate.
     await permission.assert(ctx, { resourceType: type, resourceId: id, action: tag.action === "list" ? "read" : tag.action });
+    const authorized = getRequestContext(c);
+    if (spec.cloudProxyRequiresOrganizationAdmin) await requireOrganizationAdmin(authorized);
     c.set("operationContextApplied", true);
     c.set("routeResourceId", id);
-    return proxyToSaaS(c, getRequestContext(c).organizationId);
+    return proxyToSaaS(c, authorized.organizationId, { resourceType: type, resourceId: id });
   };
 }
