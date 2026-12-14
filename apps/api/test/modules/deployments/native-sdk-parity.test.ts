@@ -689,7 +689,7 @@ describe("deployment preparation HTTP/native parity", () => {
     expect(h.audit).not.toHaveBeenCalled();
   });
 
-  it("requires instance authority to reveal local source values outside the native runtime", async () => {
+  it("requires instance authority for all local preparation outside the native runtime", async () => {
     const directory = await mkdtemp(join(tmpdir(), "prepare-local-env-"));
     try {
       const local = await native();
@@ -701,13 +701,18 @@ describe("deployment preparation HTTP/native parity", () => {
       expect(h.localInfo).not.toHaveBeenCalled();
       expect(h.audit).not.toHaveBeenCalled();
 
-      // Metadata-only preparation keeps the ordinary deployment-write contract.
+      for (const deployments of [remote().deployments, local.deployments]) {
+        await expect(deployments.prepare({ source: "local", path: directory }))
+          .rejects.toMatchObject({ code: "FORBIDDEN", statusCode: 403 });
+      }
+      expect(h.localInfo).not.toHaveBeenCalled();
+
+      h.instanceRoles.set("alice", "admin");
       for (const deployments of [remote().deployments, local.deployments]) {
         await deployments.prepare({ source: "local", path: directory });
       }
       expect(h.localInfo).toHaveBeenCalledTimes(2);
 
-      h.instanceRoles.set("alice", "admin");
       for (const deployments of [remote().deployments, local.deployments]) {
         expect(
           await deployments.prepare({ source: "local", path: directory, includeEnv: true }),
@@ -1561,14 +1566,20 @@ describe("project controls HTTP/native parity", () => {
       expect(h.localScan).not.toHaveBeenCalled();
       expect(h.projectCreate).not.toHaveBeenCalled();
 
-      // Metadata-only scans still use ordinary project write permission.
+      for (const projects of [remote().projects, local.projects]) {
+        await expect(projects.scanLocal({ path: directory, includeEnv: false }))
+          .rejects.toMatchObject({ code: "FORBIDDEN", statusCode: 403 });
+      }
+      expect(h.localInfo).not.toHaveBeenCalled();
+      expect(h.localScan).not.toHaveBeenCalled();
+
+      h.instanceRoles.set("alice", "admin");
       for (const projects of [remote().projects, local.projects]) {
         expect(await projects.scanLocal({ path: directory })).toMatchObject({ path: directory, rootEnv: { TOKEN: ENV_MASK } });
       }
       expect(h.localInfo).toHaveBeenCalledTimes(2);
       expect(h.localScan).toHaveBeenCalledTimes(2);
 
-      h.instanceRoles.set("alice", "admin");
       for (const projects of [remote().projects, local.projects]) {
         expect(await projects.scanLocal({ path: directory, includeEnv: true })).toMatchObject({ rootEnv: { TOKEN: secret } });
         expect(await projects.importLocal({ name: "Allowed", localPath: directory })).toMatchObject({ localPath: directory, gitProvider: "local" });
