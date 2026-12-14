@@ -90,6 +90,13 @@ changes.
 
 <Tab value="Self-hosted server (CLI)">
 
+<Callout type="warn" title="Open a separate SSH session before updating">
+Connect to the server from your own terminal or use your VPS provider’s console.
+OpenShip’s built-in terminal depends on the API that the update replaces.
+Running the update there can close the session before the new API starts.
+Keep the external session open until the command finishes.
+</Callout>
+
 Use the same Linux account and `OPENSHIP_HOME` you used for installation. Back up the
 database and installation settings first. On Docker Compose, plan for a short interruption
 while the API, dashboard and edge containers restart.
