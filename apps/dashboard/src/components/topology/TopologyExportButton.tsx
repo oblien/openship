@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, type RefObject } from "react";
+import { reportCaughtError } from "@repo/core/diagnostics";
 import { Icon } from "@repo/ui/icons";
 import { useI18n } from "@/components/i18n-provider";
 import { Button } from "@/components/ui/button";
@@ -27,7 +28,8 @@ export function TopologyExportButton({
     setExporting(true);
     try {
       await downloadDiagram(viewport, name);
-    } catch {
+    } catch (error) {
+      reportCaughtError(error, "dashboard/components/topology/TopologyExportButton");
       showToast(t.dataTransfer.exportFailed, "error");
     } finally {
       setExporting(false);
