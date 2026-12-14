@@ -101,6 +101,18 @@ async function grantServer(id = serverId, permission = "admin") {
 }
 
 describe("Cloud relays cannot substitute Cloud feature access for host administration", () => {
+  it("checks a linked resource against the signed-in Cloud account and its current grants", async () => {
+    const input = { resourceType: "server", resourceId: serverId };
+    expect((await post("resource-access", input)).status).toBe(404);
+    await grantServer(serverId, "read");
+    const allowed = await post("resource-access", input);
+    expect(allowed.status, await allowed.clone().text()).toBe(204);
+    expect(await allowed.text()).toBe("");
+    expect((await post("resource-access", { ...input, resourceId: "missing" })).status).toBe(404);
+    expect((await post("resource-access", { ...input, resourceType: "unknown" })).status).toBe(400);
+    expect(h.token).not.toHaveBeenCalled();
+  });
+
   it.each([undefined, "read", "write"])(
     "denies raw provider tokens without server admin (%s)",
     async (permission) => {
