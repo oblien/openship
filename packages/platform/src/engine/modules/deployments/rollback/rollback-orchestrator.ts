@@ -52,7 +52,7 @@ import {
   triggerDeployment,
   type DeploymentConfigSnapshot,
 } from "../build.service";
-import { buildBackgroundContext } from "../../../lib/background-context";
+import type { ExecutionContext } from "@repo/platform";
 import { retainedArtifacts, effectiveServiceArtifacts } from "../retained-artifacts";
 import { withRetentionLock } from "../retention-lock";
 import { reclaimAutomaticRollbackArtifacts } from "../automatic-retention";
@@ -250,7 +250,7 @@ async function resolveEffectiveServiceImages(
 /**
  * User-triggered rollback. Resolves the plan, then executes it.
  */
-export async function rollback(targetDeploymentId: string): Promise<void> {
+export async function rollback(ctx: ExecutionContext, targetDeploymentId: string): Promise<void> {
   const { target, project, plan } = await resolveRestorePlan(targetDeploymentId);
 
   if (plan.mode === "ineligible") {
@@ -268,7 +268,7 @@ export async function rollback(targetDeploymentId: string): Promise<void> {
     });
     return;
   }
-  await restoreViaRedeploy(target, project, plan);
+  await restoreViaRedeploy(ctx, target, project, plan);
 }
 
 /**
@@ -282,6 +282,7 @@ export async function rollback(targetDeploymentId: string): Promise<void> {
  * deploy↔rollback edge is build-pipeline's DYNAMIC import of `onDeploymentReady`.
  */
 async function restoreViaRedeploy(
+  ctx: ExecutionContext,
   target: Deployment,
   project: NonNullable<Awaited<ReturnType<typeof repos.project.findById>>>,
   plan: Extract<RestorePlan, { mode: "redeploy-pinned" | "reacquire-image" | "rebuild" }>,
@@ -331,18 +332,9 @@ async function restoreViaRedeploy(
       ? (typeof meta.branch === "string" && meta.branch.trim()) || target.branch?.trim() || "main"
       : target.branch;
 
-  // Attribute the deploy to an org member so token resolution has an actor; the
-  // triggerer is the system.
-  const orgMembers = await repos.member
-    .listByOrganization(target.organizationId)
-    .catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/deployments/rollback/rollback-orchestrator"); return [] as Array<{ userId: string }>; });
-  const rollbackCtx = buildBackgroundContext({
-    userId: orgMembers[0]?.userId ?? "",
-    organizationId: target.organizationId,
-    label: "rollback:trigger",
-  });
-
-  await triggerDeployment(rollbackCtx, {
+  // A restore can rebuild from source. Preserve the caller's credential scope
+  // and repository permissions through the same checks as a new deployment.
+  await triggerDeployment(ctx, {
     projectId: target.projectId,
     // Supplying a concrete frozen/default branch also prevents the generic
     // trigger path from asking today's linked repository for its default branch.

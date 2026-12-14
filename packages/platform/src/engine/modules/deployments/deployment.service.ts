@@ -188,11 +188,11 @@ async function deleteDeploymentLocked(deploymentId: string, organizationId: stri
 // the policy + the runtime primitive calls; this service just adds the
 // per-org ownership check via getDeployment.
 
-export async function rollbackDeployment(deploymentId: string, organizationId: string) {
+export async function rollbackDeployment(ctx: RequestContext, deploymentId: string) {
   // Existence + org-scope check (throws if deployment isn't in this org).
-  const dep = await getDeployment(deploymentId, organizationId);
+  const dep = await getDeployment(deploymentId, ctx.organizationId);
   await assertNotControlPlaneById(dep.projectId);
-  await rollback(deploymentId);
+  await rollback(ctx, deploymentId);
   // Return the post-rollback deployment row (now with any updated container id).
   return (await repos.deployment.findById(dep.id)) ?? dep;
 }
@@ -332,8 +332,8 @@ export async function setDeploymentPin(
   return (await repos.deployment.findById(dep.id)) ?? dep;
 }
 
-export async function rejectDeployment(deploymentId: string, organizationId: string) {
-  const dep = await getDeployment(deploymentId, organizationId);
+export async function rejectDeployment(ctx: RequestContext, deploymentId: string) {
+  const dep = await getDeployment(deploymentId, ctx.organizationId);
 
   // Reject targets a FINISHED deploy: a fully-ready one, or a partial-failure
   // compose deploy (the case that surfaces the "N of M services failed —
@@ -369,7 +369,7 @@ export async function rejectDeployment(deploymentId: string, organizationId: str
   // Restore the deployment this one replaced (if any) as the active/finalized
   // one — same as before.
   if (previousDeploymentId && previousDeploymentId !== deploymentId) {
-    await rollbackDeployment(previousDeploymentId, organizationId);
+    await rollbackDeployment(ctx, previousDeploymentId);
   }
 
   // Tear down THIS deployment's runtime resources (containers/routes). We
