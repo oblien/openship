@@ -1516,6 +1516,18 @@ describe("deployment HTTP/native parity", () => {
 });
 
 describe("project controls HTTP/native parity", () => {
+  it("checks instance authority before accepting a host folder on project writes", async () => {
+    const local = await native();
+    const input = { name: "Local", localPath: "/unread" };
+    const denied = { code: "FORBIDDEN", statusCode: 403 };
+    for (const projects of [remote().projects, local.projects]) {
+      await expect(projects.create(input)).rejects.toMatchObject(denied);
+      await expect(projects.ensure(input)).rejects.toMatchObject(denied);
+      await expect(projects.update("project-a", input)).rejects.toMatchObject(denied);
+    }
+    expect(h.projectCreate).not.toHaveBeenCalled();
+  });
+
   it("imports the scanner's Compose metadata through the shared create path and audits once", async () => {
     h.instanceRoles.set("alice", "admin");
     const directory = await mkdtemp(join(tmpdir(), "openship-import-parity-"));

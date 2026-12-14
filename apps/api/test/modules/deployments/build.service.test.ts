@@ -95,6 +95,16 @@ const {
 
 // Partial, not a replacement: the graph reaches `lib/auth`, which reads `schema` and
 // `getDriver()` at module scope. Only `repos` is under test.
+// The existing /srv/my-stack fixtures model the installation operator.
+vi.mock("@repo/platform/engine/lib/instance-authorization", async () => {
+  const { createInstanceAuthorization } = await import("@repo/platform");
+  return {
+    instanceAuthorization: createInstanceAuthorization({
+      findUserRole: async (id) => id === "user-1" ? "admin" : "user",
+    }),
+  };
+});
+
 vi.mock("@repo/db", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   repos,
@@ -667,6 +677,22 @@ describe("buildConfigSnapshot: roles", () => {
 });
 
 describe("triggerDeployment", () => {
+  it("checks stored host paths before using the project or a frozen deployment", async () => {
+    const member = { ...ctx, userId: "member" };
+    const denied = { code: "FORBIDDEN", statusCode: 403 };
+    repos.project.findById.mockResolvedValue(baseProject());
+    await expect(requestBuildAccess(member, { projectId: "project-1" })).rejects.toMatchObject(denied);
+    await expect(triggerDeployment(member, { projectId: "project-1" })).rejects.toMatchObject(denied);
+    repos.project.findById.mockResolvedValue(baseProject({ localPath: null }));
+    repos.deployment.findById.mockResolvedValueOnce({
+      id: "dep-old", projectId: "project-1", organizationId: "org-1",
+      meta: { localPath: "/srv/my-stack" },
+    });
+    await expect(redeployBuildSession(member, "dep-old")).rejects.toMatchObject(denied);
+    expect(repos.deployment.create).not.toHaveBeenCalled();
+    expect(resolveProjectInfo).not.toHaveBeenCalled();
+  });
+
   it.each(["wizard", "deploy", "redeploy"] as const)("resolves an unpinned private prebuilt release for %s", async (entry) => {
     const releaseSource: ReleaseSource = {
       mode: "github", artifactKind: "image", repo: "acme/app", imageTemplate: "ghcr.io/acme/app:{tag}",

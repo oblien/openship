@@ -105,6 +105,7 @@ import {
   assertPlanAllowsResourceTier,
   assertCloudDeploymentLimits,
 } from "../../lib/plan-guard";
+import { assertProjectSourceAccess } from "../../lib/local-source-authority";
 import type { ExecutionContext as RequestContext } from "@repo/platform";
 import { resolveEffectiveTarget, type PortCheckResult } from "../../lib/deployment-runtime";
 import { requireOrgServer } from "../../lib/server-target";
@@ -1893,6 +1894,7 @@ export async function requestBuildAccess(
     throw new NotFoundError("Project", projectId);
   }
   if (project.organizationId !== ctx.organizationId) throw new NotFoundError("Project", projectId);
+  await assertProjectSourceAccess(ctx, project);
   const deployEnvironment = resolveDeploymentEnvironment(project, environment);
   const resolvedTarget = await resolveSnapshotTarget(project, {
     deployTarget,
@@ -2764,6 +2766,7 @@ export async function redeployBuildSession(
 ) {
   const { dep: oldDep, project } = await loadDeployment(deploymentId);
   if (ctx.organizationId !== project.organizationId) throw new NotFoundError("Deployment", deploymentId);
+  await assertProjectSourceAccess(ctx, project, oldDep.meta as DeploymentConfigSnapshot | null);
   resolveDeploymentEnvironment(project, oldDep.environment);
   // The Openship control plane updates itself via the CLI — never a redeploy.
   // The apply-update endpoint (updates.service) reaches redeploy directly, and
@@ -3158,6 +3161,7 @@ async function triggerDeploymentNow(ctx: RequestContext, data: DeploymentTrigger
   if (!project || project.organizationId !== ctx.organizationId) {
     throw new NotFoundError("Project", data.projectId);
   }
+  await assertProjectSourceAccess(ctx, project, data.reuseSnapshot?.meta);
   if (project.providerImport) throw new AppError("This project is linked to an external deployment.", 409, "PROJECT_LINKED");
   if (data.previewAdmission && data.commitSha) {
     const existing = await repos.pullRequestPreview.admittedDeployment(data.previewAdmission.id, data.previewAdmission.token, data.commitSha);
