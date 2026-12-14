@@ -970,8 +970,7 @@ export type HostChannelTarget = {
 export type HostChannelCandidate = {
   user: string;
   authKeysPath: string;
-  /** PREDICTED elevation. The dial measures the truth and may downgrade it to `none`
-   *  (see provisionHostSshChannel) — this is what we expect before asking. */
+  /** Predicted elevation until the SSH session supplies a verdict. */
   elevation: "login" | "sudo" | "none";
   /**
    * Why this account is in the list. Load-bearing for two reasons: `pin` must never fall
@@ -1519,20 +1518,12 @@ function provisionHostSshChannel(
       // Settled. `unknown` lands here too: an install with no `ssh` client can't be
       // verified either way, and failing it over a missing binary would be the opposite
       // mistake — so it is trusted, exactly as it was before there was a check at all.
-      const elevation: HostChannelCandidate["elevation"] =
-        candidate.user === "root"
-          ? "login"
-          : auth.state === "ok" && auth.elevation === "refused"
-            ? // MEASURED, over the session shape the api will use. This is the arm
-              // `hasPasswordlessSudo` used to get wrong from a cached ticket, which is what
-              // suppressed the warning below on boxes that genuinely could not reach root.
-              "none"
-            : candidate.elevation;
+      const measured = auth.state === "ok" ? auth.elevation : "unknown";
 
       // Only now, with something proven to work, is it safe to take the others back. Each
       // one's dial was refused this run, so revoking it cannot remove working access.
       for (const loser of losers) revokeKeyAt(loser.authKeysPath);
-      if (elevation === "sudo") {
+      if (candidate.elevation === "sudo" && measured === "ok") {
         // Switching AWAY from root must not leave the old root key live — including a root
         // line an OLDER CLI wrote, which is not in `losers` because this run never tried
         // it. Gated on the MEASURED verdict, never the local probe: `revokeRootKeyViaSudo`
@@ -1540,7 +1531,7 @@ function provisionHostSshChannel(
         // used to strip a working root grant and leave no route to root at all.
         revokeRootKeyViaSudo();
       }
-      if (elevation === "none") {
+      if (candidate.user !== "root" && measured === "refused") {
         // #489's failure mode, now also reached by a non-root login whose sudo genuinely
         // doesn't work: host ops on root-owned paths (mail state under /root/.openship, the
         // edge, the recovery manifest) WILL fail. Keep the channel — non-root host ops
@@ -1550,6 +1541,11 @@ function provisionHostSshChannel(
             `    \`${candidate.user}\`, and \`sudo -n\` was refused over that session. Mail and edge\n` +
             "    host operations will fail. Grant that account passwordless sudo, or re-run\n" +
             "    `openship up` as root, to fix. Continuing with a limited host channel.",
+        );
+      }
+      if (measured === "unknown" && candidate.elevation === "none") {
+        reportCliMessage("warn",
+          `  Could not verify sudo over SSH for \`${candidate.user}\`. Mail and edge host operations may fail.`,
         );
       }
       if (candidate.source === "sudo-user") {
