@@ -116,9 +116,9 @@ async function load(extra: Record<string, unknown> = {}) {
   });
 }
 
-function clockText() {
-  const label = [...container.querySelectorAll("dt")].find(
-    (span) => span.textContent === baseDictionary.importProject.deploymentProcessing.detailBuildTime,
+function clockText(name = baseDictionary.importProject.deploymentProcessing.detailBuildTime) {
+  const label = [...container.querySelectorAll("dt, span")].find(
+    element => element.childElementCount === 0 && element.textContent === name,
   );
   return label?.nextElementSibling?.textContent;
 }
@@ -567,6 +567,41 @@ describe("monorepo routing at deployment submission", () => {
 });
 
 describe("deployment counter (#919)", () => {
+  it("keeps total time running through publication while measured build and command durations stay fixed", async () => {
+    const copy = baseDictionary.importProject.deploymentProcessing;
+    vi.setSystemTime(START);
+    api.stream.connect.mockResolvedValue(undefined);
+    const deploymentStartedAt = new Date(START.getTime() - 20_000).toISOString();
+    await mount({ deployTarget: "aws" });
+    await load({ status: "deploying", currentStep: 4, deploymentStartedAt, buildDurationMs: 7000 });
+    const timingRow = [...container.querySelectorAll("dt")]
+      .find(term => term.textContent === copy.phaseTimes)!.parentElement!;
+    expect(timingRow.querySelector("details")).toBeNull();
+    await act(async () => api.callbacks.onProgress(4, 80, undefined, { installCommand: 4000, buildCommand: 750 }));
+    const disclosure = timingRow.querySelector("details")!;
+    const summary = disclosure.querySelector("summary")!;
+    expect(summary.textContent).toContain(copy.totalTime);
+    expect(summary.textContent).toContain(copy.detailBuildTime);
+    expect(summary.querySelector(".disclosure-chevron")).not.toBeNull();
+    expect(disclosure.open).toBe(false);
+    await act(async () => summary.click());
+    expect(disclosure.open).toBe(true);
+    expect(clockText(copy.totalTime)).toBe("0:20");
+    expect(clockText(copy.installPhase)).toBe("0:04");
+    expect(clockText(copy.commandPhase)).toBe("<1s");
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    expect(clockText(copy.totalTime)).toBe("1:20");
+    expect(disclosure.open).toBe(true);
+    expect(clockText()).toBe("0:07");
+    await load({ status: "ready", is_active: false, deploymentStartedAt, deploymentFinishedAt: new Date(START.getTime() + 201_000).toISOString(),
+      buildDurationMs: 7000, phaseDurations: { installCommand: 4000, buildCommand: 750, certificate: 30000, edgeCache: 14000, edgePublish: 198000 } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    expect(clockText(copy.totalTime)).toBe("3:41");
+    expect(clockText(copy.edgePhase)).toBe("3:18");
+    expect(clockText(copy.certificatePhase)).toBe("0:30");
+    expect(clockText(copy.releaseStorePhase)).toBe("0:14");
+    expect(clockText()).toBe("0:07");
+  });
   it("picks up a queued build's start time even after its stream connects", async () => {
     await mount();
     const queue = { position: 3, reason: "concurrency", simultaneousBuilds: 1, activeBuilds: 1, workspaceId: "ws-1" };
@@ -677,12 +712,12 @@ describe("deployment counter (#919)", () => {
       await act(async () => {
         api.callbacks[event](event === "onSuccess" ? {} : "Finished");
       });
-      expect(build.state.buildDurationMs).toBe(10_000);
+      expect(build.state.buildDurationMs).toBeNull();
       expect(api.status).toHaveBeenCalledTimes(2);
       await act(async () => {
         await vi.advanceTimersByTimeAsync(12_000);
       });
-      expect(clockText()).toBe("0:10");
+      expect(clockText()).toBe("—");
       // Even a slow status read must not overlap another one.
       expect(api.status).toHaveBeenCalledTimes(2);
       await act(async () => {
@@ -742,11 +777,20 @@ describe("deployment counter (#919)", () => {
       await build.redeploy("dep-old");
     });
     expect(build.state.deploymentId).toBe("dep-new");
-    expect(resolveBuildElapsedMs(build.state)).toBe(0);
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(2000);
-    });
+    expect(resolveBuildElapsedMs(build.state)).toBeNull();
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    expect(clockText()).toBe("—");
+    const start = new Date().toISOString();
+    await act(async () => { api.callbacks.onBuildTiming("dep-new", start, null); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
     expect(clockText()).toBe("0:02");
+    await act(async () => { api.callbacks.onBuildTiming("dep-new", start, 1450); });
+    await act(async () => {
+      api.callbacks.onBuildTiming("dep-new", start, null);
+      api.callbacks.onBuildTiming("dep-old", start, 45000);
+      await vi.advanceTimersByTimeAsync(9000);
+    });
+    expect(clockText()).toBe("0:01");
   });
 
   it("leaves the old deployment's time and outcome intact if retry admission fails", async () => {

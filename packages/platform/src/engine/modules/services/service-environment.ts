@@ -37,6 +37,12 @@ export async function applyServiceEnvironment(
     assertNotControlPlane(project);
     if (project.deletionInProgress)
       throw new AppError("This project is being deleted.", 409, "PROJECT_DELETING");
+    if (project.awsRelease?.kind === "compose")
+      throw new AppError(
+        "Deploy the project to apply environment changes to AWS tasks.",
+        409,
+        "SERVICE_ENVIRONMENT_UNSUPPORTED",
+      );
     const services = await repos.service.listByProject(projectId);
     const service = services.find((item) => item.id === serviceId);
     if (!service) throw new AppError("Service not found", 404, "NOT_FOUND");

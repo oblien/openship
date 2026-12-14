@@ -118,6 +118,31 @@ describe("DockerBackupExecutor.listSources", () => {
     ]);
   });
 
+  it("resolves combined mount options to the same scoped volume and bind as deployment", async () => {
+    const fallback = executorForDeclaredBinds({ "/srv/config": DIRECTORY_MODE });
+    const sources = await fallback.executor.listSources(
+      handle([
+        "assets:/app/assets:ro,nocopy",
+        "/srv/config:/app/config:ro,Z",
+        "/scratch:ro,nocopy",
+      ]),
+    );
+    expect(sources).toEqual([
+      expect.objectContaining({
+        source: "openship-clincai-assets",
+        target: "/app/assets",
+        type: "volume",
+      }),
+      expect.objectContaining({ source: "/srv/config", target: "/app/config", type: "bind" }),
+    ]);
+  });
+
+  it("refuses to guess a backup source when a mount has an unknown suffix", async () => {
+    await expect(executor.listSources(handle(["assets:/data:ro,unknown"]))).rejects.toThrow(
+      /backup mount/,
+    );
+  });
+
   it("does NOT re-scope a name already stored scoped", async () => {
     const sources = await executor.listSources(
       handle(["openship-clincai-pgdata:/var/lib/postgresql/data"]),

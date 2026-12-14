@@ -77,7 +77,7 @@ function SelfHostedConnectionStatus({ state }: { state: GitHubConnectionState })
   // "Run gh auth login"); a VPS shows the real method (never "gh CLI") and a
   // plain "Not connected" instead of a shell instruction it can't follow.
   const primaryIcon =
-    cliMethod === "token" ? "key" : isDesktop && cliMethod === "host-cli" ? "terminal" : "github";
+    cliMethod === "token" ? "key" : isDesktop && cliMethod === "host-cli" ? "terminal-prompt" : "github";
   const primaryLabel = isDesktop
     ? cliLabel
     : cliMethod === "device"

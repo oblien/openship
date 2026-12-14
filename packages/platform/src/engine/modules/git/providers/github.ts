@@ -28,6 +28,29 @@ export const githubProvider: GitProvider = {
       : null;
   },
   preferTargetClone: true,
+  async buildCheckout(options) {
+    const { owner, repo, commit, signal } = options;
+    if (!/^[\w.-]+$/.test(owner) || !/^[\w.-]+$/.test(repo) ||
+        [owner, repo].some(part => part === "." || part === "..") || !/^[a-f0-9]{40}$/i.test(commit))
+      throw new AppError("A GitHub repository and full commit SHA are required.", 400);
+    const ref = { provider: this.id, namespace: owner, name: repo };
+    const configured = await this.cloneUrl(options.ctx.organizationId!, ref, options.installationId);
+    const canonical = `https://github.com/${owner}/${repo}`;
+    if ([configured, options.repoUrl].some(url => url && url !== canonical && url !== canonical + ".git"))
+      throw new AppError("Managed archive builds require a github.com repository.", 400);
+    // Even a desktop-only GitHub credential stays here. Only the commit archive grant leaves the worker.
+    const { token } = await this.resolveCloneCredentials({ ...options, repoUrl: canonical + ".git", buildStrategy: "local" });
+    const response = await fetch(`https://api.github.com/repos/${owner}/${repo}/zipball/${commit}`, {
+      headers: { Accept: "application/vnd.github+json", ...(token && { Authorization: "Bearer " + token }) },
+      redirect: "manual", signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]),
+    });
+    const location = response.headers.get("location");
+    await response.body?.cancel();
+    const archive = location && URL.canParse(location) ? new URL(location) : null;
+    if (response.status !== 302 || archive?.origin !== "https://codeload.github.com" || archive.username || archive.password)
+      throw new AppError("GitHub could not authorize this commit archive. Check repository access.", 400);
+    return { method: GITHUB_PROVIDER.capabilities.buildCheckout, url: archive.href };
+  },
   async openCloneRelay(options) {
     return (await import("../../../lib/git-forwarding/index")).openDeployRelay(options);
   },

@@ -4,8 +4,8 @@ OpenShip Cloud sends four independent transactional messages:
 
 | Trigger                                                        | Message                                                                                                 | Sender                                                                            |
 | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
-| A new signup verifies its email                                | Welcome, workspace link, optional Cloud plans link, and an invitation to ask for help                   | `noreply@openship.io` (replies go to Support) |
-| A server subscription or managed-service purchase is confirmed | Purchase welcome, setup link, and support guidance                                                      | `noreply@openship.io` (replies go to Support) |
+| A new signup verifies its email                                | Personal welcome, workspace link, and an invitation to reply or open a support ticket                   | `support@openship.io` |
+| A server subscription, standalone mail subscription, or managed-service purchase is confirmed | Purchase welcome, setup link, and an invitation to reply or open a support ticket | `support@openship.io` |
 | A payment or renewal is confirmed                              | Separate invoice/receipt notice with the amount, payment reference, and scoped billing link             | `noreply@openship.io`                        |
 | Subscription cancellation is confirmed                         | Cancellation confirmation, scheduled end date when applicable, and an invitation to reply with feedback | `noreply@openship.io` (replies go to Support) |
 
@@ -13,7 +13,10 @@ The billing provider remains the invoice issuer. OpenShip does not create a seco
 tax invoice or invent invoice numbers. The email links to Payments & invoices,
 where the customer can open the provider's billing portal and download the official
 invoice or receipt. Stable application links avoid emailing expiring portal sessions.
-Actions funding remains on its independent payment-reconciliation path.
+For Shared mailboxes, Dedicated mail servers, and Sending API subscriptions,
+the link opens billing for the purchased mail plan. Each dedicated server has
+its own billing page. Compute-included email is covered by the compute invoice.
+Prepaid recipient packs and Actions funding have their own reconciliation paths.
 
 ## Delivery and ownership
 
@@ -46,13 +49,20 @@ Actions funding remains on its independent payment-reconciliation path.
 ## Operations
 
 The SaaS worker runs at startup and every minute as `cloud-customer-email:deliver`.
-Cloud sends password resets, verification codes, invitations, and customer mail
-from `noreply@openship.io` using the Cloud API's existing Oblien owner client
-(`OBLIEN_CLIENT_ID` and `OBLIEN_CLIENT_SECRET`). All system messages use the
-platform-owned `openship` namespace. Sending requires an active mail tenant,
-a current nonzero sending allowance, and a verified `openship.io` sender domain.
-Welcome and cancellation replies go to `support@openship.io` through Reply-To.
-See the [Oblien mail API contract](https://oblien.com/openapi/mail-v2.json).
+Cloud sends account and billing notices from `noreply@openship.io`. Signup and
+purchase welcomes come from `support@openship.io`. Replies to welcomes and
+cancellation notices reach the Support inbox. Customers can also open a ticket
+from the link in either welcome.
+
+Set the Cloud API service secret `OPENSHIP_SYSTEM_MAIL_API_KEY` to a send-only
+OpenShip key for the verified `openship.io` domain. Cloud submits system mail
+to its local `/api/mail/send` endpoint. Each recipient counts toward the plan
+that owns the domain and is subject to its sending limits. To rotate the key,
+save the replacement as a service secret, verify a delivery, then revoke the
+old key. A failed submission stays on the selected transport.
+
+Cloud deployments that omit this key use the Oblien owner client and require
+a verified sender in the platform-owned `openship` namespace.
 
 Cloud signup notices and verification codes share a limit per recipient of one
 attempt per minute, five per rolling hour, and ten per rolling 24 hours.

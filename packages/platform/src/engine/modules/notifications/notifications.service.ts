@@ -21,7 +21,7 @@ import type { Static } from "@sinclair/typebox";
 import { CreateChannelBody, UpdateChannelBody, UpsertSubscriptionBody, UpsertNotificationDefaultBody, NotificationDeliveryQuery, ValidationError, NotFoundError } from "@repo/contracts";
 import { repos, type ChannelKind } from "@repo/db";
 import { audit, operationAuditContext } from "../../lib/audit-emitter";
-import { encrypt } from "@repo/platform/engine/lib/encryption";
+import { decrypt, encrypt } from "@repo/platform/engine/lib/encryption";
 import { CATEGORIES, CATEGORY_GROUPS } from "@repo/platform/engine/lib/notification-categories";
 import { env } from "@repo/platform/engine/config/env";
 import { assertPublicUrlLiteral, SsrfError } from "@repo/platform/engine/lib/ssrf-guard";
@@ -29,6 +29,17 @@ import { sendTestToChannel } from "@repo/platform/engine/lib/notification-worker
 import { safeErrorMessage } from "@repo/core";
 import { randomBytes } from "node:crypto";
 import { canReadNotification } from "../../lib/notification-access";
+import { resolveDashboardPublicUrl } from "@repo/platform/engine/lib/public-url";
+import {
+  channelIdFromXState,
+  createXAuthorization,
+  exchangeXCode,
+  fetchXAccount,
+  xChannelLock,
+  xOAuthConfigured,
+  xStateMatches,
+  type XChannelConfig,
+} from "@repo/platform/engine/lib/notification-x";
 
 const VALID_CHANNEL_KINDS = new Set([
   "email",
@@ -38,6 +49,7 @@ const VALID_CHANNEL_KINDS = new Set([
   "discord",
   "msteams",
   "telegram",
+  "x",
 ]);
 
 /* ─── Categories (static, no DB) ─────────────────────────────────────── */
@@ -85,6 +97,7 @@ export async function createChannel(ctx: ExecutionContext, body: Static<typeof C
     throw new ValidationError("label is required");
   }
 
+  if (body.kind === "x") requireXOAuth();
   const config = sanitizeChannelConfig(body.kind, body.config);
   if (!config.ok) throw new ValidationError(config.error);
 
@@ -130,7 +143,8 @@ export async function updateChannel(ctx: ExecutionContext, id: string, body: Sta
   // bypassing the dispatcher's enabled&&verified gate.
 
   let revealSecret: string | undefined;
-  if (body.config) {
+  // OAuth grants are server-managed. A label edit must never write a stale token or pending state.
+  if (body.config && existing.kind !== "x") {
     const config = sanitizeChannelConfig(
       existing.kind,
       body.config,
@@ -194,6 +208,95 @@ export async function testChannel(ctx: ExecutionContext, id: string) {
     after: { action: "test.verified", verified: true },
   });
   return ({ ok: true, verified: updated?.verified ?? true });
+}
+
+/**
+ * POST /channels/:id/x/authorize — start "Connect X" for an X channel the
+ * caller owns. Returns the X consent URL; the browser comes back through the
+ * authenticated callback below. Existing tokens stay in place until the new grant
+ * succeeds, so a cancelled reconnect leaves the channel working.
+ */
+export function authorizeXChannel(ctx: ExecutionContext, id: string) {
+  return xChannelLock(id).run(() => startXAuthorization(ctx, id));
+}
+
+function requireXOAuth() {
+  if (!xOAuthConfigured()) {
+    throw new ValidationError("X is not configured on this OpenShip instance. Set X_CLIENT_ID to enable it");
+  }
+}
+
+async function startXAuthorization(ctx: ExecutionContext, id: string) {
+  const channel = await repos.notificationChannel.findById(id);
+  if (!channel || channel.userId !== ctx.userId || channel.kind !== "x") {
+    throw new NotFoundError("Channel", id);
+  }
+  requireXOAuth();
+  const auth = createXAuthorization(channel.id);
+  const config: XChannelConfig = {
+    ...(channel.config as XChannelConfig),
+    pendingAuth: { stateHash: auth.stateHash, verifier: encrypt(auth.verifier), expiresAt: auth.expiresAt },
+  };
+  // Compare-and-swap: a blind write could overwrite a refresh token the
+  // delivery worker rotated a moment ago and strand the channel.
+  if (!(await repos.notificationChannel.replaceConfigIfUnchanged(channel, config as Record<string, unknown>))) {
+    throw new ValidationError("The channel changed while starting the X connection. Try again");
+  }
+  audit.recordAsync(operationAuditContext(ctx), {
+    eventType: "notification_channel.updated",
+    resourceType: "notifications",
+    resourceId: channel.id,
+    after: { action: "x.authorize" },
+  });
+  return { authorizeUrl: auth.authorizeUrl };
+}
+
+/**
+ * GET /api/notifications/x/callback — require the signed-in channel owner. The state
+ * is single-use, expires after ten minutes and is bound to the channel row it
+ * was issued for. Returns the dashboard URL to redirect the browser to; the
+ * `x` query parameter tells the settings page what happened.
+ */
+export async function finishXAuthorization(ctx: ExecutionContext, state: string, code?: string, error?: string): Promise<string> {
+  const back = (result: "connected" | "cancelled" | "expired" | "failed") =>
+    `${resolveDashboardPublicUrl()}/settings?tab=notifications&x=${result}`;
+  const channelId = channelIdFromXState(state);
+  if (!channelId) return back("expired");
+  return xChannelLock(channelId).run(async () => {
+    const channel = await repos.notificationChannel.findById(channelId);
+    if (!channel || channel.userId !== ctx.userId || channel.kind !== "x") return back("expired");
+    const cfg = channel.config as XChannelConfig;
+    if (!cfg.pendingAuth || !xStateMatches(state, cfg.pendingAuth)) return back("expired");
+
+    // Consume the state before talking to X so a replayed callback cannot reuse it.
+    const { pendingAuth, ...rest } = cfg;
+    const consumed = await repos.notificationChannel.replaceConfigIfUnchanged(channel, rest as Record<string, unknown>);
+    if (!consumed) return back("expired");
+    if (error || !code) return back("cancelled");
+
+    try {
+      const tokens = await exchangeXCode(code, decrypt(pendingAuth.verifier));
+      if (!tokens.refreshToken) throw new Error("X returned no refresh token (offline.access missing)");
+      const account = await fetchXAccount(tokens.accessToken);
+      const next: XChannelConfig = {
+        accessToken: encrypt(tokens.accessToken),
+        refreshToken: encrypt(tokens.refreshToken),
+        expiresAt: new Date(Date.now() + tokens.expiresInSeconds * 1000).toISOString(),
+        accountId: account.id,
+        username: account.username,
+      };
+      // A new account (or a reconnect) must pass a test post before deliveries flow.
+      const saved = await repos.notificationChannel.replaceConfigIfUnchanged(
+        consumed,
+        next as Record<string, unknown>,
+        { verified: false },
+      );
+      return back(saved ? "connected" : "expired");
+    } catch (err) {
+      observeCaughtError(err, "platform/engine/modules/notifications/notifications.service");
+      return back("failed");
+    }
+  });
 }
 
 /** DELETE /channels/:id — remove a channel the caller owns. */
@@ -496,6 +599,10 @@ function sanitizeChannelConfig(
       }
       return { ok: true, value: out };
     }
+    case "x": {
+      // Only the OAuth callback may attach tokens.
+      return { ok: true, value: {} };
+    }
     default:
       return { ok: false, error: `Unsupported channel kind: ${kind}` };
   }
@@ -542,6 +649,16 @@ function redactChannelConfig(
         chatId: cfg.chatId ?? "",
         messageThreadId: cfg.messageThreadId ?? null,
       };
+    case "x": {
+      const pending = cfg.pendingAuth as { expiresAt?: string } | undefined;
+      return {
+        connected: !!cfg.accessToken && !!cfg.refreshToken,
+        username: cfg.username ?? null,
+        accountId: cfg.accountId ?? null,
+        authorizationPending: !!pending?.expiresAt && Date.parse(pending.expiresAt) > Date.now(),
+        oauthConfigured: xOAuthConfigured(),
+      };
+    }
     default:
       return {};
   }

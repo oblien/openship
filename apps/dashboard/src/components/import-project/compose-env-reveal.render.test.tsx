@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { I18nProvider } from "@/components/i18n-provider";
 import { DEFAULT_CONFIG, type DeploymentConfig } from "@/context/deployment/types";
 import type EnvironmentVariables from "./EnvironmentVariables";
-import ComposeServices from "./ComposeServices";
+import { ComposeEnvironment } from "./ComposeEnvironment";
 import { baseDictionary } from "@/i18n";
 
 type EditorProps = ComponentProps<typeof EnvironmentVariables>;
@@ -12,7 +12,9 @@ const h = vi.hoisted(() => ({
   config: {} as DeploymentConfig,
   update: vi.fn(),
   editors: [] as EditorProps[],
-  stored: vi.fn(), demoMode: false,
+  stored: vi.fn(),
+  shared: vi.fn(),
+  demoMode: false,
 }));
 vi.mock("@/context/DeploymentContext", () => ({
   useDeployment: () => ({ config: h.config, updateConfig: h.update }),
@@ -20,6 +22,13 @@ vi.mock("@/context/DeploymentContext", () => ({
 }));
 vi.mock("@/context/PlatformContext", () => ({ usePlatform: () => ({ baseDomain: "test.invalid" }) }));
 vi.mock("@/lib/api/services", () => ({ servicesApi: { revealEnv: h.stored } }));
+vi.mock("@/lib/api/projects", async (importOriginal) => {
+  const original = await importOriginal<typeof import("@/lib/api/projects")>();
+  return {
+    ...original,
+    projectsApi: { ...original.projectsApi, revealEnv: h.shared },
+  };
+});
 vi.mock("@/lib/demo-mode", () => ({ useDemoMode: () => h.demoMode }));
 // Mount modal contents during server rendering; the real editor and the card's
 // callback wiring run unchanged. Browser interaction is checked separately.
@@ -49,7 +58,7 @@ function render() {
   h.editors.length = 0;
   const html = renderToStaticMarkup(
     <I18nProvider>
-      <ComposeServices />
+      <ComposeEnvironment />
     </I18nProvider>,
   );
   const editor = h.editors.find((props) =>
@@ -80,7 +89,7 @@ describe("shared Compose environment editor", () => {
       { key: "POSTGRES_PASSWORD", value: "source-password", visible: false },
       { key: "NODE_ENV", value: "test", visible: true },
     ]);
-    expect(h.update).toHaveBeenCalledWith({
+    expect(h.update.mock.calls[0][0](h.config)).toEqual({
       services: [
         expect.objectContaining({
           environment: {
@@ -109,7 +118,7 @@ describe("shared Compose environment editor", () => {
         },
       };
       h.update.mockImplementation((patch) => {
-        h.config = { ...h.config, ...patch };
+        h.config = { ...h.config, ...(typeof patch === "function" ? patch(h.config) : patch) };
       });
       const label = baseDictionary.importProject.environmentVariables.resolution.needsValue;
       const initial = render();
@@ -181,7 +190,7 @@ describe("shared Compose environment editor", () => {
     expect(h.update).not.toHaveBeenCalled();
   });
 
-  it("reveals saved shared environment secrets using the project service lookup", async () => {
+  it("reveals saved shared environment secrets from the project-level store", async () => {
     h.config.projectId = "project-id";
     h.config.services[0]!.serviceId = "service-id";
     h.config.envVars = [
@@ -193,11 +202,13 @@ describe("shared Compose environment editor", () => {
         preserveValue: true,
       },
     ];
-    h.stored.mockResolvedValue({ environment: { SHARED_TOKEN: "shared-secret-value" } });
+    h.shared.mockResolvedValue({
+      environment: { SHARED_TOKEN: "shared-secret-value" },
+    });
 
     renderToStaticMarkup(
       <I18nProvider>
-        <ComposeServices />
+        <ComposeEnvironment />
       </I18nProvider>,
     );
 
@@ -209,12 +220,10 @@ describe("shared Compose environment editor", () => {
     expect(await sharedEditor!.onReveal!(["SHARED_TOKEN"])).toEqual({
       SHARED_TOKEN: "shared-secret-value",
     });
-    expect(h.stored).toHaveBeenCalledWith(
-      "project-id",
-      "service-id",
-      ["SHARED_TOKEN"],
-      undefined,
-    );
+    // Shared rows live in the project-level env store — the service-scoped
+    // reveal can never see them, no matter which service id is borrowed.
+    expect(h.shared).toHaveBeenCalledWith("project-id", ["SHARED_TOKEN"], "production");
+    expect(h.stored).not.toHaveBeenCalled();
   });
 
   it("leaves onReveal undefined in shared environment editor when project is not yet saved", () => {
@@ -228,7 +237,7 @@ describe("shared Compose environment editor", () => {
 
     renderToStaticMarkup(
       <I18nProvider>
-        <ComposeServices />
+        <ComposeEnvironment />
       </I18nProvider>,
     );
 

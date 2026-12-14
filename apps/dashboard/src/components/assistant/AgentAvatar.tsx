@@ -6,6 +6,7 @@ import { Icon } from "@repo/ui/icons";
 import { cn } from "@/lib/utils";
 import { BotAvatarArtwork } from "./BotAvatarArtwork";
 import { AGENT_AVATAR_CHOICES, resolveAgentAvatar } from "./agent-avatar";
+import { useI18n } from "@/components/i18n-provider";
 
 export function AgentAvatar({
   icon,
@@ -31,6 +32,7 @@ export function AgentIconPicker({
   value: AssistantAgentIcon;
   onChange(value: AssistantAgentIcon): void;
 }) {
+  const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -59,7 +61,7 @@ export function AgentIconPicker({
       <button
         ref={trigger}
         type="button"
-        aria-label="Choose bot avatar"
+        aria-label={t.assistant.agentAvatar.chooseAvatar}
         aria-expanded={open}
         aria-controls={id}
         onClick={() => setOpen(!open)}
@@ -75,8 +77,14 @@ export function AgentIconPicker({
           id={id}
           className="absolute start-0 top-full z-20 mt-3 w-80 max-w-[calc(100vw-4rem)] rounded-2xl bg-[var(--th-card-bg-solid)] p-3 shadow-xl"
         >
-          <p className="px-2 pb-3 pt-1 text-sm font-medium">Choose a character</p>
-          <div role="group" aria-label="Bot avatars" className="grid grid-cols-4 gap-1">
+          <p className="px-2 pb-3 pt-1 text-sm font-medium">
+            {t.assistant.agentAvatar.chooseCharacter}
+          </p>
+          <div
+            role="group"
+            aria-label={t.assistant.agentAvatar.avatars}
+            className="grid grid-cols-4 gap-1"
+          >
             {AGENT_AVATAR_CHOICES.map((item) => (
               <button
                 key={item.id}

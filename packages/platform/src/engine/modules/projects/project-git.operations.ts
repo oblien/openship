@@ -1,30 +1,19 @@
 import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
-import { findActiveDeployment } from "@repo/platform/engine/lib/active-deployment";
 import type { ProjectControlSchemas } from "@repo/contracts";
 import type { ResourceServices } from "../../../resource-operations";
 import type { ProjectDependencies } from "../../../projects";
 
-import { repos, type Project } from "@repo/db";
-import { type GitRepositoryRef, DEFAULT_GIT_PROVIDER, safeErrorMessage } from "@repo/core";
+import { repos } from "@repo/db";
+import { AppError, type GitRepositoryRef, DEFAULT_GIT_PROVIDER, safeErrorMessage } from "@repo/core";
 import { OperationError } from "@repo/contracts";
 import type { ExecutionContext as RequestContext } from "../../../context";
-import type { RuntimeAdapter } from "@repo/adapters";
 import { presentProject } from "../../../projects";
 import { failOperation } from "../../lib/operation-errors";
 import { assertResourceInOrg } from "../../lib/resource-access";
 import * as projectService from "./project.service";
-import { requireGitCapability, projectGitProvider, projectRepository, projectRepositoryRef, repositoryWebhooks } from "../git/provider";
-import { ensureSharedWebhook } from "./project-git-webhook";
+import { projectGitProvider, projectRepository, projectRepositoryRef, repositoryWebhooks } from "../git/provider";
 import { withLiveProjectRuntimeMutation } from "../../lib/project-runtime-lock";
-import { reconcileProjectRoutes } from "../../lib/route-apply.service";
-import { compileProjectRoutingFields } from "../../lib/project-routing-fields";
-import { isReservedLoopbackPort, pickPrimaryServiceId } from "../../lib/public-endpoints";
-import { resolveLiveUpstreamUrl, resolveRouteStrategy } from "../../lib/upstream-url";
-import { resolveDeploymentRuntimeForRead, disposeRuntime } from "../../lib/deployment-runtime";
-import {
-  loopbackHostPortFromUrl,
-  observedLoopbackPublishFromUrl,
-} from "../deployments/observed-host-port-claims";
+import { changeProjectWebhookDomain, ensureProjectWebhook, canProxyProjectWebhooks, REMOTE_WEBHOOK_GUIDANCE } from "./project-webhook-route";
 
 async function disableSharedWebhookIfUnused(
   ctx: RequestContext,
@@ -42,131 +31,7 @@ async function disableSharedWebhookIfUnused(
   ));
   if (!used) await repositoryWebhooks(ctx, ref).setActive(String(hookId), false);
 }
-/**
- * Re-register a domain's nginx route with or without the webhook proxy location.
- * Reads the current deployment's service info to get the route target.
- */
-async function reRegisterDomainRoute(
-  project: {
-    id: string;
-    activeDeploymentId: string | null;
-    port: number | null;
-    workspaceId: string | null;
-    organizationId: string;
-    webhookDomain: string | null;
-    routeStrategy: string | null;
-    // Read for the project's compiled vercel.json rules below (and, inside
-    // reconcileProjectRoutes, its proxy tunables): toggling the webhook location
-    // rewrites the whole vhost, so anything this type omits is a field the toggle
-    // deletes.
-    routingConfig: Project["routingConfig"];
-  },
-  hostname: string,
-  enableWebhook: boolean,
-): Promise<void> {
-  if (!project.activeDeploymentId) return;
-  try {
-    const dep = await findActiveDeployment(project);
-    if (!dep) return;
-    // Find the service deployment to get the container target. Prefer a row with
-    // a container to inspect — a stored ip alone is just the last-known value.
-    //
-    // Via the same picker the access URL uses: these rows come back in insertion
-    // (dependency) order, so the first one with a container was the database (#498).
-    const svcDeps = await repos.service.listByDeployment(dep.id);
-    const [projectServices, domainRows] = await Promise.all([
-      repos.service.listByProject(project.id).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/projects/project-git.operations"); return []; }),
-      repos.domain.listByProject(project.id).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/projects/project-git.operations"); return []; }),
-    ]);
-    const primaryId = pickPrimaryServiceId(
-      projectServices.filter((s) => s.enabled),
-      domainRows,
-    );
-    const primarySvc =
-      svcDeps.find((s) => s.serviceId === primaryId && s.containerId) ??
-      svcDeps.find((s) => s.containerId);
-    if (!primarySvc?.containerId) return;
-    // The port the app LISTENS on. `hostPort` is a publish, not a container port,
-    // so it must not stand in for one — resolveLiveUpstreamUrl derives the host
-    // side itself.
-    const containerPort = project.port ?? 3000;
-    const strategy = resolveRouteStrategy(project.routeStrategy);
-    const stored = {
-      ip: primarySvc.ip,
-      hostPort: primarySvc.hostPort,
-      hostPorts: primarySvc.hostPorts,
-    };
-    let runtime: RuntimeAdapter;
-    try {
-      ({ runtime } = await resolveDeploymentRuntimeForRead(dep));
-    } catch (err) {
-      errorDiagnostics.warn("platform/engine/modules/projects/project-git.operations",
-        `[Webhook Domain] could not resolve the live runtime for ${hostname}; leaving its route unchanged: ${safeErrorMessage(err)}`, err,
-      );
-      return;
-    }
-    let targetUrl: string | null = null;
-    try {
-      targetUrl = await resolveLiveUpstreamUrl({
-        strategy,
-        runtime,
-        containerId: primarySvc.containerId,
-        containerPort,
-        stored,
-        requireLiveObservation: true,
-      });
-    } finally {
-      disposeRuntime(runtime);
-    }
-    if (!targetUrl) return;
-    // Never point a public webhook route at a reserved control-plane/mgmt port on
-    // the host loopback (admin API / dashboard / unauthenticated OpenResty mgmt
-    // 9145) — a member with a verified domain could otherwise proxy their vhost
-    // straight at an internal service. Mirrors resolveTargetUrl in
-    // project-route.service.ts.
-    let upstreamPort: number | undefined;
-    try {
-      const parsed = new URL(targetUrl);
-      upstreamPort = parsed.port ? Number(parsed.port) : parsed.protocol === "https:" ? 443 : 80;
-    } catch {
-      return;
-    }
-    const loopbackPort = loopbackHostPortFromUrl(targetUrl);
-    if (loopbackPort && isReservedLoopbackPort(loopbackPort)) {
-      errorDiagnostics.warn("platform/engine/modules/projects/project-git.operations",
-        `[Webhook Domain] refusing reserved loopback upstream port ${loopbackPort} for ${hostname}`,
-      );
-      return;
-    }
-    // Single reused path (deployment-scoped self-hosted routing / cloud). The
-    // webhook-proxy is forced on/off explicitly here because the project row's
-    // webhookDomain isn't updated yet at call time.
-    await reconcileProjectRoutes(project, {
-      deployment: dep,
-      registers: [
-        {
-          ...compileProjectRoutingFields(project.routingConfig),
-          hostname,
-          targetUrl,
-          port: upstreamPort ?? containerPort,
-          isCustomDomain: false,
-          webhook: enableWebhook,
-          ...(() => {
-            const observed = observedLoopbackPublishFromUrl({
-              targetUrl,
-              serviceId: primarySvc.serviceId,
-              containerId: primarySvc.containerId,
-              containerPort,
-            });
-            return observed ? { observedLoopbackPublishes: [observed] } : {};
-          })(),
-        },
-      ],
-    });
-  } catch (err) {
-    errorDiagnostics.error("platform/engine/modules/projects/project-git.operations", `[Webhook Domain] Failed to update nginx for ${hostname}:`, err);
-  }
-}
+
 export function createProjectGitOperations(
   recordAudit: ProjectDependencies["recordAudit"],
 ): Pick<
@@ -196,7 +61,8 @@ export function createProjectGitOperations(
       // Get available strategies for the UI
       const strategies = await projectGitProvider(info).connections.strategies(ctx, info);
       // Get project domains for webhook domain picker
-      const domains = await repos.domain.listByProject(id);
+      const canProxy = strategies.available.includes("domain") && info.domainWebhookAvailable;
+      const domains = canProxy ? await repos.domain.listByProject(id) : [];
       const verifiedDomains = domains
         .filter((d) => d.verified)
         .map((d) => ({ hostname: d.hostname, ssl: d.sslStatus === "active" }));
@@ -235,7 +101,7 @@ export function createProjectGitOperations(
         webhook_strategy: strategy,
         webhook_active: webhookActive,
         webhook_domain: info.webhookDomain ?? null,
-        available_strategies: strategies.available,
+        available_strategies: canProxy ? strategies.available : strategies.available.filter(s => s !== "domain"),
         verified_domains: verifiedDomains,
         installation_installed: installationInstalled,
         install_url: installUrl,
@@ -359,8 +225,9 @@ export function createProjectGitOperations(
           return failOperation(
             {
               success: false,
-              error:
-                "Set a webhook domain or expose this Openship API on a public URL to enable auto-deploy.",
+              error: project.activeDeploymentId && !await canProxyProjectWebhooks(project)
+                ? REMOTE_WEBHOOK_GUIDANCE
+                : "Expose this OpenShip API on a public URL or configure a local webhook domain to enable auto-deploy.",
               webhook_strategy: "none",
             },
             400,
@@ -370,34 +237,8 @@ export function createProjectGitOperations(
           if (strategy === "app") {
             // GitHub App handles push events natively - just toggle the DB flag
             await repos.project.update(id, { autoDeploy: enabled });
-          } else if (strategy === "domain") {
-            // User has a verified domain - direct webhook delivery
-            if (enabled) {
-              // strategy === "domain" ⟹ webhookDomain is set (resolveWebhookStrategy).
-              const webhookUrl = await requireGitCapability(projectGitProvider(project).connections.domainWebhookUrl, "domain webhooks")(project.webhookDomain!);
-              const webhookId = await ensureSharedWebhook(ctx, project, projectRepositoryRef(project), webhookUrl);
-              if (!webhookId) {
-                return failOperation(
-                  {
-                    success: false,
-                    error:
-                      "Could not create webhook - you may not have admin access to this repository",
-                  },
-                  403,
-                );
-              }
-              await repos.project.update(id, { autoDeploy: true });
-            } else {
-              await repos.project.update(id, { autoDeploy: false });
-              await disableSharedWebhookIfUnused(
-                ctx,
-                projectRepositoryRef(project),
-                project.webhookId,
-              );
-            }
-          } else if (enabled) {
-            // "repo" strategy - manage repo-level webhooks
-            const webhookId = await ensureSharedWebhook(ctx, project, projectRepositoryRef(project));
+          } else if (enabled && strategy !== "none") {
+            const webhookId = await ensureProjectWebhook(ctx, project, projectRepositoryRef(project), strategy);
             if (!webhookId) {
               return failOperation(
                 {
@@ -420,6 +261,8 @@ export function createProjectGitOperations(
           }
         } catch (err) {
           if (err instanceof OperationError) throw err;
+          if (err instanceof AppError && err.code === "GIT_CAPABILITY_UNAVAILABLE")
+            return failOperation({ success: false, error: err.message, code: err.code }, err.statusCode);
           const msg = safeErrorMessage(err);
           errorDiagnostics.error("platform/engine/modules/projects/project-git.operations", `[setAutoDeploy] strategy=${strategy} enabled=${enabled}:`, msg, err);
           const status = await projectGitProvider(project).errors.status(err);
@@ -483,7 +326,7 @@ export function createProjectGitOperations(
       return response ?? failOperation({ error: "Project is being deleted" }, 409);
     },
     async setWebhookDomain(ctx, id, input) {
-      const { userId, organizationId } = ctx;
+      const { organizationId } = ctx;
       const { domain: hostname } = input;
       const initialProject = await repos.project.findById(id);
       try {
@@ -494,54 +337,14 @@ export function createProjectGitOperations(
       }
       const result = await withLiveProjectRuntimeMutation(id, async (project) => {
         assertResourceInOrg(project, "Project", organizationId, id);
-        // ── Clear webhook domain ──────────────────────────────────────────
-        if (!hostname) {
-          // If clearing, remove the webhook location from the old domain's nginx config
-          if (project.webhookDomain) {
-            await reRegisterDomainRoute(project, project.webhookDomain, false);
-          }
-          await repos.project.update(id, { webhookDomain: null });
-          recordAudit(ctx, {
-            eventType: "project.updated",
-            resourceType: "project",
-            resourceId: id,
-            after: { action: "webhookDomain.cleared" },
-          });
-          return { success: true, webhook_domain: null };
-        }
-        // ── Set webhook domain ────────────────────────────────────────────
-        // Verify the domain belongs to this project. Single-row lookup —
-        // listByProject would scan every domain just to match one hostname.
-        const dom = await repos.domain.findByHostnameForProject(id, hostname);
-        if (!dom) {
-          return failOperation({ error: "Domain does not belong to this project" }, 400);
-        }
-        if (!dom.verified) {
-          return failOperation(
-            { error: "Domain must be verified before it can receive webhooks" },
-            400,
-          );
-        }
-        const scheme = dom.sslStatus === "active" ? "https" : "http";
-        const webhookUrl = await requireGitCapability(projectGitProvider(project).connections.domainWebhookUrl, "domain webhooks")(hostname, scheme);
-        // Remove webhook location from the old domain if changing
-        if (project.webhookDomain && project.webhookDomain !== hostname) {
-          await reRegisterDomainRoute(project, project.webhookDomain, false);
-        }
-        // Add webhook location to the new domain's nginx config
-        await reRegisterDomainRoute(project, hostname, true);
-        await repos.project.update(id, { webhookDomain: hostname });
+        const url = await changeProjectWebhookDomain(ctx, project, hostname ?? null);
         recordAudit(ctx, {
           eventType: "project.updated",
           resourceType: "project",
           resourceId: id,
-          after: { action: "webhookDomain.set", webhookDomain: hostname },
+          after: hostname ? { action: "webhookDomain.set", webhookDomain: hostname } : { action: "webhookDomain.cleared" },
         });
-        return {
-          success: true,
-          webhook_domain: hostname,
-          webhook_url: webhookUrl,
-        };
+        return { success: true, webhook_domain: hostname ?? null, ...(url && { webhook_url: url }) };
       });
       return result ?? failOperation({ error: "Project not found" }, 404);
     },

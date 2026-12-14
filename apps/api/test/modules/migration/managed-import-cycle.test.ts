@@ -1,10 +1,10 @@
 import "../jobs/_env";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-const h = vi.hoisted(() => ({ ensure: vi.fn(), discover: vi.fn(), runtime: vi.fn(), build: vi.fn(), teardown: vi.fn() }));
+const h = vi.hoisted(() => ({ cloud: true, ensure: vi.fn(), discover: vi.fn(), runtime: vi.fn(), build: vi.fn(), teardown: vi.fn() }));
 vi.mock("@repo/platform/engine/config/env", async load => {
   const actual = await load<typeof import("@repo/platform/engine/config/env")>();
-  return { ...actual, env: { ...actual.env, CLOUD_MODE: true } };
+  return { ...actual, env: { ...actual.env, get CLOUD_MODE() { return h.cloud; } } };
 });
 vi.mock("@repo/platform/engine/lib/cloud-docker-workspace", async load => ({
   ...await load<typeof import("@repo/platform/engine/lib/cloud-docker-workspace")>(), ensureCloudWorkspaceHost: h.ensure,
@@ -32,7 +32,7 @@ import { repos } from "@repo/db";
 import { DockerRuntime } from "@repo/adapters";
 import type { ExecutionContext } from "@repo/platform";
 import { migrationOrchestrator } from "@repo/platform/engine/modules/migration/migration.orchestrator";
-import { seedOrg, seedDeployment } from "../../helpers/seed";
+import { seedOrg, seedDeployment, seedProject } from "../../helpers/seed";
 import { encryptSecretField } from "@repo/platform/engine/lib/credential-encryption";
 
 let ctx: ExecutionContext, sourceId: string, targetId: string, workspaceId: string;
@@ -57,6 +57,7 @@ const begin = () => migrationOrchestrator.begin(ctx, {
 
 beforeEach(async () => {
   vi.resetAllMocks();
+  h.cloud = true;
   events = []; running = new Set([runningId]);
   ctx = await seedOrg() as ExecutionContext;
   const workspace = await repos.cloudWorkspace.create({ organizationId: ctx.organizationId, name: "Destination" });
@@ -110,6 +111,26 @@ beforeEach(async () => {
   });
 });
 afterEach(() => vi.restoreAllMocks());
+
+it("refuses an operator-managed route before a move can touch either server", async () => {
+  // A self-hosted project belongs to a deployment server. Import-only
+  // credentials can never own a project, even during a move.
+  h.cloud = false;
+  sourceId = (await repos.server.create({ organizationId: ctx.organizationId, sshHost: "192.0.2.8" })).id;
+  const project = await seedProject(ctx.organizationId, { serverId: sourceId });
+  await repos.domain.create({
+    projectId: project.id, hostname: "private.example.com", domainType: "custom",
+    externalIngress: true, operatorManagedOrigin: true,
+  });
+  await expect(migrationOrchestrator.begin(ctx, {
+    organizationId: ctx.organizationId, sourceServerId: sourceId, targetServerId: targetId,
+    projectMove: { projectId: project.id, intent: "move" }, projectName: project.name,
+    serviceNames: [], transferMode: "stream", killOriginals: false,
+  })).rejects.toMatchObject({ code: "OPERATOR_ORIGIN_UNSUPPORTED" });
+  expect(h.ensure).not.toHaveBeenCalled();
+  expect(events).toEqual([]);
+  expect((await repos.project.findById(project.id))?.serverId).toBe(sourceId);
+});
 
 it("imports through the shared planner and deployment handoff, then waits for explicit cutover", async () => {
   const started = await begin();

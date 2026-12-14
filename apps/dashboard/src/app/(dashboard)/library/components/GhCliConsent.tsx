@@ -20,9 +20,7 @@ export function GhCliConsent({ login, onAllow, header }: { login?: string; onAll
     <div className="bg-card rounded-2xl border border-border/50">
       {header}
       <div className="px-6 py-12 text-center">
-        <div className="mx-auto mb-5 flex size-14 items-center justify-center rounded-2xl bg-info/10 ring-4 ring-info/5">
-          <UiIcon name="terminal" className="size-6 text-info" />
-        </div>
+        <UiIcon name="terminal-prompt" className="mx-auto mb-5 size-8 text-info" aria-hidden="true" />
         <h3 className="mb-1.5 text-lg font-medium text-foreground/85">{c.title}</h3>
         <p className="mx-auto mb-6 max-w-md text-sm leading-relaxed text-muted-foreground">
           {login ? interpolate(c.bodyWithLogin, { login }) : c.body}

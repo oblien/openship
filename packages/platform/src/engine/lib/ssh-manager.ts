@@ -27,6 +27,7 @@ import { env } from "../config/env";
  */
 
 import { observedAllSettled, reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { repos } from "@repo/db";
 import {
@@ -104,7 +105,7 @@ export async function buildSshConfig(
   assertSshDestination(config);
   parseSshTuningArgs(config.sshArgs);
 
-  if (env.CLOUD_MODE || settings.purpose === "migration_source") {
+  if (env.CLOUD_MODE || settings.purpose === "migration_source" || settings.sshHostKey) {
     // These are customer-owned sources reached by the SaaS, never operator SSH
     // configuration. Pin the actual dial address on EVERY reconnect (no DNS TOCTOU).
     if (transport !== "direct" || settings.sshKeyPath || settings.sshJumpHost || settings.sshArgs ||
@@ -113,9 +114,12 @@ export async function buildSshConfig(
       throw new AppError("Customer-owned servers require direct SSH with a password or uploaded private key", 400, "INVALID_MIGRATION_CONNECTION");
     }
     config.host = (await resolvePinnedHost(settings.sshHost)).ip;
-    config.hostVerifier = settings.sshHostKey
-      ? key => key.toString("base64") === settings.sshHostKey
-      : options!.trustOnFirstUse;
+    const pinnedKey = settings.sshHostKey;
+    config.hostVerifier = pinnedKey ? key => {
+      if (pinnedKey.startsWith("SHA256:"))
+        return "SHA256:" + createHash("sha256").update(key).digest("base64").replace(/=+$/, "") === pinnedKey;
+      return key.toString("base64") === pinnedKey;
+    } : options!.trustOnFirstUse;
   }
 
   if (settings.sshAuthMethod === "password" && settings.sshPassword) {
@@ -799,6 +803,13 @@ export class SshConnectionManager {
     } finally {
       this.refreshing.delete(observed);
     }
+  }
+
+  /** A verified lease renewal can replace the cached login while an installation is running. */
+  async refreshStoredAuthentication(serverId: string): Promise<void> {
+    this.health.delete(serverId);
+    const cached = this.servers.get(serverId);
+    if (cached) await this.refreshAuthentication(serverId, cached.executor);
   }
 
   private async useExecutor<T>(

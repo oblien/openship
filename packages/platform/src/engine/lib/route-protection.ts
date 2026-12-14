@@ -1,4 +1,4 @@
-import { AppError, NotFoundError, normalizeCustomHostname, isWildcardHostname } from "@repo/core";
+import { AppError, NotFoundError, normalizeCustomHostname, isWildcardHostname, projectDomainCapabilities, isHostedTarget } from "@repo/core";
 import {
   createRouteProtection,
   revokeRouteSessions,
@@ -53,9 +53,7 @@ async function selfHostedProject(
   const target = await resolveProjectDeployTarget(project);
   if (
     env.CLOUD_MODE ||
-    project.workspaceId ||
-    target.deployTarget === "cloud" ||
-    project.clusterId ||
+    !projectDomainCapabilities({ ...project, deployTarget: target.deployTarget }).selfHostedEdge ||
     (project.serverId &&
       !(await repos.server.getInOrganization(project.serverId, ctx.organizationId)))
   ) {
@@ -378,7 +376,7 @@ export async function assertRouteProtectionTarget(
   target: string | undefined | null,
 ) {
   if (
-    (target === "cloud" || target === "cluster") &&
+    (target === "cloud" || target === "cluster" || isHostedTarget(target)) &&
     (await repos.routeProtection.list(project.id)).some((row) => row.enabled)
   ) {
     throw new AppError(

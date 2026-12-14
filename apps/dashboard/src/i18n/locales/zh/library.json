@@ -171,6 +171,10 @@
     }
   },
   "sidebar": {
+    "selfHosted": "自托管",
+    "customGit": "自定义 Git",
+    "importClone": "导入克隆的文件夹",
+    "giteaSetup": "使用 HTTPS 地址和访问令牌连接你的 Gitea 服务器。",
     "overview": "概览",
     "total": "总计",
     "public": "公开",

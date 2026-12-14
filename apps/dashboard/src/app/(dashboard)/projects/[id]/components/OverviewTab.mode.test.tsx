@@ -25,6 +25,7 @@ vi.mock("@/context/ProjectSettingsContext", () => ({
 }));
 vi.mock("@/hooks/useProjectEndpoints", () => ({
   useProjectInfo: () => ({ isLoading: false }),
+  useAnalyticsGeo: () => ({ data: null }),
   useAnalyticsData: () => ({ data: null, isLoadingSummary: h.loadingTraffic, isLoadingPeriods: h.loadingTraffic }),
 }));
 vi.mock("@/hooks/useLocalhostForward", () => ({
@@ -88,6 +89,20 @@ afterEach(async () => {
 });
 
 describe("overview mode label for Compose stacks", () => {
+  it.each([["node", "Cloudflare Workers"], ["static", "Workers Static Assets"]])("identifies a Cloudflare %s release without a server port", async (kind, label) => {
+    h.services = [];
+    Object.assign(h.project, { deployTarget: "cloudflare", cloudflareRelease: { kind }, projectType: "app", hasServer: true });
+    await render();
+    expect(container.textContent).toContain(label);
+    expect(container.textContent).not.toMatch(/3000|AWS|CloudFront/);
+  });
+  it.each([["node", "AWS Lambda"], ["static", "S3 + CloudFront"]])("identifies an AWS %s release without a server port", async (kind, label) => {
+    h.services = [];
+    Object.assign(h.project, { deployTarget: "aws", awsRelease: { kind }, projectType: "app", hasServer: true });
+    await render();
+    expect(container.textContent).toContain(label);
+    expect(container.textContent).not.toContain("3000");
+  });
   it("labels a Compose services project as a Compose stack with its service count, not a Static Site", async () => {
     await render();
     expect(container.textContent).toContain("Compose stack");
@@ -135,9 +150,33 @@ describe("overview traffic metrics", () => {
     await render();
     expect(container.textContent).toContain("Server Requests");
     expect(container.textContent).not.toContain("Unique IPs");
+    expect(container.textContent).not.toContain("Page requests");
 
     h.project.deployTarget = "server";
     await render();
-    expect(container.textContent).toContain("Unique IPs");
+    expect(container.textContent).toContain("Page requests");
+    expect(container.textContent).not.toContain("Unique IPs");
   });
+});
+
+it("shows saved ECS placements and links only to published service paths", async () => {
+  h.project.deployTarget = "aws";
+  h.project.awsRelease = {
+    kind: "compose", region: "eu-west-1", compose: { services: {
+      web: { target: "fargate", path: "/", port: 8080 },
+      api: { target: "fargate", path: "/api", port: 4000 },
+      db: { target: "mysql" }, redis: { target: "valkey" },
+      worker: { target: "fargate", efs: true },
+    } },
+  };
+  h.project.providerUrl = "https://example.cloudfront.net";
+  h.project.activeDeploymentId = "release";
+  await render();
+  expect(container.textContent).toContain("ECS Fargate");
+  expect(container.textContent).toContain("eu-west-1");
+  expect(container.textContent).toContain("Managed MySQL · Amazon RDS");
+  expect(container.textContent).toContain("ElastiCache · Valkey");
+  expect(container.querySelectorAll('a[href^="https://example.cloudfront.net"]')).toHaveLength(2);
+  expect(container.querySelector('a[href="https://example.cloudfront.net/api"]')).toBeTruthy();
+  expect(container.querySelector('a[href="/projects/project-one/topology"]')).toBeTruthy();
 });

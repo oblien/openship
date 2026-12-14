@@ -5,14 +5,27 @@
  * No database writes, no deployment logic.
  */
 
-import { assertRuntimeVersionTarget, normalizeRuntimeImageOverride, runtimeProjectUpdate, resolveRuntimeImages, ValidationError } from "@repo/core";
-import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
+import {
+  mapConcurrent,
+  assertRuntimeVersionTarget,
+  normalizeRuntimeImageOverride,
+  runtimeProjectUpdate,
+  resolveRuntimeImages,
+  ValidationError,
+} from "@repo/core";
+import {
+  reportCaughtError as observeCaughtError,
+  diagnostics as errorDiagnostics,
+} from "@repo/core/diagnostics";
+import { WORKER_CONFIG_FILES } from "@repo/core";
+import { workerPlan } from "../compute/cloudflare/plan";
 import { gitRepository } from "../git/provider";
 import type { GitReadOptions, GitRepositoryRef } from "../git/types";
 import type { ExecutionContext as RequestContext } from "@repo/platform";
 import { MANIFEST_FILES, type RepoFile, type StackResult } from "../../lib/stack-detector";
 import {
   blockingComposeFields,
+  composeEnvFilePaths,
   describeBlockingComposeFields,
   parseComposeEnvFile,
   parseComposeFile,
@@ -65,6 +78,7 @@ import { ComposeConfigurationError } from "./compose-configuration-error";
 
 const PREPARE_FILE_CONTENTS = [
   ...MANIFEST_FILES,
+  ...WORKER_CONFIG_FILES,
   // Platform-config files (vercel.json / render.yaml / railway.{toml,json}) come
   // from the metadata parser registry, so adding a parser reads its file here too.
   ...METADATA_FILES,
@@ -217,6 +231,7 @@ function pickDeclaredComposeFile(
 }
 
 export interface ProjectInfo {
+  workerPlan?: import("@repo/contracts").WorkerPlan;
   repository: {
     name: string;
     full_name: string;
@@ -701,6 +716,7 @@ export function projectInfoToScanResponse(result: ProjectInfo, options: SourceSc
   return {
     name: publicInfo.repository.name,
     stack: publicInfo.stack,
+    ...(publicInfo.workerPlan && { workerPlan: publicInfo.workerPlan }),
     projectType: publicInfo.projectType,
     category: publicInfo.category,
     packageManager: publicInfo.packageManager,
@@ -965,6 +981,36 @@ async function readComposeText(
 }
 
 /**
+ * Read every repo file a compose `env_file:` names, keyed by its resolved
+ * repo-relative path — the map {@link parseComposeFile} consumes as
+ * `envFileContents`. A path the reader can't return stays absent so the
+ * parser reports it on `unsupported` rather than dropping it silently (#1854).
+ * An unparsable compose file yields nothing here; toProjectInfo surfaces the
+ * real parse error.
+ */
+async function readComposeEnvFileContents(
+  reader: ProjectReader,
+  composeContent: string,
+  options: {
+    envFileContent?: string;
+    env?: Record<string, string>;
+    composeDirectory?: string;
+  },
+): Promise<Record<string, string | undefined>> {
+  let paths: string[];
+  try {
+    paths = composeEnvFilePaths(composeContent, options);
+  } catch (diagnosticFailure) {
+    observeCaughtError(diagnosticFailure, "platform/engine/modules/deployments/prepare.service");
+    return {};
+  }
+  const entries = await mapConcurrent(paths, 4, async (path) =>
+    [path, await reader.readText(path)] as const,
+  );
+  return Object.fromEntries(entries);
+}
+
+/**
  * Resolve project info from either a GitHub repo or a local filesystem path.
  * Both paths converge on detectStack and return the same ProjectInfo shape.
  */
@@ -1133,6 +1179,20 @@ export async function resolveFromReader(
     );
   }
 
+  // The repository's explicit shared environment sits above the adjacent .env.
+  const interpolationOverrides = {
+    ...(openship.config?.env ? envMapToRecord(openship.config.env) : {}),
+    ...(opts.env ?? {}),
+  };
+  const envFileContents =
+    composeContent && !useNativeServices
+      ? await readComposeEnvFileContents(reader, composeContent, {
+          envFileContent: composeEnvContent,
+          env: interpolationOverrides,
+          composeDirectory: root.selected.rootDirectory,
+        })
+      : undefined;
+
   const info = toProjectInfo(
     repoMeta,
     root.selected,
@@ -1145,14 +1205,8 @@ export async function resolveFromReader(
       declaredCompose:
         !!root.declaredComposePath ||
         (opts.expectCompose === true && !useNativeServices && root.composeFiles.length > 0),
-      // `openship.json.env` is the repository's explicit shared environment
-      // layer. Let it resolve Compose fields during the same source read; an
-      // environment supplied by the deploy request remains the higher-priority
-      // operator override. The adjacent `.env` stays the parser's lowest layer.
-      env: {
-        ...(openship.config?.env ? envMapToRecord(openship.config.env) : {}),
-        ...(opts.env ?? {}),
-      },
+      env: interpolationOverrides,
+      envFileContents,
     },
   );
   if (openship.diagnostics) info.configDiagnostics = openship.diagnostics;
@@ -1252,6 +1306,10 @@ function toProjectInfo(
     declaredCompose?: boolean;
     /** See {@link ResolveOptions.env}. */
     env?: Record<string, string>;
+    /** Contents of service `env_file` targets, keyed by resolved repo path
+     *  (see {@link composeEnvFilePaths}). Undefined = nothing was read, so the
+     *  parser reports each declared file it cannot see (#1854). */
+    envFileContents?: Record<string, string | undefined>;
   },
 ): ProjectInfo {
   const stack = projectRoot.stack;
@@ -1265,6 +1323,8 @@ function toProjectInfo(
       const parsed = parseComposeFile(composeContent, {
         envFileContent: composeEnvContent,
         env: opts?.env,
+        composeDirectory: projectRoot.rootDirectory,
+        envFileContents: opts?.envFileContents,
       });
       services = parsed.services;
       // Values the file demands (`${VAR:?…}`) that nothing here supplied. NOT an
@@ -1333,6 +1393,10 @@ function toProjectInfo(
     stack: stack.stack,
     projectType,
     category: stack.category,
+    workerPlan: workerPlan(projectRoot.files, projectRoot.fileContents),
+    // Workers handle HTTP without a process start command. They are not static
+    // sites or OpenShip's separate background-process workload.
+    ...(stack.stack === "cloudflare-worker" && { workloadType: "web" as const }),
     // detectPackageManager()'s "unknown" fallback (no manifest anywhere in this
     // root) is an internal sentinel, not a real package manager — PackageManagerEnum
     // (project.schema.ts) never included it, so echoing it back verbatim here let

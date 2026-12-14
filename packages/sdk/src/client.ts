@@ -12,6 +12,7 @@ import { createRemoteProjectOperations } from "./project-client";
 import { createRemoteSourceOperations } from "./source-client";
 import { createRemoteServiceOperations } from "./service-client";
 import { createRemoteDomainOperations } from "./domain-client";
+import { createRemoteProviderOperations } from "./provider-client";
 import { createRemoteDnsOperations } from "./dns-client";
 import { createRemoteCredentialOperations } from "./credential-client";
 import { createRemoteServerOperations } from "./server-client";
@@ -51,13 +52,12 @@ import type { BackupOperations } from "@repo/contracts";
 import type { BackupDestinationOperations } from "@repo/contracts";
 import { deploySourceWorkflow } from "./source-workflow";
 import { createRemoteTerminalOperations, type TerminalOperations } from "./terminal-client";
-import { createRemoteMailOperations } from "./mail-client";
-import type { MailOperations } from "@repo/contracts";
+import { createRemoteMailOperations, type RemoteMailOperations } from "./mail-client";
 import { createRemoteMigrationOperations } from "./migration-client";
 import type { MigrationOperations } from "@repo/contracts";
 import { createRemoteInstanceOperations } from "./instance-client";
 import type { InstanceOperations } from "@repo/contracts";
-import type { ProjectOperations, SourceOperations, ServiceOperations, DomainOperations, DnsOperations, CredentialOperations, ServerOperations, SystemOperations, AppOperations } from "@repo/contracts";
+import type { ProjectOperations, SourceOperations, ServiceOperations, DomainOperations, DnsOperations, ProviderOperations, CredentialOperations, ServerOperations, SystemOperations, AppOperations } from "@repo/contracts";
 
 export { ApiError } from "./errors";
 export { OpenshipOperatorClient, type OpenshipOperatorClientOptions } from "./operator-client";
@@ -77,8 +77,8 @@ export interface OpenshipClientOptions extends Omit<HttpClientOptions, "internal
 export class OpenshipClient {
   /** Interactive terminals use authenticated HTTP tickets and WebSockets. */
   readonly terminal: TerminalOperations;
-  /** Self-hosted mail administration through the authenticated remote controller. */
-  readonly mail: MailOperations;
+  /** Cloud email sending and mail server administration. */
+  readonly mail: RemoteMailOperations;
   readonly migrations: MigrationOperations;
   readonly instance: InstanceOperations;
   readonly deployments: DeploymentOperations;
@@ -89,6 +89,7 @@ export class OpenshipClient {
   readonly dns: DnsOperations;
   readonly credentials: CredentialOperations;
   readonly servers: ServerOperations;
+  readonly providers: ProviderOperations;
   readonly system: SystemOperations;
   readonly apps: AppOperations;
   readonly backupDestinations: BackupDestinationOperations;
@@ -128,6 +129,7 @@ export class OpenshipClient {
     this.dns = createRemoteDnsOperations(http);
     this.credentials = createRemoteCredentialOperations(http);
     this.servers = createRemoteServerOperations(http);
+    this.providers = createRemoteProviderOperations(http);
     this.system = createRemoteSystemOperations(http);
     this.apps = createRemoteAppOperations(http);
     this.backupDestinations = createRemoteBackupDestinationOperations(http);

@@ -216,6 +216,23 @@ describe("release continuation", () => {
     }
   });
 
+  it("keeps unchanged scaling results when only CI or publication checks change", () => {
+    for (const path of [
+      ".github/workflows/ci.yml",
+      ".github/workflows/api-tests.yml",
+      "scripts/docker-images-ready.ts",
+      "scripts/buildkit-release.test.ts",
+      "scripts/update-geoip.test.ts",
+    ]) {
+      for (const scope of ["application", "storage", "databases"])
+        expect(affectsScope(path, scope)).toBe(false);
+      for (const scope of ["unit", "sdk", "build", "fast", "heavy", "update"])
+        expect(affectsScope(path, scope)).toBe(true);
+    }
+    expect(affectsScope(".github/actions/setup/action.yml", "databases")).toBe(true);
+    expect(affectsScope("scripts/deploy.ts", "application")).toBe(true);
+  });
+
   it("keeps production, dependency and unknown helper changes in every scope", () => {
     for (const scope of [
       "application",

@@ -4,6 +4,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useRef, useState, type ComponentType } from "react";
 import {
   DEFAULT_GIT_PROVIDER,
+  GITEA_PROVIDER,
   GITHUB_PROVIDER,
   GIT_PROVIDERS,
   gitProviderDefinition,
@@ -39,9 +40,24 @@ function GitHubSettings() {
   );
 }
 
+function SelfHostedSettings() {
+  const { selfHosted } = usePlatform();
+  const showApps = useSearchParams().get("view") === "apps" && selfHosted;
+  return (
+    <div className="space-y-4">
+      {showApps && <GitHubSources />}
+      <Connections gitProvider={GITEA_PROVIDER.id} />
+      {selfHosted && !showApps && <GitHubSources collapsible />}
+    </div>
+  );
+}
+
 // Credential-backed providers use the shared editor. GitHub also manages App installations
 // and per-user clone credentials, which have their own permissions and lifecycle.
-const providerPanels = new Map<string, ComponentType>([[GITHUB_PROVIDER.id, GitHubSettings]]);
+const providerPanels = new Map<string, ComponentType>([
+  [GITHUB_PROVIDER.id, GitHubSettings],
+  [GITEA_PROVIDER.id, SelfHostedSettings],
+]);
 
 export function GitProviderSettings() {
   const router = useRouter();

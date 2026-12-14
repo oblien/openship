@@ -9,6 +9,7 @@ import { systemApi, type ServerInfo } from "@/lib/api/system";
 import { useServerDestinations } from "@/hooks/useServerDestinations";
 import { useAddServerModal } from "@/components/servers/add-server-modal";
 import { ServerPicker } from "@/components/shared/ServerPicker";
+import { SkeletonBlock, SkeletonRegion } from "@/components/ui/Skeleton";
 import { Button } from "@/components/ui/button";
 import { usePlatform } from "@/context/PlatformContext";
 import { settingsApi } from "@/lib/api/settings";
@@ -305,15 +306,17 @@ export function ServerSelectorView({
           description={disabledReason}
         />
       ) : loading ? (
-        <div
-          aria-busy="true"
-          aria-label={copy.loadingServers}
-          className="h-16 animate-pulse rounded-xl bg-muted/50"
-        />
+        <SkeletonRegion label={copy.loadingServers}>
+          <SkeletonBlock className="h-16 rounded-xl" />
+        </SkeletonRegion>
       ) : error ? (
-        <div role="alert" className="space-y-2 text-sm text-danger">
-          <p>{error}</p>
-          <Button variant="secondary" size="sm" onClick={refresh}>
+        <div role="alert" className="flex flex-wrap items-center gap-3 rounded-xl bg-muted/30 p-3.5">
+          <Icon name="alert-circle" aria-hidden className="size-5 shrink-0 text-danger" />
+          <div className="min-w-0 flex-1">
+            <p className="text-sm font-medium">{copy.loadFailed}</p>
+            <p className="mt-0.5 break-words text-xs text-muted-foreground">{error}</p>
+          </div>
+          <Button type="button" variant="secondary" size="sm" onClick={refresh}>
             {t.billing.plansRoute.tryAgain}
           </Button>
         </div>

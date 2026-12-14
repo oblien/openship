@@ -7,7 +7,7 @@ import {
   type EnsureProjectInput,
 } from "@repo/contracts";
 import type { ExecutionContext } from "../../../context";
-import { authorization } from "../../lib/authorization";
+import { projectReadFilter } from "../../lib/authorized-projects";
 import { audit } from "../../lib/audit-emitter";
 import { assertNativeSourcePath } from "../../native/source-policy";
 import { createProjectControls } from "./project-controls.operations";
@@ -99,18 +99,7 @@ export const projectDependencies: ProjectDependencies = {
     const service = await import("./project.service");
     // Filter before choosing a group's display environment and paginating.
     // Otherwise an inaccessible production row can hide an accessible preview.
-    const restricted = !!ctx.tokenScope || ctx.role === "restricted";
-    const result = await service.listProjects(ctx.organizationId, {
-      ...input,
-      ...(restricted && {
-        canRead: (id: string) =>
-          authorization.checkPermissionOnResource(ctx, {
-            resourceType: "project",
-            resourceId: id,
-            action: "read",
-          }),
-      }),
-    });
+    const result = await service.listProjects(ctx.organizationId, { ...input, canRead: projectReadFilter(ctx) });
     return { ...result, rows: result.rows.map((p) => ({ ...p, source: "local" })) };
   },
   recordAudit,

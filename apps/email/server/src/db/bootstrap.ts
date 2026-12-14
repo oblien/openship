@@ -24,16 +24,23 @@
 import type { Database } from 'bun:sqlite';
 
 const STATEMENTS = [
+  `CREATE TABLE IF NOT EXISTS sending_domain (
+    domain TEXT PRIMARY KEY, namespace TEXT NOT NULL, key_id TEXT NOT NULL, secret BLOB NOT NULL
+  )`,
   `CREATE TABLE IF NOT EXISTS mail_assistant_connection (
     mailbox_id TEXT PRIMARY KEY, agent TEXT NOT NULL, name TEXT NOT NULL,
     model TEXT, custom_provider TEXT
+  )`,
+  `CREATE TABLE IF NOT EXISTS mail_assistant_provider (
+    mailbox_id TEXT PRIMARY KEY REFERENCES mail_assistant_connection(mailbox_id) ON DELETE CASCADE,
+    secret BLOB NOT NULL
   )`,
   `CREATE TABLE IF NOT EXISTS mail_instance (id TEXT PRIMARY KEY, value TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS mail_grant (
     id TEXT PRIMARY KEY, mailbox_id TEXT NOT NULL, name TEXT NOT NULL,
     token_hash TEXT NOT NULL UNIQUE, scopes TEXT NOT NULL, credentials BLOB,
     created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, revoked_at INTEGER,
-    internal INTEGER NOT NULL DEFAULT 0, parent_id TEXT
+    internal INTEGER NOT NULL DEFAULT 0, parent_id TEXT, last_used_at INTEGER, oauth TEXT
   )`,
   `CREATE INDEX IF NOT EXISTS idx_mail_grant_mailbox ON mail_grant(mailbox_id)`,
   `CREATE INDEX IF NOT EXISTS idx_mail_grant_expiry ON mail_grant(expires_at)`,
@@ -105,4 +112,7 @@ export function bootstrapSchema(sqlite: Database): void {
   for (const sql of STATEMENTS) {
     sqlite.exec(sql);
   }
+  const fields = sqlite.query<{ name: string }, []>('PRAGMA table_info(mail_grant)').all();
+  if (!fields.some(f => f.name === 'last_used_at')) sqlite.exec('ALTER TABLE mail_grant ADD COLUMN last_used_at INTEGER');
+  if (!fields.some(f => f.name === 'oauth')) sqlite.exec('ALTER TABLE mail_grant ADD COLUMN oauth TEXT');
 }

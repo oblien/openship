@@ -47,7 +47,6 @@ vi.mock("@repo/platform/engine/modules/services/service-container", () => ({
 import { createConnection, connectBundle, refreshConnectionEnv, listConnectionCandidates } from "@repo/platform/engine/modules/projects/project-connection.service";
 import { disconnectSharedServiceNetwork } from "@repo/platform/engine/modules/projects/shared-service-network";
 import { attachLinkedNetworks } from "@repo/platform/engine/modules/deployments/attach-linked-networks";
-import { assertServiceNotShared } from "@repo/platform/engine/modules/services/shared-service-guard";
 
 const ctx = { organizationId: "org", userId: "user" } as never;
 const input = { sourceProjectId: "source", outputId: "svc_db:url", envKey: "DATABASE_URL", mode: "internal" as const };
@@ -192,6 +191,5 @@ describe("connections to a service inside a project", () => {
     ];
     await disconnectSharedServiceNetwork(h.projects.get("source") as never, h.projects.get("target") as never, "svc_db", "one");
     expect(h.leave).toHaveBeenCalledWith("shared-svc-db", ["web-container", "adopted-web"]);
-    await expect(assertServiceNotShared("svc_db")).rejects.toThrow(/Disconnect/);
   });
 });

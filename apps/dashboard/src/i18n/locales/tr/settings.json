@@ -118,7 +118,7 @@
       "team": "Ekip",
       "notifications": "Bildirimler",
       "email": "E-posta",
-      "credentials": "Bağlantılar",
+      "credentials": "Entegrasyonlar",
       "cloud": "Bulut",
       "infrastructure": "Altyapı",
       "instance": "Kurulum",
@@ -561,6 +561,7 @@
         "stopped": "Durduruldu",
         "pauseTitle": "Her şeyi duraklat",
         "pauseBody": "Her projeyi durdurun ancak çalışma alanını koruyun — istediğiniz zaman devam ettirin.",
+        "pauseManagedUnavailable": "Bu çalışma alanındaki bir proje mevcut durumunda duraklatılamıyor.",
         "pauseButton": "Tüm projeleri durdur",
         "deleteTitle": "Çalışma alanını sil",
         "deleteBody": "Tüm {count} projeyi (konteynerler ve rotalar) kaldırır ve çalışma alanını siler. Disk birimi verileri kurtarılabilir kalır. Geri alınamaz.",
@@ -855,13 +856,20 @@
       "edit": "Düzenle",
       "updated": "Kanal güncellendi",
       "sendTest": "Test gönder",
-      "testSent": "Test gönderildi"
+      "testSent": "Test gönderildi",
+      "connectX": "X'i bağla",
+      "reconnectX": "X'i yeniden bağla",
+      "xConnected": "X hesabı bağlandı. Teslimatı doğrulamak için test gönderin.",
+      "xCancelled": "X bağlantısı iptal edildi",
+      "xExpired": "X bağlantısının süresi doldu. Tekrar deneyin.",
+      "xFailed": "X bağlantısı başarısız oldu. Tekrar deneyin."
     },
     "describe": {
       "slackWebhook": "Slack webhook'u",
       "inApp": "Panel bildirim simgesi",
       "discordWebhook": "Discord web kancası",
-      "msteamsWebhook": "Microsoft Teams web kancası"
+      "msteamsWebhook": "Microsoft Teams web kancası",
+      "xNotConnected": "X hesabı bağlı değil"
     },
     "kinds": {
       "email": "E-posta",
@@ -870,7 +878,8 @@
       "telegram": "Telegram",
       "in_app": "Uygulama içi",
       "discord": "Discord",
-      "msteams": "Microsoft Teams"
+      "msteams": "Microsoft Teams",
+      "x": "X"
     },
     "form": {
       "labelPlaceholder": "Etiket (örn. Nöbetçi e-postası)",
@@ -879,6 +888,7 @@
       "slackPlaceholder": "https://hooks.slack.com/services/...",
       "telegramTokenPlaceholder": "@BotFather'dan alınan bot jetonu",
       "telegramChatPlaceholder": "Sohbet kimliği (örn. -1001234567890)",
+      "telegramTopicPlaceholder": "İsteğe bağlı: forum konusu kimliği (örn. 42)",
       "telegramHint": "@BotFather ile bir bot oluşturun, ardından yanıt verebilmesi için bota bir mesaj gönderin (veya botu grubunuza ekleyin).",
       "adding": "Ekleniyor…",
       "addChannel": "Kanal ekle",
@@ -892,14 +902,16 @@
         "address": "E-posta adresi",
         "url": "Webhook URL’si",
         "botToken": "Bot belirteci",
-        "chatId": "Sohbet kimliği"
+        "chatId": "Sohbet kimliği",
+        "topicId": "Konu kimliği"
       },
       "saving": "Kaydediliyor…",
       "editHint": "Kayıtlı sırları korumak için kimlik bilgilerini boş bırakın. Hedef değişiklikleri teslimatı doğrulamak için yeni bir test gerektirir.",
       "signingSecret": "İmzalama sırrı",
       "secretHint": "Webhook imzalarını doğrulamak için bu sırrı şimdi kopyalayın. Yalnızca bir kez gösterilir.",
       "discordPlaceholder": "https://discord.com/api/webhooks/...",
-      "msteamsPlaceholder": "https://prod-00.westus.logic.azure.com/workflows/..."
+      "msteamsPlaceholder": "https://prod-00.westus.logic.azure.com/workflows/...",
+      "xHint": "X gönderileri herkese açıktır. Kanalı kaydedin, ardından X hesabınızı bağlayın. Yalnızca başlıklar, proje adları ve bağlantılar paylaşılır; hata ayrıntıları veya günlükler asla paylaşılmaz."
     },
     "subscriptions": {
       "title": "Neler hakkında bildirim alınacak",
@@ -1638,7 +1650,7 @@
       "connectionName": "Bağlantı adı (isteğe bağlı)"
     },
     "verifyNote": "OpenShip, kaydetmeden önce kimlik bilgisini sağlayıcıyla denetler.",
-    "confirmDelete": "\"{name}\" silinsin mi? Buna dayanan her şey çalışmayı bırakır.",
+    "confirmDelete": "OpenShip kayıtlı kimlik bilgilerini bu çalışma alanından kaldırır. Sağlayıcıdaki kaynaklar korunur.",
     "toast": {
       "loadFailed": "Kimlik bilgileri yüklenemedi",
       "created": "Kimlik bilgisi eklendi",
@@ -1650,7 +1662,25 @@
       "verifyFailed": "Sağlayıcı kimlik bilgisini reddetti"
     },
     "providers": {
+      "gitea": {
+        "summary": "Bir Gitea sunucusundan depoları dağıtın.",
+        "createToken": "Gitea üzerinde belirteç oluştur",
+        "selector": {
+          "label": "Gitea URL’si",
+          "help": "Bağlantı noktası veya depo yolu olmadan herkese açık HTTPS adresini kullanın."
+        },
+        "fields": {
+          "apiToken": {
+            "label": "Erişim jetonu",
+            "help": "read:user ve read:repository seçin. Push ile dağıtım için ayrıca write:repository ve depo yöneticisi izinleri gerekir."
+          }
+        }
+      },
       "gitlab": {
+        "selector": {
+          "label": "GitLab URL’si",
+          "help": "GitLab.com için boş bırakın."
+        },
         "fields": {
           "apiToken": {
             "label": "Erişim jetonu",
@@ -1677,11 +1707,21 @@
       },
       "cloudflare": {
         "label": "Cloudflare",
-        "summary": "OpenShip'in özel bir alan adının ihtiyaç duyduğu DNS kayıtlarını otomatik oluşturmasına izin verin.",
+        "summary": "Tek Cloudflare bağlantısıyla DNS’i yönetin ve Workers yayımlayın.",
         "fields": {
           "apiToken": {
             "label": "API belirteci",
-            "help": "OpenShip tarafından yönetilmesini istediğiniz bölgelerde Zone:Read ve DNS:Edit izinlerine sahip bir belirteç. My Profile → API Tokens altında oluşturun."
+            "help": "Alan adları için Zone Read ve DNS Edit, Workers hesabı için Workers Scripts Write iznine sahip bir belirteç kullanın."
+          },
+          "manageDns": {
+            "label": "DNS kayıtlarını yönet"
+          },
+          "manageWorkers": {
+            "label": "Workers dağıt"
+          },
+          "accountId": {
+            "label": "Workers hesap kimliği",
+            "help": "OpenShip’in Workers yayımladığı Cloudflare hesabı."
           }
         }
       },
@@ -1694,8 +1734,33 @@
             "help": "Alan adı okuma, oluşturma, güncelleme ve silme özel kapsamlarına sahip bir belirteç. API → Tokens altında oluşturun."
           }
         }
+      },
+      "azure-compute": {
+        "fields": {
+          "administratorAccess": {
+            "label": "Azure aboneliğinde Owner",
+            "help": "Uygulamaya seçilen abonelikte erişim yönetimi dahil Owner rolünü verir. Seçilen kaynak grubunda Contributor rolü vermek için kapatın."
+          }
+        }
+      },
+      "gcp-compute": {
+        "fields": {
+          "administratorAccess": {
+            "label": "Google Cloud projesinde Owner",
+            "help": "Hizmet hesabına seçilen projede erişim yönetimi dahil Owner rolünü verir. Compute Admin rolü vermek için kapatın."
+          }
+        }
       }
-    }
+    },
+    "cloudSection": "Bulut",
+    "otherConnections": "Diğer bağlantılar",
+    "notConnected": "Bağlı değil",
+    "addAccount": "Hesap ekle",
+    "connectionName": "Bağlantı adı",
+    "connectionType": "Bağlantı türü",
+    "integrationUnavailable": "Bu entegrasyon bu çalışma alanında kullanılamıyor.",
+    "cloudAccounts": "Bulut hesapları",
+    "disconnectTitle": "“{name}” bağlantısı kesilsin mi?"
   },
   "accountSecurity": {
     "title": "İki faktörlü kimlik doğrulama",

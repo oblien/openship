@@ -26,6 +26,7 @@ import {
   resolveDnsManager,
   type MatchedDnsManager,
 } from "../modules/dns/dns-credential.service";
+import { resolveProjectLiveDeployTarget } from "../modules/projects/project-deploy-target";
 
 /**
  * The per-domain issuance lock key. EVERY path that can open an ACME order
@@ -275,9 +276,14 @@ async function withAuthorizedDomainRuntime<T>(
   const authorized = await resolveAuthorizedDomain(hostname, opts);
   if (authorized.owner.kind === "mail") return mutate(authorized);
 
-  const result = await withLiveProjectRuntimeMutation(authorized.owner.project.id, async () =>
-    mutate(await resolveAuthorizedDomain(hostname, opts)),
-  );
+  const result = await withLiveProjectRuntimeMutation(authorized.owner.project.id, async () => {
+    const current = await resolveAuthorizedDomain(hostname, opts);
+    // Certificate installation and activation can both rewrite the vhost.
+    // Ownership may have changed while this operation waited for the lock.
+    if (current.domainRecord.operatorManagedOrigin)
+      throw new ValidationError("Manage the certificate on your own origin.");
+    return mutate(current);
+  });
   if (result === undefined) throw new NotFoundError("Domain", hostname);
   return result;
 }
@@ -479,7 +485,12 @@ async function resolveSslProvider(owner: SslOwner): Promise<ResolvedSslProvider>
   if (depId) {
     const dep = await findActiveDeployment(project);
     if (dep) {
-      const meta = (dep.meta ?? {}) as DeploymentMeta;
+      let meta = (dep.meta ?? {}) as DeploymentMeta;
+      if (env.CLOUD_MODE && !meta.serverId && (!meta.deployTarget || meta.deployTarget === "server")) {
+        const target = await resolveProjectLiveDeployTarget(project, dep);
+        if (target.deployTarget === "server" && target.serverId)
+          meta = { ...meta, deployTarget: "server", serverId: target.serverId };
+      }
       try {
         const provider = await resolveSslOnly(meta, dep.organizationId);
         return { ...provider, lockScope: meta.serverId ?? LOCAL_ACME_SCOPE };
@@ -488,6 +499,7 @@ async function resolveSslProvider(owner: SslOwner): Promise<ResolvedSslProvider>
         // certificate store. A connection failure says nothing about the certs
         // on that server; preserve the cause and the last known domain state.
         if (
+          env.CLOUD_MODE ||
           meta.serverId ||
           meta.deployTarget === "server" ||
           meta.deployTarget === "cloud" ||
@@ -505,9 +517,17 @@ async function resolveSslProvider(owner: SslOwner): Promise<ResolvedSslProvider>
   }
 
   // A never-deployed project bound to a server issues on that server's edge, where it will serve.
-  if (!depId && project.serverId) {
-    const provider = await resolveSslOnly({ serverId: project.serverId } as DeploymentMeta, project.organizationId);
-    return { ...provider, lockScope: project.serverId };
+  const workspaceId = env.CLOUD_MODE ? project.workspaceId : null;
+  const boundTarget = project.serverId ?? workspaceId;
+  if (!depId && boundTarget) {
+    const provider = await resolveSslOnly({
+      serverId: project.serverId ?? undefined,
+      managedWorkspaceId: workspaceId ?? undefined,
+    }, project.organizationId);
+    return { ...provider, lockScope: boundTarget };
+  }
+  if (env.CLOUD_MODE) {
+    throw new AppError("A serving deployment or bound server is required to manage this domain's certificate.", 409, "DOMAIN_SSL_TARGET_REQUIRED");
   }
 
   // Fallback anchor. `platform().ssl` is the API's OWN context — for a
@@ -521,7 +541,7 @@ async function resolveSslProvider(owner: SslOwner): Promise<ResolvedSslProvider>
   // remote server whose edge serves the domain — a project's edge always lives
   // on its deployment server (resolved above via serverId → SSH). The primary
   // path handles that; this local anchor is only for a server-host install.
-  if (!env.CLOUD_MODE && env.DEPLOY_MODE !== "desktop") {
+  if (env.DEPLOY_MODE !== "desktop") {
     const local = await repos.server.findLocal(project.organizationId).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/lib/domain-ssl"); return null; });
     if (local) {
       try {
@@ -563,6 +583,9 @@ export interface DnsHookScripts {
  * they exist in the same local/SSH/container filesystem in which Certbot runs. */
 export function createDnsHookScripts(manager: MatchedDnsManager): DnsHookScripts {
   switch (manager.provider.name) {
+    case "aws-compute":
+    case "azure-compute":
+      throw new ValidationError("Cloud-account DNS challenges run on the controller.");
     case "digitalocean":
       return digitaloceanHookScripts(manager);
     case "cloudflare":
@@ -613,7 +636,7 @@ function cloudflareHookScripts(manager: MatchedDnsManager): DnsHookScripts {
   if (!/^[A-Za-z0-9_-]+$/.test(manager.zone.id)) {
     throw new Error("DNS provider returned an invalid zone identifier");
   }
-  if (!/^[A-Za-z0-9_-]+$/.test(manager.credentials.apiToken)) {
+  if (!manager.credentials.apiToken || !/^[A-Za-z0-9_-]+$/.test(manager.credentials.apiToken)) {
     throw new Error("DNS provider returned an invalid API token");
   }
   const authScript = `#!/bin/sh
@@ -656,7 +679,7 @@ function digitaloceanHookScripts(manager: MatchedDnsManager): DnsHookScripts {
   if (!/^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/.test(zone)) {
     throw new Error("DNS provider returned an invalid zone identifier");
   }
-  if (!/^[A-Za-z0-9_-]+$/.test(manager.credentials.apiToken)) {
+  if (!manager.credentials.apiToken || !/^[A-Za-z0-9_-]+$/.test(manager.credentials.apiToken)) {
     throw new Error("DNS provider returned an invalid API token");
   }
   const authScript = `#!/bin/sh
@@ -716,7 +739,7 @@ async function resolveDns01Hooks(
 ): Promise<
   Pick<
     ProvisionCertOptions,
-    "dnsAuthHook" | "dnsCleanupHook" | "dnsAuthHookScript" | "dnsCleanupHookScript"
+    "dnsAuthHook" | "dnsCleanupHook" | "dnsAuthHookScript" | "dnsCleanupHookScript" | "issueDnsCertificate"
   >
 > {
   if (opts?.dnsAuthHook) {
@@ -736,6 +759,10 @@ async function resolveDns01Hooks(
 
   const dnsLookup = await resolveDnsManager(organizationId, domainRecord.hostname);
   if (dnsLookup.status === "matched") {
+    if (dnsLookup.manager.credentials.cloudDns) {
+      const { issueManagedDnsCertificate } = await import("../modules/domains/dns-certificate-order");
+      return { issueDnsCertificate: provider => issueManagedDnsCertificate(organizationId, domainRecord.hostname, dnsLookup.manager, provider) };
+    }
     const hooks = createDnsHookScripts(dnsLookup.manager);
     return {
       dnsAuthHookScript: hooks.authHookScript,
@@ -744,7 +771,7 @@ async function resolveDns01Hooks(
   }
 
   if (dnsLookup.status === "unauthorized") {
-    await markCredentialInvalid(organizationId, dnsLookup.credentialId);
+    if (dnsLookup.reconnect) await markCredentialInvalid(organizationId, dnsLookup.credentialId);
     throw new Error(`DNS provider credential rejected: ${dnsLookup.reason}`);
   }
   if (dnsLookup.status === "unavailable") {

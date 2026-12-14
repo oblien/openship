@@ -10,7 +10,8 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 import { stripHtml } from "string-strip-html";
-import { env } from "../env";
+import { mailIssuer } from "./agent-origin";
+import { permitsBrowserOrigin } from "../lib/request-origin";
 import { createRateLimiter } from "../lib/rate-limit";
 import { listThreads, getThread, normalizeFolderSlug } from "../lib/imap-driver";
 import { authenticateGrant, liveGrant, type MailScope } from "./grants";
@@ -21,6 +22,10 @@ import { prepareMessage, sendInput } from "./messages";
 import { enqueueSend } from "./outbox";
 
 const requests = createRateLimiter({ windowMs: 60_000, max: 60 });
+export function takeMailMcpRequest(owner: string) {
+  return requests.hit(owner);
+}
+
 const folder = z
   .enum([
     "inbox",
@@ -37,8 +42,8 @@ const folder = z
   ])
   .default("inbox");
 
-export function createMailMcpServer(token: string) {
-  const access = authenticateGrant(token);
+export function createMailMcpServer(token: string, resource?: string) {
+  const access = authenticateGrant(token, undefined, resource);
   if (!access) throw new TRPCError({ code: "UNAUTHORIZED" });
   const server = new Server(
     { name: "openship-mail", version: "1.0.0" },
@@ -69,7 +74,7 @@ export function createMailMcpServer(token: string) {
         },
       },
       run: async (input) => {
-        const current = authenticateGrant(token, scope);
+        const current = authenticateGrant(token, scope, resource);
         if (!current)
           return {
             isError: true,
@@ -78,7 +83,7 @@ export function createMailMcpServer(token: string) {
         try {
           const result = await execute(current.mailbox, inputSchema.parse(input), current.grant.id);
           // A grant can be revoked while an IMAP operation is in flight. Don't return its data afterward.
-          if (!authenticateGrant(token, scope)) throw new TRPCError({ code: "UNAUTHORIZED" });
+          if (!authenticateGrant(token, scope, resource)) throw new TRPCError({ code: "UNAUTHORIZED" });
           return { content: [{ type: "text", text: JSON.stringify(result) }] };
         } catch (error) {
           const message =
@@ -180,22 +185,26 @@ export function createMailMcpServer(token: string) {
 
 export const mailMcpRoutes = new Hono();
 mailMcpRoutes.all("/", async (c) => {
-  const origin = c.req.header("Origin");
-  if (origin && origin !== new URL(c.req.url).origin && !env.TRUSTED_ORIGINS.includes(origin)) {
+  c.header("Cache-Control", "no-store");
+  const issuer = mailIssuer(c);
+  const resource = issuer ? issuer + "/mcp" : undefined;
+  if (!permitsBrowserOrigin(c)) {
     return c.json({ error: "Origin not allowed" }, 403);
   }
   const token = /^Bearer (\S+)$/.exec(c.req.header("Authorization") ?? "")?.[1];
-  const access = token && authenticateGrant(token);
+  const access = token && authenticateGrant(token, undefined, resource);
   if (!access) {
-    c.header("WWW-Authenticate", 'Bearer realm="OpenShip Mail"');
+    c.header("WWW-Authenticate", issuer
+      ? 'Bearer realm="OpenShip Mail", resource_metadata="' + issuer + '/.well-known/oauth-protected-resource/mcp"'
+      : 'Bearer realm="OpenShip Mail"');
     return c.json({ error: "A mailbox agent token is required" }, 401);
   }
-  const limit = requests.hit(access.grant.mailboxId);
+  const limit = takeMailMcpRequest(access.grant.mailboxId);
   if (!limit.ok) {
     c.header("Retry-After", String(limit.retryAfter));
     return c.json({ error: "Mailbox request limit reached" }, 429);
   }
-  const server = createMailMcpServer(token!);
+  const server = createMailMcpServer(token!, resource);
   const transport = new WebStandardStreamableHTTPServerTransport({
     sessionIdGenerator: undefined,
     enableJsonResponse: true,

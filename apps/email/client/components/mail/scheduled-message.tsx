@@ -16,6 +16,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { ThreeDots, Trash, X } from "@/components/icons/icons";
+import { SendStatus } from "./send-status";
 import { MailIcon } from "@/components/icons/mail-icons";
 
 type ScheduledItem = inferRouterOutputs<AppRouter>["outbox"]["list"]["items"][number];
@@ -27,7 +28,7 @@ const stateLabels = {
   done: "Completed",
   cancelled: "Cancelled",
   failed: "Failed",
-  uncertain: "Check delivery",
+  uncertain: "Delivery unconfirmed",
 };
 
 export function ScheduledMessage({
@@ -97,7 +98,8 @@ export function ScheduledMessage({
               </span>
               <span className="text-muted-foreground mt-1 flex flex-wrap gap-x-2 text-xs sm:mt-0 sm:block sm:shrink-0 sm:space-y-1 sm:text-right">
                 <span className={cn("block", item.state === "approval" && "text-foreground")}>
-                  {status}
+                  {item.kind === "send" && (item.state === "failed" || item.state === "uncertain")
+                    ? <SendStatus state={item.state} /> : status}
                 </span>
                 <time className="block" dateTime={date.toISOString()} title={date.toLocaleString()}>
                   {item.state === "approval" ? "Waiting for you" : format(date, "MMM d, h:mm a")}
@@ -161,7 +163,7 @@ export function ScheduledMessage({
           )}
         </div>
         {item.error && (
-          <p role="alert" className="text-muted-foreground px-4 pb-3 text-[13px] sm:pl-[4.25rem]">
+          <p role="alert" className="px-4 pb-3 text-[13px] sm:pl-[4.25rem]">
             {item.error}
           </p>
         )}

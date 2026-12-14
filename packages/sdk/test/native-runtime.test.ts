@@ -72,6 +72,8 @@ describe("owned native platform on Node", () => {
       identity = { user: mapped.user, sessionId: "storage" };
       await ship.start();
       const scope = await ship.scope({ identity: "verified", organizationId: mapped.personalOrganizationId });
+      expect(await scope.providers.listProviderAttachments()).toEqual([]);
+      expect(await scope.providers.listComputeDestinations()).toEqual([]);
       const project = await scope.projects.create({ name: "Files", slug: "files", gitProvider: "upload" });
       expect(await scope.projects.listClusterVolumes(project.id)).toEqual([]);
       for (let attempt = 0; attempt < 2; attempt++) {
@@ -786,6 +788,29 @@ describe("owned native platform on Node", () => {
       await expect(tokenScope.deployments.prepare({ source: "local", path: source })).rejects.toMatchObject({ code: "NOT_FOUND" });
       await expect(tokenScope.deployments.prepare({ source: "local", path: source, includeEnv: true })).rejects.toMatchObject({ code: "NOT_FOUND" });
       identity = ownerIdentity;
+
+      // Exercise the packaged parser, including its internal JSONC dependencies.
+      const worker = join(source, "worker");
+      await mkdir(worker);
+      await writeFile(
+        join(worker, "index.js"),
+        "export default { fetch() { return new Response('ok') } }",
+      );
+      await writeFile(
+        join(worker, "wrangler.jsonc"),
+        `{
+        // This is a Worker, not a Node HTTP process.
+        "main": "index.js", "compatibility_date": "2026-07-01",
+        "kv_namespaces": [{ "binding": "CACHE" }],
+      }`,
+      );
+      await expect(deployments.prepare({ source: "local", path: worker })).resolves.toMatchObject({
+        stack: "cloudflare-worker",
+        workerPlan: {
+          file: "wrangler.jsonc",
+          environments: [{ resources: [{ kind: "KV", binding: "CACHE", action: "create" }] }],
+        },
+      });
 
       // First Compose import: no Compose service row or upload session exists.
       // Exercise the real parser, native worker and editable scan together.

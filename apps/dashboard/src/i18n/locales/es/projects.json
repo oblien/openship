@@ -45,6 +45,8 @@
     "appBadge": "App"
   },
   "hosting": {
+    "aws": "Gestionado por AWS",
+    "cluster": "Clúster de servidores",
     "cloud": "Cloud",
     "server": "Servidor",
     "local": "Local"
@@ -234,12 +236,13 @@
   },
   "stats": {
     "serverRequests": "Solicitudes al servidor",
-    "uniqueIPs": "IP únicas",
+    "providerRequests": "Solicitudes a {provider}",
+    "pageRequests": "Solicitudes de página",
     "avgResponse": "Respuesta promedio",
     "bandwidthOut": "Ancho de banda saliente",
     "bandwidth": "Ancho de banda",
     "requestsSubtext": "{total} en total, {avg}/h promedio",
-    "uniqueIPsSubtext": "{pct}% del total",
+    "pageRequestsSubtext": "{pct}% del total",
     "responseTime": "Tiempo de respuesta",
     "bandwidthInSubtext": "{value} entrante",
     "loading": "Cargando...",
@@ -256,6 +259,7 @@
   },
   "monitoring": {
     "noDataTitle": "Aún no hay datos de monitoreo",
+    "trafficUnsupported": "Las métricas de tráfico no están disponibles para este despliegue.",
     "noDataDescription": "Las analíticas aparecerán aquí una vez que la aplicación desplegada comience a recibir tráfico.",
     "resourcesTitle": "Uso de recursos",
     "resourcesSubtitle": "En vivo, actualizado cada pocos segundos",
@@ -272,6 +276,7 @@
     "reconnect": "Reconectar",
     "live": "En vivo",
     "offline": "Desconectado",
+    "visits": "Visitas",
     "visitorsTitle": "Visitantes por país",
     "visitorsSubtitle": "{total} solicitudes desde {countries} países",
     "visitors": "Visitantes",

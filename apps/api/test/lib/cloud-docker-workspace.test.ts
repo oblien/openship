@@ -4,7 +4,7 @@ import type { Project } from "@repo/db";
 
 const h = vi.hoisted(() => ({
   managed: vi.fn(), entitlement: vi.fn(), owner: vi.fn(), find: vi.fn(), reserve: vi.fn(), attach: vi.fn(), ready: vi.fn(), active: vi.fn(),
-  token: vi.fn(), spend: vi.fn(), create: vi.fn(), retry: vi.fn(), get: vi.fn(), start: vi.fn(), resume: vi.fn(),
+  token: vi.fn(), spend: vi.fn(), deploy: vi.fn(), create: vi.fn(), retry: vi.fn(), get: vi.fn(), start: vi.fn(), resume: vi.fn(),
   env: { CLOUD_MODE: true, OBLIEN_API_URL: "https://staging.oblien.test", OBLIEN_DOCKER_PRESET: undefined as string | undefined },
   permanent: vi.fn(), resize: vi.fn(), wait: vi.fn(), credentials: [] as unknown[],
   runtimeStatus: vi.fn(), runtimeInfo: vi.fn(), ownerVm: vi.fn(), enableRuntime: vi.fn(),
@@ -28,7 +28,9 @@ vi.mock("@repo/platform/engine/lib/openship-cloud", () => ({
 }));
 vi.mock("@repo/platform/engine/lib/cloud/client", () => ({ getOrgCloudToken: vi.fn() }));
 vi.mock("@repo/platform/engine/lib/oblien-client", () => ({ getOblienClient: () => ({ vm: h.ownerVm }) }));
-vi.mock("@repo/platform/engine/modules/billing/billing-oblien-quota", () => ({ assertCloudCanSpend: h.spend, syncOblienEntitlement: h.entitlement }));
+vi.mock("@repo/platform/engine/modules/billing/billing-oblien-quota", () => ({
+  assertCloudCanSpend: h.spend, assertCloudCanDeploy: h.deploy, syncOblienEntitlement: h.entitlement,
+}));
 vi.mock("@repo/adapters", async (original) => ({
   ...await original<typeof import("@repo/adapters")>(),
   Oblien: class {
@@ -111,8 +113,11 @@ describe("Subscribed Cloud server provisioning and retry", () => {
     h.env.OBLIEN_DOCKER_PRESET = "docker-build-cache";
     await ensureCloudDockerWorkspace(input);
     expect(h.create).toHaveBeenCalledWith(expect.objectContaining({ preset: "docker-build-cache", image: "oblien/docker:29" }));
+    expect(h.spend).toHaveBeenCalledWith("org-a", "owner-a");
+    expect(h.deploy).not.toHaveBeenCalled();
     h.create.mockClear();
     await ensureCloudDockerWorkspace(input);
+    expect(h.deploy).toHaveBeenCalledWith("org-a", "owner-a", "workspace-a");
     expect(h.create).not.toHaveBeenCalled();
     expect(h.start).not.toHaveBeenCalled();
   });

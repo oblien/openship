@@ -14,7 +14,8 @@ import type {
   ServiceEnvironmentInput,
 } from "@repo/contracts";
 import { parseOptionalEnvironmentScope } from "@repo/contracts";
-import { repos } from "@repo/db";
+import { repos, type EnvVar, type Service } from "@repo/db";
+import { consumerBindings, resolveExternalSecrets, type RuntimeSecrets } from "../external-secrets/runtime";
 import type { ExecutionContext } from "../../../context";
 import { findActiveDeployment } from "../../lib/active-deployment";
 import { disposeRuntime, resolveDeploymentRuntimeForRead } from "../../lib/deployment-runtime";
@@ -44,6 +45,29 @@ const decryptMap = (values: Record<string, string>) =>
     );
   });
 
+function mergeSavedEnvironment(service: Service, projectRows: EnvVar[], serviceRows: EnvVar[], runtime?: RuntimeSecrets) {
+  function values(rows: EnvVar[], scope: string | null) {
+    const stored = decryptMap(Object.fromEntries(rows.filter(row => !row.externalSecret).map(row => [row.key, row.value])));
+    const linked = runtime ? runtime.layer(service.id, scope) : Object.fromEntries(rows.filter(row => row.externalSecret).map(row => [row.key, ENV_MASK]));
+    return { ...stored, ...linked };
+  }
+  const merged = mergeServiceDeployEnv(
+    {
+      project: values(projectRows, null),
+      frozen: {},
+      inline: service.environment ?? {},
+      templateKeys: service.advanced?.environmentTemplateKeys,
+      service: values(serviceRows, service.id),
+    },
+    false,
+  );
+  const port = Number(service.exposedPort);
+  if (merged.env.PORT === undefined && Number.isInteger(port) && port > 0 && port <= 65535) {
+    merged.env.PORT = String(port);
+  }
+  return merged;
+}
+
 /** Read the control plane independently of Docker. The same layers feed deploy and Apply. */
 export async function loadServiceEnvironment(
   ctx: ExecutionContext,
@@ -60,7 +84,7 @@ export async function loadServiceEnvironment(
   const deployment = await findActiveDeployment(project);
   const scope =
     parseOptionalEnvironmentScope(environment ?? deployment?.environment) ?? "production";
-  const [projectRows, serviceRows] = snapshot
+  const [projectVariables, serviceRows] = snapshot
     ? [
         snapshot.vars.filter((row) => !row.serviceId),
         snapshot.vars.filter((row) => row.serviceId === serviceId),
@@ -69,23 +93,11 @@ export async function loadServiceEnvironment(
         repos.project.listEnvVars(projectId, scope, null),
         repos.project.listEnvVars(projectId, scope, serviceId),
       ]);
-  const projectEnv = decryptMap(Object.fromEntries(projectRows.map((row) => [row.key, row.value])));
-  const serviceEnv = decryptMap(Object.fromEntries(serviceRows.map((row) => [row.key, row.value])));
-  const merged = mergeServiceDeployEnv(
-    {
-      project: projectEnv,
-      frozen: {},
-      inline: service.environment ?? {},
-      templateKeys: service.advanced?.environmentTemplateKeys,
-      service: serviceEnv,
-    },
-    false,
-  );
-  const port = Number(service.exposedPort);
-  if (merged.env.PORT === undefined && Number.isInteger(port) && port > 0 && port <= 65535) {
-    merged.env.PORT = String(port);
-  }
-  return { project, service, deployment, scope, projectRows, serviceRows, merged };
+  const projectRows = projectVariables.filter(row => row.phase !== "build");
+  const merged = mergeSavedEnvironment(service, projectRows, serviceRows);
+  const requiresDeployment = [...projectRows, ...serviceRows].some(r => r.externalSecret) ||
+    !!deployment?.externalSecretPins?.some(p => p.consumerId === serviceId || p.consumerId === null);
+  return { project, service, deployment, scope, projectRows, serviceRows, merged, requiresDeployment };
 }
 
 type SavedEnvironment = Awaited<ReturnType<typeof loadServiceEnvironment>>;
@@ -95,15 +107,19 @@ export async function resolveServiceRuntimeEnvironment(
   ctx: ExecutionContext,
   saved: SavedEnvironment,
   target: { serverId?: string | null; cloudRuntime?: boolean },
+  secrets?: RuntimeSecrets,
 ) {
-  if (saved.merged.missingRequired.length > 0) {
+  if (saved.requiresDeployment && !secrets)
+    throw new AppError("Redeploy this service to apply versioned external secrets.", 409, "SERVICE_ENVIRONMENT_UNSUPPORTED");
+  const merged = secrets ? mergeSavedEnvironment(saved.service, saved.projectRows, saved.serviceRows, secrets) : saved.merged;
+  if (merged.missingRequired.length > 0) {
     throw new AppError(
-      `Required environment variables are missing: ${saved.merged.missingRequired.map((item) => item.variable).join(", ")}`,
+      `Required environment variables are missing: ${merged.missingRequired.map((item) => item.variable).join(", ")}`,
       400,
       "ENVIRONMENT_REQUIRED",
     );
   }
-  let environment = saved.merged.env;
+  let environment = merged.env;
   if (Object.values(environment).some((value) => value.includes("{{publicUrl:"))) {
     const services = await repos.service.listByProject(saved.project.id);
     const { host } = await resolvePortOnlyEnvHost(ctx.organizationId, {
@@ -123,7 +139,7 @@ export async function resolveServiceRuntimeEnvironment(
     }
     environment = resolved.env;
   }
-  return Object.fromEntries(splitRuntimeEnv(environment).entries);
+  return Object.fromEntries(splitRuntimeEnv(secrets?.materialize(environment) ?? environment).entries);
 }
 
 function savedView(saved: SavedEnvironment): ServiceEnvironment {
@@ -149,9 +165,11 @@ function savedView(saved: SavedEnvironment): ServiceEnvironment {
     const isSecret =
       override?.isSecret ??
       (fromCompose ? true : (projectVars.get(key)?.isSecret ?? looksLikeSecretKey(key)));
+    const ref = override ? override.externalSecret : !fromCompose && projectVars.get(key)?.externalSecret;
     return {
+      ...(ref && { externalSecret: ref }),
       key,
-      value: isSecret && value !== "" ? ENV_MASK : value,
+      value: ref ? ENV_MASK : isSecret && value !== "" ? ENV_MASK : value,
       isSecret,
       source,
       ...(override ? { sourceId: override.id } : {}),
@@ -159,6 +177,7 @@ function savedView(saved: SavedEnvironment): ServiceEnvironment {
     };
   });
   return {
+    ...(saved.requiresDeployment && { requiresDeployment: true }),
     environment: saved.scope,
     variables,
     missingRequired,
@@ -248,12 +267,12 @@ async function inspectServiceEnvironment(saved: SavedEnvironment) {
   }
 }
 
-async function compareServiceEnvironment(ctx: ExecutionContext, saved: SavedEnvironment) {
+async function compareServiceEnvironment(ctx: ExecutionContext, saved: SavedEnvironment, secrets?: RuntimeSecrets) {
   const live = await inspectServiceEnvironment(saved);
   const desired = await resolveServiceRuntimeEnvironment(ctx, saved, {
     serverId: live.serverId,
     cloudRuntime: live.cloudRuntime,
-  });
+  }, secrets);
   const expected = { ...live.image, ...desired };
   const changedKeys = [...new Set([...Object.keys(expected), ...Object.keys(live.current)])]
     .filter((key) => expected[key] !== live.current[key]).sort();
@@ -263,7 +282,11 @@ async function compareServiceEnvironment(ctx: ExecutionContext, saved: SavedEnvi
 /** Confirm saved configuration matches the running service before unattended changes. */
 export async function assertSyncedServiceEnvironment(ctx: ExecutionContext, projectId: string, serviceId: string) {
   const saved = await loadServiceEnvironment(ctx, projectId, serviceId);
-  const { desired, changedKeys } = await compareServiceEnvironment(ctx, saved);
+  // Only this write-authorized admission path resolves secrets. The public
+  // environment view and reveal operations never open a provider connection.
+  const secrets = saved.requiresDeployment ? await resolveExternalSecrets(ctx.organizationId, projectId, saved.scope,
+    consumerBindings([...saved.projectRows, ...saved.serviceRows], saved.service)) : undefined;
+  const { desired, changedKeys } = await compareServiceEnvironment(ctx, saved, secrets);
   if (changedKeys.length) throw new AppError("The saved and running environments differ. Review and apply those changes before automatic security updates.", 409, "SECURITY_ENVIRONMENT_PENDING");
   return desired;
 }
@@ -276,7 +299,9 @@ export async function getServiceEnvironment(
 ): Promise<ServiceEnvironment> {
   const saved = await loadServiceEnvironment(ctx, projectId, serviceId, input.environment);
   const view = savedView(saved);
-  if (!input.inspectRuntime) return view;
+  // ECS tasks use revision-bound secrets. Never inspect a Docker container for this project.
+  if (saved.project.awsRelease?.kind === "compose") return { ...view, requiresDeployment: true };
+  if (!input.inspectRuntime || saved.requiresDeployment) return view;
   try {
     const { live, changedKeys } = await compareServiceEnvironment(ctx, saved);
     view.containerId = live.containerId;
@@ -305,7 +330,9 @@ export async function revealEffectiveServiceEnvironment(
   input: { environment?: Environment; source: "effective" | "runtime"; containerId?: string },
 ) {
   const saved = await loadServiceEnvironment(ctx, projectId, serviceId, input.environment);
-  if (input.source === "effective") return saved.merged.env;
+  if (input.source === "effective") return Object.fromEntries(Object.entries(saved.merged.env)
+    .filter(([, value]) => !saved.requiresDeployment || !value.includes(ENV_MASK)));
+  if (saved.requiresDeployment || saved.project.awsRelease?.kind === "compose") return {};
   if (!input.containerId)
     throw new AppError(
       "Check the running service before recovering its environment.",
@@ -392,6 +419,7 @@ export async function mergeServiceEnvVars(
         );
       return {
         key: row.key,
+        ...(value === null && prior?.externalSecret && { externalSecret: prior.externalSecret }),
         value: value === null ? prior!.value : encrypt(value),
         isSecret:
           row.isSecret ??

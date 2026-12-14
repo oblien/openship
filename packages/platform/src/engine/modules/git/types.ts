@@ -11,7 +11,7 @@ import type {
   GitWorkflowSource,
 } from "./capabilities";
 
-import type { GitRepositoryRef } from "@repo/core";
+import type { GitBuildCheckout, GitRepositoryRef } from "@repo/core";
 export type { GitRepositoryRef } from "@repo/core";
 
 export interface GitReadOptions {
@@ -142,6 +142,12 @@ export interface GitProvider {
   readonly connections: GitProviderConnections;
   /** A supported optimization, not an inference from the presence of a repo owner. */
   readonly preferTargetClone: boolean;
+  buildCheckout?(options: Pick<GitCloneOptions, "ctx" | "projectId" | "repoUrl" | "installationId"> & {
+    owner: string;
+    repo: string;
+    commit: string;
+    signal: AbortSignal;
+  }): Promise<GitBuildCheckout>;
   openCloneRelay?(options: {
     serverId: string;
     executor: import("@repo/adapters").CommandExecutor;

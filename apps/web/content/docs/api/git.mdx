@@ -4,11 +4,15 @@ description: Shared repository operations for connected Git providers.
 ---
 
 The `git` collection uses a provider ID for browsing, detection and reviewed source changes.
-Use `github` for GitHub or `gitlab` for GitLab.com. Both support repository browsing, stack detection, cloning and push deployments. GitLab supports OAuth, access tokens and the local GitLab CLI through [workspace connections](/docs/api/credentials). GitHub App installation, OAuth and device login are documented in the [GitHub API](/docs/api/github).
+Use `github` for GitHub, `gitlab` for GitLab, or `gitea` for Gitea. All three support repository browsing, stack detection, cloning and push deployments. GitLab supports OAuth, access tokens and the local GitLab CLI through [workspace connections](/docs/api/credentials). GitHub App installation, OAuth and device login are documented in the [GitHub API](/docs/api/github).
 
-Open **Settings → Git → GitLab** or **New Project → Repositories → GitLab → Connect GitLab**. Choose browser authorization or enter a personal, group or project access token. Read-only tokens need `read_api` and `read_repository`. Automatic deployments require `api`, permission to manage project webhooks and a reachable webhook endpoint.
+Open **Settings → Git → GitLab** or **New Project → Repositories → GitLab → Connect GitLab**. Choose browser authorization for GitLab.com or enter a personal, group or project access token. For self-managed GitLab, enter the HTTPS instance origin in **GitLab URL**. Signed push deployments on self-managed instances require GitLab 19.1 or later. Read-only tokens need `read_api` and `read_repository`. Automatic deployments require `api`, permission to manage project webhooks and a reachable webhook endpoint.
 
-To enable browser authorization, register a confidential GitLab OAuth application with the exact dashboard origin followed by `/connections/callback`. Select `api` and `read_repository`. Set `OPENSHIP_CONNECTION_GITLAB_CLIENT_ID` and `OPENSHIP_CONNECTION_GITLAB_CLIENT_SECRET` on the OpenShip API and restart it.
+For Gitea, choose **Gitea** in the same picker and enter the HTTPS instance origin and an access token. Select `read:user` and `read:repository`. Auto Deploy also needs `write:repository`, repository administrator access and a reachable webhook URL.
+
+Pass the `owner` returned by the repository list to subsequent operations. For example, the `team/api` repository on `https://git.example.com:8443` has the owner `@git.example.com:8443/team`. This keeps identically named repositories on different instances distinct.
+
+To enable browser authorization on GitLab.com, register a confidential GitLab OAuth application with the exact dashboard origin followed by `/connections/callback`. Select `api` and `read_repository`. Set `OPENSHIP_CONNECTION_GITLAB_CLIENT_ID` and `OPENSHIP_CONNECTION_GITLAB_CLIENT_SECRET` on the OpenShip API and restart it.
 
 Desktop opens authorization in the system browser. Select **Return to OpenShip Desktop** after authorizing.
 

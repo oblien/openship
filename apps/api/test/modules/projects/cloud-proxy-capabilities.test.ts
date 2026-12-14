@@ -40,7 +40,7 @@ import {
   updateProject,
 } from "@repo/platform/engine/modules/projects/project-crud.service";
 import {
-  assertCloudRoutingCapabilities,
+  assertDestinationRoutingCapabilities,
   assertProjectRoutingCapabilities,
 } from "@repo/platform/engine/modules/projects/project-routing-capabilities";
 
@@ -161,10 +161,20 @@ describe("Cloud proxy capability at project write boundaries", () => {
 
   it("rejects every nonempty proxy object, including explicit false, while preserving selfhost", () => {
     for (const proxy of [{ gzip: false }, { clientMaxBodySize: "50m" }, { http2: true }]) {
-      expect(() => assertCloudRoutingCapabilities({ proxy }, true)).toThrow(
+      expect(() => assertDestinationRoutingCapabilities({ proxy }, { deployTarget: "cloud" })).toThrow(
         expect.objectContaining(refusal),
       );
-      expect(() => assertCloudRoutingCapabilities({ proxy }, false)).not.toThrow();
+      expect(() => assertDestinationRoutingCapabilities({ proxy }, { deployTarget: "server" })).not.toThrow();
     }
+  });
+
+  it("rejects a cluster proxy edit while accepting ordinary routing rules and legacy removals", async () => {
+    const project = { ...base, workspaceId: null, clusterId: "cluster-1" };
+    h.project.mockResolvedValue(project);
+    await expect(updateProject(base.id, { routingConfig }, base.organizationId))
+      .rejects.toMatchObject({ code: "EDGE_PROXY_SETTINGS_UNSUPPORTED" });
+    expect(h.update).not.toHaveBeenCalled();
+    await expect(assertProjectRoutingCapabilities(project, { cleanUrls: true })).resolves.toBeUndefined();
+    await expect(assertProjectRoutingCapabilities({ ...project, routingConfig }, {})).resolves.toBeUndefined();
   });
 });

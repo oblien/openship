@@ -30,7 +30,7 @@ export function MailServer() {
             ))}
           </ul>
           <div className="ms-actions">
-            <Link href="/mail" className="th-btn rounded-full px-6 py-3 text-[14px]">
+            <Link href="/email" className="th-btn rounded-full px-6 py-3 text-[14px]">
               {copy("Explore Mail")}
               <ArrowRight className="size-4" aria-hidden="true" />
             </Link>

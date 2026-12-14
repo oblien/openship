@@ -26,6 +26,7 @@ import { getOblienClient } from "./oblien-client";
 import { ensureLinkedCloudServer } from "./cloud/server-connection";
 import { createProvisionLock } from "./provision-lock";
 import {
+  assertCloudCanDeploy,
   assertCloudCanSpend,
   syncOblienEntitlement,
 } from "../modules/billing/billing-oblien-quota";
@@ -44,11 +45,15 @@ export async function findOwnedDockerWorkspace(
   ownerWorkspaceId: string,
   namespace: string,
 ) {
+  return findOwnedWorkspaceBySlug(client, workspaceSlug(ownerWorkspaceId), namespace);
+}
+
+export async function findOwnedWorkspaceBySlug(client: Oblien, slug: string, namespace: string) {
   let found: Awaited<ReturnType<typeof client.vms.get>> | undefined;
   for (let page = 1; ; page++) {
     const result = await client.vms.list({ page, limit: 100 });
     const matches = result.vms.filter(
-      (item) => item.slug === workspaceSlug(ownerWorkspaceId) && item.namespace === namespace,
+      (item) => item.slug === slug && item.namespace === namespace,
     );
     for (const workspace of matches) {
       if (found && found.id !== workspace.id)
@@ -303,7 +308,9 @@ async function ensureDockerHost(
       );
     }
     if (managed.remote) throw new AppError("A Cloud server cannot delegate its subscription", 409, "CLOUD_SERVER_LINK_INVALID");
-    await assertCloudCanSpend(input.organizationId, managed.id);
+    if (existing?.state === "ready" && existing.workspaceId)
+      await assertCloudCanDeploy(input.organizationId, managed.id, existing.workspaceId);
+    else await assertCloudCanSpend(input.organizationId, managed.id);
     const { client, namespace } = await getNamespaceClient(input.organizationId, managed.id);
     const requested =
       existing?.resources ??

@@ -1,5 +1,5 @@
 import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
-import { openSync, writeSync, closeSync, readFileSync, readlinkSync, unlinkSync, statSync } from "fs";
+import { constants, openSync, writeSync, closeSync, readFileSync, readlinkSync, unlinkSync, statSync } from "fs";
 import { dirname, basename, join } from "path";
 import { hostname } from "os";
 import { spawnSync } from "child_process";
@@ -16,8 +16,7 @@ import { randomUUID } from "node:crypto";
  *
  *   - acquisition is atomic (`open(..., "wx")` / O_EXCL) so exactly one process
  *     can ever hold the dir — no concurrent-open corruption is possible;
- *   - on Linux a kernel file lock preserves exclusion across PID namespaces
- *     and releases automatically after a crash;
+ *   - a kernel file lock on Linux and macOS releases automatically after a crash;
  *   - lock files are siblings of the data dir; acquisition never modifies
  *     cluster data.
  */
@@ -98,10 +97,12 @@ interface LockRecord {
   /** Stable machine UUID — the real identity check. Absent in pre-fix locks. */
   machineId?: string;
   ownerId?: string;
-  /** Linux boot ID + kernel start ticks. Absent in legacy/non-Linux locks. */
+  /** Boot session and process start identity, where available. */
   processStart?: string;
-  /** Written only while this owner holds the Linux kernel guard. */
-  kernelLock?: true;
+  /** true is the existing Linux flock record format. */
+  kernelLock?: true | "darwin";
+  /** On macOS only children of the same dev watcher may request a handoff. */
+  watchParentPid?: number;
   /** PIDs are comparable only within the same Linux PID namespace. */
   pidNamespace?: string;
 }
@@ -172,7 +173,8 @@ function readLock(lockPath: string): LockRecord | "unreadable" | "initializing" 
         machineId: typeof parsed.machineId === "string" ? parsed.machineId : undefined,
         ownerId: typeof parsed.ownerId === "string" ? parsed.ownerId : undefined,
         processStart: typeof parsed.processStart === "string" ? parsed.processStart : undefined,
-        kernelLock: parsed.kernelLock === true ? true : undefined,
+        kernelLock: parsed.kernelLock === true || parsed.kernelLock === "darwin" ? parsed.kernelLock : undefined,
+        watchParentPid: typeof parsed.watchParentPid === "number" ? parsed.watchParentPid : undefined,
         pidNamespace: typeof parsed.pidNamespace === "string" ? parsed.pidNamespace : undefined,
       };
     }
@@ -197,6 +199,18 @@ function isProcessAlive(pid: number): boolean {
 }
 
 function readProcessStart(pid: number): string | undefined {
+  if (process.platform === "darwin") {
+    const boot = spawnSync("/usr/sbin/sysctl", ["-n", "kern.bootsessionuuid"], {
+      encoding: "utf8", timeout: 2000,
+    });
+    const start = spawnSync("/bin/ps", ["-p", String(pid), "-o", "ppid=,lstart="], {
+      encoding: "utf8", timeout: 2000, env: { ...process.env, LC_ALL: "C", TZ: "UTC" },
+    });
+    const bootId = boot.stdout?.trim();
+    const started = start.stdout?.trim();
+    return boot.status === 0 && start.status === 0 && bootId && started
+      ? `${bootId}:${started}` : undefined;
+  }
   if (process.platform !== "linux") return undefined;
   try {
     const bootId = readFileSync(
@@ -222,7 +236,16 @@ function readProcessStart(pid: number): string | undefined {
   }
 }
 
-function isLockHolderAlive(holder: LockRecord): boolean {
+function canSignalLockHolder(holder: LockRecord, lockPath: string): boolean {
+  if (process.platform === "darwin") {
+    if (holder.kernelLock !== "darwin" || holder.watchParentPid !== process.ppid ||
+        !holder.ownerId || !holder.processStart) return false;
+    // The predecessor can release the database and remain alive during shutdown.
+    // Recheck the record and OS identity before each signal, including escalation.
+    const current = readLock(lockPath);
+    return typeof current === "object" && current.ownerId === holder.ownerId &&
+      readProcessStart(holder.pid) === holder.processStart;
+  }
   if (!isProcessAlive(holder.pid)) return false;
   if (!holder.processStart) return true;
   const currentStart = readProcessStart(holder.pid);
@@ -246,6 +269,17 @@ function pidNamespace(): string | undefined {
  * Keep this sidecar inode forever: unlinking it could give peers different locks.
  */
 function tryKernelLock(lockPath: string): number | "busy" | undefined {
+  if (process.platform === "darwin") {
+    // Darwin's <sys/fcntl.h> O_EXLOCK isn't exported by node:fs. open(2)
+    // atomically locks this stable inode until the descriptor is closed.
+    const O_EXLOCK = 0x20;
+    try {
+      return openSync(`${lockPath}.guard`, constants.O_RDWR | constants.O_CREAT | constants.O_NONBLOCK | O_EXLOCK, 0o600);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "EAGAIN") return "busy";
+      throw error;
+    }
+  }
   if (process.platform !== "linux") return undefined;
   const fd = openSync(`${lockPath}.guard`, "a", 0o600);
   let acquired = false;
@@ -311,7 +345,9 @@ export function createPgliteLock(options: { registerExitHook?: boolean; ownerId?
         host: hostname(),
         ownerId,
         processStart: readProcessStart(process.pid),
-        ...(kernelFd !== undefined ? { kernelLock: true as const, pidNamespace: pidNamespace() } : {}),
+        kernelLock: kernelFd === undefined ? undefined : process.platform === "darwin" ? "darwin" : true,
+        pidNamespace: kernelFd !== undefined ? pidNamespace() : undefined,
+        watchParentPid: process.platform === "darwin" && isDevWatchReload() ? process.ppid : undefined,
         // Only persist a STABLE machine UUID. If we couldn't read one, omit it —
         // the lock then reads as "pre-fix" and gets same-machine pid-liveness
         // treatment instead of a volatile hostname masquerading as identity.
@@ -328,7 +364,7 @@ export function createPgliteLock(options: { registerExitHook?: boolean; ownerId?
   function registerExitHook(): void {
     if (!options.registerExitHook || exitHookRegistered) return;
     exitHookRegistered = true;
-    // Linux keeps its descriptor until the kernel closes it at actual process
+    // Keep the descriptor until the kernel closes it at actual process
     // exit: later exit listeners may still touch the database. Explicit close
     // releases it normally; an unclosed owner leaves a reclaimable marked record.
     process.once("exit", () => {
@@ -439,7 +475,9 @@ export function createPgliteLock(options: { registerExitHook?: boolean; ownerId?
         );
       }
 
-      if (!kernelBusy && (holder.kernelLock ? kernelFd !== undefined : !isProcessAlive(holder.pid))) {
+      const haveOwnerGuard = kernelFd !== undefined &&
+        holder.kernelLock === (process.platform === "darwin" ? "darwin" : true);
+      if (!kernelBusy && (holder.kernelLock ? haveOwnerGuard : !isProcessAlive(holder.pid))) {
         // A marked owner held this same guard for its entire lifetime. Acquiring
         // it proves the old owner released it, regardless of PID reuse/namespaces.
         // Unmarked/legacy owners retain conservative PID-only protection.
@@ -452,11 +490,10 @@ export function createPgliteLock(options: { registerExitHook?: boolean; ownerId?
       // on its own — so waiting only stalls then fails on every save. Take over:
       // terminate the stale holder (SIGTERM → brief grace → SIGKILL) and reclaim.
       // Done ONCE; if it can't be killed (e.g. pid not ours) we fall through to
-      // the wait/error path. Linux process identity also stops escalation if the
-      // PID is reused while waiting; legacy/non-Linux locks use PID liveness.
+      // the wait/error path. Recheck ownership during escalation.
       const samePidNamespace = process.platform !== "linux" ||
         (holder.pidNamespace !== undefined && holder.pidNamespace === pidNamespace());
-      if (canTakeover && samePidNamespace && holder.pid !== process.pid && !takeoverAttempted && isLockHolderAlive(holder)) {
+      if (canTakeover && samePidNamespace && holder.pid !== process.pid && !takeoverAttempted && canSignalLockHolder(holder, lockPath)) {
         takeoverAttempted = true;
         errorDiagnostics.warn("db/pglite-lock",
           `[db] lock held by pid ${holder.pid}; taking over (dev --watch reload) — ` +
@@ -469,8 +506,8 @@ export function createPgliteLock(options: { registerExitHook?: boolean; ownerId?
           /* already gone / not ours — the loop below re-evaluates */
         }
         const graceUntil = Date.now() + DEV_LOCK_TAKEOVER_GRACE_MS;
-        while (isLockHolderAlive(holder) && Date.now() < graceUntil) await sleep(150);
-        if (isLockHolderAlive(holder)) {
+        while (canSignalLockHolder(holder, lockPath) && Date.now() < graceUntil) await sleep(150);
+        if (canSignalLockHolder(holder, lockPath)) {
           try {
             process.kill(holder.pid, "SIGKILL");
           } catch (diagnosticFailure) {
@@ -478,7 +515,7 @@ export function createPgliteLock(options: { registerExitHook?: boolean; ownerId?
             /* already gone */
           }
           const hardUntil = Date.now() + DEV_LOCK_HARD_KILL_MS;
-          while (isLockHolderAlive(holder) && Date.now() < hardUntil) await sleep(100);
+          while (canSignalLockHolder(holder, lockPath) && Date.now() < hardUntil) await sleep(100);
         }
         // Re-loop: a clean SIGTERM exit already removed the lock (its exit hook),
         // and a SIGKILL leaves a dead-pid lock the next iteration reclaims.

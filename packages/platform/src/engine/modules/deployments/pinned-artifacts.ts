@@ -58,6 +58,7 @@ export interface PinnedArtifactSnapshot extends SnapshotClassInput {
   forcePullImages?: boolean;
   securityApproval?: unknown;
   completedBuildArtifacts?: unknown;
+  rollbackSecretSourceId?: string;
   retryBuildFromDeploymentId?: string;
   roleConfiguration?: unknown;
   webOwnerDeploymentId?: string;
@@ -150,6 +151,7 @@ export function withoutPinnedArtifacts<T extends PinnedArtifactSnapshot>(snapsho
     forcePullImages: _forcePull,
     securityApproval: _securityApproval,
     completedBuildArtifacts: _completedArtifacts,
+    rollbackSecretSourceId: _rollbackSecretSource,
     retryBuildFromDeploymentId: _retryBuild,
     capacityAdjustment: _capacityAdjustment,
     roleConfiguration: _roleConfiguration,

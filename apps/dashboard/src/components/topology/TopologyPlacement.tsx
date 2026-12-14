@@ -6,6 +6,7 @@ import dynamic from "next/dynamic";
 import { useId, useState } from "react";
 import { FeatureIllustration } from "@repo/ui/illustrations";
 import { Modal } from "@/components/ui/Modal";
+import { useI18n, interpolate } from "@/components/i18n-provider";
 import { useDialogFocus } from "@/hooks/useDialogFocus";
 import { ProjectMigrationCard } from "@/components/migration/ProjectMigrationCard";
 import { invalidateProjectCaches } from "@/hooks/useProjectEndpoints";
@@ -18,14 +19,19 @@ const ServerMigrationWizard = dynamic(
       (module) => module.ServerMigrationWizard,
     ),
   {
-    loading: () => (
-      <div role="status" className="flex items-center gap-2 p-6 text-sm text-muted-foreground">
-        <UiIcon name="spinner" className="size-4 animate-spin" />
-        Loading migration…
-      </div>
-    ),
+    loading: () => <MigrationLoading />,
   },
 );
+
+function MigrationLoading() {
+  const { t } = useI18n();
+  return (
+    <div role="status" className="flex items-center gap-2 p-6 text-sm text-muted-foreground">
+      <UiIcon name="spinner" className="size-4 animate-spin" />
+      {t.topology.placement.loadingMigration}
+    </div>
+  );
+}
 
 /** An entry point into migration, not a separate placement implementation. */
 export function TopologyPlacement({
@@ -41,6 +47,8 @@ export function TopologyPlacement({
   existingRunId?: string;
   onClose: () => void;
 }) {
+  const { t } = useI18n();
+  const text = t.topology.placement;
   const [runId, setRunId] = useState(existingRunId);
   const titleId = useId();
   const close = () => {
@@ -78,13 +86,14 @@ export function TopologyPlacement({
           <div className="min-w-0 space-y-1.5">
             <h2 id={titleId} className="text-2xl font-medium">
               {service
-                ? `Duplicate ${service.name}`
+                ? interpolate(text.duplicateService, { name: service.name })
                 : intent === "copy"
-                  ? "Duplicate environment"
-                  : "Move environment"}
+                  ? text.duplicateEnvironment
+                  : text.moveEnvironment}
             </h2>
             <p className="text-sm leading-relaxed text-muted-foreground">
-              {project.name} · {project.environmentName || project.environmentType || "Production"}
+              {project.name} ·{" "}
+              {project.environmentName || project.environmentType || text.production}
             </p>
           </div>
         </div>

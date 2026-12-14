@@ -42,6 +42,7 @@ vi.mock("@repo/platform/engine/lib/oblien-client", () => ({
     assertResellerSupport: provider.support,
     assertMonthlyCapacitySupport: provider.monthlySupport,
     getCheckout: provider.checkoutStatus,
+    getPendingCapacityCheckout: async () => ({ pendingCheckout: null }),
     getCatalog: provider.catalog,
     getEntitlement: provider.entitlement,
     getBalance: provider.balance,
@@ -141,7 +142,7 @@ beforeEach(() => {
     provider.limits.set(slug, resource_limits);
     return { data: { id: slug, slug, resource_limits } };
   });
-  provider.checkoutStatus.mockResolvedValue({ checkout: { status: "open", fulfilled: false } });
+  provider.checkoutStatus.mockResolvedValue({ checkout: { status: "open", paymentStatus: "unpaid", fulfilled: false } });
   provider.checkout.mockResolvedValue({ success: true, url: "https://checkout.stripe.com/private-session", checkoutId: "cs_test" });
   provider.entitlement.mockImplementation(async (namespace) => ({
     success: true, namespace, tierId: provider.subscriptions.get(namespace)?.tierId ?? null, status: provider.subscriptions.has(namespace) ? "active" : "credit_exhausted",
@@ -615,6 +616,65 @@ describe("billing through the same SDK and HTTP application operations", () => {
     for (const [input] of provider.checkout.mock.calls) {
       expect(input.offer.resourceLimits).toEqual({ max_workspaces: 1, max_vcpus: 8, max_ram_mb: 32768, max_disk_gb: 600, max_total_vcpus: 8, max_total_ram_mb: 32768, max_total_disk_gb: 600 });
     }
+  });
+
+  describe("organization checkout admission", () => {
+    async function setup() {
+      const owner = await seedOwner();
+      const first = await billingWorkspace(owner);
+      const second = await repos.cloudWorkspace.create({ organizationId: owner.orgId, name: "Staging" });
+      const { native, remote } = await clients(owner);
+      const plan = { planTierId: "starter", interval: "monthly" } as const;
+      return {
+        first,
+        second,
+        remote,
+        buyFirst: () => native.createSubscription({ ...plan, workspaceId: first.id, idempotencyKey: "checkout-production" }),
+        buySecond: () => remote.createSubscription({ ...plan, workspaceId: second.id, idempotencyKey: "checkout-staging" }),
+      };
+    }
+
+    it("admits only one of two concurrent purchases across the SDK and HTTP", async () => {
+      const { buyFirst, buySecond, remote } = await setup();
+      const outcomes = await Promise.allSettled([buyFirst(), buySecond()]);
+      expect(outcomes.map(result => result.status).sort()).toEqual(["fulfilled", "rejected"]);
+      expect(outcomes.find(result => result.status === "rejected")).toMatchObject({
+        reason: { code: "CLOUD_ORGANIZATION_CHECKOUT_PENDING" },
+      });
+      expect(provider.checkout).toHaveBeenCalledOnce();
+      const { items } = await remote.listCheckouts();
+      expect(items).toHaveLength(1);
+      expect(items[0]).toMatchObject({ checkoutId: "cs_test", state: "open" });
+    });
+
+    it.each([
+      { status: "expired", fulfilled: false },
+      { status: "complete", fulfilled: true },
+    ])("allows another purchase after $status without modifying the earlier receipt", async (checkout) => {
+      const { first, buyFirst, buySecond } = await setup();
+      await buyFirst();
+      const receipt = (await repos.cloudWorkspace.findById(first.id))!.pendingCheckouts;
+      provider.checkoutStatus.mockResolvedValueOnce({ checkout });
+      await expect(buySecond()).resolves.toHaveProperty("checkoutUrl");
+      expect(provider.checkoutStatus).toHaveBeenCalledWith(first.namespace, "cs_test");
+      expect((await repos.cloudWorkspace.findById(first.id))!.pendingCheckouts).toEqual(receipt);
+    });
+
+    it.each(["unavailable", "processing", "unconfirmed"])("keeps the %s receipt in recovery without replaying it", async (state) => {
+      const { first, second, buyFirst, buySecond, remote } = await setup();
+      if (state === "unconfirmed") {
+        provider.checkout.mockRejectedValueOnce(new Error("Lost response"));
+        await expect(buyFirst()).rejects.toThrow();
+      } else {
+        await buyFirst();
+        if (state === "unavailable") provider.checkoutStatus.mockRejectedValue(new Error("Provider unavailable"));
+        else provider.checkoutStatus.mockResolvedValue({ checkout: { status: "complete", fulfilled: false } });
+      }
+      await expect(buySecond()).rejects.toMatchObject({ code: "CLOUD_ORGANIZATION_CHECKOUT_PENDING" });
+      expect((await repos.cloudWorkspace.findById(second.id))!.namespace).toBeNull();
+      expect((await remote.listCheckouts()).items).toMatchObject([{ server: { id: first.id }, state }]);
+      expect(provider.checkout).toHaveBeenCalledOnce();
+    });
   });
 
   it("still refuses checkout when the customer's subscription cannot be verified", async () => {

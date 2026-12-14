@@ -1,0 +1,24 @@
+{
+  "resourcePicker": {
+    "service": "服务",
+    "serviceDescription": "在此项目的服务器上部署应用、工作进程或服务。",
+    "database": "数据库",
+    "databaseDescription": "在集群上运行 PostgreSQL 或 Redis，并提供复制和备份。",
+    "sharedFiles": "共享文件",
+    "sharedFilesDescription": "供每个应用实例使用的共享文件夹。",
+    "addResource": "添加资源",
+    "closeAddResource": "关闭添加资源",
+    "chooseResource": "选择要添加到此项目的资源。"
+  },
+  "placement": {
+    "loadingMigration": "正在加载迁移…",
+    "duplicateService": "复制 {name}",
+    "duplicateEnvironment": "复制环境",
+    "moveEnvironment": "迁移环境",
+    "production": "生产环境"
+  },
+  "scalingSetup": {
+    "unavailable": "此实例无法使用扩缩容。",
+    "readinessChanged": "扩缩容就绪状态已改变。请刷新设置后继续。"
+  }
+}

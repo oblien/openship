@@ -23,10 +23,10 @@ import {
   type KubernetesObject,
 } from "@repo/adapters";
 import { allocateClusterRuntimeRanges } from "@repo/core";
+import { buildTestEdgeImage } from "./build-test-edge-image";
 import { freePort } from "./free-port";
 export { freePort } from "./free-port";
 
-const REPO = join(import.meta.dirname, "../../../..");
 export const SCALING_K3S_IMAGE = "rancher/k3s:v1.36.4-k3s1";
 export const SCALING_APP_IMAGE = "node:22-alpine";
 export const REGISTRY_USER = "openship-e2e";
@@ -397,27 +397,7 @@ export class ScalingLab {
     // service is out of scope (the fixture domain deliberately uses HTTP).
     console.info("[scaling-e2e] Nodes are ready. Building the shipped OpenShip Edge image.");
     this.edgeImage = `openship-e2e:${this.id}-edge`;
-    const build = await this.docker.buildImage(
-      {
-        context: REPO,
-        src: [
-          "apps/edge/Dockerfile",
-          "apps/edge/nginx.conf",
-          "packages/adapters/src/infra/lua",
-          "apps/api/assets/geoip/GeoLite2-Country.mmdb",
-        ],
-      },
-      { dockerfile: "apps/edge/Dockerfile", t: this.edgeImage },
-    );
-    await new Promise<void>((resolve, reject) =>
-      this.docker.modem.followProgress(
-        build,
-        (error) => (error ? reject(error) : resolve()),
-        (event: { stream?: string }) => {
-          if (event.stream?.trim()) console.info(`[scaling-e2e:edge] ${event.stream.trim()}`);
-        },
-      ),
-    );
+    await buildTestEdgeImage(this.docker, this.edgeImage);
     const edge = await this.container({
       name: `${this.id}-edge`,
       Image: this.edgeImage,

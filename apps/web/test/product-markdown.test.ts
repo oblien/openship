@@ -75,6 +75,13 @@ describe("public product content", () => {
         expect(text.indexOf(copy("Why choose OpenShip"))).toBeLessThan(
           text.indexOf(copy("Where {name} fits", { name: comparisonName(item, copy) })),
         );
+        if (item.choose) {
+          const answer = text.indexOf(copy(item.choose.provider));
+          expect(answer).toBeGreaterThan(0);
+          expect(answer).toBeLessThan(text.indexOf(copy("Why choose OpenShip")));
+          expect(text).toContain(copy(item.choose.openship));
+          expect(text).toContain(copy(item.choose.both));
+        }
       }
     });
   }

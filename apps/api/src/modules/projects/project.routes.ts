@@ -25,6 +25,8 @@ import {
   RouteRuleInputSchema,
   RouteProtectionInputSchema,
   ConnectProjectDomainInputSchema,
+  ProjectHostingPaths,
+  ProjectRoutingSchemas,
   SourceScanOptionsSchema,
   UpdateCloneTokenSchema,
   ProjectClusterSchemas,
@@ -33,6 +35,8 @@ import {
   CreateProjectBody,
   EnsureProjectBody,
   FolderSessionBody,
+  SourceFilesBody,
+  MAX_SOURCE_FILES_BODY_BYTES,
   UpdateProjectBody,
   CreateProjectEnvironmentBody,
   MergeEnvVarsBody,
@@ -169,6 +173,7 @@ r.post(
     mcp: {
       description:
         "Create an edge traffic rule for this project, optionally scoped to a domain or path. A rule can block live traffic; read the existing rules before changing access.",
+      destructive: true,
     },
   },
   routeRules.createRouteRule,
@@ -180,7 +185,8 @@ r.patch(
     auditHandledByOperation: true,
     mcp: {
       description:
-        "Update this project’s edge traffic rule. Supply the complete replacement rule spec when changing it; omitted top-level fields are preserved.",
+        "Update this project’s edge traffic rule. Changes can block live traffic or remove access restrictions. Supply the complete replacement rule spec when changing it; omitted top-level fields are preserved.",
+      destructive: true,
     },
     body: RouteRuleInputSchema,
   },
@@ -216,8 +222,28 @@ r.get(
  * Browser-based folder deploy for clients with no filesystem-shared API.
  * `session` returns an authenticated upload target for private source staging.
  * Builds transfer that source to the selected connected or managed server. The
- * binary /folder/upload route is excluded from MCP (see mcp-tools). */
+ * binary /folder/upload route is excluded from MCP; /folder/files accepts JSON. */
 // Session, upload and scan share the same path on SaaS and self-hosted installs.
+r.post(
+  "/folder/files",
+  {
+    tag: "project:write",
+    collection: true,
+    collectionProject: true,
+    auditHandledByOperation: true,
+    body: SourceFilesBody,
+    bodyValidatedByOperation: true,
+    mcp: {
+      description:
+        "Stage source code directly through MCP or HTTP without Git or a separate uploader. Send files as an object mapping relative POSIX paths to UTF-8 contents (4MB maximum JSON body). Returns an already-uploaded sessionId; continue with folder/scan, projects/ensure (gitProvider:'upload', uploadSessionId, explicit projectId), then deployments/build/access. A credential limited to its own projects must create the project first and pass projectId. For larger trees or binary files use folder/session and an authenticated archive upload. No controller filesystem paths are accepted.",
+    },
+  },
+  bodyLimit({
+    maxSize: MAX_SOURCE_FILES_BODY_BYTES,
+    onError: (c) => c.json({ error: "Source files exceed the 4MB JSON limit. Use an archive upload.", code: "PAYLOAD_TOO_LARGE" }, 413),
+  }),
+  folder.stageFiles,
+);
 r.post(
   "/folder/session",
   {
@@ -229,7 +255,7 @@ r.post(
     bodyValidatedByOperation: true,
     mcp: {
       description:
-        "Open a folder-upload session for projectId. Credentials limited to their own projects must create a project first and pass its id; omitting projectId requires wildcard project write access. Returns upload = { url, absoluteUrl, method, headers, requiresAuth }. An authenticated HTTP uploader must POST the gzipped tarball with the returned headers and the same API credential. Binary upload is not an MCP tool and MCP does not expose its OAuth bearer. For a folder on the desktop controller's machine, use projects/import with localPath instead. After upload: folder/scan → projects/ensure (explicit projectId) → deployments/build/access.",
+        "Open a folder-upload session for projectId. Credentials limited to their own projects must create a project first and pass its id; omitting projectId requires wildcard project write access. Returns upload = { url, absoluteUrl, method, headers, requiresAuth }. An authenticated HTTP uploader must POST the gzipped tarball with the returned headers and the same API credential. Binary upload is not an MCP tool and MCP does not expose its OAuth bearer. To send UTF-8 source files directly through MCP, use folder/files instead. For a folder on the desktop controller's machine, use projects/import with localPath instead. After upload: folder/scan → projects/ensure (explicit projectId) → deployments/build/access.",
     },
   },
   folder.createSession,
@@ -245,7 +271,7 @@ r.post(
     bodyValidatedByOperation: true,
     mcp: {
       description:
-        "Folder-upload deploy — STEP 2/4. Run AFTER the tarball is uploaded. Detects the uploaded source's framework/build config (stack, packageManager, install/build/start commands, outputDirectory, productionPaths, port) and, for a docker-compose folder, the `services` array. Body may be empty ({}). Feed the result into projects/ensure (STEP 3) — including `services` verbatim when present.",
+        "Folder-upload deploy — STEP 2/4. Run AFTER staging source with folder/files or uploading the tarball. Detects the uploaded source's framework/build config (stack, packageManager, install/build/start commands, outputDirectory, productionPaths, port) and, for a docker-compose folder, the `services` array. Body may be empty ({}). Feed the result into projects/ensure (STEP 3) — including `services` verbatim when present.",
     },
   },
   folder.scanSession,
@@ -292,6 +318,7 @@ r.get(
   "/home",
   {
     tag: "project:list",
+    filteredProjectList: true,
     mcp: {
       description:
         "Read the combined local and connected-Cloud project overview, including project groups and hosting location. Individual operations still enforce each project’s scope.",
@@ -318,6 +345,7 @@ r.get(
   "/",
   {
     tag: "project:list",
+    filteredProjectList: true,
     mcp: { description: "List projects in the org." },
     query: ListProjectsSchema,
   },
@@ -365,7 +393,7 @@ r.delete(
     tag: "project:admin",
     mcp: {
       description:
-        "Delete this project and its owned deployment resources. Inspect deletion-preview first. Volumes are preserved unless query.wipeVolumes is explicitly true; force-orphan and record-only options can leave remote resources behind.",
+        "Delete this project and its owned deployment resources. Inspect deletion-preview first. Volumes are preserved unless query.wipeVolumes is explicitly true; force-orphan and record-only options can leave remote resources behind. Set deleteDnsRecords to true to remove Openship-managed routing and verification records for custom domains. Record-only deletion preserves DNS.",
     },
     query: RemoveProjectSchema,
   },
@@ -544,7 +572,7 @@ r.post(
 /* ─── Environment variables ────────────────────────────────────────────── */
 r.get("/:id/previews", { tag: "project:read", mcp: { description: "List managed pull request previews, URLs, lifecycle state, and configuration." } }, ctrl.listPreviews);
 r.post("/:id/previews", { tag: "project:write", body: ProjectControlSchemas.configurePreviews.input,
-  mcp: { description: "Enable or disable isolated same-repository pull request previews. Preview Environment values are used; disabling cleans up managed previews." },
+  mcp: { description: "Enable or disable isolated same-repository pull request previews. Preview Environment values are used; disabling schedules deletion of managed preview projects, their runtime resources and persistent volumes.", destructive: true },
 }, ctrl.configurePreviews);
 r.post("/:id/build-cache/migration", {
   tag: "project:write", body: ProjectControlSchemas.buildCacheMigration.input,
@@ -561,6 +589,15 @@ r.post("/:id/env/migrate-commands", {
 // project:env_var:* tags required a :envVarId param these routes don't have,
 // so the permission middleware 400'd before the handler. Secret VALUES stay
 // protected by masking in listEnvVars, not by the route tag.
+r.get("/:id/env/external-secrets", {
+  tag: "project:read", query: ProjectControlSchemas.externalSecretOptions.input,
+  mcp: { description: "List secret stores granted to this project environment." },
+}, ctrl.externalSecretOptions);
+r.put("/:id/env/external-secrets", {
+  tag: "project:write", body: ProjectControlSchemas.linkExternalSecret.input, auditHandledByOperation: true,
+  mcp: { description: "Link or unlink a versioned runtime secret. The value stays in the external secret store." },
+}, ctrl.linkExternalSecret);
+
 r.get(
   "/:id/env",
   {
@@ -582,10 +619,25 @@ r.patch(
     // is a 400, not a 500 in the service's data.upserts.map. #231
     body: MergeEnvVarsBody,
     mcp: {
-      description: "Merge env var changes (upserts + deletes); untouched vars are preserved.",
+      description: "Merge project environment changes: upserts overwrite existing values and deletes remove named variables, including secrets. Untouched variables are preserved.",
+      destructive: true,
     },
   },
   ctrl.mergeEnvVars,
+);
+r.post(
+  // GH-1836: real env for the SHARED (project-level) store, named keys only —
+  // the project-level counterpart of services/:serviceId/env-reveal. Same
+  // write-gated bar as PATCH /:id/env; POST keeps key names out of URLs.
+  // No mcp block: revealing secrets stays a dashboard action, off automation.
+  "/:id/env-reveal",
+  {
+    tag: "project:write",
+    auditHandledByOperation: true,
+    mcpExcluded:
+      "Explicit dashboard secret reveal. MCP reads masked project environment and saves named merges without retrieving plaintext.",
+  },
+  ctrl.revealEnv,
 );
 
 /* ─── Per-project clone token (git credential override) ────────────────── */
@@ -739,7 +791,7 @@ r.post(
   {
     tag: "project:write",
     auditHandledByOperation: true,
-    mcp: { description: "Rotate an incoming webhook's token / HMAC secret." },
+    mcp: { description: "Rotate an incoming webhook's token / HMAC secret, immediately invalidating its previous credentials. Update webhook senders to use the returned credentials.", destructive: true },
   },
   incomingWebhooks.rotate,
 );
@@ -792,7 +844,6 @@ r.get(
   "/:id/cluster",
   {
     tag: "project:read",
-    localOnly: true,
     mcp: {
       description:
         "Read the project’s selected cluster, desired replicas, activeDeploymentId, updatedAt and observed pod readiness. Use those exact IDs/timestamps as scaling preconditions. error means runtime observation failed; saved desired replicas are not proof of running replicas.",
@@ -804,7 +855,6 @@ r.get(
   "/:id/cluster/volumes",
   {
     tag: "project:read",
-    localOnly: true,
     mcp: {
       description:
         "List the project's shared volumes, current attachment health and backups. Observe this status after a mutation.",
@@ -816,7 +866,6 @@ r.get(
   "/:id/cluster/volumes/backups",
   {
     tag: "project:read",
-    localOnly: true,
     mcp: {
       description:
         "List project file backups, including archives whose source volume was deleted. Restore a completed archive into a new volume.",
@@ -828,7 +877,6 @@ r.patch(
   "/:id/cluster/volumes/backups",
   {
     tag: "project:write",
-    localOnly: true,
     auditHandledByOperation: true,
     body: ProjectVolumeSchemas.scheduleClusterVolumeBackups.input,
     mcp: {
@@ -842,7 +890,6 @@ r.delete(
   "/:id/cluster/volumes/backups",
   {
     tag: "project:write",
-    localOnly: true,
     auditHandledByOperation: true,
     body: ProjectVolumeSchemas.removeClusterVolumeBackup.input,
     mcp: {
@@ -856,7 +903,6 @@ r.get(
   "/:id/cluster/volumes/stream",
   {
     tag: "project:read",
-    localOnly: true,
     mcpExcluded: "SSE transport for live volume status. Use the JSON list tool over MCP.",
   },
   ctrl.clusterVolumeStream,
@@ -865,7 +911,6 @@ r.post(
   "/:id/cluster/volumes",
   {
     tag: "project:write",
-    localOnly: true,
     auditHandledByOperation: true,
     body: ProjectVolumeSchemas.createClusterVolume.input,
     mcp: {
@@ -879,7 +924,6 @@ r.patch(
   "/:id/cluster/volumes",
   {
     tag: "project:write",
-    localOnly: true,
     auditHandledByOperation: true,
     body: ProjectVolumeSchemas.resizeClusterVolume.input,
     mcp: {
@@ -893,7 +937,6 @@ r.post(
   "/:id/cluster/volumes/backup",
   {
     tag: "project:write",
-    localOnly: true,
     auditHandledByOperation: true,
     body: ProjectVolumeSchemas.backupClusterVolume.input,
     mcp: {
@@ -907,7 +950,6 @@ r.delete(
   "/:id/cluster/volumes",
   {
     tag: "project:write",
-    localOnly: true,
     auditHandledByOperation: true,
     body: ProjectVolumeSchemas.removeClusterVolume.input,
     mcp: {
@@ -921,7 +963,6 @@ r.get(
   "/:id/cluster/databases",
   {
     tag: "project:read",
-    localOnly: true,
     mcp: {
       description:
         "List this project’s managed cluster databases with saved lifecycle progress and connections. Database replication has a separate lifecycle from stateless application replicas.",
@@ -933,7 +974,6 @@ r.get(
   "/:id/cluster/databases/imports",
   {
     tag: "project:read",
-    localOnly: true,
     mcp: {
       description:
         "List completed PostgreSQL and Redis backups eligible for import into a new database on a server cluster. Requires source-project administrator access; returns reviewed backup identities, never archive paths or credentials.",
@@ -945,7 +985,6 @@ r.get(
   "/:id/cluster/databases/stream",
   {
     tag: "project:read",
-    localOnly: true,
     mcpExcluded:
       "SSE transport for live progress. Use the resource’s JSON status/log tools over MCP, or an authenticated HTTP client for streaming.",
   },
@@ -956,7 +995,6 @@ r.post(
   {
     tag: "project:read",
     readOnly: true,
-    localOnly: true,
     body: ProjectDatabaseSchemas.getClusterDatabase.input,
     mcp: {
       description:
@@ -969,7 +1007,6 @@ r.post(
   "/:id/cluster/databases",
   {
     tag: "project:write",
-    localOnly: true,
     auditHandledByOperation: true,
     body: ProjectDatabaseSchemas.createClusterDatabase.input,
     mcp: {
@@ -983,7 +1020,6 @@ r.patch(
   "/:id/cluster/databases",
   {
     tag: "project:write",
-    localOnly: true,
     auditHandledByOperation: true,
     body: ProjectDatabaseSchemas.updateClusterDatabase.input,
     mcp: {
@@ -997,7 +1033,6 @@ r.post(
   "/:id/cluster/databases/retry",
   {
     tag: "project:write",
-    localOnly: true,
     auditHandledByOperation: true,
     body: ProjectDatabaseSchemas.retryClusterDatabase.input,
     mcp: {
@@ -1011,7 +1046,6 @@ r.post(
   "/:id/cluster/databases/backup",
   {
     tag: "project:write",
-    localOnly: true,
     auditHandledByOperation: true,
     body: ProjectDatabaseSchemas.backupClusterDatabase.input,
     mcp: {
@@ -1025,7 +1059,6 @@ r.delete(
   "/:id/cluster/databases",
   {
     tag: "project:write",
-    localOnly: true,
     auditHandledByOperation: true,
     body: ProjectDatabaseSchemas.removeClusterDatabase.input,
     mcp: {
@@ -1039,7 +1072,6 @@ r.post(
   "/:id/cluster/databases/connect",
   {
     tag: "project:write",
-    localOnly: true,
     auditHandledByOperation: true,
     body: ProjectDatabaseSchemas.connectClusterDatabase.input,
     mcp: {
@@ -1053,7 +1085,6 @@ r.patch(
   "/:id/cluster",
   {
     tag: "project:write",
-    localOnly: true,
     auditHandledByOperation: true,
     body: ProjectClusterSchemas.setClusterTarget.input,
     mcp: {
@@ -1067,7 +1098,6 @@ r.post(
   "/:id/cluster/scale",
   {
     tag: "project:write",
-    localOnly: true,
     auditHandledByOperation: true,
     body: ProjectClusterSchemas.scaleClusterWorkload.input,
     mcp: {
@@ -1144,6 +1174,92 @@ r.post(
       "Browser deployment-session handoff. MCP starts deployments through /api/deployments/build/access.",
   },
   ctrl.deploymentSession,
+);
+
+r.post(
+  "/:id" + ProjectHostingPaths.routes,
+  {
+    tag: "project:write",
+    auditHandledByOperation: true,
+    body: ProjectRoutingSchemas.updateHostingRoutes.input,
+    mcp: { description: "Update HTTPS service routes on the active deployment without rebuilding. Confirm changes to public access and supply the current revision when withdrawing access." },
+  },
+  routeRules.updateHostingRoutes,
+);
+r.get(
+  "/:id" + ProjectHostingPaths.topology,
+  {
+    tag: "project:read",
+    mcp: { description: "Inspect the active deployment’s delivery services and public traffic routes." },
+  },
+  routeRules.getDeliveryTopology,
+);
+r.get(
+  "/:id" + ProjectHostingPaths.domains,
+  {
+    tag: "project:read",
+    mcp: { description: "List the active deployment’s hostnames, verification progress and current revision." },
+  },
+  routeRules.getHostingDomains,
+);
+r.post(
+  "/:id" + ProjectHostingPaths.domains,
+  {
+    tag: "project:write",
+    auditHandledByOperation: true,
+    body: ProjectRoutingSchemas.attachHostingDomain.input,
+    mcp: { description: "Attach a hostname through the active hosting provider using the revision from getHostingDomains." },
+  },
+  routeRules.attachHostingDomain,
+);
+r.post(
+  "/:id" + ProjectHostingPaths.primary,
+  {
+    tag: "project:write",
+    auditHandledByOperation: true,
+    body: ProjectRoutingSchemas.setHostingPrimaryDomain.input,
+    mcp: { description: "Set an active hostname as the primary project URL." },
+  },
+  routeRules.setHostingPrimaryDomain,
+);
+r.post(
+  "/:id" + ProjectHostingPaths.detach,
+  {
+    tag: "project:write",
+    auditHandledByOperation: true,
+    body: ProjectRoutingSchemas.detachHostingDomain.input,
+    mcp: { description: "Detach a custom hostname or disable the default address where the active provider supports it." },
+  },
+  routeRules.detachHostingDomain,
+);
+r.post(
+  "/:id" + ProjectHostingPaths.verify,
+  {
+    tag: "project:write",
+    auditHandledByOperation: true,
+    body: ProjectRoutingSchemas.retryHostingDomainVerification.input,
+    mcp: { description: "Retry verification for a previously requested hostname." },
+  },
+  routeRules.retryHostingDomainVerification,
+);
+r.get(
+  "/:id" + ProjectHostingPaths.dns,
+  {
+    tag: "project:read",
+    query: ProjectRoutingSchemas.getHostingDomainDns.input,
+    mcp: { description: "Check DNS for an attached hostname and list available actions." },
+  },
+  routeRules.getHostingDomainDns,
+);
+r.post(
+  "/:id" + ProjectHostingPaths.dns,
+  {
+    tag: "project:write",
+    auditHandledByOperation: true,
+    body: ProjectRoutingSchemas.configureHostingDomainDns.input,
+    mcp: { description: "Create the missing DNS record for an attached hostname in its connected zone." },
+  },
+  routeRules.configureHostingDomainDns,
 );
 
 /* ─── Custom domain ────────────────────────────────────────────────────── */

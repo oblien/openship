@@ -1,3 +1,4 @@
+import { cloudflareDnsEnabled } from "@repo/core";
 import { AppError, generateId, NotFoundError, safeErrorMessage } from "@repo/core";
 import { diagnostics } from "@repo/core/diagnostics";
 import { withErrorContext } from "@repo/core/diagnostics/node";
@@ -25,7 +26,7 @@ import { deferBackgroundWork } from "../../lib/background-work";
 import { withServerInventoryLock } from "../../lib/server-inventory-lock";
 import { assertSelfHosted, assertServerExecution } from "../system/server-access";
 import { authorization } from "../../lib/authorization";
-import { CloudflareIngress } from "./cloudflare";
+import { CloudflareIngress, ingressZoneUnavailableMessage } from "./cloudflare";
 import { manageConnector } from "./connector";
 export const publicConnection = (c: IngressConnection): PublicConnection => ({
   id: c.id,
@@ -57,6 +58,12 @@ async function token(organizationId: string, credentialId: string) {
   const credential = (await listProviderCredentials(organizationId, "cloudflare")).find(
     (c) => c.id === credentialId,
   );
+  if (credential && !cloudflareDnsEnabled(credential.publicFields))
+    throw new AppError(
+      "Connect a Cloudflare token with Tunnel permissions.",
+      409,
+      "INGRESS_CREDENTIAL_REQUIRED",
+    );
   if (!credential?.readable || !credential.secrets.apiToken)
     throw new AppError(
       "Reconnect the saved Cloudflare credential, then retry.",
@@ -270,7 +277,22 @@ export async function disconnect(ctx: ExecutionContext, id: string) {
 export async function getDomain(ctx: ExecutionContext, input: { domainId: string }) {
   await domainOwner(ctx, input.domainId);
   const row = await repos.ingress.forDomain(input.domainId);
-  return row ? publicHostname(row) : null;
+  if (!row) return null;
+  const result = publicHostname(row);
+  if (row.error !== ingressZoneUnavailableMessage(row.hostname)) return result;
+
+  // This settings:read operation can show a credential label. The persisted
+  // error also feeds domain verification and project pending actions.
+  const linked = await repos.ingress.get(ctx.organizationId, row.connectionId);
+  const credential = linked
+    ? await repos.credential.findById(ctx.organizationId, linked.credentialId)
+    : undefined;
+  return credential
+    ? {
+        ...result,
+        error: safeErrorMessage(ingressZoneUnavailableMessage(row.hostname, credential.name)),
+      }
+    : result;
 }
 export async function setDomain(ctx: ExecutionContext, input: IngressDomainInput) {
   assertNativeJobs();

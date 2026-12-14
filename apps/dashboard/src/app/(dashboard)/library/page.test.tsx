@@ -86,10 +86,18 @@ vi.mock("@/lib/api/git", async (original) => ({
   gitApi: () => ({ getUserRepos: h.gitlabRepos }),
 }));
 vi.mock("./components/LocalProjects", () => ({ LocalProjects: () => null }));
-vi.mock("./components/FolderUpload", () => ({ FolderUpload: () => null }));
+vi.mock("./components/FolderUpload", () => ({ FolderUpload: () => <div>Upload source folder</div> }));
 vi.mock("@/components/apps/AppCatalog", () => ({ AppCatalog: () => <div>App catalog</div> }));
 vi.mock("@/components/migration/PlatformMigrationWizard", () => ({
   PlatformMigrationWizard: ({ provider, onBack }: { provider: string; onBack: () => void }) => (
+    <section aria-label={`${provider} import`}>
+      <input aria-label="Connection name" />
+      <button onClick={onBack}>Choose another source</button>
+    </section>
+  ),
+}));
+vi.mock("@/components/migration/ProviderImportWizard", () => ({
+  ProviderImportWizard: ({ provider, onBack }: { provider: string; onBack: () => void }) => (
     <section aria-label={`${provider} import`}>
       <input aria-label="Connection name" />
       <button onClick={onBack}>Choose another source</button>
@@ -160,6 +168,15 @@ async function submitUrl(url: string) {
 }
 
 describe("New Project source actions", () => {
+  it("opens the Cloud folder upload without connecting a Git provider", async () => {
+    h.connected = false;
+    await render();
+    await click("Folder");
+    expect(container.textContent).toContain("Upload source folder");
+    expect(button("Folder").getAttribute("aria-pressed")).toBe("true");
+    expect(h.connect).not.toHaveBeenCalled();
+  });
+
   it("switches providers directly from the connection card and opens the selected provider's settings", async () => {
     await render();
     const sidebar = container.querySelector('aside[aria-label="Connection"]')!;
@@ -180,6 +197,40 @@ describe("New Project source actions", () => {
     expect(sidebar.querySelector("a")?.getAttribute("href")).toBe("/settings?tab=git");
     await click("Repositories");
     expect(button("GitHub").getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("groups the Gitea credential form, GitHub App settings and cloned folders under Self-hosted", async () => {
+    h.selfHosted = true;
+    vi.spyOn(credentialsApi, "providers").mockResolvedValueOnce({ data: [getCredentialProvider("gitea")!] });
+    h.gitlabRepos.mockRejectedValueOnce(new ApiError(409, "Connect", { code: "GIT_CONNECTION_REQUIRED" }));
+    await render();
+    await click("Self-hosted");
+    const sidebar = container.querySelector('aside[aria-label="Connection"]')!;
+    expect(sidebar.querySelector("a")?.getAttribute("href")).toBe("/settings?tab=git&provider=gitea");
+    expect(sidebar.querySelector('a[href$="view=apps"]')?.textContent).toContain("Self-hosted GitHub Apps");
+    expect(document.querySelector("[data-modal-surface]")).toBeNull();
+    await click("Connect Gitea");
+    const modal = document.querySelector("[data-modal-surface]")!;
+    expect(modal.querySelector("h2")?.textContent).toBe("Connect Gitea");
+    expect(modal.querySelector('input[placeholder="https://git.example.com"]')).not.toBeNull();
+    expect(modal.querySelector('input[type="password"]')).not.toBeNull();
+    expect(modal.textContent).not.toContain("GitLab");
+    const cancel = [...modal.querySelectorAll("button")].find((btn) => btn.textContent === "Cancel")!;
+    await act(async () => cancel.click());
+    const custom = [...sidebar.querySelectorAll("button")].find((btn) => btn.textContent?.includes("Custom Git"))!;
+    await act(async () => custom.click());
+    expect(button("Folder").getAttribute("aria-pressed")).toBe("true");
+    expect(h.connect).not.toHaveBeenCalled();
+  });
+
+  it("keeps owner-managed GitHub App setup off Cloud and opens the standard upload for a custom clone", async () => {
+    await render();
+    await click("Self-hosted");
+    const sidebar = container.querySelector("aside")!;
+    expect(sidebar.querySelector('a[href$="view=apps"]')).toBeNull();
+    const custom = [...sidebar.querySelectorAll("button")].find((btn) => btn.textContent?.includes("Custom Git"))!;
+    await act(async () => custom.click());
+    expect(container.textContent).toContain("Upload source folder");
   });
 
   it("opens Apps from the disconnected prompt and transfers focus to its tab", async () => {
@@ -506,10 +557,13 @@ describe("New Project source actions", () => {
     });
   });
 
-  it("rejects URLs outside registered providers", async () => {
+  it.each([
+    "https://example.com/github.com/alice/app",
+    "https://git.example.com/alice/app",
+  ])("rejects %s outside the public Git URL providers", async (url) => {
     await render();
     await click("Git URL");
-    await submitUrl("https://example.com/github.com/alice/app");
+    await submitUrl(url);
     expect(h.push).not.toHaveBeenCalled();
     expect(container.querySelector('[role="alert"]')?.textContent).toContain(
       "valid GitHub or GitLab repository URL",
@@ -531,7 +585,7 @@ describe("New Project source actions", () => {
     await render();
     await click("Import existing project");
     expect(h.href).toBe("/library/migrate");
-    expect(container.textContent).toContain("Where are you moving from?");
+    expect(container.textContent).toContain("Import an existing project");
     const serverSource = Array.from(container.querySelectorAll("button")).find((node) =>
       node.textContent?.includes("Server or Docker"),
     );
@@ -553,7 +607,7 @@ describe("New Project source actions", () => {
     expect(button("GitHub").getAttribute("aria-pressed")).toBe("true");
   });
 
-  it.each(["railway", "vercel"])("opens a direct %s link without GitHub setup", async (provider) => {
+  it.each(["railway", "vercel", "cloudflare", "aws"])("opens a direct %s link without GitHub setup", async (provider) => {
     h.connected = false;
     h.loading = true;
     h.href = `/library/migrate?from=${provider}`;
@@ -569,7 +623,7 @@ describe("New Project source actions", () => {
     expect(draft.value).toBe("My connection");
     await click("Choose another source");
     expect(h.href).toBe("/library/migrate");
-    expect(container.textContent).toContain("Where are you moving from?");
+    expect(container.textContent).toContain("Import an existing project");
   });
 
   it("follows browser source navigation and resets provider-specific drafts", async () => {
@@ -587,14 +641,14 @@ describe("New Project source actions", () => {
     expect(container.querySelector('[aria-label="railway import"]')).not.toBeNull();
     h.href = "/library/migrate";
     await render();
-    expect(container.textContent).toContain("Where are you moving from?");
+    expect(container.textContent).toContain("Import an existing project");
   });
 
   it.each(["", "?from=unknown", "?from=https%3A%2F%2Fevil.test", "?from=Railway"])(
     "shows the source chooser for an absent or unsupported hint (%s)", async (query) => {
       h.href = `/library/migrate${query}`;
       await render();
-      expect(container.textContent).toContain("Where are you moving from?");
+      expect(container.textContent).toContain("Import an existing project");
       expect(container.querySelector('[aria-label="Migration"]')).toBeNull();
       expect(container.querySelector('[aria-label="railway import"]')).toBeNull();
       expect(h.push).not.toHaveBeenCalled();

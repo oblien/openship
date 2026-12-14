@@ -238,6 +238,16 @@ describe("server credential handoff", () => {
     expect(h.attach).toHaveBeenCalledExactlyOnceWith({ ownerWorkspaceId: row.id }, "local-org", "namespace", "provider-vm");
   });
 
+  it("marks deployment connections while retaining the strict check for other work", async () => {
+    const path = `/api/cloud/servers/${remote.serverId}/connection`;
+    for (const work of ["deploy", true] as const) {
+      h.fetch.mockResolvedValueOnce(json(connection()));
+      await remoteServerConnection("local-org", row.id, work);
+      expect(h.fetch).toHaveBeenLastCalledWith("local-org", work === "deploy" ? `${path}?purpose=deploy` : path,
+        { method: "POST", body: JSON.stringify({ work: true }) }, remote);
+    }
+  });
+
   it("rejects expired connection credentials", async () => {
     h.fetch.mockResolvedValueOnce(json({ ...connection(), expiresAt: "2000-01-01T00:00:00Z" }));
     await expect(remoteServerConnection("local-org", row.id)).rejects.toMatchObject({ code: "CLOUD_SERVER_IDENTITY_MISMATCH" });

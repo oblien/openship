@@ -426,6 +426,18 @@
       "description": "Create an environment from the supplied configuration.",
       "route": "POST /api/projects/:id/environments"
     },
+    "projects.externalSecretOptions": {
+      "page": "projects",
+      "section": "Environments and settings",
+      "description": "List secret stores granted to a project environment.",
+      "route": "GET /api/projects/:id/env/external-secrets"
+    },
+    "projects.linkExternalSecret": {
+      "page": "projects",
+      "section": "Environments and settings",
+      "description": "Link or unlink a runtime environment variable in an external secret store.",
+      "route": "PUT /api/projects/:id/env/external-secrets"
+    },
     "projects.listEnvVars": {
       "page": "projects",
       "section": "Environments and settings",
@@ -437,6 +449,12 @@
       "section": "Environments and settings",
       "description": "Upsert and delete named environment variables.",
       "route": "PATCH /api/projects/:id/env"
+    },
+    "projects.revealEnv": {
+      "page": "projects",
+      "section": "Environments and settings",
+      "description": "Reveal explicitly requested shared environment values after authorization.",
+      "route": "POST /api/projects/:id/env-reveal"
     },
     "projects.getResources": {
       "page": "projects",
@@ -575,6 +593,60 @@
       "section": "Routing and monitoring",
       "description": "Read open and resolved health incidents.",
       "route": "GET /api/projects/:id/incidents"
+    },
+    "projects.getDeliveryTopology": {
+      "page": "projects",
+      "section": "Routing and monitoring",
+      "description": "Inspect the active release’s delivery routes, edge services and origins.",
+      "route": "GET /api/projects/:id/topology/delivery"
+    },
+    "projects.updateHostingRoutes": {
+      "page": "projects",
+      "section": "Routing and monitoring",
+      "description": "Update public paths and ports on an active deployment that supports in-place routing, without rebuilding images.",
+      "route": "POST /api/projects/:id/hosting/routes"
+    },
+    "projects.setHostingPrimaryDomain": {
+      "page": "projects",
+      "section": "Routing and monitoring",
+      "description": "Choose the active hostname to use as the primary project URL.",
+      "route": "POST /api/projects/:id/hosting/domains/primary"
+    },
+    "projects.getHostingDomains": {
+      "page": "projects",
+      "section": "Routing and monitoring",
+      "description": "List custom domains and propagation status from the active hosting provider.",
+      "route": "GET /api/projects/:id/hosting/domains"
+    },
+    "projects.attachHostingDomain": {
+      "page": "projects",
+      "section": "Routing and monitoring",
+      "description": "Attach a hostname to the active distribution using a matching TLS certificate.",
+      "route": "POST /api/projects/:id/hosting/domains"
+    },
+    "projects.detachHostingDomain": {
+      "page": "projects",
+      "section": "Routing and monitoring",
+      "description": "Detach an OpenShip-managed hostname from the active hosting provider.",
+      "route": "POST /api/projects/:id/hosting/domains/detach"
+    },
+    "projects.retryHostingDomainVerification": {
+      "page": "projects",
+      "section": "Routing and monitoring",
+      "description": "Retry pending domain verification for the active release.",
+      "route": "POST /api/projects/:id/hosting/domains/verify"
+    },
+    "projects.getHostingDomainDns": {
+      "page": "projects",
+      "section": "Routing and monitoring",
+      "description": "Inspect the DNS target, connected zone and available actions for an attached hostname.",
+      "route": "GET /api/projects/:id/hosting/domains/dns"
+    },
+    "projects.configureHostingDomainDns": {
+      "page": "projects",
+      "section": "Routing and monitoring",
+      "description": "Create the missing DNS record in the connected zone, with optional provider proxying.",
+      "route": "POST /api/projects/:id/hosting/domains/dns"
     },
     "projects.connectDomain": {
       "page": "projects",
@@ -1008,6 +1080,18 @@
       "description": "List the organization’s DNS credentials.",
       "route": "GET /api/dns/credentials"
     },
+    "dns.inspectRoute": {
+      "page": "dns",
+      "section": "Operations",
+      "description": "Review the selected hostname’s traffic records and whether they can be replaced at deploy time.",
+      "route": "POST /api/dns/inspect-route"
+    },
+    "dns.listCredentialZones": {
+      "page": "dns",
+      "section": "Operations",
+      "description": "List zones visible through the selected Cloudflare or DigitalOcean DNS connection.",
+      "route": "GET /api/dns/credentials/:id/zones"
+    },
     "dns.getCredential": {
       "page": "dns",
       "section": "Operations",
@@ -1073,6 +1157,30 @@
       "section": "Operations",
       "description": "Read one masked credential.",
       "route": "GET /api/credentials/:id"
+    },
+    "credentials.workerPreview": {
+      "page": "credentials",
+      "section": "Operations",
+      "description": "Build a selected Git revision in an isolated container and review its Cloudflare CLI requirements. Requires administrator access and runs project code.",
+      "route": "POST /api/credentials/:id/worker-preview"
+    },
+    "credentials.cloudflareInventory": {
+      "page": "credentials",
+      "section": "Operations",
+      "description": "List one kind of Cloudflare resource for the connected account. Requires administrator access.",
+      "route": "POST /api/credentials/:id/cloudflare-inventory"
+    },
+    "credentials.workerReview": {
+      "page": "credentials",
+      "section": "Operations",
+      "description": "Inspect an existing Worker version, binding names, routes and triggers before linking. Requires administrator access.",
+      "route": "POST /api/credentials/:id/worker-review"
+    },
+    "credentials.workerStorage": {
+      "page": "credentials",
+      "section": "Operations",
+      "description": "List or create D1 databases, KV namespaces, R2 buckets or queues in the selected Cloudflare account. Creation is immediate and may incur charges.",
+      "route": "POST /api/credentials/:id/worker-storage"
     },
     "credentials.update": {
       "page": "credentials",
@@ -1235,6 +1343,66 @@
       "section": "Private networks",
       "description": "Revise the private connection policy of stopped setup using its current progress sequence and an idempotent request ID.",
       "route": "PATCH /api/system/networks/preparations/:preparationId/connections"
+    },
+    "providers.estimateComputeDestination": {
+      "page": "servers",
+      "section": "Compute destinations",
+      "description": "Read public regional USD rates for a Linux VM, its boot disk and public IPv4 address.",
+      "route": "POST /api/system/compute-destinations/estimate"
+    },
+    "providers.listComputeSizes": {
+      "page": "servers",
+      "section": "Compute destinations",
+      "description": "Read VM size IDs, vCPUs and memory in GiB for a connected account and region.",
+      "route": "POST /api/system/compute-destinations/sizes"
+    },
+    "providers.listComputeMachines": {
+      "page": "servers",
+      "section": "Compute destinations",
+      "description": "Browse Linux VMs in a connected account, or resolve a selected VM for SSH setup.",
+      "route": "POST /api/system/compute-destinations/machines"
+    },
+    "providers.listComputeDestinations": {
+      "page": "servers",
+      "section": "Compute destinations",
+      "description": "List provider destinations and their current provisioning state.",
+      "route": "GET /api/system/compute-destinations"
+    },
+    "providers.createComputeDestination": {
+      "page": "servers",
+      "section": "Compute destinations",
+      "description": "Provision a destination in a connected provider account using an idempotent request ID.",
+      "route": "POST /api/system/compute-destinations"
+    },
+    "providers.resizeComputeDestination": {
+      "page": "servers",
+      "section": "Compute destinations",
+      "description": "Update the VM size, ingress rules or controller management address at the expected revision.",
+      "route": "POST /api/system/compute-destinations/resize"
+    },
+    "providers.retryComputeDestination": {
+      "page": "servers",
+      "section": "Compute destinations",
+      "description": "Resume a failed destination operation against its existing provider resource.",
+      "route": "POST /api/system/compute-destinations/retry"
+    },
+    "providers.removeComputeDestination": {
+      "page": "servers",
+      "section": "Compute destinations",
+      "description": "Remove an unused destination and its associated provider resources.",
+      "route": "POST /api/system/compute-destinations/remove"
+    },
+    "providers.publishComputeWorker": {
+      "page": "servers",
+      "section": "Compute destinations",
+      "description": "Publish a bundled Worker module or static assets to the bound Cloudflare account.",
+      "route": "POST /api/system/compute-destinations/worker/publish"
+    },
+    "providers.setComputeWorkerDomain": {
+      "page": "servers",
+      "section": "Compute destinations",
+      "description": "Connect or disconnect a custom hostname on a published Cloudflare Worker.",
+      "route": "POST /api/system/compute-destinations/worker/domain"
     },
     "servers.listComputeClusters": {
       "page": "servers",
@@ -2688,6 +2856,12 @@
       "description": "Test the channel’s delivery configuration.",
       "route": "POST /api/notifications/channels/:id/test"
     },
+    "notifications.authorizeX": {
+      "page": "notifications",
+      "section": "Operations",
+      "description": "Start connecting an X account to an X channel; returns the X consent URL.",
+      "route": "POST /api/notifications/channels/:id/x/authorize"
+    },
     "notifications.removeChannel": {
       "page": "notifications",
       "section": "Operations",
@@ -3392,6 +3566,46 @@
       "page": "migration",
       "description": "Test a public SSH source without saving it and return its host fingerprint.",
       "route": "POST /api/migration/sources/test"
+    },
+    "migrations.discoverProvider": {
+      "page": "migration",
+      "description": "Plan an account scan or read a signed page of resources, relationships, and coverage issues.",
+      "route": "POST /api/migration/providers/discover"
+    },
+    "migrations.providerInventory": {
+      "page": "migration",
+      "description": "List deployments visible to an AWS or Cloudflare connection and identify projects already linked in this workspace.",
+      "route": "POST /api/migration/providers/inventory"
+    },
+    "migrations.reviewProvider": {
+      "page": "migration",
+      "description": "Inspect a deployment. For ECS, discover the cluster first and review the selected services and resources for a proof.",
+      "route": "POST /api/migration/providers/review"
+    },
+    "migrations.importProvider": {
+      "page": "migration",
+      "description": "Link a reviewed deployment in place or create a separate private Compose draft for selected ECS services.",
+      "route": "POST /api/migration/providers/import"
+    },
+    "migrations.providerControls": {
+      "page": "migration",
+      "description": "Review live targets and available operations on a linked deployment.",
+      "route": "POST /api/migration/providers/controls"
+    },
+    "migrations.changeProvider": {
+      "page": "migration",
+      "description": "Apply a confirmed operation to the original provider deployment with a fresh review proof.",
+      "route": "POST /api/migration/providers/change"
+    },
+    "migrations.refreshProvider": {
+      "page": "migration",
+      "description": "Refresh the linked project’s details from the same provider account.",
+      "route": "POST /api/migration/providers/refresh"
+    },
+    "migrations.unlinkProvider": {
+      "page": "migration",
+      "description": "Remove a project link from OpenShip and leave the original deployment in place.",
+      "route": "POST /api/migration/providers/unlink"
     },
     "migrations.platformProjects": {
       "page": "migration",
@@ -4110,6 +4324,72 @@
       "section": "Operations",
       "description": "Publish reviewed changes with source write authorization.",
       "route": "POST /api/git/:provider/repos/:owner/:repo/changes"
+    },
+    "mail.send": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "Send text or HTML with optional attachments, inline images and reply headers using a domain-scoped OpenShip API key. The response confirms acceptance for delivery.",
+      "route": "POST /api/mail/send"
+    },
+    "servers.getFirewall": {
+      "page": "servers",
+      "section": "Connected VMs",
+      "description": "Read the connected VM’s private, Edge and public TCP firewall rules, with its firewall revision. The VM owner must grant firewall read access.",
+      "route": "GET /api/system/servers/:id/firewall"
+    },
+    "providers.getComputeMachine": {
+      "page": "servers",
+      "section": "Compute destinations",
+      "description": "Read the provider’s live machine size and power state for a managed VM.",
+      "route": "POST /api/system/compute-destinations/machine"
+    },
+    "providers.setComputePower": {
+      "page": "servers",
+      "section": "Compute destinations",
+      "description": "Start or stop a managed VM. OpenShip checks the destination revision and tracks the change until the provider confirms its power state.",
+      "route": "POST /api/system/compute-destinations/power"
+    },
+    "providers.releasePricing": {
+      "page": "servers",
+      "section": "Compute destinations",
+      "description": "Estimate build and hosting costs using public provider rates.",
+      "route": "GET /api/system/provider-resources/release-pricing"
+    },
+    "providers.listProviderResources": {
+      "page": "servers",
+      "section": "Compute destinations",
+      "description": "List accessible resources linked to connected provider accounts. Each hosted project is listed once across releases.",
+      "route": "GET /api/system/provider-resources"
+    },
+    "providers.listProviderAttachments": {
+      "page": "servers",
+      "section": "Compute destinations",
+      "description": "List deployment servers linked to the selected cloud account.",
+      "route": "GET /api/system/provider-resources/attached-servers"
+    },
+    "providers.getConnectedVmPower": {
+      "page": "servers",
+      "section": "Compute destinations",
+      "description": "Read the state of the authorized Oblien VM and the actions allowed by its grant.",
+      "route": "POST /api/system/provider-resources/vm/power-state"
+    },
+    "providers.setConnectedVmPower": {
+      "page": "servers",
+      "section": "Compute destinations",
+      "description": "Start or stop the VM selected by its owner in Oblien. Requires a VM power grant.",
+      "route": "POST /api/system/provider-resources/vm/power"
+    },
+    "billing.listProviderBilling": {
+      "page": "billing",
+      "section": "Provider billing",
+      "description": "List monthly account reports with costs, usage, invoice summaries and access status.",
+      "route": "GET /api/billing/provider-reports"
+    },
+    "billing.importProviderBilling": {
+      "page": "billing",
+      "section": "Provider billing",
+      "description": "Import a month of billing data from the selected provider account.",
+      "route": "POST /api/billing/provider-reports/import"
     }
   },
   "http": {
@@ -4374,6 +4654,10 @@
       "page": "cloud",
       "description": "Cloud deployment preflight — slug / custom-domain availability."
     },
+    "POST /api/cloud/resource-access": {
+      "page": "cloud",
+      "description": "Confirm access to one resource in the linked Cloud organization without returning its contents."
+    },
     "POST /api/cloud/resource-proxy": {
       "page": "cloud",
       "description": "Run an allowed Pages or routing action after verifying customer namespace ownership."
@@ -4457,6 +4741,10 @@
     "POST /api/projects/:id/routing/ensure-edge/stream": {
       "page": "projects",
       "description": "Stream edge setup for the project."
+    },
+    "POST /api/projects/folder/files": {
+      "page": "sources",
+      "description": "Stage UTF-8 source files through JSON or MCP without Git (4 MB JSON limit)."
     },
     "POST /api/projects/folder/upload/:sessionId": {
       "page": "sources",
@@ -4972,6 +5260,11 @@
       "availability": "Desktop, self-hosted, Cloud",
       "description": "Complete consent after validating PKCE, state, account and workspace."
     },
+    "GET /api/notifications/x/callback": {
+      "page": "notifications",
+      "availability": "Desktop, self-hosted, Cloud",
+      "description": "Complete X account consent as the signed-in channel owner with single-use state and PKCE."
+    },
     "POST /api/assistant/disable": {
       "page": "assistant",
       "availability": "Desktop, self-hosted, Cloud",
@@ -5305,6 +5598,451 @@
     "DELETE /api/cloud/support/blocks": {
       "page": "support",
       "description": "Remove an operator-managed sender or IP intake block."
+    },
+    "POST /api/mail/admin/:serverId/tenant-access": {
+      "page": "mail",
+      "section": "Worker administration",
+      "description": "Issue scoped worker access for a shared mailbox service."
+    },
+    "POST /api/mail/admin/:serverId/tenant-access/:mailTenant/:serviceId/domains": {
+      "page": "mail",
+      "section": "Worker administration",
+      "description": "Create a provider-verified inbox domain for an enrolled tenant with the enrolling operator credential."
+    },
+    "GET /api/mail/admin/:serverId/webmail/login-route": {
+      "page": "mail",
+      "section": "Worker administration",
+      "description": "Read the verified sign-in route of the Webmail app linked to this dedicated mail server."
+    },
+    "PUT /api/mail/admin/:serverId/webmail/hosting": {
+      "page": "mail",
+      "section": "Worker administration",
+      "description": "Set the hosting placement for the linked webmail installation."
+    },
+    "GET /api/mail/admin/:serverId/smtp/sending/:domain": {
+      "page": "mail",
+      "section": "Worker administration",
+      "description": "Read the dedicated mail engine’s SMTP relay configuration for its installation domain."
+    },
+    "PUT /api/mail/admin/:serverId/smtp/sending/:domain": {
+      "page": "mail",
+      "section": "Worker administration",
+      "description": "Configure the dedicated engine to submit mail using a domain-scoped send key."
+    },
+    "GET /api/mail/admin/:serverId/webmail/sending/:domain": {
+      "page": "mail",
+      "section": "Worker administration",
+      "description": "Read webmail’s managed sending configuration for this domain."
+    },
+    "PUT /api/mail/admin/:serverId/webmail/sending/:domain": {
+      "page": "mail",
+      "section": "Worker administration",
+      "description": "Install the domain’s managed sending configuration in webmail."
+    },
+    "GET /api/mail/discovery": {
+      "page": "mail",
+      "section": "Hosted mail",
+      "description": "Resolve the webmail sign-in URL for a hosted mailbox domain."
+    },
+    "GET /api/mail/managed": {
+      "page": "mail",
+      "section": "Hosted mail",
+      "description": "Read the workspace’s mail entitlement and available services."
+    },
+    "POST /api/mail/managed": {
+      "page": "mail",
+      "section": "Hosted mail",
+      "description": "Activate mailbox hosting in the selected placement."
+    },
+    "DELETE /api/mail/managed/:serverId/reservation": {
+      "page": "mail",
+      "section": "Hosted mail",
+      "description": "Cancel an unused VM mail reservation."
+    },
+    "GET /api/mail/managed/plans": {
+      "page": "mail",
+      "section": "Hosted mail",
+      "description": "List the workspace’s mail plans and the mailbox services the caller can open."
+    },
+    "GET /api/mail/managed/services/:serverId": {
+      "page": "mail",
+      "section": "Hosted mail",
+      "description": "Read the selected mail service and its provisioning state."
+    },
+    "POST /api/mail/managed/reservation/inbox-setup": {
+      "page": "mail",
+      "section": "Hosted mail",
+      "description": "Open mailbox domain setup for the dedicated grant. Repeated requests use the same mail service."
+    },
+    "POST /api/mail/managed/services/:serverId/webmail-app": {
+      "page": "mail",
+      "section": "Hosted mail",
+      "description": "Once the dedicated mail engine is ready, open its Webmail App installer or manage its installed webmail address."
+    },
+    "PUT /api/mail/managed/reservation/webmail-address": {
+      "page": "mail",
+      "section": "Hosted mail",
+      "description": "Save the Webmail App address for the organization's dedicated mail grant."
+    },
+    "PUT /api/mail/managed/services/:serverId/webmail-address": {
+      "page": "mail",
+      "section": "Hosted mail",
+      "description": "Save or resume a webmail address on a legacy dedicated order. New installations choose their address in the Apps installer."
+    },
+    "PUT /api/mail/managed/services/:serverId/inbox-domain": {
+      "page": "mail",
+      "section": "Hosted mail",
+      "description": "Save a dedicated mailbox domain with `draft: true`. To enable sending, include its workspace `senderId` on both save and verification requests (requires `billing:admin`). Verification checks domain ownership, the host AAAA, and any requested sending records before installation."
+    },
+    "POST /api/mail/managed/services/:serverId/inbox-domain/dns/plan": {
+      "page": "mail",
+      "section": "Hosted mail",
+      "description": "Preview ownership, dedicated setup, or receiving records using the workspace’s connected DNS provider."
+    },
+    "GET /api/mail/admin/:serverId/domains/:domain/dns/records": {
+      "page": "mail",
+      "section": "Hosted mail",
+      "description": "Read a hosted domain’s DNS records for provider setup on a linked instance. Requires an active mailbox entitlement."
+    },
+    "POST /api/mail/managed/services/:serverId/inbox-domain/dns/records": {
+      "page": "mail",
+      "section": "Hosted mail",
+      "description": "Read the records for the specified inbox domain and setup stage."
+    },
+    "POST /api/mail/managed/services/:serverId/inbox-domain/dns/apply": {
+      "page": "mail",
+      "section": "Hosted mail",
+      "description": "Publish the ownership proof, dedicated VM setup records, or receiving records for the selected stage."
+    },
+    "POST /api/mail/managed/checkout": {
+      "page": "mail",
+      "section": "Hosted mail",
+      "description": "Start checkout for a shared mailbox plan, sending allowance, or dedicated mail server."
+    },
+    "POST /api/mail/managed/checkout/cancel": {
+      "page": "mail",
+      "section": "Hosted mail",
+      "description": "Cancel a pending email checkout."
+    },
+    "GET /api/mail/managed/plans/:id/change": {
+      "page": "mail",
+      "section": "Hosted mail",
+      "description": "Read the current plan change."
+    },
+    "POST /api/mail/managed/plans/:id/change": {
+      "page": "mail",
+      "section": "Hosted mail",
+      "description": "Confirm a quoted plan change."
+    },
+    "GET /api/mail/managed/plans/:id/change/:changeId": {
+      "page": "mail",
+      "section": "Hosted mail",
+      "description": "Look up a specific plan change."
+    },
+    "POST /api/mail/managed/plans/:id/change/cancel": {
+      "page": "mail",
+      "section": "Hosted mail",
+      "description": "Cancel a pending plan change."
+    },
+    "POST /api/mail/managed/plans/:id/change/preview": {
+      "page": "mail",
+      "section": "Hosted mail",
+      "description": "Preview the terms of changing a mail plan."
+    },
+    "POST /api/mail/managed/portal": {
+      "page": "mail",
+      "section": "Hosted mail",
+      "description": "Open the workspace email billing portal."
+    },
+    "POST /api/mail/managed/services/:serverId/cancel": {
+      "page": "mail",
+      "section": "Hosted mail",
+      "description": "Cancel a pending dedicated server checkout."
+    },
+    "POST /api/mail/managed/services/:serverId/portal": {
+      "page": "mail",
+      "section": "Hosted mail",
+      "description": "Open the selected dedicated server’s billing portal."
+    },
+    "POST /api/mail/managed/services/:serverId/resume": {
+      "page": "mail",
+      "section": "Hosted mail",
+      "description": "Resume a pending dedicated server checkout."
+    },
+    "GET /api/mail/managed/:serverId/sending/:id": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "Check managed sending for a hosted mailbox domain."
+    },
+    "POST /api/mail/managed/:serverId/sending/:id": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "Connect the verified sender domain to the mail service."
+    },
+    "DELETE /api/mail/managed/:serverId/sending/:id/api-relay": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "Disable API delivery for native submissions on a linked server."
+    },
+    "GET /api/mail/managed/:serverId/sending/:id/api-relay": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "Read the API relay state for a linked server."
+    },
+    "POST /api/mail/managed/:serverId/sending/:id/api-relay": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "Enable the API relay for native submissions on a linked server."
+    },
+    "POST /api/mail/managed/:serverId/sending/:id/smtp": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "Route authenticated SMTP submissions through the OpenShip API relay on a linked server."
+    },
+    "PUT /api/mail/sending/caps/domains": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "Set or clear a domain’s monthly recipient cap."
+    },
+    "PUT /api/mail/sending/caps/senders": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "Set or clear an address’s monthly recipient cap."
+    },
+    "GET /api/mail/sending/domains": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "List the workspace’s sending domains."
+    },
+    "POST /api/mail/sending/domains": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "Register a sender domain and retrieve its verification requirements."
+    },
+    "DELETE /api/mail/sending/domains/:id": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "Release a sender domain from the workspace."
+    },
+    "GET /api/mail/sending/domains/:id": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "Read a sending domain and its DNS verification state."
+    },
+    "POST /api/mail/sending/domains/:id/key": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "Issue a send-only OpenShip API key for a verified domain."
+    },
+    "POST /api/mail/sending/domains/:id/dns/plan": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "Preview the sender domain’s DNS records against the workspace’s connected provider."
+    },
+    "POST /api/mail/sending/domains/:id/dns/apply": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "Apply the sender domain’s DNS records using the workspace’s connected provider."
+    },
+    "GET /api/mail/managed/services/:serverId/mailboxes/:email/smtp-passwords": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "Read the hosted mailbox SMTP login settings and list any previous device credentials. Requires a signed-in mail service and billing administrator."
+    },
+    "POST /api/mail/managed/services/:serverId/mailboxes/:email/smtp-passwords": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "Retired. Returns HTTP 409. Use the mailbox login on the managed SMTP server."
+    },
+    "DELETE /api/mail/managed/services/:serverId/mailboxes/:email/smtp-passwords/:id": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "Revoke the named device credential after checking that its sender and domain belong to this mailbox."
+    },
+    "POST /api/mail/sending/domains/:id/smtp-key": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "Retired. Returns HTTP 409. Enable the API relay on the linked installation."
+    },
+    "POST /api/mail/sending/domains/:id/test-email": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "Submit a test message from a verified sender domain."
+    },
+    "POST /api/mail/sending/domains/:id/verify": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "Recheck the domain’s DNS verification records."
+    },
+    "GET /api/mail/sending/keys": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "List mail API keys for the selected plan."
+    },
+    "DELETE /api/mail/sending/keys/:id": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "Revoke a mail API key."
+    },
+    "GET /api/mail/sending/messages/:id": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "Read a submitted message’s delivery receipt."
+    },
+    "POST /api/mail/sending/recipient-packs": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "Open a one-time checkout for extra sends on the selected plan. Send the pack size in thousands and a UUID v4 purchaseId. Reuse that purchaseId when retrying the same checkout."
+    },
+    "GET /api/mail/sending/recipient-packs/:id": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "Read the purchase state, credited sends, and UTC allowance month for this plan’s pack. Use the mailPack ID from the checkout return URL."
+    },
+    "GET /api/mail/sending/usage": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "Read the selected plan’s sending usage."
+    },
+    "GET /api/mail/sending/usage/domains": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "Read accepted and pending recipients and caps by domain."
+    },
+    "GET /api/mail/sending/usage/senders": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "Read accepted and pending recipients and caps by sender."
+    },
+    "GET /api/mail/tenants/:mailTenant/admin/:serverId/aliases": {
+      "page": "mail",
+      "section": "Tenant-scoped worker endpoints",
+      "description": "List mail aliases on a server."
+    },
+    "POST /api/mail/tenants/:mailTenant/admin/:serverId/aliases": {
+      "page": "mail",
+      "section": "Tenant-scoped worker endpoints",
+      "description": "Create a mail alias."
+    },
+    "DELETE /api/mail/tenants/:mailTenant/admin/:serverId/aliases/:id": {
+      "page": "mail",
+      "section": "Tenant-scoped worker endpoints",
+      "description": "Remove a mail alias."
+    },
+    "PATCH /api/mail/tenants/:mailTenant/admin/:serverId/aliases/:id": {
+      "page": "mail",
+      "section": "Tenant-scoped worker endpoints",
+      "description": "Update a mail alias."
+    },
+    "GET /api/mail/tenants/:mailTenant/admin/:serverId/dns-scan": {
+      "page": "mail",
+      "section": "Tenant-scoped worker endpoints",
+      "description": "Live DNS health scan (MX/SPF/DKIM/DMARC/PTR)."
+    },
+    "GET /api/mail/tenants/:mailTenant/admin/:serverId/domains": {
+      "page": "mail",
+      "section": "Tenant-scoped worker endpoints",
+      "description": "List mail domains on the server."
+    },
+    "POST /api/mail/tenants/:mailTenant/admin/:serverId/domains": {
+      "page": "mail",
+      "section": "Tenant-scoped worker endpoints",
+      "description": "Add a mail domain."
+    },
+    "GET /api/mail/tenants/:mailTenant/admin/:serverId/domains-dns/pending": {
+      "page": "mail",
+      "section": "Tenant-scoped worker endpoints",
+      "description": "List additional domains whose DNS is still pending."
+    },
+    "DELETE /api/mail/tenants/:mailTenant/admin/:serverId/domains/:domain": {
+      "page": "mail",
+      "section": "Tenant-scoped worker endpoints",
+      "description": "Delete a domain (add `?cascade=true` to remove its mailboxes too)."
+    },
+    "GET /api/mail/tenants/:mailTenant/admin/:serverId/domains/:domain": {
+      "page": "mail",
+      "section": "Tenant-scoped worker endpoints",
+      "description": "Get one domain's config."
+    },
+    "PATCH /api/mail/tenants/:mailTenant/admin/:serverId/domains/:domain": {
+      "page": "mail",
+      "section": "Tenant-scoped worker endpoints",
+      "description": "Update a domain (quotas, limits, active flag)."
+    },
+    "GET /api/mail/tenants/:mailTenant/admin/:serverId/domains/:domain/dependents": {
+      "page": "mail",
+      "section": "Tenant-scoped worker endpoints",
+      "description": "Count mailboxes/aliases that depend on a domain."
+    },
+    "GET /api/mail/tenants/:mailTenant/admin/:serverId/domains/:domain/dns": {
+      "page": "mail",
+      "section": "Tenant-scoped worker endpoints",
+      "description": "DNS records + publish state for an additional domain."
+    },
+    "POST /api/mail/tenants/:mailTenant/admin/:serverId/domains/:domain/dns/acknowledge": {
+      "page": "mail",
+      "section": "Tenant-scoped worker endpoints",
+      "description": "Confirm a domain's DNS records are published."
+    },
+    "GET /api/mail/tenants/:mailTenant/admin/:serverId/mailboxes": {
+      "page": "mail",
+      "section": "Tenant-scoped worker endpoints",
+      "description": "List mailboxes in a domain."
+    },
+    "POST /api/mail/tenants/:mailTenant/admin/:serverId/mailboxes": {
+      "page": "mail",
+      "section": "Tenant-scoped worker endpoints",
+      "description": "Create a mailbox."
+    },
+    "DELETE /api/mail/tenants/:mailTenant/admin/:serverId/mailboxes/:email": {
+      "page": "mail",
+      "section": "Tenant-scoped worker endpoints",
+      "description": "Delete a mailbox (add `?hard=true` to purge its maildir; default is a soft delete)."
+    },
+    "GET /api/mail/tenants/:mailTenant/admin/:serverId/mailboxes/:email": {
+      "page": "mail",
+      "section": "Tenant-scoped worker endpoints",
+      "description": "Get one mailbox."
+    },
+    "PATCH /api/mail/tenants/:mailTenant/admin/:serverId/mailboxes/:email": {
+      "page": "mail",
+      "section": "Tenant-scoped worker endpoints",
+      "description": "Update a mailbox (name, password, quota, active)."
+    },
+    "GET /api/mail/tenants/:mailTenant/admin/:serverId/stats": {
+      "page": "mail",
+      "section": "Tenant-scoped worker endpoints",
+      "description": "Aggregate counts (domains, mailboxes, storage)."
+    },
+    "GET /api/mail/tenants/:mailTenant/admin/:serverId/webmail/sending/:domain": {
+      "page": "mail",
+      "section": "Tenant-scoped worker endpoints",
+      "description": "Read webmail’s managed sending configuration for this domain."
+    },
+    "PUT /api/mail/tenants/:mailTenant/admin/:serverId/webmail/sending/:domain": {
+      "page": "mail",
+      "section": "Tenant-scoped worker endpoints",
+      "description": "Install the domain’s managed sending configuration in webmail."
+    },
+    "POST /api/billing/namespace-link": {
+      "page": "billing",
+      "section": "Hosted account management",
+      "description": "Open a single-use dashboard link for the selected partner-owned namespace. Requires an authorized organization administrator and a signed-in browser session."
+    },
+    "POST /api/billing/namespace-purchase": {
+      "page": "billing",
+      "section": "Hosted account management",
+      "description": "Exchange a short-lived partner order ticket for a quote or checkout within the namespace bound to the ticket."
+    },
+    "GET /api/system/servers/purchase-providers": {
+      "page": "servers",
+      "section": "Connected VMs",
+      "description": "List the providers and regions offering server checkout to the current organization. An empty list means this installation has no purchase provider."
+    },
+    "POST /api/system/servers/purchase-link": {
+      "page": "servers",
+      "section": "Connected VMs",
+      "description": "Create a hosted checkout link for a listed provider and region. Requires an organization administrator using a signed-in browser session."
     }
   }
 }

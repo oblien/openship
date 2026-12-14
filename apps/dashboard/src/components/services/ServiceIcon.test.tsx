@@ -3,7 +3,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { ServiceIcon } from "./ServiceIcon";
+import { ServiceIcon, serviceRole } from "./ServiceIcon";
 
 let host: HTMLDivElement;
 let root: Root;
@@ -21,6 +21,26 @@ afterEach(() => {
 });
 
 describe("service icon fallback", () => {
+  it.each([
+    ["team-dashboard", "dashboard", "globe"],
+    ["web", "web", "globe"],
+    ["billing_queue", "queue", "workflow"],
+    ["queue-consumer", "worker", "workflow"],
+    ["nightly-cron", "scheduler", "workflow"],
+    ["SMTP", "mail", "mail"],
+    ["search", "search", "search"],
+    ["storage", "storage", "hard-drive"],
+  ])("shares the %s role between node colors and fallback icons", (name, role, icon) => {
+    expect(serviceRole(name)).toMatchObject({ role, icon });
+  });
+
+  it("uses the image repository only when the service name has no role", () => {
+    const image = "registry.example:5000/tools/meilisearch:v1";
+    expect(serviceRole("catalog", image)?.role).toBe("search");
+    expect(serviceRole("catalog-api", image)?.role).toBe("api");
+    expect(serviceRole("research", "registry.example/search/custom:api")).toBeUndefined();
+  });
+
   it.each([
     { kind: "compose", build: "./api" },
     { kind: "monorepo", build: undefined },

@@ -1,5 +1,7 @@
 import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
 import { BuildLogger, DockerRuntime, type ResourceConfig } from "@repo/adapters";
+import { createShip } from "@repo/sdk/native";
+import { getPlatformKernel } from "@repo/platform/engine/lib/platform";
 import { repos, type Project } from "@repo/db";
 import { resolveRuntimeResources } from "@repo/platform/engine/lib/resources";
 import { projectServicesToDeployableServices } from "@repo/platform/engine/modules/deployments/compose/project-services";
@@ -41,7 +43,7 @@ describeDockerE2E("unchanged Compose database deployments (#986)", () => {
   });
 
   async function stack() {
-    const { organizationId } = await seedOrg();
+    const { userId, organizationId } = await seedOrg();
     const project = await seedProject(organizationId, {
       slug: `compose-986-${crypto.randomUUID().slice(0, 8)}`,
       framework: "docker-compose",
@@ -71,10 +73,14 @@ describeDockerE2E("unchanged Compose database deployments (#986)", () => {
       },
     ];
 
-    async function deploy(appName = "app") {
+    async function deploy(appName = "app", source: "import" | "redeploy" = "import") {
       // Exercise the real shared writes used by ensure, requestBuildAccess,
       // and the worker's frozen snapshot, including the sync AFTER dep creation.
-      await repos.service.syncFromCompose(project.id, parsed, { composeAuthoritative: true });
+      if (source === "redeploy") {
+        await repos.service.reconcileFromCompose(project.id, parsed);
+      } else {
+        await repos.service.syncFromCompose(project.id, parsed, { composeAuthoritative: true });
+      }
       const services = await repos.service.listByProject(project.id);
       const snapshot = projectServicesToDeployableServices(services);
       await repos.service.syncFromCompose(project.id, snapshot, { removeMissing: false });
@@ -134,8 +140,40 @@ describeDockerE2E("unchanged Compose database deployments (#986)", () => {
       return { result, db, app, exec };
     }
 
-    return { project, parsed, deploy };
+    return { project, userId, parsed, deploy };
   }
+
+  it("saves the Compose worker through the native SDK, then redeploys while the database stays live", async () => {
+    const { project, userId, deploy } = await stack();
+    const first = await deploy();
+    await first.exec.exec(`${DATABASE_COMMAND} -c "CREATE TABLE marker(value text); INSERT INTO marker VALUES ('persists')"`);
+    const user = (await repos.user.findById(userId))!;
+    const ship = createShip({ platform: getPlatformKernel(), identity: {
+      resolve: async () => ({ user: { id: user.id, email: user.email, name: user.name }, sessionId: "settings-local" }),
+    } });
+    const { services } = await ship.scope({ identity: "verified", organizationId: project.organizationId });
+    const worker = await services.get(project.id, first.app.serviceId);
+    await services.sync(project.id, {
+      changed: [{
+        name: worker.name,
+        image: worker.image!,
+        build: worker.build!,
+        environment: { ...worker.environment, VERIFY_SETTINGS: "configured" },
+        volumes: worker.volumes!,
+        dependsOn: worker.dependsOn!,
+        command: worker.command ?? undefined,
+      }],
+      removed: [],
+      expected: { [worker.id]: worker.updatedAt },
+    });
+    expect((await repos.project.findById(project.id))?.activeDeploymentId).toBe(first.app.deploymentId);
+    expect(await runtime.listProjectContainerIds(project.id)).toContain(first.app.containerId);
+    const next = await deploy("app", "redeploy");
+    expect(next.app.containerId).not.toBe(first.app.containerId);
+    expect(next.db.containerId).toBe(first.db.containerId);
+    expect((await next.exec.exec("printenv VERIFY_SETTINGS")).trim()).toBe("configured");
+    expect((await next.exec.exec(`${DATABASE_COMMAND} -c "SELECT value FROM marker"`)).trim()).toBe("persists");
+  });
 
   it("keeps PostgreSQL running while repeatedly replacing only the buildable app", async () => {
     const fixture = await stack();

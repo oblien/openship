@@ -1,7 +1,7 @@
 import type { CloudAdminProxy } from "@repo/adapters";
 import { AppError } from "@repo/core";
 import { getOblienClient } from "./oblien-client";
-import { assertCloudCanSpend } from "../modules/billing/billing-oblien-quota";
+import { assertCloudCanDeploy, assertCloudCanSpend } from "../modules/billing/billing-oblien-quota";
 import type { CloudWorkspaceScope } from "./cloud-workspace-scope";
 
 /**
@@ -52,16 +52,18 @@ export function createTenantCloudAdmin(organizationId: string, namespace: string
       return admin.pages.create({ ...input, namespace });
     },
     deploy: async (slug, input) => {
-      await requirePage(slug);
+      const { page } = await requirePage(slug);
       await requireWorkspace(input.vm_id);
-      await assertCloudCanSpend(organizationId, workspaceId);
+      if (page.source_vm_id === input.vm_id) await assertCloudCanDeploy(organizationId, workspaceId, input.vm_id);
+      else await assertCloudCanSpend(organizationId, workspaceId);
       return admin.pages.deploy(slug, input);
     },
     delete: async (slug) => { await requirePage(slug); return admin.pages.delete(slug); },
     disable: async (slug) => { await requirePage(slug); return admin.pages.disable(slug); },
     enable: async (slug) => {
-      await requirePage(slug);
-      await assertCloudCanSpend(organizationId, workspaceId);
+      const { page } = await requirePage(slug);
+      if (page.source_vm_id) await assertCloudCanDeploy(organizationId, workspaceId, page.source_vm_id);
+      else await assertCloudCanSpend(organizationId, workspaceId);
       return admin.pages.enable(slug);
     },
     getDomain: async (slug) => { await requirePage(slug); return admin.pages.getDomain(slug); },

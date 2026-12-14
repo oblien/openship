@@ -9,7 +9,10 @@ import { mailboxId, type MailboxCredentials } from "./identity";
 import { createGrant, revokeGrant, liveGrant } from "./grants";
 import { assistantTarget, assistantRuntime, type AssistantTarget } from "./assistant-targets";
 import { collectMailSources, type MailSource } from "./assistant-sources";
-import { assistantConnection } from "./assistant-connection-store";
+import { localAssistantAvailable, runLocalAssistant } from "./assistant-local";
+import { assistantConnection, hasMailboxProvider } from "./assistant-connection-store";
+import { mailHostingPlacement } from "./sending-settings";
+import { mailboxAssistantPermitted, usesEmbeddedAssistant } from "./assistant-hosting";
 
 export type MailAssistantTool = {
   id: string;
@@ -51,25 +54,39 @@ function history(owner: string, value?: Buffer) {
   return value ? (JSON.parse(decryptSecret(value, historyContext(owner))) as Message[]) : [];
 }
 
-function revokeIfLive(mailbox: MailboxCredentials, id?: string | null) {
-  if (id && liveGrant(id, mailboxId(mailbox))) revokeGrant(mailbox, id);
+function revokeIfPresent(mailbox: MailboxCredentials, id?: string | null) {
+  if (id) revokeGrant(mailbox, id, true);
+}
+
+export function assistantAvailability(mailbox: MailboxCredentials) {
+  const owner = mailboxId(mailbox);
+  const placement = mailHostingPlacement();
+  const permitted = mailboxAssistantPermitted(mailbox, placement);
+  let configured = false;
+  try {
+    configured = permitted && !!assistantTarget(owner, placement);
+  } catch {
+    /* Invalid operator configuration leaves AI unavailable. */
+  }
+  const consent = configured && db
+    .select({ enabled: schema.mailAssistant.enabled, grant: schema.mailAssistant.consentGrant })
+    .from(schema.mailAssistant)
+    .where(eq(schema.mailAssistant.mailboxId, owner))
+    .get();
+  const enabled = !!(consent && consent.enabled && consent.grant && liveGrant(consent.grant, owner));
+  return { placement, permitted, configured, enabled };
 }
 
 export function assistantState(mailbox: MailboxCredentials) {
   const owner = mailboxId(mailbox);
-  const row = rowFor(owner);
-  let configured = false;
-  try {
-    configured = !!assistantTarget(owner);
-  } catch {
-    /* Invalid operator configuration leaves AI unavailable. */
-  }
+  const availability = assistantAvailability(mailbox);
+  const { permitted } = availability;
+  const row = permitted ? rowFor(owner) : undefined;
   return {
     mailboxId: owner,
     email: mailbox.email,
-    configured,
-    connection: assistantConnection(owner) ?? null,
-    enabled: !!row?.enabled && !!row.consentGrant && !!liveGrant(row.consentGrant, owner),
+    ...availability,
+    connection: permitted && (!usesEmbeddedAssistant() || hasMailboxProvider(owner)) ? assistantConnection(owner) ?? null : null,
     allowSend: row?.allowSend ?? false,
     busy: !!row?.activeUntil && row.activeUntil > Date.now(),
     messages: history(owner, row?.history),
@@ -78,7 +95,7 @@ export function assistantState(mailbox: MailboxCredentials) {
 
 async function connect(owner: string) {
   const target = assistantTarget(owner);
-  if (!target)
+  if (!target || "localOwner" in target)
     throw new TRPCError({
       code: "PRECONDITION_FAILED",
       message: "An isolated Mindwire host must be assigned to this mailbox.",
@@ -176,8 +193,8 @@ export async function configureAssistant(
       })
       .where(eq(schema.mailAssistant.mailboxId, owner))
       .run();
-    revokeIfLive(mailbox, current?.activeGrant);
-    revokeIfLive(mailbox, current?.consentGrant);
+    revokeIfPresent(mailbox, current?.activeGrant);
+    revokeIfPresent(mailbox, current?.consentGrant);
     active.get(owner)?.controller.abort();
     return { ok: true };
   }
@@ -199,7 +216,7 @@ export async function configureAssistant(
     });
   }
   const assertActive = () => {
-    if (rowFor(owner)?.activeRequest !== requestId)
+    if (!mailboxAssistantPermitted(mailbox) || rowFor(owner)?.activeRequest !== requestId)
       throw new TRPCError({ code: "CONFLICT", message: "Assistant setup was cancelled." });
   };
   const heartbeat = setInterval(() => {
@@ -217,13 +234,17 @@ export async function configureAssistant(
   try {
     if (setup) await setup.connect(assertActive);
     assertActive();
-    const { mw, bot } = await connect(owner);
     const chatId = claimed.chatId || randomUUID();
-    if (!claimed.chatId) await mw.bots.createChat(bot.id, { chatId, title: "Mail assistant" });
-    // Disabling while the host connects wins. It must never be undone by a late response.
-    if (rowFor(owner)?.activeRequest !== requestId) {
-      if (!claimed.chatId) await mw.deleteChat(chatId).catch(() => {});
-      throw new TRPCError({ code: "CONFLICT", message: "Assistant setup was cancelled." });
+    if (usesEmbeddedAssistant()) {
+      if (!localAssistantAvailable() || !hasMailboxProvider(owner))
+        throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Connect your AI provider in Settings → AI & agents." });
+    } else {
+      const { mw, bot } = await connect(owner);
+      if (!claimed.chatId) await mw.bots.createChat(bot.id, { chatId, title: "Mail assistant" });
+      try { assertActive(); } catch (error) {
+        if (!claimed.chatId) await mw.deleteChat(chatId).catch(() => {});
+        throw error;
+      }
     }
     const consent = createGrant(mailbox, {
       name: "Mail assistant",
@@ -231,7 +252,7 @@ export async function configureAssistant(
       expiresInDays: 90,
       scopes: ["mail:read", "mail:draft", ...(allowSend ? ["mail:send" as const] : [])],
     });
-    revokeIfLive(mailbox, claimed.consentGrant);
+    revokeIfPresent(mailbox, claimed.consentGrant);
     db.update(schema.mailAssistant)
       .set({ enabled, allowSend, chatId, consentGrant: consent.id })
       .where(
@@ -373,7 +394,7 @@ export async function askAssistant(
   try {
     controller.signal.throwIfAborted();
     options.onProgress?.({ type: "started", requestId });
-    revokeIfLive(mailbox, claimed.activeGrant);
+    revokeIfPresent(mailbox, claimed.activeGrant);
     if (!claimed.consentGrant || !liveGrant(claimed.consentGrant, owner)) {
       throw new TRPCError({
         code: "FORBIDDEN",
@@ -399,74 +420,92 @@ export async function askAssistant(
       )
       .run();
     sources = collectMailSources(grant.id);
-    const { mw, target, bot } = await connect(owner);
-    controller.signal.throwIfAborted();
-    const chatId = options.compose ? randomUUID() : claimed.chatId;
-    if (options.compose) {
-      await mw.bots.createChat(bot.id, { chatId, title: "Compose suggestion" });
-      cleanComposeChat = () => mw.deleteChat(chatId);
-    }
-    controller.signal.throwIfAborted();
-    if (!liveGrant(grant.id, owner)) throw new Error("Permission revoked");
     const message = options.context
       ? `${prompt}\n\nThe user explicitly selected this mailbox message: ${JSON.stringify(options.context)}. Read it with mail_read if relevant.`
       : prompt;
-    state.run = await mw.turn({
-      agent: target.agent,
-      chatId,
-      requestId,
-      message,
-      cwd: target.directory,
-      options: turnOptions(target, grant.token, !options.compose),
-    });
-    controller.signal.throwIfAborted();
-    let text = "";
-    const blocks = new Map<string, string>();
     const tools = new Map<string, MailAssistantTool>();
-    for await (const event of state.run.stream({ signal: controller.signal })) {
-      if (!rowFor(owner)?.enabled || !liveGrant(grant.id, owner))
-        throw new Error("Permission revoked");
-      if (event.type === "text") {
-        const key = event.itemId ?? "message";
-        blocks.set(
-          key,
-          event.delta ? (blocks.get(key) ?? "") + (event.text ?? "") : (event.text ?? ""),
-        );
-        text = [...blocks.values()].join("\n");
-      }
-      if (event.type === "result") {
-        if (event.result?.isError || event.result?.cancelled || event.result?.incomplete)
-          throw new Error("Incomplete response");
-        text = event.result?.text || text;
-      }
-      if (event.type === "error") throw new Error("Assistant failed");
-      if (text.length > 64_000) throw new Error("Response exceeded the limit");
-      if (event.type === "text" || event.type === "result")
-        options.onProgress?.({ type: "text", text });
-      if ((event.type === "tool_use" || event.type === "tool_result") && event.tool?.id) {
-        // Only expose the mail tool's identity/status. Runtime arguments and raw
-        // outputs can contain credentials or content outside the selected view.
-        const name = event.tool.name?.replace(/^mcp__openship_mail__/, "") ?? "";
-        if (
-          ["mail_search", "mail_read", "mail_save_draft", "mail_prepare_send"].includes(name) &&
-          (tools.has(event.tool.id) || tools.size < 64)
-        ) {
-          const tool: MailAssistantTool = {
-            id: event.tool.id,
-            name,
-            state: event.tool.isError
-              ? "failed"
-              : event.type === "tool_result"
-                ? "completed"
-                : "running",
-          };
+    let text = "";
+    if (usesEmbeddedAssistant()) {
+      const turnGrant = grant;
+      text = await runLocalAssistant({
+        owner, token: turnGrant.token, prompt: message, instructions, signal: controller.signal,
+        history: options.compose ? [] : history(owner, claimed.history).slice(-12).map(({ role, text }) => ({ role, text: text.slice(0, 4000) })),
+        assertActive() {
+          controller.signal.throwIfAborted();
+          if (!liveGrant(turnGrant.id, owner)) throw new Error("Permission revoked");
+        },
+        onText: text => options.onProgress?.({ type: "text", text }),
+        onTool(tool) {
+          if (!tools.has(tool.id) && tools.size >= 64) return;
           tools.set(tool.id, tool);
           options.onProgress?.({ type: "tool", tool });
+        },
+      });
+    } else {
+      const { mw, target, bot } = await connect(owner);
+      controller.signal.throwIfAborted();
+      const chatId = options.compose ? randomUUID() : claimed.chatId;
+      if (options.compose) {
+        await mw.bots.createChat(bot.id, { chatId, title: "Compose suggestion" });
+        cleanComposeChat = () => mw.deleteChat(chatId);
+      }
+      controller.signal.throwIfAborted();
+      if (!liveGrant(grant.id, owner)) throw new Error("Permission revoked");
+      state.run = await mw.turn({
+        agent: target.agent,
+        chatId,
+        requestId,
+        message,
+        cwd: target.directory,
+        options: turnOptions(target, grant.token, !options.compose),
+      });
+      controller.signal.throwIfAborted();
+      const blocks = new Map<string, string>();
+      for await (const event of state.run.stream({ signal: controller.signal })) {
+        if (!rowFor(owner)?.enabled || !liveGrant(grant.id, owner))
+          throw new Error("Permission revoked");
+        if (event.type === "text") {
+          const key = event.itemId ?? "message";
+          blocks.set(
+            key,
+            event.delta ? (blocks.get(key) ?? "") + (event.text ?? "") : (event.text ?? ""),
+          );
+          text = [...blocks.values()].join("\n");
+        }
+        if (event.type === "result") {
+          if (event.result?.isError || event.result?.cancelled || event.result?.incomplete)
+            throw new Error("Incomplete response");
+          text = event.result?.text || text;
+        }
+        if (event.type === "error") throw new Error("Assistant failed");
+        if (text.length > 64_000) throw new Error("Response exceeded the limit");
+        if (event.type === "text" || event.type === "result")
+          options.onProgress?.({ type: "text", text });
+        if ((event.type === "tool_use" || event.type === "tool_result") && event.tool?.id) {
+          // Only expose the mail tool's identity/status. Runtime arguments and raw
+          // outputs can contain credentials or content outside the selected view.
+          const name = event.tool.name?.replace(/^mcp__openship_mail__/, "") ?? "";
+          if (
+            ["mail_search", "mail_read", "mail_save_draft", "mail_prepare_send"].includes(name) &&
+            (tools.has(event.tool.id) || tools.size < 64)
+          ) {
+            const tool: MailAssistantTool = {
+              id: event.tool.id,
+              name,
+              state: event.tool.isError
+                ? "failed"
+                : event.type === "tool_result"
+                  ? "completed"
+                  : "running",
+            };
+            tools.set(tool.id, tool);
+            options.onProgress?.({ type: "tool", tool });
+          }
         }
       }
+      const result = await state.run.refresh();
+      if (result.status !== "done" || !text.trim()) throw new Error("Incomplete assistant response");
     }
-    const result = await state.run.refresh();
-    if (result.status !== "done" || !text.trim()) throw new Error("Incomplete assistant response");
     if (!rowFor(owner)?.enabled || !liveGrant(grant.id, owner))
       throw new Error("Permission revoked");
     const response: Message = {

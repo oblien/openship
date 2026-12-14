@@ -33,6 +33,7 @@ export function monorepoAppFromScan(
     buildImage: app.buildImage || "node:22",
     rootDirectory: app.rootDirectory || ".",
     installCommand: app.installCommand || "",
+    runtimeInstallCommand: app.runtimeInstallCommand || "",
     buildCommand: app.buildCommand || "",
     startCommand: app.startCommand || "",
     outputDirectory: app.outputDirectory || "",
@@ -104,6 +105,7 @@ export function serializeMonorepoApp(app: MonorepoAppConfig) {
     buildImage: app.buildImage,
     // Empty commands are explicit: null would inherit the project's command.
     installCommand: app.hasBuild ? app.installCommand : "",
+    runtimeInstallCommand: app.runtimeInstallCommand,
     buildCommand: app.hasBuild ? app.buildCommand : "",
     startCommand: app.hasServer ? app.startCommand : "",
     outputDirectory: app.outputDirectory,

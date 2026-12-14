@@ -9,6 +9,23 @@
 import { z } from 'zod';
 import { sanitizeSignatureHtml } from './signature';
 
+// Webmail ships separately from the Cloud API. This estimate is for display only.
+// Cloud recomputes the charge using the authenticated submission's decoded bytes.
+export function managedAttachmentUsage(sizes: number[]) {
+  const total = sizes.reduce((sum, size) => sum + size, 0);
+  const MiB = 1024 * 1024;
+  const error = sizes.length > 10
+    ? 'You can attach up to 10 files.'
+    : sizes.some(size => size <= 0 || size > 2 * MiB) || total > 5 * MiB
+      ? 'Attach nonempty files up to 2 MiB each and 5 MiB combined.'
+      : undefined;
+  return { error, extra: Math.ceil(total * 10 / MiB) };
+}
+
+export const senderDisplayNameSchema = z.string().max(128)
+    .regex(/^[^\p{Cc}\u2028\u2029<>]*$/u, 'Use a name without line breaks or angle brackets.')
+    .trim();
+
 export const userSettingsSchema = z.object({
   language: z.string().default('en'),
   timezone: z.string().default('UTC'),
@@ -26,12 +43,21 @@ export const userSettingsSchema = z.object({
   autoRead: z.boolean().default(false),
   noteFolderId: z.string().nullable().default(null),
   defaultEmailAlias: z.string().default(''),
+  senderDisplayName: senderDisplayNameSchema.default(''),
   undoSendEnabled: z.boolean().default(true),
   animations: z.boolean().default(true),
   imageCompression: z.boolean().default(true),
 });
 
 export type UserSettings = z.infer<typeof userSettingsSchema>;
+
+// Zod applies field defaults even inside partial(). A patch must contain
+// exactly the supplied preferences so one tab cannot reset another tab.
+const preferenceFields = userSettingsSchema.shape;
+const patchFields = Object.fromEntries(Object.entries(preferenceFields).map(
+  ([key, field]) => [key, field.removeDefault()],
+)) as { [K in keyof typeof preferenceFields]: ReturnType<typeof preferenceFields[K]['removeDefault']> };
+export const userSettingsPatch = z.object(patchFields).partial();
 
 export const defaultUserSettings: UserSettings = userSettingsSchema.parse({});
 

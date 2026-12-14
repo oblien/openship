@@ -1,6 +1,7 @@
 "use client";
 
 import type { ReactNode } from "react";
+import { cn } from "@/lib/utils";
 
 /**
  * Hover panel for the small trust / hosting chips on catalog cards and the install
@@ -9,8 +10,8 @@ import type { ReactNode } from "react";
  * Unverified) — three copies of the rules below would drift, and the wizard header
  * is where they sit side by side.
  *
- * CSS-only — no state, no dependency — and the trigger is non-interactive, so a
- * chip using this is safe inside the catalog card's own `<button>`.
+ * The trigger is non-interactive, so a chip is safe inside a card's own button.
+ * A parent card can control the panel for keyboard focus and Escape dismissal.
  *
  * Frosted-glass surface (`bg-popover/85` + `backdrop-blur-xl`): `bg-card` is only
  * rgba(255,255,255,.025) in the dark themes, so text underneath used to read
@@ -25,12 +26,18 @@ import type { ReactNode } from "react";
  * a child's opacity can't reach the parent's backdrop-filter.
  */
 export function BadgeTooltip({
+  id,
+  open,
   trigger,
   title,
   children,
   className = "",
   align = "center",
 }: {
+  /** For aria-describedby on a containing link or button. */
+  id?: string;
+  /** When omitted, hovering the chip reveals the panel. */
+  open?: boolean;
   /** The always-visible chip or icon. */
   trigger: ReactNode;
   /** Bold first line of the panel — usually the chip's own words + its icon. */
@@ -43,15 +50,27 @@ export function BadgeTooltip({
   align?: "center" | "end";
 }) {
   return (
-    <span className={`group/bt relative inline-flex items-center ${className}`}>
+    <span className={cn("group/bt relative inline-flex items-center", className)}>
       {trigger}
       <span
+        id={id}
         role="tooltip"
-        className={`pointer-events-none invisible absolute top-full z-30 mt-2 w-60 translate-y-1 scale-95 rounded-xl border border-border/60 bg-popover/85 px-3 py-2.5 text-start shadow-xl shadow-black/20 backdrop-blur-xl transition-[transform,visibility] duration-150 group-hover/bt:visible group-hover/bt:translate-y-0 group-hover/bt:scale-100 ${
-          align === "end" ? "end-0" : "left-1/2 -translate-x-1/2"
-        }`}
+        hidden={open === false}
+        className={cn(
+          "pointer-events-none absolute top-full z-30 mt-2 w-60 rounded-xl border border-border/60 bg-popover/85 px-3 py-2.5 text-start shadow-xl shadow-black/20 backdrop-blur-xl transition-[transform,visibility] duration-150",
+          !open && "invisible translate-y-1 scale-95",
+          open === undefined &&
+            "group-hover/bt:visible group-hover/bt:translate-y-0 group-hover/bt:scale-100",
+          align === "end" ? "end-0" : "left-1/2 -translate-x-1/2",
+        )}
       >
-        <span className="block text-[11px] normal-case leading-relaxed tracking-normal text-muted-foreground opacity-0 transition-opacity duration-200 group-hover/bt:opacity-100">
+        <span
+          className={cn(
+            "block text-[11px] normal-case leading-relaxed tracking-normal text-muted-foreground transition-opacity duration-200",
+            !open && "opacity-0",
+            open === undefined && "group-hover/bt:opacity-100",
+          )}
+        >
           <span className="mb-1 flex items-center gap-1.5 font-semibold text-foreground">
             {title}
           </span>

@@ -40,6 +40,8 @@ import {
   reconcileProjectRoutes,
   type RouteRegister,
   type RouteRemove,
+  type AppliedRoutes,
+  type WebhookRouteEdit,
 } from "../../lib/route-apply.service";
 import { observedLoopbackPublishFromUrl } from "../deployments/observed-host-port-claims";
 import { env } from "../../config/env";
@@ -299,6 +301,7 @@ export async function syncProjectRouteState(
  * deploy — they have no live upstream to point at here.
  */
 export interface ReapplyProjectLiveRoutesOptions {
+  webhookEdit?: WebhookRouteEdit;
   /** Observe a started replacement before its runtime identity is committed. */
   serviceRuntime?: ServiceRuntimeOverride;
   /**
@@ -377,7 +380,7 @@ export async function reapplyProjectLiveRoutes(
     Partial<Pick<Project, "compositeRoutes">>,
   previousHostnames: string[],
   opts: ReapplyProjectLiveRoutesOptions = {},
-): Promise<void> {
+): Promise<AppliedRoutes | void> {
   const warn = (message: string) => {
     errorDiagnostics.warn("platform/engine/modules/domains/project-route.service", message);
     opts.onWarning?.(message);
@@ -405,9 +408,9 @@ export async function reapplyProjectLiveRoutes(
   const current = opts.isSelfApp
     ? [...allDomainRows].sort(comparePublicRouteRows)
     : normalizeProjectRouteRows(state.projectDomains);
-  const currentHostnames = new Set(current.map((d) => d.hostname.toLowerCase()));
+  const currentByHostname = new Map(current.map((d) => [d.hostname.toLowerCase(), d]));
   // The complete topology writer handles these hosts after this per-domain
-  // pass. Keep them in currentHostnames for removal/sync decisions, but never
+  // pass. Keep them in currentByHostname for removal/sync decisions, but never
   // replace their path rules with a temporary root-only vhost.
   const topologyHostnames = new Set(
     project.compositeRoutes?.map((route) => route.hostname.toLowerCase()),
@@ -415,7 +418,7 @@ export async function reapplyProjectLiveRoutes(
   // domainType isn't retained for a dropped row — infer managed vs custom from
   // the base-domain suffix so cloud teardown targets the right primitive.
   const removes: RouteRemove[] = previousHostnames
-    .filter((h) => !currentHostnames.has(h.toLowerCase()))
+    .filter((h) => !currentByHostname.has(h.toLowerCase()))
     .map((hostname) => ({ hostname, isCustomDomain: !managedHostnameToSlug(hostname) }));
 
   // Self-hosted: a dropped free (*.opsh.io) hostname leaves a stale slug→target
@@ -689,9 +692,6 @@ export async function reapplyProjectLiveRoutes(
           )
         : undefined;
 
-    // A redirect only goes live when its target is one of the hostnames this
-    // project currently routes — see resolveRouteRedirect.
-    const liveHostnames = current.map((domain) => domain.hostname);
     const registers: RouteRegister[] = [];
     /**
      * The project's vercel.json rules, for EVERY project shape.
@@ -713,8 +713,9 @@ export async function reapplyProjectLiveRoutes(
     const routingFields = compileProjectRoutingFields(project.routingConfig);
 
     for (const domain of current) {
+      if (domain.operatorManagedOrigin) continue;
       if (topologyHostnames.has(domain.hostname.toLowerCase())) continue;
-      const redirectHost = resolveRouteRedirect(domain, liveHostnames);
+      const redirectHost = resolveRouteRedirect(domain, currentByHostname.keys(), currentByHostname);
       const common = {
         hostname: domain.hostname,
         isCustomDomain: domain.domainType === "custom",
@@ -792,7 +793,8 @@ export async function reapplyProjectLiveRoutes(
 
     // The webhook-proxy location is re-attached automatically for the project's
     // webhookDomain inside reconcileProjectRoutes.
-    await reconcileProjectRoutes(project, {
+    const applied = await reconcileProjectRoutes(project, {
+      webhookEdit: opts.webhookEdit,
       onWarning: opts.onWarning,
       onLog: opts.onLog,
       routing,
@@ -824,6 +826,7 @@ export async function reapplyProjectLiveRoutes(
     // of the edit; dropped slugs were deregistered above). Per-route — unchanged
     // hostnames are not re-synced.
     await syncAddedManagedEdge();
+    return applied;
   } finally {
     disposePlatform(resolved);
   }

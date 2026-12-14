@@ -1,12 +1,21 @@
 import { describe, expect, it } from "vitest";
 
+import { cloudBackupConnectionCandidate, CLOUD_ACCOUNTS } from "./providers/accounts";
+import {
+  computeProviderForCredential,
+  isVmProvider,
+  usesVmAuthorization,
+  VM_PROVIDER_IDS,
+} from "./compute/destinations";
 import type { CredentialProvider } from "./credentials";
 import {
   CREDENTIAL_MASK,
   CREDENTIAL_PROVIDERS as NARROWED,
   credentialProvidersFor,
+  credentialSupportsCapability,
   getCredentialProvider,
   normalizeCredentialSelector,
+  supportsConnectionOAuth,
   splitCredentialValues,
   validateCredentialValues,
 } from "./credentials";
@@ -31,16 +40,32 @@ const registry = getCredentialProvider("docker-registry")!;
 const cloudflare = getCredentialProvider("cloudflare")!;
 
 describe("the provider catalogue", () => {
+  it("keeps VM-scoped grants outside the account-managed compute APIs", () => {
+    expect(new Set(VM_PROVIDER_IDS).size).toBe(VM_PROVIDER_IDS.length);
+    expect(isVmProvider("oblien")).toBe(true);
+    expect(isVmProvider("cloudflare")).toBe(false);
+    expect(usesVmAuthorization("oblien")).toBe(true);
+    expect(usesVmAuthorization("azure")).toBe(false);
+    for (const provider of VM_PROVIDER_IDS) {
+      const credential = CLOUD_ACCOUNTS[provider].credential;
+      expect(getCredentialProvider(credential)).toBeDefined();
+      expect(computeProviderForCredential(credential)).toBe(
+        usesVmAuthorization(provider) ? undefined : provider,
+      );
+    }
+  });
+
   it("declares a unique id per provider", () => {
     const ids = CREDENTIAL_PROVIDERS.map((p) => p.id);
     expect(new Set(ids).size).toBe(ids.length);
   });
 
-  it("gives every provider at least one secret field", () => {
-    // A "credential" with nothing secret is configuration, and belongs elsewhere.
+  it("requires a secret for manual setup and OAuth for providers with no manual fields", () => {
     for (const p of CREDENTIAL_PROVIDERS) {
-      expect(p.fields.some((f) => f.type === "secret"), p.id).toBe(true);
+      if (p.fields.length) expect(p.fields.some((f) => f.type === "secret"), p.id).toBe(true);
+      else expect(supportsConnectionOAuth(p.id), p.id).toBe(true);
     }
+    expect(getCredentialProvider("oblien")?.fields).toEqual([]);
   });
 
   it("declares unique field keys within a provider", () => {
@@ -71,6 +96,33 @@ describe("the provider catalogue", () => {
   it("is queried by capability, not by id", () => {
     expect(credentialProvidersFor("image-pull").map((p) => p.id)).toEqual(["docker-registry"]);
     expect(credentialProvidersFor("dns").map((p) => p.id)).toEqual(["cloudflare", "digitalocean"]);
+  });
+
+  it("uses the same backup catalog for account discovery and connection filtering", () => {
+    expect(credentialProvidersFor("backup").map(p => p.id).sort()).toEqual(["aws-compute", "cloudflare"]);
+    expect(credentialSupportsCapability(getCredentialProvider("aws-compute")!, "backup", {})).toBe(true);
+    expect(credentialSupportsCapability(cloudflare, "backup", {})).toBe(false);
+    expect(cloudBackupConnectionCandidate("cloudflare", {})).toBe("cloudflare");
+    expect(cloudBackupConnectionCandidate("cloudflare", { authorization: "oauth" })).toBeUndefined();
+    const accountId = "a".repeat(32);
+    expect(credentialSupportsCapability(cloudflare, "backup", { accountId, manageWorkers: "off" })).toBe(true);
+    expect(credentialSupportsCapability(cloudflare, "backup", { accountId, authorization: "oauth" })).toBe(false);
+  });
+
+  it("advertises optional services separately from the grants on a saved account", () => {
+    for (const provider of ["aws-compute", "azure-compute"]) {
+      const type = getCredentialProvider(provider)!;
+      expect(credentialSupportsCapability(type, "dns")).toBe(true);
+      expect(credentialSupportsCapability(type, "dns", {})).toBe(false);
+      expect(credentialSupportsCapability(type, "dns", { manageDns: "off" })).toBe(false);
+      expect(credentialSupportsCapability(type, "dns", { manageDns: "on" })).toBe(true);
+    }
+    expect(credentialSupportsCapability(cloudflare, "dns", {})).toBe(true);
+    expect(getCredentialProvider("cloudflare-workers")).toBeUndefined();
+    expect(credentialSupportsCapability(cloudflare, "server", {})).toBe(false);
+    expect(credentialSupportsCapability(cloudflare, "server", { manageWorkers: "on" })).toBe(true);
+    expect(credentialSupportsCapability(cloudflare, "dns", { manageWorkers: "on", manageDns: "off" })).toBe(false);
+    expect(credentialSupportsCapability(cloudflare, "dns", { authorization: "oauth", manageDns: "on" })).toBe(false);
   });
 
   it("returns undefined for an unknown id rather than throwing", () => {
@@ -148,6 +200,19 @@ describe("validateCredentialValues", () => {
 });
 
 describe("normalizeCredentialSelector", () => {
+  it("binds a Gitea token to one canonical HTTPS origin", () => {
+    const gitea = getCredentialProvider("gitea")!;
+    expect(credentialProvidersFor("git")).toContain(gitea);
+    expect(normalizeCredentialSelector(gitea, "Git.Example.com")).toBe("https://git.example.com");
+    expect(normalizeCredentialSelector(gitea, "https://GIT.example.com/")).toBe("https://git.example.com");
+    for (const value of ["http://git.example.com", "https://user@git.example.com", "git.example.com:3000", "git.example.com/team"]) {
+      expect(normalizeCredentialSelector(gitea, value)).toBeNull();
+    }
+    expect(splitCredentialValues(gitea, { apiToken: "test-token" })).toEqual({
+      publicFields: {}, secrets: { apiToken: "test-token" },
+    });
+  });
+
   it("folds a typed registry host onto the key a pull looks up", () => {
     // The invariant that makes a saved credential findable at deploy time.
     expect(normalizeCredentialSelector(registry, "https://GHCR.IO/")).toBe("ghcr.io");

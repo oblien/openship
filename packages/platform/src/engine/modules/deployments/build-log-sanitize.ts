@@ -243,7 +243,7 @@ function boundTotalSize(entries: LogEntry[]): LogEntry[] {
     used += messageLength(entries[i]);
   }
   for (let i = 0; i < entries.length; i++) {
-    if (entries[i].step) keep[i] = true;
+    if (entries[i].step || entries[i].phaseTiming) keep[i] = true;
   }
 
   const dropped = keep.reduce((n, kept) => (kept ? n : n + 1), 0);

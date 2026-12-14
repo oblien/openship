@@ -52,6 +52,30 @@ function fakeRouting() {
 }
 
 describe("reconcileProjectRoutes — project request limits", () => {
+  it("leaves the operator's vhost untouched and reports a failed managed sibling (#2018)", async () => {
+    const hostname = "query.example.com";
+    vi.mocked(repos.domain.listByProject).mockResolvedValueOnce([
+      { hostname, externalIngress: true, operatorManagedOrigin: true },
+      { hostname: "app.example.com", externalIngress: true, operatorManagedOrigin: false },
+    ] as never);
+    const registerRoute = vi.fn().mockRejectedValue(new Error("Permission denied"));
+    const removeRoute = vi.fn().mockResolvedValue(undefined);
+    const onWarning = vi.fn();
+    await reconcileProjectRoutes(project(), {
+      routing: { registerRoute, removeRoute } as never,
+      registers: [{ ...REGISTER[0], hostname, isCustomDomain: true }, { ...REGISTER[0], isCustomDomain: true }],
+      removes: [{ hostname: hostname.toUpperCase() }, { hostname: "old.example.com" }],
+      onWarning,
+    });
+    expect(removeRoute).toHaveBeenCalledExactlyOnceWith("old.example.com");
+    expect(registerRoute).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      domain: "app.example.com", tls: false, terminatesTlsLocally: false,
+    }));
+    expect(onWarning).toHaveBeenCalledExactlyOnceWith(
+      "[route-apply] registerRoute app.example.com failed (non-fatal): Permission denied",
+    );
+  });
+
   it("reports a failed vhost write while applying healthy siblings (#879)", async () => {
     const { routing, registerRoute } = fakeRouting();
     registerRoute.mockRejectedValueOnce(new Error("edge rejected the route"));
@@ -166,4 +190,42 @@ it.each([true, false])("retains static fallback when reconciling live routes: %s
     hostname: "static.example.com", staticRoot: "/opt/openship/site", spaFallback,
   }] });
   expect(registerRoute).toHaveBeenCalledWith(expect.objectContaining({ spaFallback, staticRoot: "/opt/openship/site" }));
+});
+
+describe("webhook domain routing", () => {
+  const hostname = "app.example.com";
+  const local = { targetKey: "local" as const, legacyTargetKeys: [], stable: true };
+  it("writes the hook only to the requested local vhost and confirms registration", async () => {
+    const { routing, registerRoute } = fakeRouting();
+    const result = await reconcileProjectRoutes(project(), {
+      routing, hostPortTarget: local,
+      registers: [...REGISTER, { ...REGISTER[0]!, hostname: "other.example.com" }],
+      webhookEdit: { hostname, enabled: true },
+    });
+    expect(registerRoute).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      domain: hostname,
+      webhookProxy: expect.stringMatching(/^http:\/\/127\.0\.0\.1:\d+\/api\/webhooks\/$/),
+    }));
+    expect(result?.appliedHostnames).toEqual(new Set([hostname]));
+  });
+
+  it("never installs a controller loopback proxy when repairing a remote deployment", async () => {
+    const { routing, registerRoute } = fakeRouting();
+    await reconcileProjectRoutes({ ...project(), webhookDomain: hostname }, {
+      routing, registers: REGISTER,
+      hostPortTarget: { targetKey: "server:remote", legacyTargetKeys: [], stable: true },
+    });
+    expect(registerRoute).toHaveBeenCalledOnce();
+    expect(registerRoute).not.toHaveBeenCalledWith(expect.objectContaining({ webhookProxy: expect.anything() }));
+  });
+
+  it("does not acknowledge a failed edge write", async () => {
+    const { routing, registerRoute } = fakeRouting();
+    registerRoute.mockRejectedValueOnce(new Error("Edge reload failed"));
+    const result = await reconcileProjectRoutes(project(), {
+      routing, hostPortTarget: local, registers: REGISTER,
+      webhookEdit: { hostname, enabled: true },
+    });
+    expect(result?.appliedHostnames.size).toBe(0);
+  });
 });

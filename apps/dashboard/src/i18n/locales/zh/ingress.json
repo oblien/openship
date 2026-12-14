@@ -32,6 +32,7 @@
   "managedConnector": "托管服务器连接器",
   "autoDomains": "连接新的自定义域名",
   "autoDomainsHint": "此服务器上新的自定义域名将使用此隧道，现有域名保持不变。",
+  "tunnelDnsCredential": "即使为此域名选择其他 DNS 连接，隧道 DNS 仍使用保存在 {name} 中的 Cloudflare 凭据。",
   "autoEnabled": "新的自定义域名使用此隧道。",
   "autoDisabled": "请从项目域名设置中连接现有域名。",
   "defaultProtected": "新域名必须使用所选 Access 策略。",

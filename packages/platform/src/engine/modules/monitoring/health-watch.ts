@@ -824,6 +824,16 @@ async function sweepOnce(opts?: HealthSweepOptions): Promise<HealthWatchSummary>
       if (await repos.serviceIncident.resolve(incident.id)) summary.stale++;
       MEMORY.delete(key);
     }
+
+    // A server incident whose box was deleted lost its `server_id` to the FK's
+    // SET NULL, so no group sweep can ever match it again. Server deletion now
+    // closes these itself; this heals rows orphaned before that, or by any other
+    // removal of the server row. Silent for the same reason as above.
+    try {
+      summary.stale += await repos.serviceIncident.resolveOrphanedServerIncidents();
+    } catch (err) {
+      errorDiagnostics.error("platform/engine/modules/monitoring/health-watch", `[health-watch] orphaned server incident cleanup failed: ${safeErrorMessage(err)}`, err);
+    }
   }
 
   // Keep the dashboard snapshot aligned with the same retirement rule. Without

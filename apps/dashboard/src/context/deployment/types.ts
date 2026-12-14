@@ -6,6 +6,7 @@ import type { RouteProtectionDraft } from "@/components/routing/RouteProtectionB
 import type { PrepareComposeService, PrepareSingleAppCandidate } from "@/lib/api/deploy";
 import {
   getBuildImage,
+  managedAppBuildIssue,
   STACKS,
   resolveWorkload,
   type WorkloadType,
@@ -48,6 +49,7 @@ export interface MonorepoAppConfig {
   buildImage: string;
   rootDirectory: string;
   installCommand: string;
+  runtimeInstallCommand?: string;
   buildCommand: string;
   startCommand: string;
   outputDirectory: string;
@@ -117,6 +119,7 @@ export type RawComposeService = {
   environment?: Record<string, string> | null;
   volumes?: string[] | null;
   command?: string | null;
+  commandArgv?: string[] | null;
   restart?: string | null;
   advanced?: ComposeServiceInfo["advanced"] | null;
   exposed?: boolean | null;
@@ -129,6 +132,8 @@ export type RawComposeService = {
     domain?: string | null;
     customDomain?: string | null;
     domainType?: "free" | "custom" | null;
+    redirectTo?: string | null;
+    redirectStatus?: number | null;
   }> | null;
 };
 
@@ -178,6 +183,7 @@ export function normalizeComposeService(raw: RawComposeService): ComposeServiceI
     environment: raw.environment ?? {},
     volumes: raw.volumes ?? [],
     command: raw.command ?? undefined,
+    commandArgv: raw.commandArgv ?? undefined,
     restart: raw.restart ?? undefined,
     advanced: raw.advanced ?? undefined,
     exposed: raw.exposed ?? false,
@@ -193,11 +199,19 @@ export function normalizeComposeService(raw: RawComposeService): ComposeServiceI
               domain: endpoint.domain ?? "",
               customDomain: endpoint.customDomain ?? "",
               domainType: endpoint.domainType === "custom" ? "custom" : "free",
+              redirectTo: endpoint.redirectTo ?? undefined,
+              redirectStatus: endpoint.redirectStatus ?? undefined,
             }),
           )
         : undefined,
   };
 }
+
+/** A missing hostname selects the included provider URL. An empty hostname is an unfinished custom route. */
+export type HostingRouteDraft = Omit<import("@repo/contracts").DeploymentHostingDomain, "hostname"> & {
+  id: string;
+  hostname?: string;
+};
 
 export interface PublicEndpoint {
   /** In-memory only. Persisted through the dedicated write-only route-protection operation. */
@@ -309,6 +323,7 @@ export interface DeploymentOptions {
   outputDirectory: string;
   productionPaths: string;
   installCommand: string;
+  runtimeInstallCommand?: string;
   startCommand: string;
   productionPort: string;
   rootDirectory: string;
@@ -381,6 +396,11 @@ export interface DeploymentConfig {
   actions?: Pick<import("@repo/contracts").ActionProjectPolicy, "mode" | "workflowIds" | "requiredWorkflowIds">;
   /** Existing deployable environment to update/deploy, when launched from a project page. */
   projectId?: string;
+  /** Project info confirmed that this saved environment has never attempted a deployment. */
+  savedDraft?: boolean;
+  activeAwsRoutes?: import("@repo/core").AwsComposeRoute[];
+  /** Saved AWS Compose images have no Git checkout, even if the database defaults the branch to main. */
+  savedImagesOnly?: boolean;
   /** One-click catalog app (repo-less services project). Deploys from its saved
    *  rows with no git source — treated like local/upload in the deploy guards. */
   isApp?: boolean;
@@ -403,6 +423,8 @@ export interface DeploymentConfig {
   composePath?: string;
   composeRevision?: string;
   composeChanges?: ComposeChanges;
+  /** Services loaded from the saved project, used to compute the settings edit. */
+  savedComposeServices?: import("./compose-service-payload").SavedComposeServices;
   /** Folder-upload deploy: the upload session whose workspace/staging dir holds
    *  the source. Sent to buildAccess so the build adopts that uploaded source. */
   uploadSessionId?: string;
@@ -410,6 +432,25 @@ export interface DeploymentConfig {
   buildStrategy: BuildStrategy;
   /** Where the app deploys to: "local" (this machine), "server" (remote SSH), or "cloud" (Oblien) */
   deployTarget: DeployTarget;
+  awsRelease?: import("@repo/core").AwsReleaseDestination;
+  workerActiveId?: string;
+  /** Saved selections for an undeployed Worker, used to fence corrections. */
+  workerDraft?: import("@repo/core").CloudflareReleaseDestination;
+  workerBaseline?: import("@repo/core").CloudflareReleaseDestination;
+  workerApproval?: string;
+  workerSecretActions?: import("@repo/core").WorkerChange["secretActions"];
+  workerEnvRevision?: number;
+  workerPreviewKey?: string;
+  workerPlan?: import("@repo/contracts").WorkerPlan;
+  cloudflareRelease?: import("@repo/core").CloudflareReleaseDestination;
+  hostingRoutes?: HostingRouteDraft[];
+  /** DNS authorization stays in the wizard, separate from the saved AWS service plan. */
+  composeDomainDrafts?: Record<string, Omit<HostingRouteDraft, "hostname">[]>;
+  /** Single-domain wizard drafts saved before support for multiple aliases. */
+  hostingHostname?: string;
+  hostingDnsCredentialId?: string;
+  hostingDnsReplacement?: string;
+  routingDnsConnections?: Record<string, string | { credentialId: string; replacement: string }>;
   /**
    * Rollback retention, chosen in the wizard's target panel. Only used for a
    * project that doesn't exist yet — once it does, the panel edits the project
@@ -750,10 +791,32 @@ export function syncPublicEndpointState(config: DeploymentConfig): DeploymentCon
   };
 }
 
+export function workerBuildIssue(config: DeploymentConfig) {
+  if (config.framework !== "cloudflare-worker") return;
+  return managedAppBuildIssue({
+    gitProvider: config.gitProvider,
+    gitOwner: config.owner,
+    gitRepo: config.repo,
+    source: config.uploadSessionId || config.isApp ? "upload" : "git",
+    localPath: config.localPath,
+    roles: config.roles,
+    releaseCommands: config.releaseCommands,
+  });
+}
+
 export function usesServiceDeployment(
   config: Pick<DeploymentConfig, "projectType" | "serviceDeploymentMode">,
 ): boolean {
   return config.projectType === "services" && config.serviceDeploymentMode === "services";
+}
+
+/** The route collection serialized by the deployment request for this mode. */
+export function deploymentRouteSource(
+  config: Pick<DeploymentConfig, "projectType" | "serviceDeploymentMode">,
+): "project" | "services" | "monorepo" {
+  if (usesServiceDeployment(config)) return "services";
+  if (config.projectType === "monorepo" && config.serviceDeploymentMode !== "single") return "monorepo";
+  return "project";
 }
 
 /**
@@ -857,8 +920,12 @@ export interface DeploymentState {
   currentProgress: number;
   currentStepIndex: number;
   verification: import("@repo/core").DeploymentVerification | null;
+  publishedUrl: string | null;
   screenshots: Screenshot[];
   projectId: string | null;
+  /** Durable wall-clock boundaries, including queue and publishing. */
+  deploymentStartedAt: string | null;
+  deploymentFinishedAt: string | null;
   /** Final build duration in ms (set when build finishes). */
   buildDurationMs: number | null;
   /** ISO timestamp when the build started (for elapsed timer). */
@@ -914,8 +981,11 @@ export const INITIAL_STATE: DeploymentState = {
   currentProgress: 0,
   currentStepIndex: 0,
   verification: null,
+  publishedUrl: null,
   screenshots: [],
   projectId: null,
+  deploymentStartedAt: null,
+  deploymentFinishedAt: null,
   buildDurationMs: null,
   buildStartedAt: null,
   pendingPrompt: null,
@@ -969,7 +1039,7 @@ export interface DeploymentContextType {
   canStreamContainer: React.MutableRefObject<boolean>;
 
   // Config updates
-  updateConfig: (updates: Partial<DeploymentConfig>) => void;
+  updateConfig: (updates: Partial<DeploymentConfig> | ((current: DeploymentConfig) => Partial<DeploymentConfig>)) => void;
   updateOptions: (updates: Partial<DeploymentConfig["options"]>) => void;
 
   // Prepare (resolve project info)

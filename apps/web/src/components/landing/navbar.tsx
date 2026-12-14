@@ -20,7 +20,7 @@ const NAV: NavEntry[] = [
     items: [
       { label: "Features", href: "/features", hint: "Everything the platform does" },
       { label: "Apps", href: "/apps", hint: "Ready-to-deploy templates" },
-      { label: "Email", href: "/mail", hint: "Your own mail server, any domain" },
+      { label: "Email", href: "/email", hint: "Your own mail server, any domain" },
       { label: "Desktop app", href: "/download", hint: "Mac, Windows and Linux" },
     ],
   },

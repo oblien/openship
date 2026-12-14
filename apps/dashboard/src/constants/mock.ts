@@ -1,4 +1,4 @@
-import type { ReleaseSource, ProjectLifecycleOperation } from "@repo/core";
+import type { AwsReleaseDestination, CloudAccountProvider, ReleaseSource, ProjectLifecycleOperation } from "@repo/core";
 
 /**
  * Shared domain types used across the dashboard.
@@ -82,6 +82,10 @@ export interface Project {
   deployTarget?: string | null;
   serverId?: string | null;
   serverName?: string | null;
+  serverProvider?: CloudAccountProvider | null;
+  primaryDomain?: string | null;
+  providerImport?: import("@repo/core").ProviderImport | null;
+  awsRelease?: AwsReleaseDestination | null;
   /** Runtime isolation mode (bare | docker) — editable in the Runtime tab. */
   runtimeMode?: "bare" | "docker" | null;
   /**

@@ -22,6 +22,11 @@ import {
 } from "@/lib/comparisons";
 import { ControlPlaneModes, ProductAdvantages } from "@/components/marketing/product-overview";
 import { SITE_URL } from "@/lib/sitemap-builder";
+import {
+  SELF_HOSTED_COMPARISON_LINKED_FROM,
+  SELF_HOSTED_COMPARISON_PATH,
+  SELF_HOSTED_LABELS,
+} from "@/lib/self-hosted-comparison";
 
 type Props = { params: Promise<{ slug: string }> };
 export const dynamicParams = false;
@@ -108,6 +113,15 @@ export default async function ComparisonPage({ params }: Props) {
           </div>
         </MarketingIntro>
         <div className="site-container marketing-content">
+          {item.choose && (
+            <MarketingSection id="choose" title={copy("Which should you choose?")}>
+              <div className="compare-choose">
+                <p>{copy(item.choose.provider)}</p>
+                <p>{copy(item.choose.openship)}</p>
+                <p>{copy(item.choose.both)}</p>
+              </div>
+            </MarketingSection>
+          )}
           <MarketingSection
             id="openship-fit"
             title={copy("Why choose OpenShip")}
@@ -161,6 +175,13 @@ export default async function ComparisonPage({ params }: Props) {
               )}{" "}
               <Link href="/pricing">{copy("OpenShip pricing")}</Link>
             </p>
+            {SELF_HOSTED_COMPARISON_LINKED_FROM.includes(item.slug) && (
+              <p className="compare-see-all">
+                <Link href={SELF_HOSTED_COMPARISON_PATH}>
+                  {copy(SELF_HOSTED_LABELS.linkLabel)}
+                </Link>
+              </p>
+            )}
           </MarketingSection>
           <ControlPlaneModes />
           <MarketingSection id="provider-fit" title={copy("Where {name} fits", { name })}>

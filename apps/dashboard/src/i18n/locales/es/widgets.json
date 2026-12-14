@@ -1,6 +1,8 @@
 {
   "shared": {
     "dnsRecords": {
+      "copyAll": "Copiar todo",
+      "priorityLabel": "Prioridad",
       "priority": "prioridad {n}",
       "recommended": "recomendado",
       "name": "Nombre",
@@ -71,6 +73,7 @@
     "serverSelector": {
       "serverLabel": "Servidor",
       "loadingServers": "Cargando servidores…",
+      "loadFailed": "No se pudieron cargar los servidores",
       "noServerConnected": "No hay ningún servidor conectado",
       "connectServerFirst": "Añade uno ahora sin salir de esta página.",
       "addServer": "Añadir servidor",

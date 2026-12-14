@@ -20,6 +20,12 @@ import { isMaterializedAppRow } from "../../services/materialized-app-row";
 import { replaysFrozenDeployment } from "../deployment-artifacts";
 export { serviceKind } from "../../../lib/deployable-service";
 
+/** A wizard draft can contain resolved previews and masked secrets. When the
+ * source is available, only its server-side scan owns the import baseline. */
+export function hasComposeFileSource(project: Pick<Project, "gitOwner" | "gitRepo" | "localPath">) {
+  return Boolean((project.gitOwner && project.gitRepo) || project.localPath?.trim());
+}
+
 export function isMultiServiceProject(
   project: Pick<Project, "framework"> & { composePath?: string | null },
 ): boolean {
@@ -88,7 +94,9 @@ export function projectServicesToDeployableServices(
       // release's healthcheck / readiness / generated files / resource caps /
       // east-west alias. Dropping it meant a rollback re-ran the release with
       // those stripped.
-      advanced: (s.advanced as ComposeAdvanced | null) ?? undefined,
+      advanced: s.build && serviceKind(s) === "compose"
+        ? { ...s.advanced, buildTarget: s.advanced?.buildTarget ?? null }
+        : (s.advanced as ComposeAdvanced | null) ?? undefined,
       exposed: s.exposed,
       exposedPort: s.exposedPort ?? undefined,
       domain: s.domain ?? undefined,
@@ -97,6 +105,7 @@ export function projectServicesToDeployableServices(
       publicEndpoints: (s.publicEndpoints as DeployableService["publicEndpoints"]) ?? undefined,
       rootDirectory: s.rootDirectory ?? undefined,
       installCommand: s.installCommand ?? undefined,
+      runtimeInstallCommand: s.runtimeInstallCommand ?? undefined,
       buildCommand: s.buildCommand ?? undefined,
       startCommand: s.startCommand ?? undefined,
       outputDirectory: s.outputDirectory ?? undefined,

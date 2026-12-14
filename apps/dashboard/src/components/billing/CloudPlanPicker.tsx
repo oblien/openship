@@ -8,7 +8,7 @@ import { BillingPlanSummary } from "@/app/(dashboard)/billing/_components/billin
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { PricingCards } from "@/components/billing/PricingCards";
-import { BillingIntervalPicker } from "./BillingIntervalPicker";
+import { BillingIntervalPicker, annualSavingsLabel } from "./BillingIntervalPicker";
 import type { PlanTierId } from "@repo/core";
 import { useI18n } from "@/components/i18n-provider";
 import type { BillingSubscription } from "@repo/contracts";
@@ -105,7 +105,7 @@ function PlanPicker({
   const { payload, loading, error, retry } = useCloudPlans();
   // Preserve an explicit website choice; new purchases start with monthly billing.
   const [purchaseInterval, setInterval] = useState<"monthly" | "annual">(requestedInterval ?? "monthly");
-  const annualSavings = payload && payload.annual.monthsFree > 0 ? payload.ui.monthsFree : undefined;
+  const annualSavings = payload ? annualSavingsLabel(payload.plans, t) : undefined;
   const interval =
     subscription && subscription.status !== "canceled" ? subscription.interval : !complimentary && payload?.annual.enabled ? purchaseInterval : "monthly";
   const hasPlan = !needsCloudPlan({ tier: currentPlan, subscription, complimentary });
@@ -323,7 +323,7 @@ function PlanPicker({
       )}
       {payload.annual.enabled && !complimentary &&
         (!subscription || subscription.status === "canceled") && (
-          <BillingIntervalPicker value={interval} onChange={setInterval} disabled={busy} />
+          <BillingIntervalPicker value={interval} onChange={setInterval} disabled={busy} annualBadge={annualSavings} />
         )}
       {payload.custom && visiblePlans.length > 0 && (
         <div
@@ -459,7 +459,6 @@ function PlanPicker({
                 purchasesDisabled={!selectable || changes.busy || purchaseDisabled || managing || Boolean(checkoutUrl) || (canPurchase && !referral.ready)}
                 selectionLabel={canModify ? t.billing.planChange.review : undefined}
                 interval={interval}
-                annualSavings={annualSavings}
                 workspaceScoped={workspaceScoped}
               />
             ) : (

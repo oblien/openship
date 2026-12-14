@@ -1,11 +1,13 @@
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import type { Mindwire } from "mindwire";
+import * as imapDriver from "../src/lib/imap-driver";
+import * as embedded from "../src/mail/assistant-local";
 import { Hono } from "hono";
 import { trpcServer } from "@hono/trpc-server";
 import { createTRPCClient, httpBatchStreamLink } from "@trpc/client";
 import superjson from "superjson";
 import { router } from "../src/trpc/trpc";
-import { assistantRouter } from "../src/trpc/routes/assistant";
+import { aiRouter, assistantRouter } from "../src/trpc/routes/assistant";
 import { buildContext } from "../src/ctx";
 import { eq } from "drizzle-orm";
 import { db, schema } from "../src/db";
@@ -18,8 +20,9 @@ import {
   streamAssistant,
   cancelAssistant,
 } from "../src/mail/assistant";
-import { authenticateGrant } from "../src/mail/grants";
-import { assistantTarget } from "../src/mail/assistant-targets";
+import { authenticateGrant, createGrant } from "../src/mail/grants";
+import { assistantRuntime, assistantTarget } from "../src/mail/assistant-targets";
+import { bindHostedSending, sharedHosting } from "../src/mail/sending-settings";
 import { mailMcpRoutes } from "../src/mail/mcp";
 import { listJobs } from "../src/mail/outbox";
 import {
@@ -214,6 +217,194 @@ function mailServer(turn: Turn) {
 }
 
 describe("published Mindwire SDK mail integration", () => {
+  const namespace = "openship-mail-" + "a".repeat(32);
+  function mailClient(mailbox = alice) {
+    const session = { ...mailbox, name: null, sessionId: "test", expiresAt: new Date(Date.now() + 60_000) };
+    return router({ assistant: assistantRouter, ai: aiRouter }).createCaller(buildContext(session));
+  }
+  async function waitForPreparation() {
+    const deadline = Date.now() + 2000;
+    while (Date.now() < deadline) {
+      if ((await mailClient().assistant.preparation({ provider: "openai" })).ready) return;
+      await Bun.sleep(5);
+    }
+    throw new Error("Mailbox runtime did not finish setup.");
+  }
+  function clearHosting() {
+    for (const id of ["hosted-sending-namespace", "dedicated-mail-namespace"])
+      db.delete(schema.mailInstance).where(eq(schema.mailInstance.id, id)).run();
+  }
+
+  it.each([sharedHosting, namespace])("blocks Mindwire on standard hosting (%s), including existing grants", async (binding) => {
+    const previousLocal = env.MAIL_LOCAL_ASSISTANT;
+    const previous = env.MAIL_MINDWIRE_DOCKER_SOCKET;
+    try {
+      await prepareAssistant(alice, "openai", true);
+      await waitForPreparation();
+      await configureAssistant(alice, true);
+      const assistantGrant = createGrant(alice, { name: "Turn", scopes: ["mail:read"], internal: true, expiresInDays: 1 });
+      const external = createGrant(alice, { name: "External", scopes: ["mail:read"], expiresInDays: 1 });
+      fixture.state.requests.length = 0;
+      env.MAIL_MINDWIRE_DOCKER_SOCKET = "/unused/mail-assistants.sock";
+      env.MAIL_LOCAL_ASSISTANT = true;
+      expect(bindHostedSending(binding)).toBe(true);
+      expect(bindHostedSending("another-namespace", true)).toBe(false);
+      const api = mailClient();
+      expect(await api.assistant.state()).toMatchObject({
+        placement: "standard", configured: false, enabled: false, connection: null, messages: [],
+      });
+      expect(assistantTarget(mailboxId(alice))).toBeNull();
+      for (const request of [
+        () => api.assistant.prepare({ provider: "openai" }),
+        () => api.assistant.preparation({ provider: "openai" }),
+        () => api.assistant.connect({ provider: "openai", apiKey: "test" }),
+        () => api.assistant.configure({ enabled: true }),
+        () => api.assistant.ask({ prompt: "Read mail" }),
+        () => api.ai.compose({ prompt: "Draft" }),
+        () => api.ai.generateSearchQuery({ query: "Recent mail" }),
+      ]) await expect(request()).rejects.toMatchObject({ code: "FORBIDDEN" });
+      expect(authenticateGrant(assistantGrant.token)).toBeNull();
+      expect(authenticateGrant(external.token)?.mailbox.email).toBe(alice.email);
+      expect(fixture.state.requests).toHaveLength(0);
+    } finally {
+      clearHosting();
+      env.MAIL_MINDWIRE_DOCKER_SOCKET = previous;
+      env.MAIL_LOCAL_ASSISTANT = previousLocal;
+    }
+  });
+
+  it("selects a VM-local mailbox runtime only after dedicated setup and explicit mailbox opt-in", async () => {
+    const previous = env.MAIL_MINDWIRE_DOCKER_SOCKET;
+    const previousHost = env.DEFAULT_IMAP_HOST;
+    const available = spyOn(embedded, "localAssistantAvailable").mockReturnValue(false);
+    const previousMcpUrl = env.MAIL_MINDWIRE_MCP_URL;
+    const legacy = spyOn(assistantRuntime, "connect");
+    try {
+      env.MAIL_MINDWIRE_DOCKER_SOCKET = undefined;
+      env.DEFAULT_IMAP_HOST = alice.imapHost;
+      expect(bindHostedSending(namespace, true)).toBe(true);
+      const api = mailClient();
+      expect(await api.assistant.availability()).toEqual({ placement: "dedicated", permitted: true, configured: false, enabled: false });
+      await expect(api.assistant.prepare({ provider: "openai" })).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+      env.MAIL_MINDWIRE_DOCKER_SOCKET = "/unused/host.sock";
+      env.MAIL_MINDWIRE_MCP_URL = "https://other.example.test/mcp";
+      available.mockReturnValue(true);
+      expect(await api.assistant.availability()).toEqual({ placement: "dedicated", permitted: true, configured: true, enabled: false });
+      const previousMailbox = { ...alice, imapHost: "previous.example.test" };
+      const stale = mailClient(previousMailbox);
+      expect(await stale.assistant.state()).toMatchObject({ permitted: false, configured: false, messages: [] });
+      await expect(stale.assistant.prepare({ provider: "openai" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+      const staleGrant = createGrant(previousMailbox, { name: "Previous turn", scopes: ["mail:read"], internal: true, expiresInDays: 1 });
+      expect(authenticateGrant(staleGrant.token)).toBeNull();
+      await expect(api.assistant.connect({
+        provider: "custom", model: "test", baseUrl: "https://unapproved.example.test/v1", apiKey: "test",
+      })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+      expect(await api.assistant.preparation({ provider: "openai" })).toMatchObject({ ready: true });
+      expect(legacy).not.toHaveBeenCalled();
+      expect(await api.assistant.prepare({ provider: "openai" })).toMatchObject({ ready: true, running: false });
+      expect(await api.assistant.connect({ provider: "openai", apiKey: "fixture-key" })).toEqual({ ok: true });
+      expect(await api.assistant.state()).toMatchObject({ enabled: true, allowSend: false });
+      expect(legacy).not.toHaveBeenCalled();
+      expect(embedded.mailboxProvider(mailboxId(bob))).toBeNull();
+      expect(JSON.stringify(await api.assistant.state())).not.toContain("fixture-key");
+      expect(embedded.mailboxProvider(mailboxId(alice))?.apiKey).toBe("fixture-key");
+      expect(assistantState(bob).enabled).toBe(false);
+      expect(assistantTarget(mailboxId(bob))).toEqual({ localOwner: mailboxId(bob) });
+      const consent = db.select().from(schema.mailAssistant).where(eq(schema.mailAssistant.mailboxId, mailboxId(alice))).get()!;
+      const grant = createGrant(alice, { name: "Turn", scopes: ["mail:read"], internal: true, expiresInDays: 5 / 1440, parentId: consent.consentGrant! });
+      const unbound = createGrant(alice, { name: "Old runtime", scopes: ["mail:read"], internal: true, expiresInDays: 1 });
+      expect(authenticateGrant(unbound.token)).toBeNull();
+      expect(authenticateGrant(grant.token)?.mailbox.email).toBe(alice.email);
+      expect(bindHostedSending(namespace)).toBe(true);
+      expect(authenticateGrant(grant.token)).toBeNull();
+    } finally {
+      clearHosting();
+      legacy.mockRestore();
+      available.mockRestore();
+      env.MAIL_MINDWIRE_MCP_URL = previousMcpUrl;
+      env.MAIL_MINDWIRE_DOCKER_SOCKET = previous;
+      env.DEFAULT_IMAP_HOST = previousHost;
+    }
+  });
+
+  it.skipIf(!embedded.localAssistantAvailable())("runs the native SDK against each signed-in mailbox's MCP permissions", async () => {
+    const host = env.DEFAULT_IMAP_HOST;
+    const previousUrls = env.MAIL_ASSISTANT_PROVIDER_URLS;
+    const baseUrl = "https://model.example.test/v1";
+    const second = { ...alice, email: "second@example.test" };
+    const aliceApi = mailClient(alice).assistant;
+    const secondApi = mailClient(second).assistant;
+    const calls: { key: string; tools: string[]; messages: string }[] = [];
+    const search = spyOn(imapDriver, "listThreads").mockResolvedValue({ threads: [], nextPageToken: null });
+    let proposalFunction = "";
+    const provider = spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      if (String(input) !== baseUrl + "/responses") throw new Error("Unexpected network request");
+      const key = new Headers(init?.headers).get("authorization")!;
+      const body = JSON.parse(String(init?.body));
+      const functions: { name: string; description: string }[] = body.tools ?? [];
+      const tools = functions.map(tool => tool.description.split(" ")[0]!);
+      const messages = JSON.stringify(body.input);
+      calls.push({ key, tools, messages });
+      const firstTurn = calls.filter(call => call.key === key).length === 1;
+      const propose = key === "Bearer alice-fixture" && firstTurn;
+      const read = key === "Bearer bob-fixture" && firstTurn;
+      const fn = functions.find(tool => tool.description.startsWith(propose ? "mail_prepare_send " : "mail_search "));
+      if (propose) proposalFunction = fn!.name;
+      const prohibited = messages.includes("Request unavailable tool") &&
+        !calls.slice(0, -1).some(call => call.messages.includes("Request unavailable tool"));
+      const invoke = propose || read || prohibited;
+      const params = read ? { q: "receipts", mailboxId: mailboxId(alice) } :
+        { to: ["recipient@example.test"], subject: "Approval test", text: "Test" };
+      const output = invoke ? [{ type: "function_call", name: prohibited ? proposalFunction : fn?.name,
+        call_id: "call_1", arguments: JSON.stringify({ params, userLabel: "Mail action" }) }] : [];
+      const events = [
+        ...(invoke ? [] : [{ type: "response.output_text.delta", delta: "Finished." }]),
+        { type: "response.completed", response: { id: "fixture", status: "completed", output } },
+      ];
+      return new Response(events.map(event => "data: " + JSON.stringify(event) + "\n\n").join(""),
+        { headers: { "content-type": "text/event-stream" } });
+    });
+    try {
+      env.DEFAULT_IMAP_HOST = alice.imapHost;
+      env.MAIL_ASSISTANT_PROVIDER_URLS = [baseUrl];
+      expect(bindHostedSending(namespace, true)).toBe(true);
+      for (const [api, apiKey] of [[aliceApi, "alice-fixture"], [secondApi, "bob-fixture"]] as const)
+        await api.connect({ provider: "custom", baseUrl, model: "test-mail", apiKey });
+      await aliceApi.configure({ enabled: true, allowSend: true });
+      const answer = await aliceApi.ask({ prompt: "Alice-only: prepare my proposal" });
+      expect(answer.tools).toContainEqual(expect.objectContaining({ name: "mail_prepare_send", state: "completed" }));
+      expect(await secondApi.ask({ prompt: "List my tools" })).toMatchObject({ text: "Finished." });
+      expect(search).toHaveBeenCalledTimes(1);
+      expect(search.mock.calls[0]?.[0].user).toBe(second.email);
+      expect(calls.filter(call => call.key === "Bearer alice-fixture").length).toBeGreaterThan(1);
+      const expected = ["mail_read", "mail_save_draft", "mail_search"];
+      for (const call of calls) {
+        expect(call.tools.sort()).toEqual(call.key === "Bearer alice-fixture" ? ["mail_prepare_send", ...expected] : expected);
+        expect(call.messages).not.toContain("osm_");
+        if (call.key === "Bearer bob-fixture") expect(call.messages).not.toContain("Alice-only");
+      }
+      const jobs = db.select().from(schema.mailJob).all();
+      expect(jobs).toHaveLength(1);
+      expect(jobs[0]).toMatchObject({ mailboxId: mailboxId(alice), state: "approval" });
+      const composed = await askAssistant(second, "Help with wording", { compose: true });
+      expect(composed.text).toBe("Finished.");
+      expect(calls.at(-1)?.tools).toEqual([]);
+      expect(calls.at(-1)?.messages).not.toContain("List my tools");
+      await expect(secondApi.ask({ prompt: "Request unavailable tool" })).rejects.toMatchObject({ code: "BAD_GATEWAY" });
+      expect(db.select().from(schema.mailJob).all()).toHaveLength(1);
+      expect((await secondApi.state()).messages).toHaveLength(2);
+      await aliceApi.disconnect();
+      expect(embedded.mailboxProvider(mailboxId(alice))).toBeNull();
+      expect(embedded.mailboxProvider(mailboxId(second))?.apiKey).toBe("bob-fixture");
+    } finally {
+      provider.mockRestore();
+      search.mockRestore();
+      clearHosting();
+      env.MAIL_ASSISTANT_PROVIDER_URLS = previousUrls;
+      env.DEFAULT_IMAP_HOST = host;
+    }
+  });
+
   it("uses authenticated tRPC streaming and rejects stale mailboxes and hostile origins before starting a turn", async () => {
     await configureAssistant(alice, true);
     const api = router({ assistant: assistantRouter });
@@ -391,7 +582,7 @@ describe("published Mindwire SDK mail integration", () => {
     expect(db.select().from(schema.mailGrant).all()).toHaveLength(0);
     fixture.state.configured = true;
     fixture.state.setupRunning = false;
-    expect(await prepareAssistant(alice, "openai")).toMatchObject({ ready: true, running: false });
+    await waitForPreparation();
     expect(await prepareAssistant(bob, "openai")).toMatchObject({ ready: false, running: false });
   });
   it("connects an AI key through native auth, scopes metadata to its mailbox and disconnects", async () => {

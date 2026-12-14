@@ -77,6 +77,7 @@ describe("authored mounts through HTTP and native operations", () => {
           client.services.sync(project.id, {
             services: [{ name: "blocked", image: "alpine:3", volumes }],
           }),
+        () => client.services.sync(project.id, { changed: [{ name: "blocked", volumes }], removed: [], expected: {} }),
         () => client.projects.create({ name: "blocked", volumes }),
         () =>
           client.projects.ensure({
@@ -165,6 +166,7 @@ describe("authored mounts through HTTP and native operations", () => {
           for (const volumes of [["/media:/media:ro"], ["/var/run/docker.sock:/socket"]]) {
             const writes = [
               () => client.services.update(project.id, service.id, { volumes }),
+              () => client.services.sync(project.id, { changed: [{ name: "blocked", volumes }], removed: [], expected: {} }),
               () => client.projects.setOptions(project.id, { volumes }),
               () =>
                 client.deployments.buildAccess({
@@ -214,7 +216,11 @@ describe("authored mounts through HTTP and native operations", () => {
       try {
         const client = clients[transport];
         await client.services.update(project.id, service.id, { volumes });
-        await client.services.sync(project.id, { services: [{ name: "web", image: "alpine:3", volumes }] });
+        const [saved] = await client.services.sync(project.id, { services: [{ name: "web", image: "alpine:3", volumes }] });
+        await client.services.sync(project.id, {
+          changed: [{ name: "web", image: "alpine:3", volumes, restart: "always" }],
+          removed: [], expected: { [saved.id]: saved.updatedAt },
+        });
         await client.projects.setOptions(project.id, { volumes });
         await client.projects.update(project.id, { volumes });
         await client.projects.ensure({ projectId: project.id, name: project.name, volumes });

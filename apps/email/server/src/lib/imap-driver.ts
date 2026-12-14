@@ -23,7 +23,9 @@ import type { ImapFlow } from 'imapflow';
 import { simpleParser } from 'mailparser';
 import { sanitizeMailHtml } from './sanitize';
 import { withImap, type ImapAuth } from './imap';
-import { composeRfc822, decodeAttachments, sendMail, type SmtpAuth, type SendInput } from './smtp';
+import { composeRfc822, decodeAttachments, type UploadedAttachment, type SmtpAuth, type SendInput } from './smtp';
+
+import { deliverMailboxMessage } from './outbound';
 
 export type FolderSlug =
   | 'inbox'
@@ -65,7 +67,7 @@ const FOLDER_SLUGS: readonly FolderSlug[] = [
 export function normalizeFolderSlug(input: string | undefined | null): FolderSlug {
   if (!input) return 'inbox';
   const lower = input.toLowerCase();
-  if (lower in FOLDER_ALIASES) return FOLDER_ALIASES[lower]!;
+  if (Object.hasOwn(FOLDER_ALIASES, lower)) return FOLDER_ALIASES[lower]!;
   return (FOLDER_SLUGS as readonly string[]).includes(lower) ? (lower as FolderSlug) : 'inbox';
 }
 
@@ -286,6 +288,7 @@ export interface AttachmentMeta {
   contentType: string;
   size: number;
   inline: boolean;
+  contentId?: string;
   // Legacy ParsedMessage attachment fields the client still reads.
   // `body` (base64) is empty on list/thread reads - the download
   // path returns it separately. Keeping them required-with-empty
@@ -306,6 +309,7 @@ export function encodeAttachmentBody(
 
 export interface GetThreadOptions {
   includeAttachmentBytes?: boolean;
+  preserveContentIds?: boolean;
 }
 
 export interface ListThreadsInput {
@@ -1014,7 +1018,7 @@ export async function getThread(
       }
       gtDebug('hit', { totalMs: Math.round(performance.now() - startedAt), bytes: (msg.source as Buffer).length });
 
-      const parsed = await simpleParser(msg.source as Buffer);
+      const parsed = await simpleParser(msg.source as Buffer, { skipImageLinks: options.preserveContentIds });
       const env = msg.envelope;
 
       const html =
@@ -1048,7 +1052,7 @@ export async function getThread(
       const message: ThreadMessage = {
         id,
         threadId: id,
-        messageId: id,
+        messageId: parsed.messageId ?? env?.messageId ?? '',
         subject: env?.subject ?? parsed.subject ?? '(no subject)',
         snippet: (parsed.text ?? '').slice(0, 240),
         from: sender,
@@ -1087,6 +1091,7 @@ export async function getThread(
             mimeType: ct,
             size: a.size ?? 0,
             inline: a.contentDisposition === 'inline',
+            ...(a.cid && a.contentType.startsWith('image/') && { contentId: a.cid }),
             body: encodeAttachmentBody(a.content, options.includeAttachmentBytes),
             attachmentId: attId,
             headers: [],
@@ -1391,7 +1396,7 @@ export interface SendMailInput {
   html?: string;
   inReplyTo?: string;
   references?: string[];
-  attachments?: Array<{ name: string; type: string; base64: string }>;
+  attachments?: UploadedAttachment[];
 }
 
 export async function send(
@@ -1399,7 +1404,7 @@ export async function send(
   imap: ImapAuth,
   from: string,
   input: SendMailInput,
-): Promise<{ messageId: string }> {
+): Promise<{ messageId: string; sentCopySaved?: boolean }> {
   const send: SendInput = {
     messageId: input.messageId,
     from,
@@ -1413,17 +1418,13 @@ export async function send(
     references: input.references,
     attachments: decodeAttachments(input.attachments),
   };
-  const result = await sendMail(smtp, send);
+  const result = await deliverMailboxMessage(smtp, imap, send);
 
-  // Append a copy to Sent so the user sees the message in the UI.
-  // Postfix's sender_bcc would also do this, but appending lets us
-  // reflect the message immediately without waiting for delivery.
-  await withImap(imap, async (client) => {
+  // Submission has succeeded. An IMAP failure must never trigger another send.
+  const sentCopySaved = await withImap(imap, async (client) => {
     const rfc822 = await composeRfc822({ ...send, messageId: result.messageId });
-    await client.append('Sent', rfc822, ['\\Seen']);
-  }).catch(() => {
-    // Best-effort: an APPEND failure shouldn't fail the send.
-  });
+    return Boolean(await client.append('Sent', rfc822, ['\\Seen']));
+  }).catch(() => false);
 
-  return result;
+  return { ...result, sentCopySaved };
 }

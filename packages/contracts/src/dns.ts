@@ -10,7 +10,7 @@ import {
   IngressDiscoverySchema,
 } from "./ingress";
 import { Type, type Static } from "@sinclair/typebox";
-import { AddDnsCredentialBody, VerifyZoneBody } from "./dns-inputs";
+import { AddDnsCredentialBody, VerifyZoneBody, InspectDnsRouteBody, DnsReplacementReview } from "./dns-inputs";
 import { ResourceIdSchema } from "./deployment-resources";
 import type { ResourceOperationSchema, ScopedOperations } from "./resource-operations";
 
@@ -22,6 +22,7 @@ export const DnsCredentialSchema = Type.Object(
     name: Type.String(),
     status: Type.String(),
     tokenMasked: Type.String(),
+    discoveryOnly: Type.Optional(Type.Boolean()),
     lastVerifiedAt: Type.Union([Type.String(), Type.Null()]),
     createdAt: Type.String(),
     updatedAt: Type.String(),
@@ -59,6 +60,18 @@ export const DnsZoneLookupSchema = Type.Union([
   }),
 ]);
 export type DnsZoneLookup = Static<typeof DnsZoneLookupSchema>;
+export const DnsRouteReviewSchema = Type.Object({
+  records: Type.Array(Type.Object({ type: Type.String(), target: Type.Optional(Type.String()) })),
+  replacement: Type.Optional(DnsReplacementReview),
+  inPlace: Type.Optional(Type.Boolean()),
+});
+export type DnsRouteReview = Static<typeof DnsRouteReviewSchema>;
+const DnsZoneSummarySchema = Type.Object({
+  id: Type.String(),
+  name: Type.String(),
+  accountId: Type.Optional(Type.String()),
+});
+export type DnsZoneSummary = Static<typeof DnsZoneSummarySchema>;
 export const DnsOperationSchemas = {
   listIngressConnections: {
     action: "read",
@@ -85,6 +98,12 @@ export const DnsOperationSchemas = {
     output: Type.Union([IngressHostnameSchema, Type.Null()]),
   },
   listProviders: { action: "read", output: Type.Array(DnsProviderSchema) },
+  inspectRoute: { action: "admin", input: InspectDnsRouteBody, output: DnsRouteReviewSchema },
+  listCredentialZones: {
+    action: "read",
+    input: ResourceIdSchema,
+    output: Type.Array(DnsZoneSummarySchema),
+  },
   listCredentials: { action: "read", output: Type.Array(DnsCredentialSchema) },
   getCredential: { action: "read", input: ResourceIdSchema, output: DnsCredentialSchema },
   addCredential: { action: "admin", input: AddDnsCredentialBody, output: DnsCredentialSchema },

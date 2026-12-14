@@ -171,6 +171,10 @@
     }
   },
   "sidebar": {
+    "selfHosted": "Eigener Host",
+    "customGit": "Eigener Git-Server",
+    "importClone": "Geklonten Ordner importieren",
+    "giteaSetup": "Verbinde deinen Gitea-Server mit seiner HTTPS-Adresse und einem Zugriffstoken.",
     "overview": "Übersicht",
     "total": "Gesamt",
     "public": "Öffentlich",

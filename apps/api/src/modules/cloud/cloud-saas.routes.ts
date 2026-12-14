@@ -4,9 +4,10 @@ import { rateLimiter } from "../../middleware/rate-limiter";
 import { secureRouter } from "../../lib/secure-router";
 import { cloudSessionAuth } from "./cloud-session-auth";
 import * as saas from "./cloud-saas.controller";
-import { cloudResourceProxy, cloudRouteRegistry } from "./cloud-resource.controller";
+import { cloudResourceAccess, cloudResourceProxy, cloudRouteRegistry } from "./cloud-resource.controller";
 import { Type } from "@sinclair/typebox";
-import { ManagedServerActivityInputSchema } from "@repo/contracts";
+import { CLOUD_RESOURCE_TYPES } from "@repo/platform/engine/lib/cloud/resource-authority";
+import { ManagedServerActivityInputSchema, ResourceIdSchema } from "@repo/contracts";
 import { authorizeCloudServer, cloudServerConnection, claimCloudServerActivity, releaseCloudServerActivity, cloudServerDeletion } from "./cloud-server.controller";
 
 /** SaaS-only cloud routes. */
@@ -43,6 +44,7 @@ r.post("/servers/:id/authorize", { tag: "server:admin", readOnly: true }, author
 r.post("/servers/:id/connection", {
   tag: "server:admin",
   rateLimit: "write-authed",
+  query: Type.Object({ purpose: Type.Optional(Type.Literal("deploy")) }),
   body: Type.Object({ work: Type.Boolean() }, { additionalProperties: false }),
 }, cloudServerConnection);
 r.post("/servers/:id/activity", { tag: "server:admin", body: ManagedServerActivityInputSchema }, claimCloudServerActivity);
@@ -81,6 +83,15 @@ r.post("/pages", { tag: "cloud:write" }, saas.pagesProxy);
 r.post("/pages/disable", { tag: "cloud:write" }, saas.pagesDisable);
 r.post("/pages/enable", { tag: "cloud:write" }, saas.pagesEnable);
 r.post("/pages/delete", { tag: "cloud:write" }, saas.pagesDelete);
+
+r.use("/resource-access", cloudSessionAuth, rateLimiter, bodyLimit({ maxSize: 4096 }));
+r.post("/resource-access", {
+  tag: "cloud:read",
+  body: Type.Object({
+    resourceType: Type.Union(CLOUD_RESOURCE_TYPES.map((type) => Type.Literal(type))),
+    resourceId: ResourceIdSchema,
+  }, { additionalProperties: false }),
+}, cloudResourceAccess);
 
 r.use("/resource-proxy", cloudSessionAuth, rateLimiter, bodyLimit({ maxSize: 256_000 }));
 r.post("/resource-proxy", { tag: "cloud:write" }, cloudResourceProxy);

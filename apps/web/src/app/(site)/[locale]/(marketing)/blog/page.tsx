@@ -59,8 +59,9 @@ export async function generateMetadata(
 
   const pageTitle =
     category && category !== "all"
-      ? `${category.charAt(0).toUpperCase() + category.slice(1)} – OpenShip Blog`
-      : "Blog – OpenShip";
+      ? `${category.charAt(0).toUpperCase() + category.slice(1)} Blog`
+      : "Blog";
+  const socialTitle = `${pageTitle} - OpenShip`;
 
   const pageDescription =
     category && category !== "all"
@@ -71,7 +72,7 @@ export async function generateMetadata(
     title: pageTitle,
     description: pageDescription,
     openGraph: {
-      title: pageTitle,
+      title: socialTitle,
       description: pageDescription,
       url: `${SITE_URL}/blog${category && category !== "all" ? `?category=${encodeURIComponent(category)}` : ""}`,
       siteName: "OpenShip",
@@ -79,7 +80,7 @@ export async function generateMetadata(
     },
     twitter: {
       card: "summary_large_image",
-      title: pageTitle,
+      title: socialTitle,
       description: pageDescription,
     },
     alternates: {

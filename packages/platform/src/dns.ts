@@ -23,6 +23,10 @@ export function createDnsOperations(
     "settings",
     deps && {
       ...deps.operations,
+      async inspectRoute(ctx, input) {
+        await deps.requireAdmin(ctx);
+        return deps.operations.inspectRoute(ctx, input);
+      },
       async discoverIngress(ctx, input) {
         await deps.requireAdmin(ctx);
         return deps.operations.discoverIngress(ctx, input);

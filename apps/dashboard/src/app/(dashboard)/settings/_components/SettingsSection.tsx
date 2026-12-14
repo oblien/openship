@@ -6,6 +6,7 @@ import { useState } from "react";
 
 export function SettingsSection({
   icon: Icon,
+  logo,
   title,
   description,
   children,
@@ -18,8 +19,9 @@ export function SettingsSection({
   onOpenChange,
 }: {
   icon: IconName;
+  logo?: React.ReactNode;
   title: string;
-  description?: string;
+  description?: React.ReactNode;
   children: React.ReactNode;
   /**
    * Right-aligned control in the header — for the section's one primary action,
@@ -43,9 +45,9 @@ export function SettingsSection({
 
   const header = (
     <>
-      <div className={`w-9 h-9 ${iconBg} rounded-xl flex items-center justify-center shrink-0`}>
+      {logo ?? <div className={`w-9 h-9 ${iconBg} rounded-xl flex items-center justify-center shrink-0`}>
         <UiIcon name={Icon} className={`size-[18px] ${iconColor}`} />
-      </div>
+      </div>}
       <div className="min-w-0 flex-1">
         <h2 className="font-semibold text-foreground text-[15px]">{title}</h2>
         {description && <p className="text-xs text-muted-foreground">{description}</p>}

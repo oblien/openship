@@ -70,7 +70,15 @@ const sidebarOrgClient = (
   }
 ).organization;
 
-export function Sidebar({ mobileOpen = false, onCloseMobile }: { mobileOpen?: boolean; onCloseMobile?: () => void } = {}) {
+export function Sidebar({
+  mobileOpen = false,
+  onCloseMobile,
+  securityCount = 0,
+}: {
+  mobileOpen?: boolean;
+  onCloseMobile?: () => void;
+  securityCount?: number;
+} = {}) {
   const { user } = useAuth();
   const { selfHosted, deployMode, authMode, machineName, productView } = usePlatform();
   const { connected: cloudConnected, cloudUser } = useCloud();
@@ -156,9 +164,9 @@ export function Sidebar({ mobileOpen = false, onCloseMobile }: { mobileOpen?: bo
   const issueCounts = useIssueCounts(orgsLoaded && hasMonitoring ? activeOrgId : undefined);
   const payments = usePendingCheckouts();
   const countFor = (key: string): number | null => {
-    // Match Home's Needs attention card; available updates are advisories.
+    // Monitoring shows actionable issues and resources with security findings.
     if (key === "issues")
-      return issueCounts ? issueCounts.outage + issueCounts.actionRequired : null;
+      return (issueCounts?.outage ?? 0) + (issueCounts?.actionRequired ?? 0) + securityCount;
     if (key === "projects" || key === "apps") return navCounts?.[key] ?? null;
     if (key === "billing") return payments?.attentionCount ?? null;
     return null;
@@ -388,6 +396,7 @@ export function Sidebar({ mobileOpen = false, onCloseMobile }: { mobileOpen?: bo
                   const { key, href, icon: Icon, labelSource } = item;
                   const active = isNavItemActive(item, navPathname, currentTab);
                   const count = countFor(key);
+                  const attentionBadge = key === "issues" || key === "billing";
                   const attentionLabel =
                     key === "issues" && count != null && count > 0
                       ? `${label(key, labelSource)}: ${count === 1 ? t.dashboard.home.oneIssue : interpolate(t.dashboard.home.manyIssues, { n: String(count) })}`
@@ -410,16 +419,14 @@ export function Sidebar({ mobileOpen = false, onCloseMobile }: { mobileOpen?: bo
                         <span className="flex-1 truncate">{label(key, labelSource)}</span>
                       )}
                       {/* Keep attention counts accessible when the rail is collapsed. */}
-                      {(!collapsed || key === "billing") && count != null && count > 0 && (
+                      {(!collapsed || attentionBadge) && count != null && count > 0 && (
                         <span
                           className={[
                             "shrink-0 tabular-nums",
                             collapsed ? "absolute -end-0.5 -top-0.5 min-w-4 text-center text-[10px]" : "text-[13px]",
-                            key === "billing"
+                            attentionBadge
                               ? `rounded-full bg-danger/10 py-0.5 text-danger ${collapsed ? "px-1" : "px-2"}`
-                              : key === "issues"
-                                ? (issueCounts?.outage ? "text-danger" : "text-warning")
-                                : "text-muted-foreground/45",
+                              : "text-muted-foreground/45",
                           ].join(" ")}
                         >
                           {count}

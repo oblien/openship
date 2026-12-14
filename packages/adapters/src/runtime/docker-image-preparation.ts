@@ -1,4 +1,4 @@
-import { AppError, isMutableImageRef, normalizeRegistryHost, registryForImage } from "@repo/core";
+import { AppError, isMutableImageRef, imageRepository, canonicalRegistryDigest } from "@repo/core";
 import type { BuildLogger } from "./build-pipeline";
 
 export interface PreparedDockerImage {
@@ -23,29 +23,15 @@ interface ImageInspection {
   RepoDigests?: string[] | null;
 }
 
-function repository(ref: string): string {
-  const withoutDigest = ref.trim().split("@")[0]!;
-  const colon = withoutDigest.lastIndexOf(":");
-  const slash = withoutDigest.lastIndexOf("/");
-  const name = colon > slash ? withoutDigest.slice(0, colon) : withoutDigest;
-  const registry = normalizeRegistryHost(registryForImage(name));
-  const first = name.split("/")[0]!;
-  const qualified =
-    name.includes("/") && (first.includes(".") || first.includes(":") || first === "localhost");
-  let path = qualified ? name.slice(name.indexOf("/") + 1) : name;
-  if (registry === "docker.io" && !path.includes("/")) path = `library/${path}`;
-  return `${registry}/${path}`;
-}
-
 export function matchingRegistryDigest(
   ref: string,
   digests: readonly string[] | null = [],
 ): string | undefined {
   if (/^sha256:[a-f0-9]{64}$/.test(ref)) return undefined;
-  const expected = repository(ref);
-  return digests?.find(
-    (digest) => /@sha256:[a-f0-9]{64}$/.test(digest) && repository(digest) === expected,
-  );
+  const pinned = canonicalRegistryDigest(ref);
+  if (pinned) return digests?.find(digest => canonicalRegistryDigest(digest) === pinned);
+  const expected = imageRepository(ref);
+  return digests?.find(digest => canonicalRegistryDigest(digest) && imageRepository(digest) === expected);
 }
 
 /** Acquire and freeze an image before activation. Unknown daemon state fails closed. */

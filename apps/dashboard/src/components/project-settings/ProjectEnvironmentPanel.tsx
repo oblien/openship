@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Icon } from "@repo/ui/icons";
+import { ExternalSecretEditor } from "./ExternalSecretEditor";
 import { EnvironmentPanel } from "./EnvironmentPanel";
 import { RuntimeRedeployMenu } from "./RuntimeRedeployMenu";
 import { RuntimeImageUpdateNotice } from "./RuntimeImageUpdateNotice";
@@ -32,9 +33,11 @@ import type { EnvironmentVariableRow } from "@/components/import-project/Environ
  * A single application continues to own project variables; it gets no shadow service or env store.
  */
 export function ProjectEnvironmentPanel({
+  embedded,
   onBusyChange,
   onDirtyChange,
 }: {
+  embedded?: boolean;
   onBusyChange?: (busy: boolean) => void;
   onDirtyChange?: (dirty: boolean) => void;
 }) {
@@ -52,10 +55,13 @@ export function ProjectEnvironmentPanel({
     projectData.workspaceId,
     projectData.activeDeploymentId,
   );
-  const canRefresh = canRefreshProjectEnvironment(projectData, servicesData.services);
+  const managed = !!(projectData.awsRelease || projectData.cloudflareRelease);
+  const canRefresh = !managed && canRefreshProjectEnvironment(projectData, servicesData.services);
   const shared = servicesData.services.some(service => !service.applicationMode);
   const [rows, setRows] = useState<EnvironmentVariableRow[]>([]);
+  const [pendingText, setPendingText] = useState(false);
   const [baseline, setBaseline] = useState<PersistedProjectEnv[] | null>(null);
+  const [vaultRows, setVaultRows] = useState<Awaited<ReturnType<typeof projectsApi.getEnv>>["data"]>([]);
   const [connections, setConnections] = useState<ProjectConnection[]>([]);
   const [selectedConnection, setSelectedConnection] = useState<ProjectConnection | null>(null);
   const [loading, setLoading] = useState(true);
@@ -67,15 +73,15 @@ export function ProjectEnvironmentPanel({
   const alive = useRef(true);
   const busy = operation !== null || runtime.updating || runtime.checking;
   const diff = baseline ? computeProjectEnvDiff(rows, baseline) : null;
-  const dirty =
-    !!diff && (!diff.ok || diff.diff.upserts.length > 0 || diff.diff.deletes.length > 0);
+  const dirty = pendingText ||
+    (!!diff && (!diff.ok || diff.diff.upserts.length > 0 || diff.diff.deletes.length > 0 || !!diff.diff.envPhases));
   const linkedKeys = new Set(connections.map((connection) => connection.envKey));
   const managedRows = rows.filter((row) => linkedKeys.has(row.originalKey ?? row.key));
   const editableRows = rows.filter((row) => !linkedKeys.has(row.originalKey ?? row.key));
 
   useEffect(() => {
-    onBusyChange?.(busy);
-  }, [busy, onBusyChange]);
+    onBusyChange?.(busy || pendingText);
+  }, [busy, pendingText, onBusyChange]);
   useEffect(() => {
     onDirtyChange?.(dirty);
   }, [dirty, onDirtyChange]);
@@ -101,7 +107,9 @@ export function ProjectEnvironmentPanel({
         connectionsApi.list(projectId),
       ]);
       if (!alive.current || token !== generation.current) return;
-      const state = createProjectEnvEditState(result.data ?? [], "production");
+      const data = result.data ?? [];
+      setVaultRows(data.filter(row => row.environment === "production"));
+      const state = createProjectEnvEditState(data.filter(row => !row.externalSecret), "production");
       setRows(state.rows);
       setBaseline(state.baseline);
       setConnections(linked.data ?? []);
@@ -123,7 +131,7 @@ export function ProjectEnvironmentPanel({
   }, [load]);
 
   const save = async () => {
-    if (mutation.current || busy || loading || error || !diff || !dirty) return;
+    if (mutation.current || busy || pendingText || loading || error || !diff || !dirty) return;
     if (!diff.ok) {
       showToast(diff.error, "error", copy.toast.validationTitle);
       return;
@@ -221,10 +229,13 @@ export function ProjectEnvironmentPanel({
     !baseline ||
     servicesData.isLoading ||
     !!servicesData.error;
+  const secrets = !loading && !error && <ExternalSecretEditor projectId={projectId} environment="production"
+    rows={vaultRows} disabled={busy || dirty} onSaved={load} />;
   return (
     <>
       <EnvironmentPanel
-        description={t.projectSettings.build.env.description}
+        embedded={embedded}
+        description={[t.projectSettings.build.env.description, shared && copy.sharedHint, canRefresh ? copy.runtimeHint : copy.buildHint].filter(Boolean).join(" ")}
         actions={
           <>
             <Button
@@ -242,7 +253,7 @@ export function ProjectEnvironmentPanel({
               variant="outline"
               size="sm"
               aria-label={serviceCopy.saveEnvironment}
-              disabled={loading || !!error || busy || !dirty}
+              disabled={loading || !!error || busy || pendingText || !dirty}
               onClick={() => void save()}
             >
               <Icon
@@ -251,7 +262,7 @@ export function ProjectEnvironmentPanel({
               />
               {t.projectSettings.settingSection.save}
             </Button>
-            {projectData.activeDeploymentId && (
+            {projectData.activeDeploymentId && (!embedded || !dirty) && (
               <>
                 <Button
                   variant={canRefresh ? "secondary" : "default"}
@@ -266,7 +277,7 @@ export function ProjectEnvironmentPanel({
                   />
                   {copy.rebuildTitle}
                 </Button>
-                {(projectData.runtimeMode !== "bare" || shared) && (
+                {!managed && (projectData.runtimeMode !== "bare" || shared) && (
                   <RuntimeRedeployMenu runtime={runtime} disabled={actionDisabled} />
                 )}
                 {canRefresh && (
@@ -295,6 +306,9 @@ export function ProjectEnvironmentPanel({
           baseline && !loading && !error
             ? {
                 envVars: editableRows,
+                headerStart: embedded && secrets,
+                onTextDraftPendingChange: setPendingText,
+                showPhase: true,
                 onEnvVarsChange: (next) => {
                   if (!mutation.current && !busy) setRows([...managedRows, ...next]);
                 },
@@ -305,7 +319,8 @@ export function ProjectEnvironmentPanel({
             : undefined
         }
       >
-        {shared && <p>{copy.sharedHint}</p>}
+        {!embedded && secrets}
+        {shared && !embedded && <p>{copy.sharedHint}</p>}
         {loading ? (
           <div
             className="space-y-3 pb-5 motion-safe:animate-pulse"
@@ -325,13 +340,13 @@ export function ProjectEnvironmentPanel({
           </div>
         ) : (
           <>
-            <p>
+            {!embedded && <p>
               {!projectData.activeDeploymentId
                 ? copy.firstDeployHint
                 : canRefresh
                   ? copy.runtimeHint
                   : copy.buildHint}
-            </p>
+            </p>}
             <RuntimeImageUpdateNotice
               result={runtime.checkResult}
               busy={busy || dirty}

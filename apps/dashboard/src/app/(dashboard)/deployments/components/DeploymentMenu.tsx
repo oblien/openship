@@ -11,6 +11,7 @@ import { useI18n, interpolate } from "@/components/i18n-provider";
 import { RollbackConfirmDialog } from "./RollbackConfirmDialog";
 import type { Deployment as DeploymentRow } from "../types";
 import { canConfirmRestore, canRequestRestorePlan, restoreModeCopy } from "./restore-ui";
+import { deploymentUrl } from "../utils";
 
 /** Picked from the shared row type rather than re-declared with `status: string`:
  *  a local structural copy let the status checks below drift onto the API's
@@ -18,7 +19,7 @@ import { canConfirmRestore, canRequestRestorePlan, restoreModeCopy } from "./res
  *  which silently disabled rollback and hid Pin entirely. */
 type Deployment = Pick<
   DeploymentRow,
-  "id" | "status" | "domain" | "gitProvider" | "owner" | "repo" | "artifactRetainedAt" | "pinned" | "isActive"
+  "id" | "status" | "domain" | "gitProvider" | "owner" | "repo" | "artifactRetainedAt" | "pinned" | "isActive" | "publishingManagedRelease"
 >;
 
 interface DeploymentMenuProps {
@@ -179,7 +180,7 @@ export const DeploymentMenu: React.FC<DeploymentMenuProps> = ({
           {deployment.domain && (
             <button
               onClick={() => {
-                window.open(`https://${deployment.domain}`, "_blank");
+                window.open(deploymentUrl(deployment.domain), "_blank");
                 setIsOpen(false);
               }}
               className="w-full px-4 py-2.5 text-start text-sm text-foreground/70 hover:bg-muted transition-colors flex items-center gap-3"
@@ -207,7 +208,7 @@ export const DeploymentMenu: React.FC<DeploymentMenuProps> = ({
           {deployment.domain && (
             <button
               onClick={() => {
-                navigator.clipboard.writeText(`https://${deployment.domain}`);
+                navigator.clipboard.writeText(deploymentUrl(deployment.domain));
                 setIsOpen(false);
               }}
               className="w-full px-4 py-2.5 text-start text-sm text-foreground/70 hover:bg-muted transition-colors flex items-center gap-3"
@@ -228,7 +229,7 @@ export const DeploymentMenu: React.FC<DeploymentMenuProps> = ({
             {t.deployments.menu.copyBuildId}
           </button>
 
-          {isInFlight && (
+          {isInFlight && !deployment.publishingManagedRelease && (
             <>
               <div className="h-px bg-border/50 my-2" />
               <button

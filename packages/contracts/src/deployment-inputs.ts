@@ -1,13 +1,18 @@
+import { CloudflareReleaseDestinationSchema } from "./compute/cloudflare/release";
+import { DnsReplacementReview } from "./dns-inputs";
+import { EnvPhasesSchema } from "./environment-scope";
 /**
  * Deployment validation schemas - Shared TypeBox operation contracts.
  */
 
+import { DEPLOY_TARGETS, DOCKER_BUILD_STAGE_NAME } from "@repo/core";
 import { ComposeRevisionSchema } from "./compose-review";
+import { DeploymentHostname, HostingDomainInput } from "./hosting-domains";
 
 import { Type, type Static } from "@sinclair/typebox";
 import { OwnerRepoParams } from "./github-inputs";
 import { CreateDeploymentSchema } from "./deployments";
-import { CloudResourceTierEnum, NO_TRAVERSAL_PATTERN } from "./project-inputs";
+import { CloudResourceTierEnum, MonorepoSubAppFieldsSchema, NO_TRAVERSAL_PATTERN } from "./project-inputs";
 import { SourceScanOptionsSchema } from "./env-reveal";
 import { ListDeploymentsSchema } from "./deployment-resources";
 
@@ -42,6 +47,11 @@ export const PublicEndpointInput = Type.Object({
   ),
 });
 
+export const ComposeBuildTargetSchema = Type.Union([
+  Type.String({ pattern: DOCKER_BUILD_STAGE_NAME.source }),
+  Type.Null(),
+]);
+
 /**
  * A service in a compose / multi-service deploy, as sent on the wire. This is a
  * subset of the pipeline's `DeployableService` (its extra compose-parser and
@@ -74,6 +84,7 @@ export const BuildServiceInput = Type.Object({
   advanced: Type.Optional(
     Type.Object(
       {
+        buildTarget: Type.Optional(ComposeBuildTargetSchema),
         buildArgTemplateKeys: Type.Optional(
           Type.Array(Type.String({ pattern: "^[A-Za-z_][A-Za-z0-9_]*$" })),
         ),
@@ -94,6 +105,7 @@ export const BuildServiceInput = Type.Object({
   enabled: Type.Optional(Type.Boolean()),
   rootDirectory: Type.Optional(Type.String({ pattern: NO_TRAVERSAL_PATTERN })),
   installCommand: Type.Optional(Type.String()),
+  runtimeInstallCommand: MonorepoSubAppFieldsSchema.runtimeInstallCommand,
   buildCommand: Type.Optional(Type.String()),
   startCommand: Type.Optional(Type.String()),
   outputDirectory: Type.Optional(Type.String()),
@@ -101,6 +113,8 @@ export const BuildServiceInput = Type.Object({
   packageManager: Type.Optional(Type.String()),
   buildImage: Type.Optional(Type.String()),
 });
+
+export type DeploymentHostingDomain = Static<typeof DeploymentHostname>;
 
 /**
  * Single source of truth for POST /deployments/build/access. `BuildAccessInput`
@@ -112,6 +126,36 @@ export const BuildServiceInput = Type.Object({
  */
 export const BuildAccessBody = Type.Object({
   projectId: Type.String({ description: "Target project id (from projects/ensure). Required." }),
+  /** Accepted for clients that submit a single alias. */
+  hostingDomain: Type.Optional(DeploymentHostname),
+  workerChange: Type.Optional(
+    Type.Object(
+      {
+        activeId: Type.String({ minLength: 1, maxLength: 128 }),
+        secretActions: Type.Optional(
+          Type.Array(
+            Type.Object(
+              {
+                name: Type.String({ minLength: 1, maxLength: 256 }),
+                action: Type.Union([Type.Literal("manage"), Type.Literal("remove")]),
+              },
+              { additionalProperties: false },
+            ),
+            { minItems: 1, maxItems: 256 },
+          ),
+        ),
+        previous: CloudflareReleaseDestinationSchema,
+        next: CloudflareReleaseDestinationSchema,
+      },
+      { additionalProperties: false },
+    ),
+  ),
+  hostingDomains: Type.Optional(Type.Array(DeploymentHostname, { maxItems: 100 })),
+  routingDns: Type.Optional(Type.Array(Type.Object({
+    hostname: HostingDomainInput.properties.hostname,
+    replacement: Type.Optional(DnsReplacementReview),
+    credentialId: Type.String({ minLength: 1, maxLength: 128 }),
+  }, { additionalProperties: false }), { maxItems: 64 })),
   composeRevision: Type.Optional(ComposeRevisionSchema),
   uploadSessionId: Type.Optional(
     Type.String({
@@ -123,8 +167,9 @@ export const BuildAccessBody = Type.Object({
     Type.String({ description: "Variable set within the target project (default production). Non-production values require a non-production project; projectId selects the runtime." }),
   ),
   envVars: Type.Optional(
-    Type.Record(Type.String(), Type.String(), { description: "Runtime env vars { KEY: value }." }),
+    Type.Record(Type.String(), Type.String(), { description: "Project environment variables. Each key defaults to build and runtime." }),
   ),
+  envPhases: Type.Optional(EnvPhasesSchema),
   sourceEnvKeys: Type.Optional(
     Type.Array(Type.String({ minLength: 1, maxLength: 256 }), {
       maxItems: 100,
@@ -143,7 +188,7 @@ export const BuildAccessBody = Type.Object({
     }),
   ),
   deployTarget: Type.Optional(
-    Type.Union([Type.Literal("local"), Type.Literal("server"), Type.Literal("cloud"), Type.Literal("cluster")], {
+    Type.Union(DEPLOY_TARGETS.map((target) => Type.Literal(target)), {
       description: "Usually omit for folder uploads — the upload session mode decides.",
     }),
   ),

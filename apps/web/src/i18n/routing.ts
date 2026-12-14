@@ -47,12 +47,12 @@ export function localizedHref(href: string, locale: AppLocale): string {
   return `/${locale}${route === "/" ? "" : route}${suffix}`;
 }
 
-export function languageAlternates(pathname: string) {
-  return Object.fromEntries([
+export function languageAlternates(pathname: string): Record<string, string> {
+  return Object.fromEntries<string>([
     ...APP_LOCALES.map((locale) => [
       locale,
       `https://openship.io${localizedHref(pathname, locale)}`,
-    ]),
+    ] as const),
     ["x-default", `https://openship.io${pathname}`],
   ]);
 }

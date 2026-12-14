@@ -101,6 +101,7 @@ export function createIngressRepo(db: Database) {
       return db.transaction(async (tx) => {
         const [d] = await tx.select().from(domain).where(eq(domain.id, domainId));
         if (!d?.projectId) throw new ConflictError("This domain does not belong to a project.");
+        if (d.operatorManagedOrigin) throw new ConflictError("Return origin routing to OpenShip before attaching a tunnel.");
         await assertProjectConfigurationWritable(tx, eq(project.id, d.projectId));
         const [c] = await tx
           .select()

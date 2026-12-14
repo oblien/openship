@@ -46,17 +46,18 @@ async function ensureRuntimeImage(engine: Docker, socket: string) {
 
 /** Called only after mailbox authentication. No browser-supplied Docker options or host paths. */
 export function managedAssistant(owner: string): Mindwire {
-  if (!/^[a-f0-9]{64}$/.test(owner) || !env.MAIL_MINDWIRE_DOCKER_SOCKET)
+  const socket = env.MAIL_MINDWIRE_DOCKER_SOCKET;
+  if (!/^[a-f0-9]{64}$/.test(owner) || !socket)
     throw new Error("Mail assistant runtime is unavailable.");
   if (
     env.MAIL_MINDWIRE_DOCKER_NETWORK &&
     /^(host|none|container:.*)$/.test(env.MAIL_MINDWIRE_DOCKER_NETWORK)
   )
     throw new Error("Mail assistants require a private Docker network.");
-  const key = `${env.MAIL_MINDWIRE_DOCKER_SOCKET}:${owner}`;
+  const key = `${socket}:${owner}`;
   const cached = clients.get(key);
   if (cached) return cached;
-  const engine = new Docker({ socketPath: env.MAIL_MINDWIRE_DOCKER_SOCKET });
+  const engine = new Docker({ socketPath: socket });
   const name = `openship-mail-ai-${owner}`;
   const client = new Mindwire({
     agent: "codex",
@@ -64,8 +65,8 @@ export function managedAssistant(owner: string): Mindwire {
     target: {
       name: "mail-container",
       async connect() {
-        const pending = reservations.get(env.MAIL_MINDWIRE_DOCKER_SOCKET!) ?? new Set<string>();
-        reservations.set(env.MAIL_MINDWIRE_DOCKER_SOCKET!, pending);
+        const pending = reservations.get(socket) ?? new Set<string>();
+        reservations.set(socket, pending);
         try {
           let existing = await engine
             .getContainer(name)
@@ -85,7 +86,7 @@ export function managedAssistant(owner: string): Mindwire {
             });
             if (containers.length + pending.size > 32)
               throw new Error("Mail assistant capacity reached.");
-            await ensureRuntimeImage(engine, env.MAIL_MINDWIRE_DOCKER_SOCKET!);
+            await ensureRuntimeImage(engine, socket);
           }
           const handle = await provisionDocker(engine as unknown as DockerodeLike, {
             ...(existing ? { container: name } : {}),

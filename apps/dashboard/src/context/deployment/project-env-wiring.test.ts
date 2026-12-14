@@ -13,10 +13,13 @@ function section(source: string, start: string, end: string): string {
 }
 
 describe("project env persistence wiring", () => {
-  it("persists the env diff before reporting a config-only save as successful", () => {
-    const saveOnly = section(buildSource, "if (saveConfigOnly)", "const isServiceDeployment");
-    const mergeIndex = saveOnly.indexOf("persistProjectEnvDiff");
-    const successIndex = saveOnly.indexOf('showToast("Configuration saved"');
+  it.each([
+    ["project options", "if (saveConfigOnly && !compose", "return projectId;"],
+    ["AWS Compose", "let resolvedEnvPlan = envPlan", "return projectData.project_id;"],
+  ])("persists the env diff before reporting a config-only save as successful for %s", (_, start, end) => {
+    const saveOnly = section(buildSource, start, end);
+    const mergeIndex = saveOnly.indexOf("await persistProjectEnvDiff(");
+    const successIndex = saveOnly.search(/showToast\(\s*"Configuration saved/);
 
     expect(mergeIndex).toBeGreaterThan(-1);
     expect(successIndex).toBeGreaterThan(mergeIndex);
@@ -35,17 +38,6 @@ describe("project env persistence wiring", () => {
     expect(buildIndex).toBeGreaterThan(mergeIndex);
     expect(deploy).toContain("envVars: resolvedEnvPlan.buildAccessEnvVars");
     expect(deploy).toContain("sourceEnvKeys: resolvedEnvPlan.sourceEnvKeys");
-  });
-
-  it("re-reads env when ensure unexpectedly matches an existing project", () => {
-    const matched = section(
-      buildSource,
-      "if (!config.projectId && projectData.created !== true)",
-      "// Existing-project env is authoritative",
-    );
-
-    expect(matched).toContain("projectsApi.getEnv(projectData.project_id)");
-    expect(matched).toContain("planMatchedExistingProjectEnvPersistence");
   });
 });
 

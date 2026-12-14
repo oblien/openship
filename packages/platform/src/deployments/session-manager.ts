@@ -15,7 +15,7 @@ import { TtlCache } from "../state/cache";
 import type { LogEntry, PromptPayload } from "@repo/core";
 import { PromptRegistry } from "../state/prompt-registry";
 import type { PortCheckResult } from "@repo/core";
-import { STEP_INDEX, STEP_PROGRESS, progressForStep } from "./build-steps";
+import { STEP_INDEX, STEP_PROGRESS, progressForStep, recordPhaseTiming } from "./build-steps";
 
 export interface ServiceStatusPayload {
   serviceName: string;
@@ -31,6 +31,9 @@ export interface BuildSessionState {
   projectId: string;
   status: "queued" | "building" | "deploying" | "ready" | "failed" | "cancelled";
   logs: LogEntry[];
+  phaseStarts: Record<string, number>;
+  phaseDurations: Record<string, number>;
+  publishedUrl?: string;
   warningMessage?: string;
   errorMessage?: string;
   errorCode?: string;
@@ -43,6 +46,7 @@ export interface BuildSessionState {
   verification?: LogEntry["verification"];
   /** Per-service deployment statuses (compose projects only, for replay on reconnect) */
   serviceStatuses: Map<string, ServiceStatusPayload>;
+  buildTiming?: { startedAt: string; durationMs: number | null };
   /** Latest state of each install phase (catalog-app installs). Stored — not just
    *  broadcast — so a page refresh/reconnect replays the stepper. Parallel to the
    *  low-level build-step/progress model; see @repo/core install-phases. */
@@ -71,6 +75,7 @@ function completionPayload(session: BuildSessionState, portCheck?: PortCheckResu
   if (session.status === "ready") {
     return {
       type: "complete", success: true, ...recovery,
+      ...(session.publishedUrl ? { publishedUrl: session.publishedUrl } : {}),
       ...(session.warningMessage ? { warningMessage: session.warningMessage } : {}),
       ...(session.decisionPending ? { decisionPending: true } : {}),
       ...(portCheck?.length ? { portCheck } : {}),
@@ -150,19 +155,31 @@ export function createSessionManager(options: SessionManagerOptions = {}) {
   if (heartbeatTimer.unref) heartbeatTimer.unref();
 
   /** Create a new build session - keyed by deployment ID (dep_xxx). */
-  function createSession(deploymentId: string, projectId: string): BuildSessionState {
+  function createSession(deploymentId: string, projectId: string, previousLogs: readonly LogEntry[] = []): BuildSessionState {
     if (closed) throw new Error("Session manager is closed");
     const state: BuildSessionState = {
       deploymentId,
       projectId,
       status: "queued",
       logs: [],
+      phaseStarts: {},
+      phaseDurations: {},
       serviceStatuses: new Map(),
       installPhases: new Map(),
       subscribers: new Set(),
       startedAt: Date.now(),
       nextSeq: 0,
     };
+    // Keep replay cursors and in-flight phase boundaries across worker recovery.
+    for (const entry of previousLogs) {
+      recordPhaseTiming(state.phaseStarts, state.phaseDurations, entry);
+      const seq = entry.seq ?? state.nextSeq;
+      state.nextSeq = Math.max(state.nextSeq, seq + 1);
+      state.logs.push({ ...entry, seq });
+    }
+    if (state.logs.length > SYSTEM.SSE.MAX_LOGS_PER_SESSION) {
+      state.logs = state.logs.slice(-SYSTEM.SSE.MAX_LOGS_PER_SESSION);
+    }
     sessions.set(deploymentId, state, SYSTEM.SSE.SESSION_TTL_SECONDS);
     return state;
   }
@@ -187,6 +204,7 @@ export function createSessionManager(options: SessionManagerOptions = {}) {
     entry.seq = session.nextSeq++;
 
     session.logs.push(entry);
+    recordPhaseTiming(session.phaseStarts, session.phaseDurations, entry);
     if (entry.verification) session.verification = entry.verification;
     if (session.logs.length > SYSTEM.SSE.MAX_LOGS_PER_SESSION) {
       session.logs.splice(0, session.logs.length - SYSTEM.SSE.MAX_LOGS_PER_SESSION);
@@ -211,6 +229,7 @@ export function createSessionManager(options: SessionManagerOptions = {}) {
     if (entry.step && entry.stepStatus && entry.step in STEP_INDEX) {
       const progressPayload = JSON.stringify({
         type: "progress",
+        phaseDurations: session.phaseDurations,
         currentStep: session.verification ? STEP_INDEX.verify : STEP_INDEX[entry.step],
         progress: session.verification ? progressForStep("verify", entry.step === "verify" ? entry.stepStatus : "running") : progressForStep(entry.step, entry.stepStatus),
         ...(session.verification ? { verification: session.verification } : {}),
@@ -241,6 +260,16 @@ export function createSessionManager(options: SessionManagerOptions = {}) {
     for (const w of dead) session.subscribers.delete(w);
   }
 
+  function broadcastBuildTiming(deploymentId: string, startedAt: string, durationMs: number | null) {
+    const session = sessions.get(deploymentId);
+    if (!session || session.buildTiming?.durationMs != null) return;
+    session.buildTiming = { startedAt, durationMs };
+    const data = JSON.stringify({ type: "build-timing", deploymentId, ...session.buildTiming });
+    for (const writer of session.subscribers) {
+      if (!writer("build-timing", data)) session.subscribers.delete(writer);
+    }
+  }
+
   /** Broadcast an install-phase transition (catalog-app installs). Stored latest-
    *  per-id for reconnect replay. This is the stepper's source of truth — it does
    *  NOT touch the build-step/progress model. */
@@ -264,6 +293,7 @@ export function createSessionManager(options: SessionManagerOptions = {}) {
     sessionId: string,
     status: BuildSessionState["status"],
     meta?: {
+      publishedUrl?: string;
       errorCode?: string;
       errorDetails?: Record<string, unknown>;
       warningMessage?: string;
@@ -285,6 +315,7 @@ export function createSessionManager(options: SessionManagerOptions = {}) {
 
     session.status = status;
     session.warningMessage = meta?.warningMessage;
+    session.publishedUrl = meta?.publishedUrl;
     session.errorMessage = meta?.errorMessage;
     session.errorCode = meta?.errorCode;
     session.errorDetails = meta?.errorDetails;
@@ -380,6 +411,7 @@ export function createSessionManager(options: SessionManagerOptions = {}) {
         "progress",
         JSON.stringify({
           type: "progress",
+          phaseDurations: session.phaseDurations,
           currentStep: highestStep,
           progress: highestStepProgress,
           ...(verification ? { verification } : {}),
@@ -398,6 +430,9 @@ export function createSessionManager(options: SessionManagerOptions = {}) {
       );
     }
 
+    if (session.buildTiming) writer("build-timing", JSON.stringify({
+      type: "build-timing", deploymentId: session.deploymentId, ...session.buildTiming,
+    }));
     // Replay install-phase state (catalog-app installs) so a refresh resumes the stepper
     for (const phase of session.installPhases.values()) {
       writer("install-phase", JSON.stringify({ type: "install-phase", ...phase }));
@@ -543,6 +578,7 @@ export function createSessionManager(options: SessionManagerOptions = {}) {
     appendLog,
     broadcastServiceStatus,
     broadcastInstallPhase,
+    broadcastBuildTiming,
     updateStatus,
     subscribe,
     removeSession,

@@ -1,6 +1,6 @@
 # Mail scheduling and agents
 
-OpenShip Mail uses the published `mindwire@0.1.61` daemon SDK. It has no dependency on a sibling Mindwire checkout. Users connect an OpenAI or Anthropic API key, or a Responses-compatible custom API, from Settings → AI & agents. Mindwire owns authentication, agent setup and conversations. Native agents run in a separate mailbox container or an explicitly assigned isolated runtime; they never execute inside the webmail API or the OpenShip Cloud control plane.
+OpenShip Mail uses the published `mindwire@0.1.61` daemon SDK. It has no dependency on a sibling Mindwire checkout. Users connect an OpenAI or Anthropic API key, or a Responses-compatible custom API, from Settings → AI & agents. Mindwire owns authentication, agent setup and conversations. Dedicated Webmail runs the SDK on its own VM. Each connected mailbox has a private runtime identity and home.
 
 For sample inboxes and a real local IMAP/SMTP cycle, run `bun run dev:email:sample` from the repository root. See [the sample environment guide](dev/README.md).
 
@@ -9,14 +9,18 @@ For sample inboxes and a real local IMAP/SMTP cycle, run `bun run dev:email:samp
 - **Send later** uses the existing composer and SMTP driver. Scheduled mail is persisted in SQLite, survives a server restart and browser sign-out, and appears in **Mail → Scheduled**. Users can change its time or cancel before processing starts.
 - **Undo Send** now cancels a real delayed job. The delay follows the existing Undo Send preference. A message already handed to SMTP cannot be recalled.
 - **Snooze** persists a wake-up time and uses the existing IMAP snooze/unsnooze operations. Re-snoozing or manually waking a message supersedes its old schedule.
-- **Settings → AI & agents** offers a compact AI connection dialog and a separate MCP connection dialog. Opening Connect AI prepares the mailbox runtime and shows progress before accepting the key. The global assistant and the existing **Write with AI** composer share the same integration. Compose suggestions use separate temporary chats with no mailbox MCP tools.
+- **Settings → AI & agents** separates AI provider setup from external MCP connections. Opening Connect AI prepares the mailbox runtime and shows progress before accepting the key. The global assistant and the existing **Write with AI** composer share the same integration. Compose suggestions use separate temporary chats with no mailbox MCP tools.
 - Agents can search/read mail, save drafts, or prepare send proposals, according to the selected scopes. Every agent send needs approval of its immutable recipients, body, attachments and schedule in **Scheduled**. Approval leaves at least 15 seconds to cancel. There is no MCP approval or direct-send tool.
 
 The server uses the same mailbox identity and IMAP/SMTP operations for the browser and MCP. Mailbox identity includes the instance namespace, email address and backend hosts/ports. A dashboard administrator or Cloud API credential does not authenticate to the mail MCP endpoint.
 
 ## Connecting an external agent
 
-Create a connection in **Settings → AI & agents**, select its permissions, and copy its token once. The UI creates a 30-day token; the API permits up to 90 days. Configure a Streamable HTTP MCP client with:
+Shared, dedicated and self-hosted users can connect external agents in **Settings → AI & agents**. The **Connect via MCP** action on shared mailboxes opens the same setup. Select a client for its setup instructions. Check the client callback and the mailbox before approving browser access. Read is the only permission selected by default when requested. Saving drafts and proposing sends require separate consent.
+
+For browser sign-in, set `MAIL_PUBLIC_URL` to the public HTTPS webmail origin or include that origin in `TRUSTED_ORIGINS` when no public URL is set. Preserve the public Host header through the reverse proxy. Local loopback also supports HTTP. Route `/.well-known/oauth-*`, `/oauth/*`, `/settings/agents` and `/mcp` to this instance. The single webmail process keeps authorization codes for two minutes. Public clients use dynamic registration, PKCE S256 and an exact callback. Hourly access tokens and rotating refresh tokens are bound to this MCP resource. Reuse of a rotated refresh token revokes the connection.
+
+For clients with manual headers, choose **Access token → Create token**, name the connection and copy the secret once. A Streamable HTTP configuration looks like this.
 
 ```json
 {
@@ -29,17 +33,28 @@ Create a connection in **Settings → AI & agents**, select its permissions, and
 }
 ```
 
-Some clients call the header field `httpHeaders`. This first implementation uses scoped bearer tokens, **not OAuth discovery/consent**. Clients must support configuring an Authorization header. Revoking a connection prevents new calls, withholds data from in-flight reads and cancels queued proposals. It cannot recall a message whose SMTP dispatch has already begun.
+Some clients call the header field `httpHeaders`. Keep all copies out of logs and source control. Both methods default to 30 days and allow up to 90 days. Under **Manage**, removing send permission cancels pending proposals. Broader access requires fresh consent. Revocation blocks new calls, withholds data from in-flight reads and cancels queued proposals. It cannot recall a message whose SMTP dispatch has already begun.
 
 ## Built-in AI connections
 
 Users choose **Connect AI**, select OpenAI, Anthropic or Custom API, and enter their own API key. Custom APIs require an HTTPS base URL, a model ID, Responses API support and tool calling. The initial connection grants read and draft access only. Send proposals are a separate opt-in and always require approval. This flow uses API keys, not ChatGPT/Claude subscription sign-in. API usage is billed by the selected provider.
 
-The SDK installs its supported native agent through `setup`, reports progress through `setupStatus`, and connects credentials through `auth` or `providers`. Webmail stores only connection display metadata. Keys remain in the mailbox's private Mindwire state, are never returned by mail APIs, and are removed through Mindwire on disconnect. If removal fails, mail access is revoked immediately and the connection remains visible for a cleanup retry. Native credential storage follows Mindwire's policy; it is not part of the mail SQLite backup.
-
 ### Deployment setup (once per mail installation)
 
-Automatic provisioning is explicitly enabled by the operator. Use a dedicated Docker engine for mail assistants; do not supply a Cloud control-plane or general production engine socket. Configure the webmail server with:
+Dedicated Webmail runs Mindwire inside the Webmail server on its assigned VM. Each turn uses an in-memory MCP connection to the existing mail tools. The signed-in mailbox supplies the identity and its own model key. Webmail keeps the key encrypted and stores chat history per mailbox. Disconnecting revokes mail access and removes the local key. Mailboxes moving from an older assistant runtime reconnect their provider in Webmail. Revoke the old runtime’s key with its provider when retiring it. Compose receives no mailbox tools. Reading, saving drafts and proposing a send follow the mailbox owner's consent. The owner approves proposals in Scheduled.
+
+Shared Cloud mailboxes offer external MCP connections and a dedicated-plan upgrade. The server enforces this for Assistant setup, chat, compose and internal grants, including when a previous grant exists. Self-hosted installations can opt into the embedded runtime with `MAIL_LOCAL_ASSISTANT=true`. Dedicated placement uses the installation’s existing hosting binding and IMAP server.
+
+For a private dedicated or self-hosted image, supply the native Mindwire SDK archive matching `server/mindwire/mindwire.sha256` at build time. The currently published npm release of `mindwire@0.1.61` contains the standalone coding harness. The native SDK has its own frozen dependency lock. Put the verified archive in a separate directory as `mindwire.tgz`. Run the build from the OpenShip repository root.
+
+```sh
+docker buildx build --load -f apps/email/Dockerfile.webmail --target dedicated-webmail \
+  --build-context mindwire-sdk=/path/to/sdk-directory -t webmail-dedicated .
+```
+
+For local server development, copy the matching archive to `apps/email/server/mindwire/mindwire.tgz`, verify the checksum there, and run `bun install --frozen-lockfile --ignore-scripts` in that directory. Run `bun test` in `apps/email/server` to exercise the native SDK with a fixture model. OpenAI and Anthropic use their standard endpoints. For custom Responses-compatible providers, the administrator lists the exact trusted HTTPS API base URLs in `MAIL_ASSISTANT_PROVIDER_URLS` (comma-separated). Each mailbox supplies its own API key and model.
+
+Standalone installations can also configure an assistant-only Docker engine and the webmail server's public URL.
 
 ```sh
 MAIL_MINDWIRE_DOCKER_SOCKET=/path/to/dedicated/docker.sock
@@ -55,13 +70,13 @@ MAIL_MINDWIRE_MCP_URL=http://webmail:4080/mcp
 
 These are server settings, not values accepted from users. The API needs permission to manage that dedicated engine. The local sample environment wires this automatically to its selected local Docker engine. Ordinary webmail deployments do not gain Docker access automatically.
 
-The published SDK provisions one container per instance-scoped mailbox identity. A shared image contains OS prerequisites only; keys and conversations stay in each container's writable layer. Containers have no host mounts or Docker socket, no additional capabilities, no new privileges, and limits of 512 MB, one CPU and 128 processes. At most 32 assistant containers are admitted per engine. Daemon ports are bound to host loopback; containerized webmail connects over its private network with a separate daemon token. Page reads do not provision runtimes. Setup begins only when a signed-in user opens Connect AI.
+The SDK provisions one container per mailbox from a common base image. Each container keeps its own keys and runtime state. It runs with all capabilities dropped, no host mounts or Docker socket, and limits of 512 MB, one CPU and 128 processes. Each engine accepts up to 32 mailbox containers. Standalone Docker deployments use loopback or their configured private network.
 
 Keep runtime containers and their private state across webmail upgrades. An intentional runtime reset removes saved AI connections, so users must reconnect. Restrict worker-network egress to the mail API and approved AI providers; filesystem isolation does not replace network policy. Read-only native settings and mail-only instructions are additional controls, not a substitute for the container boundary.
 
 ### Existing isolated runtimes
 
-Operators can still bind a mailbox to an existing dedicated Mindwire daemon using `MAIL_MINDWIRE_TARGETS`. Obtain its mailbox identifier from the authenticated `assistant.state` API and configure:
+On standalone installations, operators can bind a mailbox to an existing Mindwire daemon using `MAIL_MINDWIRE_TARGETS`. Obtain its mailbox identifier from the authenticated `assistant.state` API.
 
 ```sh
 MAIL_MINDWIRE_TARGETS='{"<mailbox-identifier>":{"url":"https://alice-agent.example.com","token":"<daemon-access-token>","agent":"codex","directory":"/workspace/mail"}}'

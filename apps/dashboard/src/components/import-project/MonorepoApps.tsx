@@ -125,6 +125,7 @@ const AppCard: React.FC<{ app: MonorepoAppConfig; index: number }> = ({ app, ind
   const { t } = useI18n();
   const a = t.importProject.monorepo.app;
   const apps = config.monorepoApps ?? [];
+  const [pendingText, setPendingText] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [pickingFolder, setPickingFolder] = useState(false);
   const frameworkConfig = getFrameworkConfig(app.framework);
@@ -156,6 +157,7 @@ const AppCard: React.FC<{ app: MonorepoAppConfig; index: number }> = ({ app, ind
       <div className="flex items-center gap-3 px-5 py-4">
         <button
           type="button"
+          disabled={pendingText}
           onClick={() => setExpanded((e) => !e)}
           className="flex items-center justify-center w-6 h-6 rounded-md hover:bg-muted/40 transition-colors"
           aria-label={expanded ? a.collapse : a.expand}
@@ -216,8 +218,8 @@ const AppCard: React.FC<{ app: MonorepoAppConfig; index: number }> = ({ app, ind
           </div>
           <MonorepoAppProvider index={index}>
             <ProjectSettings />
-            <BuildSettings allowWorker={false} />
-            <EnvironmentVariables />
+            <BuildSettings monorepoApp allowWorker={false} />
+            <EnvironmentVariables onTextDraftPendingChange={setPendingText} />
           </MonorepoAppProvider>
         </div>
       )}

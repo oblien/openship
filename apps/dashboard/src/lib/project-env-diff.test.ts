@@ -187,3 +187,21 @@ describe("computeProjectEnvDiff", () => {
     });
   });
 });
+
+it("changes a saved secret's phase without resubmitting its masked value", () => {
+  expect(diff([secret("TOKEN", { phase: "runtime" })], [saved("TOKEN", ENV_MASK, true)])).toEqual({
+    upserts: [], deletes: [], envPhases: { TOKEN: "runtime" },
+  });
+  expect(diff([secret("TOKEN", { phase: "both" })], [{ ...saved("TOKEN", ENV_MASK, true), phase: "runtime" }])).toEqual({
+    upserts: [], deletes: [], envPhases: { TOKEN: "both" },
+  });
+});
+
+it("retains the source phase when renaming over a removed variable with a different phase", () => {
+  expect(diff([loaded("OUTPUT", "first", { originalKey: "INPUT" })], [
+    saved("INPUT", "first"), { ...saved("OUTPUT", "old"), phase: "runtime" },
+  ])).toEqual({
+    deletes: ["INPUT"], upserts: [{ key: "OUTPUT", value: "first", isSecret: false }],
+    envPhases: { OUTPUT: "both" },
+  });
+});

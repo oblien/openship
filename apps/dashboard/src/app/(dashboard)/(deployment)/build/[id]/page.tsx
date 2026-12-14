@@ -216,7 +216,9 @@ const BuildSessionPage: React.FC<{ deploymentId: string }> = ({ deploymentId }) 
     return <BuildSkeleton />;
   }
 
-  if (usesServiceDeployment(config)) {
+  // AWS publishes the stack as one managed release, with a single build and
+  // deployment stream. No Docker container logs or keep/reject decision.
+  if (usesServiceDeployment(config) && config.awsRelease?.kind !== "compose") {
     return <ComposeDeploymentProcessing onRedeploy={handleRedeploy} />;
   }
 

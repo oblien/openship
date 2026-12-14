@@ -8,6 +8,7 @@ import { ProjectStackIcon } from "./ProjectStackIcon";
 export function ProjectIcon({
   project,
   appTemplateId,
+  fallbackSeed,
   className = "size-6",
 }: {
   project: {
@@ -16,6 +17,7 @@ export function ProjectIcon({
     serviceDeploymentMode?: "single" | "services";
   };
   appTemplateId?: string | null;
+  fallbackSeed?: string;
   className?: string;
 }) {
   const src = project.iconUrl;
@@ -35,6 +37,7 @@ export function ProjectIcon({
     return <AppLogo appId={appTemplateId} className={`${className} object-contain`} />;
   return (
     <ProjectStackIcon
+      fallbackSeed={fallbackSeed}
       framework={project.framework}
       serviceDeploymentMode={project.serviceDeploymentMode}
       className={className}

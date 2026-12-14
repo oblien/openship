@@ -16,7 +16,7 @@ import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostic
 import type Dockerode from "dockerode";
 import { PassThrough, Readable } from "node:stream";
 import { posix } from "node:path";
-import { safeErrorMessage, withTimeout, shellQuote } from "@repo/core";
+import { safeErrorMessage, withTimeout, shellQuote, parseVolumeSpec } from "@repo/core";
 import { DockerRuntime, resolveExecExitCode, splitDockerFrames } from "../../runtime/docker";
 import { demuxDockerStream } from "../../runtime/docker-demux";
 import {
@@ -24,7 +24,7 @@ import {
   startAttachStream,
   startExecStream,
 } from "../../runtime/docker-exec-stream";
-import { ensureScopedVolumeName, isHostPathSource } from "../../runtime/volume-namespace";
+import { ensureScopedVolumeName } from "../../runtime/volume-namespace";
 import { resolveCloudProjectVolumeName } from "../../runtime/cloud/docker-volume";
 import { safeDumpCommand, safePipelineFragment, safeRestoreCommand, type DumpCodec } from "../common/dump-pipeline";
 import { DEFAULT_CONTAINER_LOG_CONFIG } from "../../container-logging";
@@ -230,26 +230,6 @@ function compressionFlag(compression: "zstd" | "gzip" | "none" | undefined): str
   }
 }
 
-/** Parse a compose-syntax volume string into the executor's source shape. */
-function parseVolumeSpec(
-  spec: string,
-): { source: string; target: string; type: BackupSource["type"] } | null {
-  // Strip mode suffix (":ro" / ":rw" etc.)
-  const noMode = spec.replace(/:(ro|rw|z|Z|nocopy)$/, "");
-  const parts = noMode.split(":");
-  if (parts.length === 1) {
-    // Anonymous volume — bare container path. Not backupable in v1
-    // (Docker auto-removes anonymous volumes with the container).
-    return { source: "", target: parts[0], type: "tmpfs" };
-  }
-  const [source, target] = parts;
-  // A source that looks like a host path (/, ./, ../, ~) is a bind mount.
-  // Otherwise treat as a named volume. Delegates to the shared classifier so
-  // the deploy path and this classifier agree (incl. the ~ case).
-  const type: BackupSource["type"] = isHostPathSource(source) ? "bind" : "volume";
-  return { source, target, type };
-}
-
 /** Read the path type returned by Docker's HEAD /containers/:id/archive endpoint. */
 function archivePathIsDirectory(response: ArchiveInfoResponse, path: string): boolean {
   const rawHeader = response.headers?.["x-docker-container-path-stat"];
@@ -290,30 +270,34 @@ export class DockerBackupExecutor implements BackupExecutor {
     return this.runtime.docker;
   }
 
-  /**
-   * Freeze / thaw the target container around a copy — Docker's native cgroup freezer.
-   *
-   * `unpause` is best-effort and deliberately swallows "not paused": the thaw runs from a
-   * `finally`, and a container the daemon already restarted (or that a human unpaused)
-   * must not turn a completed backup into a failed one. `pause` is NOT best-effort — see
-   * streamPath.
-   */
-  private async freeze(containerId: string): Promise<void> {
-    await this.dockerode.getContainer(containerId).pause();
-  }
-
-  private async thaw(containerId: string, label: string): Promise<void> {
-    try {
-      await this.dockerode.getContainer(containerId).unpause();
-    } catch (err) {
-      // Loud, because a container left frozen is an outage. Not fatal, because the
-      // artifact is already whole and failing the run would not thaw anything.
-      errorDiagnostics.error("adapters/backup/executors/docker",
-        `[backup] ${label}: could not unpause container ${containerId.slice(0, 12)} after the ` +
-          `copy — the service may still be FROZEN and needs \`docker unpause\`: ` +
-          `${(err as { message?: string })?.message ?? String(err)}`, err,
-      );
+  async pauseForBackup(service: ServiceHandle): Promise<() => Promise<void>> {
+    const { containerId } = service;
+    if (!containerId) {
+      throw new Error(`Cannot quiesce service "${service.name}": no running container to freeze.`);
     }
+    await this.runtime.assertBackupAccess(service.projectId, { containerId });
+    // Pull before pausing so a cold cache or failed pull does not extend downtime.
+    await this.ensureImage(HELPER_IMAGE);
+    const container = this.dockerode.getContainer(containerId);
+    // Docker rejects pause on an already-paused container. Never take ownership
+    // of that pause or silently fall back to a live capture.
+    await container.pause();
+    return async () => {
+      try {
+        await container.unpause();
+      } catch (error) {
+        // A restart or an operator may have resumed it already.
+        const state = await container.inspect().catch((inspectionError) => {
+          observeCaughtError(inspectionError, "adapters/backup/executors/docker");
+          return null;
+        });
+        if (state?.State?.Paused === false) return;
+        const message = `Could not confirm that "${service.name}" resumed after backup. ` +
+          `Check container ${containerId.slice(0, 12)} and run docker unpause if it is still paused.`;
+        errorDiagnostics.error("adapters/backup/executors/docker", message, error);
+        throw new Error(message, { cause: error });
+      }
+    };
   }
 
   /**
@@ -425,7 +409,10 @@ export class DockerBackupExecutor implements BackupExecutor {
       await Promise.all(
         service.volumes.map(async (spec, i): Promise<BackupSource | null> => {
           const parsed = parseVolumeSpec(spec);
-          if (!parsed || !parsed.source) return null;
+          // Anonymous volumes have no persistent name for a backup without a container.
+          if (parsed.kind === "anonymous") return null;
+          if (!parsed.target || parsed.source.includes(":"))
+            throw new Error("Cannot identify the source and target of this backup mount.");
           // Named volumes are project-scoped at deploy time; resolve the SAME
           // name here so the fallback mounts the real volume (not an empty one
           // docker would auto-create). Bind mounts and grandfathered services
@@ -437,7 +424,7 @@ export class DockerBackupExecutor implements BackupExecutor {
           // creates empty on mount. Capture verifies that the resolved volume exists
           // before mounting it; restore must address the volume the service reads.
           const source =
-            parsed.type !== "volume" || !service.namespaceVolumes
+            parsed.kind !== "named" || !service.namespaceVolumes
               ? parsed.source
               : this.runtime.transport?.kind === "cloud"
                 ? await resolveCloudProjectVolumeName(
@@ -451,7 +438,7 @@ export class DockerBackupExecutor implements BackupExecutor {
             id: `${source}-${i}`,
             source,
             target: parsed.target,
-            type: parsed.type,
+            type: parsed.kind === "named" ? "volume" : "bind",
           };
         }),
       )
@@ -486,7 +473,7 @@ export class DockerBackupExecutor implements BackupExecutor {
     await this.runtime.assertBackupAccess(service.projectId, { containerId: service.containerId });
     try {
       const data = await this.dockerode.getContainer(service.containerId).inspect();
-      const pairs = ((data.Config?.Env ?? []) as string[]) ?? [];
+      const pairs = data.Config?.Env ?? [];
       const env: Record<string, string> = {};
       for (const pair of pairs) {
         // Split on the FIRST `=` only: a value may contain them (a DSN, a JWT), and
@@ -581,9 +568,7 @@ export class DockerBackupExecutor implements BackupExecutor {
     // this daemon before creating the helper; emptiness is not an existence check.
     if (source.type === "volume") await this.dockerode.getVolume(source.source).inspect();
     const tarCmd = `tar -c${tarFlags} -C /mnt ${excludeArgs.join(" ")} ${isFile ? "file" : "."}`;
-    const helperImage = compression === "zstd" ? "alpine:3" : HELPER_IMAGE;
-
-    await this.ensureImage(helperImage);
+    if (!opts?.quiesce) await this.ensureImage(HELPER_IMAGE);
 
     const hostConfig: Dockerode.HostConfig = {
       Mounts: [
@@ -610,26 +595,13 @@ export class DockerBackupExecutor implements BackupExecutor {
       LogConfig: { Type: "none", Config: {} },
     };
 
-    // Quiesce, if asked. The freeze must cover the ENTIRE copy, and the copy outlives this
-    // function — `handOffHelper` returns a stream the caller drains — so the thaw is tied
-    // to `awaitExit` settling, not to this call returning.
-    //
-    // `pause` is deliberately NOT best-effort: the caller asked for a point-in-time
-    // archive, and quietly producing a crash-consistent one labelled as quiesced is the
-    // silent-downgrade pattern this module exists to remove.
-    const quiesceId = opts?.quiesce ? service.containerId : null;
-    if (opts?.quiesce && !quiesceId) {
-      throw new Error(
-        `Cannot quiesce service "${service.name}" for a consistent copy: it has no running ` +
-          `container to freeze. Either deploy it, or take the copy without quiesce and accept ` +
-          `a crash-consistent archive.`,
-      );
-    }
-    if (quiesceId) await this.freeze(quiesceId);
+    // A single-stream caller may own its own pause. Multi-volume backups
+    // acquire it once in the producer and do not ask each stream to pause.
+    const resume = opts?.quiesce ? await this.pauseForBackup(service) : undefined;
 
     const handed = await this.handOffHelper(
       {
-        Image: helperImage,
+        Image: HELPER_IMAGE,
         // Built by the SAME helper the DB producers use, for the same reason: a shell
         // pipeline exits with its LAST command's status, so `tar -c … | zstd` reported
         // ZSTD's success and a tar that failed mid-archive — a permissions error, a
@@ -680,25 +652,18 @@ export class DockerBackupExecutor implements BackupExecutor {
         });
       },
     ).catch(async (err) => {
-      // The hand-off itself failed, so nothing will settle `awaitExit` and thaw below.
-      if (quiesceId) await this.thaw(quiesceId, `backup of "${sourceId}"`);
+      await resume?.();
       throw err;
     });
 
-    if (!quiesceId) return handed;
-    const awaitExit = handed.awaitExit.finally(() =>
-      this.thaw(quiesceId, `backup of "${sourceId}"`),
-    );
+    if (!resume) return handed;
+    const awaitExit = handed.awaitExit.finally(resume);
     void awaitExit.catch((diagnosticFailure) => {
       observeCaughtError(diagnosticFailure, "adapters/backup/executors/docker");
     });
     return {
       stdout: handed.stdout,
-      // Thaw when the copy is DONE, however it ends. `awaitExit` settles once the helper
-      // has exited and its output has drained, which is precisely the window the freeze has
-      // to cover; unfreezing when `streamPath` returned would thaw before a single byte had
-      // been read. The original promise is handed back so a caller still sees its value or
-      // its rejection.
+      // The pause lasts until the helper exits and its output drains.
       awaitExit,
     };
   }

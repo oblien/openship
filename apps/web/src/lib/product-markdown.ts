@@ -15,6 +15,13 @@ import {
   PRODUCT_SUMMARY,
 } from "./product";
 import { SITE_URL } from "./sitemap-builder";
+import {
+  SELF_HOSTED_COMPARISON_LINKED_FROM,
+  SELF_HOSTED_COMPARISON_PATH,
+  SELF_HOSTED_LABELS,
+  SELF_HOSTED_TITLE,
+} from "./self-hosted-comparison";
+import { selfHostedComparisonMarkdown } from "./self-hosted-comparison-markdown";
 
 /** Explicit public pages only: this is never a filesystem or URL proxy. */
 export const PRODUCT_MARKDOWN_PATHS = [
@@ -22,6 +29,7 @@ export const PRODUCT_MARKDOWN_PATHS = [
   ...FEATURES.map(({ slug }) => `/features/${slug}`),
   "/compare",
   ...COMPARISONS.map(({ slug }) => `/compare/${slug}`),
+  SELF_HOSTED_COMPARISON_PATH,
 ];
 
 export function productMarkdown(path: string, copy: Copy, locale: AppLocale): string | undefined {
@@ -66,6 +74,12 @@ export function productMarkdown(path: string, copy: Copy, locale: AppLocale): st
         ...feature.body.map((p) => copy(p)),
         ...feature.highlights.map((item) => `## ${copy(item.title)}\n\n${copy(item.desc)}`),
         ...(feature.availability ? [copy(feature.availability)] : []),
+        ...(feature.faq?.length
+          ? [
+              `## ${copy("Common questions")}`,
+              ...feature.faq.map((item) => `### ${copy(item.q)}\n\n${copy(item.a)}`),
+            ]
+          : []),
         link("Read the guide", feature.guide),
       ].join("\n\n") +
       "\n"
@@ -87,8 +101,12 @@ export function productMarkdown(path: string, copy: Copy, locale: AppLocale): st
         (item) =>
           `- [${copy("OpenShip vs {name}", { name: comparisonName(item, copy) })}](${url(`/compare/${item.slug}`)}.md): ${copy(item.summary)}`,
       ).join("\n") +
+      `\n- [${SELF_HOSTED_TITLE}](${url(SELF_HOSTED_COMPARISON_PATH)}.md): ${copy(SELF_HOSTED_LABELS.linkLabel)}` +
       "\n"
     );
+  }
+  if (path === SELF_HOSTED_COMPARISON_PATH) {
+    return heading(SELF_HOSTED_TITLE) + selfHostedComparisonMarkdown(copy) + "\n";
   }
   const item = COMPARISONS.find((item) => path === `/compare/${item.slug}`)!;
   const name = comparisonName(item, copy);
@@ -98,6 +116,14 @@ export function productMarkdown(path: string, copy: Copy, locale: AppLocale): st
     [
       copy(item.summary),
       link("Migrate to OpenShip", item.migration.href),
+      ...(item.choose
+        ? [
+            `## ${copy("Which should you choose?")}\n\n` +
+              [item.choose.provider, item.choose.openship, item.choose.both]
+                .map((text) => copy(text))
+                .join("\n\n"),
+          ]
+        : []),
       `## ${copy("Why choose OpenShip")}\n\n${copy(item.reason)}`,
       ...item.advantages.map((key) => {
         const advantage = PRODUCT_ADVANTAGES[key];
@@ -107,6 +133,9 @@ export function productMarkdown(path: string, copy: Copy, locale: AppLocale): st
         comparisonRows(item)
           .map((row) => `| ${cell(row.label)} | ${cell(row.ours)} | ${cell(row.theirs)} |`)
           .join("\n"),
+      ...(SELF_HOSTED_COMPARISON_LINKED_FROM.includes(item.slug)
+        ? [link(SELF_HOSTED_LABELS.linkLabel, SELF_HOSTED_COMPARISON_PATH)]
+        : []),
       `## ${copy("Three ways to run OpenShip")}\n\n${modes}`,
       `## ${copy("Where {name} fits", { name })}\n\n${copy(item.strength)}`,
       `## ${copy("Plan your move")}\n\n${copy(item.migration.method)}\n\n${copy(item.migration.preparation)}\n\n${link("Open migration guide", item.migration.href)}`,

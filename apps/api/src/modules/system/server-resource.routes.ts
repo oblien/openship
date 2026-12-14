@@ -255,6 +255,11 @@ r.delete(
   serversCtrl.removeManagedServer,
 );
 
+r.get("/servers/:id/firewall", {
+  tag: "server:read",
+  authorizationHandledByOperation: true,
+  mcp: { description: "Read the connected VM's provider ingress port rules." },
+}, serversCtrl.getServerFirewall);
 r.get(
   "/servers/:id/network-settings",
   {

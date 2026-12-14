@@ -1,1 +1,1 @@
-export { STEP_INDEX, STEP_PROGRESS, progressForStep } from "@repo/platform";
+export { STEP_INDEX, STEP_PROGRESS, progressForStep, recordPhaseTiming } from "@repo/platform";

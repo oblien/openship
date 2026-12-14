@@ -7,14 +7,25 @@
  *
  * GitHub-specific public routes and OAuth/webhook verification remain
  * compatibility entry points. Adding another provider must supply its own
- * connection and verified event ingress, then reuse these operations and the
+ * connection and verify any supported event ingress, then reuse these operations and the
  * existing deployment pipeline. This registry never falls back across providers.
  */
-import { DEFAULT_GIT_PROVIDER, GITHUB_PROVIDER, GITLAB_PROVIDER, type RegisteredGitProvider, AppError, gitProviderForGrant, hasProjectRepository, type ProjectGitSource } from "@repo/core";
+import {
+  DEFAULT_GIT_PROVIDER,
+  GITHUB_PROVIDER,
+  GITEA_PROVIDER,
+  GITLAB_PROVIDER,
+  type RegisteredGitProvider,
+  AppError,
+  gitProviderForGrant,
+  hasProjectRepository,
+  type ProjectGitSource,
+} from "@repo/core";
 export { hasProjectRepository, type ProjectGitSource } from "@repo/core";
 import type { ExecutionContext } from "../../../context";
 import type { DatabaseTransaction } from "@repo/db";
 import { gitlabProvider } from "./providers/gitlab";
+import { giteaProvider } from "./providers/gitea";
 import { githubProvider } from "./providers/github";
 import type { GitProvider, GitReadOptions, GitRepositoryRef } from "./types";
 
@@ -22,6 +33,7 @@ import type { GitProvider, GitReadOptions, GitRepositoryRef } from "./types";
 const adapters = {
   [GITHUB_PROVIDER.id]: githubProvider,
   [GITLAB_PROVIDER.id]: gitlabProvider,
+  [GITEA_PROVIDER.id]: giteaProvider,
 } satisfies Record<RegisteredGitProvider["id"], GitProvider>;
 const providers: readonly GitProvider[] = Object.freeze(Object.values(adapters));
 const cloudConnections = providers.flatMap(provider => {

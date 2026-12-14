@@ -69,9 +69,10 @@ import { withCloudWorkspaceActivity } from "../../lib/cloud-workspace-lock";
 import { captureExecutionAuthority, resolveExecutionAuthority } from "../../lib/execution-authority";
 import { establishDirectLink, cleanupDirectTrust, stopDirectTransfer, PathMissingError, sq } from "./direct-transfer";
 import type { MigrationServiceRoutes } from "./migration-input";
-import { findOmittedMigrationRootRoutes, remapMigrationRoutes, saveMigrationRoutes } from "./migration-routes";
+import { findOmittedMigrationRootRoutes, migrationCertificateHostnames, remapMigrationRoutes, saveMigrationRoutes } from "./migration-routes";
 import { PromptRegistry, type PromptPayload } from "../../lib/prompt-gateway";
 import { prepareServerEdge, applyProjectEdgeRoutes } from "../domains/project-edge.service";
+import { assertProjectRoutingTarget } from "../projects/project-routing-capabilities";
 import { sizeOfMoveSet } from "./migration-size";
 import { requestBuildAccess, cancelBuildSession } from "../deployments/build.service";
 import { isMultiServiceProject } from "../deployments/compose/project-services";
@@ -553,7 +554,15 @@ class MigrationOrchestratorImpl {
     // advisory lock across API replicas.
     return withServerInventoryLock(input.organizationId, async () => {
       const { target } = await assertMigrationEndpoints(input.organizationId, input.sourceServerId, input.targetServerId);
-      if (target.workspaceId) await assertManagedServerCanWork(input.organizationId, target.workspaceId);
+      if (target.workspaceId) {
+        await assertManagedServerCanWork(input.organizationId, target.workspaceId);
+        // Copies start without domains. A move takes the original routes with it.
+        if (input.projectMove?.intent === "move") {
+          const project = await repos.project.findByIdInOrganization(input.projectMove.projectId, input.organizationId);
+          if (!project) throw new Error("Migration project is unavailable");
+          await assertProjectRoutingTarget(project, "cloud");
+        }
+      }
       const active = [
         ...(await repos.dockerMigrationRun.findActiveForServer(input.sourceServerId)),
         ...(await repos.dockerMigrationRun.findActiveForServer(input.targetServerId)),
@@ -1858,54 +1867,12 @@ class MigrationOrchestratorImpl {
     sourceServerId: string,
     targetServerId: string,
     organizationId: string,
-    chosen: Array<{
-      existingRoute?: Array<{ domains: string[]; ssl: { enabled?: boolean } }>;
-    }>,
-    /**
-     * The project being MOVED, when there is one.
-     *
-     * Without this the carry did nothing for a project move, and the symptom looked like a
-     * different bug entirely: every migrated domain re-issued through ACME on the target and
-     * failed while DNS still pointed at the source, so a working stack arrived with no HTTPS
-     * and three pages of certbot output.
-     *
-     * The reason is where the domains come from. `chosen[].existingRoute` is populated by the
-     * FOREIGN-proxy scan — it reads another box's nginx/caddy/traefik config and indexes it by
-     * published host port. That is the right source when adopting a stranger's stack, and the
-     * wrong one for a project we already own: our domains live in our own `domain` table and
-     * our containers publish on loopback ports, so the scan contributes nothing and the set
-     * came out empty. Same certs, sitting on the source, never looked at.
-     */
+    chosen: DiscoveredService[],
     projectId?: string,
   ): Promise<void> {
     const { target: targetServer } = await assertMigrationEndpoints(organizationId, sourceServerId, targetServerId);
     if (targetServer.workspaceId) return; // TLS is owned by the managed edge.
-    // Every TLS-served domain among the kept services. The cert MATERIAL comes from
-    // the source proxy's own reader, not from cert paths on the discovered route:
-    // caddy and traefik declare no paths (their certs live in a data dir and in
-    // acme.json), so a path-driven carry silently moved nothing from those boxes and
-    // every migrated domain re-issued through ACME on the target.
-    const domains = new Set<string>();
-    // The project's OWN hostnames first — the authoritative set for a move (see `projectId`).
-    // Every hostname is offered, not a pre-filtered "valid" subset: `certCandidateFor` below
-    // already checks that a cert covers the domain and hasn't expired, and skips with a reason
-    // when it doesn't. Filtering here on our own `sslStatus` would add a second, staler opinion
-    // about validity — and a domain we wrongly skipped would silently re-issue instead.
-    if (projectId) {
-      for (const row of await repos.domain.listByProject(projectId).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/migration/migration.orchestrator"); return []; })) {
-        if (row.hostname) domains.add(row.hostname.toLowerCase());
-      }
-    }
-    for (const s of chosen) {
-      for (const r of s.existingRoute ?? []) {
-        if (r.ssl?.enabled === false) continue;
-        for (const domain of r.domains) {
-          // Hostname-only guard — the domain becomes a filesystem path segment.
-          if (!/^[a-z0-9.-]+$/i.test(domain) || domain.includes("..")) continue;
-          domains.add(domain);
-        }
-      }
-    }
+    const domains = await migrationCertificateHostnames(chosen, projectId);
     if (domains.size === 0) return;
 
     const endpoints = await openMigrationTransferEndpoints(sourceServerId, targetServerId, organizationId);
@@ -2022,7 +1989,8 @@ class MigrationOrchestratorImpl {
   ): Promise<void> {
     const source = await repos.server.getInOrganization(sourceServerId, organizationId);
     try {
-      const hostnames = (await repos.domain.listByProject(projectId)).map((d) => d.hostname);
+      const hostnames = (await repos.domain.listByProject(projectId))
+        .filter((d) => !d.operatorManagedOrigin).map((d) => d.hostname);
       if (source?.workspaceId) {
         const run = runId ? await repos.dockerMigrationRun.findById(runId) : undefined;
         const oldDeploymentId = run?.recovery?.sourceProject?.activeDeploymentId;
