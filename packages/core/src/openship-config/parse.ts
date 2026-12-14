@@ -77,6 +77,14 @@ const TOP_LEVEL_KEYS = new Set([
   "monorepo",
 ]);
 
+const DECIMAL_RE = /^[+-]?(?:\d+\.?\d*|\.\d+)$/;
+
+function parseDecimal(v: unknown): unknown {
+  if (typeof v !== "string") return v;
+  const trimmed = v.trim();
+  return DECIMAL_RE.test(trimmed) ? Number(trimmed) : Number.NaN;
+}
+
 class Ctx {
   errors: string[] = [];
   warnings: string[] = [];
@@ -102,9 +110,9 @@ class Ctx {
     }
     return v;
   }
-  int(v: unknown, path: string, min: number, max: number): number | undefined {
+  num(v: unknown, path: string, min: number, max: number): number | undefined {
     if (v === undefined) return undefined;
-    const n = typeof v === "string" ? Number(v) : v;
+    const n = parseDecimal(v);
     if (typeof n !== "number" || !Number.isFinite(n)) {
       this.err(path, "must be a number");
       return undefined;
@@ -113,7 +121,24 @@ class Ctx {
       this.err(path, `must be between ${min} and ${max}`);
       return undefined;
     }
-    return n;
+    return n === 0 ? 0 : n;
+  }
+  int(v: unknown, path: string, min: number, max: number): number | undefined {
+    if (v === undefined) return undefined;
+    const n = parseDecimal(v);
+    if (
+      typeof n !== "number" ||
+      !Number.isSafeInteger(n) ||
+      (typeof v === "string" && /\.\d*[1-9]/.test(v.trim()))
+    ) {
+      this.err(path, "must be an integer");
+      return undefined;
+    }
+    if (n < min || n > max) {
+      this.err(path, `must be between ${min} and ${max}`);
+      return undefined;
+    }
+    return n === 0 ? 0 : n;
   }
   strArray(v: unknown, path: string): string[] | undefined {
     if (v === undefined) return undefined;
@@ -308,7 +333,7 @@ function parseResources(
   // a large self-hosted box impossible to describe.
   const r: OpenshipResources = {
     tier: ctx.enumOf(v.tier, `${path}.tier`, OPENSHIP_RESOURCE_TIERS),
-    cpuCores: ctx.int(v.cpuCores, `${path}.cpuCores`, 0, 1024),
+    cpuCores: ctx.num(v.cpuCores, `${path}.cpuCores`, 0, 1024),
     memoryMb: ctx.int(v.memoryMb, `${path}.memoryMb`, 0, 4194304),
     diskMb: ctx.int(v.diskMb, `${path}.diskMb`, 0, 204800),
   };
