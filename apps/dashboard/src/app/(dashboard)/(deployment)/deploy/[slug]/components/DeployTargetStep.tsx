@@ -37,6 +37,7 @@ import { describeBuildTarget, describeBuildStrategy, resolveBuildLocation } from
 
 interface CompactSummaryProps {
   deployTarget: DeployTarget;
+  deployMode?: string;
   buildStrategy: BuildStrategy;
   awsRelease?: AwsReleaseDestination;
   cloudflareRelease?: CloudflareReleaseDestination;
@@ -69,6 +70,7 @@ interface CompactSummaryProps {
 
 export const DeployTargetSummary: React.FC<CompactSummaryProps> = ({
   deployTarget,
+  deployMode,
   buildStrategy,
   awsRelease,
   cloudflareRelease,
@@ -103,6 +105,7 @@ export const DeployTargetSummary: React.FC<CompactSummaryProps> = ({
   const target = targetLabels[deployTarget];
   // Remote builds run on the selected destination.
   const buildsHere = resolveBuildLocation({
+    deployMode,
     deployTarget,
     buildStrategy,
     runtimeMode,
@@ -354,7 +357,8 @@ const DeployTargetStep: React.FC<DeployTargetStepProps> = ({ children, pricing, 
   ];
   // Managed builds always execute on the selected server's adapter, and a server
   // Docker build only runs on the server's daemon, so "This Machine" is not offered.
-  const localBuildAvailable = resolveBuildLocation({ ...config, buildStrategy: "local" }) === "local";
+  const bareBuild = resolveBuildLocation({ ...config, buildStrategy: "local" }) === "local";
+  const localBuildAvailable = !isDesktop && bareBuild;
   const visibleBuildOptions =
     !selfHosted || config.deployTarget === "cloud"
       ? []
@@ -371,7 +375,7 @@ const DeployTargetStep: React.FC<DeployTargetStepProps> = ({ children, pricing, 
   // Keep source acquisition editable without promising local image builds.
   const showCloneStrategy = selfHosted &&
     config.deployTarget === "server" &&
-    !localBuildAvailable;
+    !bareBuild;
   // Clone-on-server is the default (primary card); cloning on the api host and
   // uploading is the advanced/manual alternative.
   const cloneStrategy: CloneStrategy = config.cloneStrategy ??

@@ -27,7 +27,7 @@ function BuildSummary({
 }) {
   const { config } = useDeployment();
   const { t } = useI18n();
-  const { baseDomain } = usePlatform();
+  const { baseDomain, deployMode } = usePlatform();
   const isMonorepo = config.projectType === "monorepo" && config.serviceDeploymentMode !== "single";
   const isServices = usesServiceDeployment(config) || isMonorepo;
   const isApp =
@@ -54,7 +54,7 @@ function BuildSummary({
           label: describeBuildStrategy(config, t),
           icon: config.deployTarget === "aws" ? <InfrastructureProviderLogo providerId="aws" className="size-5" /> : <UiIcon name="docker" className="size-4" />,
         }
-      : resolveBuildLocation(config) === "local"
+      : resolveBuildLocation({ ...config, deployMode }) === "local"
         ? {
             label: t.deploy.buildSummary.localMachine,
             icon: <UiIcon name="monitor" className="size-3.5 text-muted-foreground" />,
