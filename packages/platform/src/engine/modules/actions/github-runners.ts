@@ -22,6 +22,8 @@ import { synchronizeGitHubRun } from "./github-sync";
 
 const owner = `github-runners-${randomUUID()}`;
 const idleMs = 10 * 60_000;
+/** Same readiness limit as the job controller when open() has not produced a worker. */
+const provisioningMs = 15 * 60_000;
 
 export function requestsOpenshipRunner(labels: string[]) {
   const normalized = labels.map((label) => label.toLowerCase());
@@ -407,9 +409,15 @@ async function reconcileSession(
     }
     // Ephemeral registrations disappear before Runner.Listener finishes its
     // shutdown. The supervisor journal, not registry disappearance, owns exit.
+    // createdAt is only the reservation. The assignment window starts at
+    // workerStartedAt, written once before the listener starts and left
+    // unchanged by later observations. A provider request that never produces
+    // a worker keeps a separate readiness bound and error.
+    const now = Date.now();
     if (
+      session.workerStartedAt &&
       ["preparing", "listening"].includes(session.state) &&
-      Date.now() - session.createdAt.getTime() > idleMs
+      now - session.workerStartedAt.getTime() > idleMs
     )
       await update({
         state: "stopping",
@@ -417,7 +425,19 @@ async function reconcileSession(
           session.error ??
           "GitHub did not assign a job within 10 minutes. Check its runs-on labels and rerun the job.",
       });
-    if (Date.now() - session.createdAt.getTime() > (ACTIONS_MAX_JOB_SECONDS + 900) * 1000)
+    else if (
+      session.state === "preparing" &&
+      !session.workerStartedAt &&
+      session.providerRequestedAt &&
+      now - session.providerRequestedAt.getTime() > provisioningMs
+    )
+      await update({
+        state: "stopping",
+        error:
+          session.error ??
+          "The GitHub runner did not become ready within 15 minutes. Temporary resources are being removed.",
+      });
+    if (now - session.createdAt.getTime() > (ACTIONS_MAX_JOB_SECONDS + 900) * 1000)
       await update({
         state: "stopping",
         error: session.error ?? "GitHub runner exceeded its maximum lifetime.",
