@@ -220,6 +220,7 @@ describe("release continuation", () => {
     for (const path of [
       ".github/workflows/ci.yml",
       ".github/workflows/api-tests.yml",
+      "scripts/verify-vps-cli-update.mjs",
       "scripts/docker-images-ready.ts",
       "scripts/buildkit-release.test.ts",
       "scripts/update-geoip.test.ts",

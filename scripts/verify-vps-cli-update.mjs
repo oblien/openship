@@ -68,7 +68,7 @@ function invoke(entry, home, args) {
     // Explicit candidate selection, including manual prerelease image workflows.
     ...(payload ? { NODE_EXTRA_CA_CERTS: cert } : { OPENSHIP_VERSION: version }),
   };
-  if (args[0] === "up") env.OPENSHIP_ADMIN_PASSWORD = admin.password;
+  if (args[0] === "up" && args.includes("--admin-email")) env.OPENSHIP_ADMIN_PASSWORD = admin.password;
   else delete env.OPENSHIP_ADMIN_PASSWORD;
   if (payload) delete env.OPENSHIP_VERSION;
   return run(entry.endsWith(".js") ? process.execPath : entry,
@@ -76,8 +76,11 @@ function invoke(entry, home, args) {
 }
 const dashboard = "http://127.0.0.1:14811";
 const proxyApi = `${dashboard}/api/proxy/api`;
-const upArgs = imageVersion => ["up", "--compose", "--yes", "--no-host-control", "--image-version", imageVersion,
-  "--port", "14810", "--dashboard-port", "14811", "--public-url", dashboard,
+// --yes provisions the admin. Repeating it on a cold start resets the password
+// and intentionally revokes the very session that this test must verify.
+const upArgs = imageVersion => ["up", "--compose", "--no-host-control", "--image-version", imageVersion,
+  "--port", "14810", "--dashboard-port", "14811", "--public-url", dashboard];
+const firstBootArgs = imageVersion => [...upArgs(imageVersion), "--yes",
   "--domain-kind", "none", "--admin-name", admin.name, "--admin-email", admin.email];
 async function freePort() {
   const server = createServer();
@@ -296,7 +299,7 @@ try {
     assert.equal(invoke(installed, home, ["--version"]), baseline);
   }
   console.log(`Starting the ${baseline} stack`);
-  invoke(installed, home, upArgs(baseline));
+  invoke(installed, home, firstBootArgs(baseline));
   const savedCookie = await verifyAccess(home);
   const before = envFile(home);
   const storage = ["postgres", "redis"].map(service => state(home, service).Id);
@@ -357,7 +360,7 @@ try {
   compose(home, "down", "-v", "--remove-orphans");
   console.log("Checking fresh candidate install");
   const fresh = payload ? install(homes[1]) : cli;
-  invoke(fresh, homes[1], upArgs(version));
+  invoke(fresh, homes[1], firstBootArgs(version));
   await verifyAccess(homes[1]);
   console.log(`PASS: ${payload ? "installed CLI download, checksum verification, re-exec, retry recovery" : "CLI reconciliation"}, cold restart, fresh install, sign-in and retained dashboard access, exact images and retained state`);
 } catch (error) {
