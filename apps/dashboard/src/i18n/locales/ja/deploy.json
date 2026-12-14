@@ -1,5 +1,10 @@
 {
   "workerPlan": {
+    "browse": "リソースを表示",
+    "deployAccess": "Workers をデプロイ",
+    "browseHelp": "選択したアカウントの Workers とリソースを読み取り専用で表示します。",
+    "deployHelp": "Workers のデプロイと D1、KV、R2、Queues の変更を許可します。DNS レコードは変更されません。",
+    "chooseAccount": "この接続に使用する Cloudflare アカウントを 1 つ選択",
     "environmentReview": "この環境には専用の Worker があります。初回デプロイ前にリソースとトリガーを確認してください。",
     "inherited": "継承したシークレット",
     "keepSecret": "Cloudflare に保持",

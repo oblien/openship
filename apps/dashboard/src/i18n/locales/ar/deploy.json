@@ -1,5 +1,10 @@
 {
   "workerPlan": {
+    "browse": "استعراض الموارد",
+    "deployAccess": "نشر Workers",
+    "browseHelp": "عرض Workers وموارد الحساب الذي تختاره دون صلاحية تعديلها.",
+    "deployHelp": "السماح بنشر Workers وتعديل D1 وKV وR2 وQueues دون تغيير سجلات DNS.",
+    "chooseAccount": "اختر حساب Cloudflare واحدًا لهذا الاتصال",
     "environmentReview": "لهذه البيئة Worker خاص بها. راجع موارده ومشغّلاته قبل النشر الأول.",
     "inherited": "الأسرار الموروثة",
     "keepSecret": "الاحتفاظ في Cloudflare",

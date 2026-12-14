@@ -2,10 +2,24 @@
 
 Self-hosted OpenShip builds the selected Git commit in a disposable Docker container and publishes to the connected Cloudflare account. Serving the release requires no OpenShip application server.
 
+## Connect with Cloudflare
+
+Open **Cloud providers → Cloudflare → Add account**. Choose **Browse resources** for read-only discovery or **Deploy Workers** to publish. Authorize one account in Cloudflare. If you authorize several, select one in OpenShip. Each connection stays bound to that account. Add another connection with a different name for another account or permission level. Existing API tokens and DNS connections keep their previous access.
+
+OpenShip lists Workers, D1, KV, R2, Queues, Durable Objects, Hyperdrive, Vectorize, Workflows, Worker custom domains and zones. The account page refreshes every five minutes while visible and supports manual refresh. An unavailable category shows a dash. Discovery does not import projects, replace Workers or change DNS. Cloudflare storage read scopes can include access to stored data. OpenShip only lists metadata for discovery.
+
+### Configure the OAuth client
+
+Register a [Cloudflare OAuth client](https://developers.cloudflare.com/fundamentals/oauth/create-an-oauth-client/) with Authorization Code, PKCE, Refresh Token and the exact dashboard callback ending in `/connections/callback`. For localhost use `http://localhost:3001/connections/callback`, token authentication method None (PKCE), and set `OPENSHIP_LOCAL_CLOUDFLARE_PUBLIC_CLIENT_ID` on the API. For hosted installations use Client Secret Basic and configure `OPENSHIP_CONNECTION_CLOUDFLARE_CLIENT_ID` and `OPENSHIP_CONNECTION_CLOUDFLARE_CLIENT_SECRET` on the server. Private clients are limited to the registering account's members.
+
+- Discovery requires `offline_access`, `account-settings.read` and `workers-scripts.metadata_read`. Register `zone.read`, `query-cache.read`, `vectorize.read`, `d1.read`, `workers-kv-storage.read`, `workers-r2.read` and `queues.read` as optional permissions for the other categories.
+- Deployment requests Workers Editor (`workers-scripts.edit`), `workers-routes.read`, `dns.read` and write access instead of read access for D1, KV, R2 and Queues. Register both sets of scopes to support both choices. Grant only the optional product permissions your deployment uses. The separate DNS management flow needs `dns.write`.
+- Set `OPENSHIP_CLOUDFLARE_WORKER_OAUTH=read` for a discovery-only registration or `off` for legacy DNS clients. With a configured client the default is `deploy`, which offers both choices. Restart the API after changing configuration. An API token remains available when OAuth is unavailable.
+
 ## Set up the destination
 
 1. Make Docker available to the OpenShip API process. The build container uses the Node.js 24 Bookworm image, up to two CPUs and 4 GiB of memory. The first build may need to pull the image. Install scripts and build commands run inside this container.
-2. Set up a workers.dev subdomain in Cloudflare. In OpenShip, choose **New Project**, select a Git repository and choose **Cloudflare** in **Destination**. Connect or select a Cloudflare account with Workers enabled. The account needs an API token with Workers Scripts Write access. A DNS-only OAuth connection cannot publish scripts.
+2. Set up a workers.dev subdomain in Cloudflare. In OpenShip, choose **New Project**, select a Git repository and choose **Cloudflare** in **Destination**. Connect or select a Cloudflare account with Workers enabled. Use a deployment OAuth connection or an API token with Workers Scripts Write access. Read-only and DNS-only connections cannot publish scripts.
 3. Check the application's build settings. Set variables for both phases or select build-only and runtime-only variables. OpenShip passes runtime variables to the Worker as secret bindings. Static sites have no runtime environment. Any value compiled into browser assets is public.
 4. In **Routing**, keep the generated workers.dev address or choose a domain in an active zone in the same Cloudflare account. Enable DNS access for that connection. Use an unoccupied hostname. OpenShip checks existing records before attaching a [Worker Custom Domain](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/). Cloudflare handles DNS and certificates. The provider address remains available if custom domain setup needs attention.
 5. Deploy. Open the published address and check a page, a direct link and any API routes. Change the source and redeploy to update the same Worker.

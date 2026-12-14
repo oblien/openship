@@ -1,5 +1,10 @@
 {
   "workerPlan": {
+    "browse": "Просмотр ресурсов",
+    "deployAccess": "Развёртывание Workers",
+    "browseHelp": "Просмотр Workers и ресурсов выбранной учётной записи без права изменения.",
+    "deployHelp": "Разрешить развёртывание Workers и изменения D1, KV, R2 и Queues. Записи DNS не изменятся.",
+    "chooseAccount": "Выберите одну учётную запись Cloudflare для подключения",
     "environmentReview": "У этой среды есть собственный Worker. Перед первым развёртыванием проверьте его ресурсы и триггеры.",
     "inherited": "Унаследованные секреты",
     "keepSecret": "Оставить в Cloudflare",

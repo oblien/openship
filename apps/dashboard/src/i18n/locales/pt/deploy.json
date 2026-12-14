@@ -1,5 +1,10 @@
 {
   "workerPlan": {
+    "browse": "Consultar recursos",
+    "deployAccess": "Implantar Workers",
+    "browseHelp": "Consulte os Workers e recursos da conta escolhida sem permissão de edição.",
+    "deployHelp": "Permita implantar Workers e alterar D1, KV, R2 e Queues. Os registros DNS permanecem inalterados.",
+    "chooseAccount": "Escolha uma conta da Cloudflare para esta conexão",
     "environmentReview": "Este ambiente tem seu próprio Worker. Revise os recursos e gatilhos antes da primeira implantação.",
     "inherited": "Segredos herdados",
     "keepSecret": "Manter na Cloudflare",

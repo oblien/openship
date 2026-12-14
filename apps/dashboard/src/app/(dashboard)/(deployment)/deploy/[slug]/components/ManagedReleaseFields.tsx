@@ -44,7 +44,11 @@ export function ManagedReleaseFields({ pricing }: { pricing?: PricingState }) {
   const descriptor = provider && CLOUD_ACCOUNTS[provider];
   const schema = connections.data?.providers.find((item) => item.id === descriptor?.credential);
   const active = (connections.byProvider.get(descriptor?.credential ?? "") ?? []).filter(
-    (item) => item.status === "active" && (!cloudflare || item.publicFields?.authorization !== "oauth"),
+    (item) =>
+      item.status === "active" &&
+      (!cloudflare ||
+        item.publicFields?.authorization !== "oauth" ||
+        cloudflareWorkersEnabled(item.publicFields)),
   );
   const accounts = active.filter((item) => compose
     ? item.publicFields?.administratorAccess === "on"

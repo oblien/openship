@@ -265,7 +265,7 @@ function CreateDestination({
   const available =
     connections.data?.credentials.filter(
       (c) => c.status === "active" && c.provider === descriptor.credential &&
-        (provider !== "cloudflare" || c.publicFields?.authorization !== "oauth"),
+        (provider !== "cloudflare" || c.publicFields?.authorization !== "oauth" || computeProviderForCredential(c.provider, c.publicFields)),
     ) ?? [];
   const connection = selected ? available.find((c) => c.id === selected) : available[0];
   const needsWorkers = connection && !computeProviderForCredential(connection.provider, connection.publicFields ?? {});

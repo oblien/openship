@@ -22,6 +22,7 @@ import { repos, type Credential } from "@repo/db";
 import {
   CREDENTIAL_MASK, cloudBackupProviderForCredential, computeProviderForCredential,
   getCredentialProvider,
+  pendingCloudflareAccount,
   isRoutingDnsProvider,
   credentialSupportsCapability,
   normalizeCredentialSelector,
@@ -258,6 +259,29 @@ async function updateCredentialUnlocked(
 
   if (input.useControllerIdentity && row.provider !== "aws-compute")
     throw new ValidationError("Controller identity applies only to AWS connections.");
+  if (
+    row.provider === "cloudflare" &&
+    pendingCloudflareAccount(row.publicFields) &&
+    input.values?.accountId &&
+    Object.keys(input.values).length === 1
+  ) {
+    const { getLockedConnectionAccess } = await import("./connection-authorization");
+    const { bindWorkerAccount } = await import("./cloudflare/oauth");
+    const { secrets } = await getLockedConnectionAccess(
+      organizationId,
+      id,
+      (provider): provider is "cloudflare" => provider === "cloudflare",
+    );
+    const access = row.publicFields.workerAccess === "deploy" ? "deploy" : "read";
+    const fields = await bindWorkerAccount(secrets.apiToken, access, input.values.accountId);
+    const saved = await repos.credential.update(organizationId, id, {
+      publicFields: { ...row.publicFields, ...fields },
+      lastVerifiedAt: new Date(),
+      lastError: null,
+    });
+    if (!saved) throw new NotFoundError("Credential", id);
+    return sanitizeCredential(saved);
+  }
   if (row.publicFields.authorization === "oauth" || row.publicFields.authorization === "host-cli") {
     if (input.values && Object.values(input.values).some((value) => !!value))
       throw new ValidationError(

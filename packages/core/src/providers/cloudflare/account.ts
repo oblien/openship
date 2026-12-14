@@ -58,12 +58,36 @@ export function cloudflareDnsEnabled(
 export function cloudflareWorkersEnabled(
   fields: Readonly<Record<string, string | undefined>>,
 ): boolean {
-  return fields.authorization !== "oauth" && fields.manageWorkers === "on";
+  return (
+    fields.manageWorkers === "on" &&
+    (fields.authorization !== "oauth" ||
+      (fields.workerAccess === "deploy" && /^[a-f0-9]{32}$/.test(fields.accountId ?? "")))
+  );
+}
+
+type ConnectionFields = Readonly<Record<string, string | undefined>>;
+
+export function pendingCloudflareAccount(fields: ConnectionFields): boolean {
+  return (
+    fields.authorization === "oauth" &&
+    !fields.accountId &&
+    (fields.workerAccess === "read" || fields.workerAccess === "deploy")
+  );
+}
+
+export function cloudflareInventoryEnabled(fields: ConnectionFields): boolean {
+  return (
+    cloudflareWorkersEnabled(fields) ||
+    (fields.authorization === "oauth" &&
+      fields.workerAccess === "read" &&
+      /^[a-f0-9]{32}$/.test(fields.accountId ?? ""))
+  );
 }
 
 export function cloudflareCanListZones(
   fields: Readonly<Record<string, string | undefined>>,
 ): boolean {
+  if (fields.authorization === "oauth" && fields.workerAccess) return false;
   // Older DNS tokens can discover zones without an explicit discovery grant.
   // Turning off a billing-only connection must not enable DNS discovery.
   return (

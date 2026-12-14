@@ -158,7 +158,9 @@ function ProviderConnections({ gitProvider }: ConnectionsProps) {
                 importSource={importSource}
                 onConnectionSaved={importSource
                   ? (id) => router.replace(migrationHref(importSource, id))
-                  : undefined}
+                  : addingAccount && selected === "cloudflare"
+                    ? (id) => { refresh(); router.replace(providerHref(selected, id)); }
+                    : undefined}
                 onStartAdd={() => {
                   window.history.pushState(
                     { integrationParent: listHref },

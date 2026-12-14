@@ -8,6 +8,7 @@ import {
   type ComputeProvider,
 } from "@repo/core";
 import { repos } from "@repo/db";
+import { getConnectionAccess } from "./connection-authorization";
 import { decodeCredentialSecrets } from "./credential.service";
 import { awsAccount } from "./aws/account";
 import { gcpAccount } from "./gcp/account";
@@ -71,7 +72,11 @@ export async function resolveCloudAccount(
       409,
       errorCode,
     );
-  const secrets = decodeCredentialSecrets(record);
+  const secrets =
+    provider === "cloudflare" && record.publicFields.authorization === "oauth"
+      ? (await getConnectionAccess(org, record.id, (id): id is "cloudflare" => id === "cloudflare"))
+          .secrets
+      : decodeCredentialSecrets(record);
   if (!secrets)
     throw new AppError(
       "The cloud credential cannot be decrypted on this controller.",

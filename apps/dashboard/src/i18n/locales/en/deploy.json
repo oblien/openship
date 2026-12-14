@@ -1,5 +1,10 @@
 {
   "workerPlan": {
+    "browse": "Browse resources",
+    "deployAccess": "Deploy Workers",
+    "browseHelp": "Read Workers and resources in the account you choose. This does not grant permission to change them.",
+    "deployHelp": "Allow Worker deployments and changes to D1, KV, R2 and Queues. DNS records stay unchanged.",
+    "chooseAccount": "Choose one Cloudflare account for this connection",
     "environmentReview": "This environment has its own Worker. Review its resources and triggers before the first deployment.",
     "inherited": "Inherited secrets",
     "keepSecret": "Keep in Cloudflare",

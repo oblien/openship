@@ -17,7 +17,7 @@ function field(value: unknown) {
 export async function cloudflareInventory(
   account: string,
   token: string,
-  { kind }: CloudflareInventoryRequest,
+  { kind }: { kind: Exclude<CloudflareInventoryRequest["kind"], "Account"> },
 ): Promise<CloudflareInventory> {
   const base = "/accounts/" + account + "/";
   const list = (path: string) => cloudflareList<Row>(token, base + path, 50);

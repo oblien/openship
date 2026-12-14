@@ -10,7 +10,7 @@ import { Input } from "@/components/ui/input";
 import { workerOwnerLabel } from "./worker-ownership";
 import { ProviderSection } from "./ProviderLayout";
 
-type Kind = CloudflareInventoryRequest["kind"];
+type Kind = Exclude<CloudflareInventoryRequest["kind"], "Account">;
 const kinds = {
   Worker: "Workers",
   D1: "D1",
@@ -25,107 +25,147 @@ const kinds = {
   Zone: "DNS · Zones",
 } satisfies Record<Kind, string>;
 
+const categories = Object.keys(kinds) as Kind[];
+type Results = Partial<Record<Kind, CloudflareInventory["items"] | null>>;
+
 export function CloudflareResources({ credentialId }: { credentialId: string }) {
-  const copy = useI18n().t.deploy.workerPlan;
-  const [kind, select] = useState<Kind>("Worker");
-  return (
-    <ProviderSection title={copy.inventory}>
-      <div className="space-y-3 px-5 py-4">
-        <select
-          aria-label={copy.inventory}
-          className="h-11 w-full rounded-xl border border-input bg-background px-3 text-sm"
-          value={kind}
-          onChange={(event) => select(event.target.value as Kind)}
-        >
-          {Object.entries(kinds).map(([value, label]) => (
-            <option key={value} value={value}>
-              {label}
-            </option>
-          ))}
-        </select>
-        <Resources key={credentialId + ":" + kind} credentialId={credentialId} kind={kind} />
-      </div>
-    </ProviderSection>
-  );
+  // Remount the entire view on account changes, including any in-flight refresh.
+  return <AccountResources key={credentialId} credentialId={credentialId} />;
 }
 
-function Resources({ credentialId, kind }: { credentialId: string; kind: Kind }) {
+function AccountResources({ credentialId }: { credentialId: string }) {
   const copy = useI18n().t.deploy.workerPlan;
+  const [kind, select] = useState<Kind>("Worker");
   const [query, search] = useState("");
   const [version, refresh] = useState(0);
-  const [items, show] = useState<CloudflareInventory["items"] | null>();
+  const [results, setResults] = useState<Results>({});
+  const [loading, setLoading] = useState(true);
+
   useEffect(() => {
     let active = true;
-    credentialsApi.cloudflareInventory(credentialId, { kind }).then(
-      ({ data }) => {
-        if (active) show(data.items);
-      },
-      (error) => {
-        reportClientError(error);
-        if (active) show(null);
-      },
-    );
+    let timer: number;
+    const queue = [...categories];
+    async function load() {
+      while (active) {
+        const next = queue.shift();
+        if (!next) return;
+        let items: Results[Kind];
+        try {
+          items = (await credentialsApi.cloudflareInventory(credentialId, { kind: next })).data
+            .items;
+        } catch (error) {
+          if (!active) return;
+          reportClientError(error);
+          items = null;
+        }
+        if (active) setResults((previous) => ({ ...previous, [next]: items }));
+      }
+    }
+    setLoading(true);
+    // Keep requests bounded. Refresh only after all products have settled.
+    // A discarded render must not start requests for an old account.
+    void Promise.resolve()
+      .then(() => Promise.all([load(), load(), load()]))
+      .then(() => {
+        if (!active) return;
+        setLoading(false);
+        timer = window.setInterval(() => {
+          if (!document.hidden) refresh((value) => value + 1);
+        }, 300_000);
+      });
     return () => {
       active = false;
+      window.clearInterval(timer);
     };
-  }, [credentialId, kind, version]);
+  }, [credentialId, version]);
 
+  const items = results[kind];
+  const term = query.trim().toLowerCase();
   const matches = items?.filter((row) =>
-    [row.name, row.worker, row.id].some((value) =>
-      value?.toLowerCase().includes(query.trim().toLowerCase()),
-    ),
+    [row.name, row.worker, row.id].some((value) => value?.toLowerCase().includes(term)),
   );
   return (
-    <div className="space-y-2 text-sm" aria-busy={items === undefined}>
-      <div className="flex items-center gap-2">
-        <Input
-          className="min-w-0"
-          aria-label={copy.filter}
-          placeholder={copy.filter}
-          value={query}
-          onChange={(e) => search(e.target.value)}
-        />
+    <ProviderSection
+      title={copy.inventory}
+      action={
         <Button
           type="button"
           variant="secondary"
-          disabled={items === undefined}
-          onClick={() => {
-            show(undefined);
-            refresh((v) => v + 1);
-          }}
+          size="sm"
+          disabled={loading}
+          onClick={() => refresh((value) => value + 1)}
         >
           {copy.refresh}
         </Button>
-      </div>
-      {items === null && (
-        <p role="alert" className="text-danger">
-          {copy.inventoryError}
-        </p>
-      )}
-      {matches?.length === 0 && <p>{copy.empty}</p>}
-      {items === undefined && (
-        <div aria-hidden className="space-y-2 motion-safe:animate-pulse">
-          {[1, 2, 3].map((row) => (
-            <div key={row} className="h-9 rounded-lg bg-muted" />
-          ))}
+      }
+    >
+      <div className="space-y-4 p-5" aria-busy={loading}>
+        <div role="group" aria-label={copy.inventory} className="flex flex-wrap gap-1.5">
+          {categories.map((category) => {
+            const rows = results[category];
+            return (
+              <button
+                key={category}
+                type="button"
+                aria-pressed={category === kind}
+                className="inline-flex items-center gap-2 rounded-lg bg-muted/50 px-2.5 py-2 text-xs text-muted-foreground hover:text-foreground aria-pressed:bg-foreground aria-pressed:text-background"
+                onClick={() => {
+                  select(category);
+                  search("");
+                }}
+              >
+                {kinds[category]}
+                {rows === undefined ? (
+                  <span className="h-3 w-4 rounded bg-current opacity-20 motion-safe:animate-pulse" />
+                ) : rows === null ? (
+                  <span aria-label={copy.inventoryError} title={copy.inventoryError}>
+                    —
+                  </span>
+                ) : (
+                  <span className="font-medium tabular-nums">{rows.length}</span>
+                )}
+              </button>
+            );
+          })}
         </div>
-      )}
-      <ul className="max-h-80 divide-y divide-border overflow-auto">
-        {matches?.map((row) => (
-          <li key={row.id} className="py-2.5 [overflow-wrap:anywhere]">
-            <div className="flex flex-wrap items-baseline justify-between gap-1">
-              <span>
-                {row.name}
-                {row.worker && " · " + row.worker}
-              </span>
-              {(row.managed || row.ownership) && (
-                <span className="text-xs font-medium">{workerOwnerLabel(row, copy)}</span>
+        <Input
+          aria-label={copy.filter}
+          placeholder={copy.filter}
+          value={query}
+          onChange={(event) => search(event.target.value)}
+        />
+        {items === null && (
+          <p role="alert" className="text-danger">
+            {copy.inventoryError}
+          </p>
+        )}
+        {matches?.length === 0 && <p>{copy.empty}</p>}
+        {items === undefined && (
+          <div aria-hidden className="space-y-2 motion-safe:animate-pulse">
+            {[1, 2, 3].map((row) => (
+              <div key={row} className="h-9 rounded-lg bg-muted" />
+            ))}
+          </div>
+        )}
+        <ul className="max-h-80 divide-y divide-border/50 overflow-auto">
+          {matches?.map((row) => (
+            <li key={row.id} className="py-2.5 text-sm [overflow-wrap:anywhere]">
+              <div className="flex flex-wrap items-baseline justify-between gap-1">
+                <span>
+                  {row.name}
+                  {row.worker && " · " + row.worker}
+                </span>
+                {(row.managed || row.ownership) && (
+                  <span className="text-xs font-medium">{workerOwnerLabel(row, copy)}</span>
+                )}
+              </div>
+              {row.id !== row.name && (
+                <code className="text-xs text-muted-foreground">{row.id}</code>
               )}
-            </div>
-            {row.id !== row.name && <code className="text-xs text-muted-foreground">{row.id}</code>}
-          </li>
-        ))}
-      </ul>
-    </div>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </ProviderSection>
   );
 }

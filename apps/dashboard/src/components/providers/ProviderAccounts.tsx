@@ -1,7 +1,14 @@
 import { useCallback, useEffect, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { usesVmAuthorization, billingProviderForCredential, cloudAccountBillingAccess, isComputeOperationActive } from "@repo/core";
+import {
+  cloudflareInventoryEnabled,
+  pendingCloudflareAccount,
+  usesVmAuthorization,
+  billingProviderForCredential,
+  cloudAccountBillingAccess,
+  isComputeOperationActive,
+} from "@repo/core";
 import type { ProviderResource } from "@repo/contracts";
 import { Icon } from "@repo/ui/icons";
 import { ConnectionStatus } from "@/components/credentials/ConnectionStatus";
@@ -27,6 +34,7 @@ import { ProviderLayout, ProviderLoadError, ProviderSection, ProviderRow } from 
 import { IllustratedEmptyState } from "@/components/ui/IllustratedEmptyState";
 import { SkeletonBlock, SkeletonList } from "@/components/ui/Skeleton";
 import { ProviderResourceSkeleton } from "./ProviderSkeletons";
+import { CloudflareAccountPicker } from "@/components/credentials/CloudflareAccountPicker";
 import { CloudflareResources } from "./CloudflareResources";
 import { ConnectedVmControls } from "./ConnectedVmControls";
 import { ComputeDestinationSettings } from "./ComputeDestinationSettings";
@@ -60,6 +68,11 @@ export function ProviderAccounts({
     ? accountDetails.filter(({ account }) => account.id === accountId)
     : accountDetails;
   const { account: selected, descriptor, services } = (accountId ? scoped[0] : undefined) ?? {};
+  const showCloudflare =
+    selected?.status === "active" &&
+    selected.provider === "cloudflare" &&
+    (cloudflareInventoryEnabled(selected.publicFields) ||
+      pendingCloudflareAccount(selected.publicFields));
   const compute = scoped.find(({ services }) => services?.compute)?.services?.compute;
   const provider = scoped.find(({ services }) => services?.compute || services?.attachedServers || services?.hosting.length || services?.backup)?.services?.connection;
   const credentialId = accountId || undefined;
@@ -196,10 +209,22 @@ export function ProviderAccounts({
           </div>
         </ProviderSection>
       )}
-      {selected?.status === "active" && services?.compute === "cloudflare" && (
-        <CloudflareResources key={selected.id} credentialId={selected.id} />
+      {showCloudflare &&
+        (pendingCloudflareAccount(selected.publicFields) ? (
+          <ProviderSection title={t.deploy.workerPlan.inventory}>
+            <div className="p-5">
+              <CloudflareAccountPicker
+                key={selected.id}
+                credentialId={selected.id}
+                onSaved={() => window.location.reload()}
+              />
+            </div>
+          </ProviderSection>
+        ) : (
+          <CloudflareResources key={selected.id} credentialId={selected.id} />
+        )
       )}
-      {accountId && selected && (
+      {accountId && selected && (!showCloudflare || provider || !emptyResources) && (
         <ProviderSection title={copy.resources}>
           {authorizedVm &&
             resources.some((row) => row.kind === "server" || row.kind === "authorized-vm") && (

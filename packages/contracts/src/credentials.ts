@@ -50,6 +50,9 @@ export const CredentialProviderSchema = Type.Object({
     Type.Object({
       available: Type.Boolean(),
       desktopAvailable: Type.Optional(Type.Boolean()),
+      workerAccess: Type.Optional(
+        Type.Union([Type.Literal("read"), Type.Literal("deploy"), Type.Literal("off")]),
+      ),
       hostCli: Type.Optional(Type.Boolean()),
     }),
   ),
@@ -90,6 +93,7 @@ export const CredentialCollectionSchemas = {
         provider: Type.Union(CONNECTION_OAUTH_PROVIDERS.map((id) => Type.Literal(id))),
         setup: Type.Optional(Type.Literal("new")),
         dnsAccess: Type.Optional(Type.Literal("manage")),
+        workerAccess: Type.Optional(Type.Union([Type.Literal("read"), Type.Literal("deploy")])),
         desktop: Type.Optional(Type.Boolean()),
         name: Type.String({ minLength: 1, maxLength: 100 }),
       },
@@ -209,6 +213,7 @@ export type ExistingWorkerReview = Static<typeof WorkerReviewOutput>;
 const InventoryInput = Type.Object(
   {
     kind: Type.Union([
+      Type.Literal("Account"),
       Type.Literal("Worker"),
       Type.Literal("D1"),
       Type.Literal("KV"),

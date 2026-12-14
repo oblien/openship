@@ -5,7 +5,7 @@ import type { WorkerAlias } from "./index";
 interface Script {
   id: string;
   tag?: string;
-  tags?: string[];
+  tags?: string[] | null;
   etag?: string;
   modified_on?: string;
   has_assets?: boolean;
@@ -72,7 +72,8 @@ export async function listWorkerScripts(token: string, base: string) {
       items.push({
         id,
         name,
-        managed: managedScript(script.tags),
+        // Cloudflare returns null for scripts without tags on the list endpoint.
+        managed: managedScript(script.tags ?? undefined),
         hasAssets: script.has_assets === true,
         revision: script.modified_on || script.etag,
       });

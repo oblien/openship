@@ -1119,7 +1119,7 @@
     "credentials.authorize": {
       "page": "credentials",
       "section": "Operations",
-      "description": "Begin a GitLab, Railway or Vercel organization connection through OAuth. Open the returned authorization URL. Desktop clients can set `desktop` to receive the callback in the app.",
+      "description": "Begin an organization connection through OAuth. For Cloudflare, set workerAccess to read or deploy separately from dnsAccess. Open the returned authorization URL. Desktop clients can set `desktop` to receive the callback in the app.",
       "route": "POST /api/credentials/authorization"
     },
     "credentials.connectCli": {
@@ -1167,7 +1167,7 @@
     "credentials.cloudflareInventory": {
       "page": "credentials",
       "section": "Operations",
-      "description": "List one kind of Cloudflare resource for the connected account. Requires administrator access.",
+      "description": "List one kind of Cloudflare resource. Use Account on a pending multi-account grant, then update the connection with values.accountId. Requires administrator access.",
       "route": "POST /api/credentials/:id/cloudflare-inventory"
     },
     "credentials.workerReview": {

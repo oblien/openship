@@ -50,6 +50,7 @@ it("shows script identities without returning arbitrary tags or bindings", async
         result: [
           { id: "web", tags: ["private", "openship-site-123"], bindings: ["secret"] },
           { id: "other" },
+          { id: "untagged", tag: "stable-id", tags: null },
         ],
       }),
     ),
@@ -57,6 +58,7 @@ it("shows script identities without returning arbitrary tags or bindings", async
   expect((await cloudflareInventory(account, "token", { kind: "Worker" })).items).toEqual([
     { id: "web", name: "web", managed: true },
     { id: "other", name: "other", managed: false },
+    { id: "stable-id", name: "untagged", managed: false },
   ]);
 });
 
