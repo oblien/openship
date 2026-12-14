@@ -485,7 +485,7 @@
     "exhaustedTitle": "Créditos Cloud esgotados",
     "exhaustedDescription": "As novas cargas de trabalho ficam bloqueadas até adicionar créditos ou renovar a quota paga. Consulte a faturação para ver as opções.",
     "buyCredits": "Comprar mais créditos",
-    "wrongOrganization": "Este link de faturação não está disponível para a sua conta. Inicie sessão com uma conta da organização deste alerta.",
+    "wrongOrganization": "Inicie sessão com uma conta da organização titular deste plano.",
     "title": "Créditos Cloud",
     "backToBilling": "Voltar ao faturamento"
   },

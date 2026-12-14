@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { PageContainer } from "@/components/ui/PageContainer";
 import { Button } from "@/components/ui/button";
 import { BillingSupportLink } from "@/components/billing/BillingSupportLink";
 import { useI18n } from "@/components/i18n-provider";
@@ -38,5 +39,14 @@ export function BillingHeader({ children }: { children?: React.ReactNode }) {
         <BillingSupportLink />
       </div>
     </header>
+  );
+}
+
+export function BillingStatusPage({ children }: { children: React.ReactNode }) {
+  return (
+    <PageContainer className="space-y-6">
+      <BillingHeader />
+      {children}
+    </PageContainer>
   );
 }

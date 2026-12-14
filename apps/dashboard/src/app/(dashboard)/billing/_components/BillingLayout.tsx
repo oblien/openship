@@ -10,10 +10,10 @@ import {
 import { useResourceScope } from "@/hooks/use-scoped-resource";
 import { emailPlansHref } from "@repo/core/managed-mail";
 import { isNewCloudPurchase, scopedBillingHref } from "@/lib/billing-links";
-import { BillingHeader } from "./BillingHeader";
+import { BillingHeader, BillingStatusPage } from "./BillingHeader";
 import { BillingPurchaseContent } from "./BillingPurchaseContent";
 
-/** Purchase chrome only. Saved plans own their overview, usage and payments navigation. */
+/** Saved plans resolve to their resource page. Only new purchases need product tabs. */
 export function BillingLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const query = useSearchParams();
@@ -32,7 +32,7 @@ export function BillingLayout({ children }: { children: React.ReactNode }) {
     newServer: query.get("newServer") === "1",
     checkoutReturn: ["checkout", "topup", "session_id"].some((key) => query.has(key)),
   });
-  if (!newServer) return children;
+  if (!newServer) return <BillingStatusPage>{children}</BillingStatusPage>;
   if (product === "email" && query.get("changeMail")) return <PageContainer>{children}</PageContainer>;
   return (
     <PageContainer className="space-y-6">

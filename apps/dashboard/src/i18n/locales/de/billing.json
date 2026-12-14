@@ -485,7 +485,7 @@
     "exhaustedTitle": "Cloud-Guthaben aufgebraucht",
     "exhaustedDescription": "Neue Workloads sind gesperrt, bis Credits hinzugefügt werden oder dein bezahltes Kontingent erneuert wird. Öffne die Abrechnung, um deine Optionen zu sehen.",
     "buyCredits": "Weitere Credits kaufen",
-    "wrongOrganization": "Dieser Abrechnungslink ist für dein Konto nicht verfügbar. Melde dich mit einem Konto an, das zur Organisation dieser Meldung gehört.",
+    "wrongOrganization": "Melde dich mit einem Konto der Organisation an, der dieser Tarif gehört.",
     "title": "Cloud-Guthaben",
     "backToBilling": "Zurück zur Abrechnung"
   },

@@ -485,7 +485,7 @@
     "exhaustedTitle": "Cloud クレジットを使い切りました",
     "exhaustedDescription": "クレジットを追加するか、支払い済みの割り当てが更新されるまで、新しいワークロードは制限されます。請求画面で選択肢をご確認ください。",
     "buyCredits": "クレジットを追加購入",
-    "wrongOrganization": "このアカウントではこの請求リンクを利用できません。通知に記載された組織のアカウントでログインしてください。",
+    "wrongOrganization": "このプランを所有する組織のアカウントでログインしてください。",
     "title": "Cloud クレジット",
     "backToBilling": "請求に戻る"
   },

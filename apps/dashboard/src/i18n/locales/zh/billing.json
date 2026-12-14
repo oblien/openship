@@ -485,7 +485,7 @@
     "exhaustedTitle": "Cloud 额度已用完",
     "exhaustedDescription": "添加额度或付费配额续期前，将阻止新工作负载。请打开账单页面查看可用选项。",
     "buyCredits": "购买更多额度",
-    "wrongOrganization": "您的账户无法使用此账单链接。请使用属于提醒中组织的账户登录。",
+    "wrongOrganization": "请使用此套餐所属组织的账户登录。",
     "title": "Cloud 额度",
     "backToBilling": "返回账单"
   },
