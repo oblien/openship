@@ -20,7 +20,7 @@
   "services": [
     {
       "name": "webmail",
-      "image": "ghcr.io/oblien/openship-webmail:webmail-20261204.2",
+      "image": "ghcr.io/oblien/openship-webmail:2.1.1",
       "secretEnv": [
         "OPENSHIP_SENDING_KEY"
       ],
