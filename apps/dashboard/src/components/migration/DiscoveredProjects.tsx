@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useId, useMemo, useState } from "react";
+import { useCallback, useId, useMemo, useRef, useState } from "react";
 import { Icon } from "@repo/ui/icons";
 import { useI18n, interpolate } from "@/components/i18n-provider";
 import {
@@ -8,6 +8,7 @@ import {
   type TopologyNodeAction,
   type TopologySelection,
 } from "@/components/topology/TopologyCanvas";
+import { TopologyExportButton } from "@/components/topology/TopologyExportButton";
 import { ServiceIcon } from "@/components/services/ServiceIcon";
 import { ServiceStatusIndicator } from "@/components/services/ServiceStatusBadge";
 import { optionCardSurface } from "@/components/shared/OptionCard";
@@ -133,6 +134,7 @@ function DiscoveredProject({
       group.services.some((service) => activeProject.services.has(svcUid(service))),
   );
   const graphId = useId();
+  const workspaceRef = useRef<HTMLDivElement>(null);
   const title = group.project ?? d.standaloneGroup;
   const available = selectableServices(group, activeProject.id, claimedBy);
   const pickedCount = available.filter((service) =>
@@ -239,6 +241,13 @@ function DiscoveredProject({
             className={`size-3.5 shrink-0 text-muted-foreground transition-transform ${expanded ? "rotate-180" : ""}`}
           />
         </button>
+        {expanded && view === "topology" && (
+          <TopologyExportButton
+            workspaceRef={workspaceRef}
+            name={title}
+            disabled={!graph.nodes.length}
+          />
+        )}
         <Button
           variant="ghost"
           size="sm"
@@ -276,6 +285,7 @@ function DiscoveredProject({
         (view === "topology" ? (
           <div
             id={graphId}
+            ref={workspaceRef}
             className="topology-workspace"
             style={{ height: group.services.length > 2 ? 420 : 260, minHeight: 0 }}
           >

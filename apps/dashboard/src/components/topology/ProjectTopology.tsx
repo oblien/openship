@@ -62,6 +62,7 @@ import {
   type TopologyChange,
 } from "./changes";
 import { TopologyCanvas, TopologyResourceIcon, type TopologySelection } from "./TopologyCanvas";
+import { TopologyExportButton } from "./TopologyExportButton";
 import { TopologySkeleton } from "./TopologySkeleton";
 import { TopologyResourcePicker } from "./TopologyResourcePicker";
 import { TopologyInspector } from "./TopologyInspector";
@@ -753,6 +754,11 @@ export default function ProjectTopology({
               >
                 <UiIcon name="refresh" className={runtime.loading ? "animate-spin" : ""} />
               </Button>
+              <TopologyExportButton
+                workspaceRef={workspaceRef}
+                name={instanceService?.name || project.name}
+                disabled={!runtime.ready || !graph.nodes.length}
+              />
               {!managed && !instanceServiceId && (
                 <>
                   {overviewGraph.nodes.some((node) => node.replicaGroup) && (
@@ -801,7 +807,9 @@ export default function ProjectTopology({
               onClick={() => setFullscreen((current) => !current)}
             >
               <UiIcon name={fullscreen ? "shrink" : "expand"} className="size-3.5" />
-              {fullscreen ? "Exit full screen" : "Expand"}
+              <span className="topology-expand-label">
+                {fullscreen ? "Exit full screen" : "Expand"}
+              </span>
             </Button>
           </div>
         </header>

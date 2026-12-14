@@ -1,11 +1,25 @@
 .topology-node {
+  --topology-accent: var(--scale-node-color);
+  --topology-fill: 14%;
+  --topology-hover-fill: 21%;
   border-radius: 1rem;
   text-align: start;
 }
+:is([data-theme="dim"], [data-theme="dark"]) .topology-node {
+  --topology-fill: 25%;
+  --topology-hover-fill: 31%;
+}
 .topology-node:not([data-picked="true"]) {
   border: 0;
-  background: color-mix(in oklab, var(--scale-node-color) 12%, var(--th-card-on-page));
+  background: color-mix(
+    in srgb,
+    var(--topology-accent) var(--topology-fill),
+    var(--th-card-on-page)
+  );
   box-shadow: none;
+}
+.topology-node:not([data-picked="true"]):is(:hover, :focus-within) {
+  --topology-fill: var(--topology-hover-fill);
 }
 .topology-node-header {
   display: flex;
@@ -18,11 +32,10 @@
   display: grid;
   place-items: center;
   flex: none;
-  width: 2.5rem;
-  height: 2.5rem;
-  border-radius: .75rem;
-  background: var(--scale-node-tint);
-  color: var(--scale-node-color);
+  width: 1.75rem;
+  height: 1.75rem;
+  border-radius: .5rem;
+  color: var(--topology-accent);
 }
 .topology-node-label { flex: 1; min-width: 0; }
 .topology-node-label h3, .topology-node-label p {

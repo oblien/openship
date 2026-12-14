@@ -39,6 +39,7 @@
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "country-flag-icons": "^1.6.20",
+    "modern-screenshot": "4.7.0",
     "next": "^16.4.6",
     "qrcode.react": "4.2.0",
     "react": "~19.2.9",

@@ -65,6 +65,20 @@ function verify(graph: ProjectTopologyGraph, viewport = desktop) {
 }
 
 describe("resource canvas layout", () => {
+  it("omits a repeated delivery hostname list only on an unambiguous hop", () => {
+    const graph = storefront();
+    const route = graph.edges.find((edge) => edge.label === "/api")!;
+    const source = graph.nodes.find((node) => node.id === route.source)!;
+    source.description = route.label = "shop.example.org, api.example.org";
+    const single = { nodes: graph.nodes, edges: [route] };
+    const path = verify(single).paths.get(route.id);
+    expect(path).toBeDefined();
+    expect(path?.label).toBeUndefined();
+    expect(verify(graph).paths.get(route.id)?.label).toBeDefined();
+    route.label = "api.example.org";
+    expect(verify(single).paths.get(route.id)?.label).toBeDefined();
+  });
+
   it("keeps the scheduled jobs on opposite sides of a shared load balancer and the databases in dependency order", () => {
     const graph = storefront();
     const { positions, vertical, paths } = verify(graph);

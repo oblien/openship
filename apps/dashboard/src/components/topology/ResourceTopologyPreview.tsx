@@ -6,6 +6,7 @@ import { Icon } from "@repo/ui/icons";
 import type { ProjectTopologyGraph, TopologyResource } from "@/components/topology/model";
 import type { TopologyNodeAction, TopologySelection } from "@/components/topology/TopologyCanvas";
 import { TopologySkeleton } from "@/components/topology/TopologySkeleton";
+import { TopologyExportButton } from "./TopologyExportButton";
 import { useTopologyFullscreen } from "@/components/topology/useTopologyFullscreen";
 import { Button } from "@/components/ui/button";
 import "@/components/scale/scale.css";
@@ -70,7 +71,12 @@ export function ResourceTopologyPreview({
       }}
     >
       <div className="flex items-center justify-between gap-2 px-5 py-2">
-        <p className="text-xs text-muted-foreground">{hint}</p>
+        <p className="min-w-0 flex-1 text-xs text-muted-foreground">{hint}</p>
+        <TopologyExportButton
+          workspaceRef={workspaceRef}
+          name={title}
+          disabled={!graph.nodes.length}
+        />
         <Button
           ref={toggleRef}
           type="button"

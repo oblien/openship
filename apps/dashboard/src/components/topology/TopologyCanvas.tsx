@@ -27,6 +27,7 @@ import {
   ReactFlowProvider,
   applyNodeChanges,
   getViewportForBounds,
+  useNodeConnections,
   useNodesInitialized,
   useReactFlow,
   useViewport,
@@ -44,7 +45,8 @@ import { Checkbox } from "@/components/ui/Checkbox";
 import { optionCardSurface } from "@/components/shared/OptionCard";
 import { ResourceIcon } from "@/components/scale/ResourceIcon";
 import { TrafficEdge, type ScaleFlowEdge } from "@/components/scale/TrafficEdge";
-import { ServiceIcon } from "@/components/services/ServiceIcon";
+import { ServiceIcon, serviceRole } from "@/components/services/ServiceIcon";
+import { ServiceStatusIndicator } from "@/components/services/ServiceStatusBadge";
 import {
   deliveryPresentation,
   topologyPositions,
@@ -107,6 +109,16 @@ function inspectableRelation(relation?: TopologyRelation) {
   return !relation?.readOnly || relation.scope === "delivery";
 }
 
+function nodeRole(resource: TopologyResource) {
+  if (resource.deliveryService || resource.tone !== "service") return;
+  if (resource.volume) return "storage";
+  if (resource.role?.kind) return resource.role.kind;
+  if (resource.service || resource.kind === "service" || resource.kind === "role") {
+    const { name, image } = resource.service ?? resource;
+    return serviceRole(name, image)?.role;
+  }
+}
+
 export function TopologyResourceIcon({
   resource,
   className = "size-5",
@@ -152,10 +164,11 @@ export function TopologyResourceIcon({
   return <UiIcon name={Icon} className={className} />;
 }
 
-export function TopologyStatus({ state }: { state: TopologyState }) {
+export function TopologyStatus({ state, label }: { state: TopologyState; label?: string }) {
   return (
     <span className="topology-status text-[11px] font-medium" data-state={state}>
-      {stateLabels[state]}
+      {state === "running" && <ServiceStatusIndicator status={state} />}
+      {label ?? stateLabels[state]}
     </span>
   );
 }
@@ -179,17 +192,20 @@ function ResourcePorts({
         ? Position.Bottom
         : Position.Right;
   const handles = ports?.[type];
+  const connected = useNodeConnections({ handleType: type }).length > 0;
   if (!handles)
     return (
       <Handle
         className="topology-port"
+        data-connected={connected}
         type={type}
         position={side}
         isConnectable={(resource.kind === "service" && !action) || action?.connectable === true}
       />
     );
+  const spacing = Math.min(16, 80 / Math.max(1, handles.length));
   return handles.map((id, i) => {
-    const offset = 50 + (i - (handles.length - 1) / 2) * Math.min(16, 80 / handles.length);
+    const offset = 50 + (i - (handles.length - 1) / 2) * spacing;
     return (
       <Handle
         key={id}
@@ -197,7 +213,10 @@ function ResourcePorts({
         type={type}
         position={side}
         className="topology-port"
-        style={{ [vertical ? "left" : "top"]: offset + "%" }}
+        style={{
+          [vertical ? "left" : "top"]: offset + "%",
+          [vertical ? "maxWidth" : "maxHeight"]: spacing * 0.8 + "%",
+        }}
         isConnectable={false}
       />
     );
@@ -284,11 +303,14 @@ const Resource = memo(function Resource({ data }: NodeProps<ResourceFlowNode>) {
       icon={
         <TopologyResourceIcon
           resource={resource}
-          className={resource.deliveryService ? "size-full rounded-[inherit]" : "size-6"}
+          className={
+            data.adaptive || resource.deliveryService ? "size-full rounded-[inherit]" : "size-6"
+          }
         />
       }
       className={`scale-resource-tone ${preview ? "topology-preview-node" : ""} ${data.adaptive ? "topology-adaptive" : "w-[250px]"} ${action?.selected ? `border ${optionCardSurface(true)}` : ""}`}
       data-kind={resource.tone}
+      data-role={nodeRole(resource)}
       data-service={resource.deliveryService}
       data-pending={resource.pending}
       data-picked={action?.selected || undefined}
@@ -312,8 +334,8 @@ const Resource = memo(function Resource({ data }: NodeProps<ResourceFlowNode>) {
         </div>
       )}
       {preview ? null : action?.readOnly ? (
-        <div className="px-4 pb-3 text-xs topology-status" data-state={resource.state}>
-          {action.statusLabel}
+        <div className="px-4 pb-3 text-xs">
+          <TopologyStatus state={resource.state} label={action.statusLabel} />
         </div>
       ) : (
         <div className="px-3 pb-3">
@@ -365,12 +387,8 @@ const Resource = memo(function Resource({ data }: NodeProps<ResourceFlowNode>) {
                 <span className="text-[11px] text-muted-foreground">
                   Deployed {resource.version}
                 </span>
-              ) : action?.statusLabel ? (
-                <span className="topology-status text-xs" data-state={resource.state}>
-                  {action.statusLabel}
-                </span>
               ) : (
-                <TopologyStatus state={resource.state} />
+                <TopologyStatus state={resource.state} label={action?.statusLabel} />
               )}
               {(!action || action.kind === "open") && (
                 <UiIcon name="chevron-right" className="size-3 rtl:rotate-180" />
@@ -397,9 +415,10 @@ const ariaLabelConfig = {
 };
 const directionMarker = {
   type: MarkerType.ArrowClosed,
-  color: "var(--th-on-30)",
-  width: 15,
-  height: 15,
+  color: "context-stroke",
+  markerUnits: "userSpaceOnUse",
+  width: 20,
+  height: 20,
 };
 
 function CanvasTools({
@@ -760,13 +779,15 @@ function Canvas({
       ),
     [nodes, positions],
   );
+  const [hoveredNode, setHoveredNode] = useState<string | null>(null);
+  const [focusedNode, setFocusedNode] = useState<string | null>(null);
+  const highlightedNode =
+    selection?.kind === "edge" ? null : (selection?.id ?? focusedNode ?? hoveredNode);
   const edges = useMemo<ScaleFlowEdge[]>(
     () =>
       graph.edges.map((relation) => {
         const path = arrangement?.paths.get(relation.id);
-        const related =
-          selection?.kind === "node" &&
-          (relation.source === selection.id || relation.target === selection.id);
+        const related = relation.source === highlightedNode || relation.target === highlightedNode;
         const source = resources.get(relation.source)?.deliveryService;
         const tone = source === "ecs" ? resources.get(relation.target)?.deliveryService : source;
         return {
@@ -778,12 +799,15 @@ function Canvas({
           targetHandle: ports?.has(relation.target) ? relation.id : relation.targetHandle,
           focusable: inspectableRelation(relation),
           type: "traffic",
-          className: [related ? "topology-related" : "", tone ? "topology-wire-" + tone : ""].join(
-            " ",
-          ),
+          className: [
+            related ? "topology-related" : "",
+            tone ? "topology-wire-" + tone : "",
+            relation.kind === "route" ? "topology-route" : "",
+          ].join(" "),
           selected: selection?.kind === "edge" && selection.id === relation.id,
           data: {
             label: relation.label,
+            related,
             path: moved.has(relation.source) || moved.has(relation.target) ? undefined : path,
             showLabel: arrangement
               ? !!path?.label
@@ -794,7 +818,7 @@ function Canvas({
           ariaLabel: `${relation.kind}: ${relation.label || relation.description}`,
         };
       }),
-    [graph.edges, selection, showEdgeLabels, arrangement, moved, ports, resources],
+    [graph.edges, selection, highlightedNode, showEdgeLabels, arrangement, moved, ports, resources],
   );
 
   return (
@@ -803,6 +827,12 @@ function Canvas({
       data-adaptive={adaptive || undefined}
       style={{ "--topology-label-width": labelWidth + "px" } as React.CSSProperties}
       inert={inert}
+      onFocus={(event) => {
+        if (!adaptive || !event.target.matches(":focus-visible")) return;
+        const node = event.target.closest<HTMLElement>(".react-flow__node");
+        setFocusedNode(node?.dataset.id ?? null);
+      }}
+      onBlur={() => setFocusedNode(null)}
       onKeyDown={(event) => {
         if (inert || event.defaultPrevented || (event.key !== "Enter" && event.key !== " ")) return;
         const target = event.target;
@@ -824,6 +854,8 @@ function Canvas({
         edges={edges}
         nodeTypes={renderedNodeTypes}
         edgeTypes={edgeTypes}
+        onNodeMouseEnter={adaptive ? (_, node) => setHoveredNode(node.id) : undefined}
+        onNodeMouseLeave={adaptive ? () => setHoveredNode(null) : undefined}
         onNodesChange={(changes) => {
           setNodes((current) => applyNodeChanges(changes, current));
           if (!adaptive || !changes.some((c) => c.type === "dimensions")) return;

@@ -23,6 +23,7 @@ export type ScaleFlowEdge = Edge<
   {
     label: string;
     showLabel?: boolean;
+    related?: boolean;
     enabled?: boolean;
     targetGutter?: number;
     path?: ConnectionPath;
@@ -95,6 +96,7 @@ export const TrafficEdge = memo(function TrafficEdge({
         <EdgeLabelRenderer>
           <span
             title={data?.label}
+            data-related={data?.related || undefined}
             className={`scale-edge-label${selected ? " is-selected" : ""}`}
             style={{
               transform: `translate(-50%, -50%) translate(${data?.path?.label?.x ?? labelX}px, ${data?.path?.label?.y ?? labelY}px)`,
