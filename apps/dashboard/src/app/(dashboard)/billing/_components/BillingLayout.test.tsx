@@ -60,22 +60,27 @@ it("offers only new-plan purchase choices, with Support and no global payment or
   await act(async () => manage.click());
   expect(host.textContent).toContain("Manage purchase");
 });
-it.each(["/billing", "/billing/manage", "/billing/overview", "/billing/usage", "/billing/payment"])(
-  "adds no second billing shell at %s",
-  async (path) => {
-    h.path = path;
+it.each(["overview", "usage", "payment", "topups", "invoices", "plans"])(
+  "keeps the billing header and page gutters while resolving /billing/%s",
+  async (tab) => {
+    h.path = "/billing/" + tab;
+    h.query = "organizationId=org-b&workspaceId=cws-b";
     await render();
-    expect(host.textContent).toBe("Plan content");
-    expect(host.querySelector("header")).toBeNull();
+    expect(host.querySelectorAll("header h1")).toHaveLength(1);
+    expect(host.querySelector("header h1")?.textContent).toBe(baseDictionary.billing.layout.title);
+    expect(host.querySelector("header")?.parentElement?.classList.contains("px-4")).toBe(true);
+    expect(host.querySelector('[role="tablist"]')).toBeNull();
+    expect(host.textContent).toContain("Plan content");
   },
 );
 it("does not wrap a scoped plan link or checkout return with new-purchase UI", async () => {
   h.query = "workspaceId=plan-a";
   await render();
-  expect(host.textContent).toBe("Plan content");
+  expect(host.querySelector('[role="tab"]')).toBeNull();
   h.query = "workspaceId=plan-a&newServer=1&checkout=success";
   await render();
-  expect(host.textContent).toBe("Plan content");
+  expect(host.querySelector('[role="tab"]')).toBeNull();
+  expect(host.textContent).toContain("Plan content");
 });
 
 it("opens the email product on regular pricing without carrying a compute checkout intent", async () => {

@@ -19,7 +19,7 @@ export type BillingUnavailableReason =
   | "cloud-session-expired"
   | "cloud-unreachable";
 
-function UnavailablePanel({
+export function UnavailablePanel({
   title,
   description,
   icon = "alert-circle",

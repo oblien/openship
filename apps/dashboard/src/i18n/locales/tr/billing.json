@@ -485,7 +485,7 @@
     "exhaustedTitle": "Cloud kredileri tükendi",
     "exhaustedDescription": "Kredi eklenene veya ücretli kotanız yenilenene kadar yeni iş yükleri engellenir. Seçeneklerinizi görmek için faturalamayı açın.",
     "buyCredits": "Daha fazla kredi al",
-    "wrongOrganization": "Bu faturalama bağlantısı hesabınız için kullanılamıyor. Uyarıdaki kuruluşa ait bir hesapla oturum açın.",
+    "wrongOrganization": "Bu planın sahibi olan kuruluşa ait bir hesapla oturum açın.",
     "title": "Cloud kredileri",
     "backToBilling": "Faturalandırmaya dön"
   },

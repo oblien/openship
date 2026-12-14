@@ -485,7 +485,7 @@
     "exhaustedTitle": "Crédits Cloud épuisés",
     "exhaustedDescription": "Les nouvelles charges de travail sont bloquées jusqu’à l’ajout de crédits ou au renouvellement payé du quota. Consultez la facturation pour voir vos options.",
     "buyCredits": "Acheter des crédits",
-    "wrongOrganization": "Ce lien de facturation est indisponible pour votre compte. Connectez-vous avec un compte membre de l’organisation concernée.",
+    "wrongOrganization": "Connectez-vous avec un compte de l’organisation qui détient cette offre.",
     "title": "Crédits Cloud",
     "backToBilling": "Retour à la facturation"
   },
