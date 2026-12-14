@@ -82,14 +82,24 @@ beforeEach(() => {
   state.deregister.mockResolvedValue({ success: true });
   state.authorize.mockResolvedValue(undefined);
 });
-async function fixture(finished = true) {
+async function fixture(finished = true, destination: "cloud" | "server" = "cloud") {
   const org = (state.organizationId = generateId("org"));
   await connection.db.insert(schema.organization).values({ id: org, name: "Isolated" });
+  const serverId = destination === "server" ? generateId("srv") : null;
+  if (serverId)
+    await connection.db.insert(schema.servers).values({
+      id: serverId,
+      organizationId: org,
+      name: "Build host",
+      sshHost: "runner.example",
+      sshUser: "runner",
+    });
   const runner = await repo.saveRunner({
     id: generateId("runner"),
     organizationId: org,
     name: "Temporary",
-    cloudPoolId: generateId("pool"),
+    serverId,
+    cloudPoolId: serverId ? null : generateId("pool"),
     config: {
       mode: "container",
       image: "node:22",
@@ -246,7 +256,16 @@ async function fixture(finished = true) {
     .update(schema.actionJob)
     .set({ status: "success", finishedAt: new Date() })
     .where(eq(schema.actionJob.id, jobId));
-  return { org, id, runner, workflow, runId, jobId, get: () => repo.runnerSession(org, id) };
+  return {
+    org,
+    id,
+    runner,
+    workflow,
+    runId,
+    jobId,
+    serverId,
+    get: () => repo.runnerSession(org, id),
+  };
 }
 async function assignmentFixture() {
   const f = await fixture(false);
@@ -653,9 +672,10 @@ describe("official GitHub runner reconciliation", () => {
       providerRequestedAt: Date | null;
       busy: boolean;
       registered: boolean;
+      server: boolean;
     }>,
   ) {
-    const f = await fixture(false);
+    const f = await fixture(false, patch.server ? "server" : "cloud");
     const actor = { provider: "github" as const, id: "42", login: "owner" };
     const run = (await repo.run(f.org, f.runId))!;
     await connection.db
@@ -682,6 +702,9 @@ describe("official GitHub runner reconciliation", () => {
         error: null,
         cancelRequestedAt: null,
         githubRunnerId: null,
+        ...(patch.server
+          ? { providerWorkspaceId: null, workerBinary: null, directory: null }
+          : {}),
       })
       .where(eq(schema.actionRunnerSession.id, f.id));
     state.open.mockReset();
@@ -806,6 +829,88 @@ describe("official GitHub runner reconciliation", () => {
         cleanedAt: null,
       });
       expect(await recent.get()).toMatchObject({ state: "preparing", error: null });
+    } finally {
+      clock.restore();
+    }
+  });
+
+  it("releases a self-hosted server that never starts a worker once readiness exceeds 15 minutes", async () => {
+    const clock = controlledClock();
+    try {
+      const f = await clockSession(clock, {
+        state: "preparing",
+        createdAt: clock.at(15 * 60_000 + 1),
+        workerStartedAt: null,
+        providerRequestedAt: null,
+        registered: false,
+        server: true,
+      });
+      expect(f.runner).toMatchObject({ serverId: f.serverId, cloudPoolId: null });
+      expect(await f.get()).toMatchObject({
+        state: "preparing",
+        workerStartedAt: null,
+        providerRequestedAt: null,
+        providerWorkspaceId: null,
+        workerBinary: null,
+        directory: null,
+        cleanedAt: null,
+      });
+      expect(await repo.runnerBusy(f.org, f.runner.id)).toBe(true);
+      await reconcileGitHubRunners();
+      const session = await f.get();
+      expect(session).toMatchObject({
+        state: "finished",
+        error: provisioningError,
+        registration: null,
+      });
+      expect(session?.cleanedAt).toBeTruthy();
+      expect(session?.finishedAt).toBeTruthy();
+      expect(session?.error).not.toBe(assignmentIdleError);
+      expect(session?.error).not.toBe(lifetimeError);
+      expect(await repo.runnerBusy(f.org, f.runner.id)).toBe(false);
+      expect(state.open).not.toHaveBeenCalled();
+      expect(state.deregister).not.toHaveBeenCalled();
+      expect(state.remove).toHaveBeenCalledOnce();
+      const [allocation, removedRunner] = state.remove.mock.calls[0]!;
+      expect(allocation).toMatchObject({
+        id: f.id,
+        workerStartedAt: null,
+        providerRequestedAt: null,
+        providerWorkspaceId: null,
+        workerBinary: null,
+        directory: null,
+      });
+      expect(removedRunner).toMatchObject({
+        id: f.runner.id,
+        serverId: f.serverId,
+        cloudPoolId: null,
+      });
+    } finally {
+      clock.restore();
+    }
+  });
+
+  it("keeps a self-hosted server that has had no worker for exactly 15 minutes", async () => {
+    const clock = controlledClock();
+    try {
+      const f = await clockSession(clock, {
+        state: "preparing",
+        createdAt: clock.at(15 * 60_000),
+        workerStartedAt: null,
+        providerRequestedAt: null,
+        registered: false,
+        server: true,
+      });
+      await reconcileGitHubRunners();
+      expect(await f.get()).toMatchObject({
+        state: "preparing",
+        error: null,
+        cleanedAt: null,
+        finishedAt: null,
+      });
+      expect(await repo.runnerBusy(f.org, f.runner.id)).toBe(true);
+      expect(state.remove).not.toHaveBeenCalled();
+      expect(state.deregister).not.toHaveBeenCalled();
     } finally {
       clock.restore();
     }

@@ -409,11 +409,15 @@ async function reconcileSession(
     }
     // Ephemeral registrations disappear before Runner.Listener finishes its
     // shutdown. The supervisor journal, not registry disappearance, owns exit.
-    // createdAt is only the reservation. The assignment window starts at
-    // workerStartedAt, written once before the listener starts and left
-    // unchanged by later observations. A provider request that never produces
-    // a worker keeps a separate readiness bound and error.
+    // createdAt is only the reservation for a Cloud pool. The assignment
+    // window starts at workerStartedAt, written once before the listener
+    // starts and left unchanged by later observations. A provider request
+    // that never produces a worker keeps a separate readiness bound and
+    // error. A self-hosted server never records that request, so a preparing
+    // session with no worker measures the same bound from createdAt.
     const now = Date.now();
+    const readinessStartedAt =
+      session.providerRequestedAt ?? (runner.cloudPoolId ? null : session.createdAt);
     if (
       session.workerStartedAt &&
       ["preparing", "listening"].includes(session.state) &&
@@ -428,8 +432,8 @@ async function reconcileSession(
     else if (
       session.state === "preparing" &&
       !session.workerStartedAt &&
-      session.providerRequestedAt &&
-      now - session.providerRequestedAt.getTime() > provisioningMs
+      readinessStartedAt &&
+      now - readinessStartedAt.getTime() > provisioningMs
     )
       await update({
         state: "stopping",
