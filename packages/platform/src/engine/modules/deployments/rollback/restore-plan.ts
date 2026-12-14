@@ -144,7 +144,28 @@ export function staticReleaseDir(target: { containerId: string | null }): string
   return id && id.startsWith("/") ? id : null;
 }
 
+/** Callers without live topology must rely on the frozen primary and services. */
 export function planRestore(input: RestorePlanInput): RestorePlan {
+  const plan = selectRestoreArtifacts(input);
+  const snapshot = input.target.meta as PinnedArtifactSnapshot | null;
+  if (
+    plan.mode === "redeploy-pinned" &&
+    !plan.handoverStaticDir &&
+    !input.target.commitSha?.trim() &&
+    snapshot?.composeServices?.length &&
+    snapshotNeedsGitSource({
+      ...withoutPinnedArtifacts(snapshot),
+      handoverImages: plan.handoverImages,
+      handoverAppImage: plan.handoverAppImage,
+    })
+  ) {
+    return missingRestoreCommit;
+  }
+  return plan;
+}
+
+/** A pinned candidate still needs a source check against the effective primary. */
+export function selectRestoreArtifacts(input: RestorePlanInput): RestorePlan {
   const { target, project, unitRestore } = input;
 
   // `partial_failure` counts as success: some services are up and the release
@@ -251,16 +272,6 @@ export function planRestore(input: RestorePlanInput): RestorePlan {
   const handoverAppImage = appRef && present(appRef) ? appRef : undefined;
 
   if (handoverAppImage || Object.keys(handoverImages).length > 0) {
-    // A partial pin can still send triggerDeployment to branch HEAD. Judge
-    // the frozen services with only the pins that survived this inspection.
-    const snapshot = target.meta as PinnedArtifactSnapshot;
-    if (
-      !target.commitSha?.trim() &&
-      snapshot.composeServices?.length &&
-      snapshotNeedsGitSource({ ...withoutPinnedArtifacts(snapshot), handoverImages, handoverAppImage })
-    ) {
-      return missingRestoreCommit;
-    }
     return {
       mode: "redeploy-pinned",
       handoverImages,

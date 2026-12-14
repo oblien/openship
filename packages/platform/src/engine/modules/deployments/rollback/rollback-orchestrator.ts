@@ -17,7 +17,7 @@
  *
  * ── Restore ──────────────────────────────────────────────────────────────
  *
- * `rollback(id)` asks `planRestore` how this particular release can come back
+ * `rollback(id)` asks `resolveRestorePlan` how this particular release can come back
  * (see restore-plan.ts for the modes and why), then executes:
  *
  *   redeploy-pinned / reacquire-image / rebuild → ONE `triggerDeployment` call
@@ -61,7 +61,7 @@ import { snapshotNeedsGitSource, withoutPinnedArtifacts } from "../pinned-artifa
 import { roleTeardownTimeoutMs } from "../role-runtime";
 import {
   missingRestoreCommit,
-  planRestore,
+  selectRestoreArtifacts,
   planNeedsRepository,
   shouldRetainArtifact,
   staticReleaseDir,
@@ -216,7 +216,7 @@ export async function resolveRestorePlan(targetDeploymentId: string): Promise<{
     );
   }
 
-  const plan = planRestore({
+  const plan = selectRestoreArtifacts({
     target,
     project,
     unitRestore,
@@ -242,7 +242,10 @@ export async function resolveRestorePlan(targetDeploymentId: string): Promise<{
     };
     const mode = await resolveServicePipelineMode(project, replay);
     replay.primaryAppServiceName = mode.primaryApp?.app.name;
-    if (snapshotNeedsGitSource(replay, mode.servicePreflightServices)) {
+    // Explicit single mode skips service preflight, but admission still checks
+    // any frozen service list before it would look up branch HEAD.
+    const services = replay.composeServices?.length ? replay.composeServices : mode.servicePreflightServices;
+    if (snapshotNeedsGitSource(replay, services)) {
       return { target, project, plan: missingRestoreCommit };
     }
   }

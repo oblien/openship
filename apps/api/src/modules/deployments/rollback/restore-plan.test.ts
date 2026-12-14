@@ -235,6 +235,17 @@ describe("planRestore — compose (per-service images)", () => {
     expect(plan).toEqual({ mode: "rebuild", commitSha: "abc1234def" });
   });
 
+  it("does not infer a primary from a retained app image alone", () => {
+    const release = input();
+    release.target.commitSha = null;
+    release.target.meta = {
+      composeServices: [{ name: "app", kind: "monorepo" }, { name: "db", image: "postgres:16" }],
+    };
+    expect(planRestore(release)).toMatchObject({
+      mode: "ineligible", code: ROLLBACK_ERROR_CODES.ARTIFACT_GONE,
+    });
+  });
+
   it("never treats a stray single-app release ref as a compose fallback", () => {
     const plan = planRestore(
       input({

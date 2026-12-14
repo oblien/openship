@@ -400,6 +400,38 @@ describe("mixed Compose rollback", () => {
       h.liveServices.mockResolvedValue([database]);
     });
 
+    it("uses the live primary for a legacy frozen list without a primary name", async () => {
+      h.project!.slug = "app";
+      h.target!.meta = {
+        framework: "docker",
+        composeServices: [{ name: "app", kind: "monorepo" }, { name: "db", image: "postgres:16" }],
+      };
+      h.liveServices.mockResolvedValue([
+        { id: "app", name: "app", kind: "monorepo", enabled: true, sortOrder: -1 },
+        database,
+      ]);
+      const { resolveServicePipelineMode } = await import("@repo/platform/engine/modules/deployments/build-pipeline");
+      const mode = await resolveServicePipelineMode(
+        h.project as Parameters<typeof resolveServicePipelineMode>[0],
+        h.target!.meta as Parameters<typeof resolveServicePipelineMode>[1],
+      );
+      expect(mode.primaryApp?.app.name).toBe("app");
+      expect(mode.primaryApp?.infrastructure.map(service => service.name)).toEqual(["db"]);
+      expect((await resolveRestorePlan("dep-target")).plan).toMatchObject({
+        mode: "redeploy-pinned", handoverAppImage: "app:old", handoverImages: {},
+      });
+      await rollback(ctx, "dep-target");
+      const [, request] = h.triggerDeployment.mock.calls[0] as [unknown, TriggerRequest];
+      expect(request.commitSha).toBeUndefined();
+      expect(request.reuseSnapshot.meta.handoverAppImage).toBe("app:old");
+    });
+
+    it("rejects a frozen source worker even when single mode skips service discovery", async () => {
+      h.target!.meta = { serviceDeploymentMode: "single", composeServices: [worker] };
+      await expectMissingCommit();
+      expect(h.liveServices).not.toHaveBeenCalled();
+    });
+
     it("requires a web pin after the live primary is removed", expectMissingCommit);
 
     it("accepts the app image when web is still the live primary", async () => {
