@@ -173,6 +173,6 @@ export async function configureRuntimeRoles(
   });
   if (!result) throw new AppError("Project cleanup is pending.", 409, "PROJECT_UNAVAILABLE");
   // The normal worker owns cancellation, history, logs and recovery; release the request lock first.
-  await startBuild(result.deploymentId);
+  await startBuild(ctx, result.deploymentId);
   return result;
 }

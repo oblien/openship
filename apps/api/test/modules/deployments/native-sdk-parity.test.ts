@@ -1753,6 +1753,20 @@ describe("project controls HTTP/native parity", () => {
     }
   });
 
+  it("requires instance authority to select a direct runtime over HTTP and the SDK", async () => {
+    const local = await native();
+    const input = { runtimeMode: "bare" };
+    for (const client of [remote(), local]) {
+      await expect(client.projects.setOptions("project-a", input))
+        .rejects.toMatchObject({ code: "FORBIDDEN", statusCode: 403 });
+    }
+    expect(h.projectOptions).not.toHaveBeenCalled();
+    h.instanceRoles.set("alice", "admin");
+    h.projectOptions.mockResolvedValue(projectFixture());
+    await local.projects.setOptions("project-a", input);
+    expect(h.projectOptions).toHaveBeenCalledOnce();
+  });
+
   it("shares options presentation and records exactly one audit per call", async () => {
     const raw = {
       ...projectFixture(),
