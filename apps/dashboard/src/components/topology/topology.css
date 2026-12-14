@@ -386,27 +386,31 @@
 .scale-canvas[data-adaptive] .topology-route {
   --topology-route-color: var(--warning);
 }
+/* Mix against a solid surface so overlapping paths and arrowheads stay the same shade. */
 .scale-canvas[data-adaptive] .react-flow__edge {
   --topology-stroke: color-mix(
     in srgb,
-    var(--topology-accent, var(--topology-route-color, var(--muted-foreground))) 50%,
-    var(--th-on-30)
+    var(--topology-accent, var(--topology-route-color, var(--th-text-heading))) 14%,
+    var(--th-bd-strong)
   );
+  --topology-stroke-width: 1.4;
+  --topology-highlight: color-mix(in srgb, var(--foreground) 52%, var(--th-card-on-page));
 }
-/* Blend with the canvas so paths sharing a port don't stack into a bright spot. */
 :is([data-theme="dim"], [data-theme="dark"]) .scale-canvas[data-adaptive] .react-flow__edge {
   --topology-stroke: color-mix(in srgb, var(--foreground) 36%, var(--th-card-on-page));
+  --topology-stroke-width: 1.75;
+  --topology-highlight: color-mix(in srgb, var(--foreground) 70%, var(--th-card-on-page));
 }
 .scale-canvas[data-adaptive] .react-flow__edge .scale-traffic-edge:not(.is-selected) {
   stroke: var(--topology-stroke);
   stroke-linecap: round;
-  stroke-width: 1.75;
+  stroke-width: var(--topology-stroke-width);
 }
 .scale-canvas[data-adaptive]
   .react-flow__edge:is(.topology-related, :hover, :focus-visible)
   .scale-traffic-edge:not(.is-selected) {
-  stroke: color-mix(in srgb, var(--foreground) 70%, var(--th-card-on-page));
-  stroke-width: 2.5;
+  stroke: var(--topology-highlight);
+  stroke-width: calc(var(--topology-stroke-width) + 0.75);
 }
 .scale-canvas[data-adaptive] .scale-edge-label {
   width: max-content;
