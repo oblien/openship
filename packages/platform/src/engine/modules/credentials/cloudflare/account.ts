@@ -1,8 +1,7 @@
 import { repos } from "@repo/db";
 import { assertWorkerLink } from "../../compute/cloudflare/ownership";
 import { createProvisionLock } from "../../../lib/provision-lock";
-import { listAccountResources } from "./inventory";
-import type { CloudflareInventoryRequest, WorkerStorageRequest } from "@repo/contracts";
+import type { WorkerStorageRequest } from "@repo/contracts";
 import { AppError, ConflictError, type WorkerEventApproval } from "@repo/core";
 import { assertWorkerEventApproval } from "../../compute/cloudflare/approval";
 import {
@@ -41,13 +40,6 @@ export function cloudflareAccount({
         );
       await assertWorkerLink(org, fields.accountId, secrets.apiToken, name, owner?.projectId);
       return (await readExistingWorker(fields.accountId, secrets.apiToken, name)).review;
-    },
-    cloudflareInventory({
-      kind,
-    }: {
-      kind: Exclude<CloudflareInventoryRequest["kind"], "Account">;
-    }) {
-      return listAccountResources(org, fields.accountId, secrets.apiToken, kind);
     },
     workerStorage(input: WorkerStorageRequest) {
       if (input.action === "list") return storage.manage(input);

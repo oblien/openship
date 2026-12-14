@@ -377,16 +377,25 @@ async function workerFixture() {
   expect(review.status).toBe(200);
   const importWorker = () =>
     post(auth, "import", { ...resource, name: "import-shop", proof: review.data.proof });
-  return { git, auth, orgId, source, resource, importWorker, capabilities, fetcher, tags };
+  async function workerInventory() {
+    const response = await app.request(`/api/credentials/${second.id}/cloudflare-inventory`, {
+      method: "POST",
+      headers: { ...auth, "Content-Type": "application/json" },
+      body: JSON.stringify({ kind: "Worker" }),
+    });
+    expect(response.status).toBe(200);
+    return (await response.json()).data.items[0];
+  }
+  return { git, auth, orgId, source, resource, importWorker, capabilities, fetcher, tags, workerInventory };
 }
 
 it("routes an import to the Git owner and rejects a previously reviewed import across credentials", async () => {
-  const { git, auth, orgId, source, resource, importWorker, capabilities } = await workerFixture();
+  const { git, auth, orgId, source, resource, importWorker, workerInventory } = await workerFixture();
   const { project_id } = await git();
   expect((await post(auth, "inventory", source)).data[0].projectId).toBe(project_id);
   expect((await post(auth, "review", resource)).status).toBe(409);
   expect((await importWorker()).status).toBe(409);
-  expect((await capabilities.cloudflareInventory({ kind: "Worker" })).items[0]).toMatchObject({
+  expect(await workerInventory()).toMatchObject({
     managed: true,
     ownership: "git",
   });
@@ -396,12 +405,12 @@ it("routes an import to the Git owner and rejects a previously reviewed import a
 });
 
 it("prevents direct Git adoption until the imported Worker is unlinked", async () => {
-  const { git, auth, importWorker, capabilities } = await workerFixture();
+  const { git, auth, importWorker, capabilities, workerInventory } = await workerFixture();
   const linked = await importWorker();
   expect(linked.status).toBe(200);
   const projectId = linked.data.projectId;
   const identity = (await repos.project.findById(projectId))!.providerImport!.identity;
-  expect((await capabilities.cloudflareInventory({ kind: "Worker" })).items[0]).toMatchObject({
+  expect(await workerInventory()).toMatchObject({
     managed: true,
     ownership: "import",
   });
@@ -437,7 +446,7 @@ it("refuses an external ownership tag on review and when applying a signed versi
 });
 
 it("blocks both writers on a legacy duplicate and leaves unlink available", async () => {
-  const { auth, orgId, git, importWorker, capabilities, source, fetcher } = await workerFixture();
+  const { auth, orgId, git, importWorker, workerInventory, source, fetcher } = await workerFixture();
   const { project_id: gitId } = await git();
   const original = (await repos.project.findById(gitId))!.cloudflareRelease!;
   // Simulate two projects saved before cross-flow ownership was enforced.
@@ -494,9 +503,7 @@ it("blocks both writers on a legacy duplicate and leaves unlink available", asyn
   });
   expect(fetcher).not.toHaveBeenCalled();
   expect((await post(auth, "unlink", link)).status).toBe(200);
-  expect((await capabilities.cloudflareInventory({ kind: "Worker" })).items[0].ownership).toBe(
-    "git",
-  );
+  expect((await workerInventory()).ownership).toBe("git");
   // A delayed request for a project that no longer owns this name cannot mutate an unclaimed script.
   await db
     .update(schema.project)
@@ -508,7 +515,7 @@ it("blocks both writers on a legacy duplicate and leaves unlink available", asyn
 });
 
 it("does not let a provider refresh move a stable script ID onto a claimed name", async () => {
-  const { git, orgId, auth, source, capabilities, importWorker } = await workerFixture();
+  const { git, orgId, auth, source, capabilities, importWorker, workerInventory } = await workerFixture();
   const { projectId } = (await importWorker()).data;
   const previous = (await repos.project.findById(projectId))!.providerImport!;
   await db
@@ -519,7 +526,7 @@ it("does not let a provider refresh move a stable script ID onto a claimed name"
     projectId,
     ownership: "import",
   });
-  expect((await capabilities.cloudflareInventory({ kind: "Worker" })).items[0]).toMatchObject({
+  expect(await workerInventory()).toMatchObject({
     managed: true,
     ownership: "import",
   });
@@ -551,9 +558,7 @@ it("does not let a provider refresh move a stable script ID onto a claimed name"
     projectId,
     ownership: "conflict",
   });
-  expect((await capabilities.cloudflareInventory({ kind: "Worker" })).items[0].ownership).toBe(
-    "conflict",
-  );
+  expect((await workerInventory()).ownership).toBe("conflict");
   const refresh = await post(auth, "refresh", { projectId, identity: previous.identity });
   expect(refresh.status).toBe(409);
   expect((await repos.project.findById(projectId))!.providerImport!.name).toBe("before-rename");

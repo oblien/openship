@@ -24,16 +24,8 @@ export async function readCloudflareInventory(
     !/^[a-f0-9]{32}$/.test(fields.accountId)
   )
     throw new AppError("Select an authorized Cloudflare Workers account.", 409);
-  return listAccountResources(org, fields.accountId, secrets.apiToken, kind);
-}
-
-export async function listAccountResources(
-  org: string,
-  accountId: string,
-  token: string,
-  kind: Exclude<CloudflareInventoryRequest["kind"], "Account">,
-) {
-  const inventory = await cloudflareInventory(accountId, token, { kind });
+  const { accountId } = fields;
+  const inventory = await cloudflareInventory(accountId, secrets.apiToken, { kind });
   if (kind !== "Worker") return inventory;
   const lookup = await workerInventoryOwner(org, accountId);
   for (const item of inventory.items) {
