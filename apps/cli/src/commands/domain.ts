@@ -7,7 +7,7 @@ import { exitCommand, rethrowCommandExit } from "../lib/command-exit";
  */
 
 import { Command, Option } from "commander";
-import { UploadCertBody, parseInput } from "@repo/contracts";
+import { UploadCertBody, parseInput, isRecord } from "@repo/contracts";
 import { readFileSync } from "node:fs";
 import { prepareCustomDomainEndpoint } from "../lib/custom-domain-endpoint";
 import { getShipClient } from "../lib/ship-client";
@@ -120,7 +120,17 @@ const verifyCmd = new Command("verify")
     try {
       if (opts.follow) {
         sp?.stop();
-        await printEvents(getShipClient().domains.verifyStream(id, { force: opts.force }, { signal: opts.timeout ? AbortSignal.timeout(opts.timeout) : undefined }));
+        await printEvents(
+          getShipClient().domains.verifyStream(
+            id,
+            { force: opts.force },
+            { signal: opts.timeout ? AbortSignal.timeout(opts.timeout) : undefined },
+          ),
+          {
+            event: "complete",
+            successful: (data) => isRecord(data) && data.status === "completed",
+          },
+        );
         return;
       }
       const body = await getShipClient().domains.verify(id, { force: opts.force });

@@ -2,7 +2,7 @@
 import { Command, Option } from "commander";
 import {
   UpdateProjectBody, UpdateResourcesBody, CreateProjectEnvironmentBody,
-  ProjectControlSchemas, parseInput,
+  ProjectControlSchemas, parseInput, isRecord,
   ImportLocalProjectBody,
 } from "@repo/contracts";
 import { getShipClient } from "../lib/ship-client";
@@ -186,7 +186,17 @@ projectRoutingCommand.command("retry").argument("<id>", "Project ID")
   .option("--timeout <ms>", "Stop following after this deadline", timeoutMilliseconds)
   .description("Retry the existing project routing workflow")
   .action(async (id: string, opts) => {
-    if (opts.follow) return printEvents(getShipClient().projects.retryRoutingStream(id, { signal: opts.timeout ? AbortSignal.timeout(opts.timeout) : undefined }));
+    if (opts.follow) {
+      return printEvents(
+        getShipClient().projects.retryRoutingStream(id, {
+          signal: opts.timeout ? AbortSignal.timeout(opts.timeout) : undefined,
+        }),
+        {
+          event: "complete",
+          successful: (data) => isRecord(data) && data.status === "completed",
+        },
+      );
+    }
     await printResult(async () => {
       const result = await getShipClient().projects.retryRouting(id);
       if (!result.ok) process.exitCode = 1;
