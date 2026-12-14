@@ -222,6 +222,7 @@ const Sidebar: React.FC<SidebarProps> = ({
     if (
       config.deployTarget === "server" &&
       config.buildStrategy === "server" &&
+      deployMode !== "desktop" &&
       cloneGate.preference === "local"
     ) {
       buildStrategyOverride = "local";
@@ -306,6 +307,7 @@ const Sidebar: React.FC<SidebarProps> = ({
     baseDomain,
     canConnectCloud,
     cloneGate.preference,
+    deployMode,
     config.buildStrategy,
     config.deployTarget,
     config.owner,

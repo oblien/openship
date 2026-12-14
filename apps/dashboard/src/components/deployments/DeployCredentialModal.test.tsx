@@ -78,3 +78,9 @@ it("opens per-server credentials on a self-hosted SSH deploy", async () => {
   await act(async () => connect!.click());
   expect(onChoice).toHaveBeenCalledExactlyOnceWith({ kind: "connect-server-github" });
 });
+
+it("keeps Git connection recovery without offering local execution on Desktop", async () => {
+  await renderModal(true, { deployMode: "desktop" });
+  expect(buttonWithText("Build on this machine")).toBeUndefined();
+  expect(buttonWithText("Connect GitHub on this server")).toBeDefined();
+});

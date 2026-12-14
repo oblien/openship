@@ -43,6 +43,7 @@ export function describeBuildTarget(
 }
 
 interface BuildLocationConfig {
+  deployMode?: string;
   deployTarget: string;
   buildStrategy: string;
   runtimeMode?: string;
@@ -60,6 +61,7 @@ interface BuildLocationConfig {
 export function resolveBuildLocation(config: BuildLocationConfig): "local" | "target" {
   if (config.deployTarget === "local" || config.deployTarget === "cloudflare") return "local";
   if (
+    config.deployMode === "desktop" ||
     config.deployTarget !== "server" ||
     config.buildStrategy !== "local" ||
     config.runtimeMode !== "bare"

@@ -103,7 +103,7 @@ const DeploymentTimes = memo(function DeploymentTimes() {
 /** One details layout for single-service and Compose deployments. */
 function DeploymentDetails() {
   const { state, config, deploymentStatus } = useDeployment();
-  const { baseDomain } = usePlatform();
+  const { baseDomain, deployMode } = usePlatform();
   const { t } = useI18n();
   const copy = t.importProject.deploymentProcessing;
   const serviceDeployment = usesServiceDeployment(config);
@@ -150,7 +150,7 @@ function DeploymentDetails() {
           </DetailRow>
         )}
         <DetailRow icon="wrench" label={copy.detailBuild}>
-          {compose && !config.services.some(service => service.build) ? "Prebuilt images" : describeBuildStrategy(config, t)}
+          {compose && !config.services.some(service => service.build) ? "Prebuilt images" : describeBuildStrategy({ ...config, deployMode }, t)}
         </DetailRow>
         <DeploymentTimes />
         {compose ? null : serviceDeployment ? (

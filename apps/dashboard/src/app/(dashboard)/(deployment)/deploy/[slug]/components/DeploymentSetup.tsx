@@ -117,7 +117,7 @@ export function DeploymentSetup({
     const search = useSearchParams();
     const configOnly = search.get("mode") === "config" && !!config.projectId;
     const [pendingRoutes, reportRoute] = usePendingEditors();
-    const { baseDomain, selfHosted } = usePlatform();
+    const { baseDomain, selfHosted, deployMode } = usePlatform();
     const workerIssue = workerDestinationIssue(config, selfHosted);
     useEffect(() => {
       const defaults = workerDestinationDefaults(config, selfHosted);
@@ -284,6 +284,7 @@ export function DeploymentSetup({
     );
     const targetSummary = (
         <DeployTargetSummary
+          deployMode={deployMode}
             variant={guided ? "review" : "inline"}
             deployTarget={config.deployTarget}
             buildStrategy={config.buildStrategy}
