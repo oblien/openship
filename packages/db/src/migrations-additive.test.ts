@@ -25,6 +25,18 @@ function statements(sql: string): string[] {
     .filter(Boolean);
 }
 
+function unsafeColumnAddition(statement: string): boolean {
+  // A single ALTER TABLE may mix several columns and table constraints.
+  // Check each ADD COLUMN independently, ignoring SQL predicates in CHECKs.
+  const clauses = statement.split(/,\s*(?=ADD\b|DROP\b|ALTER\b)/i);
+  return clauses.some(clause => {
+    const declaration = clause.replace(/\bIS\s+NOT\s+NULL\b/gi, "");
+    return /\bADD COLUMN\b/i.test(declaration) &&
+      /\bNOT\s+NULL\b/i.test(declaration) &&
+      !/\bDEFAULT\b/i.test(clause);
+  });
+}
+
 describe("migrations are additive-safe", () => {
   const files = readdirSync(MIGRATIONS_DIR).filter((f) => f.endsWith(".sql"));
 
@@ -32,12 +44,18 @@ describe("migrations are additive-safe", () => {
   for (const file of files) {
     const sql = readFileSync(resolve(MIGRATIONS_DIR, file), "utf8");
     for (const stmt of statements(sql)) {
-      if (!/\bADD COLUMN\b/i.test(stmt)) continue;
-      if (!/\bNOT NULL\b/i.test(stmt)) continue;
-      if (/\bDEFAULT\b/i.test(stmt)) continue;
+      if (!unsafeColumnAddition(stmt)) continue;
       offenders.push(`${file}: ${stmt.replace(/\s+/g, " ").slice(0, 140)}`);
     }
   }
+
+  test("distinguishes column nullability from table CHECK predicates and unrelated defaults", () => {
+    expect(unsafeColumnAddition("ALTER TABLE t ADD COLUMN x text, ADD CONSTRAINT valid CHECK (x IS NOT NULL)")).toBe(false);
+    expect(unsafeColumnAddition("ALTER TABLE t ADD COLUMN x text CHECK (x IS NOT NULL)")).toBe(false);
+    expect(unsafeColumnAddition("ALTER TABLE t ADD COLUMN x text CHECK (length(x) > 1) NOT NULL")).toBe(true);
+    expect(unsafeColumnAddition("ALTER TABLE t ADD COLUMN x text NOT NULL, ADD COLUMN y text DEFAULT 'ok'")).toBe(true);
+    expect(unsafeColumnAddition("ALTER TABLE t ADD COLUMN x text NOT NULL DEFAULT 'ok'")).toBe(false);
+  });
 
   test("no ADD COLUMN ... NOT NULL without a DEFAULT", () => {
     expect(

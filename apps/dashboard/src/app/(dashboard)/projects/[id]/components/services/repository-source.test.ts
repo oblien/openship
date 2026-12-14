@@ -43,6 +43,7 @@ describe("repository service build fields", () => {
         rootDirectory: "deploy",
       }),
     ).toEqual({
+      provider: "github",
       owner: "example",
       repo: "repo",
       branch: "feature/api",
@@ -61,4 +62,10 @@ describe("repository service build fields", () => {
       serviceRepositorySource({ gitOwner: "example", gitRepo: "repo", gitProvider: "release" }),
     ).toBeNull();
   });
+});
+
+
+it("retains the project's server identity for repository browsing", () => {
+  expect(serviceRepositorySource({ gitOwner: "example", gitRepo: "platform", serverId: "saved-server" }))
+    .toMatchObject({ owner: "example", repo: "platform", serverId: "saved-server" });
 });

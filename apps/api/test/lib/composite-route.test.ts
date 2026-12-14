@@ -35,6 +35,25 @@ describe("deriveBackendPrefix", () => {
 });
 
 describe("planCompositeRoute", () => {
+  it("keeps the operator's upstream ports without composing an OpenShip vhost", () => {
+    const hostname = "frontend.example.com";
+    const services = [
+      { ...web, exposed: true, exposedPort: "8080", domainType: "custom", customDomain: hostname },
+      { ...api, exposed: false, exposedPort: "3000" },
+    ];
+    const domain = { hostname, serviceId: web.id, operatorManagedOrigin: true, externalIngress: true };
+    expect(planCompositeRoute(services, { domainByHostname: new Map([[hostname, domain]]) })).toBeNull();
+    const ports = collectComposeRoutePortDemands({
+      project: { id: "private", slug: "private" } as never,
+      services: services as never,
+      domainRows: [domain] as never,
+      runtimeName: "docker",
+      usesManagedRouting: false,
+    });
+    expect(ports.get(api.id)).toEqual(new Set([3000]));
+    expect(ports.get(web.id)).toEqual(new Set([8080]));
+  });
+
   it("composes exactly one static frontend + one server backend", () => {
     const plan = planCompositeRoute([web, api]);
     expect(plan).toEqual({ frontendServiceId: "web", backendServiceId: "api", backendPathPrefix: "/api/" });
@@ -81,6 +100,15 @@ describe("buildCompositeRegistration", () => {
   const resolveTargetUrl = (id: string) => targets[id] ?? null;
   const resolveDomain = (id: string) =>
     id === "web" ? { hostname: "app.opsh.io", isCustomDomain: false } : null;
+
+  it.each([true, false])("carries the static fallback policy in a composite: %s", (spaFallback) => {
+    const out = buildCompositeRegistration({ services: [web, api], resolveTargetUrl, resolveDomain,
+      resolveStaticRoot: id => id === "web" ? "/opt/openship/site" : null,
+      routingConfig: { spaFallback },
+    });
+    expect(out?.register.spaFallback).toBe(spaFallback);
+    expect(out?.register.proxyLocations).toEqual([{ pathPrefix: "/api/", targetUrl: targets.api }]);
+  });
 
   it("builds a single-domain register: frontend at /, backend at /api (default)", () => {
     const out = buildCompositeRegistration({ services: [web, api], resolveTargetUrl, resolveDomain });

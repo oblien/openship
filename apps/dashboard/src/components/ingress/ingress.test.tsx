@@ -6,7 +6,7 @@ import { getCredentialProvider } from "@repo/core";
 import { I18nProvider } from "@/components/i18n-provider";
 import { IngressConnectForm } from "./IngressConnectForm";
 import { ServerIngressCard } from "./ServerIngressCard";
-import { DomainIngressMenu } from "./DomainIngressSettings";
+import { DomainIngressMenu, IngressDestinationNotice } from "./DomainIngressSettings";
 const h = vi.hoisted(() => ({
   org: "org",
   list: vi.fn(),
@@ -147,7 +147,11 @@ describe("Cloudflare setup UI", () => {
     await act(async () => document.getElementById(l.htmlFor)!.click());
     await flush();
     await click("Add credential");
-    expect(host.querySelector('input[type="password"]')).not.toBeNull();
+    const tokenLabel = [...host.querySelectorAll("label")].find(
+      (element) => element.textContent?.trim() === "API token",
+    );
+    expect(tokenLabel).toBeDefined();
+    expect(document.getElementById(tokenLabel!.htmlFor)).toBeInstanceOf(HTMLInputElement);
     expect(host.textContent).toContain("Cloudflare Tunnel Edit");
     expect(h.connect).not.toHaveBeenCalled();
   });
@@ -158,6 +162,11 @@ describe("Cloudflare setup UI", () => {
     expect(host.textContent).not.toContain("Connect a named tunnel");
     await click("Refresh status");
     expect(host.textContent).toContain("Connect a named tunnel");
+  });
+  it("names the default tunnel that supplies credentials when adding a domain", async () => {
+    h.list.mockResolvedValue([connection]);
+    await render(<IngressDestinationNotice serverId="server" />);
+    expect(host.textContent).toContain("Cloudflare credential saved with Existing");
   });
   it("does not re-enable Access on an explicitly unprotected hostname", async () => {
     const editRoute = vi.fn();
@@ -206,6 +215,7 @@ describe("Cloudflare setup UI", () => {
     const modal = document.querySelector('[role="dialog"]')!;
     expect(modal.textContent).toContain("app.example.test");
     expect(modal.textContent).toContain("DNS already points elsewhere");
+    expect(modal.textContent).toContain("Cloudflare credential saved with Existing");
     expect(modal.querySelector('[role="switch"]')?.getAttribute("aria-checked")).toBe("false");
     await click("Retry setup", modal);
     expect(h.setDomain).toHaveBeenCalledWith({

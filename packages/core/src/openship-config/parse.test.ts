@@ -462,6 +462,36 @@ describe("parseOpenshipConfig", () => {
       expect(config?.readiness?.enabled).toBe(true);
       expect(config?.services?.[0]?.healthcheck?.test).toBe("pg_isready");
     });
+
+    it("normalizes whitespace around compose durations and bare seconds for healthcheck timings", () => {
+      const { config, errors } = parseOpenshipConfig({
+        services: [
+          {
+            name: "db",
+            image: "postgres:16",
+            healthcheck: { test: "pg_isready", interval: " 10s ", timeout: "\t1m30s", startPeriod: "30 " },
+          },
+        ],
+      });
+      expect(errors).toEqual([]);
+      expect(config?.services?.[0]?.healthcheck).toMatchObject({
+        interval: "10s",
+        timeout: "1m30s",
+        startPeriod: "30",
+      });
+    });
+
+    // The runtime treats an unreadable duration as unset, so these used to fall
+    // back to Docker's defaults while `openship config validate` passed.
+    it.each(["interval", "timeout", "startPeriod"])("rejects a healthcheck %s the runtime can't read", (field) => {
+      for (const value of ["30 seconds", "5sec", "1m30", "soon", " "]) {
+        const { config, errors } = parseOpenshipConfig({
+          services: [{ name: "db", image: "postgres:16", healthcheck: { test: "pg_isready", [field]: value } }],
+        });
+        expect(errors.some((e) => e.startsWith(`services[0].healthcheck.${field}:`)), value).toBe(true);
+        expect((config?.services?.[0]?.healthcheck as Record<string, unknown> | undefined)?.[field]).toBeUndefined();
+      }
+    });
   });
 
   describe("roles (#935)", () => {
@@ -849,5 +879,17 @@ describe("automatic deploy path overrides", () => {
       [],
     ])
       expect(parseOpenshipConfig({ autoDeployPaths }).errors.length).toBeGreaterThan(0);
+  });
+});
+
+
+describe("routes.spaFallback", () => {
+  it.each([true, false])("preserves %s", (spaFallback) => {
+    const { config, errors } = parseOpenshipConfig({ routes: { spaFallback } });
+    expect(errors).toEqual([]);
+    expect(config?.routes?.spaFallback).toBe(spaFallback);
+  });
+  it("rejects a non-boolean setting", () => {
+    expect(parseOpenshipConfig({ routes: { spaFallback: "false" } }).errors).toContain("routes.spaFallback: must be a boolean");
   });
 });

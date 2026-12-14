@@ -4,8 +4,7 @@ import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics"
 import { Icon as UiIcon } from "@repo/ui/icons";
 
 /**
- * Manage a TEAM workspace (owner-only): rename it, pause every project to
- * come back later, or delete it.
+ * Manage a team workspace (owner-only): pause its projects or delete it.
  *
  * Delete is deliberate + real: deleting the org alone would CASCADE-wipe the
  * project rows while leaving live containers / edge routes orphaned. So the
@@ -15,6 +14,7 @@ import { Icon as UiIcon } from "@repo/ui/icons";
  */
 
 import { useCallback, useEffect, useState } from "react";
+import { projectLifecycleCapabilities } from "@repo/core";
 import { authClient } from "@/lib/auth-client";
 import { projectsApi, getApiErrorMessage } from "@/lib/api";
 import { useToast } from "@/context/ToastContext";
@@ -23,7 +23,6 @@ import { useI18n, interpolate } from "@/components/i18n-provider";
 // Module-level (see TeamTab for the Better Auth Proxy-dep explanation).
 const orgClient = (authClient as unknown as {
   organization: {
-    update: (opts: { organizationId: string; data: { name?: string } }) => Promise<{ error?: { message?: string } }>;
     delete: (opts: { organizationId: string }) => Promise<{ error?: { message?: string; code?: string } }>;
   };
 }).organization;
@@ -32,14 +31,13 @@ interface WsProject {
   id: string;
   name: string;
   enabled: boolean;
+  supportsPause: boolean;
 }
 
 interface WorkspaceManageModalProps {
   organizationId: string;
   organizationName: string;
   onClose: () => void;
-  /** Renamed in place — parent refreshes its labels. */
-  onRenamed: (name: string) => void;
   /** Workspace deleted — parent switches to the personal workspace + reloads. */
   onDeleted: () => void;
 }
@@ -48,15 +46,12 @@ export function WorkspaceManageModal({
   organizationId,
   organizationName,
   onClose,
-  onRenamed,
   onDeleted,
 }: WorkspaceManageModalProps) {
   const { showToast } = useToast();
   const { t } = useI18n();
   const m = t.settings.team.workspace.manage;
 
-  const [name, setName] = useState(organizationName);
-  const [renaming, setRenaming] = useState(false);
   const [projects, setProjects] = useState<WsProject[]>([]);
   const [loadingProjects, setLoadingProjects] = useState(true);
   const [pausing, setPausing] = useState(false);
@@ -68,10 +63,11 @@ export function WorkspaceManageModal({
     setLoadingProjects(true);
     try {
       const res = await projectsApi.getHome();
-      const list = (res.projects ?? []).map((p: { id: string; name: string; enabled?: boolean }) => ({
+      const list = (res.projects ?? []).map((p: { id: string; name: string; enabled?: boolean; awsRelease?: unknown; activeDeploymentId?: string | null; deployTarget?: string | null }) => ({
         id: String(p.id),
         name: p.name,
         enabled: p.enabled !== false,
+        supportsPause: projectLifecycleCapabilities(p).toggle,
       }));
       setProjects(list);
     } catch (diagnosticFailure) {
@@ -86,30 +82,11 @@ export function WorkspaceManageModal({
     void loadProjects();
   }, [loadProjects]);
 
-  const busy = renaming || pausing || deleting;
-
-  const handleRename = async () => {
-    const next = name.trim();
-    if (!next || next === organizationName) return;
-    setRenaming(true);
-    try {
-      const res = await orgClient.update({ organizationId, data: { name: next } });
-      if (res.error) {
-        showToast(res.error.message ?? m.toastRenameFailed, "error", t.settings.common.toast.team);
-        return;
-      }
-      showToast(m.toastRenamed, "success", t.settings.common.toast.team);
-      onRenamed(next);
-    } catch (err) {
-      showToast(getApiErrorMessage(err, m.toastRenameFailed), "error", t.settings.common.toast.team);
-    } finally {
-      setRenaming(false);
-    }
-  };
+  const busy = pausing || deleting;
 
   const handlePauseAll = async () => {
     const running = projects.filter((p) => p.enabled);
-    if (running.length === 0) return;
+    if (running.length === 0 || running.some(p => !p.supportsPause)) return;
     setPausing(true);
     let failed = 0;
     for (const p of running) {
@@ -176,6 +153,7 @@ export function WorkspaceManageModal({
   };
 
   const runningCount = projects.filter((p) => p.enabled).length;
+  const pauseUnavailable = projects.some(p => p.enabled && !p.supportsPause);
 
   return (
     <div
@@ -199,27 +177,6 @@ export function WorkspaceManageModal({
         </div>
 
         <div className="max-h-[calc(90vh-64px)] space-y-6 overflow-y-auto p-6">
-          {/* Rename */}
-          <div>
-            <label className="mb-1.5 block text-xs font-medium text-muted-foreground">{m.nameLabel}</label>
-            <div className="flex gap-2">
-              <input
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                className="min-w-0 flex-1 rounded-xl border border-border/60 bg-background px-3 py-2 text-sm text-foreground outline-none focus:border-primary/50"
-              />
-              <button
-                type="button"
-                onClick={handleRename}
-                disabled={busy || !name.trim() || name.trim() === organizationName}
-                className="inline-flex shrink-0 items-center gap-2 rounded-xl bg-muted/60 px-4 py-2 text-sm font-medium text-foreground transition-colors hover:bg-muted disabled:opacity-50"
-              >
-                {renaming ? <UiIcon name="spinner" className="size-4 animate-spin" /> : <UiIcon name="edit" className="size-4" />}
-                {m.rename}
-              </button>
-            </div>
-          </div>
-
           {/* Projects */}
           <div>
             <p className="mb-2 text-xs font-medium text-muted-foreground">
@@ -258,12 +215,12 @@ export function WorkspaceManageModal({
             <div className="flex items-start justify-between gap-4">
               <div className="min-w-0">
                 <p className="text-sm font-medium text-foreground">{m.pauseTitle}</p>
-                <p className="mt-0.5 text-xs text-muted-foreground">{m.pauseBody}</p>
+                <p className="mt-0.5 text-xs text-muted-foreground">{pauseUnavailable ? m.pauseManagedUnavailable : m.pauseBody}</p>
               </div>
               <button
                 type="button"
                 onClick={handlePauseAll}
-                disabled={busy || runningCount === 0}
+                disabled={busy || runningCount === 0 || pauseUnavailable}
                 className="inline-flex shrink-0 items-center gap-2 rounded-xl border border-border/60 bg-background px-3 py-2 text-sm font-medium text-foreground transition-colors hover:bg-muted/50 disabled:opacity-50"
               >
                 {pausing ? <UiIcon name="spinner" className="size-4 animate-spin" /> : <UiIcon name="square" className="size-4" />}

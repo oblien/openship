@@ -1,6 +1,9 @@
 import "../mail/_setup-env";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+// This suite isolates project repositories; no auth database is available.
+vi.mock("@repo/platform/engine/lib/auth", () => ({ auth: {} }));
+
 /**
  * projects/ensure must persist the compose services it is handed (#334).
  *
@@ -293,6 +296,22 @@ describe("ensureProject compose services — masked env", () => {
       "proj_1",
       [expect.objectContaining({ environment: { DB_PASSWORD: "from-row" } })],
       { composeAuthoritative: true },
+    );
+  });
+
+  it("preserves masked build arguments on a Git-backed draft without replacing the source baseline", async () => {
+    projectRepo.findById.mockResolvedValue({ ...existingProject, gitOwner: "acme", gitRepo: "site" });
+    serviceRepo.listByProject.mockResolvedValue([
+      { name: "api", kind: "compose", buildArgs: { CHANNEL: "${CHANNEL:-stable}" } },
+    ]);
+    await ensureProject({
+      projectId: "proj_1", name: "my-stack",
+      services: [{ name: "api", build: ".", buildArgs: { CHANNEL: ENV_MASK, UNKNOWN: ENV_MASK } }],
+    } as any, "org_1");
+    expect(serviceRepo.syncFromCompose).toHaveBeenCalledWith(
+      "proj_1",
+      [expect.objectContaining({ buildArgs: { CHANNEL: "${CHANNEL:-stable}" } })],
+      { composeAuthoritative: false },
     );
   });
 

@@ -10,10 +10,8 @@
  * lines already folded in — so the failure is diagnosable from the deployment
  * record instead of needing an SSH round-trip to the box.
  *
- * Advisory about ITS OWN failures, decisive about the workload's: a runtime that
- * can't be sampled (no probe, unreachable host) yields NO finding, so an
- * unverifiable deploy behaves exactly as it did before this existed. Only a
- * conclusive reading fails a service.
+ * An unavailable inspection yields no finding. Callers use onUnverified to
+ * withhold a pending route switch or warn about an already published service.
  */
 
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
@@ -125,7 +123,15 @@ export async function verifyDeployedContainers(
       let verdict: StabilityVerdict;
       try {
         verdict = await watchContainerStability(
-          { sample: () => sampler(target.containerId) },
+          {
+            sample: () => sampler(target.containerId),
+            onPending: (sample, elapsedMs, remainingMs) => logger.log(
+              `Waiting for "${target.serviceName}" startup verification: ${sample.state}, ` +
+                `health ${sample.health ?? "not configured"}, restarts ${sample.restartCount} ` +
+                `(${Math.floor(elapsedMs / 1000)}s observed, ${Math.ceil(remainingMs / 1000)}s remaining).\n`,
+              "info", { serviceName: target.serviceName, serviceId: target.serviceId },
+            ),
+          },
           {
             windowMs,
             pollMs,
@@ -138,11 +144,10 @@ export async function verifyDeployedContainers(
         );
       } catch (err) {
         observeCaughtError(err, "platform/engine/modules/deployments/stability-audit.service");
-        // Couldn't read the runtime (dropped SSH channel, daemon hiccup). That
-        // is a gap in OUR knowledge, not a failed workload — say so and leave
-        // the service's status exactly as the deploy set it.
+        // Leave the decision to the caller. A pre-route gate can still
+        // withhold publication when the runtime cannot be inspected.
         const detail = `Couldn't verify "${target.serviceName}" stayed up (${safeErrorMessage(err)})`;
-        logger.log(`${detail} — leaving its deploy result unchanged.\n`, "warn", {
+        logger.log(`${detail}.\n`, "warn", {
           serviceName: target.serviceName,
         });
         opts?.onUnverified?.(detail);

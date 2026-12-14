@@ -43,7 +43,6 @@ export default function SignaturesPage() {
   async function onSave() {
     try {
       const result = await save.mutateAsync({
-        ...data?.settings,
         signature: sanitizeSignatureHtml(htmlMode ? htmlInput : (editor?.getHTML() ?? "")),
         signatureEnabled: enabled,
       });
@@ -87,7 +86,7 @@ export default function SignaturesPage() {
         <Label htmlFor="signature-editor-type">{m["pages.settings.signatures.editorType"]()}</Label>
         <select
           id="signature-editor-type"
-          className="bg-background rounded-md border p-2"
+          className="bg-muted/60 rounded-xl p-2"
           value={htmlMode ? "html" : "rich"}
           disabled={!data || save.isPending}
           onChange={(event) => {
@@ -127,7 +126,7 @@ export default function SignaturesPage() {
             <EditorContent
               editor={editor}
               aria-labelledby="signature-content-label"
-              className="min-h-32 rounded-lg border p-4"
+              className="min-h-32 rounded-xl bg-muted/40 p-4"
             />
           </>
         )}
@@ -135,7 +134,7 @@ export default function SignaturesPage() {
       <div className="space-y-3">
         <h2 className="font-medium">{m["pages.settings.signatures.signaturePreview"]()}</h2>
         <div
-          className="prose dark:prose-invert max-w-full rounded-lg border p-4"
+          className="prose dark:prose-invert max-w-full rounded-xl bg-muted/40 p-4"
           dangerouslySetInnerHTML={{ __html: preview }}
         />
       </div>

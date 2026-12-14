@@ -3,6 +3,43 @@
 Backup policies define the source, destination, capture method, triggers and retention.
 The dashboard, HTTP API and SDK use the same engine operations and worker lifecycle.
 
+## Set up managed backup storage
+
+Open **Backups → Add Destination**, or use **Add Destination** on a connected
+cloud account. Select Amazon S3 or Cloudflare R2, confirm the account and choose
+**Create destination**. An organization admin with permission to manage workspace
+settings can create storage. OpenShip creates a private bucket, writes a small
+probe, reads it back and deletes it before saving the destination. The provider
+bills the connected account for usage.
+
+- **Amazon S3** uses the account’s default region unless you choose another.
+  Older restricted AWS roles may need the updated OpenShip role template for S3 access.
+- **Cloudflare R2** uses automatic location selection. Activate R2 and connect an
+  API token with Workers R2 Storage Write and the Cloudflare account ID. An R2-only
+  connection can operate independently of DNS and Workers deployments.
+
+Each connection has one managed destination per region. Retrying setup checks
+the same bucket. Backup, restore and retention jobs use short-lived credentials
+scoped to that bucket. Changing the destination name or choosing it as default
+leaves its storage address unchanged. A default preselects storage in the policy
+editor. Choose a schedule or run a backup to start capturing data.
+
+When you replace a connection’s credentials, OpenShip tests writing, reading
+and deleting a small probe in each linked bucket before saving the change.
+If any test fails, the saved credentials stay in place.
+
+Before retiring storage, move active policies and Actions workflows to another
+destination. Allow retention and artifact cleanup to finish. Deleting a policy
+stops its retention schedule and keeps its saved backups. Those backups still
+require the original destination for restores and block its removal.
+Disconnecting an account requires removing its destinations first.
+Removing a destination leaves the bucket and its contents in the cloud account.
+A failed setup after bucket creation can also leave the bucket there for retry.
+
+Use manual setup for an existing S3-compatible bucket, SFTP or a registered
+server. Independent cluster storage and database agents need persistent S3
+credentials, so select a manually configured S3 destination for those agents.
+
 ## Start a backup
 
 Choose **Back up now** in a project's Backups tab, a service's Backup tab, or the
@@ -45,6 +82,54 @@ snapshots include the saved finish time and byte count. Reads do not overlap, an
 completion or disconnect removes the subscription and timer. The dashboard ticks
 elapsed time independently, updates history in place, and shows the current phase
 and transferred bytes without inventing a percentage for an unknown capture size.
+
+## Mail-server backups and migration
+
+Use **Emails → server → Backup** for mail data. It uses the same destinations,
+workers, integrity checks, retention and restore confirmation as other backups.
+New policies include message data and keys by default. Existing policies retain
+explicit exclusions; review them before relying on a backup for disaster recovery.
+
+The archive contains the complete `vmail` database schema and rows, including
+aliases, forwards, mailing lists, BCC/relay rules, quotas, and `mail_app` settings.
+The mail stack's `amavisd`, `iredapd` and `fail2ban` PostgreSQL databases are included
+when present. It never dumps unrelated databases or cluster-wide role passwords.
+With message data enabled it also captures the whole `/var/vmail` tree, Postfix's
+queued messages, and Amavis quarantine/filter data. With keys enabled it includes
+DKIM private keys and portable mail-server state, including managed mailbox and
+outbound-relay credentials. These are secrets: protect access to the destination.
+Mailbox stores must use the managed `/var/vmail` root, including bind mounts or a
+symlink at that root. A different configured root is refused before pausing mail,
+rather than reporting a full backup that omitted it.
+
+Full captures pause Postfix, Dovecot, Amavis and iRedAPD while copying the snapshot.
+Allow a maintenance window proportional to message volume and destination speed.
+Previously running daemons resume when capture succeeds or fails; daemons already
+stopped are not started. Bare installs use the existing local command transport;
+remote servers use the same flow over SSH. Local workload execution remains
+forbidden on a SaaS controller.
+
+**Restore** replaces the current server's data. **Migrate** restores to another
+registered, installed mail server with the **same primary domain**. Prepare that
+server first with a compatible PostgreSQL/mail version and the mail database roles;
+restoring does not install an operating system or daemons. The destination's engine,
+TLS installation and database-role credentials stay authoritative. Restored mailbox
+and relay credentials are encrypted for the destination controller. DKIM/DNS/relay
+setup uses the same operations as normal mail administration. The target registration
+is updated, while DNS and PTR acknowledgement is cleared for review before cutover.
+Moving mail does not automatically repoint public DNS or the instance SMTP settings.
+
+Each PostgreSQL database restores in a transaction. The complete operation spans
+multiple databases and filesystem stores, so it is not one atomic transaction.
+If a write or configuration recovery fails, the restore reports failure and leaves
+mail stopped for review/retry. Cancellation also stops the active restore command.
+Private staging files are removed after normal success/failure cleanup.
+
+Legacy archives keep their recorded restore command and their original contents;
+an old archive cannot recover messages, tables or state it never captured. Take a
+new full backup after updating. Settings → Instance export remains a control-plane
+export and does **not** include mailbox payloads by default; use the mail archive
+for mail recovery rather than treating an instance JSON export as a message backup.
 
 ## Global backup pages
 
@@ -173,6 +258,18 @@ Volume restores stop the writer and replace the volume contents. Files-and-folde
 restores merge by default, unless the policy explicitly requests clearing a safe
 target directory. Logical database restores execute through the running database.
 Runtime access and stop failures abort before the restore can replace data.
+
+Docker volume and bind restores receive and validate the complete archive in a
+temporary volume on the destination daemon before mounting the target for writes.
+A disconnected source, failed decompressor or truncated archive leaves existing
+contents untouched. The destination's received byte count must also match the source.
+The receipt uses Openship's bounded container logs independently of the daemon's
+default logging driver. Upload inactivity is checked until EOF; local validation
+and extraction then remain covered by the overall restore deadline and cancellation.
+Allow free disk space for the compressed and uncompressed archive in addition
+to the restored data. The temporary volume is removed after success or failure.
+Extraction itself is not transactional: a disk failure or cancellation after it
+starts can leave partial data, and the failed restore remains stopped for review.
 
 Only one restore can apply to a project or mail server at a time. Project services
 share this restriction because they may share volumes. Mail migrations reserve the

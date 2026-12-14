@@ -4,7 +4,7 @@ import { monthlyCloudBilling } from "../../helpers/monthly-cloud-offer";
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 import { createHmac, randomUUID } from "node:crypto";
 import { Hono } from "hono";
-import type { OblienSubscription, OblienPlanChange, OblienPlanChangeQuote, OblienPlanChangeInput } from "@repo/platform/engine/lib/oblien-billing-api";
+import { oblienEntitlementSchema, type OblienSubscription, type OblienPlanChange, type OblienPlanChangeQuote, type OblienPlanChangeInput } from "@repo/platform/engine/lib/oblien-billing-api";
 
 const h = vi.hoisted(() => ({
   client: {} as any,
@@ -66,6 +66,7 @@ import { handleApiError } from "../../../src/middleware/error-handler";
 import { scanRoutes } from "../../../src/lib/route-scanner";
 import { ensureCloudDockerWorkspace } from "@repo/platform/engine/lib/cloud-docker-workspace";
 import { ensureNamespace } from "@repo/platform/engine/lib/openship-cloud";
+import { createTenantCloudAdmin } from "@repo/platform/engine/lib/cloud-tenant-admin";
 import { cloudBillingOwner } from "@repo/platform/engine/lib/cloud-workspace-scope";
 import { withCloudWorkspaceActivity } from "@repo/platform/engine/lib/cloud-workspace-lock";
 import { drainBackgroundWork } from "@repo/platform/engine/lib/background-work";
@@ -218,7 +219,7 @@ beforeEach(async () => {
         expiresAt: "2030-01-01T00:00:00Z",
       })),
     },
-    workspaces: {
+    vms: {
       create: vi.fn(async (input: any) => {
         const existing = [...vms.values()].find((vm) => vm.slug === input.slug);
         if (existing) return existing;
@@ -242,7 +243,7 @@ beforeEach(async () => {
         return vm;
       }),
       list: vi.fn(async () => ({
-        workspaces: [...vms.values()],
+        vms: [...vms.values()],
         total: vms.size,
         page: 1,
         limit: 100,
@@ -260,14 +261,16 @@ beforeEach(async () => {
       vms.delete(id);
       return { success: true };
     }),
-    workspace: (id: string) => ({
+    vm: (id: string) => ({
       id,
-      get: () => h.client.workspaces.get(id),
+      get: () => h.client.vms.get(id),
       lifecycle: { makePermanent: async () => {} },
+      apiAccess: { status: async () => ({ enabled: true }) },
+      network: { get: async () => ({ public_access: true }) },
       resources: { update: (input: any) => h.client.resize(id, input) },
       delete: () => h.client.delete(id),
       workloads: { list: async () => [] },
-      runtime: async () => ({}),
+      runtime: async () => ({ info: async () => ({ os: "linux" }) }),
       invalidateRuntime() {},
     }),
   };
@@ -433,7 +436,7 @@ describe("subscription-owned Cloud workspace lifecycle", () => {
     expect((await request("POST", `/${workspace.id}/ensure`, undefined, stranger)).status).toBe(
       404,
     );
-    expect(h.client.workspaces.create).not.toHaveBeenCalled();
+    expect(h.client.vms.create).not.toHaveBeenCalled();
     const invalid = await request("POST", "", {
       name: "Broken",
       mode: "shared",
@@ -468,7 +471,7 @@ describe("subscription-owned Cloud workspace lifecycle", () => {
     });
     expect(observed.isError).toBe(false);
     expect(JSON.parse(observed.content[0].text).managed.operation.status).toBe("succeeded");
-    expect(h.client.workspaces.create).toHaveBeenCalledTimes(1);
+    expect(h.client.vms.create).toHaveBeenCalledTimes(1);
 
     const outsider = await seedOwner();
     expect(
@@ -492,7 +495,7 @@ describe("subscription-owned Cloud workspace lifecycle", () => {
         })
       ).isError,
     ).toBe(true);
-    expect(h.client.workspaces.create).toHaveBeenCalledTimes(1);
+    expect(h.client.vms.create).toHaveBeenCalledTimes(1);
   });
   it("provisions on paid reconciliation and reuses one host across simultaneous project deployments", async () => {
     await syncOblienEntitlement(owner.orgId, { workspaceId: workspace.id });
@@ -512,7 +515,7 @@ describe("subscription-owned Cloud workspace lifecycle", () => {
     );
     expect(targets[0]?.workspaceId).toBe(targets[1]?.workspaceId);
     expect(targets.map((target) => target.ownerWorkspaceId)).toEqual([workspace.id, workspace.id]);
-    expect(h.client.workspaces.create).toHaveBeenCalledTimes(1);
+    expect(h.client.vms.create).toHaveBeenCalledTimes(1);
     expect(h.client.resize).not.toHaveBeenCalled();
     expect(vms.get(targets[0]!.workspaceId).resources).toMatchObject({
       cpus: 1,
@@ -524,6 +527,52 @@ describe("subscription-owned Cloud workspace lifecycle", () => {
       targets[0]?.workspaceId,
     );
     expect(h.client.delete).not.toHaveBeenCalled();
+  });
+  it("reuses the paid host through the renewal grace period without creating or resizing a VM", async () => {
+    const binding = await provision();
+    const project = await addProject("Renewing project");
+    const namespace = workspace.namespace!;
+    const subscription = subscriptions.get(namespace)!;
+    const previousStart = new Date(Date.now() - 30 * 86_400_000).toISOString();
+    const start = new Date(Date.now() - 15 * 60_000).toISOString();
+    const deadline = new Date(Date.now() + 45 * 60_000).toISOString();
+    const { entitlement } = monthlyCloudBilling(owner.orgId, namespace);
+    h.billing.getEntitlement.mockResolvedValue(oblienEntitlementSchema.parse({
+      ...entitlement, status: "canceled", computeCovered: false, periodStart: previousStart, periodEnd: start,
+      capacity: {
+        ...entitlement.capacity, capacity: subscription.offer!.capacity,
+        status: "expired", computeCovered: false, periodStart: previousStart, periodEnd: start,
+        renewalGrace: {
+          version: 1, state: "grace", eligible: true, namespace, contractId: entitlement.capacity!.id,
+          fundedPeriodId: "funded-period", startsAt: start, deadline, capabilities: { redeployExistingVm: true },
+        },
+      },
+    }));
+    subscriptions.set(namespace, {
+      ...subscription, periodStart: start, periodEnd: new Date(Date.now() + 30 * 86_400_000).toISOString(),
+    });
+    h.billing.getBalance.mockResolvedValue({ namespace, billingMode: "monthly", computeCovered: false, blocking: false });
+
+    expect(await ensureCloudDockerWorkspace({ organizationId: owner.orgId, projectId: project.id }))
+      .toMatchObject({ workspaceId: binding.workspaceId });
+    expect((await request("POST", `/${workspace.id}/ensure`)).status).toBe(202);
+    await drainBackgroundWork();
+    expect((await repos.cloudWorkspace.findById(workspace.id))?.operation?.status).toBe("succeeded");
+    h.client.pages = {
+      get: async () => ({ page: { namespace, source_vm_id: binding.workspaceId } }),
+      deploy: vi.fn(), enable: vi.fn(), create: vi.fn(),
+    };
+    const pages = createTenantCloudAdmin(owner.orgId, namespace, workspace.id).pages!;
+    const source = { vm_id: binding.workspaceId!, path: "/app/dist" };
+    await pages.deploy("existing-route", source);
+    await pages.enable("existing-route");
+    expect(h.client.pages.deploy).toHaveBeenCalledWith("existing-route", source);
+    expect(h.client.pages.enable).toHaveBeenCalledWith("existing-route");
+    await expect(pages.create({ ...source, name: "New page" })).rejects.toMatchObject({ code: "CLOUD_BILLING_BLOCKED" });
+    expect(h.client.pages.create).not.toHaveBeenCalled();
+    expect(h.client.vms.create).toHaveBeenCalledTimes(1);
+    expect(h.client.resize).not.toHaveBeenCalled();
+    await expect(assertCloudCanSpend(owner.orgId, workspace.id)).rejects.toMatchObject({ code: "CLOUD_BILLING_BLOCKED" });
   });
   it("creates projects through the public server selector and pins their Cloud owner", async () => {
     const sdk = await nativeShip();
@@ -544,7 +593,7 @@ describe("subscription-owned Cloud workspace lifecycle", () => {
     await expect(
       resolveSnapshotTarget(saved, { serverId: otherServer.id, deployTarget: "server" }),
     ).rejects.toMatchObject({ code: "CLOUD_WORKSPACE_TARGET_CONFLICT" });
-    expect(h.client.workspaces.create).not.toHaveBeenCalled();
+    expect(h.client.vms.create).not.toHaveBeenCalled();
   });
   it("places bare and Docker projects on managed servers without provisioning a second host", async () => {
     const sdk = await nativeShip();
@@ -557,7 +606,7 @@ describe("subscription-owned Cloud workspace lifecycle", () => {
     const docker = await sdk.projects.create({ name: "Docker app", serverId: selected.serverId });
     for (const project of [bare, docker])
       expect(await repos.project.findById(project.id)).toMatchObject({ serverId: selected.serverId, workspaceId: selected.id });
-    expect(h.client.workspaces.create).not.toHaveBeenCalled();
+    expect(h.client.vms.create).not.toHaveBeenCalled();
   });
   it("installs and previews catalog apps on the selected managed server without creating a project VM", async () => {
     subscribe("starter");
@@ -583,7 +632,7 @@ describe("subscription-owned Cloud workspace lifecycle", () => {
     await expect(
       stranger.apps.install({ templateId: "redis", serverId: server.id }),
     ).rejects.toMatchObject({ statusCode: 404 });
-    expect(h.client.workspaces.create).not.toHaveBeenCalled();
+    expect(h.client.vms.create).not.toHaveBeenCalled();
   });
   it("carries one managed server through source staging, scan and project creation", async () => {
     const sdk = await nativeShip();
@@ -614,15 +663,15 @@ describe("subscription-owned Cloud workspace lifecycle", () => {
       await expect(stranger.sources.scan(staged.sessionId)).rejects.toMatchObject({
         statusCode: 404,
       });
-      expect(h.client.workspaces.create).not.toHaveBeenCalled();
+      expect(h.client.vms.create).not.toHaveBeenCalled();
     } finally {
       const session = deleteFolderSession(staged.sessionId);
       if (session?.stagingDir) await rm(session.stagingDir, { recursive: true, force: true });
     }
   });
   it("recovers a lost provider create response with the same request and disk", async () => {
-    const create = h.client.workspaces.create.getMockImplementation()!;
-    h.client.workspaces.create.mockImplementationOnce(async (input: any) => {
+    const create = h.client.vms.create.getMockImplementation()!;
+    h.client.vms.create.mockImplementationOnce(async (input: any) => {
       await create(input);
       throw new Error("create response lost");
     });
@@ -642,13 +691,41 @@ describe("subscription-owned Cloud workspace lifecycle", () => {
     );
     expect(vms.size).toBe(1);
     expect(
-      new Set(h.client.workspaces.create.mock.calls.map(([input]: any[]) => input.idempotency_key))
+      new Set(h.client.vms.create.mock.calls.map(([input]: any[]) => input.idempotency_key))
         .size,
     ).toBe(1);
     expect(
       (await repos.cloudDockerWorkspace.find({ ownerWorkspaceId: workspace.id }, owner.orgId))
         ?.workspaceId,
     ).toBe([...vms.keys()][0]);
+  });
+  it("stops after three provisioning failures and durably escalates once without retrying the host", async () => {
+    h.client.vms.create.mockRejectedValue(new AppError("Hosts are temporarily at capacity", 503, "CLOUD_CAPACITY_UNAVAILABLE"));
+    expect((await request("POST", `/${workspace.id}/ensure`)).status).toBe(202);
+    await drainBackgroundWork();
+    const createTicket = vi.spyOn(repos.cloudSupport, "create").mockRejectedValueOnce(new Error("support database temporarily unavailable"));
+    for (let attempt = 1; attempt < 3; attempt++) {
+      const row = (await repos.cloudWorkspace.findById(workspace.id))!;
+      expect(row.operation).toMatchObject({ kind: "ensure", status: "queued", attempts: attempt });
+      await repos.cloudWorkspace.updateOperation(workspace.id, { ...row.operation!, nextAttemptAt: null }, row.operation!.id);
+      await processWorkspaceOperation(workspace.id);
+    }
+    const pending = (await repos.cloudWorkspace.findById(workspace.id))!;
+    expect(pending.operation).toMatchObject({ status: "failed", attempts: 3, support: { status: "pending" } });
+    expect(pending.operation?.nextAttemptAt).toBeNull();
+    expect(vms.size).toBe(0);
+    expect((await repos.cloudWorkspace.listPendingOperations()).map(row => row.id)).toContain(workspace.id);
+    await processWorkspaceOperation(workspace.id);
+    const stopped = (await repos.cloudWorkspace.findById(workspace.id))!;
+    expect(stopped.operation).toMatchObject({ status: "failed", attempts: 3, support: { status: "created" } });
+    const ticketId = stopped.operation!.support!.ticketId!;
+    expect(await repos.cloudSupport.find(ticketId)).toMatchObject({ status: "open", ownerUserId: owner.userId });
+    expect(await repos.cloudSupport.messages(ticketId)).toHaveLength(2);
+    await processWorkspaceOperation(workspace.id);
+    expect(h.client.vms.create).toHaveBeenCalledTimes(3);
+    expect(await repos.cloudSupport.messages(ticketId)).toHaveLength(2);
+    expect((await repos.cloudWorkspace.listPendingOperations()).map(row => row.id)).not.toContain(workspace.id);
+    createTicket.mockRestore();
   });
   it("reconciles signed duplicate billing events and a checkout poll into one subscribed host", async () => {
     const other = await repos.cloudWorkspace.create({
@@ -662,7 +739,8 @@ describe("subscription-owned Cloud workspace lifecycle", () => {
       event: "payment.succeeded",
       namespace: workspace.namespace,
       timestamp: new Date().toISOString(),
-      data: {},
+      data: { namespace: workspace.namespace, paymentId: "in_workspace_email_test", kind: "subscription",
+        amount: { unitAmount: 2400, currency: "usd" }, metadata: { openship_organization: owner.orgId } },
     });
     const signature = createHmac("sha256", "workspace-test-webhook-secret")
       .update(body)
@@ -678,7 +756,8 @@ describe("subscription-owned Cloud workspace lifecycle", () => {
         },
       });
     expect((await deliver("bad-signature")).status).toBe(401);
-    expect(h.client.workspaces.create).not.toHaveBeenCalled();
+    expect(h.client.vms.create).not.toHaveBeenCalled();
+    expect(await db.select().from(schema.cloudCustomerEmail).where(eq(schema.cloudCustomerEmail.organizationId, owner.orgId))).toEqual([]);
     h.billing.getCheckout.mockImplementation(async () => ({
       checkout: {
         id: "checkout-complete",
@@ -697,9 +776,11 @@ describe("subscription-owned Cloud workspace lifecycle", () => {
     ]);
     expect((result[0] as Response).status).toBe(200);
     expect((result[1] as Response).status).toBe(200);
+    expect((await db.select().from(schema.cloudCustomerEmail).where(eq(schema.cloudCustomerEmail.organizationId, owner.orgId)))
+      .map(mail => mail.kind).sort()).toEqual(["invoice", "purchase"]);
     expect(result[2]).toMatchObject({ fulfilled: true, creditsGranted: 0 });
     await drainBackgroundWork();
-    expect(h.client.workspaces.create).toHaveBeenCalledTimes(1);
+    expect(h.client.vms.create).toHaveBeenCalledTimes(1);
     expect((await repos.cloudWorkspace.findById(workspace.id))?.operation?.status).toBe(
       "succeeded",
     );
@@ -732,7 +813,7 @@ describe("subscription-owned Cloud workspace lifecycle", () => {
       await expect(client.resize(server.id, { revision: "a".repeat(64), confirmRestart: true, idempotencyKey: randomUUID() }))
         .rejects.toMatchObject({ code: "TOKEN_READ_ONLY" });
     }
-    expect(h.client.workspaces.create).not.toHaveBeenCalled();
+    expect(h.client.vms.create).not.toHaveBeenCalled();
   });
 
   it("recovers one draft and its server across concurrent native/HTTP creates and scopes retries by organization", async () => {
@@ -747,7 +828,7 @@ describe("subscription-owned Cloud workspace lifecycle", () => {
     const stranger = await seedOwner();
     const other = await (await clients(stranger))[0]!.createManaged(input);
     expect(other.id).not.toBe(created[0]!.id);
-    expect(h.client.workspaces.create).not.toHaveBeenCalled();
+    expect(h.client.vms.create).not.toHaveBeenCalled();
   });
 
   it("never recreates a deleted purchase identity or its old provider namespace", async () => {
@@ -759,14 +840,14 @@ describe("subscription-owned Cloud workspace lifecycle", () => {
     await expect(native!.createManaged(input)).rejects.toMatchObject({ code: "CLOUD_WORKSPACE_PURCHASE_REMOVED" });
     await expect(remote!.createManaged(input)).rejects.toMatchObject({ code: "CLOUD_WORKSPACE_PURCHASE_REMOVED" });
     expect(await repos.cloudWorkspace.findById(created.id)).toBeUndefined();
-    expect(h.client.workspaces.create).not.toHaveBeenCalled();
+    expect(h.client.vms.create).not.toHaveBeenCalled();
   });
   it("does not provision, stop or change the entitlement mirror when provider billing is unavailable", async () => {
     await syncOblienEntitlement(owner.orgId, { workspaceId: workspace.id });
     h.billing.getEntitlement.mockRejectedValue(new Error("Billing temporarily unavailable"));
     const response = await request("POST", `/${workspace.id}/ensure`);
     expect(response.status).toBe(500);
-    expect(h.client.workspaces.create).not.toHaveBeenCalled();
+    expect(h.client.vms.create).not.toHaveBeenCalled();
     expect(h.client.delete).not.toHaveBeenCalled();
     expect((await repos.cloudWorkspace.findById(workspace.id))?.subscriptionStatus).toBe("active");
   });
@@ -885,7 +966,7 @@ describe("subscription-owned Cloud workspace lifecycle", () => {
     expect((await request("POST", `/${workspace.id}/ensure`)).body.code).toBe(
       "CLOUD_SERVER_LINK_REQUIRED",
     );
-    expect(h.client.workspaces.create).not.toHaveBeenCalled();
+    expect(h.client.vms.create).not.toHaveBeenCalled();
   });
 });
 
@@ -1068,6 +1149,38 @@ describe("workspace payment and deletion races", () => {
       await drainBackgroundWork();
       expect(await repos.cloudWorkspace.findById(workspace.id)).toBeUndefined();
     });
+    it("cancels a lost checkout response by recovering the original identity internally", async () => {
+      const original = checkout();
+      const create = h.billing.createCheckout.getMockImplementation()!;
+      h.billing.createCheckout.mockImplementationOnce(async (input: any) => {
+        await create(input);
+        throw new Error("lost response");
+      });
+      await expect(purchase(original)).rejects.toThrow("lost response");
+      h.billing.getCatalog.mockResolvedValue({ reseller: { checkoutCancellation: true } });
+      const item = await selected();
+      expect(item).toMatchObject({ state: "unconfirmed", checkoutId: null, canCancel: true });
+      expect(h.billing.createCheckout).toHaveBeenCalledOnce();
+      expect(await remote().cancelCheckout({ workspaceId: workspace.id, id: item.id }))
+        .toMatchObject({ status: "expired", checkoutUrl: null });
+      expect(payments.size).toBe(1);
+      expect((await repos.cloudWorkspace.findById(workspace.id))!.pendingCheckouts).toEqual([]);
+      for (const [request] of h.billing.createCheckout.mock.calls) expect(request).toEqual(original);
+    });
+    it("keeps a payment completing during missing-identity recovery tracked for settlement", async () => {
+      const original = checkout();
+      const create = h.billing.createCheckout.getMockImplementation()!;
+      h.billing.createCheckout.mockImplementationOnce(async (input: any) => {
+        const result = await create(input);
+        Object.assign(payments.get(result.checkoutId)!, { status: "complete", paymentStatus: "paid" });
+        throw new Error("lost response");
+      });
+      await expect(purchase(original)).rejects.toThrow("lost response");
+      h.billing.getCatalog.mockResolvedValue({ reseller: { checkoutCancellation: true } });
+      expect(await remote().cancelCheckout(await action())).toMatchObject({ status: "processing" });
+      expect(h.billing.cancelCheckout).not.toHaveBeenCalled();
+      expect((await repos.cloudWorkspace.findById(workspace.id))!.pendingCheckouts).toHaveLength(1);
+    });
     it("lists all owned servers despite one unavailable payment and cancels only the selected server's checkout", async () => {
       const first = await purchase();
       const sibling = await repos.cloudWorkspace.create({ organizationId: owner.orgId, name: "Staging" });
@@ -1231,6 +1344,16 @@ describe("workspace payment and deletion races", () => {
       expect(scanRoutes(app).errors).toEqual([]);
     });
   });
+  it("resumes the exact same namespace purchase from a fresh portal link", async () => {
+    const original = checkout();
+    const changed = { ...original, idempotencyKey: "new-link", cancelUrl: "https://other.example" };
+    const payment = await purchase(original);
+    const saved = (await repos.cloudWorkspace.findById(workspace.id))!;
+    await expect(createTrackedWorkspaceCheckout(saved, changed, true)).rejects.toMatchObject({ code: "CLOUD_WORKSPACE_CHECKOUT_PENDING" });
+    await createTrackedWorkspaceCheckout(saved, { ...original, idempotencyKey: "new-link" }, true);
+    expect(h.billing.createCheckout).toHaveBeenLastCalledWith(original);
+    expect((await repos.cloudWorkspace.findById(workspace.id))!.pendingCheckouts).toEqual([{ request: original, checkoutId: payment.checkoutId }]);
+  });
   it("recovers a lost checkout response using the exact request and blocks deletion while payment can settle", async () => {
     const input = checkout();
     h.billing.createCheckout.mockRejectedValueOnce(
@@ -1255,6 +1378,7 @@ describe("workspace payment and deletion races", () => {
     ["invalid_offer", 400], ["invalid_redirect_url", 400], ["billing_redirect_not_allowed", 400],
     ["reseller_enterprise_required", 503], ["billing_offer_underfunded", 400],
     ["capacity_price_below_cost", 400], ["insufficient_redeemable_balance", 503],
+    ["capacity_checkout_limit", 429],
   ] as const)("does not strand a never-created checkout after %s rejection", async (providerCode, statusCode) => {
     h.billing.createCheckout.mockRejectedValueOnce(
       new OperationError("Invalid offer", statusCode, "OBLIEN_BILLING_ERROR", {
@@ -1692,7 +1816,7 @@ describe("managed server free-domain scope", () => {
     expect((await repos.domain.listByProject(id)).map(domain => domain.hostname)).toContain(`routed-${entry}.opsh.io`);
     expect(h.billing.getEntitlement).toHaveBeenCalled();
     expect(h.billing.getEntitlement.mock.calls.every(([namespace]: [string]) => namespace === workspace.namespace)).toBe(true);
-    expect(h.client.workspaces.create).not.toHaveBeenCalled();
+    expect(h.client.vms.create).not.toHaveBeenCalled();
   });
   it("uses the selected metered server's entitlement and allowance", async () => {
     subscribe("starter");
@@ -1715,7 +1839,7 @@ describe("managed server free-domain scope", () => {
     expect((await repos.service.listByProject(project.id))[0]?.domain).toBe("metered-service");
     expect(h.billing.getEntitlement).toHaveBeenCalled();
     expect(h.billing.getEntitlement.mock.calls.every(([namespace]: [string]) => namespace === workspace.namespace)).toBe(true);
-    expect(h.client.workspaces.create).not.toHaveBeenCalled();
+    expect(h.client.vms.create).not.toHaveBeenCalled();
   });
   it.each(["ensure", "update"] as const)("refuses excess free domains before %s changes an existing project's fields", async entry => {
     const sdk = await nativeShip();
@@ -1758,7 +1882,7 @@ describe("managed server free-domain scope", () => {
       envVars: {},
     })).rejects.toMatchObject({ code: "PLAN_UPGRADE_REQUIRED", reason: "free-subdomain-limit" });
     expect((await repos.deployment.listByProject(project.id)).rows).toEqual([]);
-    expect(h.client.workspaces.create).not.toHaveBeenCalled();
+    expect(h.client.vms.create).not.toHaveBeenCalled();
   });
   it("does not count dormant routes outside an exclusive service deployment", async () => {
     const project = await addProject("Exclusive routes");
@@ -1774,7 +1898,7 @@ describe("managed server free-domain scope", () => {
       envVars: {}, serviceIds: [selected.id], strictServiceScope: true,
     });
     expect(queued).toMatchObject({ status: "queued" });
-    expect(h.client.workspaces.create).not.toHaveBeenCalled();
+    expect(h.client.vms.create).not.toHaveBeenCalled();
   });
   it("keeps existing free routes editable when the server's allowance is full", async () => {
     const sdk = await nativeShip();
@@ -1810,7 +1934,7 @@ describe("managed server free-domain scope", () => {
     expect(await repos.service.findById(service.id)).toMatchObject({ domain: "routed-console-updated" });
     expect(h.billing.getEntitlement).toHaveBeenCalled();
     expect(h.billing.getEntitlement.mock.calls.every(([namespace]: [string]) => namespace === workspace.namespace)).toBe(true);
-    expect(h.client.workspaces.create).not.toHaveBeenCalled();
+    expect(h.client.vms.create).not.toHaveBeenCalled();
   });
   it("does not use a paid sibling's allowance or write a project for an unauthorized server", async () => {
     const sdk = await nativeShip();
@@ -1825,6 +1949,6 @@ describe("managed server free-domain scope", () => {
     await expect(sdk.projects.create({ ...input, serverId: foreignServer.id })).rejects.toMatchObject({ statusCode: 404 });
     expect((await repos.projectGroup.listByOrganization(owner.orgId, { page: 1, perPage: 1 })).total).toBe(0);
     expect(h.billing.getEntitlement).not.toHaveBeenCalled();
-    expect(h.client.workspaces.create).not.toHaveBeenCalled();
+    expect(h.client.vms.create).not.toHaveBeenCalled();
   });
 });

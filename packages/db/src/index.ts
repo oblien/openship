@@ -72,6 +72,7 @@ export {
   restoreDatabase,
   DUMP_FORMAT_VERSION,
   PkCollisionError,
+  RestoreSchemaError,
   ENCRYPTED_COLUMNS,
   EXCLUDED_TABLES,
   topoOrderedTables,
@@ -109,6 +110,7 @@ export {
   normalizeComposeRoutingFields,
   toComposeSpec,
   composeSpecsEqual,
+  composeValuesEqual,
   reconcileComposeSpec,
   unresolvedComposeEnvironmentKeys,
   composeSpecDiff,
@@ -151,6 +153,7 @@ export {
   type NewDnsCredential,
   type Credential,
   type NewCredential,
+  type ComputeDestination,
   type MailInboundRule,
   type NewMailInboundRule,
   type MailInboundScope,
@@ -293,3 +296,12 @@ export type { IngressConnection, IngressHostname } from "./repos/ingress.repo";
 export { createPullRequestPreviewRepo, type PullRequestPreview } from "./repos/pull-request-preview.repo";
 
 export type { AutomaticBuildCancellation } from "./repos/deployment.repo";
+
+export type { AssistantRow, AssistantOwner, AssistantConnectionRow } from "./repos/assistant.repo";
+export type { AssistantAutomationRow, AssistantAutomationRunRow } from "./repos/assistant-automations.repo";
+
+export type { ChatAppConnection, ChatAppIdentity, ChatAppThread, ChatAppReceipt } from "./repos/chat-apps.repo";
+
+export type { AssistantAgentRow } from "./repos/assistant-agents.repo";
+
+export type { MailChangeIntent, DedicatedMailOrder } from "./schema/managed-mail";

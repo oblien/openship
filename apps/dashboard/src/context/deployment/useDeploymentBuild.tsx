@@ -1,11 +1,29 @@
 "use client";
 
+import { useComposeReview } from "@/hooks/useComposeReview";
+import {
+  workerDraftReview,
+  pendingWorkerChange,
+  staleWorkerPreview,
+  workerSecretConflicts,
+} from "./worker-changes";
+import { draftSourceKey } from "./draft-source";
 import { serializeMonorepoApp } from "./monorepo-config";
 import { persistRouteProtectionDrafts, clearRouteProtectionDrafts } from "./route-protection-drafts";
 
 import { actionsApi } from "@/lib/api/actions";
 import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
 import type { IconName } from "@repo/ui/icons";
+import { deploymentRoutingIssue, selectedDeploymentDns, selectedHostingDomains } from "@/lib/deployment-dns";
+import {
+  cloudflareFrameworkIssue,
+  workerBuildMessages,
+  DEFAULT_GIT_PROVIDER,
+  hasProjectRepository,
+  isProviderManagedRelease,
+  projectDomainCapabilities,
+  type DeploymentVerification,
+} from "@repo/core";
 import { useState, useRef, useCallback, useEffect } from "react";
 import type { Terminal } from "@xterm/xterm";
 import { useToast } from "@/context/ToastContext";
@@ -14,19 +32,18 @@ import { useCloud } from "@/context/CloudContext";
 import { useCloudResourceKey } from "@/context/CloudResourceContext";
 import { canUseCloudConnection, usePlatform } from "@/context/PlatformContext";
 import { useModal } from "@/context/ModalContext";
-import { useGitHub } from "@/context/GitHubContext";
+import { useGit } from "@/context/GitContext";
 import type { BuildLog } from "@/utils/deploymentPhaseDetector";
 import { useBuildStream } from "@/hooks/useSSEConnection";
 import { deployApi, projectsApi, servicesApi } from "@/lib/api";
-import { serializeComposeService } from "./compose-service-payload";
+import { composeServiceSettingsChanges, serializeComposeService, serializeAwsComposeService, snapshotComposeServices } from "./compose-service-payload";
+import { awsComposeDraftIssue } from "./aws/compose";
 import { serviceEnvironmentChanges } from "@/lib/service-environment-editor";
 import { randomUUID } from "@/lib/random-uuid";
 import { redirectPayloadFields } from "@/lib/public-endpoint-payload";
 import { invalidateProjectCaches } from "@/hooks/useProjectEndpoints";
 import { refreshSecurityAfterDeployment } from "@/components/updates/useUpdates";
 import { ApiError, getActiveOrganizationId, getApiErrorMessage } from "@/lib/api/client";
-import { DeployCredentialModal } from "@/components/deployments/DeployCredentialModal";
-import { useServerGitHubConnectModal } from "@/components/github/ServerGitHubConnect";
 import type { DeploymentConfig, DeploymentState, DeploymentStatus, ServiceDeployStatus } from "./types";
 import { syncActiveModeSnapshot } from "./mode-config";
 import {
@@ -35,13 +52,14 @@ import {
 } from "./env-payload";
 import { createProjectEnvEditState, type ProjectEnvDiff } from "@/lib/project-env-diff";
 import {
-  BUILD_PHASES,
   DEFAULT_CONFIG,
   INITIAL_STATE,
+  carryServiceIds,
   ensurePublicEndpoints,
-  resolveBuildElapsedMs,
   syncPublicEndpointState,
   usesServiceDeployment,
+  workerBuildIssue,
+  deploymentRouteSource,
   workloadOf,
 } from "./types";
 import {
@@ -61,7 +79,7 @@ const MAX_RENDERED_BUILD_LOGS = 2000;
 const BUILD_STATUS_POLL_MS = 3000;
 
 async function persistProjectEnvDiff(projectId: string, diff: ProjectEnvDiff | null) {
-  if (!diff || (diff.upserts.length === 0 && diff.deletes.length === 0)) return;
+  if (!diff || (diff.upserts.length === 0 && diff.deletes.length === 0 && !diff.envPhases)) return;
   await projectsApi.mergeEnv(projectId, {
     environment: "production",
     ...diff,
@@ -225,6 +243,7 @@ const STEPS: { label: string; icon: IconName }[] = [
   { label: "Installing", icon: "download" },
   { label: "Building", icon: "wrench" },
   { label: "Deploying", icon: "rocket" },
+  { label: "Verifying", icon: "shield-check" },
   { label: "Ready", icon: "check-circle" },
 ];
 
@@ -258,9 +277,14 @@ export function useDeploymentBuild(
   const cloudScope = useCloudResourceKey();
   const { baseDomain, selfHosted, deployMode } = usePlatform();
   const { showModal, hideModal } = useModal();
-  const openGithubConnect = useServerGitHubConnectModal();
-  const { installUrl, state: githubState } = useGitHub();
+  const { credentialRecovery } = useGit(
+    config.owner !== "local" && !config.isApp && !config.savedImagesOnly && !config.localPath && !config.uploadSessionId &&
+    hasProjectRepository({ gitProvider: config.gitProvider, gitOwner: config.owner, gitRepo: config.repo })
+      ? config.gitProvider ?? DEFAULT_GIT_PROVIDER
+      : undefined,
+  );
   const [state, setState] = useState<DeploymentState>(INITIAL_STATE);
+  const showComposeReview = useComposeReview(state.projectId || config.projectId);
   useEffect(() => {
     if (state.deploymentSuccess && state.projectId && state.deploymentId)
       void refreshSecurityAfterDeployment(cloudScope, state.projectId, state.deploymentId);
@@ -283,7 +307,11 @@ export function useDeploymentBuild(
   const settledBuildStatusRef = useRef<string | null>(null);
   const redeployRequestRef = useRef(false);
   const buildViewGenerationRef = useRef(0);
-  const ensuredDraftRef = useRef<{ key: string; id: string } | null>(null);
+  const ensuredDraftRef = useRef<{
+    key: string;
+    id: string;
+    workerDraft?: DeploymentConfig["cloudflareRelease"];
+  } | null>(null);
   /**
    * Deployment ids whose terminal state has already dropped the project cache.
    *
@@ -299,7 +327,6 @@ export function useDeploymentBuild(
   const terminalInvalidatedRef = useRef<Set<string>>(new Set());
   /** Wall-clock when each build phase (by step index) became current — used to
    *  derive live per-phase durations as the build advances. Reset per deploy. */
-  const phaseStartRef = useRef<Record<number, number>>({});
 
   // ── Derived ───────────────────────────────────────────────────────────────
 
@@ -309,9 +336,11 @@ export function useDeploymentBuild(
       ? "failed"
       : state.deploymentSuccess
         ? "ready"
-        : state.currentStepIndex >= 4
-          ? "deploying"
-          : "building";
+        : state.verification
+          ? "verifying"
+          : state.currentStepIndex >= 4
+            ? "deploying"
+            : "building";
 
   // ── Terminal helpers ──────────────────────────────────────────────────────
 
@@ -350,27 +379,18 @@ export function useDeploymentBuild(
 
   const handleSuccessMessage = useCallback((data?: any) => {
     const warningMessage = typeof data?.warningMessage === "string" ? data.warningMessage : "";
-    const now = Date.now();
-
     setState((prev) => {
-      // The final phase (deploy) completes via this success event, not a
-      // currentStep transition — finalize its live duration here.
-      const nextDurations = { ...prev.phaseDurations };
-      const id = BUILD_PHASES[prev.currentStepIndex]?.id;
-      const startedAt = phaseStartRef.current[prev.currentStepIndex];
-      if (id && startedAt != null && nextDurations[id] == null) {
-        nextDurations[id] = Math.max(0, now - startedAt);
-      }
       return {
         ...prev,
-        buildDurationMs: resolveBuildElapsedMs(prev, now),
         deploymentSuccess: true,
         deploymentFailed: false,
         deploymentCanceled: false,
         cancellationPending: false,
         pendingPrompt: null,
         currentProgress: 100,
-        currentStepIndex: 5,
+        currentStepIndex: 6,
+        verification: null,
+        publishedUrl: data?.publishedUrl ?? prev.publishedUrl,
         isDeploying: false,
         queue: null,
         failureMessage: "",
@@ -394,7 +414,6 @@ export function useDeploymentBuild(
         portCheck: data?.portCheck ?? prev.portCheck,
         screenshots: data?.screenshots || prev.screenshots,
         projectId: data?.project_id || prev.projectId,
-        phaseDurations: nextDurations,
       };
     });
 
@@ -424,7 +443,6 @@ export function useDeploymentBuild(
 
       setState((prev) => ({
         ...prev,
-        buildDurationMs: resolveBuildElapsedMs(prev, now),
         deploymentFailed: true,
         deploymentSuccess: false,
         deploymentCanceled: false,
@@ -453,30 +471,16 @@ export function useDeploymentBuild(
     [showToast],
   );
 
-  const handleProgressUpdate = useCallback((currentStep: number, progress: number) => {
-    const now = Date.now();
-    // Mark when this phase became current (first sighting wins; running +
-    // completed events for the same step share an index).
-    if (phaseStartRef.current[currentStep] == null) {
-      phaseStartRef.current[currentStep] = now;
-    }
+  const handleProgressUpdate = useCallback((currentStep: number, progress: number, verification?: DeploymentVerification, phaseDurations?: Record<string, number>) => {
     setState((prev) => {
-      // Finalize live durations for any phase we've advanced past.
-      let nextDurations = prev.phaseDurations;
-      for (let i = prev.currentStepIndex; i < currentStep; i++) {
-        const id = BUILD_PHASES[i]?.id;
-        const startedAt = phaseStartRef.current[i];
-        if (id && startedAt != null && nextDurations[id] == null) {
-          if (nextDurations === prev.phaseDurations) nextDurations = { ...prev.phaseDurations };
-          nextDurations[id] = Math.max(0, now - startedAt);
-        }
-      }
+      if (prev.deploymentSuccess || prev.deploymentFailed || prev.deploymentCanceled) return prev;
       return {
         ...prev,
         queue: null,
-        currentStepIndex: currentStep,
-        currentProgress: progress,
-        phaseDurations: nextDurations,
+        currentStepIndex: Math.max(prev.currentStepIndex, currentStep),
+        currentProgress: Math.max(prev.currentProgress, progress),
+        verification: verification ?? prev.verification,
+        phaseDurations: phaseDurations ? { ...prev.phaseDurations, ...phaseDurations } : prev.phaseDurations,
       };
     });
   }, []);
@@ -487,7 +491,6 @@ export function useDeploymentBuild(
 
     setState((prev) => ({
       ...prev,
-      buildDurationMs: resolveBuildElapsedMs(prev, now),
       deploymentCanceled: true,
       cancellationPending,
       deploymentFailed: false,
@@ -557,7 +560,7 @@ export function useDeploymentBuild(
         handleSuccessMessage(data);
         // A worker runs a container and streams logs like a web app; only a
         // static (edge-served files) deploy has no container to stream (#538).
-        if ((workloadOf(config.options) !== "static" || !!config.workspaceId)) {
+        if (!isProviderManagedRelease(config) && (workloadOf(config.options) !== "static" || !!config.workspaceId)) {
           canStreamContainer.current = true;
         }
         buildStream.disconnect();
@@ -578,6 +581,9 @@ export function useDeploymentBuild(
           },
         }));
       },
+      onBuildTiming: (id, start, duration) => setState(prev =>
+        prev.deploymentId === id && prev.buildDurationMs == null
+          ? { ...prev, buildStartedAt: start, buildDurationMs: duration } : prev),
       onServiceStatus: (svcStatus) => {
         setState((prev) => {
           const existing = prev.serviceStatuses.findIndex(
@@ -616,68 +622,31 @@ export function useDeploymentBuild(
 
   // ── Lifecycle ─────────────────────────────────────────────────────────────
 
-  // Single place that turns a github-credential error CODE into the
-  // DeployCredentialModal. Shared by every deploy entry point (startDeployment,
-  // redeploy) so "any required GitHub → the modal, never a bare toast" holds
-  // everywhere, and the choice→action wiring lives in ONE spot. Returns true
-  // when it opened the modal (caller then skips the toast).
+  // One shared recovery entry point; the selected provider owns credential UX.
   const maybeOpenCredentialModal = useCallback(
-    (
-      errorCode: string | null | undefined,
-      opts?: { trigger?: "preflight-fail" | "build-fail"; onResolved?: () => void },
-    ): boolean => {
-      const isCredential =
-        errorCode === "GITHUB_REMOTE_TOKEN_REQUIRED" ||
-        errorCode === "GITHUB_APP_INSTALLATION_REQUIRED" ||
-        errorCode === "GITHUB_CLI_REMOTE_BUILD_REJECTED" ||
-        errorCode === "GITHUB_TOKEN_REQUIRED";
-      if (!isCredential || !config.owner) return false;
-      // onResolved lets a caller retry the deploy after the user picks a fix
-      // (the build-progress page auto-redeploys); the pre-deploy gate leaves it
-      // undefined so the user re-clicks Deploy themselves.
-      const onResolved = opts?.onResolved;
+    (errorCode: string | null | undefined, opts?: { trigger?: "preflight-fail" | "build-fail"; onResolved?: () => void }): boolean => {
+      if (!errorCode || !credentialRecovery?.matches(errorCode) || !config.owner) return false;
       let modalId = "";
       modalId = showModal({
-        customContent: (
-          <DeployCredentialModal
-            trigger={opts?.trigger ?? "preflight-fail"}
-            owner={config.owner}
-            installUrl={installUrl ?? null}
-            projectId={config.projectId ?? null}
-            serverId={config.serverId ?? null}
-            deployTarget={config.deployTarget}
-            buildStrategy={config.buildStrategy}
-            selfHosted={selfHosted}
-            ghCliAvailable={!!githubState?.sources.ghCli.available}
-            onChoice={(choice) => {
-              hideModal(modalId);
-              if (choice.kind === "build-local") {
-                setConfig((prev) => ({ ...prev, buildStrategy: "local" }));
-                onResolved?.();
-              } else if (choice.kind === "install-app") {
-                onResolved?.();
-              } else if (choice.kind === "connect-server-github" && config.serverId) {
-                openGithubConnect(config.serverId, {
-                  onConnected:
-                    onResolved ??
-                    (() => showToast("GitHub connected — deploy again to continue.", "success", "GitHub")),
-                });
-              }
-            }}
-            onDismiss={() => hideModal(modalId)}
-          />
-        ),
+        customContent: credentialRecovery.render({
+          owner: config.owner, projectId: config.projectId, serverId: config.serverId,
+          deployTarget: config.deployTarget, buildStrategy: config.buildStrategy,
+          trigger: opts?.trigger ?? "preflight-fail", onResolved: opts?.onResolved,
+          onBuildLocal: () => setConfig(prev => ({ ...prev, buildStrategy: "local" })),
+          onDismiss: () => hideModal(modalId),
+        }),
         maxWidth: "640px",
       });
       return true;
     },
-    [config, installUrl, selfHosted, githubState, showModal, hideModal, openGithubConnect, setConfig, showToast],
+    [config, credentialRecovery, showModal, hideModal, setConfig],
   );
 
   const startDeployment = useCallback(async (
     overrides?: {
       /** Reuse the draft already created before a capacity refusal. */
       projectId?: string;
+      composeRevision?: string;
       runtimeMode?: DeploymentConfig["runtimeMode"];
       // Applied to THIS deploy's payload directly, bypassing async React state
       // — lets the clone-strategy gate flip build-local for the in-flight
@@ -688,12 +657,63 @@ export function useDeploymentBuild(
     },
   ): Promise<string | null> => {
     const saveConfigOnly = overrides?.saveConfigOnly === true;
+    const pending = pendingWorkerChange(config);
+    if (
+      (config.framework === "cloudflare-worker" &&
+        ((!saveConfigOnly && staleWorkerPreview(config)) ||
+          workerSecretConflicts(config).length > 0)) ||
+      (pending && (!pending.approved || saveConfigOnly))
+    ) {
+      showToast(
+        "Review and deploy the Worker configuration changes.",
+        "error",
+        "Cloudflare Workers",
+      );
+      return null;
+    }
+    const workerIssue = workerBuildIssue(config);
+    if (workerIssue) {
+      showToast(workerBuildMessages[workerIssue], "error", "Cloudflare Workers");
+      return null;
+    }
+    if (
+      config.framework === "cloudflare-worker" &&
+      (config.deployTarget !== "cloudflare" || !config.cloudflareRelease?.credentialId)
+    ) {
+      showToast(
+        "Choose a Cloudflare Workers account before continuing.",
+        "error",
+        "Cloudflare Workers",
+      );
+      return null;
+    }
+    if (config.deployTarget === "cloudflare") {
+      const issue = cloudflareFrameworkIssue(config.cloudflareRelease, config.framework);
+      if (issue) {
+        showToast(issue, "error", "Cloudflare Workers");
+        return null;
+      }
+    }
+    const compose = config.deployTarget === "aws" && config.awsRelease?.kind === "compose"
+      ? config.awsRelease.compose : undefined;
+    if (config.awsRelease?.kind === "compose") {
+      const issue = awsComposeDraftIssue(config);
+      if (issue || !compose?.confirmed) {
+        showToast(issue || "Review and confirm the AWS cost estimate before deploying.", "error", "AWS Compose");
+        return null;
+      }
+    }
+    const awsServices = compose && config.services.map(service => serializeAwsComposeService(service, compose));
+    const serviceInputs = awsServices ??
+      (usesServiceDeployment(config) ? config.services.map(serializeComposeService) : undefined);
     const isLocal = !!config.localPath;
     const isUpload = !!config.uploadSessionId;
     // A one-click app is a repo-less services project — no git/local source (its
     // prebuilt images are the source), so skip the git-completeness guard and the
     // git fields on ensure, exactly like local/upload.
-    const isSourceless = isLocal || isUpload || !!config.isApp;
+    const imageOnly = compose && !config.services.some(service => service.build) &&
+      (config.savedImagesOnly || !config.repo || !config.owner || !config.branch);
+    const isSourceless = isLocal || isUpload || !!config.isApp || !!imageOnly;
     if (!isSourceless && (!config.repo || !config.owner || !config.branch)) {
       showToast("Repository data is incomplete", "error", "Error");
       return null;
@@ -719,9 +739,20 @@ export function useDeploymentBuild(
       return null;
     }
 
+    const transfers = new Set(
+      pending?.change.secretActions
+        ?.filter((row) => row.action === "manage")
+        .map((row) => row.name),
+    );
+    // A newly reserved link has a project ID before this wizard has loaded
+    // its environment. Re-read it on retry and merge only submitted keys.
+    const loadEnvAfterEnsure =
+      !config.projectId ||
+      (!saveConfigOnly && !!config.workerDraft?.linkedWorker && config.projectEnvBaseline === null);
     const envPlan = planDeploymentEnvPersistence({
-      projectId: config.projectId,
+      projectId: loadEnvAfterEnsure ? undefined : config.projectId,
       envVars: config.envVars,
+      workerTransfers: transfers,
       baseline: config.projectEnvBaseline,
     });
     if (!envPlan.ok) {
@@ -731,13 +762,11 @@ export function useDeploymentBuild(
 
     lastErrorRef.current = null;
 
-    const localBuildStartedAt = new Date().toISOString();
     // Save-only (Edit from the Runtime page) persists config and stops — it
     // never builds, so skip resetting the build/progress state.
     if (!saveConfigOnly) {
       buildViewGenerationRef.current += 1;
       buildStream.disconnect();
-      phaseStartRef.current = {};
       settledBuildStatusRef.current = null;
       setState((prev) => ({
         ...prev,
@@ -747,7 +776,11 @@ export function useDeploymentBuild(
         buildLogs: [],
         currentProgress: 0,
         currentStepIndex: 0,
+        verification: null,
+        publishedUrl: null,
         phaseDurations: {},
+        deploymentStartedAt: null,
+        deploymentFinishedAt: null,
         deploymentSuccess: false,
         deploymentFailed: false,
         deploymentCanceled: false,
@@ -765,7 +798,7 @@ export function useDeploymentBuild(
         pendingPrompt: null,
         screenshots: [],
         serviceStatuses: [],
-        buildStartedAt: localBuildStartedAt,
+        buildStartedAt: null,
         buildDurationMs: null,
       }));
     }
@@ -776,40 +809,110 @@ export function useDeploymentBuild(
     // clone token" option.
     // Keep the same draft after a setup/preflight error, even when retrying with
     // the regular Deploy button. Never carry it into a different source or scope.
-    const draftKey = JSON.stringify([cloudScope, getActiveOrganizationId(), config.deployTarget,
-      config.serverId, config.owner, config.repo, config.branch, config.projectName,
-      config.localPath, config.uploadSessionId, config.isApp]);
-    let ensuredProjectId: string | null = overrides?.projectId ?? config.projectId ??
-      (ensuredDraftRef.current?.key === draftKey ? ensuredDraftRef.current.id : null);
+    // A new Worker can change its resource selections before admission.
+    // Keep linked script approvals and all other destinations bound exactly.
+    const freshWorker = !config.projectId && config.deployTarget === "cloudflare" &&
+      config.framework === "cloudflare-worker" && !config.cloudflareRelease?.linkedWorker
+      ? config.cloudflareRelease : undefined;
+    const destination = freshWorker
+      ? ["cloudflare-worker", freshWorker.credentialId, freshWorker.kind, freshWorker.entrypoint]
+      : config.cloudflareRelease;
+    const draftKey = JSON.stringify([
+      cloudScope,
+      getActiveOrganizationId(),
+      config.deployTarget,
+      config.awsRelease,
+      destination,
+      config.serverId,
+      draftSourceKey(config),
+      config.branch,
+      config.projectName,
+      config.isApp,
+    ]);
+    const retry = ensuredDraftRef.current?.key === draftKey ? ensuredDraftRef.current : null;
+    let ensuredProjectId: string | null =
+      overrides?.projectId ?? config.projectId ?? retry?.id ?? null;
+    const importedDraft = retry?.id === ensuredProjectId ? retry.workerDraft : undefined;
+
+    // Keep the server draft when switching destinations. Managed builds choose their own images.
+    const imageOptions = isProviderManagedRelease(config)
+      ? { runtimeVersion: null, runtimeImage: null }
+      : { buildImage: config.buildImage, runtimeVersion: config.runtimeVersion, runtimeImage: config.runtimeImage };
 
     try {
+      if (!saveConfigOnly && deploymentRoutingIssue(config))
+        throw new Error(
+          "Complete each custom domain and remove duplicate hostnames before deploying.",
+        );
+      const hostingDomains =
+        !saveConfigOnly && isProviderManagedRelease(config) ? selectedHostingDomains(config) : [];
       // ── Save-only (Edit from the Runtime page): the project ALREADY exists,
       // so persist build + runtime config through POST /:id/options. Monorepo
       // app settings use the existing ensure contract with only those fields;
       // no repository rescan or deployment. Env uses the shared per-key merge contract:
       // untouched masked secrets are omitted and explicit edits are persisted
       // before success is reported. No deploy. ────────────────────────────────
-      if (saveConfigOnly) {
+      // AWS Compose saves via ensure below. It validates placement, capacity and
+      // the complete service list together and checks account access before writing.
+      if (saveConfigOnly && (!config.projectId || config.projectId !== ensuredProjectId)) {
+        showToast("Missing project — open this from the project's Runtime tab", "error", "Error");
+        return null;
+      }
+      if (saveConfigOnly && !compose && config.projectId) {
         const projectId = config.projectId;
-        if (!projectId) {
-          showToast("Missing project — open this from the project's Runtime tab", "error", "Error");
-          return null;
-        }
         try {
+          const saved = config.savedComposeServices;
+          const saveServices = usesServiceDeployment(config);
+          if (saveServices && saved?.projectId !== projectId)
+            throw new Error("Reload the project before saving its services");
+          const changes =
+            saveServices && saved
+              ? composeServiceSettingsChanges(config.services, saved)
+              : undefined;
+          let services = config.services;
           const savedProtection = await persistRouteProtectionDrafts(projectId, config);
-          if (savedProtection.size) setConfig(prev => syncActiveModeSnapshot(clearRouteProtectionDrafts(prev, savedProtection)));
+          if (savedProtection.size)
+            setConfig((prev) =>
+              syncActiveModeSnapshot(clearRouteProtectionDrafts(prev, savedProtection)),
+            );
+          if (changes && saved && (changes.changed.length || changes.removed.length)) {
+            const synced = await servicesApi.saveComposeSettings(projectId, changes);
+            if (!synced.success) throw new Error("Failed to save service configuration");
+            const savedComposeServices = snapshotComposeServices(
+              projectId,
+              services,
+              synced.services,
+              saved,
+            );
+            services = services.map((service) => ({
+              ...service,
+              serviceId: savedComposeServices.services.get(service.name)?.id ?? service.serviceId,
+            }));
+            setConfig((prev) =>
+              prev.projectId === projectId && prev.savedComposeServices === saved
+                ? {
+                    ...prev,
+                    services: carryServiceIds(prev.services, services),
+                    savedComposeServices,
+                  }
+                : prev,
+            );
+          }
           await projectsApi.setOptions(projectId, {
+            awsBuildCache:
+              config.deployTarget === "aws" ? config.awsRelease?.buildCache : undefined,
+            awsPageCache: config.deployTarget === "aws" ? config.awsRelease?.pageCache : undefined,
+            awsBuildSize: config.deployTarget === "aws" ? config.awsRelease?.buildSize : undefined,
             ...(!isSourceless ? { gitBranch: config.branch } : {}),
             framework: config.framework,
             packageManager: config.packageManager,
-            buildImage: config.buildImage,
-            runtimeVersion: config.runtimeVersion,
-            runtimeImage: config.runtimeImage,
+            ...imageOptions,
             installCommand: config.options.installCommand,
+            runtimeInstallCommand: config.options.runtimeInstallCommand,
             buildCommand: config.options.buildCommand,
             startCommand: config.options.startCommand,
-            releaseCommands: config.releaseCommands,
-            roles: config.roles,
+            releaseCommands: compose ? undefined : config.releaseCommands,
+            roles: compose ? undefined : config.roles,
             githubChecks: config.githubChecks,
             outputDirectory: config.options.outputDirectory,
             productionPaths: config.options.productionPaths,
@@ -839,33 +942,45 @@ export function useDeploymentBuild(
             if (!saved.success) throw new Error("Failed to save app configuration");
           }
           await persistProjectEnvDiff(projectId, envPlan.merge);
-          if (usesServiceDeployment(config)) {
-            const synced = await servicesApi.sync(projectId, config.services.map(serializeComposeService));
-            if (!synced.success) throw new Error("Failed to save service configuration");
-            await persistServiceEnvironmentDrafts(projectId, config.services);
-          }
-          if (config.actions) await actionsApi.updateProjectPolicy({ ...config.actions, projectId });
+          if (saveServices) await persistServiceEnvironmentDrafts(projectId, services);
+          if (config.actions)
+            await actionsApi.updateProjectPolicy({ ...config.actions, projectId });
           showToast("Configuration saved", "success", "Saved");
           return projectId;
         } catch (err) {
           // Surface the REAL error (no more opaque "some settings failed").
-          showToast(getApiErrorMessage(err, "Failed to save configuration"), "error", "Save failed");
+          showToast(
+            getApiErrorMessage(err, "Failed to save configuration"),
+            "error",
+            "Save failed",
+          );
           return null;
         }
       }
 
       const isServiceDeployment = usesServiceDeployment(config);
       const isMonorepoDeployment = config.projectType === "monorepo";
+      const routingSupported = projectDomainCapabilities(config).routing;
       // Single-app mode keeps the monorepo source type, but owns project routes.
       // Omission delegates routing to service rows; [] explicitly stays private.
-      const usesProjectRoutes =
-        !isServiceDeployment &&
-        (!isMonorepoDeployment || config.serviceDeploymentMode === "single");
+      const usesProjectRoutes = deploymentRouteSource(config) === "project";
 
       // Step 1: Ensure project exists
+      const release = pending?.change.previous ?? config.cloudflareRelease;
+      const draftReview = !saveConfigOnly && workerDraftReview(config, importedDraft);
       const projectData = await projectsApi.ensure({
+        ...(compose && config.savedDraft && { expectDraft: true }),
+        ...draftReview,
+        awsRelease: config.deployTarget === "aws" ? config.awsRelease : undefined,
+        cloudflareRelease:
+          config.deployTarget === "cloudflare" && release
+            ? { ...release, reviewRequired: undefined }
+            : undefined,
         projectId: ensuredProjectId || undefined,
-        serverId: config.deployTarget === "server" || config.deployTarget === "cloud" ? config.serverId : undefined,
+        serverId:
+          config.deployTarget === "server" || config.deployTarget === "cloud"
+            ? config.serverId
+            : undefined,
         name: config.projectName || config.repo || config.localPath?.split("/").pop() || "project",
         gitOwner: isSourceless ? undefined : config.owner || undefined,
         gitRepo: isSourceless ? undefined : config.repo || undefined,
@@ -873,12 +988,11 @@ export function useDeploymentBuild(
         localPath: config.localPath || undefined,
         // Folder-upload projects: mark the source so it renders correctly and
         // can later be switched to a GitHub repo (Source tab / linkRepo).
-        gitProvider: isUpload ? "upload" : undefined,
+        gitProvider:
+          isUpload && !compose ? "upload" : isSourceless ? undefined : config.gitProvider,
         framework: config.framework,
         packageManager: config.packageManager,
-        buildImage: config.buildImage,
-        runtimeVersion: config.runtimeVersion,
-        runtimeImage: config.runtimeImage,
+        ...imageOptions,
         buildCommand: config.options.buildCommand,
         // Blank default must be OMITTED, not sent as "": the ensure schema's
         // outputDirectory pattern rejects an empty string → 400 before the
@@ -886,25 +1000,31 @@ export function useDeploymentBuild(
         outputDirectory: config.options.outputDirectory || undefined,
         productionPaths: config.options.productionPaths || undefined,
         installCommand: config.options.installCommand,
+        runtimeInstallCommand: config.options.runtimeInstallCommand,
         startCommand: config.options.startCommand,
         rootDirectory: config.options.rootDirectory,
         // Always sent, never omitted: the API normalizes blank to NULL, so this
         // both persists a pin (the push-triggered drift reconcile needs it to
         // re-read the SAME file) and clears one the user removed.
         composePath: config.composePath ?? "",
-        port: config.options.hasServer && config.options.productionPort
-          ? Number(config.options.productionPort)
-          : undefined,
+        port:
+          config.options.hasServer && config.options.productionPort
+            ? Number(config.options.productionPort)
+            : undefined,
         // "None" routing → explicit [] so ensure() doesn't PERSIST a stale free
         // subdomain onto the project row (this runs before the buildAccess
         // payload below, which already handles None the same way).
-        publicEndpoints: usesProjectRoutes
-          ? config.noPublicRoute
+        publicEndpoints: saveConfigOnly
+          ? undefined
+          : !routingSupported
             ? []
-            : config.publicEndpoints.map((endpoint) => (
-                serializeProjectPublicEndpoint(endpoint, config.options.hasServer)
-              ))
-          : undefined,
+            : usesProjectRoutes
+              ? config.noPublicRoute
+                ? []
+                : config.publicEndpoints.map((endpoint) =>
+                    serializeProjectPublicEndpoint(endpoint, config.options.hasServer),
+                  )
+              : undefined,
         hasServer: config.options.hasServer,
         hasBuild: config.options.hasBuild,
         // Runtime workload (#538): the only way to create a portless worker.
@@ -914,26 +1034,28 @@ export function useDeploymentBuild(
         ...(config.rollbackWindow !== undefined ? { rollbackWindow: config.rollbackWindow } : {}),
         ...(config.rollbackStrategy ? { defaultRollbackStrategy: config.rollbackStrategy } : {}),
         // Monorepo: persist the per-sub-app slices + shared workspace install.
-        projectType: isMonorepoDeployment ? "monorepo" : undefined,
+        projectType: isMonorepoDeployment ? "monorepo" : compose ? "services" : undefined,
+        services: awsServices,
         monorepoApps: isMonorepoDeployment
           ? (config.monorepoApps ?? []).map(serializeMonorepoApp)
           : undefined,
-        monorepoWorkspace: isMonorepoDeployment && config.monorepoWorkspace
-          ? {
-              packageManager: config.monorepoWorkspace.packageManager,
-              prepareCommand: config.monorepoWorkspace.prepareCommand,
-            }
-          : undefined,
+        monorepoWorkspace:
+          isMonorepoDeployment && config.monorepoWorkspace
+            ? {
+                packageManager: config.monorepoWorkspace.packageManager,
+                prepareCommand: config.monorepoWorkspace.prepareCommand,
+              }
+            : undefined,
         // Persist the repo's vercel.json routing so the backend compiles it to
         // OpenResty at deploy (single-domain rewrites, redirects, headers).
         cloudStaticHosting: config.cloudStaticHosting ?? "pages",
-        routingConfig: config.routingConfig ?? undefined,
+        routingConfig: routingSupported ? (config.routingConfig ?? undefined) : undefined,
         // Deploy-time readiness gate. Omitted when the Health section was left
         // alone, which is the default — the backend then runs no post-start probe.
-        readiness: config.readiness ?? undefined,
+        readiness: compose ? undefined : (config.readiness ?? undefined),
         githubChecks: config.githubChecks,
-        releaseCommands: config.releaseCommands,
-        roles: config.roles,
+        releaseCommands: compose ? undefined : config.releaseCommands,
+        roles: compose ? undefined : config.roles,
       });
 
       if (!projectData.success || !projectData.project_id) {
@@ -945,15 +1067,56 @@ export function useDeploymentBuild(
       // Capture for the catch block — buildAccess may throw preflight
       // errors but the project row already exists at this point.
       ensuredProjectId = projectData.project_id;
-      ensuredDraftRef.current = { key: draftKey, id: projectData.project_id };
+      // Matching a pre-existing project by name never grants draft ownership.
+      const workerDraft = projectData.created || importedDraft ? freshWorker : undefined;
+      ensuredDraftRef.current =
+        freshWorker && !workerDraft
+          ? null
+          : { key: draftKey, id: projectData.project_id, workerDraft };
+      // ensure has committed the review even if a later preflight fails.
+      // Keep the saved baseline separate from edits made during the request.
+      // A linked draft already owns the script even if build access fails.
+      // Keep the identity for a fresh owner-scoped review in this wizard.
+      if (projectData.created && !config.projectId && release?.linkedWorker) {
+        setConfig((prev) =>
+          !prev.projectId &&
+          prev.cloudflareRelease?.linkedWorker?.fingerprint === release.linkedWorker?.fingerprint
+            ? syncActiveModeSnapshot({
+                ...prev,
+                projectId: projectData.project_id,
+                savedDraft: true,
+                workerDraft: release,
+              })
+            : prev,
+        );
+      }
+      if (draftReview && release && config.projectId) {
+        const saved = { ...release, reviewRequired: undefined };
+        setConfig((prev) =>
+          prev.projectId === projectData.project_id && prev.cloudflareRelease
+            ? syncActiveModeSnapshot({
+                ...prev,
+                workerDraft: saved,
+                cloudflareRelease: { ...prev.cloudflareRelease, reviewRequired: undefined },
+              })
+            : prev,
+        );
+      }
       // Configure automation before any build is started. A failed setup keeps
       // the draft project recoverable through the existing deployment error path.
       const savedProtection = await persistRouteProtectionDrafts(projectData.project_id!, config);
-      if (savedProtection.size) setConfig(prev => syncActiveModeSnapshot(clearRouteProtectionDrafts(prev, savedProtection)));
-      if (config.actions) await actionsApi.updateProjectPolicy({ ...config.actions, projectId: projectData.project_id! });
+      if (savedProtection.size)
+        setConfig((prev) =>
+          syncActiveModeSnapshot(clearRouteProtectionDrafts(prev, savedProtection)),
+        );
+      if (config.actions)
+        await actionsApi.updateProjectPolicy({
+          ...config.actions,
+          projectId: projectData.project_id!,
+        });
 
       let resolvedEnvPlan = envPlan;
-      if (!config.projectId && projectData.created !== true) {
+      if (loadEnvAfterEnsure && projectData.created !== true) {
         // `ensure` de-duplicates by project slug/branch. A wizard opened as a
         // nominally new repo can therefore resolve to an existing project even
         // though it never loaded that project's env. Re-read the authoritative
@@ -970,37 +1133,56 @@ export function useDeploymentBuild(
         resolvedEnvPlan = matchedEnvPlan;
       }
 
-      // Existing-project env is authoritative in its project store. Apply only
-      // the editor diff before build/access; omitting its envVars payload avoids
-      // the endpoint's legacy full-replace behavior. A genuinely new project
-      // still sends its initial values through build/access to create the store.
+      // Save ordinary edits before admission. Initial variables and pending
+      // Worker secret transfers go through build/access with the snapshot.
       await persistProjectEnvDiff(projectData.project_id, resolvedEnvPlan.merge);
-      if (usesServiceDeployment(config) && config.projectId === projectData.project_id) await persistServiceEnvironmentDrafts(projectData.project_id, config.services);
+      if (usesServiceDeployment(config) && config.projectId === projectData.project_id)
+        await persistServiceEnvironmentDrafts(projectData.project_id, config.services);
+
+      if (saveConfigOnly) {
+        showToast(
+          "Configuration saved. Changes take effect on the next deployment.",
+          "success",
+          "Saved",
+        );
+        return projectData.project_id;
+      }
 
       // Step 2: Create deployment with config snapshot + env vars
+      const routingDns = selectedDeploymentDns(config);
       const data = await deployApi.buildAccess({
+        ...(pending && { workerChange: pending.change }),
+        ...(routingDns.length ? { routingDns } : {}),
         projectId: projectData.project_id,
-        branch: config.branch || undefined,
+        ...(hostingDomains.length ? { hostingDomains } : {}),
+        composeRevision: overrides?.composeRevision ?? config.composeRevision,
+        branch: compose && isSourceless ? undefined : config.branch || undefined,
         // Folder-upload: adopt the uploaded source (workspace or staging dir).
-        uploadSessionId: config.uploadSessionId || undefined,
+        uploadSessionId: compose ? undefined : config.uploadSessionId || undefined,
         envVars: resolvedEnvPlan.buildAccessEnvVars,
+        envPhases: resolvedEnvPlan.buildAccessEnvPhases,
         sourceEnvKeys: resolvedEnvPlan.sourceEnvKeys,
         // "None" routing → explicit [] (no public URL). Must be [], not
         // undefined: undefined makes the backend auto-derive a free subdomain.
-        publicEndpoints: usesProjectRoutes
-          ? config.noPublicRoute
-            ? []
-            : config.publicEndpoints.map((endpoint) => (
-                serializeBuildPublicEndpoint(endpoint, config.options.hasServer)
-              ))
-          : undefined,
+        publicEndpoints: !routingSupported
+          ? []
+          : usesProjectRoutes
+            ? config.noPublicRoute
+              ? []
+              : config.publicEndpoints.map((endpoint) =>
+                  serializeBuildPublicEndpoint(endpoint, config.options.hasServer),
+                )
+            : undefined,
         buildStrategy:
-          config.projectType === "docker" || isServiceDeployment
+          isProviderManagedRelease(config) || config.projectType === "docker" || isServiceDeployment
             ? "server"
             : (overrides?.buildStrategy ?? config.buildStrategy),
         deployTarget: config.deployTarget,
         // Managed Cloud workspaces and SSH hosts share the execution reference.
-        serverId: config.deployTarget === "server" || config.deployTarget === "cloud" ? config.serverId : undefined,
+        serverId:
+          config.deployTarget === "server" || config.deployTarget === "cloud"
+            ? config.serverId
+            : undefined,
         // Git-credential forwarding is no longer a per-deploy choice — it's a
         // generic per-operator setting (Settings → GitHub) the API reads directly.
         // Clone location — only meaningful for a server target. Clone-on-server
@@ -1027,7 +1209,8 @@ export function useDeploymentBuild(
         // so gate on the workload, not the legacy hasServer boolean (a worker
         // shares hasServer=false with a static site).
         cloudResourceTier:
-          config.deployTarget === "cloud" && (workloadOf(config.options) !== "static" || !!config.workspaceId)
+          config.deployTarget === "cloud" &&
+          (workloadOf(config.options) !== "static" || !!config.workspaceId)
             ? config.cloudResourceTier
             : undefined,
         cloudResourceCustom:
@@ -1036,12 +1219,21 @@ export function useDeploymentBuild(
           config.cloudResourceTier === "custom"
             ? config.cloudResourceCustom
             : undefined,
-        services: isServiceDeployment
-          ? config.services.map(serializeComposeService)
-          : undefined,
+        services: serviceInputs,
       });
 
       if (data.success && data.deployment_id) {
+        if (workerDraft) ensuredDraftRef.current = null;
+        if (config.savedDraft && config.framework === "cloudflare-worker")
+          setConfig((prev) =>
+            prev.projectId === projectData.project_id
+              ? syncActiveModeSnapshot({
+                  ...prev,
+                  savedDraft: false,
+                  workerDraft: prev.workerDraft?.linkedWorker ? prev.workerDraft : undefined,
+                })
+              : prev,
+          );
         setState((prev) => ({
           ...prev,
           deploymentId: data.deployment_id,
@@ -1057,6 +1249,18 @@ export function useDeploymentBuild(
       errorDiagnostics.error("dashboard/context/deployment/useDeploymentBuild", "Deployment error:", err);
       const message = getApiErrorMessage(err, "Failed to start deployment");
       const errorCode = extractErrorCode(err);
+      if (overrides?.composeRevision) {
+        setState((prev) => ({ ...prev, isDeploying: false }));
+        throw err;
+      }
+      if (showComposeReview(err, async (composeRevision) => {
+        const id = await startDeployment({ ...overrides, projectId: ensuredProjectId ?? undefined, composeRevision });
+        if (id) window.location.assign(`/build/${encodeURIComponent(id)}`);
+        return id;
+      })) {
+        setState((prev) => ({ ...prev, isDeploying: false }));
+        return null;
+      }
 
       const canConnectCloud = canUseCloudConnection({ selfHosted, deployMode });
       // Backend defense-in-depth: a cloud-requiring preflight failure carries a
@@ -1086,7 +1290,7 @@ export function useDeploymentBuild(
       setState((prev) => ({ ...prev, isDeploying: false }));
       return null;
     }
-  }, [baseDomain, cloudConnected, cloudScope, config, deployMode, hideModal, installUrl, maybeOpenCredentialModal, openGithubConnect, requireCloud, selfHosted, setConfig, showCloudPricing, showModal, showToast]);
+  }, [baseDomain, cloudConnected, cloudScope, config, deployMode, hideModal, maybeOpenCredentialModal, requireCloud, selfHosted, setConfig, showCloudPricing, showComposeReview, showModal, showToast]);
 
   // `startBuild` controls which SSE endpoint to hit:
   //   - true  → POST /:id/build, which ALSO kicks off the build. Now only
@@ -1127,29 +1331,34 @@ export function useDeploymentBuild(
       waitingCancellation ||
       waitingCompletion ||
       needsTerminalStatus ||
-      (active && (!buildStream.isConnected || !!state.queue || !state.buildStartedAt || !!state.pendingPrompt));
-    if (!deploymentId || !needsStatus) return;
+      (active && (!buildStream.isConnected || !!state.queue || (!state.buildStartedAt && state.buildDurationMs == null) || !!state.pendingPrompt));
+    if (!deploymentId || (!needsStatus && !active)) return;
 
     let cancelled = false;
     const generation = buildViewGenerationRef.current;
-    let interval: ReturnType<typeof setInterval>;
+    let interval: ReturnType<typeof setInterval> | undefined;
+    let resumeTimer: ReturnType<typeof setTimeout> | undefined;
     const tick = async () => {
-      if (cancelled || buildStatusPollInFlightRef.current) return;
+      if (
+        cancelled || buildStatusPollInFlightRef.current ||
+        document.visibilityState === "hidden" || navigator.onLine === false ||
+        Date.now() - lastBuildStatusPollRef.current < BUILD_STATUS_POLL_MS
+      ) return;
       buildStatusPollInFlightRef.current = true;
       lastBuildStatusPollRef.current = Date.now();
       try {
         const data = await deployApi.getBuildStatus(deploymentId);
-        if (cancelled || generation !== buildViewGenerationRef.current || !data?.success) return;
+        if (cancelled || generation !== buildViewGenerationRef.current || !data?.success || (data.deployment_id && data.deployment_id !== deploymentId)) return;
         const status = data.status;
         // A queued deployment can be waiting for its in-memory stream to exist.
         const isLive = data.is_active || !["ready", "failed", "cancelled"].includes(status);
         const mapped = mapServiceStatusesFromBuildStatus(data);
-        // The stream is detached, so live logs stopped flowing — refresh the
-        // terminal buffer from the snapshot too (structured entries keep their
-        // serviceName so per-service tabs repopulate). Keep lastEventIdRef in
-        // sync so a later reconnect-replay dedups against what we just applied.
-        const polledLogs = mapBuildLogsFromStatus(data);
-        if (typeof data.lastEventId === "number") {
+        // A healthy stream still owns live logs. Advancing its cursor from a
+        // resume snapshot would discard buffered SSE bytes before they reach
+        // the terminal. Recover snapshot logs only when detached or settled.
+        const recoverLogs = !buildStream.isConnected || !isLive;
+        const polledLogs = recoverLogs ? mapBuildLogsFromStatus(data) : [];
+        if (recoverLogs && typeof data.lastEventId === "number") {
           lastEventIdRef.current = data.lastEventId;
         }
         // The poll — not just the live stream — can be what observes the finish.
@@ -1168,8 +1377,10 @@ export function useDeploymentBuild(
           }
           return {
             ...prev,
-            currentProgress: data.progress ?? prev.currentProgress,
-            currentStepIndex: data.currentStep ?? prev.currentStepIndex,
+            currentProgress: isLive ? Math.max(prev.currentProgress, data.progress ?? 0) : data.progress ?? prev.currentProgress,
+            currentStepIndex: isLive ? Math.max(prev.currentStepIndex, data.currentStep ?? 0) : data.currentStep ?? prev.currentStepIndex,
+            verification: isLive ? data.verification ?? prev.verification : null,
+            publishedUrl: status === "ready" ? data.publishedUrl ?? prev.publishedUrl : null,
             isDeploying: isLive,
             queue: status === "queued" ? (data.queue ?? null) : null,
             deploymentSuccess: !isLive && status === "ready",
@@ -1183,9 +1394,11 @@ export function useDeploymentBuild(
                 ? prev.pendingPrompt
                 : (data.pendingPrompt ?? null)
               : null,
-            buildStartedAt: data.buildStartedAt ?? null,
-            buildDurationMs: data.buildDurationMs ?? null,
-            phaseDurations: data.phaseDurations ?? prev.phaseDurations,
+            buildStartedAt: data.buildStartedAt ?? prev.buildStartedAt,
+            buildDurationMs: data.buildDurationMs ?? prev.buildDurationMs,
+            deploymentStartedAt: data.deploymentStartedAt ?? prev.deploymentStartedAt,
+            deploymentFinishedAt: data.deploymentFinishedAt ?? prev.deploymentFinishedAt,
+            phaseDurations: data.phaseDurations ? { ...prev.phaseDurations, ...data.phaseDurations } : prev.phaseDurations,
             ...(mapped.length ? { serviceStatuses: mapped } : {}),
             ...(polledLogs.length > prev.buildLogs.length ? { buildLogs: polledLogs } : {}),
             ...(!isLive
@@ -1215,17 +1428,33 @@ export function useDeploymentBuild(
       }
     };
 
-    // Leading poll only if we haven't polled within the interval. If this effect
-    // is re-created rapidly (a dep changed identity across renders), the guard
-    // skips the immediate poll so it can't storm the endpoint — the interval
-    // still paces it at BUILD_STATUS_POLL_MS.
-    if (Date.now() - lastBuildStatusPollRef.current >= BUILD_STATUS_POLL_MS) {
+    // A healthy stream needs no polling. Browser resume still reconciles once:
+    // a suspended tab can miss completion without observing a disconnect.
+    if (needsStatus) {
       void tick();
+      interval = setInterval(tick, BUILD_STATUS_POLL_MS);
     }
-    interval = setInterval(tick, BUILD_STATUS_POLL_MS);
+    const resume = () => {
+      if (cancelled || document.visibilityState === "hidden" || navigator.onLine === false) return;
+      clearTimeout(resumeTimer);
+      // An older in-flight response may predate this return. Keep one trailing
+      // check instead of losing the resume event or overlapping the request.
+      const delay = buildStatusPollInFlightRef.current
+        ? BUILD_STATUS_POLL_MS
+        : BUILD_STATUS_POLL_MS - (Date.now() - lastBuildStatusPollRef.current);
+      if (delay > 0) resumeTimer = setTimeout(resume, delay);
+      else void tick();
+    };
+    window.addEventListener("focus", resume);
+    window.addEventListener("online", resume);
+    document.addEventListener("visibilitychange", resume);
     return () => {
       cancelled = true;
       clearInterval(interval);
+      clearTimeout(resumeTimer);
+      window.removeEventListener("focus", resume);
+      window.removeEventListener("online", resume);
+      document.removeEventListener("visibilitychange", resume);
     };
   }, [
     state.deploymentId,
@@ -1237,6 +1466,7 @@ export function useDeploymentBuild(
     state.completionPending,
     state.pendingPrompt,
     state.buildStartedAt,
+    state.buildDurationMs,
     state.queue,
     buildStream.isConnected,
     buildStream.disconnect,
@@ -1255,7 +1485,6 @@ export function useDeploymentBuild(
           ...INITIAL_STATE,
           deploymentId,
         });
-        phaseStartRef.current = {};
 
         const data = await deployApi.getBuildStatus(deploymentId);
         if (generation !== buildViewGenerationRef.current) {
@@ -1337,6 +1566,8 @@ export function useDeploymentBuild(
             // so the detail UI reflects how it really ran, not the live default.
             buildStrategy: apiConfig.buildStrategy || prev.buildStrategy,
             deployTarget: apiConfig.deployTarget || prev.deployTarget,
+            awsRelease: apiConfig.awsRelease ?? undefined,
+            cloudflareRelease: apiConfig.cloudflareRelease ?? undefined,
             // Actual runtime isolation of THIS deployment (docker for compose),
             // so the target step's clone picker + summary reflect reality rather
             // than the "bare" default.
@@ -1370,6 +1601,7 @@ export function useDeploymentBuild(
               outputDirectory: apiConfig.outputDirectory || prev.options.outputDirectory,
               productionPaths: apiConfig.productionPaths || prev.options.productionPaths,
               installCommand: apiConfig.installCommand || prev.options.installCommand,
+              runtimeInstallCommand: apiConfig.runtimeInstallCommand ?? "",
               startCommand: apiConfig.startCommand || prev.options.startCommand,
               productionPort: apiHasServer
                 ? (normalizedEndpoints[0]?.port || prev.options.productionPort)
@@ -1410,6 +1642,8 @@ export function useDeploymentBuild(
           projectId: data.project_id || prev.projectId,
           currentProgress: data.progress || 0,
           currentStepIndex: data.currentStep || 0,
+          verification: data.verification ?? null,
+          publishedUrl: status === "ready" ? data.publishedUrl ?? null : null,
           deploymentSuccess: !isActive && status === "ready",
           deploymentFailed: !isActive && status === "failed",
           deploymentCanceled: !isActive && status === "cancelled",
@@ -1438,6 +1672,8 @@ export function useDeploymentBuild(
           buildLogs,
           // Authoritative per-phase durations computed server-side from the
           // step events (live tracking is best-effort until this lands).
+          deploymentStartedAt: data.deploymentStartedAt ?? null,
+          deploymentFinishedAt: data.deploymentFinishedAt ?? null,
           phaseDurations: data.phaseDurations || {},
           buildDurationMs: data.buildDurationMs ?? null,
           buildStartedAt: data.buildStartedAt ?? null,
@@ -1483,11 +1719,15 @@ export function useDeploymentBuild(
           // last seq we have so the stream sends ONLY new events (no re-replay).
           // When the session isn't up yet (just-created deploy), lastEventId is
           // absent and buildStream reconnects until it appears — no refresh needed.
-          await buildStream.connect(
+          void buildStream.connect(
             deploymentId,
             false,
             typeof data.lastEventId === "number" ? data.lastEventId : undefined,
-          );
+          ).catch((error) => {
+            // Streaming retries and the status reconciler own connection loss.
+            // A valid snapshot must not become a page-load failure when SSE drops.
+            observeCaughtError(error, "dashboard/context/deployment/useDeploymentBuild");
+          });
         } else if (status === "ready") {
           if (data.warningMessage) {
             showToast(data.warningMessage, "success", "Deployment Ready With Warnings");
@@ -1559,7 +1799,7 @@ export function useDeploymentBuild(
   ]);
 
   const redeploy = useCallback(
-    async (deploymentId: string, options?: { reuseBuild?: boolean }): Promise<string | null> => {
+    async function redeploy(deploymentId: string, options?: { reuseBuild?: boolean; composeRevision?: string }): Promise<string | null> {
       if (!deploymentId) {
         showToast("Deployment ID not provided", "error", "Error");
         return null;
@@ -1569,7 +1809,6 @@ export function useDeploymentBuild(
       let generation = buildViewGenerationRef.current;
 
       try {
-        const localBuildStartedAt = new Date().toISOString();
         const response = await deployApi.buildRedeploy(deploymentId, options);
         if (generation !== buildViewGenerationRef.current) return null;
         if (!response.success || !response.deployment_id) {
@@ -1596,13 +1835,12 @@ export function useDeploymentBuild(
           isTerminalReady.current = false;
         }
 
-        phaseStartRef.current = {};
         setState((prev) => ({
           ...INITIAL_STATE,
           deploymentId: newDeploymentId,
           projectId: response.project_id || prev.projectId,
           isDeploying: true,
-          buildStartedAt: localBuildStartedAt,
+          buildStartedAt: null,
         }));
 
         showToast("Redeployment started", "success", "Deploying");
@@ -1613,8 +1851,13 @@ export function useDeploymentBuild(
         const msg = getApiErrorMessage(error, "Failed to start redeployment");
         // A missing GitHub credential surfaces the SAME modal as the deploy
         // wizard (never a bare toast) — one shared handler, one source of truth.
+        if (options?.composeRevision) throw error;
         const openedModal =
-          showCloudPricing(error, async () => {
+          showComposeReview(error, async (composeRevision) => {
+            const id = await redeploy(deploymentId, { ...options, composeRevision });
+            if (id) window.location.assign(`/build/${encodeURIComponent(id)}`);
+            return id;
+          }) || showCloudPricing(error, async () => {
             const id = await redeploy(deploymentId, options);
             if (id) window.location.assign(`/build/${encodeURIComponent(id)}`);
           }) || maybeOpenCredentialModal(extractErrorCode(error) ?? undefined);
@@ -1624,14 +1867,13 @@ export function useDeploymentBuild(
         redeployRequestRef.current = false;
       }
     },
-    [buildStream, showToast, showCloudPricing, maybeOpenCredentialModal],
+    [buildStream, showToast, showCloudPricing, showComposeReview, maybeOpenCredentialModal],
   );
 
   const reset = useCallback(() => {
     buildViewGenerationRef.current += 1;
     lastErrorRef.current = null;
     settledBuildStatusRef.current = null;
-    phaseStartRef.current = {};
     setConfig(DEFAULT_CONFIG);
     setState(INITIAL_STATE);
     buildStream.disconnect();

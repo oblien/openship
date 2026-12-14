@@ -1,0 +1,24 @@
+{
+  "resourcePicker": {
+    "service": "サービス",
+    "serviceDescription": "このプロジェクトのサーバーにアプリ、ワーカー、サービスをデプロイします。",
+    "database": "データベース",
+    "databaseDescription": "クラスター上の PostgreSQL または Redis。レプリケーションとバックアップに対応します。",
+    "sharedFiles": "共有ファイル",
+    "sharedFilesDescription": "すべてのアプリケーションインスタンスで使える共有フォルダー。",
+    "addResource": "リソースを追加",
+    "closeAddResource": "リソースの追加を閉じる",
+    "chooseResource": "このプロジェクトに追加するものを選択してください。"
+  },
+  "placement": {
+    "loadingMigration": "移行を読み込み中…",
+    "duplicateService": "{name} を複製",
+    "duplicateEnvironment": "環境を複製",
+    "moveEnvironment": "環境を移動",
+    "production": "本番環境"
+  },
+  "scalingSetup": {
+    "unavailable": "このインスタンスではスケーリングを利用できません。",
+    "readinessChanged": "スケーリングの準備状態が変わりました。続行する前に設定を更新してください。"
+  }
+}

@@ -1,5 +1,6 @@
 "use client";
 
+import { SkeletonBlock } from "@/components/ui/Skeleton";
 import { cloudSpaceHref } from "@/lib/cloud-spaces";
 import { useEffect, useId, useRef, useState } from "react";
 import Link from "next/link";
@@ -14,8 +15,10 @@ import { billingApi } from "@/lib/api/billing";
 import { getApiErrorCode, getApiErrorMessage } from "@/lib/api/client";
 import { useSession } from "@/lib/auth-client";
 import { useCloudResourceKey } from "@/context/CloudResourceContext";
-import { scopedBillingHref } from "@/lib/billing-links";
-import { beginCheckoutNavigation } from "@/lib/checkout-navigation";
+import { newServerBillingHref, scopedBillingHref } from "@/lib/billing-links";
+import { navigateToCheckout } from "@/lib/checkout-navigation";
+import { invalidatePayments } from "@/lib/billing-events";
+import { hasCheckoutStatus } from "@/lib/billing-presentation";
 import { ManagedServerActionFeedback } from "@/components/servers/managed/ManagedServerActionFeedback";
 import { useManagedServerActions } from "@/components/servers/managed/useManagedServerActions";
 import { useBillingScope } from "./BillingWorkspaceContext";
@@ -121,9 +124,9 @@ function CheckoutList({ titleId, ...props }: RecoveryProps & { titleId?: string 
         </p>
       </div>
       <div className="flex items-center justify-between gap-3">
-        <span className="text-sm text-muted-foreground" role="status">
+        <span className="text-sm text-muted-foreground" role="status" aria-busy={loading} aria-label={loading ? copy.loading : undefined}>
           {loading
-            ? copy.loading
+            ? <SkeletonBlock className="h-4 w-24" />
             : interpolate(copy.count, {
                 count: String(count),
               })}
@@ -200,7 +203,22 @@ function CheckoutRow({
     setRemoved(true);
     setDeleting(false);
     onServerRemoved?.(item.server.id);
-    router.refresh();
+    const current = new URL(window.location.href);
+    if (
+      current.pathname === "/resources" &&
+      current.searchParams.get("pool") === item.server.serverId
+    ) {
+      router.replace(scopedBillingHref("/billing", {
+        organizationId: current.searchParams.get("organizationId"),
+      }), { scroll: false });
+    } else if (
+      (current.pathname === "/billing" || current.pathname.startsWith("/billing/")) &&
+      current.searchParams.get("workspaceId") === item.server.id
+    ) {
+      router.replace(newServerBillingHref(current.searchParams.get("organizationId") ?? undefined), { scroll: false });
+    } else {
+      router.refresh();
+    }
   });
   const expired = result?.status === "expired";
   const processing = result?.status === "processing" || item.state === "processing";
@@ -229,33 +247,27 @@ function CheckoutRow({
     setBusy(operation);
     setError(null);
     setConfirmCancel(false);
-    const navigation = operation === "resume" ? beginCheckoutNavigation(preserveProject) : null;
     if (operation === "cancel") setCancelAttempted(true);
     try {
       const response = await billingApi[
         operation === "resume" ? "resumeCheckout" : "cancelCheckout"
       ]({ workspaceId: item.server.id, id: item.id });
-      if (!mounted.current) {
-        navigation?.close();
-        return;
-      }
+      if (!mounted.current) return;
       setResult(response);
       if (response.status === "ready") {
-        if (!response.checkoutUrl || !navigation) throw new Error(copy.actionError);
-        const url = navigation.navigate(response.checkoutUrl);
+        if (!response.checkoutUrl || operation !== "resume") throw new Error(copy.actionError);
+        const url = navigateToCheckout(response.checkoutUrl, preserveProject);
         if (preserveProject) {
           setCheckoutUrl(url);
           onCheckoutStarted?.(url);
         }
         void onRefresh();
       } else {
-        navigation?.close();
         setCheckoutUrl(null);
         if (response.status === "expired") onCleared?.();
         router.refresh();
       }
     } catch (err) {
-      navigation?.close();
       if (!mounted.current) return;
       setError(getApiErrorMessage(err, copy.actionError));
       if (getApiErrorCode(err) === "BILLING_CHECKOUT_CANCEL_UNAVAILABLE") setCancelAttempted(false);
@@ -263,6 +275,7 @@ function CheckoutRow({
       // Refresh reads persisted recovery state; it never starts another checkout.
       void onRefresh();
     } finally {
+      if (mounted.current) invalidatePayments();
       busyRef.current = false;
       if (mounted.current) setBusy(null);
     }
@@ -286,18 +299,20 @@ function CheckoutRow({
             {item.server.name}
           </Link>
         </div>
-        <div className="shrink-0 text-end">
-          <p className="text-lg font-semibold tabular-nums">
-            <bdi>
-              {new Intl.NumberFormat(locale, { style: "currency", currency: item.currency }).format(
-                item.amountCents / 100,
-              )}
-            </bdi>
-          </p>
-          <p className="text-xs text-muted-foreground">
-            {item.interval ? copy[item.interval] : copy.oneTime}
-          </p>
-        </div>
+        {hasCheckoutStatus(item) && (
+          <div className="shrink-0 text-end">
+            <p className="text-lg font-semibold tabular-nums">
+              <bdi>
+                {new Intl.NumberFormat(locale, { style: "currency", currency: item.currency }).format(
+                  item.amountCents / 100,
+                )}
+              </bdi>
+            </p>
+            <p className="text-xs text-muted-foreground">
+              {item.interval ? copy[item.interval] : copy.oneTime}
+            </p>
+          </div>
+        )}
       </div>
       <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
         <Icon name={expired ? "check" : "clock"} className="size-4 shrink-0" aria-hidden="true" />

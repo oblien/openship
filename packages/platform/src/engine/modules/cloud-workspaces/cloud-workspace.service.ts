@@ -1,6 +1,6 @@
 import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
 import { createHash, randomUUID } from "node:crypto";
-import { AppError, safeErrorMessage } from "@repo/core";
+import { AppError, mapConcurrent, safeErrorMessage } from "@repo/core";
 import { repos, type CloudWorkspace, type CloudWorkspaceOperation } from "@repo/db";
 import { cloudWorkspaceStatus, deleteCloudWorkspace } from "@repo/adapters";
 import type {
@@ -15,6 +15,7 @@ import type { ExecutionContext } from "../../../context";
 import { env } from "../../config/env";
 import { authorization } from "../../lib/authorization";
 import { requireCloudWorkspace, requireWorkspaceServer } from "../../lib/cloud-workspace-scope";
+import { assertComputeBillingOwner } from "../managed-mail/dedicated-contract";
 import {
   ensureCloudWorkspaceHost,
   cloudSubscriptionWorkspaceResources,
@@ -24,6 +25,7 @@ import {
 import { getNamespaceClient } from "../../lib/openship-cloud";
 import { getOblienClient } from "../../lib/oblien-client";
 import {
+  assertCloudCanDeploy,
   assertCloudCanSpend,
   syncOblienEntitlement,
   withCloudBillingLock,
@@ -33,7 +35,7 @@ import {
   measureCloudWorkspace,
   unavailableWorkspaceUsage,
 } from "../../lib/cloud-workspace-host";
-import { withCloudWorkspaceActivity, reconcileSettledCloudActivity, recoverOrphanedCloudTerminal } from "../../lib/cloud-workspace-lock";
+import { withCloudWorkspaceActivity, reconcileSettledCloudActivity, recoverOrphanedCloudActivity } from "../../lib/cloud-workspace-lock";
 import { createProvisionLock } from "../../lib/provision-lock";
 import { trackBackgroundWork } from "../../lib/background-work";
 import { withProjectRuntimeLock } from "../../lib/project-runtime-lock";
@@ -303,7 +305,7 @@ export async function ensure(ctx: ExecutionContext, id: string) {
   if (!env.CLOUD_MODE) return linkedSummaryOperation(ctx, id, "/ensure");
   requireSaas();
   const row = await requireCloudWorkspace(ctx.organizationId, id);
-  await assertCloudCanSpend(ctx.organizationId, id);
+  await assertCloudCanDeploy(ctx.organizationId, id);
   const requested = await repos.cloudWorkspace.requestOperation(
     id,
     ctx.organizationId,
@@ -490,6 +492,7 @@ export async function remove(
     ctx.organizationId,
     async (sync) => {
       const row = await requireCloudWorkspace(ctx.organizationId, id);
+      assertComputeBillingOwner(row.namespace);
       await assertWorkspaceCheckoutsSettled(row);
       if (row.namespace) assertSubscriptionEnded(await sync({ syncResourceLimits: false }));
       await hostForDeletion(row);
@@ -591,10 +594,28 @@ async function reconcileLinkedOperation(id: string): Promise<void> {
 }
 
 /** One durable worker for HTTP, signed billing events and scheduled recovery. */
+async function escalateInitialProvisioning(row: CloudWorkspace, op: CloudWorkspaceOperation) {
+  const members = await repos.member.listByOrganization(row.organizationId);
+  const member = members.find(member => member.role.split(",").includes("owner"));
+  const { cloudSupport } = await import("../cloud-support");
+  const ticket = await cloudSupport.reportProvisioningFailure({
+    workspaceId: row.id, operationId: op.id, serverName: row.name, attempts: op.attempts,
+    owner: member ? { id: member.user.id, name: member.user.name, email: member.user.email } : null,
+  });
+  await repos.cloudWorkspace.updateOperation(row.id, {
+    ...op, support: { status: "created", ticketId: ticket.id },
+    logs: [...op.logs, `Our support team is reviewing this setup. Reference: ${ticket.id}`].slice(-40),
+  }, op.id);
+}
+
 export async function processWorkspaceOperation(id: string): Promise<void> {
   if (!env.CLOUD_MODE) return reconcileLinkedOperation(id);
   return createProvisionLock(`cloud:workspace-worker:${id}`).run(async () => {
     const pending = await repos.cloudWorkspace.findById(id);
+    if (pending?.operation?.status === "failed" && pending.operation.kind === "ensure" && pending.operation.support?.status === "pending") {
+      await escalateInitialProvisioning(pending, pending.operation);
+      return;
+    }
     // Provisioning never stops/replaces a host and is independently idempotent.
     // It can prepare the host while a linked deployment holds activity admission.
     return withCloudWorkspaceActivity(pending?.operation?.kind === "ensure" ? null : id, async () => {
@@ -686,7 +707,7 @@ export async function processWorkspaceOperation(id: string): Promise<void> {
                 const namespace = row.namespace;
                 if (!namespace || namespace !== binding.namespace)
                   throw new Error("Cloud workspace namespace changed");
-                const ws = client.workspace(binding.workspaceId);
+                const ws = client.vm(binding.workspaceId);
                 try {
                   const current = await ws.get();
                   if (current.namespace !== namespace)
@@ -716,7 +737,8 @@ export async function processWorkspaceOperation(id: string): Promise<void> {
         );
       } catch (error) {
         observeCaughtError(error, "platform/engine/modules/cloud-workspaces/cloud-workspace.service");
-        const terminal = op.attempts >= 3 || (error instanceof AppError && error.statusCode < 500);
+        const transient = !(error instanceof AppError) || error.statusCode >= 500 || error.statusCode === 429;
+        const terminal = !transient || op.attempts >= 3;
         op = {
           ...op,
           status: terminal ? "failed" : "queued",
@@ -724,8 +746,15 @@ export async function processWorkspaceOperation(id: string): Promise<void> {
           nextAttemptAt: terminal
             ? null
             : new Date(Date.now() + op.attempts * 60_000).toISOString(),
+          ...(terminal && transient && op.kind === "ensure" ? { support: { status: "pending" as const } } : {}),
         };
         await save(op.error!);
+        if (op.support?.status === "pending") {
+          try { await escalateInitialProvisioning(row, op); }
+          catch (supportError) {
+            observeCaughtError(supportError, "platform/engine/modules/cloud-workspaces/provisioning-support");
+          }
+        }
       }
     }, undefined, { lifecycle: true, scope: "lifecycle" });
   });
@@ -763,10 +792,22 @@ export async function retry(ctx: ExecutionContext, id: string) {
   return summary(updated);
 }
 
+const ACTIVITY_RECOVERY_PAGE_SIZE = 50;
+let activityRecoveryAfterId: string | undefined;
+
+async function recoverCloudActivities() {
+  let rows = await repos.cloudWorkspace.listRecoverableLocalActivities(ACTIVITY_RECOVERY_PAGE_SIZE, activityRecoveryAfterId);
+  if (rows.length === 0 && activityRecoveryAfterId !== undefined)
+    rows = await repos.cloudWorkspace.listRecoverableLocalActivities(ACTIVITY_RECOVERY_PAGE_SIZE);
+  // Advance even when a controller is still live or the provider is unavailable.
+  // Revisit skipped claims after wrapping, without delaying this sweep indefinitely.
+  activityRecoveryAfterId = rows.length === ACTIVITY_RECOVERY_PAGE_SIZE ? rows.at(-1)?.id : undefined;
+  await mapConcurrent(rows, 4, row => recoverOrphanedCloudActivity(row).catch(error =>
+    errorDiagnostics.warn("platform/engine/modules/cloud-workspaces/cloud-workspace.service", `[cloud-activity-recovery] ${row.id}: ${safeErrorMessage(error)}`, error)));
+}
+
 export async function runCloudWorkspaceRecovery() {
-  for (const row of await repos.cloudWorkspace.listLocalTerminalActivities())
-    await recoverOrphanedCloudTerminal(row).catch(error =>
-      errorDiagnostics.warn("platform/engine/modules/cloud-workspaces/cloud-workspace.service", `[cloud-terminal-recovery] ${row.id}: ${safeErrorMessage(error)}`, error));
+  await recoverCloudActivities();
   if (env.CLOUD_MODE) {
     const { reconcileWorkspaceSubscriptionChange } = await import("../billing/billing-plan-change");
     for (const row of await repos.cloudWorkspace.listPendingSubscriptionChanges())

@@ -1,20 +1,23 @@
-import { eq, and, asc, inArray, or, sql } from "drizzle-orm";
+import { eq, and, asc, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import {
+  ConflictError,
   commandToArgv,
   generateId,
   redactUrlCredentials,
   sortJsonKeys,
   mergeAdvanced,
   normalizeCustomHostname,
+  resolveRedirectStatus,
   resolveCommandArgv,
   resolveWorkload,
   type ComposeAdvanced,
 } from "@repo/core";
-import type { Database } from "../connection";
+import type { Database, DatabaseTransaction } from "../connection";
 import { createConfigurationSecrets, type ConfigurationEncryption } from "../configuration-secrets";
+import { createProjectConnectionRepo } from "./project-connection.repo";
 import { assertServiceSwapResources } from "./service-swap-resources";
 import { assertProjectConfigurationWritable, withProjectConfigurationWrite } from "./project-work-admission";
-import { deployment, envVar, project, service, serviceDeployment } from "../schema";
+import { deployment, project, service, serviceDeployment } from "../schema";
 import type { ComposeServiceSpec, ServicePublicEndpoint } from "../schema/service";
 import { liveBuildExecutionCondition } from "./deployment.repo";
 import { serviceDeploymentFinishPatch } from "./service-deployment-timing";
@@ -27,6 +30,8 @@ export type PublicEndpointInputLike = {
   customDomain?: string | null;
   domainType?: string | null;
   targetPath?: string | null;
+  redirectTo?: string | null;
+  redirectStatus?: number | null;
 };
 
 // ─── Types ───────────────────────────────────────────────────────────────────
@@ -35,6 +40,19 @@ export type Service = typeof service.$inferSelect;
 export type NewService = typeof service.$inferInsert;
 export type ServiceDeployment = typeof serviceDeployment.$inferSelect;
 export type NewServiceDeployment = typeof serviceDeployment.$inferInsert;
+
+/** Prefer a current definition if an operator reused a retired service name.
+ * Otherwise revive the most recently retired identity, preserving its history. */
+function composeRowsByName(rows: Service[]): Map<string, Service> {
+  const result = new Map<string, Service>();
+  for (const row of rows) {
+    const previous = result.get(row.name);
+    if (!previous || (previous.archivedAt && (!row.archivedAt || row.archivedAt > previous.archivedAt))) {
+      result.set(row.name, row);
+    }
+  }
+  return result;
+}
 
 // ─── Compose spec (drift 3-way merge) ──────────────────────────────────────────
 
@@ -56,6 +74,7 @@ export function toComposeSpec(s: {
   advanced?: ComposeAdvanced | null;
 }): ComposeServiceSpec {
   const advanced: ComposeAdvanced = { ...(s.advanced ?? {}) };
+  if (advanced.buildTarget === null) delete advanced.buildTarget;
   const environment = { ...(s.environment ?? {}) };
   if (s.environmentTemplates) {
     for (const [key, expression] of Object.entries(s.environmentTemplates)) {
@@ -85,7 +104,7 @@ export function toComposeSpec(s: {
 }
 
 /** Reordered maps are equal; ports, volumes and argv retain their array order. */
-const composeValuesEqual = (a: unknown, b: unknown): boolean =>
+export const composeValuesEqual = (a: unknown, b: unknown): boolean =>
   JSON.stringify(sortJsonKeys(a)) === JSON.stringify(sortJsonKeys(b));
 
 /** Compose-field equality (ignores routing + ordering-insensitive env). */
@@ -136,13 +155,13 @@ function reconcileComposeEnvironment(
       ((base?.advanced?.environmentTemplateKeys?.includes(key) &&
         value === base.environment?.[key]) ||
         (sourceTemplates.has(key) && value === next));
+    const matchesPreview = sourceTemplates.has(key) && value === preview?.environment?.[key];
     const sourceOwned =
       base === null
-        ? !hasValue ||
-          value === next ||
-          (sourceTemplates.has(key) && value === preview?.environment?.[key])
-        : value === base.environment?.[key] &&
-          hasValue === Object.hasOwn(base.environment ?? {}, key);
+        ? !hasValue || value === next || matchesPreview
+        : (value === base.environment?.[key] &&
+          hasValue === Object.hasOwn(base.environment ?? {}, key)) ||
+          (matchesPreview && templateKeys.has(key) && base.environment?.[key] === next);
     // A legacy literal can be the only durable copy of a credential. Restore
     // its expression only when the scan actually resolved it, or when the live
     // value is that same incomplete preview (so no working value is lost).
@@ -220,6 +239,12 @@ export function reconcileComposeSpec(
   // other runtime settings while initializing newly supported build args.
   if (base === null && !options.acceptUpstream) {
     merged.buildArgs = { ...theirs.buildArgs, ...ours.buildArgs };
+    if (!ours.advanced?.buildTarget && !ours.advanced?.buildTargetTemplate) {
+      merged.advanced = mergeAdvanced(merged.advanced, {
+        buildTarget: theirs.advanced?.buildTarget,
+        buildTargetTemplate: theirs.advanced?.buildTargetTemplate,
+      });
+    }
   }
   const imageFromSource =
     options.acceptUpstream ||
@@ -243,6 +268,19 @@ export function reconcileComposeSpec(
     merged.command = ours.command;
     merged.commandArgv = ours.commandArgv;
   }
+  // The command template travels with the command: a manually edited command
+  // keeps the operator's value (its template was cleared at write time when
+  // the edit was literal); an untouched command takes the source's template.
+  const commandFromSource =
+    options.acceptUpstream ||
+    (base === null
+      ? Boolean(theirs.advanced?.commandTemplate) &&
+        (Boolean(ours.advanced?.commandTemplate) ||
+          ours.command === theirs.advanced?.commandTemplate?.sourceValue)
+      : composeValuesEqual(ours.command, base.command) &&
+        composeValuesEqual(ours.commandArgv, base.commandArgv) &&
+        (!base.advanced?.commandTemplate ||
+          composeValuesEqual(ours.advanced?.commandTemplate, base.advanced.commandTemplate)));
   const buildArgFromSource = (key: string) =>
     options.acceptUpstream ||
     (base === null
@@ -262,6 +300,7 @@ export function reconcileComposeSpec(
   merged.environment = restored.environment;
   merged.advanced = mergeAdvanced(merged.advanced, {
     imageTemplate: (imageFromSource ? theirs : ours).advanced?.imageTemplate ?? null,
+    commandTemplate: (commandFromSource ? theirs : ours).advanced?.commandTemplate ?? null,
     environmentTemplateKeys: restored.advanced.environmentTemplateKeys ?? null,
     environmentOverrideKeys: restored.advanced.environmentOverrideKeys ?? null,
     buildArgTemplateKeys:
@@ -311,6 +350,8 @@ export function composeWritePatch(
       : parsed.advanced;
   const hasImageTemplateMarker = Object.hasOwn(parsed.advanced ?? {}, "imageTemplate");
   const usesLiteralImage = parsed.image !== undefined && !hasImageTemplateMarker;
+  const hasCommandTemplateMarker = Object.hasOwn(parsed.advanced ?? {}, "commandTemplate");
+  const usesLiteralCommand = parsed.command !== undefined && !hasCommandTemplateMarker;
   const spec = toComposeSpec({ ...parsed, advanced: parsedAdvanced });
   // An explicit reset discards the stored blob, while retaining provenance
   // supplied by this incoming parse. Omission still preserves operator fields.
@@ -329,12 +370,23 @@ export function composeWritePatch(
   ) {
     advanced.resources = { ...advanced.resources, swapDisabled: true };
   }
+  // Partial snapshots predate stage selection. Only an explicit default resets a stored target.
+  if (parsed.advanced?.buildTarget === null) delete advanced.buildTarget;
+  if (parsed.advanced?.buildTarget !== undefined && !parsed.advanced.buildTargetTemplate) {
+    delete advanced.buildTargetTemplate;
+  }
   if (usesLiteralImage) {
     // A writer that supplies an image without parser provenance means that
     // image literally. This includes manual edits AND old frozen snapshots;
     // inheriting the current row's expression would make either one deploy a
     // different artifact than it requested.
     delete advanced.imageTemplate;
+  }
+  if (usesLiteralCommand) {
+    // A writer that supplies a command without parser provenance means that
+    // command literally — same as the image above. Inheriting the stored
+    // expression would re-resolve an operator edit against the file's variables.
+    delete advanced.commandTemplate;
   }
   // An explicit empty map clears build args and any stale template provenance,
   // but should not add metadata to an otherwise byte-for-byte snapshot replay.
@@ -399,6 +451,9 @@ export function composeWritePatch(
  * right way, through `reconcileFromCompose` applying `theirs` wholesale.
  */
 const COMPOSE_OWNED_ADVANCED_KEYS = [
+  "buildTarget",
+  "buildTargetTemplate",
+  "dependsOnConditions",
   "networkMode",
   "pidMode",
   "extraHosts",
@@ -407,6 +462,7 @@ const COMPOSE_OWNED_ADVANCED_KEYS = [
   "shmSize",
   "runtime",
   "imageTemplate",
+  "commandTemplate",
   "environmentTemplateKeys",
   "environmentOverrideKeys",
   "buildArgTemplateKeys",
@@ -512,7 +568,7 @@ export function normalizeServicePublicEndpoints(
   const seenHostnames = new Set<string>();
   for (const endpoint of endpoints ?? []) {
     const port = normalizeRoutePort(endpoint.port);
-    if (port === null) continue;
+    if (port === null && !endpoint.redirectTo) continue;
     const domainType = endpoint.domainType === "custom" ? "custom" : "free";
     const domain = domainType === "free" ? endpoint.domain?.trim() || undefined : undefined;
     const customDomain =
@@ -525,10 +581,14 @@ export function normalizeServicePublicEndpoints(
     if (seenHostnames.has(identity)) continue;
     seenHostnames.add(identity);
     out.push({
-      port,
+      ...(port !== null ? { port } : {}),
       domainType,
       ...(domain ? { domain } : {}),
       ...(customDomain ? { customDomain } : {}),
+      ...(endpoint.redirectTo !== undefined ? {
+        redirectTo: normalizeCustomHostname(endpoint.redirectTo ?? ""),
+        ...(endpoint.redirectTo && endpoint.redirectStatus != null ? { redirectStatus: resolveRedirectStatus(endpoint.redirectStatus) } : {}),
+      } : {}),
     });
   }
   return out;
@@ -581,7 +641,7 @@ export function normalizeRoutingFields(input: {
     const primary = endpoints[0];
     return {
       exposed,
-      exposedPort: String(primary.port),
+      exposedPort: primary.port === undefined ? null : String(primary.port),
       domain: primary.domainType === "free" ? (primary.domain ?? null) : null,
       customDomain: primary.domainType === "custom" ? (primary.customDomain ?? null) : null,
       domainType: primary.domainType,
@@ -620,6 +680,32 @@ export function normalizeComposeRoutingFields(
 }
 
 // ─── Repository ──────────────────────────────────────────────────────────────
+
+async function writeServiceDeployment(store: Database | DatabaseTransaction, data: Omit<NewServiceDeployment, "id">) {
+  const id = generateId("sd");
+  const now = new Date();
+  await store
+    .insert(serviceDeployment)
+    .values({ id, ...data })
+    .onConflictDoUpdate({
+      target: [serviceDeployment.deploymentId, serviceDeployment.serviceId],
+      set: {
+        serviceName: data.serviceName,
+        containerId: data.containerId ?? null,
+        allocatedResources: data.allocatedResources ?? null,
+        status: data.status,
+        imageRef: data.imageRef ?? null,
+        imageDigest: data.imageDigest ?? null,
+        hostPort: data.hostPort ?? null,
+        hostPorts: data.hostPorts ?? null,
+        ip: data.ip ?? null,
+        reason: data.reason ?? null,
+        reasonSkipped: data.reasonSkipped ?? null,
+        ...serviceDeploymentFinishPatch(data.status, data.finishedAt ?? now, data.finishedAt != null),
+        updatedAt: now,
+      },
+    });
+}
 
 export function createServiceRepo(db: Database, encryption: ConfigurationEncryption) {
   const codec = createConfigurationSecrets(encryption);
@@ -687,9 +773,9 @@ export function createServiceRepo(db: Database, encryption: ConfigurationEncrypt
       }));
     },
 
-    async listByProject(projectId: string) {
+    async listByProject(projectId: string, options?: { includeArchived?: boolean }) {
       return (await db.query.service.findMany({
-        where: eq(service.projectId, projectId),
+        where: and(eq(service.projectId, projectId), options?.includeArchived ? undefined : isNull(service.archivedAt)),
         orderBy: [asc(service.sortOrder), asc(service.name)],
       })).map(codec.openService);
     },
@@ -717,7 +803,7 @@ export function createServiceRepo(db: Database, encryption: ConfigurationEncrypt
               projectId: service.projectId,
               name: service.name,
               reserved: sql<boolean>`(
-                (${service.enabled} = true AND ${project.activeDeploymentId} IS NOT NULL
+                (${service.enabled} = true AND ${service.archivedAt} IS NULL AND ${project.activeDeploymentId} IS NOT NULL
                   AND NOT EXISTS (
                     SELECT 1 FROM ${serviceDeployment}
                     WHERE ${serviceDeployment.serviceId} = ${service.id}
@@ -838,7 +924,7 @@ export function createServiceRepo(db: Database, encryption: ConfigurationEncrypt
     async listByProjects(projectIds: string[]): Promise<Map<string, Service[]>> {
       if (projectIds.length === 0) return new Map();
       const rows = (await db.query.service.findMany({
-        where: inArray(service.projectId, projectIds),
+        where: and(inArray(service.projectId, projectIds), isNull(service.archivedAt)),
         orderBy: [asc(service.sortOrder), asc(service.name)],
       })).map(codec.openService);
       const out = new Map<string, Service[]>();
@@ -902,7 +988,7 @@ export function createServiceRepo(db: Database, encryption: ConfigurationEncrypt
     /** List only the rows of one kind under a project. */
     async listByProjectKind(projectId: string, kind: "compose" | "monorepo") {
       return (await db.query.service.findMany({
-        where: and(eq(service.projectId, projectId), eq(service.kind, kind)),
+        where: and(eq(service.projectId, projectId), eq(service.kind, kind), isNull(service.archivedAt)),
         orderBy: [asc(service.sortOrder), asc(service.name)],
       })).map(codec.openService);
     },
@@ -922,6 +1008,7 @@ export function createServiceRepo(db: Database, encryption: ConfigurationEncrypt
         packageManager?: string | null;
         buildImage?: string | null;
         installCommand?: string | null;
+        runtimeInstallCommand?: string | null;
         buildCommand?: string | null;
         startCommand?: string | null;
         outputDirectory?: string | null;
@@ -966,6 +1053,7 @@ export function createServiceRepo(db: Database, encryption: ConfigurationEncrypt
           packageManager: app.packageManager ?? null,
           buildImage: app.buildImage ?? null,
           installCommand: app.installCommand ?? null,
+          runtimeInstallCommand: app.runtimeInstallCommand?.trim() || null,
           buildCommand: app.buildCommand ?? null,
           startCommand: app.startCommand ?? null,
           outputDirectory: app.outputDirectory ?? null,
@@ -1022,26 +1110,19 @@ export function createServiceRepo(db: Database, encryption: ConfigurationEncrypt
      * the user disabled in the dashboard must keep it disabled.
      *
      * `removeMissing` (default true) controls whether compose rows absent from
-     * `parsed` are hard-deleted. Deploy-time callers pass FALSE, because the
+     * `parsed` are archived. Deploy-time callers pass FALSE, because the
      * list they hand over is not authoritative about what should exist:
      *
-     *   - On a ROLLBACK it is the TARGET release's frozen list, so a service
-     *     added after that release would be deleted - and `serviceDeployment
-     *     .serviceId` is ON DELETE CASCADE, so its entire deploy history across
-     *     every release goes with it while its container keeps running.
-     *   - On ANY compose deploy, `deployComposeServices` builds its de-listed
-     *     reaper input from the ACTIVE deployment's `service_deployment` rows,
-     *     and this sync runs first - so the cascade empties the reaper's input
-     *     and the removed service's container is orphaned instead of stopped.
-     *
-     * Removal keeps its home in the explicit compose-reconcile path
-     * (`reconcileFromCompose` below), which models a removal policy properly by
-     * 3-way merging against `importedSpec` before deleting anything.
+     * A rollback's frozen list cannot retire services added after that release.
+     * Explicit configuration/source syncs archive instead of deleting so the
+     * existing deploy reaper can still find old container references after
+     * cutover. Cascading deletes here would orphan those containers and erase
+     * deployment history, scoped environment, and rollback identities.
      */
     async syncFromCompose(
       projectId: string,
       parsed: ParsedComposeService[],
-      opts?: { removeMissing?: boolean; composeAuthoritative?: boolean },
+      opts?: { removeMissing?: boolean; composeAuthoritative?: boolean; removeIds?: readonly string[] },
     ) {
       const removeMissing = opts?.removeMissing ?? true;
       // Default false: only a caller that just re-read the compose file may treat
@@ -1056,10 +1137,12 @@ export function createServiceRepo(db: Database, encryption: ConfigurationEncrypt
       // real monorepo sub-app. Belt-and-suspenders.
       const composeParsed = parsed.filter((p) => !p.kind || p.kind === "compose");
 
-      const all = await this.listByProject(projectId);
+      const all = await this.listByProject(projectId, { includeArchived: true });
       const composeExisting = all.filter((s) => s.kind === "compose" || s.kind === null);
-      const existingByName = new Map(composeExisting.map((s) => [s.name, s]));
+      const existingByName = composeRowsByName(composeExisting);
       const incomingNames = new Set(composeParsed.map((s) => s.name));
+      // A partial edit has no inventory order; append new definitions after the existing rows.
+      const sortOffset = opts?.removeIds ? all.reduce((next, row) => Math.max(next, row.sortOrder + 1), 0) : 0;
 
       // Create or update
       const results: Service[] = [];
@@ -1077,6 +1160,7 @@ export function createServiceRepo(db: Database, encryption: ConfigurationEncrypt
             await updateFromCompose(ex, {
               ...patch,
               ...routing,
+              archivedAt: null,
               ...(composeAuthoritative ? { importedSpec: toComposeSpec(p), driftSpec: null } : {}),
               // enabled + sortOrder left as-is (already on ex)
             }),
@@ -1092,7 +1176,7 @@ export function createServiceRepo(db: Database, encryption: ConfigurationEncrypt
             ...routing,
             ...(importedSpec ? { importedSpec } : {}),
             enabled: true,
-            sortOrder: i,
+            sortOrder: sortOffset + i,
           });
           results.push(svc);
         }
@@ -1101,15 +1185,53 @@ export function createServiceRepo(db: Database, encryption: ConfigurationEncrypt
       // Remove stale compose services (not in the incoming compose YAML).
       // Monorepo sub-apps live in a different kind and were filtered out
       // above; they survive untouched.
-      if (removeMissing) {
+      if (removeMissing || opts?.removeIds?.length) {
+        const removeIds = new Set(opts?.removeIds);
         for (const ex of composeExisting) {
-          if (!incomingNames.has(ex.name)) {
-            await this.remove(ex.id);
+          if ((removeMissing || removeIds.has(ex.id)) && !incomingNames.has(ex.name) && !ex.archivedAt) {
+            await updateFromCompose(ex, { archivedAt: new Date() });
           }
         }
       }
 
       return results;
+    },
+
+    /** A settings form holds a masked snapshot. Compare only its touched rows
+     * under the project write lock before merging them, so another editor's
+     * changes survive and a rejected batch leaves every service intact. */
+    async saveComposeSettings(
+      projectId: string,
+      parsed: ParsedComposeService[],
+      settings: { removed: readonly string[]; expected: Record<string, string> },
+    ): Promise<Service[]> {
+      return withProjectConfigurationWrite(db, eq(project.id, projectId), async (tx) => {
+        const repo = createServiceRepo(tx, encryption);
+        const names = new Set(parsed.map(row => row.name));
+        const removed = new Set(settings.removed);
+        const expected = new Map(Object.entries(settings.expected));
+        const touched = await tx.select({ name: service.name, id: service.id, kind: service.kind, updatedAt: service.updatedAt })
+          .from(service).where(and(
+            eq(service.projectId, projectId), isNull(service.archivedAt),
+            or(inArray(service.name, [...names]), inArray(service.id, [...removed])),
+          ));
+        if (
+          parsed.some(row => row.kind && row.kind !== "compose") ||
+          names.size !== parsed.length ||
+          touched.some(row => (row.kind && row.kind !== "compose") || (removed.has(row.id) && names.has(row.name)))
+        ) {
+          throw new ConflictError("Settings changes must identify distinct Compose services.");
+        }
+        if (
+          expected.size !== touched.length ||
+          settings.removed.some(id => !expected.has(id)) ||
+          touched.some(row => expected.get(row.id) !== row.updatedAt.toISOString())
+        ) {
+          throw new ConflictError("Service configuration changed. Reload the project and review your edits.");
+        }
+        await createProjectConnectionRepo(tx).assertServicesNotShared(settings.removed);
+        return repo.syncFromCompose(projectId, parsed, { removeMissing: false, removeIds: settings.removed });
+      });
     },
 
     /**
@@ -1121,7 +1243,8 @@ export function createServiceRepo(db: Database, encryption: ConfigurationEncrypt
      *   • repo omits env keys        → retain saved values as local overrides
      *   • repo changed, edited       → keep edited fields, update the others
      *   • new upstream service       → create (baseline = theirs)
-     *   • removed upstream, unedited → remove only if no environment is saved
+     *   • removed upstream          → archive, preserving env and deploy history
+     * Callers must validate source review before applying changed definitions.
      * Baseline bootstrap: rows with null `importedSpec` (pre-feature, or just
      * imported by the wizard) adopt theirs as baseline on first reconcile WITHOUT
      * overwriting the user's values. Never touches routing, `enabled`, or
@@ -1132,9 +1255,9 @@ export function createServiceRepo(db: Database, encryption: ConfigurationEncrypt
      */
     async reconcileFromCompose(projectId: string, parsed: ParsedComposeService[]) {
       const composeParsed = parsed.filter((p) => !p.kind || p.kind === "compose");
-      const all = await this.listByProject(projectId);
+      const all = await this.listByProject(projectId, { includeArchived: true });
       const composeExisting = all.filter((s) => s.kind === "compose" || s.kind === null);
-      const existingByName = new Map(composeExisting.map((s) => [s.name, s]));
+      const existingByName = composeRowsByName(composeExisting);
       const incomingNames = new Set(composeParsed.map((s) => s.name));
       const driftedNames: string[] = [];
       const unresolvedEnvironment: Array<{ name: string; keys: string[] }> = [];
@@ -1173,6 +1296,7 @@ export function createServiceRepo(db: Database, encryption: ConfigurationEncrypt
         const merged = reconcileComposeSpec(ours, base, theirs, p);
         await updateFromCompose(ex, {
           ...merged,
+          archivedAt: null,
           ...normalizeRoutingFields({
             exposed: ex.exposed,
             exposedPort: ex.exposedPort,
@@ -1186,18 +1310,12 @@ export function createServiceRepo(db: Database, encryption: ConfigurationEncrypt
         });
       }
 
-      // An env_var row is an operator edit too. Removing a service cascades to
-      // its environment, so source omission alone cannot delete saved values.
+      // Only source-owned services are retired. Keep their identity, env and
+      // service_deployment rows: the normal deploy reaper needs those container
+      // references, and a rollback can restore the same service without data loss.
       for (const ex of composeExisting) {
-        if (incomingNames.has(ex.name)) continue;
-        const base = ex.importedSpec ?? null;
-        const unedited = base !== null && composeSpecsEqual(toComposeSpec(ex), base);
-        if (unedited && Object.keys(ex.environment ?? {}).length === 0) {
-          const configured = await db.query.envVar.findFirst({
-            where: eq(envVar.serviceId, ex.id),
-            columns: { id: true },
-          });
-          if (!configured) await this.remove(ex.id);
+        if (!incomingNames.has(ex.name) && ex.importedSpec && !ex.archivedAt) {
+          await updateFromCompose(ex, { archivedAt: new Date() });
         }
       }
 
@@ -1285,30 +1403,56 @@ export function createServiceRepo(db: Database, encryption: ConfigurationEncrypt
      * — calling this with a partial payload NULLS the rest, which is how a carried `:latest`
      * service lost the `image_digest` the update scanner reads.
      */
-    async upsertServiceDeployment(data: Omit<NewServiceDeployment, "id">) {
-      const id = generateId("sd");
-      const now = new Date();
-      await db
-        .insert(serviceDeployment)
-        .values({ id, ...data })
-        .onConflictDoUpdate({
-          target: [serviceDeployment.deploymentId, serviceDeployment.serviceId],
-          set: {
-            serviceName: data.serviceName,
-            containerId: data.containerId ?? null,
-            allocatedResources: data.allocatedResources ?? null,
-            status: data.status,
-            imageRef: data.imageRef ?? null,
-            imageDigest: data.imageDigest ?? null,
-            hostPort: data.hostPort ?? null,
-            hostPorts: data.hostPorts ?? null,
-            ip: data.ip ?? null,
-            reason: data.reason ?? null,
-            reasonSkipped: data.reasonSkipped ?? null,
-            ...serviceDeploymentFinishPatch(data.status, data.finishedAt ?? now, data.finishedAt != null),
-            updatedAt: now,
-          },
-        });
+    upsertServiceDeployment(data: Omit<NewServiceDeployment, "id">) {
+      return writeServiceDeployment(db, data);
+    },
+
+    /** Attached infrastructure has its own lifecycle. Copy its confirmed container
+     * and runtime secret versions together, even when application activation fails. */
+    async carryServiceDeployments(rows: ServiceDeployment[], targetId: string) {
+      if (!rows.length) return;
+      const sourceId = rows[0].deploymentId;
+      if (sourceId === targetId || rows.some((row) => row.deploymentId !== sourceId))
+        throw new Error("Invalid source release for carried services.");
+      await db.transaction(async (tx) => {
+        const releases = await tx
+          .select({
+            id: deployment.id,
+            projectId: deployment.projectId,
+            organizationId: deployment.organizationId,
+            environment: deployment.environment,
+            pins: deployment.externalSecretPins,
+          })
+          .from(deployment)
+          .where(inArray(deployment.id, [sourceId, targetId]))
+          .orderBy(asc(deployment.id))
+          .for("update");
+        const source = releases.find((row) => row.id === sourceId);
+        const target = releases.find((row) => row.id === targetId);
+        if (
+          !source ||
+          !target ||
+          source.projectId !== target.projectId ||
+          source.organizationId !== target.organizationId ||
+          source.environment !== target.environment
+        )
+          throw new Error("Carried services must belong to the same project environment.");
+        for (const { id: _id, createdAt: _created, updatedAt: _updated, ...row } of rows)
+          await writeServiceDeployment(tx, { ...row, deploymentId: targetId, checkRunId: null });
+
+        const ids = new Set(rows.map((row) => row.serviceId));
+        const carried = (source.pins ?? []).filter(
+          (pin) => pin.consumerId && ids.has(pin.consumerId),
+        );
+        const retained = (target.pins ?? []).filter(
+          (pin) => !pin.consumerId || !ids.has(pin.consumerId),
+        );
+        if (carried.length || retained.length !== (target.pins?.length ?? 0))
+          await tx
+            .update(deployment)
+            .set({ externalSecretPins: [...retained, ...carried] })
+            .where(eq(deployment.id, targetId));
+      });
     },
 
     /**
@@ -1433,6 +1577,101 @@ export function createServiceRepo(db: Database, encryption: ConfigurationEncrypt
           updatedAt: now,
         })
         .where(eq(serviceDeployment.id, id));
+    },
+
+    /** Heal one observed runtime identity without rewriting the release or its
+     * image, timings, ports or outcome. Serialize with activation and teardown;
+     * a stale observation must never overwrite a newer binding. */
+    async refreshContainerBinding(input: {
+      projectId: string;
+      organizationId: string;
+      deploymentId: string;
+      serviceId: string;
+      expectedContainerId: string;
+      containerId: string;
+      expectedProjectUpdatedAt: Date;
+      expectedServiceUpdatedAt: Date;
+    }): Promise<boolean> {
+      return db.transaction(async (tx) => {
+        const [owner] = await tx
+          .select({ id: project.id, updatedAt: project.updatedAt })
+          .from(project)
+          .where(
+            and(
+              eq(project.id, input.projectId),
+              eq(project.organizationId, input.organizationId),
+              eq(project.activeDeploymentId, input.deploymentId),
+              eq(project.deletionInProgress, false),
+              isNull(project.disabledAt),
+              isNull(project.deletedAt),
+            ),
+          )
+          .for("update");
+        if (!owner || owner.updatedAt.getTime() !== input.expectedProjectUpdatedAt.getTime())
+          return false;
+        const [target] = await tx
+          .select({ updatedAt: service.updatedAt })
+          .from(service)
+          .where(
+            and(
+              eq(service.id, input.serviceId),
+              eq(service.projectId, input.projectId),
+              eq(service.enabled, true),
+            ),
+          );
+        if (!target || target.updatedAt.getTime() !== input.expectedServiceUpdatedAt.getTime())
+          return false;
+        const [inFlight] = await tx
+          .select({ id: deployment.id })
+          .from(deployment)
+          .where(
+            and(
+              eq(deployment.projectId, input.projectId),
+              eq(deployment.organizationId, input.organizationId),
+              or(
+                inArray(deployment.status, ["queued", "building", "deploying", "reconciling"]),
+                liveBuildExecutionCondition(),
+              ),
+            ),
+          )
+          .limit(1);
+        if (inFlight) return false;
+        const [changed] = await tx
+          .update(serviceDeployment)
+          .set({
+            containerId: input.containerId,
+            updatedAt: new Date(),
+          })
+          .where(
+            and(
+              eq(serviceDeployment.deploymentId, input.deploymentId),
+              eq(serviceDeployment.serviceId, input.serviceId),
+              eq(serviceDeployment.containerId, input.expectedContainerId),
+              ne(serviceDeployment.status, "stopped"),
+              inArray(
+                serviceDeployment.serviceId,
+                tx
+                  .select({ id: service.id })
+                  .from(service)
+                  .where(and(eq(service.projectId, input.projectId), eq(service.enabled, true))),
+              ),
+              inArray(
+                serviceDeployment.deploymentId,
+                tx
+                  .select({ id: deployment.id })
+                  .from(deployment)
+                  .where(
+                    and(
+                      eq(deployment.projectId, input.projectId),
+                      eq(deployment.organizationId, input.organizationId),
+                    ),
+                  ),
+              ),
+            ),
+          )
+          .returning();
+        return Boolean(changed);
+      });
     },
 
     /** Commit a runtime-only env apply without creating a release/build session.

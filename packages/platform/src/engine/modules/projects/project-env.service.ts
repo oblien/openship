@@ -37,13 +37,35 @@ export async function listEnvVars(projectId: string, organizationId: string, env
     return {
       id: v.id,
       key: v.key,
+      ...(v.externalSecret && { externalSecret: v.externalSecret }),
       value: v.isSecret ? ENV_MASK : plainValue,
       environment: v.environment,
       isSecret: v.isSecret,
+      phase: v.externalSecret ? "runtime" as const : v.phase,
       createdAt: v.createdAt,
       updatedAt: v.updatedAt,
     };
   });
+}
+
+/**
+ * GH-1836: return the SHARED (project-level, serviceId IS NULL) env store's REAL
+ * (unmasked) values — the write-gated reveal that backs the shared-environment
+ * editor's "show values" toggle, mirroring `revealServiceEnvVars` for the
+ * service-scoped store. `listEnvVars` above always masks secrets.
+ *
+ * Returns the FULL stored map; the caller narrows it to the keys the request
+ * named (`pickRevealed`) so only those cross the wire.
+ */
+export async function revealEnvVars(
+  projectId: string,
+  organizationId: string,
+  environment?: string,
+): Promise<Record<string, string>> {
+  const p = await repos.project.findById(projectId);
+  assertResourceInOrg(p, "Project", organizationId, projectId);
+  const vars = await repos.project.listEnvVars(projectId, environment, null);
+  return decryptEnvMap(Object.fromEntries(vars.filter(v => !v.externalSecret).map((v) => [v.key, v.value])));
 }
 
 // ─── Set env vars ────────────────────────────────────────────────────────────
@@ -81,7 +103,11 @@ export async function mergeEnvVars(
     throw new ValidationError(`Maximum ${SYSTEM.ENV_VARS.MAX_PER_PROJECT} variables per project`);
   }
 
-  for (const key of [...upsertKeys, ...data.deletes]) {
+  const editedKeys = new Set([...upsertKeys, ...Object.keys(data.envPhases ?? {})]);
+  const changedKeys = new Set([...editedKeys, ...data.deletes]);
+  if (!changedKeys.size) return { upserted: 0, deleted: 0, warnings: [] };
+
+  for (const key of changedKeys) {
     if (!isValidEnvKey(key)) {
       throw new ValidationError(`Invalid environment variable name "${key}"`);
     }
@@ -92,7 +118,6 @@ export async function mergeEnvVars(
 
   // Read diagnostics before committing: a failed diagnostic read must not make
   // a successful write look failed to a caller retrying a credential rotation.
-  const changedKeys = new Set([...upsertKeys, ...data.deletes]);
   const [services, stored] = await Promise.all([
     repos.service.listByProject(projectId),
     repos.project.listEnvVars(projectId, data.environment),
@@ -100,6 +125,12 @@ export async function mergeEnvVars(
   const priorRows = new Map(
     stored.filter((row) => !row.serviceId).map((row) => [row.key, row] as const),
   );
+
+  for (const key of editedKeys) {
+    if (priorRows.get(key)?.externalSecret) {
+      throw new ValidationError("Manage this variable through its external secret connection");
+    }
+  }
 
   // Same rules as service env writes: a value sent back as the list mask keeps
   // the stored value, and an upsert that omits isSecret keeps the stored flag,
@@ -155,11 +186,17 @@ export async function mergeEnvVars(
   await repos.project.mergeEnvVarScopes(
     projectId,
     data.environment,
-    [{ upserts: encrypted, deletes: data.deletes }],
+    [{ upserts: encrypted, deletes: data.deletes, envPhases: data.envPhases }],
     ({ vars }) => {
       // Resolve preservation against the same configuration lock as the write.
       // A masked form must never restore a secret rotated after the earlier read.
       const current = new Map(vars.filter((row) => !row.serviceId).map((row) => [row.key, row]));
+      // A link created since the read owns both the value and its deployment phase.
+      for (const key of editedKeys) {
+        if (current.get(key)?.externalSecret) {
+          throw new ConflictError("Environment variables changed while saving. Reload and try again.");
+        }
+      }
       for (const row of data.upserts) {
         const prior = priorRows.get(row.key);
         const latest = current.get(row.key);

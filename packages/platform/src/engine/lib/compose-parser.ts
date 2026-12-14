@@ -8,7 +8,7 @@
 import { parse as parseYaml } from "yaml";
 import {
   commandToArgv,
-  composeBuildIssues,
+  readComposeBuildOptions,
   composeMountIssues,
   composeMountToSpec,
   composePortToSpec,
@@ -18,12 +18,14 @@ import {
   parseComposeEnvFile,
   interpolateComposeString,
   resolveComposeInterpolation,
+  resolveComposeCommand,
   hasComposeInterpolation,
   resolveComposeValue,
   resolveBareEnvironmentKey,
   createComposeInterpolationDiagnostics,
   readComposeGpuConfig,
   readComposeShmConfig,
+  normalizeProjectRootDirectory,
 } from "@repo/core";
 import type {
   ComposeAdvanced,
@@ -56,6 +58,13 @@ export interface ComposeService {
    * different args, and those values must reach only their own image build. */
   buildArgs?: Record<string, string | null>;
   ports: string[];
+  /**
+   * Container ports the file declares with `expose:`. Compose advertises these
+   * to the other services on the same network; they are NOT published to the
+   * host, so a public domain still needs a `ports:` entry. Carried so the import
+   * wizard can name the port the operator has to publish (#1733).
+   */
+  expose?: string[];
   dependsOn: string[];
   environment: Record<string, string>;
   /**
@@ -142,6 +151,19 @@ export interface ComposeParseOptions {
   envFileContent?: string | string[];
   /** Explicit interpolation values. Overrides values loaded from envFileContent. */
   env?: Record<string, string>;
+  /**
+   * Directory the compose file lives in, relative to the repository root
+   * ("" or omitted = the root itself). Service `env_file` paths resolve
+   * against it — the same base Compose itself uses.
+   */
+  composeDirectory?: string;
+  /**
+   * Contents of files named by service `env_file`, keyed by the normalized
+   * repo-relative path (see {@link composeEnvFilePaths}). An absent entry
+   * means the file could not be read: its variables are then reported on
+   * `unsupported` rather than dropped silently (#533).
+   */
+  envFileContents?: Record<string, string | undefined>;
 }
 
 // ─── Parser ──────────────────────────────────────────────────────────────────
@@ -192,6 +214,18 @@ export function parseComposeFile(
     const svc = def as Record<string, unknown>;
     const build = parseBuild(svc.build, interpolationEnv);
     const environment = parseEnvironment(svc.environment, interpolationEnv);
+    // Resolved service env_file values sit below explicit environment values.
+    const envFiles = parseServiceEnvFiles(
+      svc.env_file,
+      name,
+      interpolationEnv,
+      options,
+      unsupported,
+    );
+    const environmentValues = { ...envFiles.values, ...environment.values };
+    const environmentMetadata = { ...envFiles.metadata };
+    for (const key of Object.keys(environment.values)) delete environmentMetadata[key];
+    Object.assign(environmentMetadata, environment.metadata);
     const rawImage = typeof svc.image === "string" ? svc.image : undefined;
     const image =
       rawImage === undefined ? undefined : resolveComposeInterpolation(rawImage, interpolationEnv);
@@ -207,19 +241,48 @@ export function parseComposeFile(
             sourceValue: sourceImage!.value,
           }
         : undefined;
+    // #1613: the command template is the raw expression plus the value the
+    // compose-adjacent .env alone produced, mirroring the image template
+    // above. Deploy re-evaluates it against the final env.
+    const parsedCommand = parseCommand(svc.command, interpolationEnv);
+    const commandReferences = new Set(
+      (typeof svc.command === "string" ? [svc.command] : Array.isArray(svc.command) ? svc.command : [])
+        .flatMap((part) => [...String(part).replaceAll("$$", "\0").matchAll(/\$\{?([A-Za-z_][A-Za-z0-9_]*)/g)].map((match) => match[1]!)),
+    );
+    const sourceCommandEnv = Object.fromEntries(
+      [...commandReferences]
+        .filter((key) => Object.hasOwn(sourceInterpolationEnv, key))
+        .map((key) => [key, sourceInterpolationEnv[key]!]),
+    );
+    const commandTemplate = parsedCommand.template
+      ? {
+          ...parsedCommand.template,
+          sourceValue: parseCommand(svc.command, sourceInterpolationEnv).command,
+          ...(Object.keys(sourceCommandEnv).length && { sourceEnvironment: sourceCommandEnv }),
+        }
+      : undefined;
     const parsedAdvanced = parseAdvanced(svc, interpolationEnv, name, unsupported);
     // An empty marker is meaningful: it says this BUILD declaration came from a
     // provenance-aware parser. Stamp it even when the current `build:` block has
     // no `args` key, so removing that key clears previously stored args through
     // non-authoritative snapshot-safe sync paths. A legacy snapshot has no marker
     // and therefore still treats an omitted buildArgs field as "no opinion".
-    const hasEnvironmentDeclaration = Object.hasOwn(svc, "environment");
+    const hasEnvironmentDeclaration =
+      Object.hasOwn(svc, "environment") || Object.hasOwn(svc, "env_file");
     const hasBuildDeclaration = Object.hasOwn(svc, "build");
+    const buildOptions = readComposeBuildOptions(svc.build, { env: interpolationEnv });
+    for (const issue of buildOptions.issues) unsupported.push({ service: name, ...issue });
     const advanced: ComposeAdvanced | undefined =
-      parsedAdvanced || imageTemplate || hasEnvironmentDeclaration || hasBuildDeclaration
+      parsedAdvanced ||
+      imageTemplate ||
+      commandTemplate ||
+      hasEnvironmentDeclaration ||
+      hasBuildDeclaration
         ? {
             ...(parsedAdvanced ?? {}),
+            ...buildOptions.config,
             ...(imageTemplate && { imageTemplate }),
+            ...(commandTemplate && { commandTemplate }),
             ...(hasEnvironmentDeclaration && {
               environmentTemplateKeys: Object.keys(environment.templates),
             }),
@@ -230,6 +293,8 @@ export function parseComposeFile(
         : undefined;
     collectUnsupported(name, svc, unsupported, interpolationEnv);
 
+    const exposePorts = parseExpose(svc.expose, interpolationEnv);
+
     services.push({
       name,
       image: image?.value,
@@ -237,16 +302,18 @@ export function parseComposeFile(
       dockerfile: build.dockerfile,
       ...(build.args && { buildArgs: build.args }),
       ports: parsePorts(svc.ports, interpolationEnv),
+      ...(exposePorts.length > 0 && { expose: exposePorts }),
       dependsOn: parseDependsOn(svc.depends_on),
-      environment: environment.values,
+      environment: environmentValues,
       ...(Object.keys(environment.templates).length > 0 && {
         environmentTemplates: environment.templates,
       }),
-      ...(Object.keys(environment.metadata).length > 0 && {
-        environmentMeta: environment.metadata,
+      ...(Object.keys(environmentMetadata).length > 0 && {
+        environmentMeta: environmentMetadata,
       }),
       volumes: parseVolumes(svc.volumes, interpolationEnv),
-      ...parseCommand(svc.command, interpolationEnv),
+      command: parsedCommand.command,
+      commandArgv: parsedCommand.commandArgv,
       restart:
         typeof svc.restart === "string"
           ? interpolateComposeString(svc.restart, interpolationEnv)
@@ -396,6 +463,23 @@ function parsePorts(ports: unknown, env: Record<string, string>): string[] {
   });
 }
 
+/**
+ * `expose:` names the container ports a service offers to the other services on
+ * the same network. Compose's short form is a port or "port/proto"; the values
+ * are kept verbatim (like `ports:`) so the wizard can show exactly what the
+ * file declared. Nothing is published to the host by them.
+ */
+function parseExpose(expose: unknown, env: Record<string, string>): string[] {
+  if (!Array.isArray(expose)) return [];
+  return expose
+    .map((value) => {
+      if (typeof value === "number") return String(value);
+      if (typeof value === "string") return interpolateComposeString(value, env);
+      return String(value);
+    })
+    .filter((value) => value.length > 0);
+}
+
 function parseDependsOn(deps: unknown): string[] {
   if (Array.isArray(deps)) return deps.filter((d): d is string => typeof d === "string");
   if (deps && typeof deps === "object") return Object.keys(deps);
@@ -514,20 +598,30 @@ function parseVolumes(vols: unknown, env: Record<string, string>): string[] {
  * docker-compose semantics: list → argv verbatim; string → shell-word-split into
  * argv (NO implicit `sh -c` — a shell needs an explicit `sh -c`); absent → no
  * override. The `command` string is kept for display / legacy compatibility.
+ *
+ * When the command carries interpolation, the raw expression is also kept as a
+ * template (#1613): the resolved value is only the scan-time one, and deploy
+ * re-evaluates the expression against the final env instead of freezing it.
  */
 function parseCommand(
   command: unknown,
   env: Record<string, string>,
-): { command?: string; commandArgv?: string[] | null } {
-  if (typeof command === "string") {
-    const interpolated = interpolateComposeString(command, env);
-    return { command: interpolated, commandArgv: commandToArgv(interpolated) };
-  }
-  if (Array.isArray(command)) {
-    const argv = command.map((part) => interpolateComposeString(String(part), env));
-    return { command: argv.join(" "), commandArgv: argv };
-  }
-  return {};
+): {
+  command?: string;
+  commandArgv?: string[] | null;
+  template?: { expression: string | string[]; unresolvedVariables: string[] };
+} {
+  if (typeof command !== "string" && !Array.isArray(command)) return {};
+  const expression = typeof command === "string" ? command : command.map(String);
+  const resolved = resolveComposeCommand(expression, env);
+  const parts = typeof expression === "string" ? [expression] : expression;
+  return {
+    command: resolved.command,
+    commandArgv: resolved.commandArgv,
+    ...(parts.some(hasComposeInterpolation) && {
+      template: { expression, unresolvedVariables: resolved.unresolvedVariables },
+    }),
+  };
 }
 
 /**
@@ -565,6 +659,36 @@ function parseAdvanced(
   unsupported: ComposeUnsupportedField[],
 ): ComposeAdvanced | undefined {
   const advanced: ComposeAdvanced = {};
+
+  if (Object.hasOwn(svc, "depends_on")) {
+    const conditions: NonNullable<ComposeAdvanced["dependsOnConditions"]> = {};
+    const dependencies = svc.depends_on;
+    if (dependencies && typeof dependencies === "object" && !Array.isArray(dependencies)) {
+      for (const [name, raw] of Object.entries(dependencies)) {
+        const settings = raw && typeof raw === "object" ? raw as Record<string, unknown> : {};
+        const condition = settings.condition ?? "service_started";
+        if (condition === "service_started" || condition === "service_healthy" || condition === "service_completed_successfully") {
+          if (condition !== "service_started") conditions[name] = condition;
+        } else {
+          unsupported.push({ service: serviceName, field: "depends_on", blocking: true,
+            reason: "A dependency has an unsupported startup condition." });
+        }
+        if (settings.required === false || settings.restart === true) {
+          unsupported.push({ service: serviceName, field: "depends_on",
+            reason: "Optional dependencies and automatic dependency restarts are not modeled; dependencies remain required startup dependencies." });
+        }
+      }
+    }
+    if (Object.keys(conditions).length) advanced.dependsOnConditions = conditions;
+  }
+
+  const interpolates = (input: unknown) =>
+    (Array.isArray(input) ? input : [input]).some(
+      part => typeof part === "string" && hasComposeInterpolation(part.replaceAll("$$", "")),
+    );
+  if (interpolates(svc.entrypoint)) advanced.interpolatedTaskFields = ["entrypoint"];
+  if (interpolates((svc.healthcheck as { test?: unknown } | undefined)?.test))
+    (advanced.interpolatedTaskFields ??= []).push("healthcheck");
 
   const healthcheck = parseHealthcheck(svc.healthcheck, env);
   if (healthcheck) advanced.healthcheck = healthcheck;
@@ -718,11 +842,12 @@ const UNSUPPORTED_SERVICE_KEYS: Record<string, string> = {
   dns: "dns is not modeled — the container uses the Docker network's resolver.",
   dns_search: "dns_search is not modeled.",
   dns_opt: "dns_opt is not modeled.",
-  extra_hosts: "extra_hosts is not modeled — services resolve each other by service name.",
+  // `extra_hosts` is modeled — see parseAdvanced (advanced.extraHosts).
   links: "links is legacy and not modeled — services already resolve by service name.",
   external_links: "external_links is not modeled — link the app as a service connection instead.",
-  expose: "expose is not modeled — every service is reachable by name on the project network.",
   // ── Compose model ──
+  // `env_file` is modeled — see parseServiceEnvFiles (env merge + per-file
+  // warnings for what could not be read).
   configs: "configs is not modeled — use a bind-mounted file instead.",
   secrets: "secrets is not modeled — use environment variables instead.",
   volumes_from: "volumes_from is legacy and not modeled — declare the volume on both services.",
@@ -805,12 +930,6 @@ function collectUnsupported(
     });
   }
 
-  for (const issue of composeBuildIssues(svc.build, {
-    interpolate: (value) => interpolateComposeString(value, env),
-  })) {
-    unsupported.push({ service: serviceName, ...issue });
-  }
-
   collectUnsupportedMounts(serviceName, svc.volumes, unsupported);
 }
 
@@ -831,11 +950,222 @@ function collectUnsupportedMounts(
   }
 }
 
+// ─── Service env_file ────────────────────────────────────────────────────────
+
+/** One `env_file` declaration, normalized to what the parser can act on. */
+interface ResolvedEnvFileEntry {
+  /** The source path expression, safe to report without interpolated values. */
+  declared: string;
+  /**
+   * Repo-relative path resolved against `composeDirectory`, or undefined when
+   * the declaration cannot name a file inside the repository (absolute, `~`,
+   * or `..` above the root). The caller reads exactly these paths.
+   */
+  resolved?: string;
+  /** `required: false` lets Compose ignore a missing file — so do we. */
+  required: boolean;
+  /** `format: raw` keeps each line verbatim; dotenv (the default) unquotes. */
+  format: "dotenv" | "raw";
+  /** The entry was not a usable declaration at all (no path). */
+  malformed?: boolean;
+}
+
+/**
+ * Normalize `service.env_file` — a string, a list mixing strings and long-form
+ * `{path, required, format}` objects — into resolved entries. Anything that
+ * isn't a declaration at all lands in `malformed` so the caller can report it
+ * instead of dropping it (#533).
+ */
+function resolveServiceEnvFiles(
+  raw: unknown,
+  interpolationEnv: Record<string, string>,
+  composeDirectory: string | undefined,
+): ResolvedEnvFileEntry[] {
+  if (!requestsSomething(raw)) return [];
+  const items = typeof raw === "string" ? [raw] : Array.isArray(raw) ? raw : [raw];
+  const entries: ResolvedEnvFileEntry[] = [];
+  for (const item of items) {
+    if (typeof item === "string") {
+      const declared = item;
+      entries.push({
+        declared,
+        resolved: resolveComposeEnvFilePath(
+          interpolateComposeString(declared, interpolationEnv), composeDirectory,
+        ),
+        required: true,
+        format: "dotenv",
+      });
+      continue;
+    }
+    if (item && typeof item === "object") {
+      const obj = item as Record<string, unknown>;
+      if (typeof obj.path === "string") {
+        const declared = obj.path;
+        entries.push({
+          declared,
+          resolved: resolveComposeEnvFilePath(
+          interpolateComposeString(declared, interpolationEnv), composeDirectory,
+        ),
+          required: obj.required !== false,
+          format: obj.format === "raw" ? "raw" : "dotenv",
+        });
+      } else if (Object.keys(obj).length > 0) {
+        entries.push({ declared: "", required: true, format: "dotenv", malformed: true });
+      }
+      continue;
+    }
+    entries.push({ declared: "", required: true, format: "dotenv", malformed: true });
+  }
+  return entries;
+}
+
+/**
+ * Resolve a declared `env_file` path to a repo-relative path, or undefined when
+ * it cannot live inside the repository. Compose resolves these against the
+ * compose file's directory; `..` may climb within the repo but not above its
+ * root, and absolute/`~`/drive paths name host files a source scan can't read.
+ */
+function resolveComposeEnvFilePath(
+  declared: string,
+  composeDirectory: string | undefined,
+): string | undefined {
+  const path = declared.trim();
+  if (!path) return undefined;
+  if (
+    path.startsWith("/") ||
+    path.startsWith("\\") ||
+    path.startsWith("~") ||
+    /^[A-Za-z]:[\\/]/.test(path)
+  ) {
+    return undefined;
+  }
+  const segments = normalizeProjectRootDirectory(composeDirectory).split("/").filter(Boolean);
+  for (const part of path.split(/[\\/]/)) {
+    if (!part || part === ".") continue;
+    if (part === "..") {
+      if (segments.length === 0) return undefined;
+      segments.pop();
+      continue;
+    }
+    segments.push(part);
+  }
+  return segments.join("/") || undefined;
+}
+
+/** `env_file` `format: raw` — literal `KEY=VALUE` lines, no dotenv unquoting. */
+function parseRawEnvFile(content: string): Record<string, string> {
+  const result: Record<string, string> = Object.create(null);
+  for (const line of content.split(/\r?\n/)) {
+    const trimmed = line.trimStart();
+    if (!trimmed || trimmed.startsWith("#")) continue;
+    const eq = trimmed.indexOf("=");
+    if (eq <= 0) continue;
+    const key = trimmed.slice(0, eq).trim();
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) continue;
+    result[key] = trimmed.slice(eq + 1);
+  }
+  return result;
+}
+
+/**
+ * Read a service's `env_file` declarations into environment values + metadata,
+ * reporting every file that could not be read on `unsupported` (#533/#1854).
+ * Values merge BELOW `environment:` — the caller overlays that map on top.
+ */
+function parseServiceEnvFiles(
+  raw: unknown,
+  serviceName: string,
+  interpolationEnv: Record<string, string>,
+  options: ComposeParseOptions,
+  unsupported: ComposeUnsupportedField[],
+): {
+  values: Record<string, string>;
+  metadata: Record<string, ComposeEnvironmentMeta>;
+} {
+  const values: Record<string, string> = Object.create(null);
+  const metadata: Record<string, ComposeEnvironmentMeta> = Object.create(null);
+  for (const entry of resolveServiceEnvFiles(raw, interpolationEnv, options.composeDirectory)) {
+    if (entry.malformed) {
+      unsupported.push({
+        service: serviceName,
+        field: "env_file",
+        reason: "An env_file entry is not a file path — its variables are not imported.",
+      });
+      continue;
+    }
+    if (!entry.resolved) {
+      unsupported.push({
+        service: serviceName,
+        field: "env_file",
+        reason: `env_file "${entry.declared}" is not a path inside the repository — its variables are not imported.`,
+      });
+      continue;
+    }
+    const content = options.envFileContents && Object.hasOwn(options.envFileContents, entry.resolved)
+      ? options.envFileContents[entry.resolved]
+      : undefined;
+    if (content === undefined) {
+      // `required: false` is Compose's own opt-out for a missing file.
+      if (entry.required) {
+        unsupported.push({
+          service: serviceName,
+          field: "env_file",
+          reason:
+            options.envFileContents === undefined
+              ? `env_file "${entry.declared}" is not read by this import — its variables are not imported.`
+              : `env_file "${entry.declared}" could not be read — its variables are not imported.`,
+        });
+      }
+      continue;
+    }
+    const parsed = entry.format === "raw"
+      ? parseRawEnvFile(content)
+      : parseComposeEnvFile(content, { ...values, ...interpolationEnv });
+    for (const [key, value] of Object.entries(parsed)) {
+      values[key] = value;
+      metadata[key] = { source: "env-file", resolvedValue: value };
+    }
+  }
+  return { values, metadata };
+}
+
+/**
+ * Repo-relative paths a compose file's services name via `env_file`, resolved
+ * against `composeDirectory`. A caller reads exactly these through its source
+ * reader and hands the contents back as `envFileContents`. Paths that cannot
+ * live inside the repository are omitted — the parser reports those itself.
+ */
+export function composeEnvFilePaths(
+  content: string,
+  options: Pick<ComposeParseOptions, "envFileContent" | "env" | "composeDirectory"> = {},
+): string[] {
+  const doc = parseYaml(content, { merge: true });
+  if (!doc || typeof doc !== "object") return [];
+  const services = (doc as Record<string, unknown>).services;
+  if (!services || typeof services !== "object") return [];
+  const interpolationEnv = buildInterpolationEnv(options);
+  const paths = new Set<string>();
+  for (const def of Object.values(services as Record<string, unknown>)) {
+    if (!def || typeof def !== "object") continue;
+    const svc = def as Record<string, unknown>;
+    if (!Object.hasOwn(svc, "env_file")) continue;
+    for (const entry of resolveServiceEnvFiles(
+      svc.env_file,
+      interpolationEnv,
+      options.composeDirectory,
+    )) {
+      if (entry.resolved) paths.add(entry.resolved);
+    }
+  }
+  return [...paths];
+}
+
 /**
  * Compose memory string → MB. Accepts the byte-suffix forms compose allows
- * (`512m`, `2g`, `1024k`, `1073741824`) plus the `2gb`/`512mb` spellings people
- * actually write. Returns undefined for anything unparseable — a malformed
- * limit must not silently become a tiny cap.
+ * (`512m`, `2g`, `1024k`, `1073741824`, `1073741824b`) plus the `2gb`/`512mb` and
+ * `512MiB`/`1GiB` spellings; compose reads all of them as powers of 1024.
+ * Returns undefined for anything unparseable — a malformed limit must not
+ * silently become a tiny cap.
  */
 function parseComposeMemory(raw: unknown): number | undefined {
   if (typeof raw === "number") {
@@ -848,7 +1178,7 @@ function parseComposeMemory(raw: unknown): number | undefined {
   const m = raw
     .trim()
     .toLowerCase()
-    .match(/^(\d+(?:\.\d+)?)\s*([kmgt]?)b?$/);
+    .match(/^(\d+(?:\.\d+)?)\s*(?:([kmgt])(?:i?b)?|b)?$/);
   if (!m) return undefined;
   const value = parseFloat(m[1]!);
   if (!Number.isFinite(value) || value <= 0) return undefined;
@@ -859,7 +1189,7 @@ function parseComposeMemory(raw: unknown): number | undefined {
     g: 1024,
     t: 1024 * 1024,
   };
-  const mb = value * (factor[m[2]!] ?? 1);
+  const mb = value * factor[m[2] ?? ""]!;
   return Number.isFinite(mb) && mb >= 1 ? Math.floor(mb) : undefined;
 }
 

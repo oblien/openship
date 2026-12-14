@@ -8,6 +8,7 @@ import { posix } from "node:path";
 import type { Runtime } from "oblien";
 import { AppError, type ManagedCommandRef } from "@repo/core";
 import type { CommandExecutor, LogCallback, ShellOptions, ShellSession } from "../../types";
+import { mkdirCommand } from "../../system/local-shell";
 import { BuildLogger, sq } from "../build-pipeline";
 import { transferLocalDirectory } from "../transfer";
 import { openCloudShell } from "./shell";
@@ -234,7 +235,13 @@ export class CloudWorkspaceExecutor implements CommandExecutor {
     const temp = `${path}.openship-${randomUUID()}`;
     await this.exec(`umask 077; mkdir -p ${sq(posix.dirname(path))} && : > ${sq(temp)} && chmod ${(opts?.mode ?? 0o600).toString(8)} ${sq(temp)}`);
     try {
-      const written = await runtime.files.write({ fullPath: temp, content });
+      // Uploads replace the placeholder inode. Carry the mode into that write;
+      // chmod on the old inode does not protect secrets or executable scripts.
+      const written = await runtime.files.write({
+        fullPath: temp,
+        content,
+        mode: (opts?.mode ?? 0o600).toString(8),
+      });
       if (!written.success) throw new Error("Could not write workspace file");
       await this.rename(temp, path);
     } catch (error) {
@@ -253,7 +260,7 @@ export class CloudWorkspaceExecutor implements CommandExecutor {
   async exists(path: string): Promise<boolean> {
     return (await this.exec(`if [ -e ${sq(path)} ]; then printf yes; else printf no; fi`)).trim() === "yes";
   }
-  async mkdir(path: string): Promise<void> { await this.exec(`mkdir -p ${sq(path)}`); }
+  async mkdir(path: string, opts?: { mode?: number }): Promise<void> { await this.exec(mkdirCommand(path, opts?.mode)); }
   async rm(path: string): Promise<void> {
     if (!path.startsWith("/") || posix.normalize(path) === "/" || path.split("/").includes("..")) throw new Error("Invalid workspace removal path");
     await this.exec(`rm -rf -- ${sq(path)}`);

@@ -1,3 +1,4 @@
+import { isManagedMailId } from "@repo/contracts/managed-mail";
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { enrichErrorContext } from "@repo/core/diagnostics/node";
 import { randomUUID } from "node:crypto";
@@ -6,6 +7,7 @@ import {
   NotFoundError,
   UnauthorizedError,
   ORG_SINGLETON_RESOURCE_TYPES,
+  RESOURCE_TYPES,
   capabilityFor,
   capabilityAction,
   capabilityRoot,
@@ -23,22 +25,24 @@ import {
 } from "./context";
 
 export const ORG_SINGLETON_RESOURCES: ReadonlySet<string> = new Set(ORG_SINGLETON_RESOURCE_TYPES);
-export type CheckedResourceType =
-  | ResourceType
-  | "deployment"
-  | "domain"
-  | "service"
-  | "env_var"
-  | "backup_run"
-  | "backup_restore"
-  | "build_session";
+
+/** Checked children include environment variables and build sessions, which are not grant-row types. */
+export const CHECKED_RESOURCE_TYPES = [...RESOURCE_TYPES, "env_var", "build_session"] as const;
+export type CheckedResourceType = (typeof CHECKED_RESOURCE_TYPES)[number];
+
+const CHECKED_RESOURCE_SET: ReadonlySet<string> = new Set(CHECKED_RESOURCE_TYPES);
+
+export function isCheckedResourceType(type: string): type is CheckedResourceType {
+  return CHECKED_RESOURCE_SET.has(type);
+}
 
 export interface PermissionInput {
   resourceType: CheckedResourceType;
   resourceId: string;
   action: Permission;
-  /** list permits an access-filtered collection; all requires a wildcard grant. */
-  scope?: "list" | "all";
+  /** "all" requires a wildcard grant. Only project listings that authorize rows before
+   * aggregation may opt into "filtered-project-list" to admit individual read grants. */
+  scope?: "list" | "all" | "filtered-project-list";
   /** Only the dedicated project-create operation may enable create-only grants. */
   projectCreate?: boolean;
   /**
@@ -49,6 +53,10 @@ export interface PermissionInput {
   capability?: Capability;
 }
 
+export const FILTERED_PROJECT_LIST = {
+  resourceType: "project", resourceId: "*", action: "read", scope: "filtered-project-list",
+} as const satisfies PermissionInput;
+
 export interface PermissionGrantSource {
   findForResource(
     orgId: string,
@@ -56,6 +64,10 @@ export interface PermissionGrantSource {
     type: ResourceType,
     id: string,
   ): Promise<{ permissions: readonly GrantPermission[] } | null>;
+  /** Optional for existing SDK adapters that support only direct and wildcard lookups. */
+  listByMember?(orgId: string, userId: string): Promise<ReadonlyArray<{
+    resourceType: ResourceType; resourceId: string; permissions: readonly GrantPermission[];
+  }>>;
 }
 
 export interface PermissionMembership {
@@ -72,10 +84,11 @@ export interface PermissionRepositories {
   member: { find(orgId: string, userId: string): Lookup<PermissionMembership> };
   resourceGrant: PermissionGrantSource;
   project: {
-    findById(id: string): Lookup<Owned>;
+    findById(id: string): Lookup<Owned & { providerImport?: unknown }>;
     findEnvVarById(id: string): Lookup<ProjectChild>;
   };
   server: { get(id: string): Lookup<Owned> };
+  managedMail?: { owner(id: string): Lookup<string> };
   backupDestination: { findById(id: string): Lookup<Owned> };
   deployment: {
     findById(id: string): Lookup<ProjectChild>;
@@ -97,7 +110,8 @@ export interface AuthorizationDependencies {
 }
 
 export interface PermissionOptions {
-  roleOverride?: ContextRole;
+  /** A credential may narrow membership authority to its own grants. */
+  roleOverride?: "restricted";
   grants?: PermissionGrantSource;
 }
 
@@ -116,14 +130,15 @@ export const PROJECT_ROOTED: ReadonlySet<CheckedResourceType> = new Set([
   "build_session",
 ]);
 
-/** Shared with capability discovery; restricted roles use grants instead. */
+/** Shared role ceiling for execution and discovery; restricted roles use grants. */
 export function roleAllowsResourceType(
   role: "owner" | "admin" | "member",
   type: CheckedResourceType,
+  action: Permission,
 ): boolean {
   if (role === "owner") return true;
   if (role === "admin") return type !== "billing";
-  return type !== "billing" && type !== "audit";
+  return action !== "admin" && type !== "billing" && type !== "audit";
 }
 
 export function permitsAction(permissions: readonly GrantPermission[], action: Permission): boolean {
@@ -178,6 +193,7 @@ export function createAuthorization(deps: AuthorizationDependencies) {
         return (await repos.project.findById(id))?.organizationId ?? null;
       case "server":
       case "mail_server":
+        if (type === "mail_server" && isManagedMailId(id)) return await repos.managedMail?.owner(id) ?? null;
         return (await repos.server.get(id).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/authorization"); return null; }))?.organizationId ?? null;
       case "backup_destination":
         return (await repos.backupDestination.findById(id))?.organizationId ?? null;
@@ -242,9 +258,18 @@ export function createAuthorization(deps: AuthorizationDependencies) {
     scopeOrg: string | null,
   ): Promise<string | null> {
     if (input.scope === "list" || input.resourceId === "*") return scopeOrg;
-    const resource = await resolveResourceOrg(input.resourceType, input.resourceId);
-    if (resource) return resource.orgId;
-    if (!canForward() || (!PROJECT_ROOTED.has(input.resourceType) && input.resourceType !== "server") || !scopeOrg) return null;
+    // Imported deployments are observations. No project mutation may treat
+    // their missing server binding as permission to use the local runtime.
+    if (input.resourceType === "project" && input.action !== "read") {
+      const project = await repos.project.findById(input.resourceId);
+      if (project?.providerImport) return null;
+      if (project) return project.organizationId;
+    } else {
+      const resource = await resolveResourceOrg(input.resourceType, input.resourceId);
+      if (resource) return resource.orgId;
+    }
+    const cloudMail = input.resourceType === "mail_server" && isManagedMailId(input.resourceId);
+    if (!canForward() || (!PROJECT_ROOTED.has(input.resourceType) && input.resourceType !== "server" && !cloudMail) || !scopeOrg) return null;
     return (await deps.cloud!.isLinked(scopeOrg).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/authorization"); return false; })) ? scopeOrg : null;
   }
 
@@ -260,30 +285,28 @@ export function createAuthorization(deps: AuthorizationDependencies) {
     if (!["read", "write", "admin", "create"].includes(input.action)) return false;
     const persistedRole = membershipRole(member);
     if (!persistedRole) return false;
-    const role = opts?.roleOverride ?? persistedRole;
-    if (role === "owner" || role === "admin" || role === "member")
-      return roleAllowsResourceType(role, input.resourceType);
-    if (role !== "restricted") return false;
-    const source = opts?.grants ?? repos.resourceGrant;
-
-    // A create-only wildcard permits creation and a filtered list, never an
-    // ensure/scan/import operation that might modify somebody else's project.
-    if (input.resourceType === "project" && input.resourceId === "*") {
-      const wildcard = await source.findForResource(organizationId, userId, "project", "*");
-      if (wildcard?.permissions.includes("create")) {
-        if (input.action === "write" && input.projectCreate === true) return true;
-        if (input.action === "read" && input.scope !== "all") return true;
-      }
+    // A token narrows its user's current authority. A previously minted grant
+    // must not retain administration after that user is demoted to member.
+    if (persistedRole !== "restricted") {
+      if (!roleAllowsResourceType(persistedRole, input.resourceType, input.action)) return false;
+      if (opts?.roleOverride !== "restricted") return true;
     }
+    const source = opts?.grants ?? repos.resourceGrant;
 
     if (input.resourceId === "*") {
       const grant = await source.findForResource(
-        organizationId,
-        userId,
-        input.resourceType as ResourceType,
-        "*",
+        organizationId, userId, input.resourceType as ResourceType, "*",
       );
-      return grant ? grantPermits(grant.permissions, input) : false;
+      if (input.resourceType === "project" && grant?.permissions.includes("create")) {
+        if (input.action === "write" && input.projectCreate === true) return true;
+        if (input.action === "read" && input.scope !== "all") return true;
+      }
+      if (grant && grantPermits(grant.permissions, input)) return true;
+      if (input.resourceType === "project" && input.action === "read" && input.scope === "filtered-project-list") {
+        const grants = await source.listByMember?.(organizationId, userId);
+        return grants?.some(g => g.resourceType === "project" && g.resourceId !== "*" && grantPermits(g.permissions, input)) ?? false;
+      }
+      return false;
     }
 
     let root = await resolveResourceOrg(input.resourceType, input.resourceId);

@@ -13,6 +13,10 @@ const BRAND_LOGO: Record<
   string,
   { slug?: string; src?: string; catalogIcon?: IconName; fill?: boolean; darkInvert?: boolean }
 > = {
+  github: { src: "/provider-logos/github.svg", darkInvert: true },
+  gitlab: { src: "/icons/gitlab.png" },
+  railway: { src: "/provider-logos/railway.svg", darkInvert: true },
+  vercel: { src: "/provider-logos/vercel.svg", darkInvert: true },
   // Runner capabilities are local information; their platform mark works offline too.
   linux: { src: "/app-logos/linux.svg", darkInvert: true },
   convex: { src: "https://www.google.com/s2/favicons?domain=convex.dev&sz=128" },
@@ -26,8 +30,12 @@ const BRAND_LOGO: Record<
   ollama: { src: "https://github.com/ollama.png?size=80" },
   vllm: { src: "https://github.com/vllm-project.png?size=80" },
   "open-webui": { src: "https://github.com/open-webui.png?size=80" },
+  // simpleicons carries no pgAdmin mark (cdn.simpleicons.org/pgadmin4 404s) —
+  // use the project's GitHub org avatar instead, same as Ollama/vLLM above.
+  pgadmin4: { src: "https://github.com/pgadmin-org.png?size=80" },
   pocketbase: { slug: "pocketbase" },
-  mongodb: { slug: "mongodb" },
+  mongodb: { src: "/app-logos/mongodb.svg" },
+  mysql: { src: "/app-logos/mysql.svg" },
   n8n: { slug: "n8n" },
   // Ghost's brand mark is near-black — invert it on the dark themes so it
   // stays visible (it's monochrome, so invert = clean white). Colored logos
@@ -44,9 +52,17 @@ const BRAND_LOGO: Record<
   // slug it used to resolve left the card on the generic app glyph. Vendored brand SVG
   // instead (indigo gradient, so it reads on light and dark alike — no invert).
   nocodb: { src: "/app-logos/nocodb.svg" },
-  // Grafana's mark stays colored; Gitea's tea-cup mark is fine as-is.
+  // Grafana and Gitea keep their brand colors on all themes.
   grafana: { slug: "grafana" },
-  gitea: { slug: "gitea" },
+  appwrite: { slug: "appwrite" },
+  alertmanager: { slug: "prometheus" },
+  listmonk: { src: "/app-logos/listmonk.png" },
+  prometheus: { slug: "prometheus" },
+  "otel-collector": { slug: "opentelemetry" },
+  // simpleicons has no Loki mark, so the official logo is vendored.
+  loki: { src: "/app-logos/loki.png" },
+  victoriametrics: { slug: "victoriametrics" },
+  gitea: { src: "/app-logos/gitea.svg" },
   "paperless-ngx": { src: "/app-logos/paperless-ngx.svg" },
   "wiki-js": { src: "/app-logos/wiki-js.png", fill: true },
   homepage: { src: "/app-logos/homepage.png", fill: true },
@@ -54,7 +70,7 @@ const BRAND_LOGO: Record<
   jellyfin: { src: "/app-logos/jellyfin.svg" },
   wordpress: { slug: "wordpress" },
   odoo: { slug: "odoo" },
-  postgresql: { slug: "postgresql" },
+  postgresql: { src: "/app-logos/postgresql.svg" },
   mariadb: { slug: "mariadb" },
   rabbitmq: { slug: "rabbitmq" },
   authentik: { slug: "authentik" },
@@ -98,12 +114,17 @@ const BRAND_LOGO: Record<
   "mail-webmail": { src: "/apple-touch-icon.png", fill: true },
   webmail: { src: "/apple-touch-icon.png", fill: true },
   mail: { src: "/apple-touch-icon.png", fill: true },
+  radicale: {
+    src: "https://raw.githubusercontent.com/Kozea/Radicale/v3.9.0/radicale/web/internal_data/css/logo.svg",
+  },
   // The control plane self-registered as an app (CLI self-deploy) — Openship's
   // own brand mark, a full-bleed square icon.
   openship: { src: "/apple-touch-icon.png", fill: true },
   // MindWire's own monochrome mark is vendored so the catalog works offline and
   // the brand stays legible on both dashboard themes.
   mindwire: { src: "/app-logos/mindwire.svg", fill: true },
+  // Beszel is not on simpleicons; vendor its official gradient B mark.
+  beszel: { src: "/app-logos/beszel.svg" },
 };
 
 // The Valkey app retains the historical "redis" template ID. Keep that alias
@@ -118,6 +139,17 @@ export const APP_LOGO: typeof BRAND_LOGO = {
  * gracefully falls back to a monochrome catalog icon (offline / air-gapped /
  * unknown app). Keeps the UI clean while adding a touch of real color.
  */
+/**
+ * The image address a logo value names directly: an `https:` URL or an image data
+ * URI. Brand slugs and every other scheme return undefined.
+ */
+export function logoImageSource(logo: string | undefined): string | undefined {
+  if (!logo) return undefined;
+  if (/^https:\/\/\S+$/i.test(logo)) return logo;
+  if (/^data:image\/(?:png|jpeg|gif|webp|svg\+xml)[;,]/i.test(logo)) return logo;
+  return undefined;
+}
+
 export function AppLogo({
   appId,
   slug,
@@ -142,9 +174,18 @@ export function AppLogo({
   // only a `slug` (e.g. the migrate-sources brand row) can still pick up a
   // vendored src override for brands simpleicons doesn't carry.
   const cfg = APP_LOGO[appId ?? ""] ?? BRAND_LOGO[slug ?? ""];
-  const resolvedSlug = slug ?? cfg?.slug;
+  // A custom app's `logo` can be an image address instead of a brand slug (#1507).
+  // Anything else that looks like an address is not a slug either: show the fallback
+  // rather than asking simpleicons for a path it cannot serve.
+  const slugImage = logoImageSource(slug);
+  // A brand entry can alias a catalog slug to the mark simpleicons actually serves
+  // (alertmanager -> prometheus), so look the alias up before using the slug as-is.
+  const resolvedSlug = slug && /[:/]/.test(slug) ? undefined : slug ? (BRAND_LOGO[slug]?.slug ?? slug) : cfg?.slug;
   const url =
-    src ?? cfg?.src ?? (resolvedSlug ? `https://cdn.simpleicons.org/${resolvedSlug}` : undefined);
+    src ??
+    slugImage ??
+    cfg?.src ??
+    (resolvedSlug ? `https://cdn.simpleicons.org/${resolvedSlug}` : undefined);
 
   useEffect(() => {
     // Detect images that failed before hydration attached the error handler.

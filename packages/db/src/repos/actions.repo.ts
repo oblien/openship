@@ -6,6 +6,7 @@ import {
   actionFinished,
   actionRunnerMismatch,
   generateId,
+  type GitRepositoryRef,
   type ActionJobSpec,
   type ActionWorkerEvent,
   type ActionRunAdmission,
@@ -22,6 +23,7 @@ import {
   actionProject,
   actionRunnerSession,
 } from "../schema/actions";
+import { backupDestination } from "../schema/backup";
 import { organization } from "../schema/organization";
 import { createActionProjectRepo } from "./action-project.repo";
 import { withProjectWorkAdmission } from "./project-work-admission";
@@ -221,10 +223,41 @@ export function createActionsRepo(db: Database) {
       ]),
       org,
       async (tx) => {
+        // The FK only checks existence. Hold the destination through commit so
+        // a concurrent soft delete either sees the workflow or wins this lock.
+        const locked = new Set<string>();
+        const lockStorage = async (workflows: Iterable<NewWorkflow>) => {
+          const ids = new Set<string>();
+          for (const { storageDestinationId: id } of workflows)
+            if (id != null && !locked.has(id)) ids.add(id);
+          if (!ids.size) return;
+          const active = await tx
+            .select({ id: backupDestination.id })
+            .from(backupDestination)
+            .where(
+              and(
+                eq(backupDestination.organizationId, org),
+                inArray(backupDestination.id, [...ids]),
+                isNull(backupDestination.deletedAt),
+              ),
+            )
+            .orderBy(backupDestination.id)
+            .for("share");
+          if (active.length !== ids.size)
+            throw new AppError(
+              "Actions storage destination is no longer available. Choose another destination.",
+              409,
+              "ACTIONS_STORAGE_UNAVAILABLE",
+            );
+          for (const { id } of active) locked.add(id);
+        };
+        await lockStorage(entries.map((entry) => entry.value));
         const rows = new Map<string, ActionWorkflow>();
         // Stable row order also serializes concurrent imports and normal edits.
         for (const entry of [...entries].sort((a, b) => a.value.id.localeCompare(b.value.id)))
           rows.set(entry.value.id, await writeWorkflow(tx, entry));
+        // Partial updates and create-only imports can retain an existing binding.
+        await lockStorage(rows.values());
         return entries.map((entry) => rows.get(entry.value.id)!);
       },
     );
@@ -321,6 +354,53 @@ export function createActionsRepo(db: Database) {
     },
     async pruneDeliveries(cutoff: Date) {
       await db.delete(actionDelivery).where(lt(actionDelivery.finishedAt, cutoff));
+    },
+    /** Older releases queued full webhook payloads for GitHub-owned workflows.
+     * Their runs are polled from GitHub every 30 seconds, so release those
+     * redundant payloads in bounded batches without forcing extra API polls.
+     * Keep OpenShip-owned deliveries and any delivery with a live lease intact. */
+    async settleGitHubObserverDeliveries(limit = 500) {
+      const now = new Date();
+      return db.transaction(async (tx) => {
+        const candidates = await tx
+          .select({ id: actionDelivery.id })
+          .from(actionDelivery)
+          .innerJoin(
+            actionWorkflow,
+            and(
+              eq(actionWorkflow.id, actionDelivery.workflowId),
+              eq(actionWorkflow.organizationId, actionDelivery.organizationId),
+            ),
+          )
+          .where(
+            and(
+              isNull(actionDelivery.finishedAt),
+              eq(actionWorkflow.controller, "github"),
+              or(isNull(actionDelivery.leaseUntil), lt(actionDelivery.leaseUntil, now)),
+            ),
+          )
+          .orderBy(asc(actionDelivery.createdAt))
+          .limit(limit);
+        if (!candidates.length) return 0;
+        const settled = await tx
+          .update(actionDelivery)
+          .set({
+            finishedAt: now,
+            payload: {},
+            error: null,
+            leaseOwner: null,
+            leaseUntil: null,
+          })
+          .where(
+            and(
+              inArray(actionDelivery.id, candidates.map((row) => row.id)),
+              isNull(actionDelivery.finishedAt),
+              or(isNull(actionDelivery.leaseUntil), lt(actionDelivery.leaseUntil, now)),
+            ),
+          )
+          .returning();
+        return settled.length;
+      });
     },
     /** Small batches; never remove active work, retained objects or a retry's parent. */
     async pruneRuns(cutoff: Date) {
@@ -492,15 +572,17 @@ export function createActionsRepo(db: Database) {
         .where(workflowWhere(org, id));
     },
     /** Internal webhook/schedule lookup. The caller reauthorizes each saved delegation. */
-    async matchingWorkflows(owner?: string, repo?: string) {
+    async matchingWorkflows(ref?: GitRepositoryRef, organizationIds?: readonly string[]) {
       return db
         .select()
         .from(actionWorkflow)
         .where(
           and(
             eq(actionWorkflow.enabled, true),
-            owner ? eq(actionWorkflow.owner, owner.toLowerCase()) : undefined,
-            repo ? eq(actionWorkflow.repo, repo.toLowerCase()) : undefined,
+            organizationIds && inArray(actionWorkflow.organizationId, [...organizationIds]),
+            ref ? eq(actionWorkflow.gitProvider, ref.provider) : undefined,
+            ref ? eq(actionWorkflow.owner, ref.namespace.toLowerCase()) : undefined,
+            ref ? eq(actionWorkflow.repo, ref.name.toLowerCase()) : undefined,
           ),
         );
     },
@@ -522,6 +604,22 @@ export function createActionsRepo(db: Database) {
         )
         .orderBy(desc(actionRun.createdAt))
         .limit(Math.min(100, Math.max(1, limit)));
+    },
+    async latestRunStatuses(org: string, workflowIds: string[]) {
+      if (!workflowIds.length) return [];
+      return db
+        .selectDistinctOn([actionRun.workflowId], {
+          workflowId: actionRun.workflowId,
+          status: actionRun.status,
+        })
+        .from(actionRun)
+        .where(and(eq(actionRun.organizationId, org), inArray(actionRun.workflowId, workflowIds)))
+        .orderBy(
+          asc(actionRun.workflowId),
+          desc(actionRun.createdAt),
+          desc(actionRun.attempt),
+          desc(actionRun.id),
+        );
     },
     async run(org: string, id: string) {
       return (await db.select().from(actionRun).where(runWhere(org, id)).limit(1))[0];

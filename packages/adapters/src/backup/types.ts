@@ -21,6 +21,18 @@ import type { Readable } from "node:stream";
  *  into the DB. Everything an executor or producer might need about
  *  the service is on this handle. */
 export interface ServiceHandle {
+  /** Optional external PostgreSQL source reached from this execution container.
+   * Credentials stay in memory; dumps never record this connection in metadata. */
+  postgresConnection?: {
+    host: string;
+    hostAddress: string;
+    port: number;
+    user: string;
+    password: string;
+    database: string;
+    sslMode: "require" | "verify-ca" | "verify-full";
+    channelBinding?: "disable" | "prefer" | "require";
+  };
   /** Stable source id: a service, standalone project, or mail server. */
   id: string;
   projectId: string;
@@ -118,8 +130,6 @@ export interface ExecuteCommandOpts {
 
 export interface StreamPathOpts {
   compression?: PayloadCompression;
-  /** A migration may intentionally copy an empty source; backups stay strict. */
-  allowEmpty?: boolean;
   /** Glob-ish patterns to exclude (passed to tar `--exclude`). */
   exclude?: string[];
   /**
@@ -143,7 +153,7 @@ export interface StreamPathOpts {
    * directory copied that way can be unrecoverable. Quiescing uses Docker's native cgroup
    * freezer (`docker pause`) on the TARGET container — the tar helper is a separate
    * container on the same volume and is not frozen, so the copy proceeds against a
-   * filesystem nobody is writing to.
+   * filesystem where this container is no longer writing. Other writers must pause separately.
    *
    * What it buys and what it does NOT:
    *  - removes concurrent writes for the duration of the copy;
@@ -175,6 +185,8 @@ export interface ReceiveStreamOpts {
    * continuously, a wedged helper moves nothing — so the idle timer separates
    * them exactly where a wall-clock bound has to choose between strangling the
    * first and missing the second.
+   * Docker stages uploads first: this idle guard ends at upload EOF, while
+   * local validation and extraction remain covered by timeoutMs and signal.
    */
   idleTimeoutMs?: number;
   /** Absolute ceiling regardless of traffic, as a last resort behind
@@ -200,6 +212,10 @@ export interface BackupExecutor {
 
   /** Discover what's backupable inside a service. */
   listSources(service: ServiceHandle): Promise<BackupSource[]>;
+
+  /** Pause the service for the entire volume selection. Only a successful
+   *  acquisition returns a release function, owned by the producer. */
+  pauseForBackup?(service: ServiceHandle): Promise<() => Promise<void>>;
 
   /** Run a shell command inside the service. The stdout stream is
    *  returned immediately; `awaitExit` resolves with the exit code +
@@ -341,7 +357,7 @@ export interface ProducerOpts {
   restoreCommand?: string;
   /** custom_command: filename portion of the destination key. */
   artifactName?: string;
-  /** Freeze the service while a volume is copied — see `StreamPathOpts.quiesce`.
+  /** Freeze the service once across every selected volume.
    *  Forwarded straight through from the policy's `payloadConfig`. */
   quiesce?: boolean;
   /**
@@ -387,9 +403,8 @@ export interface ProducerOpts {
 export interface RestoreOpts {
   /** Pass clearTarget through. */
   clearTarget?: boolean;
-  /** Forwarded to the executor so a cancel doesn't have to wait out the
-   *  whole extract. Producers that restore through `pipeIntoCommand` ignore
-   *  it — those writes are transactional at the engine, not the volume. */
+  /** Abort in-flight restore work. The payload's failure semantics determine
+   *  whether an interrupted write rolls back or leaves partial data. */
   signal?: AbortSignal;
 }
 
@@ -428,6 +443,13 @@ export interface ArtifactRef {
  *  `service.image` or selected explicitly in the policy. */
 export interface BackupProducer {
   readonly kind: PayloadKind;
+
+  /** Read-only native readiness gate for database exports and restore targets. */
+  waitUntilReady?(
+    service: ServiceHandle,
+    executor: BackupExecutor,
+    signal?: AbortSignal,
+  ): Promise<void>;
 
   /** True if this producer is the appropriate default for this
    *  service. Implementations regex `service.image`. Multiple
@@ -473,6 +495,19 @@ export type DestinationKind =
   | "local"
   | "http_upload";
 
+/** Managed object storage control plane. Only setup may create a bucket. */
+export interface ManagedBackupStorage {
+  readonly region: string;
+  readonly endpoint: string | null;
+  provision(bucket: string): Promise<void>;
+  credentials(bucket: string): Promise<{
+    accessKeyId: string;
+    secretAccessKey: string;
+    sessionToken: string;
+    expiration?: Date;
+  }>;
+}
+
 /** Validated row shape passed to a DestinationFactory. The destination
  *  module decrypts its own secrets at construction time and discards
  *  the plaintext immediately. */
@@ -498,8 +533,9 @@ export interface BackupDestinationRow {
    *  apps/api layer hydrates SSH creds from that server BEFORE handing
    *  the row to resolveDestination — the adapter never queries the DB. */
   serverId?: string | null;
-  /** Encrypted credential ciphertexts. Adapter calls decryptSecretField
-   *  on construction; nothing else touches these. */
+  /** Server-only, refreshable bucket credentials for a linked cloud account. */
+  s3Credentials?: () => ReturnType<ManagedBackupStorage["credentials"]>;
+  /** Manual credential ciphertexts are decrypted by the destination adapter. */
   accessKeyIdEnc: string | null;
   secretAccessKeyEnc: string | null;
   sftpPasswordEnc: string | null;
@@ -557,6 +593,8 @@ export interface BackupDestination {
   preflight(): Promise<{ ok: true } | { ok: false; reason: string }>;
 
   put(key: string, body: Readable, opts: PutOpts): Promise<PutResult>;
+  /** Reuse transport for a series of awaited puts within one upload. */
+  withUploadSession?<T>(work: (put: BackupDestination["put"]) => Promise<T>): Promise<T>;
   /** Ranges require the rangedGet capability; offsets are inclusive. */
   get(key: string, options?: { range?: { start: number; end: number } }): Promise<Readable>;
   head(key: string): Promise<HeadInfo | null>;

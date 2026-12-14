@@ -1,6 +1,7 @@
 "use client";
 
 import { Icon as UiIcon } from "@repo/ui/icons";
+import { DisclosureSummary } from "@/components/ui/DisclosureSummary";
 
 import { useI18n, interpolate } from "@/components/i18n-provider";
 import type { DiscoveredStack } from "@/lib/api";
@@ -13,37 +14,35 @@ export function MigrationProxyReview({ stack }: { stack: DiscoveredStack }) {
   if (!stack.proxy && warnings.length === 0 && !stack.alreadyManaged) return null;
 
   return (
-    <details className="group rounded-xl bg-card px-4 py-3 text-sm">
-      <summary className="flex cursor-pointer list-none flex-wrap items-center gap-2 rounded-lg text-muted-foreground focus-visible:outline-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
-        <UiIcon
-          name={warnings.length ? "warning" : "globe"}
-          className={`size-4 shrink-0 ${warnings.length ? "text-warning" : ""}`}
-        />
-        <span className="min-w-0 flex-1 font-medium text-foreground">
-          {stack.proxy
-            ? interpolate(copy.detected, {
-                proxy: stack.proxy.ours ? "Openship" : stack.proxy.kind,
-              })
-            : warnings.length
-              ? interpolate(copy.warnings, { count: String(warnings.length) })
-              : interpolate(t.migration.reimport.alreadyManaged, {
-                  n: String(stack.alreadyManaged),
-                })}
-        </span>
-        {stack.proxy && warnings.length > 0 && (
-          <span
-            className="rounded-md bg-warning-bg px-1.5 text-xs text-warning"
-            aria-label={interpolate(copy.warnings, { count: String(warnings.length) })}
-            title={interpolate(copy.warnings, { count: String(warnings.length) })}
-          >
-            {warnings.length}
+    <details className="rounded-xl bg-card px-4 py-3 text-sm">
+      <DisclosureSummary className="text-muted-foreground">
+        <span className="flex flex-wrap items-center gap-2">
+          <UiIcon
+            name={warnings.length ? "warning" : "globe"}
+            className={`size-4 shrink-0 ${warnings.length ? "text-warning" : ""}`}
+          />
+          <span className="min-w-0 flex-1 font-medium text-foreground">
+            {stack.proxy
+              ? interpolate(copy.detected, {
+                  proxy: stack.proxy.ours ? "OpenShip" : stack.proxy.kind,
+                })
+              : warnings.length
+                ? interpolate(copy.warnings, { count: String(warnings.length) })
+                : interpolate(t.migration.reimport.alreadyManaged, {
+                    n: String(stack.alreadyManaged),
+                  })}
           </span>
-        )}
-        <UiIcon
-          name="chevron-down"
-          className="size-4 shrink-0 transition-transform group-open:rotate-180"
-        />
-      </summary>
+          {stack.proxy && warnings.length > 0 && (
+            <span
+              className="rounded-md bg-warning-bg px-1.5 text-xs text-warning"
+              aria-label={interpolate(copy.warnings, { count: String(warnings.length) })}
+              title={interpolate(copy.warnings, { count: String(warnings.length) })}
+            >
+              {warnings.length}
+            </span>
+          )}
+        </span>
+      </DisclosureSummary>
       <div className="mt-3 space-y-3 text-xs text-muted-foreground">
         {stack.proxy && <p>{copy.handoff}</p>}
         {stack.alreadyManaged > 0 && (

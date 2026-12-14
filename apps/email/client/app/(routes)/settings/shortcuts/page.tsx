@@ -9,11 +9,7 @@ import { type ReactNode } from 'react';
 type ShortcutMessage = Extract<keyof typeof m, `pages.settings.shortcuts.actions.${string}`>;
 
 export default function ShortcutsPage() {
-  const {
-    shortcuts,
-    // TODO: Implement shortcuts syncing and caching
-    // updateShortcut,
-  } = useShortcutCache();
+  const { shortcuts } = useShortcutCache();
   const categorySettings = useCategorySettings();
 
   return (
@@ -21,24 +17,6 @@ export default function ShortcutsPage() {
       <SettingsCard
         title={m['pages.settings.shortcuts.title']()}
         description={m['pages.settings.shortcuts.description']()}
-        // footer={
-        //   <div className="flex gap-4">
-        //     <Button
-        //       variant="outline"
-        //       onClick={async () => {
-        //         try {
-        //           await Promise.all(keyboardShortcuts.map((shortcut) => updateShortcut(shortcut)));
-        //           toast.success('Shortcuts reset to defaults');
-        //         } catch (error) {
-        //           console.error('Failed to reset shortcuts:', error);
-        //           toast.error('Failed to reset shortcuts');
-        //         }
-        //       }}
-        //     >
-        //       {t('common.actions.resetToDefaults')}
-        //     </Button>
-        //   </div>
-        // }
       >
         <div className="grid max-w-3xl gap-6">
           {Object.entries(
@@ -53,7 +31,7 @@ export default function ShortcutsPage() {
               <h3 className="mb-4 text-lg font-semibold capitalize">
                 {scope.split('-').join(' ')}
               </h3>
-              <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
+              <div className="grid grid-cols-1 gap-2 @xl:grid-cols-2">
                 {scopedShortcuts.map((shortcut, index) => {
                   const categoryActionIndex: Record<string, number> = {
                     showImportant: 0,
@@ -66,7 +44,7 @@ export default function ShortcutsPage() {
 
                   const message =
                     m[`pages.settings.shortcuts.actions.${shortcut.action}` as ShortcutMessage];
-                  let label = message?.() ?? shortcut.action;
+                  let label: string = message?.() ?? shortcut.action;
 
                   if (shortcut.action in categoryActionIndex && categorySettings.length) {
                     const idx = categoryActionIndex[shortcut.action];
@@ -75,11 +53,7 @@ export default function ShortcutsPage() {
                   }
 
                   return (
-                    <ShortcutItem
-                      key={`${scope}-${index}`}
-                      keys={shortcut.keys}
-                      //   action={shortcut.action}
-                    >
+                    <ShortcutItem key={`${scope}-${index}`} keys={shortcut.keys}>
                       {label}
                     </ShortcutItem>
                   );
@@ -94,58 +68,20 @@ export default function ShortcutsPage() {
 }
 
 function ShortcutItem({ children, keys }: { children: ReactNode; keys: string[] }) {
-  // const [isRecording, setIsRecording] = useState(false);
   const displayKeys = formatDisplayKeys(keys);
-
-  // const { updateShortcut } = useShortcutCache(session?.user?.id);
-
-  // const handleHotkeyRecorded = async (newKeys: string[]) => {
-  //   try {
-  //     // Find the original shortcut to preserve its type and description
-  //     const originalShortcut = keyboardShortcuts.find((s) => s.action === action);
-  //     if (!originalShortcut) {
-  //       throw new Error('Original shortcut not found');
-  //     }
-
-  //     const updatedShortcut: Shortcut = {
-  //       ...originalShortcut,
-  //       keys: newKeys,
-  //     };
-
-  //     await updateShortcut(updatedShortcut);
-  //     toast.success('Shortcut saved successfully');
-  //   } catch (error) {
-  //     console.error('Failed to save shortcut:', error);
-  //     toast.error('Failed to save shortcut');
-  //   }
-  // };
-
   return (
-    <>
-      <div
-        className="bg-popover text-muted-foreground hover:bg-accent/50 flex cursor-pointer items-center justify-between gap-2 rounded-lg border p-2 text-sm"
-        // onClick={() => setIsRecording(true)}
-        role="button"
-        tabIndex={0}
-      >
-        <span className="font-medium">{children}</span>
-        <div className="flex select-none gap-1">
-          {displayKeys.map((key) => (
-            <kbd
-              key={key}
-              className="border-muted-foreground/10 bg-accent h-6 rounded-[6px] border px-1.5 font-mono text-xs leading-6"
-            >
-              {key}
-            </kbd>
-          ))}
-        </div>
+    <div className="text-foreground bg-muted/40 flex items-center justify-between gap-3 rounded-xl px-3 py-2.5 text-[13px]">
+      <span className="font-medium">{children}</span>
+      <div className="flex flex-wrap justify-end gap-1">
+        {displayKeys.map((key) => (
+          <kbd
+            key={key}
+            className="border-muted-foreground/10 bg-accent h-6 rounded-[6px] border px-1.5 font-mono text-xs leading-6"
+          >
+            {key}
+          </kbd>
+        ))}
       </div>
-      {/* <HotkeyRecorder
-        isOpen={isRecording}
-        onClose={() => setIsRecording(false)}
-        onHotkeyRecorded={handleHotkeyRecorded}
-        currentKeys={keys}
-      /> */}
-    </>
+    </div>
   );
 }

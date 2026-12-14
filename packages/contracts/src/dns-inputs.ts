@@ -18,7 +18,7 @@ const Hostname = Type.String({
 export const AddDnsCredentialBody = Type.Object({
   /** Literal union, not a free string: the registry is the source of truth and
    *  an unknown value should be rejected at the edge, not deep in a resolver. */
-  provider: Type.Union([Type.Literal("cloudflare")]),
+  provider: Type.Union([Type.Literal("cloudflare"), Type.Literal("digitalocean")]),
   name: Type.String({ minLength: 1, maxLength: 100 }),
   /** Bounded because it is stored encrypted — an unbounded body would be a
    *  cheap way to write megabytes of ciphertext per row. */
@@ -32,5 +32,15 @@ export const VerifyZoneBody = Type.Object({
    *  outbound provider call per candidate. */
   hostname: Hostname,
 });
+
+export const DnsRouteRecordType = Type.Union([Type.Literal("A"), Type.Literal("AAAA"), Type.Literal("CNAME")]);
+export const DnsReplacementReview = Type.String({ pattern: "^[0-9a-f]{64}$" });
+export const InspectDnsRouteBody = Type.Object({
+  credentialId: Type.String({ minLength: 1, maxLength: 128 }),
+  zoneId: Type.Optional(Type.String({ minLength: 1, maxLength: 128 })),
+  hostname: Type.String({ minLength: 1, maxLength: 253 }),
+  recordType: DnsRouteRecordType,
+  projectId: Type.Optional(Type.String({ minLength: 1, maxLength: 128 })),
+}, { additionalProperties: false });
 
 export type TVerifyZoneBody = Static<typeof VerifyZoneBody>;

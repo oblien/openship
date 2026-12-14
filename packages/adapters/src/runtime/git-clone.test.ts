@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -10,6 +10,8 @@ import {
   toGitHubSshUrl,
   assembleGitClone,
   gitShellCommand,
+  type GitCloneInvocation,
+  exactCommitFetchArgs,
 } from "./git-clone";
 
 describe("sq (POSIX single-quote)", () => {
@@ -52,9 +54,9 @@ describe("injectGitToken", () => {
       `https://${legacy}:x-oauth-basic@github.com/owner/repo.git`,
     );
   });
-  it("keeps x-access-token on non-GitHub hosts (arbitrary username accepted)", () => {
+  it("uses GitLab’s OAuth HTTPS username for GitLab.com tokens", () => {
     expect(injectGitToken("https://gitlab.com/owner/repo.git", "glpat-1")).toBe(
-      "https://x-access-token:glpat-1@gitlab.com/owner/repo.git",
+      "https://oauth2:glpat-1@gitlab.com/owner/repo.git",
     );
   });
   it("keeps x-access-token on GitHub Enterprise (own domain, not github.com)", () => {
@@ -142,19 +144,56 @@ describe("assembleGitClone — token / public mode", () => {
     repoUrl: "https://github.com/owner/repo.git",
     gitToken: "ghp_1234",
   });
-  it("injects the token into the clone URL (PAT as username on github.com)", () => {
-    expect(inv.cloneUrl).toBe("https://ghp_1234:x-oauth-basic@github.com/owner/repo.git");
+  it("uses a plain origin URL and keeps the token in the per-command environment", () => {
+    expect(inv.cloneUrl).toBe("https://github.com/owner/repo.git");
+    expect(inv.env.OPENSHIP_GIT_USERNAME).toBe("ghp_1234");
+    expect(inv.env.OPENSHIP_GIT_PASSWORD).toBe("x-oauth-basic");
+    expect(inv.credArgs.join(" ")).not.toContain("ghp_1234");
   });
   it("fails fast instead of prompting (no interactive credential path)", () => {
     expect(inv.gitEnv).toContain("GIT_TERMINAL_PROMPT=0");
-    expect(inv.gitEnv).toContain("GIT_ASKPASS=/bin/echo");
+    expect(inv.gitEnv).toContain("GIT_ASKPASS=/bin/false");
   });
-  it("disables the host credential helper so the URL token is the only auth", () => {
-    expect(inv.credFlag).toBe("-c credential.helper=");
+  it("replaces host credential helpers with the scoped helper", () => {
+    expect(inv.credArgs.slice(0, 3)).toEqual(["-c", "credential.helper=", "-c"]);
+    expect(inv.env.OPENSHIP_GIT_NAMESPACE).toBe("owner");
+    expect(inv.env.OPENSHIP_GIT_REPOSITORIES).toBe("");
   });
   it("public repo (no token) clones the plain URL", () => {
     const pub = assembleGitClone({ repoUrl: "https://github.com/owner/repo.git" });
     expect(pub.cloneUrl).toBe("https://github.com/owner/repo.git");
+  });
+  it("stays on HTTPS when the user's git config rewrites https:// to ssh", () => {
+    // Token clones allow only HTTPS. A common global rule such as
+    // `url."git@github.com:".insteadOf https://github.com/` would turn the clone URL
+    // into ssh and fail with "transport 'ssh' not allowed". `ls-remote --get-url`
+    // applies the same rewrites as a clone, without touching the network.
+    const dir = mkdtempSync(join(tmpdir(), "openship-git-rewrite-"));
+    const globalConfig = join(dir, "gitconfig");
+    const rules = [
+      ["git@github.com:", "https://github.com/"], // host-wide
+      ["git@github.com:owner/", "https://github.com/owner/"], // namespace-wide
+      ["git@github.com:owner/repo", "https://github.com/owner/repo"], // this repo, without .git
+    ];
+    writeFileSync(
+      globalConfig,
+      rules.map(([to, from]) => `[url "${to}"]\n\tinsteadOf = ${from}\n`).join(""),
+    );
+    const env = {
+      ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_"))),
+      GIT_CONFIG_NOSYSTEM: "1",
+      GIT_CONFIG_GLOBAL: globalConfig,
+    };
+    try {
+      const resolved = execFileSync(
+        "sh",
+        ["-c", gitShellCommand(inv, `ls-remote --get-url ${sq(inv.cloneUrl)}`)],
+        { encoding: "utf8", cwd: dir, env },
+      ).trim();
+      expect(resolved).toBe("https://github.com/owner/repo.git");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 
@@ -325,6 +364,68 @@ describe("assembleGitClone — priority (ssh > relay > token)", () => {
   });
 });
 
+function fillCredential(inv: GitCloneInvocation, protocol: string, host: string, path: string) {
+  return spawnSync(
+    "git",
+    [
+      // A stale ambient helper must never answer before the scoped helper.
+      "-c",
+      "credential.helper=!printf 'username=ambient\\npassword=ambient\\n'",
+      ...inv.credArgs,
+      "credential",
+      "fill",
+    ],
+    {
+      encoding: "utf8",
+      input: `protocol=${protocol}\nhost=${host}\npath=${path}\n\n`,
+      env: {
+        ...Object.fromEntries(
+          Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")),
+        ),
+        GIT_CONFIG_NOSYSTEM: "1",
+        GIT_CONFIG_GLOBAL: "/dev/null",
+        ...inv.env,
+      },
+    },
+  );
+}
+
+describe("repository-bound Gitea credentials", () => {
+  const repoUrl = "https://git.example.com/owner/repo.git";
+  const auth = {
+    repoUrl,
+    gitToken: "fixture-token",
+    gitTokenIdentity: { username: "deploy-bot", repoUrl },
+    gitTokenRepositories: ["repo"],
+  };
+
+  it("uses the connected account for the canonical repository only", () => {
+    const inv = assembleGitClone({ ...auth, repoUrl: repoUrl.slice(0, -4) });
+    expect(inv.cloneUrl).toBe(repoUrl);
+    expect(inv.credArgs).toContain("http.followRedirects=false");
+    expect(inv.credFlag).not.toContain(auth.gitToken);
+    const fill = (host: string, path: string) => fillCredential(inv, "https", host, path);
+    const result = fill("git.example.com", "owner/repo.git");
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain("username=deploy-bot");
+    expect(result.stdout).toContain("password=fixture-token");
+    expect(fill("git.example.com", "owner/other.git").status).not.toBe(0);
+    expect(fill("elsewhere.example.com", "owner/repo.git").status).not.toBe(0);
+  });
+
+  it.each([
+    { repoUrl: "https://elsewhere.example.com/owner/repo.git" },
+    { repoUrl: "https://git.example.com/other/repo.git" },
+    { repoUrl: "http://git.example.com/owner/repo.git" },
+    { gitTokenIdentity: { repoUrl, username: "bot\npassword=other" } },
+    { gitToken: "value\nusername=other" },
+    { gitTokenRepositories: ["repo", "other"] },
+    { gitTokenRepositories: undefined },
+  ])("rejects mismatched or malformed credentials %j", (override) => {
+    expect(() => assembleGitClone({ ...auth, ...override })).toThrow(/credential/);
+  });
+});
+
 describe("expanded App credential scope", () => {
   const token = "ghs_fixtureAppTokenNotReal0000001";
   const inv = assembleGitClone({
@@ -332,30 +433,7 @@ describe("expanded App credential scope", () => {
     gitToken: token,
     gitTokenRepositories: ["Parent", "Shared"],
   });
-  const fill = (protocol: string, host: string, path: string) =>
-    spawnSync(
-      "git",
-      [
-        // A stale ambient helper must never answer before the scoped helper.
-        "-c",
-        "credential.helper=!printf 'username=ambient\\npassword=ambient\\n'",
-        ...inv.credArgs,
-        "credential",
-        "fill",
-      ],
-      {
-        encoding: "utf8",
-        input: `protocol=${protocol}\nhost=${host}\npath=${path}\n\n`,
-        env: {
-          ...Object.fromEntries(
-            Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")),
-          ),
-          GIT_CONFIG_NOSYSTEM: "1",
-          GIT_CONFIG_GLOBAL: "/dev/null",
-          ...inv.env,
-        },
-      },
-    );
+  const fill = (protocol: string, host: string, path: string) => fillCredential(inv, protocol, host, path);
 
   it("returns the App credential only for exact case-insensitive repository grants", () => {
     for (const path of ["Acme/Parent.git", "aCME/sHARED.git", "acme/shared"]) {
@@ -407,4 +485,100 @@ describe("expanded App credential scope", () => {
       }),
     ).toThrow(/grant|grants/);
   });
+});
+
+
+describe("user token clone scope", () => {
+  const token = "ghp_fixtureUserTokenNotReal0000001";
+  const inv = assembleGitClone({ repoUrl: "https://github.com/Acme/Parent.git", gitToken: token });
+
+  it.each(["ghp_fixture", "github_pat_fixture", "gho_fixture", "ghu_fixture", "legacy-fixture"])(
+    "uses %s permissions for recursive same-owner repositories without a discovered allowlist",
+    (value) => {
+      const auth = assembleGitClone({
+        repoUrl: "https://github.com/Acme/Parent.git",
+        gitToken: value,
+      });
+      for (const path of ["Acme/Parent.git", "aCME/nESTED.git", "acme/deep-private.git"])
+        expect(fillCredential(auth, "https", "GitHub.com", path).stdout).toContain(
+          `username=${value}`,
+        );
+    },
+  );
+
+  it.each([
+    ["http", "github.com", "acme/shared.git"],
+    ["ssh", "github.com", "acme/shared.git"],
+    ["https", "other.example", "acme/shared.git"],
+    ["https", "github.com.evil.example", "acme/shared.git"],
+    ["https", "github.com:8443", "acme/shared.git"],
+    ["https", "github.com", "other/shared.git"],
+    ["https", "github.com", "acme-other/shared.git"],
+    ["https", "github.com", "acme/shared.git/child"],
+    ["https", "github.com", "acme/../other/secret.git"],
+    ["https", "github.com", "acme/%2e%2e/secret.git"],
+    ["https", "github.com", "acme/.."],
+    ["https", "github.com", "acme/.git"],
+    ["https", "github.com", "acme/shared.git other/secret"],
+  ])(
+    "does not forward the token or use ambient credentials for %s://%s/%s",
+    (protocol, host, path) => {
+      const result = fillCredential(inv, protocol, host, path);
+      expect(result.status).not.toBe(0);
+      expect(result.stdout).not.toContain(token);
+      expect(result.stdout).not.toContain("ambient");
+    },
+  );
+
+  it("accepts a maximum-length repository name with the .git suffix", () => {
+    const repo = "r".repeat(100);
+    const auth = assembleGitClone({
+      repoUrl: `https://github.com/acme/${repo}.git`,
+      gitToken: token,
+    });
+    expect(fillCredential(auth, "https", "github.com", `acme/${repo}.git`).status).toBe(0);
+  });
+
+  it("preserves full namespaces on generic HTTPS Git hosts", () => {
+    const auth = assembleGitClone({
+      repoUrl: "https://git.example/group/subgroup/parent.git",
+      gitToken: token,
+    });
+    expect(fillCredential(auth, "https", "git.example", "group/subgroup/nested.git").status).toBe(
+      0,
+    );
+    expect(fillCredential(auth, "https", "git.example", "group/other/nested.git").status).not.toBe(
+      0,
+    );
+  });
+
+  it("never writes the user token into origin URLs or Git configuration arguments", () => {
+    expect(inv.cloneUrl).toBe("https://github.com/Acme/Parent.git");
+    expect(inv.credArgs.join(" ")).not.toContain(token);
+    expect(inv.credArgs.join(" ")).not.toContain("extraHeader");
+    expect(inv.env.GIT_ALLOW_PROTOCOL).toBe("https");
+    expect(inv.credArgs).toContain("http.followRedirects=false");
+  });
+});
+
+describe("exactCommitFetchArgs", () => {
+  it("fetches a full commit ID with options terminated", () => {
+    const sha = "30a396bda22eda34bcd2bc73d5b601683b146e7a";
+    expect(exactCommitFetchArgs(sha)).toEqual([
+      "fetch",
+      "--progress",
+      "--depth",
+      "1",
+      "--",
+      "origin",
+      sha,
+    ]);
+  });
+
+  it.each(["30a396b", "HEAD~1", "main", "--upload-pack=x", `${"a".repeat(40)}\n`, "g".repeat(40)])(
+    "refuses anything else: %j",
+    (value) => {
+      expect(exactCommitFetchArgs(value)).toBeNull();
+    },
+  );
 });

@@ -3,6 +3,59 @@ import type { Context } from "hono";
 import { getPlatformKernel } from "@repo/platform/engine/lib/platform";
 import { operationContext, operationData } from "../../lib/operation-context";
 import { param } from "../../lib/controller-helpers";
+import { readOptionalJsonBody } from "../../lib/request-body";
+export async function runtimeSource(c: Context) {
+  return c.json({
+    data: await operationData(
+      c,
+      getPlatformKernel().updates.runtimeSource(
+        operationContext(c),
+        param(c, "projectId"),
+        await c.req.json(),
+      ),
+    ),
+  });
+}
+export async function previewRuntimeSource(c: Context) {
+  return c.json({
+    data: await operationData(
+      c,
+      getPlatformKernel().updates.previewRuntimeSource(
+        operationContext(c),
+        param(c, "projectId"),
+        await c.req.json(),
+      ),
+    ),
+  });
+}
+export async function publishRuntimeSource(c: Context) {
+  return c.json({
+    data: await operationData(
+      c,
+      getPlatformKernel().updates.publishRuntimeSource(
+        operationContext(c),
+        param(c, "projectId"),
+        await c.req.json(),
+      ),
+    ),
+  });
+}
+export async function securityCheckPolicy(c: Context) {
+  return c.json({
+    data: await operationData(
+      c,
+      getPlatformKernel().updates.securityCheckPolicy(operationContext(c)),
+    ),
+  });
+}
+export async function setSecurityCheckPolicy(c: Context) {
+  return c.json({
+    data: await operationData(
+      c,
+      getPlatformKernel().updates.setSecurityCheckPolicy(operationContext(c), await c.req.json()),
+    ),
+  });
+}
 export async function advisories(c: Context) {
   return c.json({
     data: await operationData(c, getPlatformKernel().updates.advisories(operationContext(c))),
@@ -65,7 +118,11 @@ export async function applyUpdate(c: Context) {
   return c.json({
     data: await operationData(
       c,
-      getPlatformKernel().updates.apply(operationContext(c), param(c, "projectId")),
+      getPlatformKernel().updates.apply(
+        operationContext(c),
+        param(c, "projectId"),
+        await readOptionalJsonBody(c),
+      ),
     ),
   });
 }
@@ -75,7 +132,7 @@ export async function updateRuntime(c: Context) {
     getPlatformKernel().updates.updateRuntime(
       operationContext(c),
       param(c, "projectId"),
-      await c.req.json(),
+      await readOptionalJsonBody(c),
     ),
   );
   return c.json({ data }, data.awaiting_actions ? 202 : 200);
@@ -87,7 +144,7 @@ export async function checkRuntime(c: Context) {
       getPlatformKernel().updates.checkRuntime(
         operationContext(c),
         param(c, "projectId"),
-        await c.req.json(),
+        await readOptionalJsonBody(c),
       ),
     ),
   });

@@ -34,7 +34,7 @@ function layout(body: string) {
 <!DOCTYPE html>
 <html lang="en">
 <head><meta charset="utf-8" /><meta name="viewport" content="width=device-width" /></head>
-<body style="margin:0;padding:0;background:#f9fafb;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif">
+<body style="margin:0;padding:0;color:#111;background:#f9fafb;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif">
   <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="padding:40px 20px">
     <tr><td align="center">
       <table role="presentation" width="480" cellpadding="0" cellspacing="0" style="background:#ffffff;border-radius:16px;padding:40px;border:1px solid #e5e7eb">
@@ -73,12 +73,15 @@ export function supportEmail(input: {
   subject: string;
   message: string;
   reply?: string | null;
+  replyAddress?: string;
+  contact?: boolean;
 }) {
-  const subject = input.kind === "receipt"
-    ? `[${input.id}] We received your support request`
+  const acknowledgement = input.kind === "receipt" && !input.reply;
+  const subject = acknowledgement
+    ? `[${input.id}] ${input.contact ? "We received your message" : "We received your support request"}`
     : `[${input.id}] ${input.subject}`;
-  const text = input.kind === "receipt"
-    ? `Your support request has been saved.\n\nReference: ${input.id}\n\nThe Openship team will reply by email. If you have more details, reply to this email and keep the reference in the subject.\n\nOpenship Support\n${SUPPORT_EMAIL}`
+  const text = acknowledgement
+    ? `Your ${input.contact ? "message" : "support request"} has been saved.\n\nReference: ${input.id}\n\nThe Openship team will reply by email. If you have more details, reply to this email and keep the reference in the subject.\n\nOpenship ${input.contact ? "Team" : "Support"}\n${input.replyAddress ?? SUPPORT_EMAIL}`
     : input.kind === "notification"
       ? `New Openship support request\n\nReference: ${input.id}\nFrom: ${input.name} <${input.email}>\nSubject: ${input.subject}\n\n${input.message}`
       : input.kind === "customer_reply"
@@ -87,30 +90,28 @@ export function supportEmail(input: {
   return {
     subject,
     text,
-    html: layout(`<h1 style="font-size:22px;margin:0 0 20px">${input.kind === "receipt" ? "We received your request" : "Openship Support"}</h1><div style="white-space:pre-wrap;overflow-wrap:anywhere;font-size:15px;line-height:1.65;color:#374151">${htmlEscape(text)}</div>`),
+    html: layout(`<h1 style="font-size:22px;margin:0 0 20px">${acknowledgement ? "We received your request" : "Openship Support"}</h1><div style="white-space:pre-wrap;overflow-wrap:anywhere;font-size:15px;line-height:1.65;color:#374151">${htmlEscape(text)}</div>`),
   };
 }
 
-/* ------------------------------------------------------------------ */
-/*  Verify email                                                       */
-/* ------------------------------------------------------------------ */
-
-export function verifyEmailTemplate(user: { name?: string | null; email: string }, url: string) {
-  const html = layout(`
-    ${greeting(user.name)}
-    <p style="color:#374151;font-size:14px;line-height:1.6;margin:0 0 4px">
-      Please verify your email address to get started with ${BRAND}.
-    </p>
-    ${ctaButton(url, "Verify email")}
-    <p style="color:#9ca3af;font-size:13px;margin:0">
-      If you didn't create an account, you can ignore this email.
-    </p>
-  `);
-
+/** A signup retry must not disclose account existence in the HTTP response. */
+export function existingAccountEmail(
+  user: { name?: string | null; email: string },
+  dashboardUrl: string,
+) {
+  const login = new URL("/login", dashboardUrl).href;
+  const reset = new URL("/forgot-password", dashboardUrl).href;
   return {
-    subject: "Verify your Openship email",
-    html,
-    text: `Hi ${user.name || "there"},\n\nVerify your email: ${url}\n\nIf you didn't create an account, ignore this email.`,
+    subject: "Sign in to your OpenShip account",
+    html: layout(`
+      ${greeting(user.name)}
+      <p style="color:#374151;font-size:14px;line-height:1.6">You already have an OpenShip account. This signup attempt did not create another account or change your password.</p>
+      <p style="color:#374151;font-size:14px;line-height:1.6">Sign in with your existing password, or use Google or GitHub if that is how you registered.</p>
+      ${ctaButton(htmlEscape(login), "Sign in")}
+      <p style="color:#374151;font-size:14px;line-height:1.6">To set or reset a password, <a href="${htmlEscape(reset)}" style="color:#111">request a password reset code</a>.</p>
+      <p style="color:#6b7280;font-size:13px">If you did not request this email, you can ignore it. Your account has not changed.</p>
+    `),
+    text: `Hi ${user.name || "there"},\n\nYou already have an OpenShip account. This signup attempt did not create another account or change your password.\n\nSign in with your existing password, or use Google or GitHub if that is how you registered: ${login}\n\nTo set or reset a password, request a reset code: ${reset}\n\nIf you did not request this email, you can ignore it. Your account has not changed.`,
   };
 }
 

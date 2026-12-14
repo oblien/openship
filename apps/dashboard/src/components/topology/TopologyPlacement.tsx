@@ -3,9 +3,11 @@
 import { Icon as UiIcon } from "@repo/ui/icons";
 
 import dynamic from "next/dynamic";
-import { useState } from "react";
+import { useId, useState } from "react";
+import { FeatureIllustration } from "@repo/ui/illustrations";
 import { Modal } from "@/components/ui/Modal";
-import { Button } from "@/components/ui/button";
+import { useI18n, interpolate } from "@/components/i18n-provider";
+import { useDialogFocus } from "@/hooks/useDialogFocus";
 import { ProjectMigrationCard } from "@/components/migration/ProjectMigrationCard";
 import { invalidateProjectCaches } from "@/hooks/useProjectEndpoints";
 import type { Service } from "@/lib/api/services";
@@ -17,14 +19,19 @@ const ServerMigrationWizard = dynamic(
       (module) => module.ServerMigrationWizard,
     ),
   {
-    loading: () => (
-      <div role="status" className="flex items-center gap-2 p-6 text-sm text-muted-foreground">
-        <UiIcon name="spinner" className="size-4 animate-spin" />
-        Loading migration…
-      </div>
-    ),
+    loading: () => <MigrationLoading />,
   },
 );
+
+function MigrationLoading() {
+  const { t } = useI18n();
+  return (
+    <div role="status" className="flex items-center gap-2 p-6 text-sm text-muted-foreground">
+      <UiIcon name="spinner" className="size-4 animate-spin" />
+      {t.topology.placement.loadingMigration}
+    </div>
+  );
+}
 
 /** An entry point into migration, not a separate placement implementation. */
 export function TopologyPlacement({
@@ -40,11 +47,15 @@ export function TopologyPlacement({
   existingRunId?: string;
   onClose: () => void;
 }) {
+  const { t } = useI18n();
+  const text = t.topology.placement;
   const [runId, setRunId] = useState(existingRunId);
+  const titleId = useId();
   const close = () => {
     invalidateProjectCaches(project.id);
     onClose();
   };
+  const { dialog, onKeyDown } = useDialogFocus(close, !runId);
   if (runId)
     return (
       <ServerMigrationWizard
@@ -57,23 +68,34 @@ export function TopologyPlacement({
       />
     );
   return (
-    <Modal isOpen onClose={close} maxWidth="760px" width="100%">
-      <div className="space-y-5 p-6">
-        <div className="space-y-1.5 pe-8">
-          <Button className="mb-2 -ms-2 gap-1.5" variant="ghost" size="sm" onClick={close}>
-            <UiIcon name="arrow-left" />
-            Back to topology
-          </Button>
-          <h2 className="text-lg font-semibold">
-            {service
-              ? `Clone ${service.name}`
-              : intent === "copy"
-                ? "Clone environment"
-                : "Move environment"}
-          </h2>
-          <p className="text-xs leading-relaxed text-muted-foreground">
-            {project.name} · {project.environmentName || project.environmentType || "Production"}
-          </p>
+    <Modal isOpen onClose={close} maxWidth="1040px" width="100%">
+      <div
+        ref={dialog}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        tabIndex={-1}
+        onKeyDown={onKeyDown}
+        className="space-y-6 p-5 outline-none sm:p-8"
+      >
+        <div className="flex items-center gap-4 pe-8">
+          <FeatureIllustration
+            name="instance-transfer"
+            className="illustration-color h-16 w-20 shrink-0"
+          />
+          <div className="min-w-0 space-y-1.5">
+            <h2 id={titleId} className="text-2xl font-medium">
+              {service
+                ? interpolate(text.duplicateService, { name: service.name })
+                : intent === "copy"
+                  ? text.duplicateEnvironment
+                  : text.moveEnvironment}
+            </h2>
+            <p className="text-sm leading-relaxed text-muted-foreground">
+              {project.name} ·{" "}
+              {project.environmentName || project.environmentType || text.production}
+            </p>
+          </div>
         </div>
         <ProjectMigrationCard
           projectId={project.id}

@@ -32,6 +32,13 @@ const LOCAL_BUILD_ENV_KEYS = [
  *  this package read `sq(...)`; there is one implementation, in core. */
 export const sq = shellQuote;
 
+/** Apply a mode at creation, before any private files are written inside. */
+export function mkdirCommand(path: string, mode?: number): string {
+  if (mode === undefined) return `mkdir -p ${sq(path)}`;
+  if (!Number.isInteger(mode) || mode < 0 || mode > 0o7777) throw new Error("Invalid directory mode");
+  return `mkdir -p -m ${mode.toString(8)} ${sq(path)}`;
+}
+
 export function logEntry(
   message: string,
   level: LogEntry["level"] = "info",
@@ -79,8 +86,14 @@ async function execFileText(
 }
 
 export async function hasLocalCommand(command: string): Promise<boolean> {
+  // SSH transports also need this lookup in Cloud. The name is data, and the
+  // probe never invokes the executable it finds.
   try {
-    await execFileText("sh", ["-c", `command -v ${command} >/dev/null 2>&1 && echo ok`], 4_000);
+    await execFileText(
+      "sh",
+      ["-c", 'command -v "$1" >/dev/null 2>&1 && echo ok', "openship-command-check", command],
+      4_000,
+    );
     return true;
   } catch (diagnosticFailure) {
     observeCaughtError(diagnosticFailure, "adapters/system/local-shell");

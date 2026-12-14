@@ -1,32 +1,21 @@
 import { api } from "./client";
 import { endpoints } from "./endpoints";
-import { hasRelativeVolumeMounts, type ComposeAdvanced, type ComposeAdvancedPatch } from "@repo/core";
+import { hasRelativeVolumeMounts, serviceKind, type ComposeAdvanced, type ComposeAdvancedPatch } from "@repo/core";
 import type {
   ServiceEnvironment,
   ServiceEnvironmentInput,
   MergeServiceEnvVarsInput,
   ServiceEnvironmentReview,
+  TComposeSettingsChangesBody,
   TUpdateServiceBody,
 } from "@repo/contracts";
 
+export { serviceKind } from "@repo/core";
 export type { ComposeAdvanced, ComposeAdvancedPatch, ComposeHealthcheck, OpenshipReadiness } from "@repo/core";
 
 /* ------------------------------------------------------------------ */
 /*  Types                                                              */
 /* ------------------------------------------------------------------ */
-
-/**
- * Narrow a service row's `kind` to the discriminator type. Anything that
- * isn't "monorepo" is treated as "compose" - matches the backend default
- * and the schema's nullable column. One helper so dashboard sites don't
- * hand-roll the same `kind === "monorepo" ? "monorepo" : "compose"`
- * ternary inline.
- */
-export function serviceKind(
-  service: { kind?: "compose" | "monorepo" | string | null } | null | undefined,
-): "compose" | "monorepo" {
-  return service?.kind === "monorepo" ? "monorepo" : "compose";
-}
 
 /**
  * Order services with a public domain (exposed / publicly-routed) first, so the
@@ -76,6 +65,9 @@ export function serviceCanStartWithoutBuild(
 
 export interface Service {
   id: string;
+  updatedAt?: string;
+  /** Server-resolved primary application; never infer ownership from its name. */
+  applicationMode?: "project" | "service";
   /** Discriminator. "compose" (default) or "monorepo" sub-app. */
   kind?: "compose" | "monorepo";
   name: string;
@@ -98,16 +90,19 @@ export interface Service {
   domainType: "free" | "custom" | null;
   /** Additional public routes (one per port). Entry[0] mirrors the scalars. */
   publicEndpoints?: Array<{
-    port: number;
+    port?: number;
     domainType: "free" | "custom";
     domain?: string;
     customDomain?: string;
+    redirectTo?: string;
+    redirectStatus?: number;
   }> | null;
   enabled: boolean;
   sortOrder: number;
   /* ── Monorepo sub-app fields (kind === "monorepo" only) ─────────── */
   rootDirectory?: string | null;
   installCommand?: string | null;
+  runtimeInstallCommand?: string | null;
   buildCommand?: string | null;
   startCommand?: string | null;
   outputDirectory?: string | null;
@@ -210,6 +205,8 @@ export type ServiceInput = {
     port?: number | string;
     domain?: string;
     customDomain?: string;
+    redirectTo?: string;
+    redirectStatus?: number;
     domainType?: "free" | "custom";
   }>;
   enabled?: boolean;
@@ -219,6 +216,7 @@ export type ServiceInput = {
    * to change. Backend (UpdateServiceBody schema) accepts the same set. */
   rootDirectory?: string;
   installCommand?: string;
+  runtimeInstallCommand?: string;
   buildCommand?: string;
   startCommand?: string;
   outputDirectory?: string;
@@ -282,11 +280,8 @@ export const servicesApi = {
   delete: (projectId: string | number, serviceId: string) =>
     api.delete<{ success: boolean }>(endpoints.services.delete(projectId, serviceId)),
 
-  /** Sync services from compose file parse result */
-  sync: (projectId: string | number, services: ServiceInput[]) =>
-    api.post<{ success: boolean; services: Service[] }>(endpoints.services.sync(projectId), {
-      services,
-    }),
+  saveComposeSettings: (projectId: string | number, changes: TComposeSettingsChangesBody) =>
+    api.post<{ success: boolean; services: Service[] }>(endpoints.services.sync(projectId), changes),
 
   /** Get active containers for all services */
   containers: (projectId: string | number) =>

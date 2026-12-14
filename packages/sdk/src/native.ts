@@ -1,4 +1,5 @@
-import type { AffiliateOperations } from "@repo/contracts";
+import type { GitOperations } from "@repo/contracts";
+import type { ReferralOperations } from "@repo/contracts";
 import type { ActionOperations } from "@repo/contracts";
 import { createDeploymentHandle, type DeploymentHandle } from "./deployment-handle";
 import {
@@ -11,6 +12,7 @@ import {
   type ServiceOperations,
   type DomainOperations,
   type DnsOperations,
+  type ProviderOperations,
   type CredentialOperations,
   type ServerOperations,
   type SystemOperations,
@@ -96,13 +98,17 @@ export interface ScopedShip {
   readonly dns: DnsOperations;
   readonly credentials: CredentialOperations;
   readonly servers: ServerOperations;
+  readonly providers: ProviderOperations;
   readonly system: SystemOperations;
   readonly apps: AppOperations;
   readonly backupDestinations: BackupDestinationOperations;
   readonly backups: BackupOperations;
   readonly billing: BillingOperations;
-  readonly affiliates: AffiliateOperations;
+  readonly referralProgram: ReferralOperations;
+  /** @deprecated Use referralProgram. */
+  readonly affiliates: ReferralOperations;
   readonly notices: NoticeOperations;
+  readonly git: GitOperations;
   readonly github: GitHubOperations;
   readonly permissions: PermissionOperations;
   readonly tokens: TokenOperations;
@@ -378,9 +384,11 @@ function createAttachedShip<Assertion>({
           }
         },
       } satisfies DomainOperations);
+      const providers = bindGroup(platform.providers) satisfies ProviderOperations;
       const dns = bindGroup(platform.dns) satisfies DnsOperations;
       const credentials = bindGroup(platform.credentials) satisfies CredentialOperations;
       const {
+        openSecurityRunEvents,
         openInstallStream,
         openInstallEvents,
         openMonitor,
@@ -395,6 +403,13 @@ function createAttachedShip<Assertion>({
       } = platform.servers;
       const servers = Object.freeze({
         ...bindGroup(serverResources),
+        async *securityRunEvents(id, runId, options = {}) {
+          const source = await openSecurityRunEvents(await resolveContext(), id, runId, { ...options });
+          for await (const event of source.data) {
+            await resolveContext();
+            yield event;
+          }
+        },
         async *managedNetworkPreparationEvents(id, options = {}) {
           const source = await openManagedNetworkPreparationEvents(await resolveContext(), id, {
             ...options,
@@ -527,6 +542,7 @@ function createAttachedShip<Assertion>({
           }
         },
       } satisfies BackupOperations);
+      const referralProgram = bindGroup(platform.referralProgram);
       return Object.freeze({
         organizationId,
         deployments,
@@ -535,6 +551,7 @@ function createAttachedShip<Assertion>({
         services,
         domains,
         dns,
+        providers,
         credentials,
         servers,
         system: bindGroup(platform.system),
@@ -542,8 +559,10 @@ function createAttachedShip<Assertion>({
         backupDestinations: bindGroup(platform.backupDestinations),
         backups,
         billing: bindGroup(platform.billing),
-        affiliates: bindGroup(platform.affiliates),
+        referralProgram,
+        affiliates: referralProgram,
         notices: bindGroup(platform.notices),
+        git: bindGroup(platform.git),
         github: bindGroup(platform.github),
         permissions: bindGroup(platform.permissions),
         tokens: bindGroup(platform.tokens),

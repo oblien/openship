@@ -1,3 +1,4 @@
+import { composeSourceRevision } from "@repo/platform/engine/modules/deployments/compose-review";
 import { createConfigurationSecrets } from "@repo/db/configuration-secrets";
 import { createEncryption } from "@repo/db/encryption";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -7,6 +8,8 @@ import { join } from "node:path";
 
 const {
   assertGitHubRepoAccess,
+  canUseGitHubRepo,
+  githubFetch,
   getCommitByRef,
   getForwardGitToServer,
   getLatestCommit,
@@ -26,6 +29,8 @@ const {
   syncProjectRouteState,
 } = vi.hoisted(() => ({
   assertGitHubRepoAccess: vi.fn(),
+  canUseGitHubRepo: vi.fn(),
+  githubFetch: vi.fn(),
   getCommitByRef: vi.fn(),
   getForwardGitToServer: vi.fn(),
   getLatestCommit: vi.fn(),
@@ -33,15 +38,16 @@ const {
   kickoffBuild: vi.fn(),
   queueActionDeployment: vi.fn(),
   repos: {
+    domain: { listByProject: vi.fn(async (): Promise<unknown[]> => []) },
     routeProtection: { list: vi.fn(async () => []) },
     actions: { deploymentForActionRequest: vi.fn() },
     projectConnection: { listByTarget: vi.fn(async () => []) },
     project: {
       findById: vi.fn(),
-      getEnvMap: vi.fn(),
-      listEnvVars: vi.fn(),
+      listEnvVars: vi.fn().mockResolvedValue([]),
       bulkSetEnvVars: vi.fn(),
       mergeEnvVars: vi.fn(),
+      fillMissingEnvVars: vi.fn(),
       listEnvVarChangeMeta: vi.fn(),
       update: vi.fn(),
     },
@@ -89,6 +95,16 @@ const {
 
 // Partial, not a replacement: the graph reaches `lib/auth`, which reads `schema` and
 // `getDriver()` at module scope. Only `repos` is under test.
+// The existing /srv/my-stack fixtures model the installation operator.
+vi.mock("@repo/platform/engine/lib/instance-authorization", async () => {
+  const { createInstanceAuthorization } = await import("@repo/platform");
+  return {
+    instanceAuthorization: createInstanceAuthorization({
+      findUserRole: async (id) => id === "user-1" ? "admin" : "user",
+    }),
+  };
+});
+
 vi.mock("@repo/db", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   repos,
@@ -128,6 +144,12 @@ vi.mock("@repo/platform/engine/modules/domains/project-route.service", () => ({
 
 vi.mock("@repo/platform/engine/modules/github/github-access", () => ({
   assertGitHubRepoAccess,
+  canUseGitHubRepo,
+}));
+
+vi.mock("@repo/platform/engine/modules/github/github.auth", async (original) => ({
+  ...await original<typeof import("@repo/platform/engine/modules/github/github.auth")>(),
+  githubFetch,
 }));
 
 vi.mock("@repo/platform/engine/modules/github/github.service", () => ({
@@ -151,6 +173,7 @@ import {
   redeployBuildSession,
   requestBuildAccess,
   resolveSnapshotTarget,
+  startBuild,
   triggerDeployment,
   type DeploymentConfigSnapshot,
 } from "@repo/platform/engine/modules/deployments/build.service";
@@ -655,6 +678,101 @@ describe("buildConfigSnapshot: roles", () => {
 });
 
 describe("triggerDeployment", () => {
+  it("rechecks the saved source when a different caller starts a queued build", async () => {
+    repos.project.findById.mockResolvedValue(baseProject({ localPath: null }));
+    repos.deployment.findById.mockResolvedValueOnce({
+      id: "dep-queued", projectId: "project-1", organizationId: "org-1", status: "queued",
+      meta: { localPath: "/srv/my-stack", runtimeMode: "docker" },
+    });
+    await expect(startBuild({ ...ctx, userId: "member" }, "dep-queued"))
+      .rejects.toMatchObject({ code: "FORBIDDEN", statusCode: 403 });
+    expect(resolveProjectInfo).not.toHaveBeenCalled();
+  });
+
+  it("checks stored host paths before using the project or a frozen deployment", async () => {
+    const member = { ...ctx, userId: "member" };
+    const denied = { code: "FORBIDDEN", statusCode: 403 };
+    repos.project.findById.mockResolvedValue(baseProject());
+    await expect(requestBuildAccess(member, { projectId: "project-1" })).rejects.toMatchObject(denied);
+    await expect(triggerDeployment(member, { projectId: "project-1" })).rejects.toMatchObject(denied);
+    repos.project.findById.mockResolvedValue(baseProject({ localPath: null }));
+    repos.deployment.findById.mockResolvedValueOnce({
+      id: "dep-old", projectId: "project-1", organizationId: "org-1",
+      meta: { localPath: "/srv/my-stack" },
+    });
+    await expect(redeployBuildSession(member, "dep-old")).rejects.toMatchObject(denied);
+    expect(repos.deployment.create).not.toHaveBeenCalled();
+    expect(resolveProjectInfo).not.toHaveBeenCalled();
+  });
+
+  it.each(["wizard", "deploy", "redeploy"] as const)("resolves an unpinned private prebuilt release for %s", async (entry) => {
+    const releaseSource: ReleaseSource = {
+      mode: "github", artifactKind: "image", repo: "acme/app", imageTemplate: "ghcr.io/acme/app:{tag}",
+    };
+    repos.project.findById.mockResolvedValue(baseProject({
+      gitProvider: "release", releaseSource, localPath: null, framework: "node",
+    }));
+    resolveServicePipelineMode.mockResolvedValue({
+      useServicePipeline: false, servicePreflightServices: [], useSingleAppPipeline: true,
+    });
+    syncProjectRouteState.mockResolvedValueOnce({ publicEndpoints: [] });
+    canUseGitHubRepo.mockResolvedValueOnce(true);
+    githubFetch.mockResolvedValueOnce({ tag_name: "v1.2.3" });
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 404 }));
+    try {
+      if (entry === "wizard") await requestBuildAccess(ctx, { projectId: "project-1" });
+      if (entry === "deploy") await triggerDeployment(ctx, { projectId: "project-1" });
+      if (entry === "redeploy") {
+        repos.deployment.findById.mockResolvedValueOnce({
+          id: "dep-old", projectId: "project-1", organizationId: "org-1", branch: "main",
+          environment: "production", meta: releaseSnapshot({ releaseImageRef: "ghcr.io/acme/app:v1.0.0" }),
+        });
+        await redeployBuildSession(ctx, "dep-old");
+      }
+      expect(repos.deployment.create).toHaveBeenCalledWith(expect.objectContaining({
+        meta: expect.objectContaining({
+          releaseImageRef: "ghcr.io/acme/app:v1.2.3", releaseTag: "v1.2.3",
+          source: "image", build: "prebuilt", hasBuild: false,
+        }),
+      }));
+      expect(githubFetch).toHaveBeenCalledOnce();
+      expect(githubFetch).toHaveBeenCalledWith(expect.objectContaining({ ctx, owner: "acme", repo: "app" }));
+      expect(getCommitByRef).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("reviews a source edit then deploys only the exact revision accepted in the modal", async () => {
+    repos.project.findById.mockResolvedValue(baseProject({
+      composePath: "compose.yml", localPath: null,
+      gitProvider: "github", gitUrl: "https://github.com/acme/app.git", gitOwner: "acme", gitRepo: "app",
+    }));
+    const original = composeServices[0]!;
+    repos.service.listByProject.mockResolvedValue([
+      { ...original, projectId: "project-1", importedSpec: toComposeSpec(original) },
+    ]);
+    const source = [{ ...original, image: "ghcr.io/acme/review:2" }];
+    resolveProjectInfo.mockResolvedValue({ services: source });
+    let review: any;
+    try { await triggerDeployment(ctx, { projectId: "project-1", smartRoute: true }); }
+    catch (error) { review = error; }
+    expect(review).toMatchObject({ code: "COMPOSE_REVIEW_REQUIRED", details: {
+      composeRevision: composeSourceRevision("project-1", source),
+      composeChanges: { changed: [original.name] },
+      composeDiff: [expect.objectContaining({ name: original.name, fields: expect.arrayContaining([
+        expect.objectContaining({ path: "image", after: "ghcr.io/acme/review:2" }),
+      ]) })],
+    } });
+    expect(repos.deployment.create).not.toHaveBeenCalled();
+    expect(repos.service.reconcileFromCompose).not.toHaveBeenCalled();
+    await expect(triggerDeployment(ctx, { projectId: "project-1", composeRevision: "f".repeat(64) })).rejects.toMatchObject({ code: "COMPOSE_REVIEW_REQUIRED" });
+    expect(repos.deployment.create).not.toHaveBeenCalled();
+    await triggerDeployment(ctx, { projectId: "project-1", smartRoute: true, composeRevision: review.details.composeRevision });
+    expect(repos.service.reconcileFromCompose).toHaveBeenCalledExactlyOnceWith("project-1", source);
+    expect(repos.deployment.create).toHaveBeenCalledOnce();
+  });
+
   beforeEach(() => {
     vi.clearAllMocks();
     queueActionDeployment.mockReset().mockResolvedValue(undefined);
@@ -663,7 +781,7 @@ describe("triggerDeployment", () => {
     repos.deployment.listInFlightByProject.mockResolvedValue([]);
 
     repos.project.findById.mockResolvedValue(baseProject());
-    repos.project.getEnvMap.mockResolvedValue({});
+    repos.project.listEnvVars.mockResolvedValue([]);
     repos.project.listEnvVarChangeMeta.mockResolvedValue([]);
     // Read by the required Compose source reconcile (git projects).
     repos.service.listByProject.mockResolvedValue([]);
@@ -702,6 +820,19 @@ describe("triggerDeployment", () => {
     kickoffBuild.mockResolvedValue("session-1");
   });
 
+  it("rejects a stale wizard revision even after another review advanced the saved baseline", async () => {
+    const original = criticalApiService();
+    const current = { ...original, image: "example/api:2" };
+    const state = installStatefulComposeRepo({ ...current, importedSpec: toComposeSpec(current) });
+    resolveProjectInfo.mockResolvedValue({ services: [current] });
+    await expect(requestBuildAccess(ctx, {
+      projectId: "project-1", composeRevision: composeSourceRevision("project-1", [original]),
+    })).rejects.toMatchObject({ statusCode: 409, code: "COMPOSE_REVIEW_REQUIRED" });
+    expect(state.writes).toEqual([]);
+    expect(repos.deployment.create).not.toHaveBeenCalled();
+    expect(kickoffBuild).not.toHaveBeenCalled();
+  });
+
   it.each(
     ["manual", "retry", "latest retry"].flatMap((entry) =>
       ["compose", "single"].map((mode) => ({ entry, mode })),
@@ -721,9 +852,11 @@ describe("triggerDeployment", () => {
       });
       repos.project.findById.mockResolvedValue(project);
       const currentEnv = { MANUAL_ENV: encrypt("current-setting") };
-      repos.project.getEnvMap.mockResolvedValue(currentEnv);
-      const state =
-        mode === "compose" ? installStatefulComposeRepo(criticalApiService()) : undefined;
+      repos.project.listEnvVars.mockResolvedValue(Object.entries(currentEnv).map(([key, value]) => ({ key, value })));
+      const selected = { ...criticalApiService(), image: "example/api:selected-commit" };
+      const state = mode === "compose" ? installStatefulComposeRepo({
+        ...selected, importedSpec: toComposeSpec(selected),
+      }) : undefined;
       resolveProjectInfo.mockImplementation(async ({ branch }) => {
         // HEAD has since removed the deployment's Compose file. Reading it
         // must not block rebuilding the selected commit where it still exists.
@@ -817,7 +950,7 @@ describe("triggerDeployment", () => {
       await expect(operation).rejects.toMatchObject({
         code: "DEPLOYMENT_ENVIRONMENT_TARGET_MISMATCH",
       });
-      expect(repos.project.getEnvMap).not.toHaveBeenCalled();
+      expect(repos.project.listEnvVars).not.toHaveBeenCalled();
       expect(repos.project.update).not.toHaveBeenCalled();
       expect(repos.project.bulkSetEnvVars).not.toHaveBeenCalled();
       expect(repos.project.mergeEnvVars).not.toHaveBeenCalled();
@@ -837,7 +970,7 @@ describe("triggerDeployment", () => {
 
       await triggerDeployment(ctx, { projectId: preview.id, environment });
 
-      expect(repos.project.getEnvMap).toHaveBeenCalledWith(preview.id, environment ?? "production", null);
+      expect(repos.project.listEnvVars).toHaveBeenCalledWith(preview.id, environment ?? "production", null);
       expect(repos.deployment.create).toHaveBeenCalledWith(expect.objectContaining({
         projectId: preview.id,
         environment: environment ?? "production",
@@ -870,14 +1003,14 @@ describe("triggerDeployment", () => {
     repos.project.findById.mockResolvedValue(baseProject({ organizationId: "another-org" }));
     await expect(triggerDeployment(ctx, { projectId: "project-1" })).rejects.toMatchObject({ code: "NOT_FOUND" });
     expect(assertGitHubRepoAccess).not.toHaveBeenCalled();
-    expect(repos.project.getEnvMap).not.toHaveBeenCalled();
+    expect(repos.project.listEnvVars).not.toHaveBeenCalled();
     expect(repos.deployment.create).not.toHaveBeenCalled();
     expect(kickoffBuild).not.toHaveBeenCalled();
   });
 
   it("uses the same frozen project env for Compose reconciliation and the deployment", async () => {
     const encryptedVersion = encrypt("1.2.3");
-    repos.project.getEnvMap.mockResolvedValue({ MY_VERSION: encryptedVersion });
+    repos.project.listEnvVars.mockResolvedValue([{ key: "MY_VERSION", value: encryptedVersion }]);
 
     await triggerDeployment(ctx, {
       projectId: "project-1",
@@ -922,11 +1055,10 @@ describe("triggerDeployment", () => {
     );
     const captured = repos.deployment.create.mock.calls.at(-1)?.[0]?.envVars;
     expect(decrypt(captured.NEXT_PUBLIC_API_URL)).toBe("https://api.example.com");
-    expect(repos.project.mergeEnvVars).toHaveBeenCalledWith(
+    expect(repos.project.fillMissingEnvVars).toHaveBeenCalledWith(
       "project-1",
       "production",
       [expect.objectContaining({ key: "NEXT_PUBLIC_API_URL", isSecret: false })],
-      [],
     );
   });
 
@@ -955,7 +1087,7 @@ describe("triggerDeployment", () => {
     ];
     repos.project.findById.mockResolvedValue(project);
     repos.service.listByProject.mockResolvedValue(services);
-    repos.project.getEnvMap.mockResolvedValue({ SHARED: encrypt("production") });
+    repos.project.listEnvVars.mockResolvedValue([{ key: "SHARED", value: encrypt("production") }]);
     // This is the real scan result for an app whose repo also contains a
     // local-development Compose file (covered by prepare.service.test.ts).
     resolveProjectInfo.mockResolvedValue({
@@ -1078,7 +1210,14 @@ describe("triggerDeployment", () => {
           actualPipeline.resolveServicePipelineMode,
         );
 
-        await triggerDeployment(ctx, { projectId: "project-1" });
+        const project = await repos.project.findById("project-1");
+        const preview = await actualPrepare.resolveProjectInfo({
+          source: "local", path: localPath, rootDirectory: project.rootDirectory ?? undefined,
+          composePath: project.composePath?.trim() || undefined, expectCompose: true,
+        });
+        await requestBuildAccess(ctx, {
+          projectId: "project-1", composeRevision: composeSourceRevision("project-1", preview.services!),
+        });
 
         expect(state.stored().environment).toEqual({
           SOURCE_VALUE: "refreshed",
@@ -1170,7 +1309,14 @@ describe("triggerDeployment", () => {
           actualPipeline.resolveServicePipelineMode,
         );
 
-        await triggerDeployment(ctx, { projectId: "project-1" });
+        const project = await repos.project.findById("project-1");
+        const preview = await actualPrepare.resolveProjectInfo({
+          source: "local", path: localPath, rootDirectory: project.rootDirectory ?? undefined,
+          composePath: project.composePath?.trim() || undefined, expectCompose: true,
+        });
+        await requestBuildAccess(ctx, {
+          projectId: "project-1", composeRevision: composeSourceRevision("project-1", preview.services!),
+        });
 
         expect(state.stored().environment).toEqual({
           SOURCE_VALUE: "refreshed",
@@ -1222,6 +1368,11 @@ describe("triggerDeployment", () => {
       },
     ]);
 
+    const [saved] = await repos.service.listByProject("project-1");
+    const source = { ...saved, importedSpec: undefined };
+    saved.importedSpec = toComposeSpec(source);
+    resolveProjectInfo.mockResolvedValue({ services: [source] });
+
     await triggerDeployment(ctx, {
       projectId: "project-1",
       trigger: "webhook",
@@ -1230,6 +1381,18 @@ describe("triggerDeployment", () => {
     });
 
     expect(resolveProjectInfo).toHaveBeenCalledOnce();
+  });
+
+  it("re-reads a templated stage on a code-only push without demanding review for an env change", async () => {
+    repos.project.findById.mockResolvedValue(baseProject({ gitUrl: "https://github.com/acme/app.git", gitProvider: "github", gitOwner: "acme", gitRepo: "app", localPath: null }));
+    const template = { expression: "${STAGE}" };
+    const service = { name: "api", build: ".", advanced: { buildTarget: "dev", buildTargetTemplate: template } };
+    const row = { ...criticalApiService(), ...service, image: null, importedSpec: toComposeSpec(service) };
+    repos.service.listByProject.mockResolvedValue([row]);
+    const next = { ...service, advanced: { ...service.advanced, buildTarget: "release" } };
+    resolveProjectInfo.mockResolvedValue({ services: [next] });
+    await triggerDeployment(ctx, { projectId: "project-1", trigger: "webhook", changedPaths: ["src/main.ts"] });
+    expect(repos.service.reconcileFromCompose).toHaveBeenCalledWith("project-1", [next]);
   });
 
   it("reconciles a legacy image-only row before its first provenance-aware deploy", async () => {
@@ -1254,6 +1417,11 @@ describe("triggerDeployment", () => {
         importedSpec: { image: "ghcr.io/acme/api:", buildArgs: {} },
       },
     ]);
+
+    const [saved] = await repos.service.listByProject("project-1");
+    const source = { ...saved, importedSpec: undefined };
+    saved.importedSpec = toComposeSpec(source);
+    resolveProjectInfo.mockResolvedValue({ services: [source] });
 
     await triggerDeployment(ctx, {
       projectId: "project-1",
@@ -1474,7 +1642,8 @@ describe("triggerDeployment", () => {
 
     expect(resolveProjectInfo).toHaveBeenCalledWith(
       expect.objectContaining({
-        source: "github",
+        source: "git",
+        provider: "github",
         owner: "acme",
         repo: "app",
         branch: commitSha,
@@ -1585,7 +1754,7 @@ describe("triggerDeployment", () => {
         ...composeServices[0],
         projectId: "project-1",
         // A real baseline written before #689 has no `buildArgs` key at all.
-        importedSpec: { image: null, build: ".", dockerfile: "Dockerfile" },
+        importedSpec: (() => { const base = toComposeSpec(composeServices[0]); delete base.buildArgs; return base; })(),
       },
     ]);
 
@@ -1616,7 +1785,7 @@ describe("triggerDeployment", () => {
       {
         ...composeServices[0],
         projectId: "project-1",
-        importedSpec: { buildArgs: { APP_PACKAGE: "@myorg/web" } },
+        importedSpec: toComposeSpec(composeServices[0]),
       },
     ]);
 
@@ -1649,7 +1818,7 @@ describe("triggerDeployment", () => {
         {
           ...composeServices[0],
           projectId: "project-1",
-          importedSpec: { buildArgs: { APP_PACKAGE: "@myorg/web" } },
+          importedSpec: toComposeSpec(composeServices[0]),
         },
       ]);
 
@@ -1663,7 +1832,8 @@ describe("triggerDeployment", () => {
       expect(resolveProjectInfo).toHaveBeenCalledOnce();
       expect(resolveProjectInfo).toHaveBeenCalledWith(
         expect.objectContaining({
-          source: "github",
+          source: "git",
+          provider: "github",
           rootDirectory,
         }),
       );
@@ -1686,12 +1856,12 @@ describe("triggerDeployment", () => {
       {
         ...composeServices[0],
         projectId: "project-1",
-        importedSpec: { buildArgs: { APP_PACKAGE: "@myorg/web" } },
+        importedSpec: toComposeSpec(composeServices[0]),
       },
     ]);
     resolveProjectInfo.mockRejectedValueOnce(
       new ComposeConfigurationError(
-        "The Docker Compose file declares options Openship can't deploy faithfully: build.target",
+        "The Docker Compose file declares options Openship can't deploy faithfully: build.ssh",
       ),
     );
 
@@ -1705,7 +1875,7 @@ describe("triggerDeployment", () => {
       }),
     ).rejects.toMatchObject({
       statusCode: 400,
-      message: expect.stringContaining("build.target"),
+      message: expect.stringContaining("build.ssh"),
     });
 
     expect(repos.service.reconcileFromCompose).not.toHaveBeenCalled();
@@ -1727,6 +1897,33 @@ describe("triggerDeployment", () => {
       expect(kickoffBuild).not.toHaveBeenCalled();
     },
   );
+
+  it("falls back to stored image-only Compose services when localPath is unreadable with ENOENT (#1583)", async () => {
+    const enoent = Object.assign(new Error("ENOENT: no such file or directory, stat '/home/ubuntu/calrs'"), {
+      code: "ENOENT",
+    });
+    repos.project.findById.mockResolvedValue(baseProject({
+      composePath: "docker-compose.yml",
+      localPath: "/home/ubuntu/calrs",
+      gitOwner: null,
+      gitRepo: null,
+      gitProvider: "local",
+      gitUrl: null,
+    }));
+    repos.service.listByProject.mockResolvedValue([
+      {
+        ...composeServices[0],
+        build: undefined,
+        dockerfile: undefined,
+        image: "ghcr.io/olivierlambert/calrs:latest",
+      },
+    ]);
+    resolveProjectInfo.mockRejectedValueOnce(enoent);
+    await expect(triggerDeployment(ctx, { projectId: "project-1", branch: "main" }))
+      .resolves.toBeDefined();
+    expect(repos.deployment.create).toHaveBeenCalled();
+    expect(kickoffBuild).toHaveBeenCalled();
+  });
 
   it.each([null, "poisoned"])(
     "preserves a %s legacy Compose value without blocking code-only webhooks (#893)",
@@ -1770,7 +1967,7 @@ describe("triggerDeployment", () => {
     },
   );
 
-  it("keeps critical env through trigger reconciliation when a later preflight blocks deploy", async () => {
+  it("keeps configuration and credentials untouched until changed source is reviewed", async () => {
     const state = installStatefulComposeRepo(criticalApiService());
     repos.project.findById.mockResolvedValue(
       baseProject({
@@ -1796,7 +1993,6 @@ describe("triggerDeployment", () => {
       typeof import("@repo/platform/engine/modules/deployments/build-pipeline")
     >("@repo/platform/engine/modules/deployments/build-pipeline");
     resolveServicePipelineMode.mockImplementationOnce(actualPipeline.resolveServicePipelineMode);
-    runPreflightChecks.mockRejectedValueOnce(new Error("blocked after compose reconciliation"));
 
     await expect(
       triggerDeployment(ctx, {
@@ -1805,22 +2001,13 @@ describe("triggerDeployment", () => {
         commitSha: "1eeaf7692a19ee6e7ecb64b9d1a5c3ee7c0ac2f5",
         changedPaths: ["compose.yml"],
       }),
-    ).rejects.toThrow("blocked after compose reconciliation");
+    ).rejects.toMatchObject({ statusCode: 409, code: "COMPOSE_REVIEW_REQUIRED" });
 
-    // Source changes apply before preflight, but a failed deployment cannot
-    // erase the configuration needed by the next attempt.
     expect(state.stored().environment).toEqual(criticalApiEnvironment);
-    expect(state.stored().image).toBe("example/api:2");
-    expect(state.stored().importedSpec).toEqual(toComposeSpec(proposed));
-    expect(state.stored().driftSpec).toBeNull();
-    expect(runPreflightChecks).toHaveBeenCalledWith(
-      expect.any(Object),
-      expect.objectContaining({
-        composeServices: [
-          expect.objectContaining({ name: "api", environment: criticalApiEnvironment }),
-        ],
-      }),
-    );
+    expect(state.stored().image).toBe("example/api:1");
+    expect(state.stored().importedSpec).toEqual(criticalApiService().importedSpec);
+    expect(state.writes).toEqual([]);
+    expect(runPreflightChecks).not.toHaveBeenCalled();
     expect(repos.deployment.create).not.toHaveBeenCalled();
     expect(kickoffBuild).not.toHaveBeenCalled();
   });
@@ -1845,7 +2032,7 @@ describe("triggerDeployment", () => {
       commitSha: "1eeaf76",
     });
 
-    expect(getCommitByRef).toHaveBeenCalledWith(ctx, "acme", "app", "1eeaf76");
+    expect(getCommitByRef).toHaveBeenCalledWith(ctx, "acme", "app", "1eeaf76", {});
     expect(repos.deployment.create).toHaveBeenCalledWith(
       expect.objectContaining({ commitSha: full }),
     );
@@ -1909,6 +2096,7 @@ describe("triggerDeployment", () => {
   it("keeps a rollback on its frozen image expression and environment", async () => {
     const frozenEnv = { MY_VERSION: encrypt("1.2.3") };
     const frozenSnapshot = baseSnapshot();
+    frozenSnapshot.envPhases = { PRIVATE_KEY: "runtime" };
     frozenSnapshot.securityApproval = { deploymentId: "old-source", approvedBy: "previous-approver", expiresAt: "2026-10-25T00:00:00Z", serviceId: "old-service", image: "node@sha256:old", environmentFingerprint: "old" };
     frozenSnapshot.composeServices = [
       {
@@ -1926,7 +2114,7 @@ describe("triggerDeployment", () => {
         },
       },
     ];
-    repos.project.getEnvMap.mockResolvedValue({ MY_VERSION: encrypt("9.9.9") });
+    repos.project.listEnvVars.mockResolvedValue([{ key: "MY_VERSION", value: encrypt("9.9.9") }]);
 
     await triggerDeployment(ctx, {
       projectId: "project-1",
@@ -1934,7 +2122,8 @@ describe("triggerDeployment", () => {
       reuseSnapshot: { meta: frozenSnapshot, envVars: frozenEnv },
     });
 
-    expect(repos.project.getEnvMap).not.toHaveBeenCalled();
+    expect(repos.project.listEnvVars).not.toHaveBeenCalled();
+    expect(repos.deployment.create.mock.calls.at(-1)?.[0].meta.envPhases).toEqual(frozenSnapshot.envPhases);
     expect(repos.deployment.create.mock.calls.at(-1)?.[0].meta).not.toHaveProperty("securityApproval");
     expect(resolveProjectInfo).not.toHaveBeenCalled();
     expect(repos.deployment.create).toHaveBeenCalledWith(
@@ -2179,7 +2368,7 @@ describe("redeployBuildSession environment snapshot", () => {
       meta: baseSnapshot(),
     });
     repos.project.findById.mockResolvedValue(project);
-    repos.project.getEnvMap.mockResolvedValue({ MANUAL_ENV: "keep-me" });
+    repos.project.listEnvVars.mockResolvedValue([{ key: "MANUAL_ENV", value: "keep-me" }]);
     repos.service.listByProject.mockResolvedValue([]);
     repos.deployment.listByProject.mockResolvedValue({ rows: [] });
     repos.deployment.getLatestSuccessfulForBranch.mockResolvedValue(null);
@@ -2200,14 +2389,14 @@ describe("redeployBuildSession environment snapshot", () => {
     await expect(redeployBuildSession(ctx, "dep-old")).rejects.toMatchObject({
       code: "DEPLOYMENT_ENVIRONMENT_TARGET_MISMATCH",
     });
-    expect(repos.project.getEnvMap).not.toHaveBeenCalled();
+    expect(repos.project.listEnvVars).not.toHaveBeenCalled();
     expect(repos.deployment.create).not.toHaveBeenCalled();
     expect(kickoffBuild).not.toHaveBeenCalled();
   });
 
   it("uses current project env and keeps service scopes out of the flat snapshot", async () => {
     await redeployBuildSession(ctx, "dep-old");
-    expect(repos.project.getEnvMap).toHaveBeenCalledWith("project-1", "production", null);
+    expect(repos.project.listEnvVars).toHaveBeenCalledWith("project-1", "production", null);
     expect(repos.deployment.create).toHaveBeenCalledWith(
       expect.objectContaining({ envVars: { MANUAL_ENV: "keep-me" } }),
     );
@@ -2298,6 +2487,7 @@ describe("redeployBuildSession environment snapshot", () => {
       id: "project-1",
       organizationId: "org-1",
       activeDeploymentId: "dep-old",
+      gitProvider: "github",
       gitOwner: "oblien",
       gitRepo: "openship",
       gitBranch: "main",
@@ -2366,7 +2556,7 @@ describe("redeployBuildSession environment snapshot", () => {
     });
     const next = { ...initial, image: "ghcr.io/acme/api:2.0.0" };
     const encryptedVersion = encrypt("2.0.0");
-    repos.project.getEnvMap.mockResolvedValue({ MY_VERSION: encryptedVersion });
+    repos.project.listEnvVars.mockResolvedValue([{ key: "MY_VERSION", value: encryptedVersion }]);
     resolveProjectInfo.mockResolvedValue({ services: [next] });
     getLatestCommit.mockResolvedValue({ sha: "new-sha", message: "release 2.0.0" });
 
@@ -2391,7 +2581,7 @@ describe("redeployBuildSession environment snapshot", () => {
     );
   });
 
-  it("queues a redeploy with preserved env when the new Compose file deletes critical keys", async () => {
+  it("requires review without changing saved env when the new Compose file deletes critical keys", async () => {
     const project = baseProject({
       activeDeploymentId: "dep-old",
       composePath: "compose.yml",
@@ -2413,25 +2603,14 @@ describe("redeployBuildSession environment snapshot", () => {
     resolveProjectInfo.mockResolvedValue({ services: [proposed] });
     getLatestCommit.mockResolvedValue({ sha: "new-sha", message: "remove legacy inline env" });
 
-    await redeployBuildSession(ctx, "dep-old");
-
+    await expect(redeployBuildSession(ctx, "dep-old")).rejects.toMatchObject({
+      statusCode: 409, code: "COMPOSE_REVIEW_REQUIRED",
+    });
     expect(state.stored().environment).toEqual(criticalApiEnvironment);
-    expect(state.stored().driftSpec).toBeNull();
-    expect(state.stored().image).toBe("example/api:2");
-    expect(repos.deployment.create).toHaveBeenCalledWith(
-      expect.objectContaining({
-        commitSha: "new-sha",
-        meta: expect.objectContaining({
-          composeServices: [
-            expect.objectContaining({ name: "api", environment: criticalApiEnvironment }),
-          ],
-        }),
-      }),
-    );
-    expect(kickoffBuild).toHaveBeenCalledWith(
-      expect.objectContaining({ id: "project-1" }),
-      expect.objectContaining({ id: "dep-new" }),
-    );
+    expect(state.stored().image).toBe("example/api:1");
+    expect(state.writes).toEqual([]);
+    expect(repos.deployment.create).not.toHaveBeenCalled();
+    expect(kickoffBuild).not.toHaveBeenCalled();
   });
 });
 
@@ -2442,6 +2621,89 @@ describe("redeployBuildSession environment snapshot", () => {
  * the project deploys with zero service rows.
  */
 describe("requestBuildAccess — folder-upload compose services", () => {
+  it.each([false, true])("retains a source expression across the wizard handoff unless edited (manual=%s)", async (manual) => {
+    repos.project.findById.mockResolvedValue(baseProject({ composePath: "compose.yml",
+      gitProvider: "github", gitUrl: "https://github.com/acme/app.git", gitOwner: "acme", gitRepo: "app", localPath: null }));
+    const draft = { ...scannedServices[0], environment: { TITLE: "Site" } };
+    const source = { ...draft, environmentTemplates: { TITLE: "${TITLE:-Site}" },
+      advanced: { environmentTemplateKeys: ["TITLE"] } };
+    installStatefulComposeRepo({ ...draft, id: "svc-api", projectId: "project-1", kind: "compose",
+      enabled: true, exposed: false, importedSpec: null, driftSpec: null });
+    resolveProjectInfo.mockResolvedValue({ services: [source] });
+    getLatestCommit.mockResolvedValue({ sha: "new-sha", message: "release" });
+    await requestBuildAccess(ctx, { projectId: "project-1",
+      services: [manual ? { ...draft, environment: { TITLE: "Pinned" } } : draft] as any,
+      serviceDeploymentMode: "services" });
+    const submitted = repos.service.syncFromCompose.mock.calls.at(-1)?.[1]?.[0];
+    expect(submitted.environment).toEqual({ TITLE: manual ? "Pinned" : "${TITLE:-Site}" });
+    expect(submitted.advanced?.environmentTemplateKeys).toEqual(manual ? [] : ["TITLE"]);
+  });
+
+  it.each([false, true])("preserves wizard command ownership through an environment refresh (manual=%s)", async (manual) => {
+    repos.project.findById.mockResolvedValue(baseProject({ composePath: "compose.yml",
+      gitProvider: "github", gitUrl: "https://github.com/acme/app.git", gitOwner: "acme", gitRepo: "app", localPath: null }));
+    const initial = { ...scannedServices[0], command: "echo ", commandArgv: ["echo", ""],
+      advanced: { commandTemplate: { expression: ["echo", "${VALUE}"], unresolvedVariables: ["VALUE"] } } };
+    const refreshed = { ...initial, command: "echo new", commandArgv: ["echo", "new"],
+      advanced: { commandTemplate: { expression: ["echo", "${VALUE}"], unresolvedVariables: [] } } };
+    installStatefulComposeRepo({ ...initial, id: "svc-api", projectId: "project-1", kind: "compose",
+      enabled: true, exposed: false, importedSpec: toComposeSpec(initial), driftSpec: null });
+    resolveProjectInfo.mockResolvedValue({ services: [refreshed] });
+    getLatestCommit.mockResolvedValue({ sha: "new-sha", message: "release" });
+    await requestBuildAccess(ctx, { projectId: "project-1", envVars: { VALUE: "new" },
+      services: [manual ? { ...initial, command: "echo literal", commandArgv: ["echo", "literal"] } : initial] as any,
+      serviceDeploymentMode: "services" });
+    const submitted = repos.service.syncFromCompose.mock.calls.at(-1)?.[1]?.[0];
+    expect(submitted.advanced?.commandTemplate).toEqual(manual ? undefined : refreshed.advanced.commandTemplate);
+    expect(submitted.commandArgv).toEqual(["echo", manual ? "literal" : "new"]);
+  });
+  it("preserves file-only command defaults through the trusted upload flow", async () => {
+    const initial = {
+      ...scannedServices[0], command: "echo file-only", commandArgv: ["echo", "file-only"],
+      advanced: { commandTemplate: {
+        expression: ["echo", "${FILE_ONLY:?required}"], unresolvedVariables: [],
+        sourceValue: "echo file-only", sourceEnvironment: { FILE_ONLY: "file-only" },
+      } },
+    };
+    const uploadSessionId = seedSession({ services: [initial] });
+    scanFolderSession.mockResolvedValueOnce({ services: [initial] });
+    await requestBuildAccess(ctx, { projectId: "project-1", uploadSessionId, services: [initial] as any });
+    const written = repos.service.syncFromCompose.mock.calls.at(-1)?.[1]?.[0];
+    expect(written.advanced.commandTemplate.sourceEnvironment).toEqual({ FILE_ONLY: "file-only" });
+    expect(written.advanced.commandTemplate.sourceEnvironment).not.toBe(initial.advanced.commandTemplate.sourceEnvironment);
+  });
+
+  it("does not rewrite source settings merely because map keys were reordered", async () => {
+    const initial = { ...scannedServices[0], buildArgs: { FIRST: "one", SECOND: "two" },
+      advanced: { buildArgTemplateKeys: [] } };
+    const refreshed = { ...initial, buildArgs: { SECOND: "two", FIRST: "one" } };
+    const uploadSessionId = seedSession({ services: [initial] });
+    repos.service.listByProject.mockResolvedValue([{ ...initial, id: "svc-api", projectId: "project-1", kind: "compose", enabled: true }]);
+    scanFolderSession.mockResolvedValueOnce({ services: [refreshed] });
+    await requestBuildAccess(ctx, { projectId: "project-1", uploadSessionId });
+    expect(repos.service.syncFromCompose).not.toHaveBeenCalled();
+  });
+
+  it.each(["release", null])("refreshes an uploaded Compose target to %s", async (target) => {
+    const initial = { ...scannedServices[0], build: ".", advanced: { buildTarget: "dev" } };
+    const refreshed = { ...initial, advanced: target ? { buildTarget: target } : {} };
+    const uploadSessionId = seedSession({ services: [initial] });
+    repos.service.listByProject.mockResolvedValue([{ ...initial, id: "svc-api", projectId: "project-1", kind: "compose", enabled: true }]);
+    scanFolderSession.mockResolvedValueOnce({ services: [refreshed] });
+    await requestBuildAccess(ctx, { projectId: "project-1", uploadSessionId });
+    expect(repos.service.syncFromCompose.mock.calls.at(-1)?.[1]?.[0]?.advanced?.buildTarget).toBe(target);
+  });
+
+  it("refreshes command-only changes without a services payload", async () => {
+    const initial = { ...scannedServices[0], command: "echo old", commandArgv: ["echo", "old"] };
+    const refreshed = { ...initial, command: "echo new", commandArgv: ["echo", "new"] };
+    const uploadSessionId = seedSession({ services: [initial] });
+    repos.service.listByProject.mockResolvedValue([{ ...initial, id: "svc-api", projectId: "project-1", kind: "compose", enabled: true }]);
+    scanFolderSession.mockResolvedValueOnce({ services: [refreshed] });
+    await requestBuildAccess(ctx, { projectId: "project-1", uploadSessionId });
+    expect(repos.service.syncFromCompose).toHaveBeenCalledWith("project-1",
+      [expect.objectContaining({ command: "echo new", commandArgv: ["echo", "new"] })], { removeMissing: false });
+  });
   /** The scan's parsed compose, as stored on the session. */
   const scannedServices = [
     {
@@ -2481,7 +2743,6 @@ describe("requestBuildAccess — folder-upload compose services", () => {
     repos.project.findById.mockResolvedValue(
       baseProject({ gitProvider: "upload", localPath: null, runtimeMode: null }),
     );
-    repos.project.getEnvMap.mockResolvedValue({});
     repos.project.listEnvVars.mockResolvedValue([]);
     repos.project.bulkSetEnvVars.mockResolvedValue(undefined);
     repos.project.mergeEnvVars.mockResolvedValue(undefined);
@@ -2535,6 +2796,41 @@ describe("requestBuildAccess — folder-upload compose services", () => {
     ).rejects.toMatchObject({ statusCode: 404, code: "SERVER_TARGET_UNAVAILABLE" });
 
     expect(repos.service.reconcileFromCompose).not.toHaveBeenCalled();
+    expect(repos.service.syncFromCompose).not.toHaveBeenCalled();
+    expect(repos.deployment.create).not.toHaveBeenCalled();
+  });
+
+  it("rejects removing another service's redirect target before deployment writes", async () => {
+    const uploadSessionId = seedSession();
+    repos.service.listByProject.mockResolvedValue([
+      {
+        ...scannedServices[0],
+        id: "svc-api",
+        exposed: true,
+        customDomain: "old.example.com",
+        domainType: "custom",
+      },
+    ]);
+    repos.domain.listByProject.mockResolvedValueOnce([
+      { hostname: "old.example.com", serviceId: "svc-api", redirectTo: null },
+      { hostname: "www.old.example.com", serviceId: "svc-alias", redirectTo: "old.example.com" },
+    ]);
+
+    await expect(
+      requestBuildAccess(ctx, {
+        projectId: "project-1",
+        uploadSessionId,
+        services: [
+          {
+            ...scannedServices[0],
+            exposed: true,
+            publicEndpoints: [
+              { port: "8080", domainType: "custom", customDomain: "new.example.com" },
+            ],
+          },
+        ],
+      }),
+    ).rejects.toThrow("can only redirect to another domain");
     expect(repos.service.syncFromCompose).not.toHaveBeenCalled();
     expect(repos.deployment.create).not.toHaveBeenCalled();
   });
@@ -2678,7 +2974,7 @@ describe("requestBuildAccess — folder-upload compose services", () => {
     expect(decrypt(captured.DATABASE_URI)).toBe("postgres://db/app");
     expect(decrypt(captured.PAYLOAD_SECRET)).toBe("payload-secret");
     expect(decrypt(captured.SERVER_URL)).toBe("https://admin.example.com");
-    expect(repos.project.mergeEnvVars).toHaveBeenCalledWith(
+    expect(repos.project.fillMissingEnvVars).toHaveBeenCalledWith(
       "project-1",
       "production",
       expect.arrayContaining([
@@ -2686,13 +2982,25 @@ describe("requestBuildAccess — folder-upload compose services", () => {
         expect.objectContaining({ key: "PAYLOAD_SECRET", isSecret: true }),
         expect.objectContaining({ key: "SERVER_URL", isSecret: false }),
       ]),
-      [],
     );
     expect(repos.service.syncFromCompose).toHaveBeenCalledWith(
       "project-1",
       [expect.objectContaining({ buildArgs: sourceServices[0]!.buildArgs })],
       { removeMissing: false },
     );
+  });
+
+  it("keeps a linked runtime key out of source defaults and the build snapshot", async () => {
+    const uploadSessionId = seedSession({ openshipEnv: { DATABASE_URL: "source-default" } });
+    repos.project.listEnvVars.mockResolvedValue([{
+      key: "DATABASE_URL", isSecret: true, value: encrypt(""), serviceId: null,
+      externalSecret: { connectionId: "connection", path: "database", field: "url" },
+    }]);
+    scanFolderSession.mockResolvedValueOnce({ services: scannedServices, openshipEnv: { DATABASE_URL: "source-default" } });
+    await requestBuildAccess(ctx, { projectId: "project-1", uploadSessionId, envVars: { DATABASE_URL: ENV_MASK } });
+    expect(repos.deployment.create.mock.calls.at(-1)?.[0]?.envVars ?? {}).not.toHaveProperty("DATABASE_URL");
+    expect(repos.project.fillMissingEnvVars).not.toHaveBeenCalled();
+    expect(repos.project.mergeEnvVars.mock.calls.flatMap(call => call[2])).toEqual([]);
   });
 
   it("keeps an operator project-env override above openship.json defaults", async () => {
@@ -2719,6 +3027,8 @@ describe("requestBuildAccess — folder-upload compose services", () => {
       "production",
       [expect.objectContaining({ key: "SERVER_URL" })],
       [],
+      null,
+      {},
     );
     expect(decrypt(repos.project.mergeEnvVars.mock.calls[0][2][0].value)).toBe(
       "https://override.example.com",
@@ -2754,7 +3064,7 @@ describe("requestBuildAccess — folder-upload compose services", () => {
       services: scannedServices,
       rootEnv: { IMPORTED: "from-dotenv", NOT_IMPORTED: "leave-out" },
     });
-    repos.project.getEnvMap.mockResolvedValue({ AUTH_SECRET: storedSecret });
+    repos.project.listEnvVars.mockResolvedValue([{ key: "AUTH_SECRET", value: storedSecret }]);
 
     await requestBuildAccess(ctx, {
       projectId: "project-1",
@@ -2767,11 +3077,10 @@ describe("requestBuildAccess — folder-upload compose services", () => {
     expect(decrypt(captured.IMPORTED)).toBe("from-dotenv");
     expect(captured.NOT_IMPORTED).toBeUndefined();
     expect(repos.project.bulkSetEnvVars).not.toHaveBeenCalled();
-    expect(repos.project.mergeEnvVars).toHaveBeenCalledWith(
+    expect(repos.project.fillMissingEnvVars).toHaveBeenCalledWith(
       "project-1",
       "production",
       [expect.objectContaining({ key: "IMPORTED" })],
-      [],
     );
   });
 
@@ -2870,6 +3179,7 @@ describe("requestBuildAccess — folder-upload compose services", () => {
 
     await requestBuildAccess(ctx, {
       projectId: "project-1",
+      composeRevision: composeSourceRevision("project-1", [refreshed]),
       envVars: { MY_VERSION: "1.2.3" },
       services: [initial] as any,
       serviceDeploymentMode: "services",
@@ -2955,6 +3265,8 @@ describe("requestBuildAccess — folder-upload compose services", () => {
         expect.objectContaining({ key: "AUTH_SECRET", value: storedSecret, isSecret: true }),
       ]),
       [],
+      null,
+      {},
     );
   });
 
@@ -2992,6 +3304,8 @@ describe("requestBuildAccess — folder-upload compose services", () => {
       "production",
       [expect.objectContaining({ key: "LOG_LEVEL" })],
       [],
+      null,
+      {},
     );
   });
 

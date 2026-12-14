@@ -1,7 +1,10 @@
+import { githubRepositoryKey as repoKey } from "./sources/mappers";
+import { getGitProvider } from "../git/provider";
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { cloudGitHubConnection, isHostedGitHubAttempt } from "./github-cloud-connection";
 import { instanceAuthorization } from "../../lib/instance-authorization";
 import { assertCloudTenantScope } from "../../lib/cloud/scope";
+export { publishChange } from "./repository-changes";
 /**
  * GitHub application operations, retained from the HTTP controller.
  *
@@ -24,15 +27,6 @@ import { filterAllowedRepos, filterAllowedAccounts, filterTreeEntries } from "@r
 import { resolveProjectInfo, projectInfoToScanResponse } from "@repo/platform/engine/modules/deployments/prepare.service";
 import { paginateRepoList, type RepoListParams } from "@repo/platform/engine/modules/github/repo-list";
 import { hasConfiguredGitHubSource } from "@repo/platform/engine/modules/github/github-source.service";
-
-/** Map a MappedRepository to the owner/repo key the access filter needs.
- *  `full_name` is canonically "owner/repo"; fall back to the discrete
- *  fields when it's absent. `||` (not `??`) so an empty split segment
- *  ("" from a missing full_name) falls through instead of sticking. */
-function repoKey(r: { full_name?: string; owner?: string; name?: string }) {
-  const [owner, repo] = (r.full_name ?? "").split("/");
-  return { owner: owner || r.owner || "", repo: repo || r.name || "" };
-}
 
 // ─── Status / Connection ─────────────────────────────────────────────────────
 
@@ -651,20 +645,18 @@ export async function disconnect(ctx: ExecutionContext, input: NonNullable<Param
  *  listOrgRepos can't drift. null = no usable GitHub source → 400. */
 export async function listRepos(ctx: ExecutionContext, input: NonNullable<Parameters<GitHubOperations["listRepos"]>[0]>) {
   const owner = input.owner;
-  const repos = await (await createGitHubSource(ctx)).listReposForOwner(owner || undefined);
+  const repos = await getGitProvider("github").listRepositories(ctx, owner || undefined);
   if (repos === null) throw responseError({ error: "Not connected to GitHub" }, 400);
-  const allowed = await filterAllowedRepos(ctx, repos, repoKey);
-  return paginateRepoList(allowed, input);
+  return paginateRepoList(repos, input);
 }
 
 /** GET /github/orgs/:org/repos - List repos for an organisation.
  *  Same GitHubSource adapter as listRepos. */
 export async function listOrgRepos(ctx: ExecutionContext, input: NonNullable<Parameters<GitHubOperations["listOrgRepos"]>[0]>) {
   const org = input.org;
-  const repos = await (await createGitHubSource(ctx)).listReposForOwner(org);
+  const repos = await getGitProvider("github").listRepositories(ctx, org);
   if (repos === null) throw responseError({ error: "Not connected to GitHub" }, 400);
-  const allowed = await filterAllowedRepos(ctx, repos, repoKey);
-  return paginateRepoList(allowed, input);
+  return paginateRepoList(repos, input);
 }
 
 /** GET /github/repos/:owner/:repo - Get a single repository */
@@ -675,6 +667,7 @@ export async function getRepo(ctx: ExecutionContext, input: NonNullable<Paramete
 
   const data = await githubService.getRepository(ctx, owner, repo, {
     withBranches,
+    serverId: input.serverId,
   });
   return data;
 }
@@ -797,6 +790,7 @@ export async function detectStack(ctx: ExecutionContext, input: NonNullable<Para
 
   const info = await resolveProjectInfo({
     source: "github",
+    serverId: input.serverId,
     owner,
     repo,
     ctx,
@@ -821,6 +815,7 @@ export async function listFiles(ctx: ExecutionContext, input: NonNullable<Parame
 
   const data = await githubService.listFiles(ctx, owner, repo, {
     branch: branch ?? undefined,
+    serverId: input.serverId,
     path: path || undefined,
   });
 
@@ -881,7 +876,7 @@ export async function listTree(ctx: ExecutionContext, input: NonNullable<Paramet
     ctx,
     owner,
     repo,
-    branch ? { branch } : {},
+    { branch, serverId: input.serverId },
   );
 
   const visible = filterTreeEntries(entries, readPaths, (entry) => ({
@@ -893,6 +888,15 @@ export async function listTree(ctx: ExecutionContext, input: NonNullable<Paramet
 
 /** GET /github/repos/:owner/:repo/file - Get a single file's content */
 export async function getFile(ctx: ExecutionContext, input: NonNullable<Parameters<GitHubOperations["getFile"]>[0]>) {
+  return readAuthorizedFile(ctx, input, input.file.endsWith(".json"));
+}
+
+/** Source edits need the original bytes; the ordinary file viewer may normalize JSON. */
+export async function getRawFile(ctx: ExecutionContext, input: NonNullable<Parameters<GitHubOperations["getFile"]>[0]>) {
+  return readAuthorizedFile(ctx, input, false);
+}
+
+async function readAuthorizedFile(ctx: ExecutionContext, input: NonNullable<Parameters<GitHubOperations["getFile"]>[0]>, json: boolean) {
   const owner = input.owner;
   const repo = input.repo;
   const branch = input.branch;
@@ -912,7 +916,8 @@ export async function getFile(ctx: ExecutionContext, input: NonNullable<Paramete
 
   const data = await githubService.getFileContent(ctx, owner, repo, file, {
     branch: branch ?? undefined,
-    json: file.endsWith(".json"),
+    serverId: input.serverId,
+    json,
   });
   return data;
 }

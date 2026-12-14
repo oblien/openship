@@ -1,3 +1,8 @@
+import { createElement } from "react";
+import { flushSync } from "react-dom";
+import { createRoot } from "react-dom/client";
+import { EditorContent } from "@tiptap/react";
+import useComposeEditor from "../../hooks/use-compose-editor";
 import { Editor } from "@tiptap/core";
 import { Schema } from "@tiptap/pm/model";
 import { EditorState } from "@tiptap/pm/state";
@@ -29,6 +34,28 @@ Object.assign(window, {
         throw new Error("Composer link validation failed");
     } finally {
       editor.destroy();
+    }
+    const composer = document.createElement("div");
+    document.body.append(composer);
+    const root = createRoot(composer);
+    let sentAs: string | undefined;
+    function Composer({ name }: { name: string }) {
+      const editor = useComposeEditor({
+        onModEnter: () => { sentAs = name; return true; },
+      });
+      return createElement(EditorContent, { editor });
+    }
+    try {
+      flushSync(() => root.render(createElement(Composer, { name: "" })));
+      flushSync(() => root.render(createElement(Composer, { name: "Osama from OpenShip" })));
+      const mac = /Mac/.test(navigator.platform);
+      composer.querySelector('[contenteditable="true"]')!.dispatchEvent(new KeyboardEvent("keydown", {
+        key: "Enter", code: "Enter", metaKey: mac, ctrlKey: !mac, bubbles: true, cancelable: true,
+      }));
+      if (sentAs !== "Osama from OpenShip") throw new Error("Send shortcut lost the edited sender name");
+    } finally {
+      flushSync(() => root.unmount());
+      composer.remove();
     }
     const schema = new Schema({
       nodes: {

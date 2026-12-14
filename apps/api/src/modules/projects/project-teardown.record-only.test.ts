@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
-import { repos } from "@repo/db";
+import { repos, type Project } from "@repo/db";
 
 /**
  * Record-only ("Remove from Openship only") delete contract.
@@ -31,7 +31,12 @@ const h = vi.hoisted(() => ({
   activeDeploymentReadError: null as Error | null,
   keepDeploymentsActive: false,
   activeBackupRuns: [] as Array<{ id: string; status: string }>,
-  activeMigration: null as { id: string; status: string } | null,
+  activeMigration: null as {
+    id: string;
+    status: string;
+    executionStartedAt?: Date;
+    executionFinishedAt?: Date;
+  } | null,
   // Serves the active list once, then empty — so the quiesce poll converges
   // instead of burning the 5s timeout.
   listByProjectCalls: 0,
@@ -85,6 +90,14 @@ const h = vi.hoisted(() => ({
   transitionBackupRun: vi.fn(async () => {}),
   deleteGitHubWebhook: vi.fn(async () => {}),
   cleanupWebmailInstall: vi.fn(async (): Promise<string | null> => null),
+  domains: [] as Array<{ hostname: string; domainType: string }>,
+  releaseRecords: vi.fn(
+    async (
+      _org: string,
+      _hostname: string,
+      _domainId: string | null,
+    ): Promise<{ deleted: number; reason?: string }> => ({ deleted: 2 }),
+  ),
 }));
 
 vi.mock("@repo/db", () => ({
@@ -93,6 +106,7 @@ vi.mock("@repo/db", () => ({
     clusterDatabase: { list: vi.fn(async () => []) },
     project: {
       findById: vi.fn(async () => h.project),
+      findByGitRepo: vi.fn(async () => []),
       claimDeletion: h.claimDeletion,
       beginDeletionCleanup: h.beginDeletionCleanup,
       deleteHard: h.deleteHard,
@@ -113,21 +127,30 @@ vi.mock("@repo/db", () => ({
       transition: h.transitionBackupRun,
     },
     backupRestore: { listInFlightByProject: vi.fn(async () => []) },
-    dockerMigrationRun: { findActiveForProject: vi.fn(async () => h.activeMigration) },
+    dockerMigrationRun: {
+      findActiveForProject: vi.fn(async () => h.activeMigration),
+      findById: vi.fn(async () => h.activeMigration),
+    },
     orphanedResource: {
       create: h.orphanCreate,
       delete: h.orphanDelete,
       listByProject: h.orphanListByProject,
     },
     projectConnection: { listBySource: vi.fn(async () => h.consumers) },
+    domain: { listByProject: vi.fn(async () => h.domains) },
   },
+}));
+
+vi.mock("@repo/platform/engine/modules/dns/dns-credential.service", () => ({
+  releaseRecords: h.releaseRecords,
 }));
 
 vi.mock("@repo/platform/engine/modules/projects/project-connection.service", () => ({
   unlinkConsumersOfSource: h.unlinkConsumersOfSource,
 }));
 
-vi.mock("@repo/platform/engine/modules/projects/project-cleanup.service", () => ({
+vi.mock("@repo/platform/engine/modules/projects/project-cleanup.service", async (original) => ({
+  ...(await original<typeof import("@repo/platform/engine/modules/projects/project-cleanup.service")>()),
   collectProjectManifest: h.collectProjectManifest,
   executeCleanup: h.executeCleanup,
   disposeManifestRuntimes: h.disposeManifestRuntimes,
@@ -187,6 +210,8 @@ beforeEach(() => {
   h.activeMigration = null;
   h.listByProjectCalls = 0;
   h.consumers = [];
+  h.domains = [];
+  h.releaseRecords.mockResolvedValue({ deleted: 2 });
 });
 
 describe("teardownProject — dependency inspection", () => {
@@ -210,8 +235,22 @@ describe("teardownProject — dependency inspection", () => {
   });
 });
 
-describe("teardownProject — the GitHub webhook step vs. repo write access", () => {
-  const linkedToRepo = { webhookId: 99, gitOwner: "acme", gitRepo: "production-api" };
+describe("teardownProject — repository webhooks", () => {
+  const linkedToRepo = { webhookId: "99", gitOwner: "acme", gitRepo: "production-api" };
+
+  it.each(["github", "gitlab"])("preserves a %s hook shared with another environment", async (gitProvider) => {
+    h.project = projectFixture({ ...linkedToRepo, gitProvider });
+    vi.mocked(repos.project.findByGitRepo).mockResolvedValueOnce([
+      { ...h.project, id: "staging" } as Project,
+    ]);
+    const result = await teardownProject(ctx, "p1", { force: true });
+    expect(repos.project.findByGitRepo).toHaveBeenCalledWith({
+      provider: gitProvider, namespace: "acme", name: "production-api",
+    });
+    expect(stepOf(result.steps, "github_webhook")?.details).toMatch(/shared/);
+    expect(h.deleteGitHubWebhook).not.toHaveBeenCalled();
+    expect(result.rowDeleted).toBe(true);
+  });
 
   it("a denial from the GitHub access gate is a SKIP, not a failed teardown", async () => {
     // Deleting the PROJECT is `project:admin`, which a member holds; deleting the
@@ -995,4 +1034,100 @@ describe("teardownProject — durable deletion intent", () => {
       expect(h.markDeletionFailed).toHaveBeenCalledWith("p1", "work table unavailable");
     },
   );
+});
+
+it.each(["partial", "awaiting_cutover", "cutover"])(
+  "rejects a parked %s migration immediately without selecting a retention policy",
+  async (status) => {
+    vi.useFakeTimers();
+    try {
+      h.activeMigration = {
+        id: "migration-parked",
+        status,
+        executionStartedAt: new Date(0),
+        executionFinishedAt: new Date(1000),
+      };
+      const res = await teardownProject(ctx, "p1", { force: true, wipeVolumes: true });
+      expect(res.rejection).toBe("active_work");
+      expect(res.rowDeleted).toBe(false);
+      expect(stepOf(res.steps, "cancel_in_flight")?.error).toMatch(/Settings → Advanced/);
+      expect(stepOf(res.steps, "cancel_in_flight")?.error).not.toMatch(/Timed out/);
+      expect(h.cancelMigration).not.toHaveBeenCalled();
+      expect(h.beginDeletionCleanup).not.toHaveBeenCalled();
+      expect(h.collectProjectManifest).not.toHaveBeenCalled();
+      expect(h.executeCleanup).not.toHaveBeenCalled();
+      expect(h.orphanCreate).not.toHaveBeenCalled();
+      expect(h.clearDeletionInProgress).toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
+
+describe("teardownProject — DNS records of the project's domains", () => {
+  it("releases only Openship-managed records for every domain after the row drops", async () => {
+    h.domains = [
+      { hostname: "App.Example.com", domainType: "custom" },
+      { hostname: "app.example.com", domainType: "custom" },
+      { hostname: "api.example.com", domainType: "custom" },
+      { hostname: "free.opsh.io", domainType: "auto" },
+    ];
+    h.deleteHard.mockImplementationOnce(async () => {
+      // Records must not be released while the project could still be kept.
+      expect(h.releaseRecords).not.toHaveBeenCalled();
+    });
+
+    const res = await teardownProject(ctx, "p1", { force: true, deleteDnsRecords: true });
+
+    expect(res.rowDeleted).toBe(true);
+    expect(h.releaseRecords).toHaveBeenCalledTimes(2);
+    expect(h.releaseRecords).toHaveBeenCalledWith("org1", "app.example.com", null);
+    expect(h.releaseRecords).toHaveBeenCalledWith("org1", "api.example.com", null);
+    expect(stepOf(res.steps, "dns_records")).toMatchObject({ status: "ok", details: "4 record(s) deleted" });
+    expect(res.ok).toBe(true);
+  });
+
+  it("leaves DNS untouched when the caller opts out", async () => {
+    h.domains = [{ hostname: "app.example.com", domainType: "custom" }];
+    const res = await teardownProject(ctx, "p1", { force: true, deleteDnsRecords: false });
+    expect(res.rowDeleted).toBe(true);
+    expect(h.releaseRecords).not.toHaveBeenCalled();
+    expect(stepOf(res.steps, "dns_records")).toBeUndefined();
+  });
+
+  it("keeps DNS for a record-only delete: the workload still serves", async () => {
+    h.domains = [{ hostname: "app.example.com", domainType: "custom" }];
+    const res = await teardownProject(ctx, "p1", {
+      force: true,
+      recordOnly: true,
+      deleteDnsRecords: true,
+    });
+    expect(res.rowDeleted).toBe(true);
+    expect(h.releaseRecords).not.toHaveBeenCalled();
+    expect(stepOf(res.steps, "dns_records")?.status).toBe("skipped");
+  });
+
+  it("never releases records when the row is kept", async () => {
+    h.domains = [{ hostname: "app.example.com", domainType: "custom" }];
+    h.deleteHard.mockRejectedValueOnce(new Error("db down"));
+    const res = await teardownProject(ctx, "p1", { force: true, deleteDnsRecords: true });
+    expect(res.rowDeleted).toBe(false);
+    expect(h.releaseRecords).not.toHaveBeenCalled();
+  });
+
+  it("reports a provider failure without blocking the delete", async () => {
+    h.domains = [{ hostname: "app.example.com", domainType: "custom" }];
+    h.releaseRecords.mockResolvedValueOnce({ deleted: 0, reason: "Cloudflare unreachable" });
+    const res = await teardownProject(ctx, "p1", { force: true, deleteDnsRecords: true });
+    expect(res.rowDeleted).toBe(true);
+    const step = stepOf(res.steps, "dns_records");
+    expect(step?.status).toBe("failed");
+    expect(step?.error).toMatch(/app\.example\.com: Cloudflare unreachable/);
+  });
+
+  it("skips cleanly when the project has no domains", async () => {
+    const res = await teardownProject(ctx, "p1", { force: true, deleteDnsRecords: true });
+    expect(h.releaseRecords).not.toHaveBeenCalled();
+    expect(stepOf(res.steps, "dns_records")).toMatchObject({ status: "skipped", details: "no domains" });
+  });
 });

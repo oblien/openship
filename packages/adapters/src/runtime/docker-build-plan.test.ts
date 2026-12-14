@@ -1,3 +1,4 @@
+import { dockerBuildSecrets, BUILD_ENV_SOURCE } from "./docker-build-secrets";
 import { describe, it, expect } from "vitest";
 import { generateDockerfile } from "./docker-build-plan";
 import type { BuildConfig } from "../types";
@@ -6,6 +7,7 @@ import type { BuildConfig } from "../types";
 // fixtures readable (same pattern as deploy-pipeline.test.ts).
 function config(over: Partial<BuildConfig>): BuildConfig {
   return {
+    sessionId: "test-build",
     buildImage: "node:22",
     runtimeImage: "node:22",
     installCommand: "",
@@ -34,7 +36,58 @@ function phpConfig(over: Partial<BuildConfig> = {}): BuildConfig {
   });
 }
 
+describe("explicit Bun runtime selection", () => {
+  it("uses the selected Bun in workspace preparation, dependency installation and the final stage", () => {
+    const df = generateDockerfile(config({
+      stack: "nextjs", packageManager: "bun",
+      buildImage: "oven/bun:1.4.4-alpine", runtimeImage: "oven/bun:1.4.4-alpine",
+      runtimeImageOverride: true,
+      workspacePrepareCommand: "bun install --frozen-lockfile",
+      installCommand: "bun install --frozen-lockfile", buildCommand: "bun run build",
+      startCommand: "bun run start",
+    }));
+    expect(df).toContain("FROM oven/bun:1.4.4-alpine AS builder");
+    expect(df).toContain("FROM oven/bun:1.4.4-alpine AS runtime");
+    const runs = df.split("\n").filter((line) => line.startsWith("RUN") && line.includes("bun install"));
+    expect(runs).toHaveLength(2);
+    for (const run of runs) expect(run).toContain("OPENSHIP_BUILD_PACKAGE_MANAGER_VERSION='1.4.4'");
+  });
+  it("leaves repository toolchain selection intact when there is no explicit runtime override", () => {
+    const df = generateDockerfile(config({
+      stack: "nextjs", packageManager: "bun", buildImage: "oven/bun:1.4.4", runtimeImage: "oven/bun:1.4.4",
+      installCommand: "bun install",
+    }));
+    expect(df).not.toContain("OPENSHIP_BUILD_PACKAGE_MANAGER_VERSION='1.4.4'");
+  });
+  it.each(["npm", "pnpm", "yarn"])("does not use the Node runtime version as the %s version", (packageManager) => {
+    const df = generateDockerfile(config({
+      packageManager,
+      buildImage: "node:22.22.2-alpine", runtimeImage: "node:22.22.2-alpine",
+      runtimeImageOverride: true,
+      installCommand: `${packageManager} install`,
+    }));
+    expect(df).toContain("FROM node:22.22.2-alpine AS runtime");
+    expect(df).toContain("OPENSHIP_BUILD_PACKAGE_MANAGER_VERSION=''");
+    expect(df).not.toContain("OPENSHIP_BUILD_PACKAGE_MANAGER_VERSION='22.22.2'");
+  });
+});
+
 describe("generateDockerfile — PHP branch", () => {
+  it("runs custom PHP image setup as root and keeps the runtime unprivileged", () => {
+    const custom = generateDockerfile(
+      phpConfig({
+        buildImage: "example/php-builder:8.4",
+        runtimeImage: "example/php-frankenphp:8.4",
+        runtimeImageOverride: true,
+      }),
+    );
+    expect(custom).toContain("FROM example/php-builder:8.4 AS builder\nUSER root\n");
+    expect(custom).toContain("FROM example/php-frankenphp:8.4 AS runtime\nUSER root\n");
+    expect(custom).not.toContain("zz-openship.ini");
+    // Docker uses the last USER directive for the running container.
+    expect(custom.match(/^USER .+$/gm)?.at(-1)).toBe("USER www-data");
+  });
+
   it("checks both selected stages and the actual Composer platform", () => {
     const selected = generateDockerfile(phpConfig({ runtimeVersion: "8.3", buildImage: "php:8.3-cli-bookworm", runtimeImage: "dunglas/frankenphp:1-php8.3-bookworm" }));
     expect(selected.match(/RUN php -r/g)).toHaveLength(2);
@@ -87,6 +140,19 @@ describe("generateDockerfile — PHP branch", () => {
     expect(df).toContain("COPY --from=builder --chown=www-data:www-data /workspace /app");
     expect(df).toContain("chown -R www-data:www-data /data/caddy /config/caddy");
     expect(df).toContain("USER www-data");
+  });
+
+  it("sets PHP upload defaults before the project configures its runtime", () => {
+    const dockerfile = generateDockerfile(phpConfig({ runtimeInstallCommand: "echo project-setup" }));
+    const [builder, runtime] = dockerfile.split(" AS runtime\n");
+    expect(builder).not.toContain("zz-openship.ini");
+    const lines = runtime!.split("\n");
+    const ini = lines.findIndex(line => line.includes("zz-openship.ini"));
+    expect(lines[ini]).toContain("'upload_max_filesize = 50M' 'post_max_size = 50M'");
+    expect(lines[ini]).toContain('"$PHP_INI_DIR/conf.d/zz-openship.ini"');
+    expect(ini).toBeGreaterThan(lines.indexOf("USER root"));
+    expect(lines.indexOf('RUN ["/bin/sh","-c","echo project-setup"]')).toBeGreaterThan(ini);
+    expect(lines.findIndex(line => line.startsWith("COPY --from=builder --chown="))).toBeGreaterThan(ini);
   });
 
   it("serves the project's output directory as the docroot", () => {
@@ -311,8 +377,8 @@ describe("generateDockerfile — node_modules/.bin on PATH (#623)", () => {
   });
 });
 
-// The way the fix above can silently undo itself. `buildEnvPrefix` emits its
-// inline `export` INSIDE the RUN line, i.e. after the stage-level `ENV PATH`, so
+// The way the fix above can silently undo itself. The mounted environment is
+// sourced inside RUN, after the stage-level `ENV PATH`, so
 // a project env var named PATH is the last writer and wins. And a PATH copied out
 // of another platform's dashboard is an absolute literal, not `$PATH:extra` — so
 // it deletes node_modules/.bin from the lookup path and every dependency binary is
@@ -363,17 +429,15 @@ describe("generateDockerfile — a project env var named PATH cannot unset the b
     PATH: "/usr/local/sbin:/usr/local/bin:/usr/sbin:/bin",
   };
 
-  /** What every RUN line's export segment must be, for all four recipes: the
-   *  ordinary var, the NO_COLOR default, and nothing else. One equality covers
-   *  PATH/FORCE_COLOR/TERM being dropped AND the ordinary var surviving. */
-  const EXPECTED_EXPORT = "export API_URL='https://api.example.com' NO_COLOR='1'";
+  /** The mounted environment preserves ordinary values and excludes host PATH. */
+  const EXPECTED_EXPORT = "export API_URL='https://api.example.com'\nexport NO_COLOR='1'\n";
 
   it("exports the project's other vars but never its PATH (JS recipe)", () => {
     const df = generateDockerfile(nextApp({ envVars: HOSTILE_ENV }));
     const exports = inlineExports(df);
-    // Guard: an empty list would make the equality below pass for the wrong reason.
-    expect(exports.length).toBeGreaterThan(0);
-    for (const segment of exports) expect(segment).toBe(EXPECTED_EXPORT);
+    expect(exports).toEqual([]);
+    expect(df).toContain(BUILD_ENV_SOURCE);
+    expect([...dockerBuildSecrets(nextApp({ envVars: HOSTILE_ENV })).values()]).toEqual([EXPECTED_EXPORT]);
   });
 
   it("never lets the project's PATH value into the recipe at all", () => {
@@ -405,13 +469,12 @@ describe("generateDockerfile — a project env var named PATH cannot unset the b
     );
     const prepare = df.split("\n").find((line) => line.includes("prisma generate"));
     expect(prepare).toBeDefined();
-    expect(prepare).toContain("export API_URL=");
+    expect(prepare).toContain(BUILD_ENV_SOURCE);
     expect(prepare).not.toContain("PATH=");
-    expect(inlineExports(df).length).toBeGreaterThan(0);
-    for (const segment of inlineExports(df)) expect(segment).toBe(EXPECTED_EXPORT);
+    expect(inlineExports(df)).toEqual([]);
   });
 
-  it("covers the static recipe, which shares buildEnvPrefix", () => {
+  it("covers the static recipe, which shares the environment mount", () => {
     const df = generateDockerfile(
       config({
         isStatic: true,
@@ -425,8 +488,9 @@ describe("generateDockerfile — a project env var named PATH cannot unset the b
     );
     expect(df).toContain('ENV PATH="/workspace/node_modules/.bin:$PATH"');
     const exports = inlineExports(df);
-    expect(exports.length).toBeGreaterThan(0);
-    for (const segment of exports) expect(segment).toBe(EXPECTED_EXPORT);
+    expect(exports).toEqual([]);
+    expect(df).toContain(BUILD_ENV_SOURCE);
+    expect([...dockerBuildSecrets(nextApp({ envVars: HOSTILE_ENV })).values()]).toEqual([EXPECTED_EXPORT]);
   });
 
   it("covers the PHP asset stage — a Node stage inside a composer project", () => {
@@ -437,8 +501,8 @@ describe("generateDockerfile — a project env var named PATH cannot unset the b
     expect(df).toContain('ENV PATH="/workspace/node_modules/.bin:$PATH"');
     const exports = inlineExports(df);
     // Both the composer install line and the asset build line carry a prefix.
-    expect(exports.length).toBeGreaterThan(1);
-    for (const segment of exports) expect(segment).toBe(EXPECTED_EXPORT);
+    expect(exports).toEqual([]);
+    expect(df.split(BUILD_ENV_SOURCE).length).toBeGreaterThan(2);
     expect(df).not.toContain("/usr/local/sbin");
   });
 
@@ -451,10 +515,8 @@ describe("generateDockerfile — a project env var named PATH cannot unset the b
       }),
     );
     const exports = inlineExports(df);
-    expect(exports.length).toBeGreaterThan(0);
-    for (const segment of exports) {
-      expect(segment).toBe("export PATH_PREFIX='/base' NEXT_PUBLIC_PATH='/p' NO_COLOR='1'");
-    }
+    expect(exports).toEqual([]);
+    expect([...dockerBuildSecrets(nextApp({ envVars: { PATH: "/bad", PATH_PREFIX: "/base", NEXT_PUBLIC_PATH: "/p" } })).values()]).toEqual(["export PATH_PREFIX='/base'\nexport NEXT_PUBLIC_PATH='/p'\nexport NO_COLOR='1'\n"]);
   });
 });
 
@@ -508,5 +570,25 @@ describe("stack-selected recipes and custom runtime bases", () => {
     expect(() =>
       generateDockerfile(config({ runtimeImageOverride: true, isStatic: true })),
     ).toThrow(/static sites/);
+  });
+});
+
+describe("installing tools in generated runtime images", () => {
+  const command = "printf '%s\\n' 'COPY . /workspace'\nprintf 'done'";
+  const instruction = `RUN ${JSON.stringify(["/bin/sh", "-c", command])}`;
+  it.each([
+    ["PHP", phpConfig(), "www-data"],
+    ["Ruby", config({ stack: "rails", packageManager: "bundler", buildImage: "ruby:3.3", runtimeImage: "ruby:3.3-slim" }), "rails"],
+    ["generic multi-stage", config({ runtimeImage: "node:22-alpine" }), undefined],
+    ["generic single-stage", config({}), undefined],
+  ] as const)("bakes one isolated command into the %s runtime before copying sources", (_name, base, user) => {
+    const generated = generateDockerfile({ ...base, runtimeInstallCommand: command, envVars: { TEST_VALUE: "private" } });
+    const stages = generated.split(/^FROM /m).slice(1);
+    const final = stages.at(-1)!;
+    expect(generated.split("\n").filter(line => line === instruction)).toHaveLength(1);
+    expect(final).toContain(instruction);
+    expect(final.indexOf(instruction)).toBeLessThan(final.search(/^COPY .*\/workspace(?: |$)/m));
+    if (user) expect(final.indexOf(`USER ${user}`)).toBeGreaterThan(final.indexOf(instruction));
+    expect(generateDockerfile({ ...base, runtimeInstallCommand: "  " })).toBe(generateDockerfile(base));
   });
 });

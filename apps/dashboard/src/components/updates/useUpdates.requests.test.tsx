@@ -64,6 +64,7 @@ async function mount() {
   );
 }
 const releaseRequests = () => fetcher.mock.calls.filter(([url]) => String(url).includes("github"));
+const noticeRequests = () => fetcher.mock.calls.filter(([url]) => String(url).endsWith("/notices"));
 
 beforeEach(async () => {
   vi.resetModules();
@@ -154,17 +155,17 @@ describe("advisory dismissal within an app session", () => {
     expect(state[0].state?.advisories).toEqual([critical, next]);
   });
 
-  it("also shares dismissal for operator notices in the cloud dashboard", async () => {
+  it("also shares dismissal for verified security notices in the cloud dashboard", async () => {
     delete window.desktop;
     deployment.selfHosted = false;
-    // Every consumer receives its own readable response body.
-    fetcher.mockImplementation(
-      async () => new Response(JSON.stringify({ advisories: [critical] })),
-    );
+    feed.overview = affectedOverview;
     await mount();
     expect(check).toHaveBeenCalledOnce();
-    expect(state[0].state?.advisories).toEqual([critical]);
-    await act(async () => state[0].dismissAdvisory(critical.id));
+    expect(state[0].state?.advisories).toEqual([
+      expect.objectContaining({ title: "Affected runtime", severity: "critical" }),
+    ]);
+    const noticeId = state[0].state!.advisories[0].id;
+    await act(async () => state[0].dismissAdvisory(noticeId));
     await act(async () => state[1].reload());
     expect(state[0].state?.advisories).toEqual([]);
     expect(state[1].state?.advisories).toEqual([]);
@@ -188,9 +189,41 @@ afterEach(async () => {
   container.remove();
   delete window.desktop;
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 describe("release check requests (#661)", () => {
+  it.each([false, true])("only loads verified security for a new Cloud session (affected=%s)", async (affected) => {
+    delete window.desktop;
+    deployment.selfHosted = false;
+    const release = {
+      ...critical, id: "legacy-release", severity: "recommended", announce: false, affects: "*",
+      title: "OpenShip 0.9.0 is released", target: { type: "platform" },
+      action: { kind: "open-url", label: "View release notes", url: "https://github.com/oblien/openship/releases/tag/v0.9.0" },
+    };
+    check.mockResolvedValue({ ...snapshot, manifest: { advisories: [release] } });
+    fetcher.mockImplementation(async () => new Response(JSON.stringify({ advisories: [release, critical] })));
+    if (affected) feed.overview = affectedOverview;
+    await mount();
+    expect(noticeRequests()).toHaveLength(0);
+    expect(state[0].state?.advisories).toEqual(affected
+      ? [expect.objectContaining({ title: "Affected runtime", severity: "critical" })]
+      : []);
+    expect(state[0].state?.updateAvailable).toBe(false);
+    expect(state[0].latest).toBeNull();
+    expect(localStorage.length).toBe(0);
+  });
+
+  it.each(["desktop", "selfhosted"])("keeps release and operator announcements for %s", async (mode) => {
+    if (mode === "selfhosted") delete window.desktop;
+    const release = { ...critical, id: "release-notice", severity: "recommended" as const };
+    check.mockResolvedValue({ ...snapshot, manifest: { advisories: [release] } });
+    fetcher.mockImplementation(async () => new Response(JSON.stringify({ advisories: [critical] })));
+    await mount();
+    expect(noticeRequests().length).toBeGreaterThan(0);
+    expect(state[0].state?.advisories.map((notice) => notice.id)).toEqual([critical.id, release.id]);
+  });
+
   it.each(["desktop", "selfhosted", "cloud"])(
     "scopes signed control-plane advisories correctly in %s",
     async (mode) => {
@@ -201,7 +234,7 @@ describe("release check requests (#661)", () => {
           {
             id: "control-plane-patch",
             revision: 1,
-            title: "Update Openship",
+            title: "Update OpenShip",
             message: "Install the patched control plane.",
             severity: "high",
             url: "https://example.com/security",
@@ -288,6 +321,101 @@ const affectedOverview = {
   unknownProjects: 0,
 };
 describe("global runtime advisories", () => {
+  it("counts affected apps and servers once across services and ignores pending checks", async () => {
+    const [app] = affectedOverview.projects;
+    const [finding] = app.findings;
+    feed.overview = {
+      projects: [
+        { ...app, findings: ["api", "worker"].map(serviceName => ({ ...finding, serviceName })) },
+        { ...app, projectId: "pending", findings: [] },
+      ],
+      servers: [{ serverId: "host", findings: [finding] }],
+      pendingProjects: 1,
+      unknownProjects: 1,
+    };
+    await mount();
+    expect(state[0].affectedResourceCount).toBe(2);
+    feed.overview = { projects: [], servers: [], pendingProjects: 1, unknownProjects: 0 };
+    await act(async () => state[0].refresh());
+    expect(state[0].affectedResourceCount).toBe(0);
+  });
+
+  it.each(["high", "critical"])(
+    "preserves %s warnings that require manual review",
+    async (severity) => {
+      const project = affectedOverview.projects[0];
+      feed.overview = {
+        ...affectedOverview,
+        projects: [
+          {
+            ...project,
+            findings: [
+              {
+                ...project.findings[0],
+                severity,
+                confidence: "possible",
+                manualReviewRequired: true,
+                canRefresh: false,
+              },
+            ],
+          },
+        ],
+      };
+      await mount();
+      expect(state[0].runtimeAdvisories[0].severity).toBe("critical");
+      expect(state[0].runtimeAdvisories[0].manualReview).not.toBe(true);
+      expect(state[0].securityOverview.projects[0].findings[0].severity).toBe(severity);
+    },
+  );
+
+  it.each(["desktop", "selfhosted", "cloud"])(
+    "keeps conditional manual reviews informational and prioritizes confirmed findings in %s",
+    async (mode) => {
+      if (mode !== "desktop") delete window.desktop;
+      deployment.selfHosted = mode !== "cloud";
+      const project = affectedOverview.projects[0];
+      const manual = {
+        ...project,
+        projectId: "manual-app",
+        findings: [
+          {
+            ...project.findings[0],
+            id: "conditional-review",
+            severity: "low",
+            confidence: "possible",
+            manualReviewRequired: true,
+            canRefresh: false,
+          },
+        ],
+      };
+      feed.overview = { ...affectedOverview, projects: [manual, project] };
+      await mount();
+      const notice = state[0].runtimeAdvisories.find((item) =>
+        item.id.endsWith(":conditional-review:1"),
+      );
+      expect(notice).toMatchObject({ severity: "info", manualReview: true });
+      expect(state[0].securityOverview.projects[0].findings[0]).toMatchObject({
+        severity: "low",
+        confidence: "possible",
+        manualReviewRequired: true,
+      });
+      expect(state[0].state?.advisories.map((item) => item.id)).toEqual([
+        expect.stringContaining(":runtime-fix:1"),
+        expect.stringContaining(":conditional-review:1"),
+      ]);
+      // A confirmed match of the same advisory must retain the upstream warning priority.
+      manual.findings.push({
+        ...manual.findings[0],
+        serviceId: "confirmed-service",
+        confidence: "confirmed",
+      });
+      await act(async () => state[0].refresh());
+      expect(
+        state[0].runtimeAdvisories.find((item) => item.id.endsWith(":conditional-review:1")),
+      ).toMatchObject({ severity: "recommended" });
+    },
+  );
+
   it.each([false, true])(
     "rechecks a completed deployment before clearing its banner (still affected: %s)",
     async (stillAffected) => {
@@ -381,6 +509,35 @@ describe("global runtime advisories", () => {
     };
     await act(async () => state[0].refresh());
     expect(state[0].securityOverview.projects[0].findings).toEqual([]);
+  });
+
+  it("replaces an actionable banner with persisted update progress and restores it on failure", async () => {
+    const progress = (status: "running" | "failed") => ({
+      ...affectedOverview,
+      projects: affectedOverview.projects.map((p) => ({
+        ...p,
+        findings: p.findings.map((f) => ({
+          ...f,
+          refresh: {
+            status,
+            deploymentId: "security-deployment",
+            error: status === "failed" ? "Runtime is still affected" : null,
+          },
+        })),
+      })),
+    });
+    vi.useFakeTimers();
+    feed.overview = progress("running");
+    await mount();
+    expect(state[0].runtimeAdvisories).toEqual([]);
+    expect(state[0].securityOverview.projects[0].findings[0].refresh?.status).toBe("running");
+    feed.overview = progress("failed");
+    await act(async () => vi.advanceTimersByTimeAsync(15_000));
+    expect(state[0].runtimeAdvisories).toHaveLength(1);
+    expect(state[0].securityOverview.projects[0].findings[0].refresh?.error).toBe(
+      "Runtime is still affected",
+    );
+    vi.useRealTimers();
   });
 
   it("groups only the apps and service evidence belonging to each advisory", async () => {

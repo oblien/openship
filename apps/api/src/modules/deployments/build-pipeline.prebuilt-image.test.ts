@@ -66,6 +66,9 @@ vi.mock("@repo/db", () => ({
     cloudBuildActivity: { cancelReservation: mocks.cancelReservation },
     cloudDockerWorkspace: { find: (...args: unknown[]) => mocks.findCloudDockerBinding(...args) },
     deployment: {
+      pinExternalSecrets: async (_id: string, _org: string, pins: unknown[]) => pins,
+      setVerification: vi.fn(async () => true),
+      setContainerId: vi.fn(async () => undefined),
       listPendingRoleHandovers: async () => [],
       setRoleHandover: async () => {},
       findBuildSessionByDeploymentId: (...args: unknown[]) =>
@@ -90,7 +93,12 @@ vi.mock("@repo/db", () => ({
       listByProject: vi.fn(async () => []),
       remove: vi.fn(async () => undefined),
     },
-    project: { findById: mocks.findProjectById, update: vi.fn(async () => undefined) },
+    project: {
+      findById: mocks.findProjectById,
+      update: vi.fn(async () => undefined),
+      getEnvMap: vi.fn(async () => ({})),
+      listEnvironmentKeys: vi.fn(async () => []),
+    },
   },
 }));
 
@@ -115,26 +123,10 @@ vi.mock("@repo/platform/engine/modules/deployments/cloud-build-queue", () => ({
   drainCloudBuildQueue: mocks.drainQueue,
 }));
 
-vi.mock("@repo/adapters", () => {
-  class BuildLogger {
-    constructor(private readonly callback?: (entry: unknown) => void) {}
-
-    log(message: string, level = "info") {
-      this.callback?.({ timestamp: new Date().toISOString(), message, level });
-    }
-
-    step(phase: string, status: string, message: string) {
-      this.callback?.({
-        timestamp: new Date().toISOString(),
-        phase,
-        status,
-        message,
-        level: "info",
-      });
-    }
-  }
-
+vi.mock("@repo/adapters", async (importOriginal) => {
+  const { BuildLogger } = await importOriginal<typeof import("@repo/adapters")>();
   return {
+    withDeploymentProgress: (_logger: unknown, _reason: string, run: () => Promise<unknown>) => run(),
     BuildLogger,
     LocalExecutor: class LocalExecutor {},
     BareRuntime: class BareRuntime {},
@@ -154,6 +146,7 @@ vi.mock("@repo/adapters", () => {
     allocateHostPort: vi.fn(async () => ({ port: 30_000, scanned: true })),
     pickHostPort: vi.fn(() => 30_000),
     edgeProxyFor: vi.fn(() => ({ listLoopbackUpstreamPortsStrict: vi.fn() })),
+    loopbackPortInventoryFor: vi.fn(() => ({ listLoopbackUpstreamPortsStrict: vi.fn() })),
     isHostChannelUnavailableError: vi.fn(() => false),
     runDeployPipeline: (...args: unknown[]) => mocks.runDeployPipeline(...args),
     isMultiServiceRuntime: vi.fn(() => false),
@@ -243,6 +236,7 @@ vi.mock("@repo/platform/engine/modules/backups/triggers/pre-deploy", () => ({
 vi.mock("@repo/platform/engine/modules/deployments/deployment-lifecycle", () => ({
   beginBuildTiming: vi.fn(),
   completeBuildTiming: vi.fn(),
+  recordBuildPhase: vi.fn(async () => {}),
   onFailure: (...args: unknown[]) => mocks.onFailure(...args),
   onSuccess: (...args: unknown[]) => mocks.onSuccess(...args),
   onCancelled: (...args: unknown[]) => mocks.onCancelled(...args),
@@ -347,6 +341,7 @@ import { ensureEdgeChallengeReady } from "@repo/platform/engine/lib/edge-challen
 import { repairEdgeVhosts } from "@repo/platform/engine/lib/edge-vhost-repair";
 import { executeComposePipeline, resolveProjectServicePreflightServices, shouldUseProjectServicePipeline } from "@repo/platform/engine/modules/deployments/compose/index";
 import { CloudBuildAdmissionDeferredError, releaseCloudBuildSlot, runOutsideCloudBuildActivity } from "@repo/platform/engine/lib/cloud-build-activity";
+import { tryWithDeploymentExecutionOwnership } from "@repo/platform/engine/lib/deployment-execution-ownership";
 import { AppError } from "@repo/core";
 import { cloudBuildActivityContext } from "@repo/platform/engine/lib/cloud-build-activity-context";
 import { buildComposeImages } from "@repo/platform/engine/modules/deployments/compose/build.service";
@@ -355,6 +350,10 @@ import { env } from "@repo/platform/engine/config/index";
 import { platform } from "@repo/platform/engine/lib/platform-config";
 import { resolveDeploymentPlatform, resolveDeploymentRuntime } from "@repo/platform/engine/lib/deployment-runtime";
 import { runDeployPipeline as runRealDeployPipeline } from "../../../../../packages/adapters/src/runtime/deploy-pipeline";
+import { executeRuntimeRelease, type RuntimeReleaseStages } from "@repo/platform/engine/modules/deployments/runtime-release/execute";
+import { publishRuntimeRelease } from "@repo/platform/engine/modules/deployments/runtime-release/deploy";
+import { auditPorts } from "@repo/platform/engine/modules/deployments/port-audit.service";
+import { verifyDeployedContainers } from "@repo/platform/engine/modules/deployments/stability-audit.service";
 import {
   buildProjectRouteDomains,
   ensureRouteDomainRecord,
@@ -382,7 +381,7 @@ function runtime() {
     capabilities: new Set(["prebuiltImage", "deploy", "containerIp", "releaseCommand"]),
     supports(capability: string): boolean {
       return capability === "prebuiltImage" || capability === "deploy" || capability === "containerIp" || capability === "releaseCommand" ||
-        (capability === "dockerHost" && this.name === "docker") ||
+        ((capability === "dockerHost" || capability === "stabilityProbe") && this.name === "docker") ||
         (capability === "clusterStatus" && ["kubernetes", "swarm"].includes(this.name));
     },
     prepareImage: (...args: unknown[]) => mocks.prepareImage(...args),
@@ -527,8 +526,8 @@ describe("single-app prebuilt release-image pipeline", () => {
         url: result.url,
       };
     });
-    mocks.onFailure.mockImplementation(async (ctx) => {
-      if (ctx.provisioned.imageRef) await ctx.runtime.destroy(ctx.provisioned.imageRef);
+    mocks.onFailure.mockImplementation(async (ctx, _error, _duration, _meta, options) => {
+      if (!options?.keepProvisioned && ctx.provisioned.imageRef) await ctx.runtime.destroy(ctx.provisioned.imageRef);
     });
     mocks.onCancelled.mockImplementation(async (ctx) => {
       if (ctx.provisioned.imageRef) await ctx.runtime.destroy(ctx.provisioned.imageRef);
@@ -576,6 +575,52 @@ describe("single-app prebuilt release-image pipeline", () => {
       usesManagedRouting: true,
     } as never;
     vi.mocked(resolveDeploymentPlatform).mockResolvedValue(resolvedPlatform);
+  });
+
+  it.each([undefined, "server", "local", "cloud", "cluster"])(
+    "passes the frozen %s destination through to the existing runtime resolver",
+    async deployTarget => {
+      const meta = { ...snapshot(), ...(deployTarget && { deployTarget }) };
+      await run(deployment({ meta }));
+      await drainDeploymentExecutions();
+      expect(resolveDeploymentPlatform).toHaveBeenCalledWith(
+        expect.objectContaining(meta),
+        expect.objectContaining({ organizationId: "org-1" }),
+      );
+      expect(mocks.onSuccess).toHaveBeenCalledOnce();
+      expect(mocks.deploy).toHaveBeenCalledOnce();
+    },
+  );
+
+  it("settles an unknown target before backups or runtime work", async () => {
+    await run(deployment({ meta: { ...snapshot(), deployTarget: "unregistered" } }));
+    await drainDeploymentExecutions();
+    expect(mocks.updateDeploymentStatus).toHaveBeenCalledWith(
+      "deployment-1", "failed", { errorMessage: "Unsupported deployment target." },
+    );
+    expect(firePreDeployBackups).not.toHaveBeenCalled();
+    expect(resolveDeploymentPlatform).not.toHaveBeenCalled();
+    expect(mocks.acknowledgeBuildExecutionFinished).toHaveBeenCalledOnce();
+  });
+
+  it.each([false, true])("hands the selected artifact to publication (prebuilt: %s)", async prebuilt => {
+    const produced = `registry.example/app@sha256:${"a".repeat(64)}`;
+    const build = vi.fn<RuntimeReleaseStages["build"]>(async ({ ctx }) => ({
+      sessionId: ctx.buildSessionId, status: "deploying", imageRef: produced, artifactOwned: false,
+    }));
+    const dep = prebuilt ? deployment() : deployment({
+      meta: { ...snapshot(), source: "git", build: "dockerfile", releaseImageRef: undefined },
+    });
+    await executeRuntimeRelease({
+      project: project(), dep, buildSessionId: "build-session-1",
+      cancellationSignal: new AbortController().signal, initialLogs: [], onBuildFinished: async () => {},
+    }, { build, publish: publishRuntimeRelease });
+    expect(build).toHaveBeenCalledTimes(prebuilt ? 0 : 1);
+    expect(mocks.prepareImage).toHaveBeenCalledTimes(prebuilt ? 1 : 0);
+    expect(mocks.deploy).toHaveBeenCalledWith(
+      expect.objectContaining({ imageRef: prebuilt ? RESOLVED_IMAGE : produced }), expect.anything(),
+    );
+    expect(mocks.onSuccess).toHaveBeenCalledOnce();
   });
 
   it.each([false, true])("routes a hostname verified during the first build and surfaces edge failures (write fails: %s, #1281)", async (writeFails) => {
@@ -1072,6 +1117,36 @@ describe("single-app prebuilt release-image pipeline", () => {
     }));
   });
 
+  it.each([
+    ["local", "container-ip"],
+    ["server", "container-ip"],
+    ["local", "loopback-port"],
+    ["server", "loopback-port"],
+  ] as const)("keeps the previous release on a failed %s Docker startup (%s)", async (target, routeStrategy) => {
+    const previous = deployment({ id: "previous-deployment", containerId: "old-container", status: "ready" });
+    const next = deployment();
+    mocks.findDeploymentById.mockImplementation(async id => id === previous.id ? previous : next);
+    resolvedPlatform.effectiveTarget = target as never;
+    vi.mocked(resolveDeploymentRuntime).mockResolvedValue({ runtime: resolvedRuntime } as never);
+    vi.mocked(verifyDeployedContainers).mockResolvedValueOnce([
+      { verdict: { ok: false }, detail: "container is restarting" } as never,
+    ]);
+    mocks.runDeployPipeline.mockImplementationOnce(runRealDeployPipeline);
+    await kickoffBuild(project({ activeDeploymentId: previous.id, routeStrategy }), next);
+    await drainDeploymentExecutions();
+    expect(mocks.onFailure).toHaveBeenCalledOnce();
+    expect(mocks.onSuccess).not.toHaveBeenCalled();
+    expect(mocks.destroy).toHaveBeenCalledWith("container-1");
+    expect(mocks.destroy).not.toHaveBeenCalledWith("old-container");
+    if (routeStrategy === "loopback-port") {
+      expect(mocks.stop).toHaveBeenCalledWith("old-container");
+      expect(mocks.start).toHaveBeenCalledWith("old-container");
+    } else {
+      expect(mocks.stop).not.toHaveBeenCalledWith("old-container");
+    }
+    expect(repos.deployment.setVerification).not.toHaveBeenCalled();
+  });
+
   it.each(["local", "server", "cloud"])("retires the old Docker container after a successful %s swap with snapshots enabled", async target => {
     const previous = deployment({ id: "previous-deployment", containerId: "old-container", status: "ready" });
     const next = deployment();
@@ -1456,6 +1531,38 @@ describe("single-app prebuilt release-image pipeline", () => {
     expect(mocks.prepareImage).not.toHaveBeenCalled();
     expect(mocks.onSuccess).not.toHaveBeenCalled();
     expect(mocks.acknowledgeBuildExecutionFinished).not.toHaveBeenCalled();
+  });
+
+  it("does not start SSH backups or runtime work after recovery wins the ownership handoff", async () => {
+    const dep = deployment();
+    mocks.findDeploymentById.mockResolvedValue({ ...dep, status: "failed" });
+    await kickoffBuild(project(), dep);
+    await vi.waitFor(() => expect(mocks.acknowledgeBuildExecutionFinished).toHaveBeenCalledOnce());
+    expect(firePreDeployBackups).not.toHaveBeenCalled();
+    expect(mocks.prepareImage).not.toHaveBeenCalled();
+    expect(mocks.build).not.toHaveBeenCalled();
+    expect(mocks.runDeployPipeline).not.toHaveBeenCalled();
+  });
+
+  it("holds SSH execution ownership from pre-build backups through completion acknowledgement", async () => {
+    let finishBackups!: () => void;
+    const backups = new Promise<{ enqueued: number; completed: number }>(resolve => {
+      finishBackups = () => resolve({ enqueued: 0, completed: 0 });
+    });
+    vi.mocked(firePreDeployBackups).mockReturnValueOnce(backups);
+    await run();
+    try {
+      await vi.waitFor(() => expect(firePreDeployBackups).toHaveBeenCalledOnce());
+      const recover = vi.fn(async () => true);
+      expect(await tryWithDeploymentExecutionOwnership("deployment-1", recover)).toBeUndefined();
+      expect(recover).not.toHaveBeenCalled();
+      expect(mocks.acknowledgeBuildExecutionFinished).not.toHaveBeenCalled();
+      expect(mocks.claimBuildExecution).toHaveBeenCalledWith(expect.objectContaining({ executionFenced: true }));
+    } finally {
+      finishBackups();
+      await drainDeploymentExecutions();
+    }
+    expect(mocks.acknowledgeBuildExecutionFinished).toHaveBeenCalledOnce();
   });
 
   it("fails and releases the claimed build when the live session cache is full", async () => {
@@ -1938,6 +2045,16 @@ describe("single-app prebuilt release-image pipeline", () => {
     expect(mocks.build).not.toHaveBeenCalled();
   });
 
+  it("retains the published candidate and artifact when previous routing recovery is inconclusive", async () => {
+    mocks.runDeployPipeline.mockResolvedValueOnce({ status: "failed", error: "Startup verification failed",
+      containerId: "retained-candidate", preserveActivated: true });
+    await run();
+    await vi.waitFor(() => expect(mocks.onFailure).toHaveBeenCalled());
+    expect(mocks.onFailure.mock.calls.at(-1)?.[4]).toEqual({ keepProvisioned: true });
+    expect(mocks.destroy).not.toHaveBeenCalledWith("retained-candidate");
+    expect(mocks.destroy).not.toHaveBeenCalledWith(RESOLVED_IMAGE);
+  });
+
   // A server (remote/SSH) deploy target skipped the TCP/HTTP readiness probe
   // for a running-process app: the strategy never declared
   // `readinessWorksRemotely`, so `onFailure: "fail"` was never consulted for
@@ -1958,7 +2075,10 @@ describe("single-app prebuilt release-image pipeline", () => {
     }
 
     type CapturedEnvironment = {
-      env: { healthCheck?: (id: string, cfg: unknown) => Promise<void> };
+      env: {
+        healthCheck?: (id: string, cfg: unknown) => Promise<void>;
+        verifyPublished: (id: string, cfg: unknown, urls: string[]) => Promise<void>;
+      };
       containerId: string;
       config: unknown;
     };
@@ -2078,12 +2198,77 @@ describe("single-app prebuilt release-image pipeline", () => {
       );
     });
 
-    it("wires no health check for a server target when the project has not enabled probing", async () => {
+    it.each(["local", "server"])("vetoes a crash loop before routing on %s Docker without opting into a probe", async target => {
+      const executor = serverExecutor(vi.fn());
+      useTarget(target, executor);
+      const { env, containerId, config } = await captureEnvironment({
+        enabled: false, stabilization: false, onFailure: "warn",
+      });
+      vi.mocked(verifyDeployedContainers).mockResolvedValueOnce([
+        { verdict: { ok: false, status: "crash_loop" }, detail: "Restarting (127)" } as never,
+      ]);
+      await expect(env.healthCheck!(containerId, config)).rejects.toThrow("Restarting (127)");
+      expect(executor.forwardPort).not.toHaveBeenCalled();
+    });
+
+    it("holds the old route when SSH inspection fails before cutover", async () => {
       useTarget("server", serverExecutor(vi.fn()));
+      const { env, containerId, config } = await captureEnvironment({});
+      vi.mocked(verifyDeployedContainers).mockImplementationOnce(async (_runtime, _targets, _logger, opts) => {
+        opts?.onUnverified?.("SSH connection lost");
+        return [];
+      });
+      await expect(env.healthCheck!(containerId, config)).rejects.toThrow("SSH connection lost");
+    });
 
+    it("keeps a verified deployment if a later inspection loses the host connection", async () => {
+      useTarget("server", serverExecutor(vi.fn()));
+      vi.mocked(auditPorts).mockResolvedValueOnce([{ port: 8080, checked: false, listening: false }]);
+      const { env, containerId, config } = await captureEnvironment({});
+      await env.healthCheck!(containerId, config);
+      vi.mocked(verifyDeployedContainers).mockImplementationOnce(async (_runtime, _targets, _logger, opts) => {
+        opts?.onUnverified?.("SSH connection lost");
+        return [];
+      });
+      await expect(env.verifyPublished(containerId, config, [])).resolves.toBeUndefined();
+      expect(verifyDeployedContainers).toHaveBeenLastCalledWith(resolvedRuntime, expect.anything(),
+        expect.anything(), expect.objectContaining({ windowMs: 0 }));
+    });
+
+    it("rechecks Docker if the published port could not be inspected", async () => {
+      useTarget("server", serverExecutor(vi.fn()));
+      vi.mocked(auditPorts).mockResolvedValueOnce([{ port: 8080, checked: false, listening: false }]);
+      const { env, containerId, config } = await captureEnvironment({});
+      await env.healthCheck!(containerId, config);
+      vi.mocked(verifyDeployedContainers).mockResolvedValueOnce([
+        { verdict: { ok: false }, detail: "Container exited during publication" } as never,
+      ]);
+      await expect(env.verifyPublished(containerId, config, [])).rejects.toThrow("exited during publication");
+    });
+
+    it("keeps Bare opt-in", async () => {
+      resolvedRuntime.name = "bare";
+      useTarget("server", serverExecutor(vi.fn()));
       const { env } = await captureEnvironment({ enabled: false });
-
       expect(env.healthCheck).toBeUndefined();
+    });
+
+    it("keeps Cloud startup verification in the published phase even without an optional health probe", async () => {
+      useTarget("cloud", { exec: vi.fn(async () => "") });
+      const { env, containerId, config } = await captureEnvironment({ enabled: false });
+      expect(env.healthCheck).toBeUndefined();
+      expect(verifyDeployedContainers).not.toHaveBeenCalled();
+      vi.mocked(verifyDeployedContainers).mockResolvedValueOnce([
+        { verdict: { ok: false }, detail: "The container exited during startup" } as never,
+      ]);
+      await expect(env.verifyPublished(containerId, config, ["https://live.example.test"]))
+        .rejects.toThrow("The container exited during startup");
+      expect(verifyDeployedContainers).toHaveBeenCalledWith(resolvedRuntime,
+        expect.arrayContaining([expect.objectContaining({ containerId })]), expect.anything(),
+        expect.objectContaining({ windowMs: 15_000 }));
+      expect(mocks.appendLog).toHaveBeenCalledWith("deployment-1", expect.objectContaining({
+        step: "verify", verification: expect.objectContaining({ urls: ["https://live.example.test"] }),
+      }));
     });
 
     it.each(["cloud", "cluster"])(

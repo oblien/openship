@@ -170,6 +170,8 @@ export interface DeletionPreview {
   networks: string[];
   /** Total named volumes across services + deployment containers. */
   totalVolumes: number;
+  /** Custom-domain hostnames whose Openship-managed DNS records can be released on delete. */
+  customDomains: string[];
 }
 
 export interface CollectManifestOptions {
@@ -208,7 +210,7 @@ export async function collectProjectManifest(
   const wipeVolumes = options.wipeVolumes ?? false;
   const resources: CleanupResource[] = [];
   const dockerBinding = await cloudDockerWorkspaceForCleanup(project.id, project.organizationId);
-  const services = await repos.service.listByProject(project.id);
+  const services = await repos.service.listByProject(project.id, { includeArchived: true });
   const seenContainers = new Set<string>();
   const seenVolumes = new Set<string>();
   const seenRouteHostnames = new Set<string>();
@@ -853,15 +855,17 @@ export async function collectProjectManifest(
   // ── Domain routes (project-level) ──────────────────────────────────
   const domains = await repos.domain.listByProject(project.id);
   for (const d of domains) {
-    pushRoute(d.hostname, `route ${d.hostname}`);
+    if (!d.operatorManagedOrigin) pushRoute(d.hostname, `route ${d.hostname}`);
   }
 
   // ── Service-route fallback ─────────────────────────────────────────
   // Deployed routes normally have domain rows and were added above. Derive the
   // configured routes as a legacy/crash fallback, then feed them through the
   // same hostname set so one vhost is never deleted twice.
+  const domainByHostname = new Map(domains.map((d) => [d.hostname.toLowerCase(), d]));
   for (const svc of services) {
     const routes = buildServiceRouteDomains({
+      domainByHostname,
       project,
       service: svc,
       runtimeName: "bare",
@@ -901,6 +905,11 @@ export async function collectProjectManifest(
   };
 }
 
+export async function projectCustomHostnames(projectId: string): Promise<string[]> {
+  const domains = await repos.domain.listByProject(projectId);
+  return [...new Set(domains.filter(d => d.domainType === "custom").map(d => d.hostname.toLowerCase()))];
+}
+
 /**
  * Build a deletion-preview snapshot for the UI to render before the user
  * confirms. Returns the list of services and their named volumes, plus
@@ -910,7 +919,12 @@ export async function collectProjectManifest(
  * Read-only - does NOT modify state. Cheap enough to call on modal open.
  */
 export async function previewProjectDeletion(project: Project): Promise<DeletionPreview> {
-  const services = await repos.service.listByProject(project.id).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/projects/project-cleanup.service"); return []; });
+  if (project.awsRelease || project.cloudflareRelease) {
+    return { projectId: project.id, projectName: project.name, selfHosted: false, services: [],
+      customDomains: await projectCustomHostnames(project.id),
+      deploymentVolumes: [], networks: [], totalVolumes: 0 };
+  }
+  const services = await repos.service.listByProject(project.id, { includeArchived: true }).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/projects/project-cleanup.service"); return []; });
   const { rows: allDeps } = await repos.deployment.listByProject(project.id, { perPage: 1000 });
 
   const previewServices: DeletionPreviewService[] = [];
@@ -1034,6 +1048,10 @@ export async function previewProjectDeletion(project: Project): Promise<Deletion
     if (!attachedVolumes.has(name)) deploymentVolumes.push(name);
   }
   const totalVolumes = new Set([...attachedVolumes, ...ownedVolumes]).size;
+  const customDomains = await projectCustomHostnames(project.id).catch((diagnosticFailure) => {
+    observeCaughtError(diagnosticFailure, "platform/engine/modules/projects/project-cleanup.service");
+    return [] as string[];
+  });
 
   return {
     projectId: project.id,
@@ -1043,6 +1061,7 @@ export async function previewProjectDeletion(project: Project): Promise<Deletion
     deploymentVolumes: Array.from(new Set(deploymentVolumes)),
     networks: Array.from(networkSlugs).map((slug) => `openship-${slug}`),
     totalVolumes,
+    customDomains,
   };
   } finally {
     for (const runtime of openedRuntimes) disposeRuntime(runtime);

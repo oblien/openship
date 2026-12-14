@@ -1,7 +1,7 @@
 /** Backup capture and restore for bare applications using the shared command transport. */
 
 import { Readable } from "node:stream";
-import { shellQuote, appVolumeTargets, normalizeAppVolumes } from "@repo/core";
+import { shellQuote, appVolumeTargets, normalizeAppVolumes, parseVolumeMount } from "@repo/core";
 import { safeDumpCommand } from "../common/dump-pipeline";
 import {
   backupShellCommand,
@@ -45,10 +45,10 @@ export class BareBackupExecutor implements BackupExecutor {
       }));
     }
     // Host-level sources (for example mail) explicitly name host directories.
-    return service.volumes.filter(Boolean).map(spec => {
-      const body = spec.replace(/:(?:ro|rw|z|Z|nocopy)$/, "");
-      const path = body.includes(":") ? body.slice(body.indexOf(":") + 1) : body;
-      if (!path.startsWith("/") || path.includes(":")) throw new Error("Host backup sources must be absolute paths");
+    return service.volumes.filter(Boolean).map((spec) => {
+      const { source, target: path } = parseVolumeMount(spec);
+      if (source.includes(":") || !path.startsWith("/"))
+        throw new Error("Host backup sources must be absolute paths");
       return { id: path, source: path, target: path, type: "bind" as const };
     });
   }

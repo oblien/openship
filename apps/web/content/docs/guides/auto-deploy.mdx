@@ -5,13 +5,12 @@ description: Make Openship rebuild and ship your app automatically every time yo
 
 import { Step, Steps } from 'fumadocs-ui/components/steps';
 
-Once your app is deployed, you don't want to click "Deploy" by hand every time you change something. **Auto-deploy** fixes that: you push your code to GitHub as usual, and Openship rebuilds and ships it for you. Think of it like a doorbell — every time you push, GitHub rings the bell, and Openship answers by shipping the new version.
-
-That doorbell has a name: a **webhook**. A webhook is just a little message GitHub sends to Openship the instant you push, saying "new code is here" — so Openship can start building without you lifting a finger.
+Automatic deployment uses a GitHub push event to release the configured branch. The GitHub webhook must
+reach a supported OpenShip endpoint, and the selected project must have valid source access.
 
 <Callout title="What you need first">
 - A project that's already **linked to a GitHub repository** (see [Deploy from GitHub](/docs/guides/deploy-from-github)).
-- A way for GitHub to reach Openship. That's either **Openship on a public web address**, or a **verified domain** on the project for direct delivery. More on this below — Openship tells you which one applies.
+- A reachable OpenShip webhook endpoint or a connected GitHub App. You can also use a verified project domain if the project and the OpenShip API run on the same server.
 </Callout>
 
 ## Turn it on from the dashboard
@@ -40,21 +39,21 @@ That's the whole thing — from now on, pushes to your deploy branch are evaluat
 
 ### If Openship asks for a webhook endpoint
 
-Sometimes Openship can't be reached from the public internet on its own (for example, you're running it on your laptop or a private network). When that's the case, you'll see an **Enable auto-deploy** notice telling you to set a webhook endpoint.
+GitHub needs to reach the OpenShip API that controls deployments. If the desktop app deploys to a remote server over SSH, a domain on that server cannot forward requests to the desktop's loopback address. OpenShip does not create a reverse tunnel for webhooks.
 
-The fix is the **Webhook Endpoint** card. Pick one of your project's **verified domains** from the "Select domain..." menu. GitHub will then deliver push events straight to that domain. To stop using it later, open the same menu and choose **Clear selection**.
+Set `OPENSHIP_PUBLIC_URL` to a public HTTPS address that reaches your OpenShip instance, or use a GitHub App with a reachable webhook endpoint.
 
-<Callout title="Don't see the Webhook Endpoint card?" type="info">
-This card only appears once the project has at least one **verified** domain. If you have none yet, you'll see just the **Enable auto-deploy** notice — attach and verify a domain first (see [Custom domains](/docs/guides/custom-domains)), then come back and the card will be here. The menu only ever lists domains that belong to this project and are verified.
-</Callout>
+If you previously selected a domain on a remote server, clear it with the CLI command below. OpenShip updates the route on that server and switches active delivery to the configured endpoint. If you haven’t configured a replacement yet, turn off Auto Deploy before clearing the domain.
+
+If the project runs on the API host, you can use a [verified project domain](/docs/guides/custom-domains) instead. Set the domain with the CLI before turning on Auto Deploy.
 
 </Step>
 
 <Step>
 
-### Check the status
+### Check delivery
 
-The **Webhook** card shows whether GitHub is actually reaching Openship: **Active** (or **Direct**, when it's going through your chosen domain) means events are getting through; **Inactive** means the webhook isn't set up or isn't responding yet. After your next push, this is the card to glance at.
+For a repository webhook, open **Settings → Webhooks** in GitHub and check **Recent Deliveries**. A successful signed ping confirms the endpoint accepts GitHub's signature. Push a change to the deploy branch to check deployment.
 
 </Step>
 
@@ -71,7 +70,7 @@ openship project git auto-deploy <project-id> --enable
 # Turn it off again
 openship project git auto-deploy <project-id> --disable
 
-# Deliver webhooks to a verified project domain (for private instances)
+# Deliver webhooks to a verified project domain (on the API host)
 openship project git webhook-domain <project-id> deploy.yourapp.com
 
 # Stop using that domain
@@ -83,7 +82,7 @@ openship project git webhook-domain <project-id> --clear
 You don't have to think about this, but here's what happens under the hood so nothing feels like magic. Openship picks the simplest delivery route that works for your setup:
 
 - **Public Openship** — if your Openship API has a public web address, turning on Auto Deploy registers a webhook on your repo that points at `…/api/webhooks/github`. GitHub calls it on every push.
-- **Verified domain** — if you set a Webhook Endpoint, GitHub delivers instead to `https://<your-domain>/_openship/hooks/github`, which routes to Openship. This is the option for private or laptop installs.
+- **Verified domain** — if you set a Webhook Endpoint, GitHub delivers instead to `https://<your-domain>/_openship/hooks/github`, which routes to Openship. The domain proxy and OpenShip API must share a host.
 - **GitHub App** — on Openship Cloud or with your own self-hosted App, push events arrive through the App automatically; there's no duplicate per-repo webhook to manage.
 
 For relevant changes, Openship builds the pushed commit. Manual Deploy always remains available.
@@ -91,7 +90,7 @@ For relevant changes, Openship builds the pushed commit. Manual Deploy always re
 ## Troubleshooting
 
 <Callout title="The Auto Deploy toggle won't turn on" type="warn">
-You'll see an **Enable auto-deploy** notice, and the error reads *"Set a webhook domain or expose this Openship API on a public URL to enable auto-deploy."* GitHub has no way to reach Openship yet. Either put Openship on a public address, or set a **Webhook Endpoint** domain on the Source tab (see step 3).
+Check that GitHub can reach your OpenShip instance. If only the remote deployment server has a public address, follow the controller setup in step 3.
 </Callout>
 
 <Callout title="“Domain must be verified before it can receive webhooks”" type="error">
@@ -103,7 +102,7 @@ This means Openship couldn't add the webhook to your repository — usually beca
 </Callout>
 
 <Callout title="I pushed, but nothing deployed" type="warn">
-Check the **Webhook** status card on the Source tab. If it says **Inactive**, delivery isn't reaching Openship — revisit the webhook endpoint above. Also confirm you pushed to the project's **deploy branch**; pushes to other branches are ignored.
+Check **Recent Deliveries** in GitHub and confirm you pushed to the project’s **deploy branch**.
 
 If another deployment is running, the new push is reported as **queued** and
 deploys when the running deployment finishes. Only the latest pending push is kept;
@@ -134,7 +133,7 @@ a commit that is already building or live. A successful delivery remains dedupli
 
 <Cards>
   <Card title="Deploy from GitHub" href="/docs/guides/deploy-from-github" description="Link a repo and ship it — the setup auto-deploy builds on." />
-  <Card title="Custom domains" href="/docs/guides/custom-domains" description="Attach and verify your own domain — needed for private-instance webhook delivery." />
+  <Card title="Custom domains" href="/docs/guides/custom-domains" description="Attach and verify your own domain — use it for webhooks on the same host." />
   <Card title="Environment variables" href="/docs/guides/environment-variables" description="Give your app the secrets and settings each build needs." />
 </Cards>
 

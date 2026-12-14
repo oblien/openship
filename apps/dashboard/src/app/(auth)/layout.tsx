@@ -42,6 +42,7 @@ export default async function AuthLayout({
   const hasBrowserSession = /\.session_token=/.test(cookieHeader);
 
   const session = hasBrowserSession ? await getSession() : null;
+  if (session === undefined) return <ApiUnavailable />;
   const pathWithSearch = hdrs.get("x-pathname-with-search") ?? "";
   const query = pathWithSearch.includes("?")
     ? pathWithSearch.slice(pathWithSearch.indexOf("?"))
@@ -75,15 +76,9 @@ export default async function AuthLayout({
       if (params.get("flow") === DESKTOP_CLOUD_FLOW) {
         redirect(buildAuthPageHref("/authorize", params));
       }
-      // PKCE: prefer the state+challenge already stamped on the incoming
-      // URL by the SaaS `buildAuthHandoff` upstream — those values are
-      // bound to a verifier the originating browser still holds, so the
-      // callback can finish the exchange. We deliberately do NOT mint
-      // fresh PKCE here: this layout runs server-side, can't reach
-      // window.localStorage, and would just produce a verifier nobody
-      // can later read. If the incoming URL has no PKCE the handoff
-      // falls back to a bearer code — that gap stays until the upstream
-      // login URL is guaranteed to carry PKCE in every flow.
+      // Preserve the originating client's state and PKCE challenge through
+      // login. This server-side layout cannot create a verifier for that client
+      // to retain; the handoff endpoint validates the supplied parameters.
       const incomingState = params.get("state");
       const incomingChallenge = params.get("code_challenge");
       redirect(
@@ -105,7 +100,9 @@ export default async function AuthLayout({
     }
   }
 
-  const deploymentInfo = await getDeploymentInfoOrNull();
+  // Compose probes /login before the CLI creates the first admin. Its cached
+  // auth mode may already be stale when the operator opens the dashboard.
+  const deploymentInfo = await getDeploymentInfoOrNull({ skipCache: true });
   if (!deploymentInfo) return <ApiUnavailable />;
   const controller = deploymentInfo.selfHosted
     ? await serverApi.get<InstanceStatus>("system/instance", { cache: "no-store" }).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "dashboard/app/(auth)/layout"); return null; })

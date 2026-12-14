@@ -26,6 +26,7 @@ interface SingleAppPrimary {
   buildImage: string;
   rootDirectory: string;
   installCommand: string;
+  runtimeInstallCommand?: string;
   buildCommand: string;
   startCommand: string;
   outputDirectory: string;
@@ -69,6 +70,7 @@ function buildSingleModeSnapshotFromPrimary(args: {
       ...config.options,
       buildCommand: primary.buildCommand,
       installCommand: primary.installCommand,
+      runtimeInstallCommand: primary.runtimeInstallCommand,
       outputDirectory: primary.outputDirectory,
       productionPaths: primary.productionPaths.join(", "),
       startCommand: primary.startCommand,
@@ -311,6 +313,7 @@ function pickComposePrimary(
       buildImage: candidate.buildImage,
       rootDirectory: candidate.rootDirectory,
       installCommand: candidate.installCommand,
+      runtimeInstallCommand: candidate.runtimeInstallCommand,
       buildCommand: candidate.buildCommand,
       startCommand: candidate.startCommand,
       outputDirectory: candidate.outputDirectory,
@@ -339,6 +342,7 @@ function pickComposePrimary(
       buildImage: resolveBuildImageForDeploymentMode(config, "single"),
       rootDirectory: config.options.rootDirectory,
       installCommand: config.options.installCommand,
+      runtimeInstallCommand: config.options.runtimeInstallCommand,
       buildCommand: config.options.buildCommand,
       startCommand: config.options.startCommand,
       outputDirectory: config.options.outputDirectory,
@@ -381,6 +385,7 @@ export function getMonorepoSingleAppSourceSignature(
       packageManager: app.packageManager,
       rootDirectory: app.rootDirectory,
       installCommand: app.installCommand,
+      runtimeInstallCommand: app.runtimeInstallCommand,
       buildCommand: app.buildCommand,
       startCommand: app.startCommand,
       outputDirectory: app.outputDirectory,
@@ -467,6 +472,7 @@ function pickMonorepoPrimary(
       buildImage: primaryApp.buildImage || resolveBuildImageForDeploymentMode(config, "single"),
       rootDirectory: primaryApp.rootDirectory,
       installCommand: primaryApp.installCommand,
+      runtimeInstallCommand: primaryApp.runtimeInstallCommand,
       buildCommand: primaryApp.buildCommand,
       startCommand: primaryApp.startCommand,
       outputDirectory: primaryApp.outputDirectory,

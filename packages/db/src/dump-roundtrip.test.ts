@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from "vitest";
-import { getTableColumns, sql } from "drizzle-orm";
+import { count, getTableColumns, sql } from "drizzle-orm";
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import { clusterRuntimePlanFixture } from "../../contracts/test/cluster-runtime-fixtures";
 
@@ -9,6 +9,7 @@ import {
   dumpSubgraph,
   restoreSubgraph,
   restoreSubgraphInTransaction,
+  RestoreSchemaError,
   topoOrderedTables,
   type TableSpec,
 } from "./dump";
@@ -153,7 +154,16 @@ async function seedOneRowPerTable(): Promise<Map<string, Record<string, unknown>
 
     // A project chooses exactly one execution target. Other instance parents
     // still get their own rows and are independently round-tripped.
+    // This managed server is a parent of workspace-bound resources.
+    // The customer-owned server binding is exercised separately below.
+    if (spec.sqlName === "servers") row.oblienCredentialId = null;
     if (spec.sqlName === "project") { row.clusterId = null; }
+    if (spec.sqlName === "backup_destination") {
+      row.kind = "s3_compatible";
+      row.managedProvider = "aws";
+      row.bucket = "openship-backup-" + "a".repeat(32);
+      row.region = "us-east-1";
+    }
     if (spec.sqlName === "project_security") { row.autoRefresh = true; }
     // A standalone workflow has nullable repository fields but must carry its YAML.
     if (spec.sqlName === "action_workflow") {
@@ -173,7 +183,8 @@ async function seedOneRowPerTable(): Promise<Map<string, Record<string, unknown>
 }
 
 async function rowCount(spec: TableSpec): Promise<number> {
-  return (await db.select().from(spec.table)).length;
+  const [row] = await db.select({ value: count() }).from(spec.table);
+  return row!.value;
 }
 
 describe("whole-instance dump → restore round trip", () => {
@@ -188,6 +199,25 @@ describe("whole-instance dump → restore round trip", () => {
     expect(counts.project).toBe(1);
     expect(counts.servers).toBe(1);
     expect(counts.resource_usage).toBe(1);
+  });
+
+  it("round-trips a customer-owned server with its organization's credential and VM", async () => {
+    const id = "disposable-connected-server";
+    const organizationId = String(seeded.get("organization")!.id);
+    const credentialId = String(seeded.get("credential")!.id);
+    const vmId = "disposable-connected-vm";
+    await db.execute(sql`INSERT INTO servers (id, organization_id, oblien_credential_id, oblien_vm_id)
+      VALUES (${id}, ${organizationId}, ${credentialId}, ${vmId})`);
+    try {
+      const original = await dumpSubgraph({ kind: "instance" });
+      await restoreSubgraph(JSON.parse(JSON.stringify(original)), { mode: "wipe" });
+      const restored = await dumpSubgraph({ kind: "instance" });
+      expect(restored.tables.servers?.find((s) => s.id === id)).toMatchObject({
+        organizationId, oblienCredentialId: credentialId, oblienVmId: vmId, workspaceId: null,
+      });
+    } finally {
+      await db.execute(sql`DELETE FROM servers WHERE id = ${id}`);
+    }
   });
 
   it("restores a fully FK-populated instance through the JSON envelope", async () => {
@@ -243,6 +273,64 @@ describe("whole-instance dump → restore round trip", () => {
     await db.execute(sql`DELETE FROM ${sql.identifier(spec.sqlName)} WHERE id = ${created!.id}`);
   });
 
+  it.each([true, false])(
+    "restores legacy authenticator confirmation from the local account state (%s)",
+    async (enabled) => {
+      const original = await dumpSubgraph({ kind: "instance" });
+      const legacy = JSON.parse(JSON.stringify(original)) as typeof original;
+      const factor = legacy.tables.two_factor![0]!;
+      const user = legacy.tables.user!.find((row) => row.id === factor.userId)!;
+      user.twoFactorEnabled = enabled;
+      delete factor.verified;
+      delete factor.failedVerificationCount;
+      delete factor.lockedUntil;
+      try {
+        await restoreSubgraph(legacy, { mode: "wipe" });
+        const restored = (await dumpSubgraph({ kind: "instance" })).tables
+          .two_factor![0]!;
+        expect(restored).toMatchObject({
+          verified: enabled,
+          failedVerificationCount: 0,
+          lockedUntil: null,
+          secret: factor.secret,
+          backupCodes: factor.backupCodes,
+        });
+        expect(factor).not.toHaveProperty("verified");
+      } finally {
+        await restoreSubgraph(original, { mode: "wipe" });
+      }
+    },
+  );
+
+  it.each(["legacy", "group", "custom", "cleared"] as const)(
+    "restores %s project images into the single iconUrl field",
+    async (mode) => {
+      const original = await dumpSubgraph({ kind: "instance" });
+      const archive = JSON.parse(JSON.stringify(original)) as typeof original;
+      const project = archive.tables.project![0]!;
+      project.favicon = "https://old.example.test/favicon.ico";
+      project.faviconCheckedAt = "2026-11-01T12:00:00Z";
+      const group = archive.tables.project_app!.find((row) => row.id === project.groupId)!;
+      group.favicon = "https://cdn.example.test/group.svg";
+      if (mode === "custom") project.iconUrl = "https://cdn.example.test/custom.svg";
+      else if (mode === "cleared") project.iconUrl = null;
+      else delete project.iconUrl;
+      if (mode === "group") project.favicon = null;
+      const expected = mode === "custom" ? project.iconUrl : mode === "cleared" ? null : mode === "group" ? group.favicon : project.favicon;
+      try {
+        await restoreSubgraph(archive, { mode: "wipe" });
+        const restored = await dumpSubgraph({ kind: "instance" });
+        expect(restored.tables.project![0]!.iconUrl).toBe(expected);
+        expect(restored.tables.project![0]).not.toHaveProperty("favicon");
+        expect(restored.tables.project![0]).not.toHaveProperty("faviconCheckedAt");
+        expect(restored.tables.project_app![0]).not.toHaveProperty("favicon");
+        expect(project.faviconCheckedAt).toBe("2026-11-01T12:00:00Z");
+      } finally {
+        await restoreSubgraph(original, { mode: "wipe" });
+      }
+    },
+  );
+
   it("lets callers include follow-up work in the same atomic restore transaction", async () => {
     const projectSpec = topoOrderedTables().find((s) => s.sqlName === "project")!;
     const [before] = (await db.select().from(projectSpec.table)) as Array<Record<string, unknown>>;
@@ -261,6 +349,25 @@ describe("whole-instance dump → restore round trip", () => {
     const [after] = (await db.select().from(projectSpec.table)) as Array<Record<string, unknown>>;
     expect(after?.name).toBe(before?.name);
     expect(after?.name).not.toBe("must-roll-back");
+  });
+
+  it("reports missing destination columns and rolls back the entire replacement", async () => {
+    const dump = JSON.parse(JSON.stringify(await dumpSubgraph({ kind: "instance" }))) as Awaited<
+      ReturnType<typeof dumpSubgraph>
+    >;
+    const projectSpec = topoOrderedTables().find((s) => s.sqlName === "project")!;
+    const [before] = await db.select().from(projectSpec.table);
+    dump.tables.project![0]!.name = "must-not-replace-existing-data";
+    await db.execute(sql`ALTER TABLE cloud_workspace DROP COLUMN operation`);
+    try {
+      await expect(restoreSubgraph(dump, { mode: "wipe" })).rejects.toBeInstanceOf(RestoreSchemaError);
+      expect((await db.select().from(projectSpec.table))[0]).toEqual(before);
+      for (const spec of topoOrderedTables()) {
+        expect(await rowCount(spec), `${spec.sqlName} should survive rollback`).toBe(dump.tables[spec.sqlName]?.length ?? 0);
+      }
+    } finally {
+      await db.execute(sql`ALTER TABLE cloud_workspace ADD COLUMN operation jsonb`);
+    }
   });
 
   it("restores pre-separation network table names without changing approved journal payloads", async () => {

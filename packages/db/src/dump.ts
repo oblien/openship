@@ -115,6 +115,18 @@ export class PkCollisionError extends Error {
   }
 }
 
+/** The archive is valid, but the destination has not applied its schema upgrades. */
+export class RestoreSchemaError extends Error {
+  readonly code = "DESTINATION_SCHEMA_MISMATCH" as const;
+  constructor(cause: unknown) {
+    super(
+      "The destination database is missing required fields. Update and restart Openship to apply its database migrations, then retry the import.",
+      { cause },
+    );
+    this.name = "RestoreSchemaError";
+  }
+}
+
 /**
  * Extract the underlying Postgres driver error (with its `.code`) from a
  * thrown error. Drizzle wraps the driver error in a `DrizzleQueryError`, so
@@ -226,6 +238,7 @@ const TABLES: ReadonlyArray<TableSpec> = [
     ["action_budget", schema.actionBudget],
     ["action_credit_purchase", schema.actionCreditPurchase],
     ["management_billing", schema.managementBilling],
+    ["provider_billing_report", schema.providerBillingReport],
   ].map(([sqlName, table]) => ({
     sqlName: sqlName as string,
     table: table as PgTable,
@@ -320,6 +333,12 @@ const TABLES: ReadonlyArray<TableSpec> = [
     scopes: [{ in: "instance", via: "all-rows" }],
     hasOrganizationId: false,
   },
+  {
+    sqlName: "oauth_client",
+    table: schema.oauthClient,
+    scopes: [{ in: "instance", via: "all-rows" }],
+    hasOrganizationId: false,
+  },
   // OAuth 2.1 authorization-server state for MCP connections (Better Auth
   // oidc-provider). The client REGISTRATION and the user's CONSENT travel so an
   // already-connected MCP client can re-authenticate itself on the receiver;
@@ -333,7 +352,7 @@ const TABLES: ReadonlyArray<TableSpec> = [
   },
   {
     sqlName: "oauth_consent",
-    table: schema.oauthConsent,
+    table: schema.legacyOauthConsent,
     scopes: [{ in: "instance", via: "all-rows" }],
     hasOrganizationId: false,
   },
@@ -707,6 +726,16 @@ const TABLES: ReadonlyArray<TableSpec> = [
   },
 
   // DNS
+  // Hosted DNS cleanup needs the owning project and its original credential.
+  {
+    sqlName: "hosted_dns_record",
+    table: schema.hostedDnsRecord,
+    scopes: [
+      { in: "instance", via: "all-rows" },
+      { in: "organization", via: "organizationId" },
+    ],
+    hasOrganizationId: true,
+  },
   // Carried by an org transfer so the receiving instance keeps writing that org's
   // domain records instead of silently reverting them to manual. Paired with its
   // ENCRYPTED_COLUMNS spec below: catalogued without one, the restore-side null
@@ -899,6 +928,21 @@ const TABLES: ReadonlyArray<TableSpec> = [
  * whole-instance export that claims to carry "every migration-managed table".
  */
 export const EXCLUDED_TABLES: Record<string, string> = {
+  assistant_agent: "Private host profiles and saved execution authority must be reauthorized on the destination.",
+  assistant_authorization: "Single-use OAuth consent and native authentication state cannot travel.",
+  assistant_connection: "Private host and OAuth-client bindings must be reauthorized on the destination.",
+  assistant_conversation: "Conversation metadata refers to private Mindwire profiles on the original host.",
+  assistant_request: "Execution receipts are meaningful only with the originating private conversation.",
+  assistant_automation_settings: "Assistant automation opt-in must be reviewed on the destination.",
+  assistant_automation: "Background authority and host access must be reauthorized on the destination.",
+  assistant_automation_run: "Automation receipts and temporary credentials belong to the originating instance.",
+  chat_app_connection: "Instance-bound private connector hosts; configure again after migration.",
+  chat_app_identity: "Chat actor bindings must never travel to another instance.",
+  chat_app_thread: "Private assistant threads belong to the original sender and connector.",
+  chat_app_challenge: "Ephemeral consent and confirmation capabilities.",
+  chat_app_command: "Private command receipts, specific to the original installation.",
+  chat_app_transport_state: "Encrypted bot credentials and installation-specific receiver leases.",
+  chat_app_inbox: "Private provider deliveries, specific to the original installation.",
   instance_controller:
     "installation-local control-plane authority and device connection; never copied or wiped",
   instance_handoff: "durable installation-local handoff journal; never copied or wiped",
@@ -907,10 +951,16 @@ export const EXCLUDED_TABLES: Record<string, string> = {
   cloud_support_ticket:
     "Private Cloud support requests; never export one customer's correspondence to another installation",
   cloud_support_message: "Private Cloud support correspondence and mail delivery state",
-  cloud_analytics_event:
-    "Cloud-only telemetry delivery and deduplication; never migrate into a local installation",
-  cloud_analytics_checkout: "Cloud-only analytics checkout correlation",
-  cloud_analytics_workspace: "Cloud-only analytics subscription snapshots",
+  cloud_support_block:
+    "Private Cloud operator abuse rules and sender/IP data; never transfer to another installation",
+  mail_tenant_access: "Worker mail credentials and tenant reservations belong to the issuing instance",
+  managed_mail_account: "Cloud mail sending and paid subscription ownership are instance-local",
+  managed_mail_pack: "Purchased sending allowances and payment receipts belong to the Cloud organization and plan that paid for them",
+  managed_mail_host: "Mail host identities belong to the provisioning control plane",
+  managed_mail_service: "Cloud mail engine assignments belong to the provisioning control plane",
+  managed_mail_sender: "Sender ownership belongs to the Cloud organization and mail plan that registered the domain",
+  managed_mail_submission: "Sending reservations and delivery receipts belong to the Cloud plan that incurred the usage",
+  cloud_customer_email: "Private Cloud onboarding and invoice delivery state; never transfer or replay on another installation",
   platform_instance:
     "the receiving installation retains its own identity and encryption-key binding",
   // Ephemeral / in-flight — re-created on demand, meaningless on another host.
@@ -928,6 +978,14 @@ export const EXCLUDED_TABLES: Record<string, string> = {
   cloud_handoff_code: "60s one-time cloud-connect codes",
   data_transfer_session: "short-lived whole-instance transfer capability and upload lease",
   data_transfer_chunk: "short-lived chunk staging for a whole-instance transfer",
+  oauth_jwks: "OAuth signing keys belong to this installation; the destination generates its own",
+  oauth_resource: "OAuth resource identifiers and policy belong to the destination origin",
+  oauth_client_resource: "Resource links are rebuilt for the destination's resource identifiers",
+  oauth_refresh_token: "Live OAuth grants must be re-authorized after an instance transfer",
+  oauth_provider_access_token: "Live OAuth bearer credentials must never travel in an export",
+  oauth_provider_consent: "Re-authorize OAuth permissions against the destination resources",
+  oauth_client_assertion: "Short-lived OAuth assertion replay protection",
+  mcp_oauth_token: "Encrypted host-side OAuth credentials; reconnect on the destination",
   oauth_access_token:
     "live MCP bearer/refresh tokens; the client re-authenticates against the " +
     "oauth_application + oauth_consent rows that DO travel, so shipping them adds " +
@@ -939,9 +997,13 @@ export const EXCLUDED_TABLES: Record<string, string> = {
   // creates claims from its own resolved target and live edge state.
   host_port_claim:
     "physical-target port reservations; never export, clone, or transfer across instances",
+  deployment_registry_cleanup:
+    "pending removal of images on the source Docker host; never replay cleanup on a transfer destination",
 
   // Caches / host-derived — the host, not the DB, is the source of truth.
   advisory_feed: "public feed cache and polling leases; re-fetch and verify on the destination",
+  server_security: "host observations and retry state; re-inspect after instance restore",
+  security_scan_state: "workspace inspection task status; regenerated by the destination scheduler",
   update_status: "cached upstream scan result; the next `updates:scan` refills it",
   server_container_status: "cached container drift; re-probed from the host",
   server_module_status: "cached module drift; re-probed from the host",
@@ -951,6 +1013,7 @@ export const EXCLUDED_TABLES: Record<string, string> = {
   // History that is observability only — no config, no pending work, and prunable.
   job_run: "append-only tick log; job DEFINITIONS travel, executions do not",
   webhook_delivery: "inbound delivery feed + GitHub dedup claims, pruned by age",
+  compute_destination: "provider provisioning ownership and paid operations belong to the originating controller",
   oblien_webhook_event: "upstream webhook dedup ledger, cloud-side",
 
   // Judgement call worth revisiting: this is a pending-work QUEUE, not history —
@@ -1146,6 +1209,7 @@ export const ENCRYPTED_COLUMNS: ReadonlyArray<EncryptedColumnSpec> = [
   // bundle instead of shipping an MCP client secret in plaintext — the same reason
   // instance_settings.tunnelToken is registered with the `plaintext` scheme.
   { table: "oauth_application", column: "clientSecret" },
+  { table: "oauth_client", column: "clientSecret" },
   { table: "instance_settings", column: "tunnelToken" },
   { table: "instance_settings", column: "ghDeviceTokenEncrypted" },
   { table: "deployment", column: "envVars" },
@@ -1514,6 +1578,11 @@ export function assertDumpSelfContained(dump: DatabaseDump): void {
     // A crafted dump pointing destinationId at a VICTIM's backup_destination
     // (→ credential adoption on restore) or runId at a foreign run is rejected.
     destinationId: "backup_destination",
+    managedCredentialId: "credential",
+    credentialId: "credential",
+    awsCredentialId: "credential",
+    cloudflareCredentialId: "credential",
+    importCredentialId: "credential",
     policyId: "backup_policy",
     runId: "backup_run",
     forkServiceId: "service",
@@ -1580,6 +1649,16 @@ export function assertDumpSelfContained(dump: DatabaseDump): void {
     if (!rows) continue;
     for (const r of rows) {
       const row = r as Record<string, unknown>;
+      // Postgres derives credential IDs from the project configuration. Check
+      // the source JSON even when the dump omits the generated columns.
+      if (sqlName === "project") {
+        for (const key of ["awsRelease", "cloudflareRelease", "providerImport"]) {
+          const config = row[key] as { credentialId?: unknown } | null;
+          if (config == null) continue;
+          if (typeof config.credentialId !== "string" || !dumpedIds.credential?.has(config.credentialId))
+            throw new Error(`restore rejected: project.${key} references a credential not present in the dump.`);
+        }
+      }
       for (const [col, parent] of Object.entries(FK_PARENT)) {
         const v = row[col];
         if (v == null) continue;
@@ -1730,6 +1809,11 @@ export async function restoreSubgraphInTransaction(
     }
   }
 
+  // Resolve legacy image inheritance once for large instance archives.
+  const legacyGroupIcons = new Map(
+    (dump.tables.project_app ?? []).map((group) => [group.id, group.favicon]),
+  );
+
   // Pre-compute the encrypted-column specs keyed by table so the insert
   // loop below can redact those fields without re-scanning ENCRYPTED_COLUMNS
   // per row. Redaction on restore is REQUIRED (not optional like the
@@ -1792,6 +1876,18 @@ export async function restoreSubgraphInTransaction(
     const prepared = rows.map((r) => {
       const { row: next, dropped } = filterRowToKnownColumns(r, knownCols);
       for (const d of dropped) droppedCols.add(d);
+      // Archives from before iconUrl used a discovered favicon. Honor an explicit
+      // iconUrl (including a cleared null) when the archive already has the field.
+      if (spec.sqlName === "project" && !Object.hasOwn(r, "iconUrl")) {
+        next.iconUrl = r.favicon ?? legacyGroupIcons.get(r.groupId) ?? null;
+      }
+      // Older instance dumps predate per-factor confirmation. Preserve active
+      // authenticators while keeping unfinished enrollments unconfirmed.
+      if (spec.sqlName === "two_factor" && !Object.hasOwn(r, "verified")) {
+        next.verified = (dump.tables.user ?? []).some(
+          (user) => user.id === next.userId && user.twoFactorEnabled === true,
+        );
+      }
       if (opts.remapOrgId && spec.hasOrganizationId) {
         next.organizationId = opts.remapOrgId;
       }
@@ -1854,7 +1950,11 @@ export async function restoreSubgraphInTransaction(
           const set = Object.fromEntries(
             Object.entries(columns)
               .filter(
-                ([key]) => key !== "id" && !secretNames.has(key) && batch.some((row) => key in row),
+                // PostgreSQL derives generated columns from their source fields.
+                // Drizzle omits them on insert. The explicit conflict SET must too.
+                ([key, column]) =>
+                  key !== "id" && !column.generated && !secretNames.has(key) &&
+                  batch.some((row) => key in row),
               )
               .map(([key, column]) => [key, sql`excluded.${sql.identifier(column.name)}`]),
           );
@@ -1928,6 +2028,7 @@ export async function restoreSubgraphInTransaction(
       // target" from a real server fault. The code lives on the driver
       // error, which Drizzle wraps — resolve it through the cause chain.
       const pg = resolvePgError(err);
+      if (pg?.code === "42703") throw new RestoreSchemaError(err);
       if (pg?.code === "23505") {
         throw new PkCollisionError(spec.sqlName, pg);
       }

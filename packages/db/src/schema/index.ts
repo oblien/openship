@@ -13,8 +13,8 @@ export { gitSource } from "./git-source";
 export { gitInstallation } from "./github";
 export { githubInstallState, type GithubInstallStatePayload } from "./github-install-state";
 export { projectGroup, project, envVar } from "./project";
-export { deployment, buildSession } from "./deployment";
-export { domain } from "./domain";
+export { deployment, deploymentRegistryCleanup, buildSession } from "./deployment";
+export { domain, hostedDnsRecord } from "./domain";
 export { acmeAccount, domainDnsChallenge } from "./domain-dns-challenge";
 export { routeProtection } from "./route-protection";
 export { routeRule } from "./route-rule";
@@ -27,7 +27,7 @@ export {
 } from "./incoming-webhook";
 export { systemNotice } from "./system-notice";
 export { updateStatus } from "./update-status";
-export { advisoryFeed, projectSecurity, securityRefreshAttempt } from "./security-advisory";
+export { advisoryFeed, projectSecurity, securityRefreshAttempt, serverSecurity, securityScanState } from "./security-advisory";
 export { serverModuleStatus } from "./server-module-status";
 export { serverContainerStatus, type ServerContainerDetail } from "./server-container-status";
 export { edgeTargetVerification } from "./edge-target-verification";
@@ -68,7 +68,7 @@ export { cloudHandoffCode } from "./cloud-handoff-code";
 export { dataTransferSession, dataTransferChunk } from "./data-transfer";
 export { personalAccessToken } from "./personal-access-token";
 export { personalAccessTokenGrant } from "./personal-access-token-grant";
-export { oauthApplication, oauthAccessToken, oauthConsent } from "./oauth";
+export { oauthApplication, legacyOauthAccessToken, legacyOauthConsent } from "./oauth";
 export { backupDestination, backupPolicy, backupRun, backupRestore } from "./backup";
 export { dockerMigrationRun } from "./docker-migration";
 export {
@@ -96,12 +96,8 @@ export { computeCluster, computeClusterMember } from "./compute-cluster";
 export { clusterRuntime } from "./cluster-runtime";
 export { clusterStorage } from "./cluster-storage";
 export { clusterDatabase } from "./cluster-database";
-export {
-  cloudAnalyticsEvent,
-  cloudAnalyticsCheckout,
-  cloudAnalyticsWorkspace,
-} from "./cloud-analytics";
-export { cloudSupportTicket, cloudSupportMessage } from "./cloud-support";
+export { cloudSupportTicket, cloudSupportMessage, cloudSupportBlock } from "./cloud-support";
+export { cloudCustomerEmail } from "./cloud-customer-email";
 export { instanceController, instanceHandoff } from "./instance-controller";
 export {
   actionRunner,
@@ -127,3 +123,16 @@ export * from "./ingress-hostname";
 export * from "./pull-request-preview";
 
 export * from "./management-billing";
+
+export { assistantConnection, assistantConversation, assistantRequest, assistantAuthorization } from "./assistant";
+
+export * from "./chat-apps";
+export * from "./assistant-automations";
+
+export * from "./assistant-agents";
+
+export * from "./oauth-provider";
+
+export { managedMailService, managedMailAccount, managedMailPack, managedMailSender, managedMailSubmission, managedMailHost, mailTenantAccess } from "./managed-mail";
+export * from "./compute-destination";
+export * from "./provider-billing";

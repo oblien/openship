@@ -136,6 +136,9 @@
     "dnsHint": "服务商的发送跃点记录现在显示在 DNS 标签页中。请发布并验证它们以确保最佳送达率。"
   },
   "overview": {
+    "calendarContacts": "日历和联系人",
+    "calendarContactsDesc": "使用 Radicale 在原生应用中同步日历和联系人。使用上方的 IMAP 主机名和现有邮箱账户。",
+    "calendarContactsSetup": "设置 Radicale",
     "mailServer": "邮件服务器",
     "protocolDetails": "协议详情 →",
     "hostname": "主机名",
@@ -166,7 +169,7 @@
     "addMailbox": "添加邮箱",
     "addDomain": "添加域名",
     "reviewDns": "查看 DNS 记录",
-    "legacyWebmail": "由旧版 Openship 部署 — 可以替换为 Web 邮件应用，该应用会随您的版本一同更新。",
+    "legacyWebmail": "由旧版 OpenShip 部署 — 可以替换为 Web 邮件应用，该应用会随您的版本一同更新。",
     "upgradeWebmail": "替换 Web 邮件"
   },
   "webmail": {
@@ -187,7 +190,7 @@
   },
   "domains": {
     "heading": "域名",
-    "description": "每一行对应邮件 VPS 上 vmail.domain 中的一行。当额外域名的 MX 记录指向此处后，即可接收邮件。",
+    "description": "使用自有域名的邮件地址接收邮件。",
     "addDomain": "添加域名",
     "editAction": "编辑",
     "deleteAction": "删除",
@@ -210,7 +213,7 @@
     "loadFailed": "加载域名失败",
     "create": {
       "title": "添加域名",
-      "description": "在邮件 VPS 上的 vmail.domain 中新增一条记录。在通过此域名发送邮件之前，请确保该域名的 MX 记录已指向邮件服务器。",
+      "description": "添加要用于电子邮件的域名。",
       "submit": "创建域名",
       "submitting": "创建中…",
       "domainLabel": "域名",
@@ -276,7 +279,7 @@
   },
   "mailboxes": {
     "heading": "邮箱",
-    "description": "每一行都是邮件服务器上的一个 IMAP/SMTP 账户。密码在存储前会使用 doveadm SSHA512 进行哈希处理。",
+    "description": "管理收发电子邮件所用的地址。",
     "addMailbox": "添加邮箱",
     "domainLabel": "域名",
     "loading": "加载中…",
@@ -296,18 +299,21 @@
     "rotateSubmitting": "正在修复…",
     "rotateFailed": "无法修复平台邮箱",
     "rotateNote": "不会更改用户邮箱或已存储的邮件。",
+    "readOnlyServer": "此邮件服务器为只读。管理邮箱账户需要 OpenShip Mail 工作节点。",
+    "manageAction": "管理",
+    "changePassword": "更改密码",
     "editAction": "编辑",
     "deleteAction": "删除",
     "loadDomainsFailed": "加载域名失败",
     "loadFailed": "加载邮箱失败",
     "emptyTitle": "暂无邮箱",
-    "emptyDesc": "为 {domain} 创建第一个邮箱。密码使用 doveadm SSHA512 进行哈希处理——磁盘上仅存储哈希值。",
+    "emptyDesc": "为 {domain} 创建第一个邮箱。密码使用 SSHA512 进行哈希处理——磁盘上仅存储哈希值。",
     "create": {
       "title": "新建邮箱 · {domain}",
-      "description": "在邮件服务器上创建一个 IMAP/SMTP 账户。密码在 VPS 上使用 doveadm SSHA512 进行哈希处理——仅存储哈希值。",
+      "description": "为此邮箱设置地址和密码。",
       "submit": "创建邮箱",
       "submitting": "创建中…",
-      "localPartLabel": "本地部分",
+      "localPartLabel": "电子邮件地址",
       "localPartHint": "@ 之前的部分。小写、字母和数字。",
       "fullNameLabel": "全名",
       "fullNameHint": "在邮件客户端中显示的名称。可选。",
@@ -335,13 +341,13 @@
     },
     "deleteForm": {
       "title": "删除 {username}？",
-      "descHard": "硬删除：移除数据库记录以及磁盘上的 Maildir。无法撤销。",
-      "descSoft": "软删除：将 active 设为 0 并在 vmail.deleted_mailboxes 中插入一行记录。邮件服务器的清理定时任务稍后会将其处理。在此之前 Maildir 仍保留在磁盘上。",
-      "submitHard": "硬删除邮箱",
-      "submitSoft": "软删除邮箱",
+      "descHard": "邮箱及其中的所有邮件将被永久删除。",
+      "descSoft": "登录和邮件投递将立即停止。已存储的邮件会保留到服务器执行清理时。",
+      "submitHard": "永久删除",
+      "submitSoft": "删除邮箱",
       "submitting": "删除中…",
-      "hardDeleteLabel": "硬删除",
-      "hardDeleteDesc": "立即移除数据库记录和 Maildir 文件。无法撤销。",
+      "hardDeleteLabel": "立即删除已存储的邮件",
+      "hardDeleteDesc": "这将从邮件服务器中永久删除邮箱及其邮件。",
       "postmasterNote": "邮件管理员（postmaster）邮箱受硬删除保护——仅可软删除，以确保邮件服务器的引导账户保持完好。"
     }
   },
@@ -360,7 +366,7 @@
     "dnsEmpty": "尚无 DNS 记录存档。完成安装向导以填充扫描内容。",
     "reachability": {
       "title": "公网邮件端口",
-      "desc": "检查本地监听，然后从 Openship 控制平面连接公网邮件地址。",
+      "desc": "检查本地监听，然后从 OpenShip 控制平面连接公网邮件地址。",
       "descFor": "检查本地监听以及对 {hostname}（{address}）的外部访问。",
       "remediation": "服务器正在监听，但一个或多个公网端口不可用。请在主机防火墙以及云服务商防火墙/安全组/NSG 中同时允许 TCP 25、465、587 和 993。",
       "reachableHint": "主机正在监听，且可从控制平面访问。",
@@ -516,7 +522,7 @@
     "accountsTitle": "账户、域名与别名",
     "accountsDesc": "邮箱（含密码哈希）、域名和别名——即 vmail 数据库。",
     "messageTitle": "邮箱邮件数据",
-    "messageDesc": "所有已存储的电子邮件（/var/vmail maildir 目录）。可能会很大。",
+    "messageDesc": "邮件、文件夹、队列和隔离数据。复制期间暂停投递和 IMAP。",
     "keysTitle": "DKIM 密钥与机密信息",
     "keysDesc": "DKIM 密钥 + 配置 + mail-state.json。还原后可保持 DKIM 有效——但此后归档文件中将包含私钥和机密信息。",
     "keysWarning": "备份将包含密码哈希、DKIM 私钥和明文机密信息。请对目标位置保密。",
@@ -641,7 +647,7 @@
     "legacyNote": "此服务器使用直接安装在宿主机上的旧版引擎（systemd 的 Postfix/Dovecot），因此没有容器可供查看。",
     "start": "启动引擎",
     "missingTitle": "此服务器上没有邮件引擎",
-    "missingBody": "Openship 在这里找不到任何邮件引擎——既没有引擎容器，也没有 Postfix/Dovecot 服务单元。请重新运行邮件设置以重新安装。",
+    "missingBody": "OpenShip 在这里找不到任何邮件引擎——既没有引擎容器，也没有 Postfix/Dovecot 服务单元。请重新运行邮件设置以重新安装。",
     "rerunSetup": "重新运行邮件设置",
     "cardBlocked": "邮件引擎运行后才可用。"
   },
@@ -738,7 +744,7 @@
     "renewing": "正在续期…",
     "autoRenew": "自动续期",
     "autoRenewHint": "在到期前续期并重新加载邮件服务。",
-    "desktopHint": "自动续期需要保持 Openship 运行。",
+    "desktopHint": "自动续期需要保持 OpenShip 运行。",
     "jobDisabled": "共享 SSL 续期任务已禁用。",
     "manageJob": "打开续期任务",
     "failed": "无法更新邮件证书。",
@@ -784,7 +790,8 @@
       "localPartLabel": "用户名部分",
       "localPartHint": "@ 之前的部分。小写字母与数字。",
       "destinationLabel": "转发至",
-      "destinationHint": "任意有效邮箱地址 — 此服务器上的邮箱或外部邮箱（例如 Gmail）。"
+      "destinationHint": "任意有效邮箱地址 — 此服务器上的邮箱或外部邮箱（例如 Gmail）。",
+      "senderNote": "使用别名发信时，请登录该别名直接转发到的本地邮箱。外部转发和全收地址仅用于接收邮件。需要最新的邮件引擎。"
     },
     "deleteForm": {
       "title": "删除此别名？",
@@ -797,5 +804,29 @@
       "mailboxConflict": "{address} 是真实邮箱 — 在此处创建别名会重定向其邮件。请改为编辑或删除该邮箱。",
       "alreadyExists": "该转发规则已存在。"
     }
+  },
+  "fail2ban": {
+    "manage": "管理封禁",
+    "title": "Fail2ban 封禁",
+    "description": "查看被封禁的地址，并管理此邮件服务器的访问权限。",
+    "checkedAt": "上次检查：{time}",
+    "failed": "无法获取 Fail2ban 状态。",
+    "stale": "正在显示上次成功读取的结果。更改前请刷新。",
+    "completed": "请求已完成。",
+    "emptyJails": "没有启用的 Jail。",
+    "emptyBans": "此 Jail 中当前没有被封禁的地址。",
+    "banned": "当前封禁",
+    "failedNow": "当前失败",
+    "totalBans": "累计封禁",
+    "readOnly": "你可以查看封禁记录。管理封禁需要邮件管理员权限。",
+    "ban": "封禁 IP",
+    "unban": "解封",
+    "jail": "Jail",
+    "chooseJail": "选择 Jail",
+    "address": "IP 地址",
+    "banHint": "请输入 IPv4 或 IPv6 地址。封禁自己的地址可能导致无法访问邮件。",
+    "reviewBan": "确认封禁信息",
+    "banReview": "在 {jail} 中封禁 {ip}？",
+    "unbanReview": "从 {jail} 中解封 {ip}？"
   }
 }

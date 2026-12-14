@@ -5,6 +5,7 @@ import { Icon as UiIcon, type IconName } from "@repo/ui/icons";
 
 import { useState, useEffect, useCallback } from "react";
 import { settingsApi } from "@/lib/api";
+import { usePlatform } from "@/context/PlatformContext";
 import type { BuildMode } from "@/lib/api/settings";
 import { useToast } from "@/context/ToastContext";
 import { SettingsSection } from "./SettingsSection";
@@ -20,6 +21,8 @@ const BUILD_MODES: {
 ];
 
 export function BuildPreferences() {
+  const { deployMode } = usePlatform();
+  const desktop = deployMode === "desktop";
   const { showToast } = useToast();
   const { t } = useI18n();
   const [buildMode, setBuildMode] = useState<BuildMode>("auto");
@@ -80,8 +83,8 @@ export function BuildPreferences() {
           <p className="text-sm text-muted-foreground mb-4">
             {t.settings.buildPreferences.intro}
           </p>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            {BUILD_MODES.map(({ value, icon: ModeIcon }) => {
+          <div className={desktop ? "grid grid-cols-1 sm:grid-cols-2 gap-3" : "grid grid-cols-1 sm:grid-cols-3 gap-3"}>
+            {BUILD_MODES.filter(({ value }) => !desktop || value !== "local").map(({ value, icon: ModeIcon }) => {
               const active = buildMode === value;
               return (
                 <button

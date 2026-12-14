@@ -142,6 +142,26 @@ it("a billing link cannot fall back to the active org when the linked organizati
   expect(container.textContent).toContain(copy.wrongOrganization);
 });
 
+it("offers sign-in for an expired session without changing the organization", async () => {
+  h.setActive.mockResolvedValueOnce({ error: { status: 401 } });
+  await render(<CloudBillingLink organizationId="org-b" tab="overview" />);
+  expect(h.setOrg).not.toHaveBeenCalled();
+  expect(container.querySelector('[role="alert"] a[href="/login"]')).not.toBeNull();
+  expect(container.textContent).not.toContain(copy.wrongOrganization);
+});
+
+it.each([408, 429, 503])("allows retry after organization switch failure %i", async (status) => {
+  const navigate = vi.spyOn(window.location, "assign").mockImplementation(() => {});
+  h.setActive.mockResolvedValueOnce({ error: { status } }).mockResolvedValueOnce({ error: null });
+  await render(<CloudBillingLink organizationId="org-b" workspaceId="cws-b" tab="overview" />);
+  expect(h.setOrg).not.toHaveBeenCalled();
+  expect(container.textContent).not.toContain(copy.wrongOrganization);
+  const retry = container.querySelector<HTMLButtonElement>('[role="alert"] button')!;
+  await act(async () => retry.click());
+  expect(h.setOrg).toHaveBeenCalledWith("org-b");
+  expect(navigate).toHaveBeenCalledWith("/billing/overview?workspaceId=cws-b&organizationId=org-b");
+});
+
 it("opens top-ups only after the server accepts the linked organization", async () => {
   const navigate = vi.spyOn(window.location, "assign").mockImplementation(() => {});
   h.setActive.mockResolvedValue({ error: null });
@@ -149,5 +169,21 @@ it("opens top-ups only after the server accepts the linked organization", async 
   expect(h.setActive).toHaveBeenCalledWith({ organizationId: "org-b" });
   expect(h.setOrg).toHaveBeenCalledWith("org-b");
   expect(navigate).toHaveBeenCalledWith("/billing/topups?organizationId=org-b");
+  expect(h.setOrg.mock.invocationCallOrder[0]).toBeLessThan(navigate.mock.invocationCallOrder[0]);
+});
+
+it("keeps the original receipt through organization activation without starting a fresh purchase", async () => {
+  const navigate = vi.spyOn(window.location, "assign").mockImplementation(() => {});
+  h.setActive.mockResolvedValue({ error: null });
+  await render(<CloudBillingLink organizationId="org-b" workspaceId="server-b" tab="overview" returnQuery={{
+    checkout: "success", session_id: "receipt-b", tier: "starter", interval: "monthly", offer: "offer-b",
+    newServer: "1", startCheckout: "1", checkoutIntent: "another-purchase",
+  }} />);
+  const url = new URL(navigate.mock.calls[0]![0], "https://openship.invalid");
+  expect(Object.fromEntries(url.searchParams)).toEqual({
+    checkout: "success", session_id: "receipt-b", tier: "starter", interval: "monthly", offer: "offer-b",
+    workspaceId: "server-b", organizationId: "org-b",
+  });
+  expect(h.setActive).toHaveBeenCalledWith({ organizationId: "org-b" });
   expect(h.setOrg.mock.invocationCallOrder[0]).toBeLessThan(navigate.mock.invocationCallOrder[0]);
 });

@@ -25,6 +25,8 @@ import { ENV_MASK, isMaskedValue } from "@repo/core";
 import { fingerprintBuildArgs } from "./build-arg-fingerprint";
 export { ENV_MASK, isMaskedValue };
 
+const COMPOSE_SOURCE_TEMPLATES = ["imageTemplate", "commandTemplate", "buildTargetTemplate"] as const;
+
 /**
  * Return a copy of an env map with every value replaced by the mask sentinel.
  * Blanket masking (decision on #336): zero false negatives, no secret can leak
@@ -174,6 +176,8 @@ export function maskServiceEnv<
     environmentTemplates?: Record<string, string> | null;
     advanced?: {
       imageTemplate?: unknown;
+      commandTemplate?: unknown;
+      buildTargetTemplate?: unknown;
       environmentTemplateKeys?: string[];
       environmentOverrideKeys?: string[];
       buildArgTemplateKeys?: string[];
@@ -191,7 +195,7 @@ export function maskServiceEnv<
     !svc.importedSpec &&
     !svc.driftSpec &&
     !svc.environmentTemplates &&
-    !svc.advanced?.imageTemplate &&
+    !COMPOSE_SOURCE_TEMPLATES.some((field) => svc.advanced?.[field]) &&
     !svc.advanced?.environmentTemplateKeys &&
     !svc.advanced?.environmentOverrideKeys
   ) {
@@ -211,7 +215,7 @@ export function maskServiceEnv<
     // Parser provenance is server-owned. Besides preventing a client from
     // forging resolution state, stripping the raw expressions avoids exposing
     // literal defaults embedded in `${VAR:-value}` through read APIs.
-    delete advanced.imageTemplate;
+    for (const field of COMPOSE_SOURCE_TEMPLATES) delete advanced[field];
     delete advanced.environmentTemplateKeys;
     delete advanced.environmentOverrideKeys;
   }
@@ -308,6 +312,8 @@ export function publicScanService<
     environmentMeta?: Record<string, EnvMetaLike> | null;
     advanced?: {
       imageTemplate?: unknown;
+      commandTemplate?: unknown;
+      buildTargetTemplate?: unknown;
       environmentTemplateKeys?: string[];
       [key: string]: unknown;
     } | null;
@@ -347,8 +353,9 @@ export function maskDeploymentEnv<T extends { meta?: unknown } | null | undefine
   ) {
     return dep;
   }
-  const meta = dep.meta as Record<string, unknown>;
-  if (!Array.isArray(meta.composeServices)) return dep;
+  // The initiating user's saved authority and record fingerprints are worker-only.
+  const { routingDnsPlan, ...meta } = dep.meta as Record<string, unknown>;
+  if (!Array.isArray(meta.composeServices)) return routingDnsPlan ? { ...dep, meta } : dep;
   return {
     ...dep,
     meta: {
@@ -386,20 +393,22 @@ export function maskDriftChanges<T extends { field: string; from: unknown; to: u
       };
     }
     if (c.field === "advanced") {
-      const maskImageTemplate = (value: unknown): unknown => {
+      const maskAdvancedTemplates = (value: unknown): unknown => {
         if (!value || typeof value !== "object" || Array.isArray(value)) return value;
         const advanced = { ...(value as Record<string, unknown>) };
-        const template = advanced.imageTemplate;
-        if (template && typeof template === "object" && !Array.isArray(template)) {
-          advanced.imageTemplate = {
+        for (const key of COMPOSE_SOURCE_TEMPLATES) {
+          const template = advanced[key];
+          if (!template || typeof template !== "object" || Array.isArray(template)) continue;
+          advanced[key] = {
             ...(template as Record<string, unknown>),
             expression: ENV_MASK,
             ...(Object.hasOwn(template, "sourceValue") && { sourceValue: ENV_MASK }),
+            ...(Object.hasOwn(template, "sourceEnvironment") && { sourceEnvironment: ENV_MASK }),
           };
         }
         return advanced;
       };
-      return { ...c, from: maskImageTemplate(c.from), to: maskImageTemplate(c.to) };
+      return { ...c, from: maskAdvancedTemplates(c.from), to: maskAdvancedTemplates(c.to) };
     }
     return c;
   });

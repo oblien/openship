@@ -23,14 +23,14 @@
   },
   "serverCta": {
     "title": "انشر على خادمك الخاص",
-    "description": "اتصل بخادم عبر SSH لتشغيل المشاريع على بنيتك التحتية الخاصة إلى جانب سحابة Openship.",
+    "description": "اتصل بخادم عبر SSH لتشغيل المشاريع على بنيتك التحتية الخاصة إلى جانب سحابة OpenShip.",
     "button": "اتصل بخادم"
   },
   "filters": {
     "title": "التصفية حسب الهدف",
     "subtitle": "اختر وجهة النشر",
     "allProjects": "جميع المشاريع",
-    "cloud": "سحابة Openship",
+    "cloud": "سحابة OpenShip",
     "local": "محلي"
   },
   "card": {
@@ -45,6 +45,8 @@
     "appBadge": "تطبيق"
   },
   "hosting": {
+    "aws": "بإدارة AWS",
+    "cluster": "مجموعة خوادم",
     "cloud": "السحابة",
     "server": "خادم",
     "local": "محلي"
@@ -111,7 +113,7 @@
     "cleanupPending": "بدأ الحذف. سيبقى المشروع غير متاح حتى اكتمال التنظيف.",
     "alreadyDeleted": "تم حذف المشروع بالفعل",
     "forceModalTitle": "لم نتمكّن من إزالته من المصدر",
-    "forceModalBody": "لم يتم الوصول إلى بيئة التشغيل (أو استمر الفشل)، لذلك لم يُفكَّك هذا المشروع. يمكنك حذفه من Openship على أي حال — يُحذف السجل الآن ويُستعاد أي مورد متبقٍ تلقائيًا بمجرد أن يصبح السيرفر متاحًا.",
+    "forceModalBody": "لم يتم الوصول إلى بيئة التشغيل (أو استمر الفشل)، لذلك لم يُفكَّك هذا المشروع. يمكنك حذفه من OpenShip على أي حال — يُحذف السجل الآن ويُستعاد أي مورد متبقٍ تلقائيًا بمجرد أن يصبح السيرفر متاحًا.",
     "forceModalConfirm": "حذف من المخزن",
     "forceModalCancel": "إلغاء",
     "unlinked": "تم فصل الربط عن {projects} — أعد النشر لتطبيق ذلك.",
@@ -202,13 +204,15 @@
     "typeProject": "مشروع"
   },
   "overview": {
-    "platformCloud": "سحابة Openship",
+    "platformCloud": "سحابة OpenShip",
     "platformServer": "مستضاف ذاتياً (خادم)",
     "platformLocal": "مستضاف ذاتياً (محلي)",
     "modeStatic": "موقع ثابت",
     "modeStandalone": "مستقل",
     "modeServer": "خادم",
     "modeWorker": "عامل",
+    "modeComposeOne": "مجموعة Compose · خدمة واحدة ({count})",
+    "modeComposeOther": "مجموعة Compose · {count} خدمات",
     "infrastructure": "البنية التحتية",
     "platform": "المنصة",
     "mode": "الوضع",
@@ -232,12 +236,13 @@
   },
   "stats": {
     "serverRequests": "طلبات الخادم",
-    "uniqueIPs": "عناوين IP الفريدة",
+    "providerRequests": "طلبات {provider}",
+    "pageRequests": "طلبات الصفحات",
     "avgResponse": "متوسط الاستجابة",
     "bandwidthOut": "النطاق الصادر",
     "bandwidth": "النطاق الترددي",
     "requestsSubtext": "{total} إجمالاً، {avg}/ساعة متوسط",
-    "uniqueIPsSubtext": "{pct}% من الإجمالي",
+    "pageRequestsSubtext": "{pct}% من الإجمالي",
     "responseTime": "زمن الاستجابة",
     "bandwidthInSubtext": "{value} وارد",
     "loading": "جارٍ التحميل...",
@@ -254,6 +259,7 @@
   },
   "monitoring": {
     "noDataTitle": "لا توجد بيانات مراقبة بعد",
+    "trafficUnsupported": "إحصاءات حركة البيانات غير متاحة لهذا النشر.",
     "noDataDescription": "ستظهر التحليلات هنا بعد أن يبدأ التطبيق المنشور في استقبال حركة المرور.",
     "resourcesTitle": "استخدام الموارد",
     "resourcesSubtitle": "مباشر، يُحدَّث كل بضع ثوانٍ",
@@ -270,6 +276,7 @@
     "reconnect": "إعادة الاتصال",
     "live": "مباشر",
     "offline": "غير متصل",
+    "visits": "الزيارات",
     "visitorsTitle": "الزوار حسب البلد",
     "visitorsSubtitle": "{total} طلب من {countries} بلدًا",
     "visitors": "الزوار",
@@ -323,7 +330,7 @@
   },
   "services": {
     "application": "التطبيق",
-    "applicationHint": "تتم إدارته من عمليات نشر هذا المشروع.",
+    "applicationHint": "إدارة بيئة هذا التطبيق وعمليات نشره.",
     "companionsTitle": "أضف تطبيقًا أو خدمة أخرى",
     "failedLoad": "فشل تحميل الخدمات",
     "retry": "إعادة المحاولة",
@@ -411,7 +418,27 @@
     "suggestedFix": "الإصلاح المقترح",
     "fixStep1": "افتح تبويب النطاقات.",
     "fixStep2": "أضف مساراً أو نطاقاً مخصصاً لمنفذ الخدمة.",
-    "fixStep3": "تحقق من النطاق وانشر."
+    "fixStep3": "تحقق من النطاق وانشر.",
+    "composeReview": {
+      "title": "مراجعة تغييرات Compose",
+      "addedTitle": "خدمات جديدة تحتاج إلى إعداد",
+      "description": "راجع ما تغير في ملف Compose. طبّق التغييرات وانشر الآن، أو اضبط الخدمات أولاً.",
+      "configure": "إعداد",
+      "cancel": "إلغاء",
+      "added": "أُضيفت",
+      "changed": "تغيّرت",
+      "removed": "أُزيلت",
+      "reviewHint": "راجع تغييرات Compose ثم انشر لتطبيقها. تتوقف الخدمات المُزالة أثناء النشر، وتُحفظ بياناتها الدائمة.",
+      "apply": "تطبيق ونشر",
+      "applying": "جارٍ بدء النشر…",
+      "before": "السابق",
+      "after": "الجديد",
+      "secretsHidden": "قيم متغيرات البيئة مخفية",
+      "preservationHint": "يتم الاحتفاظ بالتعديلات المحفوظة. تتوقف الخدمات المحذوفة أثناء النشر، وتُحفظ وحدات التخزين الخاصة بها.",
+      "changedAgain": "تغير ملف Compose مرة أخرى. راجع الفرق المحدث قبل النشر.",
+      "applyFailed": "تعذر بدء النشر. راجع الخطأ أو اضبط الخدمات.",
+      "settingsChanged": "تغيرت إعدادات الخدمة."
+    }
   },
   "connections": {
     "nativeClusterHint": "اختر مشروعًا على عنقود قاعدة البيانات نفسه. تحصل المشاريع المرتبطة فقط على الوصول الخاص.",
@@ -429,7 +456,7 @@
     "modePublic": "عام",
     "modePublicDesc": "استخدم host:port المنشور. يعمل في أي مكان؛ يتطلب فتح منفذ قاعدة البيانات.",
     "envKeyLabel": "متغير البيئة",
-    "redeployHint": "إذا كان الهدف منشورًا بالفعل، يحاول Openship إعادة نشره فورًا. احفظ تغييرات البيئة الأخرى أولًا.",
+    "redeployHint": "إذا كان الهدف منشورًا بالفعل، يحاول OpenShip إعادة نشره فورًا. احفظ تغييرات البيئة الأخرى أولًا.",
     "cancel": "إلغاء",
     "connect": "ربط",
     "connected": "تم حفظ الاتصال. تحقق من حالة نشر الهدف.",
@@ -545,7 +572,7 @@
     "watchOffTitle": "مراقبة صحة الحاويات متوقفة",
     "watchOffBody": "لا يتم تسجيل أي حوادث ولن تُرسل أي تنبيهات، لذا فإن القائمة الفارغة هنا لا تعني أن كل شيء سليم.",
     "watchOffCta": "شغّلها من المهام",
-    "serverDownTitle": "لا يمكن لـ Openship الوصول إلى خادم هذا المشروع",
+    "serverDownTitle": "لا يمكن لـ OpenShip الوصول إلى خادم هذا المشروع",
     "serverDownBody": "لم تتم مراقبة أي شيء على هذا الجهاز منذ {duration}، لذا قد تكون الحوادث أدناه قديمة.",
     "loadFailed": "تعذّر تحميل الحوادث.",
     "ongoing": "مستمر منذ {duration}",

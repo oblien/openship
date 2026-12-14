@@ -21,6 +21,9 @@ export const sharedTestOptions = {
   // auth-mode/zero-auth behaviour unchanged (see test/modules/mail/_setup-env.ts).
   env: {
     INTERNAL_TOKEN: "test-internal-token-0000000000000000000000000000",
+    // cron-parser reads schedules in the process's local time, and the
+    // expected run times in the tests are written in UTC, as CI runs.
+    TZ: "UTC",
   },
 };
 
@@ -34,6 +37,6 @@ export default defineConfig({
     // runs only via `bun run test:e2e`. Collecting it here is how it came to
     // report skipped-and-green on every box whose daemon socket isn't at the
     // default path — a passing `bun run test` said nothing about rollback.
-    exclude: [...configDefaults.exclude, "test/e2e/**"],
+    exclude: [...configDefaults.exclude, "test/e2e/**", "test/live/**"],
   },
 });

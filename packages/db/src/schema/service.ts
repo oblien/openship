@@ -9,9 +9,10 @@ import {
   index,
   uniqueIndex,
 } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
 import { project } from "./project";
 import { deployment } from "./deployment";
-import type { ComposeAdvanced } from "@repo/core";
+import type { ComposeAdvanced, RedirectStatus } from "@repo/core";
 
 /**
  * The compose-owned fields of a service — the shape stored in `importedSpec`
@@ -48,12 +49,15 @@ export type ComposeServiceSpec = {
  * primary route), which stay authoritative for single-route readers.
  */
 export type ServicePublicEndpoint = {
-  port: number;
+  port?: number;
   domainType: "free" | "custom";
   /** Free managed subdomain label (no base domain). */
   domain?: string;
   /** Full custom hostname bound to this port. */
   customDomain?: string;
+  /** Empty string explicitly clears a legacy domain-row redirect. */
+  redirectTo?: string;
+  redirectStatus?: RedirectStatus;
 };
 
 // ─── Services ────────────────────────────────────────────────────────────────
@@ -166,6 +170,7 @@ export const service = pgTable(
     rootDirectory: text("root_directory"),
     /** Per-app install command (run after the shared workspace install). Null for compose. */
     installCommand: text("install_command"),
+    runtimeInstallCommand: text("runtime_install_command"),
     /** Per-app build command. Null for compose. */
     buildCommand: text("build_command"),
     /** Per-app start command - what the long-running workload runs. Null for compose. */
@@ -203,6 +208,8 @@ export const service = pgTable(
     /* ── State ──────────────────────────────────────────────────────────── */
     /** Whether this service should be deployed (allows disabling individual services) */
     enabled: boolean("enabled").notNull().default(true),
+    /** Removed from the desired stack; retain history/env until runtime cleanup and for rollback. */
+    archivedAt: timestamp("archived_at"),
     /** Display / dependency order (lower = deployed first) */
     sortOrder: integer("sort_order").notNull().default(0),
 
@@ -351,6 +358,8 @@ export const serviceDeployment = pgTable(
     uniqueIndex("uq_service_deployment_dep_svc").on(t.deploymentId, t.serviceId),
     // "Latest deploy per service, newest first" — used by the per-
     // service status pill on the project page.
+    index("service_deployment_registry_digest").on(sql`split_part(${t.imageDigest}, '@', 2)`).where(sql`strpos(${t.imageDigest}, '@') > 0`),
+    index("service_deployment_registry_ref").on(sql`split_part(${t.imageRef}, '@', 2)`).where(sql`strpos(${t.imageRef}, '@') > 0`),
     index("ix_service_deployment_service_status").on(t.serviceId, t.status),
     index("ix_service_deployment_service_created").on(t.serviceId, t.createdAt),
   ],

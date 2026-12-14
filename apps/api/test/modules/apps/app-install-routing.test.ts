@@ -16,6 +16,7 @@ const {
   requireCloudMock,
   draftMock,
   listServicesMock,
+  customTemplateMock,
 } = vi.hoisted(() => ({
   createProjectMock: vi.fn(),
   createServiceMock: vi.fn(),
@@ -24,6 +25,7 @@ const {
   requireCloudMock: vi.fn(),
   draftMock: vi.fn(),
   listServicesMock: vi.fn(),
+  customTemplateMock: vi.fn(),
 }));
 
 // Exercise the installer that introduces catalog entrypoint overrides.
@@ -42,7 +44,7 @@ vi.mock("@repo/db", () => ({
       seedDraftAppResourceDefaults: async () => [],
     },
     customAppTemplate: {
-      findByAppId: async () => undefined,
+      findByAppId: customTemplateMock,
       listByOrg: async () => [],
     },
   },
@@ -104,6 +106,7 @@ const install = (routes?: InstallAppRoute[]) =>
 beforeEach(() => {
   vi.clearAllMocks();
   draftMock.mockResolvedValue(undefined);
+  customTemplateMock.mockResolvedValue(undefined);
   listServicesMock.mockResolvedValue([
     { id: "svc-backend", name: "backend" },
     { id: "svc-dashboard", name: "dashboard" },
@@ -111,7 +114,10 @@ beforeEach(() => {
   createProjectMock.mockResolvedValue({ id: "p1", slug: "convex", name: "Convex" });
   createServiceMock.mockResolvedValue({ id: "svc" });
   updateServiceMock.mockResolvedValue(undefined);
-  setEnvMock.mockResolvedValue(undefined);
+  setEnvMock.mockImplementation(async (_ctx, _project, _service, data) => {
+    const keys = data.vars.map((v: { key: string }) => v.key);
+    if (new Set(keys).size !== keys.length) throw new Error("duplicate-env-key");
+  });
   requireCloudMock.mockResolvedValue(undefined);
   // The catalog overlay refresh is fire-and-forget; keep it off the network.
   vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("offline")));
@@ -127,13 +133,42 @@ it("installs generic Cloud webmail with encrypted client secrets and no managed-
   });
   expect(createServiceMock).toHaveBeenCalledOnce();
   expect(createServiceMock.mock.calls[0]?.[2]).toMatchObject({
-    name: "webmail", image: "ghcr.io/oblien/openship-webmail:latest",
+    name: "webmail", image: getAppTemplate("webmail")!.services![0].image,
   });
   const vars = setEnvMock.mock.calls.find(call => call[2] === "svc-webmail")?.[3].vars;
   for (const key of ["SESSION_ENCRYPTION_KEY", "BRANDING_ADMIN_TOKEN"]) {
     expect(vars).toContainEqual({ key, isSecret: true, value: expect.stringMatching(/^[a-f0-9]{64}$/) });
   }
 });
+
+it.each(["self-hosted", "cloud"] as const)(
+  "installs Radicale through the shared app pipeline with mailbox auth and domain routing (%s)",
+  async (mode) => {
+    const template = getAppTemplate("radicale")!;
+    listServicesMock.mockResolvedValue([{ id: "svc-radicale", name: "radicale" }]);
+    await installApp(ctx, {
+      templateId: "radicale",
+      ...(mode === "cloud" ? { serverId: "cloud-server", deployTarget: "cloud" as const } : {}),
+      config: { IMAP_HOST: "mail.example.com" },
+      routes: [
+        { service: "radicale", port: 5232, mode: "custom", customDomain: "dav.example.com" },
+      ],
+    });
+    expect(createServiceMock).toHaveBeenCalledOnce();
+    expect(createServiceMock.mock.calls[0]?.[2]).toMatchObject({
+      name: "radicale",
+      image: template.services![0]!.image,
+      commandArgv: template.services![0]!.commandArgv,
+      advanced: { entrypoint: template.services![0]!.entrypointArgv },
+      volumes: ["radicale_data:/var/lib/radicale"],
+      ports: [],
+      publicEndpoints: [{ port: 5232, domainType: "custom", customDomain: "dav.example.com" }],
+    });
+    expect(setEnvMock.mock.calls.find((call) => call[2] === "svc-radicale")?.[3].vars).toEqual([
+      { key: "IMAP_HOST", value: "mail.example.com", isSecret: false },
+    ]);
+  },
+);
 
 it.each(["self-hosted", "cloud"] as const)(
   "installs WordPress from its official image with runtime setup and encrypted credentials (%s)",
@@ -612,4 +647,97 @@ it("installs PostgreSQL with a fixed pgAdmin port and no hostname or Cloud requi
   });
   expect(payloadFor("postgres")).toMatchObject({ exposed: false, publicEndpoints: [], ports: [] });
   expect(requireCloudMock).not.toHaveBeenCalled();
+});
+
+// Validate the real API's uniqueness rule, which a no-op env mock used to miss.
+it("installs Appwrite with every generated credential and matching encrypted copies", async () => {
+  const template = getAppTemplate("appwrite")!;
+  listServicesMock.mockResolvedValue(
+    template.services!.map((s) => ({ id: `svc-${s.name}`, name: s.name })),
+  );
+  await installApp(ctx, { templateId: "appwrite" });
+  const writes = new Map(
+    setEnvMock.mock.calls.map((c) => [
+      c[2],
+      c[3].vars as Array<{ key: string; value: string; isSecret: boolean }>,
+    ]),
+  );
+  const value = (service: string, key: string) =>
+    writes.get(`svc-${service}`)?.find((v) => v.key === key);
+  for (const field of template.configFields!.filter((f) => f.generate)) {
+    expect(value(field.service, field.key)?.value).toMatch(/^[a-f0-9]{64}$/);
+  }
+  const password = value("postgresql", "POSTGRES_PASSWORD")!.value;
+  for (const service of [
+    "appwrite",
+    "appwrite-worker",
+    "appwrite-scheduler",
+    "appwrite-realtime",
+  ]) {
+    expect(value(service, "_APP_DB_PASS")).toEqual({
+      key: "_APP_DB_PASS",
+      value: password,
+      isSecret: true,
+    });
+    expect(value(service, "_APP_OPENSSL_KEY_V1")?.value).toBe(
+      value("appwrite", "OPENSHIP_ENCRYPTION_KEY")!.value,
+    );
+  }
+});
+
+it("deduplicates an interpolated secret also declared as a generated config field", async () => {
+  const template = structuredClone(getAppTemplate("appwrite")!);
+  template.id = "test-secret-alias";
+  template.services!.find(
+    (s) => s.name === "appwrite",
+  )!.environment!.OPENSHIP_ADMIN_PASSWORD =
+    "{{config:OPENSHIP_ADMIN_PASSWORD}}";
+  customTemplateMock.mockResolvedValue({ template });
+  listServicesMock.mockResolvedValue(
+    template.services!.map((s) => ({ id: `svc-${s.name}`, name: s.name })),
+  );
+  await installApp(ctx, { templateId: template.id });
+  const vars = setEnvMock.mock.calls.find((c) => c[2] === "svc-appwrite")![3]
+    .vars;
+  expect(
+    vars.filter((v: { key: string }) => v.key === "OPENSHIP_ADMIN_PASSWORD"),
+  ).toHaveLength(1);
+});
+
+function templateWithConfigPorts() {
+  const template = structuredClone(getAppTemplate("convex")!);
+  template.id = "config-ports-test";
+  template.configFields = [
+    { key: "HOST_PORT", service: "backend", label: "Host port", default: "8181" },
+    { key: "HTTP_PORT", service: "backend", label: "Container port", default: "8080" },
+  ];
+  template.services!.find(service => service.name === "backend")!.ports = ["{{config:HOST_PORT}}:{{config:HTTP_PORT}}/tcp"];
+  customTemplateMock.mockResolvedValue({ template });
+  return template;
+}
+
+it("substitutes port defaults before validating routes and preserves the cached template", async () => {
+  const template = templateWithConfigPorts();
+  await installApp(ctx, { templateId: template.id, routes: [{ service: "backend", port: 8080, mode: "port" }] });
+  expect(payloadFor("backend")?.ports).toEqual(["0.0.0.0:8181:8080/tcp"]);
+  expect(template.services![0]!.ports).toEqual(["{{config:HOST_PORT}}:{{config:HTTP_PORT}}/tcp"]);
+});
+
+it("uses supplied port values for both route validation and service creation", async () => {
+  const template = templateWithConfigPorts();
+  await installApp(ctx, {
+    templateId: template.id, config: { HOST_PORT: "9191", HTTP_PORT: "9090" },
+    routes: [{ service: "backend", port: 9090, mode: "port" }],
+  });
+  expect(payloadFor("backend")?.ports).toEqual(["0.0.0.0:9191:9090/tcp"]);
+});
+
+it("uses resolved authored ports when undoing port-only access on an adopted draft", async () => {
+  const template = templateWithConfigPorts();
+  draftMock.mockResolvedValue({ id: "p1", slug: "draft", name: "Draft" });
+  listServicesMock.mockResolvedValue(template.services!.map(service => ({ id: `svc-${service.name}`, name: service.name, ports: service.name === "backend" ? ["0.0.0.0:8181:8080/tcp"] : [] })));
+  await installApp(ctx, { templateId: template.id, routes: [{ service: "backend", port: 8080, mode: "custom", customDomain: "ports.example.com" }] });
+  expect(updateServiceMock).toHaveBeenCalledWith(ctx, "p1", "svc-backend", expect.objectContaining({ ports: ["8181:8080/tcp"] }));
+  expect(createServiceMock).not.toHaveBeenCalled();
+  expect(setEnvMock).not.toHaveBeenCalled();
 });

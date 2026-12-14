@@ -52,7 +52,15 @@ const IMAGE_BRAND: Record<string, string> = {
   varnish: "varnish",
   grafana: "grafana",
   prometheus: "prometheus",
-  loki: "grafana",
+  loki: "loki",
+  alertmanager: "alertmanager",
+  "victoria-metrics": "victoriametrics",
+  beszel: "beszel",
+  listmonk: "listmonk",
+  appwrite: "appwrite",
+  pgadmin4: "pgadmin4",
+  "opentelemetry-collector-contrib": "opentelemetry",
+  "otel-collector": "opentelemetry",
   n8n: "n8n",
   supabase: "supabase",
   keycloak: "keycloak",
@@ -84,22 +92,41 @@ const IMAGE_BRAND: Record<string, string> = {
   "uptime-kuma": "uptimekuma",
 };
 
-/** Role fallbacks, keyed by what the NAME suggests when the image is unknown. */
-const NAME_ROLE: Array<{ re: RegExp; icon: IconName }> = [
-  { re: /(^|[-_])(db|database|postgres|pg|mysql|maria|mongo|sql)([-_]|$)/i, icon: "database" },
-  { re: /(^|[-_])(cache|redis|valkey|memcache)([-_]|$)/i, icon: "database" },
-  { re: /(^|[-_])(search|index|elastic|meili|typesense)([-_]|$)/i, icon: "search" },
-  { re: /(^|[-_])(queue|worker|jobs?|cron|scheduler|consumer)([-_]|$)/i, icon: "workflow" },
-  { re: /(^|[-_])(mail|smtp|mailer)([-_]|$)/i, icon: "mail" },
-  { re: /(^|[-_])(api|backend|server|gateway)([-_]|$)/i, icon: "server" },
-  { re: /(^|[-_])(web|www|site|frontend|dashboard|app|ui)([-_]|$)/i, icon: "globe" },
-];
+/** Shared presentation hints for fallback icons and topology colors. */
+const NAME_ROLE = [
+  {
+    role: "database",
+    icon: "database",
+    re: /(^|[-_])(db|database|postgres|pg|mysql|maria|mongo|sql)([-_]|$)/i,
+  },
+  { role: "cache", icon: "database", re: /(^|[-_])(cache|redis|valkey|memcache)([-_]|$)/i },
+  {
+    role: "search",
+    icon: "search",
+    re: /(^|[-_])(search|index|elastic|elasticsearch|opensearch|meili|meilisearch|typesense)([-_]|$)/i,
+  },
+  { role: "scheduler", icon: "workflow", re: /(^|[-_])(cron|scheduler)([-_]|$)/i },
+  { role: "worker", icon: "workflow", re: /(^|[-_])(worker|jobs?|consumer)([-_]|$)/i },
+  { role: "queue", icon: "workflow", re: /(^|[-_])(queue|rabbitmq|kafka|nats)([-_]|$)/i },
+  { role: "mail", icon: "mail", re: /(^|[-_])(mail|smtp|mailer|mailhog)([-_]|$)/i },
+  { role: "api", icon: "server", re: /(^|[-_])(api|backend|server|gateway)([-_]|$)/i },
+  { role: "dashboard", icon: "globe", re: /(^|[-_])(dashboard|grafana|metabase)([-_]|$)/i },
+  { role: "storage", icon: "hard-drive", re: /(^|[-_])(storage|minio)([-_]|$)/i },
+  { role: "web", icon: "globe", re: /(^|[-_])(web|www|site|frontend|app|ui)([-_]|$)/i },
+] as const satisfies readonly { role: string; icon: IconName; re: RegExp }[];
 
 /** The image's bare repo name: `ghcr.io/oblien/openship-api:0.3.0` → `openship-api`. */
 function imageName(image: string | null | undefined): string {
   if (!image) return "";
   const noTag = image.split("@")[0]!.replace(/:[^/:]+$/, "");
   return (noTag.split("/").pop() ?? "").toLowerCase();
+}
+
+export function serviceRole(name: string, image?: string | null) {
+  const named = NAME_ROLE.find(({ re }) => re.test(name));
+  if (named || !image) return named;
+  const repo = imageName(image);
+  return NAME_ROLE.find(({ re }) => re.test(repo));
 }
 
 /** simpleicons slug for this image, or null when we don't recognize it. */
@@ -126,8 +153,8 @@ export function ServiceIcon({
   };
   className?: string;
 }) {
-  const roleIcon = NAME_ROLE.find((r) => r.re.test(service.name))?.icon ??
-    (service.exposed ? "globe" : "window");
+  const roleIcon =
+    serviceRole(service.name, service.image)?.icon ?? (service.exposed ? "globe" : "window");
   const brand = brandSlugForImage(service.image);
   if (brand) {
     return <AppLogo slug={brand} className={className} icon={roleIcon} />;

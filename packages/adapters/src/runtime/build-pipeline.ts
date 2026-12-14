@@ -11,6 +11,7 @@
  * instance flows from build.service.ts → adapter → pipeline → deploy.
  */
 
+import { BuildLogRedactor, buildSecretValues } from "./build-log-redactor";
 import { buildEnvironmentPreflight } from "./build-env-preflight";
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import type { BuildConfig, BuildStep, LogEntry, LogCallback } from "../types";
@@ -20,6 +21,7 @@ import {
   injectGitToken,
   assembleGitClone,
   gitShellCommand,
+  exactCommitFetchArgs,
   GIT_SUBMODULE_UPDATE_ARGS,
 } from "./git-clone";
 import { materializeGitSsh, shellGitSshWriter, type GitSshMaterial } from "./git-ssh-material";
@@ -44,19 +46,31 @@ export {
  * build / deploy) and plain log lines. Every runtime emits through this
  * instead of constructing raw LogEntry objects.
  */
-export class BuildLogger {
+export class BuildLogger<Step extends string = BuildStep> {
   private cacheLines = new Map<string, string>();
   private cacheSteps = new Set<string>();
   private cacheHits = new Set<string>();
   private cacheFinished = new Set<string>();
+  private readonly redactor: BuildLogRedactor<Step>;
   constructor(
-    private readonly onLog?: LogCallback,
+    onLog?: LogCallback<Step>,
     private readonly onBuildOutput?: (data: string, streamId: string) => void,
-  ) {}
+  ) { this.redactor = new BuildLogRedactor(onLog); }
+
+  /** Register resolved values before running any customer command. */
+  protectSecrets(values: readonly string[]): void { this.redactor.protect(values); }
+  protectBuild(config: BuildConfig): void { this.protectSecrets(buildSecretValues(config)); }
+  redact(message: string): string { return this.redactor.text(message); }
+  /** Mask before shortening: truncation must not expose a credential prefix. */
+  errorMessage(error: unknown): string {
+    return safeErrorMessage(this.redact(error instanceof Error ? error.message : String(error)));
+  }
+  flush(): void { this.redactor.flush(); }
 
   /** Observe command output before rendering, without emitting another log entry. */
-  observeBuildOutput(data: string, streamId = "default"): void {
-    const lines = ((this.cacheLines.get(streamId) ?? "") + data).split(/\r?\n/);
+  observeBuildOutput(data: string | Uint8Array, streamId = "default"): string {
+    const bytes = Buffer.from(data);
+    const lines = ((this.cacheLines.get(streamId) ?? "") + bytes.toString("utf8")).split(/\r?\n/);
     this.cacheLines.set(streamId, (lines.pop() ?? "").slice(-8192));
     for (const line of lines) {
       const step = line.match(/^#(\d+)\s/);
@@ -66,7 +80,14 @@ export class BuildLogger {
       if (/^#\d+ CACHED/.test(line)) this.cacheHits.add(id);
       if (/^#\d+ DONE/.test(line)) this.cacheFinished.add(id);
     }
-    this.onBuildOutput?.(data, streamId);
+    const safe = this.redactor.output(bytes, `observer:${streamId}`, message => this.onBuildOutput?.(message, streamId));
+    this.onBuildOutput?.(safe, streamId);
+    return safe;
+  }
+
+  /** Filter BuildKit fragments before the renderer adds per-line prefixes. */
+  redactBuildOutput(data: Uint8Array, streamId: string): string {
+    return this.redactor.output(data, `render:${streamId}`);
   }
 
   cacheSummary(): string | undefined {
@@ -80,14 +101,14 @@ export class BuildLogger {
   log(
     message: string,
     level: LogEntry["level"] = "info",
-    meta?: Pick<LogEntry, "serviceName" | "serviceId" | "resourceIssue">,
+    meta?: Pick<LogEntry, "serviceName" | "serviceId" | "resourceIssue" | "phaseTiming">,
   ): void {
-    this.onLog?.({ timestamp: new Date().toISOString(), message, level, ...meta });
+    this.redactor.write({ timestamp: new Date().toISOString(), message, level, ...meta });
   }
 
   /** Emit a step lifecycle event (running / completed / failed / skipped). */
-  step(step: BuildStep, status: NonNullable<LogEntry["stepStatus"]>, message: string): void {
-    this.onLog?.({
+  step(step: Step, status: NonNullable<LogEntry["stepStatus"]>, message: string): void {
+    this.redactor.write({
       timestamp: new Date().toISOString(),
       message,
       level: status === "failed" ? "error" : "info",
@@ -100,21 +121,21 @@ export class BuildLogger {
    * Run a step: emit running → execute → emit completed/failed.
    * Throws on failure so the caller can handle it.
    */
-  async runStep(step: BuildStep, label: string, fn: () => Promise<void>): Promise<void> {
+  async runStep(step: Step, label: string, fn: () => Promise<void>): Promise<void> {
     this.step(step, "running", label);
     try {
       await fn();
       this.step(step, "completed", `${label} - done`);
     } catch (err) {
-      const msg = safeErrorMessage(err);
+      const msg = this.errorMessage(err);
       this.step(step, "failed", `${label} - ${msg}`);
       throw err;
     }
   }
 
   /** Get the underlying callback for passing to exec / stream functions. */
-  get callback(): LogCallback {
-    return (entry) => this.onLog?.(entry);
+  get callback(): LogCallback<Step> {
+    return (entry) => this.redactor.write(entry);
   }
 }
 
@@ -251,6 +272,7 @@ export async function runBuildPipeline(
   config: BuildConfig,
   logger: BuildLogger,
 ): Promise<BuildPipelineResult> {
+  logger.protectBuild(config);
   // Initialized here so the catch below always has a baseline (covers a
   // failure during prepare). RESET after prepare so the reported build
   // duration excludes one-time server provisioning.
@@ -335,6 +357,7 @@ export async function runBuildPipeline(
           const gitInvocation = assembleGitClone({
             repoUrl: config.repoUrl,
             gitToken: config.gitToken,
+            gitTokenIdentity: config.gitTokenIdentity,
             gitTokenRepositories: config.gitTokenRepositories,
             gitCredentialHelperPath: config.gitCredentialHelperPath,
             ssh: sshMaterial,
@@ -346,8 +369,8 @@ export async function runBuildPipeline(
             if (config.commitSha) {
               // Depth 50 strikes a balance: deep enough to reach the
               // commit for the vast majority of rollbacks, but still
-              // far cheaper than a full history fetch. Older rollback
-              // targets fall through to the unshallow fallback below.
+              // far cheaper than a full history fetch. Other commits are
+              // fetched by ID, with the unshallow fallback below.
               await exec(
                 gitShellCommand(
                   gitInvocation,
@@ -361,13 +384,24 @@ export async function runBuildPipeline(
                 () => { /* diagnostics-ignore: A nonzero file/commit presence probe selects the existing fetch fallback; actual fetch failures are reported. */ return false; },
               );
               if (!commitPresent) {
-                logger.log(
-                  `Commit ${config.commitSha} is not in the depth-50 clone; fetching full history before checkout.`,
-                  "warn",
-                );
-                await exec(
-                  `cd ${sq(env.projectDir)} && ${gitShellCommand(gitInvocation, "fetch --progress --unshallow")}`,
-                );
+                const fetchArgs = exactCommitFetchArgs(config.commitSha);
+                const fetched =
+                  !!fetchArgs &&
+                  (await exec(
+                    `cd ${sq(env.projectDir)} && ${gitShellCommand(gitInvocation, fetchArgs.join(" "))}`,
+                  ).then(
+                    () => true,
+                    () => { /* diagnostics-ignore: Not every Git host serves a commit by ID; full history is the existing fallback and reports its own failure. */ return false; },
+                  ));
+                if (!fetched) {
+                  logger.log(
+                    `Commit ${config.commitSha} is not in the depth-50 clone; fetching full history before checkout.`,
+                    "warn",
+                  );
+                  await exec(
+                    `cd ${sq(env.projectDir)} && ${gitShellCommand(gitInvocation, "fetch --progress --unshallow")}`,
+                  );
+                }
               }
               await exec(
                 `cd ${sq(env.projectDir)} && ${gitShellCommand(
@@ -463,16 +497,18 @@ export async function runBuildPipeline(
 
     return { status: "deploying", durationMs };
   } catch (err) {
-    observeCaughtError(err, "adapters/runtime/build-pipeline");
+    observeCaughtError(new Error(logger.errorMessage(err)), "adapters/runtime/build-pipeline");
     const durationMs = Date.now() - startTime;
     // A cancel is not a failure — report it distinctly so the caller marks the
     // deployment "cancelled" (not "failed") and doesn't roll it into onFailure.
     if (err instanceof BuildCancelledError) {
       return { status: "cancelled", durationMs, errorMessage: err.message };
     }
-    const errorMessage = safeErrorMessage(err);
+    const errorMessage = logger.errorMessage(err);
 
     return { status: "failed", failedStep: currentStep, durationMs, errorMessage };
+  } finally {
+    logger.flush();
   }
 }
 

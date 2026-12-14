@@ -1,5 +1,7 @@
 /** HTTP input, status, and cookie adapters for shared GitHub operations. */
+import { readOptionalJsonBody } from "../../lib/request-body";
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
+import { GitHubDisconnectInput, parseInput } from "@repo/contracts";
 import type { Context } from "hono";
 import { env, runtimeTarget } from "@repo/platform/engine/config/env";
 import { auth } from "@repo/platform/engine/lib/auth";
@@ -11,6 +13,10 @@ import type { RepoListParams } from "@repo/platform/engine/modules/github/repo-l
 const ops = () => getPlatformKernel().github;
 const call = (c: Context) => operationContext(c);
 const repo = (c: Context) => ({ owner: c.req.param("owner")!, repo: c.req.param("repo")! });
+export async function publishChange(c: Context) {
+  const data = await operationData(c, ops().publishChange(call(c), { ...await c.req.json(), ...repo(c) }));
+  return c.json({ data }, 200);
+}
 export async function getStatus(c: Context) {
   const data = await operationData(
     c,
@@ -32,7 +38,7 @@ export async function getLocalStatus(c: Context) {
 }
 export async function connect(c: Context) {
   
-  const data = await operationData(c, ops().connect(call(c), await c.req.json().catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "api/modules/github/github.controller"); return ({}); })));
+  const data = await operationData(c, ops().connect(call(c), await readOptionalJsonBody(c)));
   return c.json(data, 200);
 }
 export async function claimInstallation(c: Context) {
@@ -46,8 +52,12 @@ export async function setInstanceToken(c: Context) {
   return c.json(data, 200);
 }
 export async function disconnect(c: Context) {
-  const body = await c.req.json().catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "api/modules/github/github.controller"); return ({}); });
-  const data = await operationData(c, ops().disconnect(call(c), { source: body.source ?? c.req.query("source") }));
+  const body = await readOptionalJsonBody<{ source?: unknown }>(c);
+  // Preserve the legacy query option without hiding an invalid JSON value.
+  const input = body && typeof body === "object" && !Array.isArray(body)
+    ? { ...body, source: body.source ?? c.req.query("source") }
+    : body;
+  const data = await operationData(c, ops().disconnect(call(c), parseInput(GitHubDisconnectInput, input)));
   return c.json(data, 200);
 }
 export async function listRepos(c: Context) {
@@ -62,7 +72,7 @@ export async function listOrgRepos(c: Context) {
 }
 export async function getRepo(c: Context) {
   
-  const data = await operationData(c, ops().getRepo(call(c), { ...repo(c), branches: c.req.query("branches") === "true" }));
+  const data = await operationData(c, ops().getRepo(call(c), { ...repo(c), serverId: c.req.query("serverId"), branches: c.req.query("branches") === "true" }));
   return c.json({ data }, 200);
 }
 export async function createRepo(c: Context) {
@@ -78,6 +88,7 @@ export async function deleteRepo(c: Context) {
 export async function listBranches(c: Context) {
   const data = await operationData(c, ops().listBranches(call(c), {
     ...repo(c),
+    serverId: c.req.query("serverId"),
     page: Number(c.req.query("page") ?? 1),
   }));
   return c.json(data, 200);
@@ -89,22 +100,22 @@ export async function getCloneToken(c: Context) {
 }
 export async function detectStack(c: Context) {
   
-  const data = await operationData(c, ops().detectStack(call(c), { ...repo(c), branch: c.req.query("branch"), composePath: c.req.query("composePath") }));
+  const data = await operationData(c, ops().detectStack(call(c), { ...repo(c), serverId: c.req.query("serverId"), branch: c.req.query("branch"), composePath: c.req.query("composePath") }));
   return c.json({ data }, 200);
 }
 export async function listFiles(c: Context) {
   
-  const data = await operationData(c, ops().listFiles(call(c), { ...repo(c), branch: c.req.query("branch"), path: c.req.query("path") }));
+  const data = await operationData(c, ops().listFiles(call(c), { ...repo(c), serverId: c.req.query("serverId"), branch: c.req.query("branch"), path: c.req.query("path") }));
   return c.json({ data }, 200);
 }
 export async function listTree(c: Context) {
   
-  const data = await operationData(c, ops().listTree(call(c), { ...repo(c), branch: c.req.query("branch") }));
+  const data = await operationData(c, ops().listTree(call(c), { ...repo(c), serverId: c.req.query("serverId"), branch: c.req.query("branch") }));
   return c.json({ data }, 200);
 }
 export async function getFile(c: Context) {
   
-  const data = await operationData(c, ops().getFile(call(c), { ...repo(c), branch: c.req.query("branch"), file: c.req.query("file")! }));
+  const data = await operationData(c, ops().getFile(call(c), { ...repo(c), serverId: c.req.query("serverId"), branch: c.req.query("branch"), file: c.req.query("file")! }));
   return c.json({ data }, 200);
 }
 export async function listWebhooks(c: Context) {

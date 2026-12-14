@@ -11,19 +11,21 @@
 import { diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
 import {
   DockerRuntime,
+  collectComponentImages,
   DEFAULT_BUILD_CACHE_KEEP_BYTES,
   getPlatform,
   type BuildCachePruneOptions,
   type BuildCachePruneResult,
 } from "@repo/adapters";
 import { repos, withAdvisoryLock, type Project, type Server } from "@repo/db";
-import { AppError, safeErrorMessage } from "@repo/core";
+import { AppError, safeErrorMessage, isHostedTarget } from "@repo/core";
 import { createServerDockerRuntime } from "@repo/platform/engine/lib/deployment-runtime";
 import { withKeyedMutex } from "@repo/platform/engine/lib/provision-lock";
 import { resolveProjectDeployTarget } from "@repo/platform/engine/modules/projects/project-deploy-target";
 import { env } from "../../config/env";
 
-/** Retention target; active build records and application storage can exceed it. */
+/** Native Docker Engine retention target; managed project caches use the disk-relative budget.
+ * Active build records and application storage can exceed it. */
 export const AUTOMATIC_BUILD_CACHE_KEEP_BYTES = DEFAULT_BUILD_CACHE_KEEP_BYTES;
 
 export interface BuildCacheTarget {
@@ -54,7 +56,7 @@ export interface BuildCacheGcDependencies {
   ): Promise<Pick<Server, "id" | "isLocal"> | undefined>;
   resolveProjectTarget(
     project: CacheProject,
-  ): Promise<{ deployTarget: "local" | "server" | "cloud" | "cluster" | null; serverId: string | null }>;
+  ): Promise<{ deployTarget: import("@repo/core").DeployTarget | null; serverId: string | null }>;
   resolveClusterBuildServer?(project: CacheProject): Promise<string>;
   createRuntime(target: BuildCacheTarget): Promise<BuildCacheRuntime>;
   runLocked<T>(targetKey: string, run: () => Promise<T>): Promise<T>;
@@ -151,11 +153,22 @@ async function pruneTarget(
   target: BuildCacheTarget,
   options: BuildCachePruneOptions,
   deps: BuildCacheGcDependencies,
-): Promise<BuildCachePruneResult> {
+): Promise<BuildCachePruneResult & { componentCleanupFailed?: boolean }> {
   return deps.runLocked(target.key, async () => {
     const runtime = await deps.createRuntime(target);
     try {
-      return await runtime.pruneBuildCache(options);
+      const result = await runtime.pruneBuildCache(options);
+      if (options.automaticRetention && !target.workspaceId && runtime instanceof DockerRuntime && runtime.transport.kind !== "cloud") {
+        try {
+          const removed = await collectComponentImages(runtime.docker, repos.deployment.hasRecordedComponentImage);
+          if (removed) console.log(`[build-cache-gc] ${target.key}: retired ${removed} OpenShip component image(s)`);
+        } catch (error) {
+          errorDiagnostics.error("platform/engine/modules/deployments/build-cache-gc",
+            `[build-cache-gc] ${target.key}: component image collection failed`, error);
+          return { ...result, componentCleanupFailed: true };
+        }
+      }
+      return result;
     } finally {
       await runtime.dispose?.();
     }
@@ -168,7 +181,7 @@ export async function clearProjectBuildCache(
   deps: BuildCacheGcDependencies = defaultDependencies,
 ): Promise<BuildCachePruneResult & { target: "local" | "server"; serverId: string | null }> {
   const resolved = await deps.resolveProjectTarget(project);
-  if (resolved.deployTarget === "cloud" || project.workspaceId) {
+  if (isHostedTarget(resolved.deployTarget) || resolved.deployTarget === "cloud" || project.workspaceId) {
     throw new AppError(
       "Cloud build cache is managed by the cloud runtime and cannot be cleared from this host.",
       409,
@@ -246,9 +259,10 @@ export async function runBuildCacheGcSweep(
     try {
       const result = await pruneTarget(
         target,
-        { all: true, keepStorageBytes: AUTOMATIC_BUILD_CACHE_KEEP_BYTES },
+        { all: true, keepStorageBytes: AUTOMATIC_BUILD_CACHE_KEEP_BYTES, automaticRetention: true },
         deps,
       );
+      if (result.componentCleanupFailed) summary.errors++;
       summary.cachesDeleted += result.cachesDeleted.length;
       summary.bytesReclaimed += result.spaceReclaimed;
       if (result.spaceReclaimed > 0) {

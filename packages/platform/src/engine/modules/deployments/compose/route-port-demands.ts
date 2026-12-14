@@ -1,10 +1,7 @@
 import type { Domain, Project, Service, ServiceDeployment } from "@repo/db";
 
 import { resolveServicePort } from "../../../lib/deployable-service";
-import {
-  pickProjectPortOwner,
-  type UpstreamCandidateRow,
-} from "../../../lib/project-service-upstream";
+import { pickProjectPortOwner } from "../../../lib/project-service-upstream";
 import { buildProjectRouteDomains, buildServiceRouteDomains } from "../../../lib/routing-domains";
 import { planCompositeRoute, resolveDomainFanoutRoutes } from "./composite-route";
 
@@ -51,49 +48,27 @@ export function collectComposeRoutePortDemands(opts: {
   };
 
   const domainByHostname = new Map(domainRows.map((row) => [row.hostname.toLowerCase(), row]));
+  // Handing off the vhost must not unpublish the port the operator forwards to.
+  const context = { project, runtimeName, usesManagedRouting, domainByHostname, includeOperatorManaged: true };
   for (const service of services) {
     for (const route of buildServiceRouteDomains({
-      project,
-      service,
-      runtimeName,
-      usesManagedRouting,
-      domainByHostname,
+      ...context, service,
     })) {
       add(service.id, route.targetPort);
     }
   }
 
-  // `pickProjectPortOwner` deliberately requires a container-backed candidate on
-  // live route paths. During planning the new containers do not exist yet, so a
-  // sentinel marks every enabled definition as available while the previous row
-  // contributes any durable host-side mapping the operator may have selected.
   const previousByService = new Map(previousRows.map((row) => [row.serviceId, row]));
-  const plannedRows = new Map<string, UpstreamCandidateRow>(
-    services.map((service) => {
-      const previous = previousByService.get(service.id);
-      return [
-        service.id,
-        {
-          serviceId: service.id,
-          containerId: previous?.containerId ?? `planned:${service.id}`,
-          hostPort: previous?.hostPort,
-          hostPorts: previous?.hostPorts,
-        },
-      ];
-    }),
-  );
   const projectRoutes = buildProjectRouteDomains({
-    project,
-    projectDomains: domainRows,
-    runtimeName,
-    usesManagedRouting,
+    ...context, projectDomains: domainRows,
   });
   for (const route of projectRoutes) {
     if (route.targetPort == null) continue;
     const owner = pickProjectPortOwner({
       port: route.targetPort,
       services,
-      rowByService: plannedRows,
+      rowByService: previousByService,
+      includeUnstarted: true,
       domainRows,
     });
     if (owner) add(owner.serviceId, owner.containerPort);
@@ -107,13 +82,13 @@ export function collectComposeRoutePortDemands(opts: {
   });
   const frontend = composite && services.find(service => service.id === composite.frontendServiceId);
   const hasCompositeHostname = frontend && (projectRoutes.length > 0 || buildServiceRouteDomains({
-    project, service: frontend, runtimeName, usesManagedRouting, domainByHostname,
+    ...context, service: frontend,
   }).length > 0);
   if (composite && hasCompositeHostname) {
     const backend = services.find((service) => service.id === composite.backendServiceId);
     if (backend) add(backend.id, resolveServicePort(backend, project.port));
   }
-  for (const route of resolveDomainFanoutRoutes({ routes: project.compositeRoutes, services, domainByHostname })) {
+  for (const route of resolveDomainFanoutRoutes({ routes: project.compositeRoutes, services, domainByHostname, includeOperatorManaged: true })) {
     for (const { serviceId, port } of [
       { serviceId: route.rootServiceId, port: route.rootPort },
       ...route.locations,

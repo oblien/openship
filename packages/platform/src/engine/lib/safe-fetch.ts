@@ -18,6 +18,7 @@ import { isIP } from "node:net";
 import { SsrfError, resolvePinnedHost } from "./ssrf-guard";
 
 export interface SafeFetchOptions {
+  signal?: AbortSignal | null;
   method?: string;
   headers?: Record<string, string>;
   body?: string;
@@ -31,6 +32,8 @@ export interface SafeFetchOptions {
   /** Max redirects to follow (each hop re-validated). Default 0 (a 3xx is
    *  returned as-is; callers that treat non-2xx as failure thus reject it). */
   maxRedirects?: number;
+  /** Return a cross-origin redirect without following it. */
+  sameOriginRedirectsOnly?: boolean;
   /** Cap the buffered response body. Default 5 MiB. */
   maxBodyBytes?: number;
 }
@@ -70,11 +73,14 @@ export async function safeFetch(
     () => controller.abort(new SsrfError("Request timed out")),
     opts.timeoutMs ?? 10_000,
   );
+  const signal = opts.signal
+    ? AbortSignal.any([controller.signal, opts.signal])
+    : controller.signal;
   try {
-    return await fetchHop(rawUrl, opts, controller.signal);
+    return await fetchHop(rawUrl, opts, signal);
   } catch (error) {
     // node:http wraps signal.reason in AbortError; retain the public error type.
-    controller.signal.throwIfAborted();
+    signal.throwIfAborted();
     throw error;
   } finally {
     clearTimeout(timer);
@@ -175,8 +181,9 @@ async function fetchHop(
     if (location) {
       const nextUrl = new URL(location, url);
       // Never carry credentials across a scheme, hostname, or port boundary.
-      const nextHeaders =
-        nextUrl.origin === url.origin ? opts.headers : stripCredentialHeaders(opts.headers);
+      const sameOrigin = nextUrl.origin === url.origin;
+      if (!sameOrigin && opts.sameOriginRedirectsOnly) return res;
+      const nextHeaders = sameOrigin ? opts.headers : stripCredentialHeaders(opts.headers);
       return fetchHop(
         nextUrl.toString(),
         {

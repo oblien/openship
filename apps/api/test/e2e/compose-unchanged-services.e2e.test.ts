@@ -1,5 +1,7 @@
 import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
 import { BuildLogger, DockerRuntime, type ResourceConfig } from "@repo/adapters";
+import { createShip } from "@repo/sdk/native";
+import { getPlatformKernel } from "@repo/platform/engine/lib/platform";
 import { repos, type Project } from "@repo/db";
 import { resolveRuntimeResources } from "@repo/platform/engine/lib/resources";
 import { projectServicesToDeployableServices } from "@repo/platform/engine/modules/deployments/compose/project-services";
@@ -41,7 +43,7 @@ describeDockerE2E("unchanged Compose database deployments (#986)", () => {
   });
 
   async function stack() {
-    const { organizationId } = await seedOrg();
+    const { userId, organizationId } = await seedOrg();
     const project = await seedProject(organizationId, {
       slug: `compose-986-${crypto.randomUUID().slice(0, 8)}`,
       framework: "docker-compose",
@@ -71,16 +73,21 @@ describeDockerE2E("unchanged Compose database deployments (#986)", () => {
       },
     ];
 
-    async function deploy() {
+    async function deploy(appName = "app", source: "import" | "redeploy" = "import") {
       // Exercise the real shared writes used by ensure, requestBuildAccess,
       // and the worker's frozen snapshot, including the sync AFTER dep creation.
-      await repos.service.syncFromCompose(project.id, parsed, { composeAuthoritative: true });
+      if (source === "redeploy") {
+        await repos.service.reconcileFromCompose(project.id, parsed);
+      } else {
+        await repos.service.syncFromCompose(project.id, parsed, { composeAuthoritative: true });
+      }
       const services = await repos.service.listByProject(project.id);
       const snapshot = projectServicesToDeployableServices(services);
       await repos.service.syncFromCompose(project.id, snapshot, { removeMissing: false });
       const current = (await repos.project.findById(project.id))!;
       const resources = current.resources as ResourceConfig | null;
       const deployment = await seedDeployment(project, {
+        status: "deploying",
         imageRef: "compose",
         containerId: "compose",
         meta: {
@@ -109,11 +116,12 @@ describeDockerE2E("unchanged Compose database deployments (#986)", () => {
         },
       );
       expect(result.status, JSON.stringify(result)).toBe("ready");
+      await repos.deployment.updateStatus(deployment.id, "ready");
       await setActive(project.id, deployment.id);
       const rows = await repos.service.listByDeployment(deployment.id);
       expect(rows).toHaveLength(2);
       const db = rows.find((row) => row.serviceName === "db")!;
-      const app = rows.find((row) => row.serviceName === "app")!;
+      const app = rows.find((row) => row.serviceName === appName)!;
       expect(db.containerId).toBeTruthy();
       expect(app.containerId).toBeTruthy();
       const exec = await runtime.inContainerExecutor(app.containerId!);
@@ -132,8 +140,40 @@ describeDockerE2E("unchanged Compose database deployments (#986)", () => {
       return { result, db, app, exec };
     }
 
-    return { project, parsed, deploy };
+    return { project, userId, parsed, deploy };
   }
+
+  it("saves the Compose worker through the native SDK, then redeploys while the database stays live", async () => {
+    const { project, userId, deploy } = await stack();
+    const first = await deploy();
+    await first.exec.exec(`${DATABASE_COMMAND} -c "CREATE TABLE marker(value text); INSERT INTO marker VALUES ('persists')"`);
+    const user = (await repos.user.findById(userId))!;
+    const ship = createShip({ platform: getPlatformKernel(), identity: {
+      resolve: async () => ({ user: { id: user.id, email: user.email, name: user.name }, sessionId: "settings-local" }),
+    } });
+    const { services } = await ship.scope({ identity: "verified", organizationId: project.organizationId });
+    const worker = await services.get(project.id, first.app.serviceId);
+    await services.sync(project.id, {
+      changed: [{
+        name: worker.name,
+        image: worker.image!,
+        build: worker.build!,
+        environment: { ...worker.environment, VERIFY_SETTINGS: "configured" },
+        volumes: worker.volumes!,
+        dependsOn: worker.dependsOn!,
+        command: worker.command ?? undefined,
+      }],
+      removed: [],
+      expected: { [worker.id]: worker.updatedAt },
+    });
+    expect((await repos.project.findById(project.id))?.activeDeploymentId).toBe(first.app.deploymentId);
+    expect(await runtime.listProjectContainerIds(project.id)).toContain(first.app.containerId);
+    const next = await deploy("app", "redeploy");
+    expect(next.app.containerId).not.toBe(first.app.containerId);
+    expect(next.db.containerId).toBe(first.db.containerId);
+    expect((await next.exec.exec("printenv VERIFY_SETTINGS")).trim()).toBe("configured");
+    expect((await next.exec.exec(`${DATABASE_COMMAND} -c "SELECT value FROM marker"`)).trim()).toBe("persists");
+  });
 
   it("keeps PostgreSQL running while repeatedly replacing only the buildable app", async () => {
     const fixture = await stack();
@@ -167,6 +207,28 @@ describeDockerE2E("unchanged Compose database deployments (#986)", () => {
       expect(await repos.service.listByProject(fixture.project.id)).toHaveLength(2);
       previousAppId = next.app.containerId;
     }
+  });
+
+  it("reaps a removed service after cutover and restores its saved data on reintroduction", async () => {
+    const fixture = await stack();
+    const first = await fixture.deploy();
+    await first.exec.exec("printf survives > /var/lib/postgresql/data/compose-review-marker");
+    const original = structuredClone(fixture.parsed[1]!);
+    fixture.parsed[1] = { ...original, name: "worker", volumes: [] };
+    const next = await fixture.deploy("worker");
+    expect(next.db.containerId).toBe(first.db.containerId);
+    expect(await runtime.listProjectContainerIds(fixture.project.id)).not.toContain(first.app.containerId);
+    expect((await repos.service.listByProject(fixture.project.id)).map(service => service.name).sort()).toEqual(["db", "worker"]);
+    expect(await repos.service.findById(first.app.serviceId)).toMatchObject({ archivedAt: expect.any(Date) });
+    expect(await repos.service.listByDeployment(first.app.deploymentId)).toEqual(expect.arrayContaining([
+      expect.objectContaining({ serviceId: first.app.serviceId, containerId: first.app.containerId }),
+    ]));
+    expect((await runtime.listAllVolumes()).map(volume => volume.name)).toContain(`openship-${fixture.project.slug}-appdata`);
+    fixture.parsed[1] = original;
+    const restored = await fixture.deploy();
+    expect(restored.app.serviceId).toBe(first.app.serviceId);
+    expect((await restored.exec.exec("cat /var/lib/postgresql/data/compose-review-marker")).trim()).toBe("survives");
+    expect(await runtime.listProjectContainerIds(fixture.project.id)).toHaveLength(2);
   });
 
   it("applies a real database configuration change with a clean shutdown and retained data", async () => {

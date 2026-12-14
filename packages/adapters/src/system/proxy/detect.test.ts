@@ -4,6 +4,7 @@ import {
   detectEdgeContainer,
   freeEdgeTargets,
   invalidateEdgeContainer,
+  isOurEdgeContainer,
   probeEdge,
   resolveOurEdgeContainer,
   stopTargetsForStatus,
@@ -384,6 +385,59 @@ describe("freeEdgeTargets", () => {
   });
 });
 
+describe("edge container identity", () => {
+  test.each([
+    ["openship-edge", "custom-edge:latest"],
+    ["my-proxy", "ghcr.io/oblien/openship-edge:0.9.5"],
+    ["my-proxy", "registry.example:5000/team/openship-edge:0.9.5"],
+    ["my-proxy", "ghcr.io/oblien/openship-edge@sha256:abc123"],
+    ["my-proxy", "openship-edge"],
+  ])("recognizes %s running %s", (name, image) => {
+    expect(isOurEdgeContainer(name, image)).toBe(true);
+  });
+
+  test.each([
+    ["openship-edge-demo-app", "0123456789ab"],
+    ["openship-edge-demo-db", "postgres:17"],
+    ["openship-edge-backup", "nginx:latest"],
+    ["my-openship-edge", "nginx:latest"],
+    ["my-proxy", "ghcr.io/example/openship-edge-demo:latest"],
+    ["my-proxy", "ghcr.io/openship-edge/console:latest"],
+    ["my-proxy", "openship-edge:5000/console:latest"],
+  ])("does not identify %s running %s as the edge", (name, image) => {
+    expect(isOurEdgeContainer(name, image)).toBe(false);
+  });
+
+  test("resolves the exact edge name after a newer app with the same prefix", async () => {
+    const executor = makeExecutor([
+      ["docker ps --filter name=openship-edge", "openship-edge-demo-app\nopenship-edge"],
+    ]);
+    expect(await resolveOurEdgeContainer(executor)).toBe("openship-edge");
+  });
+
+  test("reports no running edge when only similarly named apps exist", async () => {
+    const executor = makeExecutor([
+      ["docker ps --filter name=openship-edge", "openship-edge-demo-app"],
+      ["docker ps --format", "openship-edge-demo-app\t0123456789ab"],
+    ]);
+    expect(await resolveOurEdgeContainer(executor)).toBeNull();
+  });
+
+  test("resolves a renamed edge by image after rejecting similarly named apps", async () => {
+    const executor = makeExecutor([
+      ["docker ps --filter name=openship-edge", "openship-edge-demo-app"],
+      [
+        "docker ps --format",
+        [
+          "openship-edge-demo-app\t0123456789ab",
+          "my-proxy\tghcr.io/oblien/openship-edge:0.9.5",
+        ].join("\n"),
+      ],
+    ]);
+    expect(await resolveOurEdgeContainer(executor)).toBe("my-proxy");
+  });
+});
+
 /**
  * The probe is 1–2 `docker ps` shell-outs — over SSH for a remote server — and it
  * sits on read paths that run constantly (every platform construction, every
@@ -501,10 +555,36 @@ describe("detectEdgeContainer", () => {
     ).toMatchObject({ name: "openship-edge", running: false, exists: true });
   });
 
+  test("reads the edge version rather than a newer app with the same name prefix", async () => {
+    const inventory = [
+      "openship-edge-demo-app\t0123456789ab\trunning",
+      "openship-edge-demo-db\tpostgres:17\trunning",
+      "openship-edge\tghcr.io/oblien/openship-edge:0.9.5\trunning",
+    ].join("\n");
+    expect(await detectEdgeContainer(psa(inventory))).toEqual({
+      name: "openship-edge",
+      image: "ghcr.io/oblien/openship-edge:0.9.5",
+      running: true,
+      exists: true,
+    });
+  });
+
   test("matches a container renamed off the default name but running our image", async () => {
     expect(
       await detectEdgeContainer(psa("my-proxy\tghcr.io/oblien/openship-edge:0.5.0\trunning")),
     ).toMatchObject({ name: "my-proxy", running: true, exists: true });
+  });
+
+  test("ignores replacement candidates and rollback containers when selecting routing", async () => {
+    const image = "ghcr.io/oblien/openship-edge:0.9.11";
+    const lines = [
+      `openship-edge-update-fixture-next\t${image}\trunning`,
+      `openship-edge-update-fixture-previous\t${image}\texited`,
+      `openship-edge\t${image}\texited`,
+    ].join("\n");
+    expect(await detectEdgeContainer(psa(lines))).toMatchObject({ name: "openship-edge", running: false });
+    const running = makeExecutor([["docker ps --format", `openship-edge-update-fixture-check\t${image}`]]);
+    expect(await resolveOurEdgeContainer(running)).toBeNull();
   });
 
   test("reports absent when only foreign containers exist", async () => {

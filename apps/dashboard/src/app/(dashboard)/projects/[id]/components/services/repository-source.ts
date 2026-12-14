@@ -1,5 +1,5 @@
 import type { RepositorySource } from "@/components/github/RepositoryPathBrowser";
-import { normalizeProjectRootDirectory } from "@repo/core";
+import { DEFAULT_GIT_PROVIDER, normalizeProjectRootDirectory, gitProviderDefinition } from "@repo/core";
 
 export interface ServiceRepositorySource extends RepositorySource {
   /** Existing Compose contexts are relative to this project directory. */
@@ -10,6 +10,7 @@ export function serviceRepositorySource(project: {
   gitOwner?: string | null;
   gitRepo?: string | null;
   gitBranch?: string | null;
+  serverId?: string | null;
   gitProvider?: string | null;
   rootDirectory?: string | null;
   options?: { rootDirectory?: unknown };
@@ -18,13 +19,15 @@ export function serviceRepositorySource(project: {
     !project.gitOwner ||
     !project.gitRepo ||
     project.gitOwner === "local" ||
-    (project.gitProvider && project.gitProvider !== "github")
+    !gitProviderDefinition(project.gitProvider)
   )
     return null;
   return {
+    provider: project.gitProvider ?? DEFAULT_GIT_PROVIDER,
     owner: project.gitOwner,
     repo: project.gitRepo,
     branch: project.gitBranch || undefined,
+    serverId: project.serverId ?? undefined,
     projectDirectory:
       project.rootDirectory ??
       (typeof project.options?.rootDirectory === "string" ? project.options.rootDirectory : "."),

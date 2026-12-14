@@ -1,4 +1,10 @@
 import type { BaseImageReceipt } from "@repo/core";
+import type { BuildConfig } from "../types";
+
+/** Only a whole-file refresh can rewrite the shared Dockerfile to record digests. */
+export function shouldPinDockerfileBaseImages(config: Pick<BuildConfig, "refreshBaseImages" | "buildTarget">): boolean {
+  return config.refreshBaseImages === true && !config.buildTarget;
+}
 
 const digestPattern = /^sha256:[a-f0-9]{64}$/;
 const literalImageRef = (ref: string) =>

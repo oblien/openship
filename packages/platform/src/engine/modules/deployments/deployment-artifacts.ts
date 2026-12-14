@@ -19,6 +19,19 @@ export function replaysFrozenDeployment(dep: { trigger?: string | null; meta?: u
   );
 }
 
+export function carriesAttachedInfrastructure(
+  dep: { trigger?: string | null; meta?: unknown },
+  snapshot: {
+    roleConfiguration?: unknown;
+    targetServiceIds?: readonly string[];
+  },
+) {
+  return (
+    replaysFrozenDeployment(dep) ||
+    (!!snapshot.roleConfiguration && !snapshot.targetServiceIds?.length)
+  );
+}
+
 export function deploymentArtifacts(meta: unknown): DeploymentArtifacts | undefined {
   const value = (meta as { completedBuildArtifacts?: DeploymentArtifacts } | null)
     ?.completedBuildArtifacts;

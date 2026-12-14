@@ -11,7 +11,7 @@ import { Toggle } from "@/components/project-settings/ServerSideSwitch";
 import { useOptionalDeployment } from "@/context/DeploymentContext";
 import { usePlatform } from "@/context/PlatformContext";
 import { getPublicEndpointHosts, getRecommendedSingleAppBuildImage, workloadOf, type PublicEndpoint } from "@/context/deployment/types";
-import { getRuntimeVersionPolicy, supportsBuildImageOverride, supportsRuntimeImageOverride, runtimeProjectUpdate, runtimeNeedsInstall, getRuntimeImage, STACKS, type StackId, type WorkloadType } from "@repo/core";
+import { isProviderManagedRelease, managedHostingKind, getRuntimeVersionPolicy, supportsBuildImageOverride, supportsRuntimeImageOverride, supportsRuntimeInstallCommand, runtimeProjectUpdate, runtimeNeedsInstall, getRuntimeImage, STACKS, type StackId, type WorkloadType } from "@repo/core";
 import { CustomSelect } from "@/components/ui/CustomSelect";
 import { useI18n, interpolate } from "@/components/i18n-provider";
 import { CommandEnvironmentNotice } from "./CommandEnvironmentNotice";
@@ -30,7 +30,10 @@ interface InputField {
 }
 
 interface BuildSettingsProps {
+  /** Saved app settings use the same fields without draft environment or route editors. */
+  surface?: "deploy" | "settings";
   allowWorker?: boolean;
+  monorepoApp?: boolean;
   variant?: "deploy" | "import";
   mode?: "simple" | "advanced";
   buildData?: any;
@@ -38,27 +41,32 @@ interface BuildSettingsProps {
   loading?: { [key: string]: boolean };
   buildConfig?: any;
   updateOptions?: (options: any) => void;
+  updateConfig?: (config: any) => void;
 }
 
 const BuildSettings: React.FC<BuildSettingsProps> = ({
+  surface = "deploy",
   mode = "simple",
   allowWorker = true,
+  monorepoApp = false,
   buildData: externalBuildData,
   onSave,
   loading = {},
   buildConfig,
-  updateOptions: externalUpdateOptions
+  updateOptions: externalUpdateOptions,
+  updateConfig: externalUpdateConfig,
 }) => {
   const deploymentContext = useOptionalDeployment();
-  const fallbackContext = { config: buildConfig || {}, updateOptions: externalUpdateOptions || (() => {}), updateConfig: () => {} };
+  const fallbackContext = { config: buildConfig || {}, updateOptions: externalUpdateOptions || (() => {}), updateConfig: externalUpdateConfig || (() => {}) };
   const resolvedContext = mode === 'simple'
-    ? (deploymentContext ?? fallbackContext)
+    ? (buildConfig ? fallbackContext : deploymentContext ?? fallbackContext)
     : fallbackContext;
   const { config, updateOptions, updateConfig } = resolvedContext;
   const { baseDomain } = usePlatform();
   const { t } = useI18n();
   const bs = t.importProject.buildSettings;
   const runtimePolicy = getRuntimeVersionPolicy(config?.framework);
+  const managedHosting = isProviderManagedRelease(config ?? {});
 
   const fieldPrefix = useId();
 
@@ -69,7 +77,8 @@ const BuildSettings: React.FC<BuildSettingsProps> = ({
   const [runtimeError, setRuntimeError] = useState<string | null>(null);
 
   const buildData = mode === 'advanced' ? externalBuildData : config?.options;
-  const needsBuild = config?.framework !== "node" && config?.framework !== "static";
+  const needsBuild = managedHosting || (config?.framework !== "node" && config?.framework !== "static");
+  const workerBundle = config?.cloudflareRelease?.kind === "node";
 
   const hasBuild = buildData?.hasBuild !== false;
   const hasServer = !!buildData?.hasServer;
@@ -77,6 +86,7 @@ const BuildSettings: React.FC<BuildSettingsProps> = ({
   // no port and gets no route, so it needs the Start command yet none of the
   // port/endpoint UI. Selecting it syncs the legacy hasServer boolean (web only).
   const workload = workloadOf(buildData ?? {});
+  const fixedWorkload = managedHosting && (surface === "settings" || !!config?.projectId);
   const setWorkload = (w: WorkloadType) =>
     updateOptions?.({ workloadType: w, hasServer: w === "web" });
   const workloadOptions: { value: WorkloadType; label: string }[] = [
@@ -87,7 +97,7 @@ const BuildSettings: React.FC<BuildSettingsProps> = ({
   // Only a host the config actually names. The old fallback labelled the port
   // field "Port for <projectName>.<baseDomain>" for a config with no chosen
   // route at all — a hostname nobody created.
-  const servingEndpoints: PublicEndpoint[] = (config?.publicEndpoints ?? []).filter(
+  const servingEndpoints: PublicEndpoint[] = managedHosting ? [] : (config?.publicEndpoints ?? []).filter(
     (endpoint: PublicEndpoint) => !endpoint.redirectTo,
   );
   const primaryEndpointHost = getPublicEndpointHosts(servingEndpoints, baseDomain)[0] ?? "";
@@ -98,7 +108,7 @@ const BuildSettings: React.FC<BuildSettingsProps> = ({
     packageManager: config?.packageManager || "npm",
     buildImage: config?.buildImage || "",
   });
-  const primaryPortLabel = primaryEndpointHost
+  const primaryPortLabel = surface === "settings" ? bs.productionPort : primaryEndpointHost
     ? (
       <>
         {bs.portForPrefix} <span className="text-foreground font-semibold">{primaryEndpointHost}</span>
@@ -125,6 +135,8 @@ const BuildSettings: React.FC<BuildSettingsProps> = ({
         type: 'text' as const,
         icon: <UiIcon name="terminal" className="size-4" />
       },
+    ] : []),
+    ...(needsBuild && !workerBundle ? [
       {
         key: 'outputDirectory',
         label: bs.outputDirectoryLabel,
@@ -137,7 +149,22 @@ const BuildSettings: React.FC<BuildSettingsProps> = ({
   ];
 
   // ── Advanced fields (hidden behind toggle) ───────────────────────
+  const runtimeImageSupported = supportsRuntimeImageOverride({ ...config, workloadType: workload });
+  const canInstallRuntimeTools = supportsRuntimeInstallCommand({
+    ...config,
+    projectType: monorepoApp ? "app" : config.projectType,
+    workloadType: workload,
+  });
   const advancedFields: InputField[] = [
+    ...(canInstallRuntimeTools ? [{
+      key: 'runtimeInstallCommand',
+      label: bs.runtimeInstallCommandLabel,
+      placeholder: '',
+      description: bs.runtimeInstallCommandDesc,
+      type: 'text' as const,
+      optional: true,
+      icon: <UiIcon name="terminal" className="size-4" />,
+    }] : []),
     {
       key: 'rootDirectory',
       label: bs.sourceFolderLabel,
@@ -147,7 +174,7 @@ const BuildSettings: React.FC<BuildSettingsProps> = ({
       optional: true,
       icon: <UiIcon name="folder-out" className="size-4" />
     },
-    ...(needsBuild ? [
+    ...(needsBuild && !managedHosting ? [
       {
         key: 'productionPaths',
         label: bs.productionPathsLabel,
@@ -194,7 +221,6 @@ const BuildSettings: React.FC<BuildSettingsProps> = ({
     icon: <UiIcon name="select" className="size-4" />,
     source: 'config',
   };
-  const runtimeImageSupported = supportsRuntimeImageOverride({ ...config, workloadType: workload });
   const hasRuntimeOverrides = config?.runtimeVersion != null || config?.runtimeImage != null;
   const runtimeImageField: InputField = {
     key: 'runtimeImage',
@@ -242,7 +268,7 @@ const BuildSettings: React.FC<BuildSettingsProps> = ({
 
   const handleChange = (field: InputField, value: string) => {
     if (mode === 'simple' && updateOptions) {
-      if (field.key === 'productionPort' && config?.options?.hasServer && updateConfig) {
+      if (surface === "deploy" && field.key === 'productionPort' && config?.options?.hasServer && updateConfig) {
         const primaryEndpoint = servingEndpoints[0];
         updateConfig({
           productionPortTouched: true,
@@ -365,7 +391,7 @@ const BuildSettings: React.FC<BuildSettingsProps> = ({
           <div className="relative p-3 bg-background rounded-xl group">
             <div className="flex items-center gap-3">
               {field.icon}
-              <p className="min-w-0 flex-1 truncate pe-8 font-mono text-sm text-foreground">{displayValue || field.placeholder}</p>
+              <p className="min-w-0 flex-1 truncate pe-8 font-mono text-sm text-foreground">{displayValue || "—"}</p>
             </div>
             <button
               onClick={() => handleEdit(field.key, value)}
@@ -465,7 +491,10 @@ const BuildSettings: React.FC<BuildSettingsProps> = ({
   // web → start command + port; worker → start command only (no port); static → none.
   const visibleStartFields =
     workload === "web"
-      ? startFields
+      ? workerBundle &&
+        (config?.framework === "nextjs" || config?.framework === "cloudflare-worker")
+        ? []
+        : startFields
       : workload === "worker"
         ? startFields.filter((f) => f.key !== "productionPort")
         : [];
@@ -519,7 +548,7 @@ const BuildSettings: React.FC<BuildSettingsProps> = ({
   };
 
   const renderEndpointTargetInputs = () => {
-    if (mode !== 'simple') {
+    if (mode !== 'simple' || surface === "settings") {
       return null;
     }
 
@@ -584,14 +613,14 @@ const BuildSettings: React.FC<BuildSettingsProps> = ({
   if (mode === 'simple') {
     return (
       <div className="@container/build-settings bg-card rounded-2xl">
-        <CommandEnvironmentNotice commands={buildData ?? {}} migrateDraft={(commands, variables) => {
+        {surface === "deploy" && <CommandEnvironmentNotice commands={buildData ?? {}} migrateDraft={(commands, variables) => {
           const existing = config.envVars ?? [];
           for (const [key, value] of Object.entries(variables)) {
             const row = existing.find((item: { key: string }) => item.key === key);
             if (row && row.value !== value) throw new Error(`Environment already has a different or masked value for ${key}. Resolve it before migrating.`);
           }
           updateConfig({ options: { ...config.options, ...commands }, envVars: [...existing, ...Object.entries(variables).filter(([key]) => !existing.some((row: { key: string }) => row.key === key)).map(([key, value]) => ({ key, value, isSecret: true }))] });
-        }} />
+        }} />}
         <button
           type="button"
           aria-expanded={expanded}
@@ -603,9 +632,9 @@ const BuildSettings: React.FC<BuildSettingsProps> = ({
               <UiIcon name="sliders" className="size-[18px] text-warning" />
             </div>
             <div>
-              <p className="text-sm font-semibold text-foreground">{bs.deployConfig}</p>
+              <p className="text-sm font-semibold text-foreground">{surface === "settings" ? t.projectSettings.build.runtime.title : bs.deployConfig}</p>
               <p className="text-xs text-muted-foreground">
-                {config?.framework
+                {surface === "settings" ? t.projectSettings.build.runtime.description : config?.framework
                   ? interpolate(bs.defaultsApplied, { framework: config.framework })
                   : bs.configureOptions}
               </p>
@@ -647,14 +676,19 @@ const BuildSettings: React.FC<BuildSettingsProps> = ({
                 <div
                   role="group"
                   aria-label={bs.start}
-                  className={`grid ${allowWorker ? "grid-cols-3" : "grid-cols-2"} gap-1`}
+                  className="grid grid-flow-col auto-cols-fr gap-1"
                 >
                   {workloadOptions
-                    .filter((opt) => allowWorker || opt.value !== "worker")
+                    .filter((opt) => {
+                      if (!managedHosting) return allowWorker || opt.value !== "worker";
+                      if (fixedWorkload) return opt.value === workload;
+                      return !!managedHostingKind(config.framework, opt.value);
+                    })
                     .map((opt) => (
                       <button
                         key={opt.value}
                         type="button"
+                        disabled={fixedWorkload}
                         onClick={() => setWorkload(opt.value)}
                         aria-pressed={workload === opt.value}
                         className={`px-2 py-1.5 text-sm font-medium rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 ${
@@ -674,7 +708,7 @@ const BuildSettings: React.FC<BuildSettingsProps> = ({
               </div>
             </div>
 
-            {renderRuntimeSettings()}
+            {!managedHosting && renderRuntimeSettings()}
 
             {/* ── Advanced (collapsible) ──────────────────── */}
             {advancedFields.length > 0 && (
@@ -784,8 +818,8 @@ const BuildSettings: React.FC<BuildSettingsProps> = ({
 
   // Advanced mode
   const allVisibleFields = [...visibleBuildFields, ...visibleStartFields, ...generalFields,
-    ...(buildImageSupported ? [buildImageField] : []),
-    ...(runtimeImageSupported || hasRuntimeOverrides ? [runtimeImageField] : []),
+    ...(!managedHosting && buildImageSupported ? [buildImageField] : []),
+    ...(!managedHosting && (runtimeImageSupported || hasRuntimeOverrides) ? [runtimeImageField] : []),
   ];
   return (
     <div className="bg-card rounded-2xl p-5">

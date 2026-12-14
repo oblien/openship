@@ -45,6 +45,15 @@ function placeholders(html: string) {
  * of fields, and these tests fail if a variant starts growing its own.
  */
 describe("ServerForm variants", () => {
+  it("opens discovered VMs in SSH key create mode using only their public connection hints", () => {
+    const page = render({ defaults: { name: "Inventory machine", sshHost: "192.0.2.8", sshUser: "deploy" } });
+    expect(page).toContain('value="Inventory machine"');
+    expect(page).toContain('value="192.0.2.8"');
+    expect(page).toContain('value="deploy"');
+    expect(text(page)).toContain("Save & Continue to Setup");
+    expect(placeholders(page)).not.toContain("Enter server password");
+  });
+
   it("renders the same fields in both chromes", () => {
     const page = placeholders(render());
     const modal = placeholders(render({ variant: "modal", onCancel: () => {} }));
@@ -83,7 +92,7 @@ describe("ServerForm variants", () => {
    * used to suggest `~/.ssh/id_rsa`, which can only ever fail — so the placeholder
    * shape and the hint about WHOSE filesystem it is are both load-bearing.
    */
-  it("asks for an absolute path on the Openship host, not a tilde path", () => {
+  it("asks for an absolute path on the OpenShip host, not a tilde path", () => {
     // A stored host path opens the key tab in "Host path" mode (a paste/upload
     // form has no path field). renderToStaticMarkup can't click the sub-toggle.
     const server = {
@@ -95,7 +104,7 @@ describe("ServerForm variants", () => {
 
     const html = render({ server });
     expect(placeholders(html)).not.toContain("~/.ssh/id_rsa");
-    expect(text(html)).toContain("Absolute path to the private key on the machine running Openship.");
+    expect(text(html)).toContain("Absolute path to the private key on the machine running OpenShip.");
   });
 
   /**

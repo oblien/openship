@@ -8,6 +8,7 @@ import {
   MailComponentSchemas,
   MailRequestSchemas,
   parseInput,
+  MAIL_SEND_PATH, MailSendInput, type MailSendRequest, type ManagedMailReceipt,
   type MailOperations,
 } from "@repo/contracts";
 import type { HttpClient } from "./http";
@@ -17,8 +18,12 @@ import {
   createRemoteChildResourceOperations,
 } from "./resource-client";
 
+export type RemoteMailOperations = MailOperations & {
+  send(input: MailSendRequest, options?: { signal?: AbortSignal }): Promise<ManagedMailReceipt>;
+};
+
 /** Transport only. Mail ownership, provisioning, DNS and certificate renewal remain in the existing API/engine. */
-export function createRemoteMailOperations(http: HttpClient): MailOperations {
+export function createRemoteMailOperations(http: HttpClient): RemoteMailOperations {
   const server = (id: string) => `/mail/admin/${encodeURIComponent(id)}`;
   const domain = (id: string, name: string) => `${server(id)}/domains/${encodeURIComponent(name)}`;
   const mailbox = (id: string, email: string) =>
@@ -54,6 +59,9 @@ export function createRemoteMailOperations(http: HttpClient): MailOperations {
       deployExternalWebmail: { method: "POST", path: () => "/mail/webmail/deploy-external" },
     }),
     ...createRemoteResourceOperations(http, MailServerSchemas, {
+      fail2banStatus: { method: "GET", path: (id) => `${server(id)}/fail2ban/status` },
+      fail2banBan: { method: "POST", path: (id) => `${server(id)}/fail2ban/ban` },
+      fail2banUnban: { method: "POST", path: (id) => `${server(id)}/fail2ban/unban` },
       forget: { method: "DELETE", path: (id) => `/mail/servers/${encodeURIComponent(id)}` },
       getHealth: { method: "GET", path: (id) => `/mail/health/${encodeURIComponent(id)}` },
       getCertificate: { method: "GET", path: (id) => `${server(id)}/certificate` },
@@ -182,9 +190,13 @@ export function createRemoteMailOperations(http: HttpClient): MailOperations {
         inputLocation: "path",
       },
     }),
+    send(input, options) {
+      const body = JSON.stringify(parseInput(MailSendInput, input));
+      return http.request<ManagedMailReceipt>(MAIL_SEND_PATH, { method: "POST", body, signal: options?.signal });
+    },
     setup(input, options) {
       const body = JSON.stringify(parseInput(MailRequestSchemas.setup, input));
       return http.events("/mail/setup", { method: "POST", body, signal: options?.signal });
     },
-  } satisfies MailOperations);
+  } satisfies RemoteMailOperations);
 }

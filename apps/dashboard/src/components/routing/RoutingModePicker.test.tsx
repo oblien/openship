@@ -3,7 +3,7 @@ import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createPublicEndpoint, type PublicEndpoint } from "@/context/deployment/types";
-import { RoutingModePicker } from "./RoutingModePicker";
+import { RoutingModePicker, type RoutingMode } from "./RoutingModePicker";
 
 vi.mock("@/context/PlatformContext", () => ({
   usePlatform: () => ({ selfHosted: true, baseDomain: "opsh.test" }),
@@ -25,11 +25,12 @@ function Harness({
   hasServer?: boolean;
 }) {
   const [value, setValue] = useState(endpoints);
+  const [mode, setMode] = useState<RoutingMode>("custom");
   endpoints = value;
   return (
     <RoutingModePicker
-      mode="custom"
-      onModeChange={() => {}}
+      mode={mode}
+      onModeChange={setMode}
       labels={{ noneLabel: "None", noneDesc: "Internal" }}
       projectName="site"
       endpoints={value}
@@ -73,6 +74,18 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
+it("shows one selected routing mode as the user switches between Free, Custom and None", async () => {
+  await act(async () => root.render(<Harness />));
+  const tabs = container.querySelector('[role="group"][aria-label="Routing"]')!;
+  const controls = [...tabs.querySelectorAll("button")];
+  for (const label of ["Custom", "None", "Free", "Custom"]) {
+    const control = controls.find(item => item.textContent === label)!;
+    await act(async () => control.click());
+    expect([...tabs.querySelectorAll('[aria-pressed="true"]')]).toEqual([control]);
+    expect(container.textContent?.includes("Internal")).toBe(label === "None");
+  }
+});
+
 it("adds a default redirect, displays its role and switches primary or serves both", async () => {
   await act(async () => root.render(<Harness />));
   await click('[role="switch"][aria-label="Include www"]');
@@ -81,7 +94,7 @@ it("adds a default redirect, displays its role and switches primary or serves bo
   expect(container.textContent).toContain("www.example.com → example.com");
   expect(container.textContent).toContain("Redirect domain");
   await select("www.example.com as primary");
-  expect(endpoints[0]).toMatchObject({ customDomain: "www.example.com", redirectTo: undefined });
+  expect(endpoints[0]).toMatchObject({ customDomain: "www.example.com", redirectTo: "" });
   expect(endpoints[1].redirectTo).toBe("www.example.com");
   await select("Serve both");
   expect(endpoints.every((e) => !e.redirectTo && !e.redirectStatus)).toBe(true);
@@ -104,7 +117,7 @@ it("retains www when it was chosen as primary and Include www is turned off", as
   await select("www.example.com as primary");
   await click('[role="switch"][aria-label="Include www"]');
   expect(endpoints).toHaveLength(1);
-  expect(endpoints[0]).toMatchObject({ customDomain: "www.example.com", redirectTo: undefined });
+  expect(endpoints[0]).toMatchObject({ customDomain: "www.example.com", redirectTo: "" });
 });
 
 it("updates the runtime port to the selected serving hostname in the same change", async () => {
@@ -119,7 +132,7 @@ it("updates the runtime port to the selected serving hostname in the same change
       expect.objectContaining({
         customDomain: "www.example.com",
         port: "8080",
-        redirectTo: undefined,
+        redirectTo: "",
       }),
       expect.objectContaining({
         customDomain: "example.com",

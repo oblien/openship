@@ -2,22 +2,26 @@ import { createHash } from "node:crypto";
 import { githubActionActor } from "./run-access";
 import cronParser from "cron-parser";
 import { repos } from "@repo/db";
-import { ValidationError, isFullCommitSha, safeErrorMessage } from "@repo/core";
+import { DEFAULT_GIT_PROVIDER, ValidationError, isFullCommitSha, safeErrorMessage } from "@repo/core";
 import { diagnostics } from "@repo/core/diagnostics";
 import { nativeJobsEnabled } from "../../native/execution-policy";
 import { resolveExecutionAuthority } from "../../lib/execution-authority";
+import { webhookRepository } from "../github/webhook-repository";
 import { githubFetch } from "../github/github.auth";
 import { getFileContent } from "../github/github.service";
+import { GitHubApiError } from "../github/github.error";
 import { triggerActionWorkflow, rerunActionWorkflow } from "./action.service";
 import { parseActionWorkflow, record } from "./workflow";
 import { matchesActionFilters } from "./trigger-pattern";
 import { ActionWebhookInbox } from "./webhook-inbox";
+import { actionPullRequest, resolvePullRequestRevision, type ActionPullRequest } from "./pull-request-revision";
 
 /** Called only after the delivering GitHub App signature has been verified. */
 export async function enqueueActionWebhook(
   eventName: string,
   value: unknown,
   delivery: string,
+  organizationIds?: readonly string[],
 ): Promise<void> {
   if (
     !nativeJobsEnabled() ||
@@ -26,19 +30,31 @@ export async function enqueueActionWebhook(
   )
     return;
   const event = record(value);
-  const repository = record(event.repository);
   const installationId = record(event.installation).id;
-  if (typeof repository.full_name !== "string" || !Number.isSafeInteger(installationId)) return;
+  const ref = webhookRepository(event);
+  if (!ref || !Number.isSafeInteger(installationId)) return;
   if (Buffer.byteLength(JSON.stringify(event)) > 2 * 1024 * 1024)
     throw new ValidationError("Actions webhook payload exceeds 2 MiB");
-  const [owner, repo] = repository.full_name.split("/");
-  if (!owner || !repo) return;
-  for (const workflow of await repos.actions.matchingWorkflows(owner, repo)) {
+  const owner = ref.namespace;
+  for (const workflow of await repos.actions.matchingWorkflows(ref, organizationIds)) {
     const installation = await repos.gitInstallation.findByOrgAndOwner(
       workflow.organizationId,
       owner,
     );
     if (installation?.installationId !== installationId) continue;
+    // GitHub owns these runs and the reconciler polls them independently. A
+    // webhook only needs to request an earlier poll; persisting its full body
+    // once per imported workflow turns busy repositories into an unbounded
+    // duplicate inbox. workflow_run identifies the exact workflow to refresh.
+    if (workflow.controller === "github") {
+      if (eventName === "workflow_run") {
+        const workflowId = record(event.workflow_run).workflow_id;
+        if (String(workflowId) === workflow.githubWorkflowId)
+          await repos.actions.requestGitHubSync(workflow.organizationId, workflow.id);
+      }
+      continue;
+    }
+    if (eventName === "workflow_run" || eventName === "workflow_job") continue;
     await repos.actions.enqueueDelivery({
       organizationId: workflow.organizationId,
       workflowId: workflow.id,
@@ -75,11 +91,11 @@ export async function dispatchActionWebhook(
   const event = record(value);
   const repository = record(event.repository);
   const installationId = record(event.installation).id;
-  if (typeof repository.full_name !== "string" || !Number.isSafeInteger(installationId)) return;
-  const [owner, repo] = repository.full_name.split("/");
-  if (!owner || !repo) return;
-  for (const workflow of await repos.actions.matchingWorkflows(owner, repo)) {
-    if (workflow.organizationId !== target.organizationId || workflow.id !== target.workflowId)
+  const repositoryRef = webhookRepository(event);
+  if (!repositoryRef || !Number.isSafeInteger(installationId)) return;
+  const { namespace: owner, name: repo } = repositoryRef;
+  for (const workflow of await repos.actions.matchingWorkflows(repositoryRef, [target.organizationId])) {
+    if (workflow.id !== target.workflowId)
       continue;
     const installation = await repos.gitInstallation.findByOrgAndOwner(
       workflow.organizationId,
@@ -114,6 +130,7 @@ export async function dispatchActionWebhook(
       let ref: string;
       let revision: string;
       let workflowRevision: string | undefined;
+      let pullRequest: ActionPullRequest | undefined;
       let untrusted = false;
       if (eventName === "push") {
         if (
@@ -126,30 +143,36 @@ export async function dispatchActionWebhook(
         ref = event.ref;
         revision = event.after as string;
       } else {
-        const pr = record(event.pull_request);
-        const base = record(pr.base);
-        const head = record(pr.head);
-        if (
-          typeof pr.merge_commit_sha !== "string" ||
-          typeof base.sha !== "string" ||
-          !isFullCommitSha(pr.merge_commit_sha) ||
-          !isFullCommitSha(base.sha) ||
-          !Number.isSafeInteger(event.number)
-        )
-          continue;
-        revision = pr.merge_commit_sha as string;
-        workflowRevision = base.sha as string;
-        ref = `refs/pull/${event.number}/merge`;
-        untrusted = record(head.repo).full_name !== repository.full_name;
+        pullRequest = actionPullRequest(event, owner, repo);
+        // Source and filters use the trusted event base. Resolve the execution
+        // merge only after confirming that this workflow subscribes to the event.
+        revision = pullRequest.head.sha;
+        workflowRevision = pullRequest.base.sha;
+        ref = `refs/pull/${pullRequest.number}/merge`;
+        untrusted = pullRequest.head.repo.id !== pullRequest.repository.id;
         if (untrusted && !workflow.allowForks) continue;
       }
-      const source =
-        workflow.source ??
-        (
-          await getFileContent(ctx, owner, repo, workflow.path, {
-            branch: workflowRevision ?? revision,
-          })
-        ).content;
+      let source = workflow.source;
+      if (source == null) {
+        try {
+          source = (
+            await getFileContent(ctx, owner, repo, workflow.path, {
+              branch: workflowRevision ?? revision,
+            })
+          ).content;
+        } catch (error) {
+          if (!(error instanceof GitHubApiError && error.status === 404)) throw error;
+          // Only an absent file is a no-op. Repository and revision access must still work.
+          await githubFetch({
+            ctx,
+            owner,
+            repo,
+            url: `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/commits/${workflowRevision ?? revision}`,
+          });
+          await repos.actions.workflowError(workflow.organizationId, workflow.id, null);
+          continue;
+        }
+      }
       const plan = await parseActionWorkflow(source, workflow.path);
       if (
         !workflow.source &&
@@ -229,6 +252,8 @@ export async function dispatchActionWebhook(
         )
           continue;
       }
+      if (pullRequest)
+        ({ ref, revision } = await resolvePullRequestRevision(ctx, owner, repo, pullRequest, event.action));
       await triggerActionWorkflow(ctx, workflow, {
         eventName: eventName === "push" ? "push" : "pull_request",
         key: delivery,
@@ -237,7 +262,7 @@ export async function dispatchActionWebhook(
         workflowRevision,
         event,
         untrusted,
-        actor: String(record(event.sender).login ?? "github"),
+        actor: String(record(event.sender).login ?? DEFAULT_GIT_PROVIDER),
       });
       await repos.actions.workflowError(workflow.organizationId, workflow.id, null);
     } catch (error) {

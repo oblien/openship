@@ -1,5 +1,5 @@
 import { api, type RequestOptions } from "./client";
-import type { DeploymentPage, ListDeploymentsInput } from "@repo/contracts";
+import type { DeploymentHostingDomain, ComposeChanges, DeploymentPage, ListDeploymentsInput } from "@repo/contracts";
 import { endpoints } from "./endpoints";
 import type {
   StackId,
@@ -58,9 +58,11 @@ export interface RestorePlanUI {
   reason?: string;
 }
 
-export type PrepareProjectSource = { includeEnv?: boolean; rootDirectory?: string } & (
+export type PrepareProjectSource = { projectId?: string; includeEnv?: boolean; rootDirectory?: string } & (
   | {
-      source?: "github";
+      source?: "git" | "github";
+      provider?: string;
+      serverId?: string;
       owner: string;
       repo: string;
       branch?: string;
@@ -89,6 +91,8 @@ export interface PrepareComposeService {
   dockerfile?: string;
   buildArgs?: Record<string, string | null>;
   ports: string[];
+  /** Container ports from the compose file's `expose:` — not published to the host. */
+  expose?: string[];
   dependsOn: string[];
   environment: Record<string, string>;
   /** Parser-owned expressions; preview values are not a replacement for their source. */
@@ -96,6 +100,7 @@ export interface PrepareComposeService {
   environmentMeta?: Record<string, ComposeEnvironmentMeta>;
   volumes: string[];
   command?: string;
+  commandArgv?: string[] | null;
   restart?: string;
   advanced?: ComposeAdvanced;
   exposed?: boolean;
@@ -103,10 +108,9 @@ export interface PrepareComposeService {
   domain?: string;
   customDomain?: string;
   domainType?: "free" | "custom";
-  /** Multi-route: additional public routes (one per port). Reuses the shared
-   *  PublicEndpoint shape so the routing card edits them directly; entry[0]
-   *  mirrors the scalar exposedPort/domain above. */
-  publicEndpoints?: PublicEndpoint[];
+  /** Source scans and saved rows may carry numeric ports. Normalize these to
+   * UI endpoints before editing or serializing a deployment request. */
+  publicEndpoints?: Array<Omit<Partial<PublicEndpoint>, "port"> & { port?: number | string | null }>;
 }
 
 export interface PrepareAppConfig {
@@ -116,6 +120,7 @@ export interface PrepareAppConfig {
   packageManager: string;
   buildCommand: string;
   installCommand: string;
+  runtimeInstallCommand?: string;
   startCommand: string;
   buildImage: string;
   runtimeVersion?: string | null;
@@ -150,6 +155,7 @@ export interface PrepareMonorepoApp {
   packageManager: string;
   buildCommand: string;
   installCommand: string;
+  runtimeInstallCommand?: string;
   startCommand: string;
   buildImage: string;
   outputDirectory: string;
@@ -169,6 +175,7 @@ export interface PrepareMonorepoWorkspace {
 }
 
 export interface PrepareProjectResponse extends PrepareAppConfig {
+  workerPlan?: import("@repo/contracts").WorkerPlan;
   repository: {
     name: string;
     full_name: string;
@@ -185,6 +192,8 @@ export interface PrepareProjectResponse extends PrepareAppConfig {
   /** The compose path this scan used (request value, or the one openship.json
    *  declared). Absent when the root was detected normally. */
   composePath?: string;
+  composeRevision?: string;
+  composeChanges?: ComposeChanges;
   services?: PrepareComposeService[];
   monorepoApps?: PrepareMonorepoApp[];
   monorepoWorkspace?: PrepareMonorepoWorkspace;
@@ -305,7 +314,7 @@ export const deployApi = {
    *  rollback artifact has been pruned). Omitting it (or passing false)
    *  rebuilds against the latest commit on the branch — the default
    *  "redeploy" semantic. */
-  redeploy: (id: string, opts?: { useExistingCommit?: boolean }) =>
+  redeploy: (id: string, opts?: { useExistingCommit?: boolean; composeRevision?: string }) =>
     api.post<any>(`deployments/${id}/redeploy`, opts ?? {}),
 
   /**
@@ -329,6 +338,7 @@ export const deployApi = {
      *  pull, no rebuild. Recreates env-changed services from their existing
      *  images. */
     refresh?: boolean;
+    composeRevision?: string;
   }) =>
     // Longer timeout than the 15s default: the trigger does synchronous git/DNS
     // pre-work (and proxies to the SaaS for cloud projects) before returning the
@@ -342,11 +352,19 @@ export const deployApi = {
   /** Create deployment + build session for an existing project */
   buildAccess: (payload: {
     projectId: string;
+    workerChange?: Pick<
+      import("@repo/core").WorkerChange,
+      "previous" | "next" | "activeId" | "secretActions"
+    >;
+    hostingDomains?: DeploymentHostingDomain[];
+    routingDns?: Array<{ hostname: string; credentialId: string; replacement?: string }>;
+    composeRevision?: string;
     branch?: string;
     environment?: string;
     envVars?: Record<string, string>;
     /** Masked root .env rows explicitly selected for trusted server-side import. */
     sourceEnvKeys?: string[];
+    envPhases?: import("@repo/core").EnvPhases;
     publicEndpoints?: Array<{
       port?: string;
       targetPath?: string;
@@ -355,7 +373,7 @@ export const deployApi = {
       domainType: "free" | "custom";
     }>;
     buildStrategy?: "server" | "local";
-    deployTarget?: "local" | "server" | "cloud" | "cluster";
+    deployTarget?: import("@repo/core").DeployTarget;
     serverId?: string;
     /** Folder-upload deploy: adopt the uploaded source (workspace / staging dir). */
     uploadSessionId?: string;
@@ -373,6 +391,7 @@ export const deployApi = {
       environment?: Record<string, string>;
       volumes?: string[];
       command?: string;
+      commandArgv?: string[];
       restart?: string;
       exposed?: boolean;
       exposedPort?: string;
@@ -396,7 +415,7 @@ export const deployApi = {
   buildStart: (deployment_id: string) => api.post<any>(endpoints.deploy.buildStart(deployment_id)),
 
   /** Re-deploy an existing deployment */
-  buildRedeploy: (deployment_id: string, options?: { reuseBuild?: boolean }) =>
+  buildRedeploy: (deployment_id: string, options?: { reuseBuild?: boolean; composeRevision?: string }) =>
     api.post<any>(endpoints.deploy.buildRedeploy(deployment_id), options),
 
   /** Check SSL certificate status for a domain */

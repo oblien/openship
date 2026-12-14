@@ -21,7 +21,7 @@ import type {
   ShellSession,
   SshConfig,
 } from "../types";
-import { logEntry, sq } from "./local-shell";
+import { logEntry, mkdirCommand, sq } from "./local-shell";
 import { canUseRemoteRsync, extractRemoteArchive, packLocalArchive, uploadFileWithRsync } from "./remote-transfer";
 import {
   buildBaseSshArgs,
@@ -326,7 +326,10 @@ export class SystemSshExecutor implements CommandExecutor {
     const timeout = opts?.timeout ?? 30_000;
     const res = await this.runSsh(SystemSshExecutor.ENV_PREFIX + command, { timeout });
     if (res.timedOut) {
-      throw new Error(`Command timed out after ${timeout}ms: ${commandForError(command)}`);
+      throw new DOMException(
+        `Command timed out after ${timeout}ms: ${commandForError(command)}`,
+        "TimeoutError",
+      );
     }
     if (res.code !== 0) {
       // 255 is an SSH-level failure (auth/connection); map auth specially so
@@ -427,8 +430,8 @@ export class SystemSshExecutor implements CommandExecutor {
     return res.code === 0;
   }
 
-  async mkdir(path: string): Promise<void> {
-    await this.exec(`mkdir -p ${sq(path)}`);
+  async mkdir(path: string, opts?: { mode?: number }): Promise<void> {
+    await this.exec(mkdirCommand(path, opts?.mode));
   }
 
   async rm(path: string): Promise<void> {

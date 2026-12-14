@@ -42,7 +42,6 @@ vi.mock("@repo/db", () => ({
     project: { findById: async () => h.project },
     service: { listByDeployment: async () => h.serviceImages, listByProject: h.liveServices },
     serviceDeployment: { effectiveImagesAsOf: async () => new Map() },
-    member: { listByOrganization: async () => [{ userId: "org-owner" }] },
   },
 }));
 
@@ -90,8 +89,11 @@ vi.mock("@repo/platform/engine/modules/deployments/build.service", () => ({
   triggerDeployment: h.triggerDeployment,
 }));
 
+import { buildBackgroundContext } from "@repo/platform/engine/lib/background-context";
 import { resolveRestorePlan, rollback } from "@repo/platform/engine/modules/deployments/rollback/rollback-orchestrator";
 import { snapshotNeedsGitSource, withoutPinnedArtifacts } from "@repo/platform/engine/modules/deployments/pinned-artifacts";
+
+const ctx = buildBackgroundContext({ userId: "requester", organizationId: "org-1" });
 
 beforeEach(() => {
   h.runtimeName = "docker";
@@ -223,7 +225,7 @@ describe("rollback — reacquire a frozen release image", () => {
       source: "git", repoUrl: "https://github.com/acme/app", branch: "main",
       framework: "node", serviceDeploymentMode: "single",
     };
-    await rollback("dep-target");
+    await rollback(ctx, "dep-target");
     const [, request] = h.triggerDeployment.mock.calls[0] as [unknown, TriggerRequest];
     expect(request.commitSha).toBeUndefined();
     expect(request.reuseSnapshot.meta).toMatchObject({
@@ -245,7 +247,7 @@ describe("rollback — reacquire a frozen release image", () => {
     h.target!.imageRef = "compose";
     h.target!.meta = { deployTarget: "cloud", runtimeMode: "docker", buildStrategy: "server",
       serviceDeploymentMode: "services", workspaceId: "shared-vm", cloudDockerWorkspace: binding, composeServices: services };
-    await rollback("dep-target");
+    await rollback(ctx, "dep-target");
     const [, request] = h.triggerDeployment.mock.calls[0] as [unknown, TriggerRequest];
     expect(request.reuseSnapshot.meta).toMatchObject({
       cloudDockerWorkspace: binding, workspaceId: "shared-vm", composeServices: services,
@@ -254,7 +256,7 @@ describe("rollback — reacquire a frozen release image", () => {
     expect(request.reuseSnapshot.envVars).toEqual({ API_KEY: "encrypted-frozen" });
   });
   it("replays the immutable snapshot without a commit, repository, or stale local pin", async () => {
-    await rollback("dep-target");
+    await rollback(ctx, "dep-target");
 
     expect(h.inspectedImages).toEqual(["ghcr.io/acme/app:v1.2.3"]);
     expect(h.triggerDeployment).toHaveBeenCalledTimes(1);
@@ -308,7 +310,7 @@ describe("legacy Compose configuration integrity (#985)", () => {
       const { plan } = await resolveRestorePlan("dep-target");
       expect(plan).toMatchObject({ mode: "ineligible", code: "ROLLBACK_CONFIGURATION_REDACTED" });
       expect(JSON.stringify(plan)).not.toContain("release-password");
-      await expect(rollback("dep-target")).rejects.toMatchObject({
+      await expect(rollback(ctx, "dep-target")).rejects.toMatchObject({
         code: "ROLLBACK_CONFIGURATION_REDACTED",
       });
       expect(h.triggerDeployment).not.toHaveBeenCalled();

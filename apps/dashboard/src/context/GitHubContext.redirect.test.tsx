@@ -24,6 +24,7 @@ const h = vi.hoisted(() => ({
   platform: { selfHosted: false, deployMode: "cloud" },
 }));
 
+vi.mock("@/lib/api/git", () => ({ gitApi: () => (h), gitSourcesChangedEvent: (provider: string) => `openship:${provider}-sources-changed` }));
 vi.mock("@/lib/api", () => ({
   githubApi: h,
   settingsApi: { get: async () => ({}) },
@@ -555,7 +556,7 @@ describe("GitHub redirect completion", () => {
 
     expect(connectButton().disabled).toBe(false);
     expect(h.showToast).toHaveBeenCalledWith(
-      expect.stringContaining("already linked to a different Openship user"),
+      expect.stringContaining("already linked to a different OpenShip user"),
       "error",
       "GitHub",
     );

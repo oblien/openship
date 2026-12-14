@@ -1,8 +1,9 @@
+import type { DnsZoneSummary } from "@repo/contracts";
 import { api } from "./client";
 import { endpoints } from "./endpoints";
 
 export interface DnsProviderDescriptor {
-  name: "cloudflare";
+  name: "cloudflare" | "digitalocean";
   displayName: string;
   description: string;
   /** The exact token scopes to grant, shown on the connect form. */
@@ -12,6 +13,7 @@ export interface DnsProviderDescriptor {
 }
 
 export interface SanitizedDnsCredential {
+  discoveryOnly?: boolean;
   id: string;
   organizationId: string;
   provider: string;
@@ -26,7 +28,7 @@ export interface SanitizedDnsCredential {
 }
 
 export interface AddDnsCredentialInput {
-  provider: "cloudflare";
+  provider: "cloudflare" | "digitalocean";
   name: string;
   apiToken: string;
 }
@@ -74,8 +76,14 @@ export interface DnsRecordPlan {
  * plan; every other status means we can't (or don't) manage the zone.
  */
 export interface DnsPlanResult {
+  planId?: string;
+  zoneId?: string;
+  credentialName?: string;
   status: "matched" | "none" | "unauthorized" | "unavailable";
+  /** The matched provider, or for `unauthorized` the provider whose token was rejected. */
   provider?: string;
+  /** For `unauthorized`: the rejected credential, so a reconnect targets it. */
+  credentialId?: string;
   zoneName?: string;
   /** Present for unauthorized/unavailable — safe to show an operator. */
   reason?: string;
@@ -105,6 +113,12 @@ export const dnsApi = {
 
   /** List connected DNS credentials for the active organization. */
   listCredentials: () => api.get<{ data: SanitizedDnsCredential[] }>(endpoints.dns.credentials),
+
+  inspectRoute: (credentialId: string, hostname: string, recordType: "A" | "AAAA" | "CNAME", projectId?: string, zoneId?: string) =>
+    api.post<import("@repo/contracts").DnsRouteReview>(endpoints.dns.inspectRoute, { credentialId, hostname, recordType, projectId, zoneId }),
+
+  listCredentialZones: (id: string) =>
+    api.get<{ data: DnsZoneSummary[] }>(`${endpoints.dns.credentialById(id)}/zones`),
 
   /** Get a single connected DNS credential. */
   getCredential: (id: string) =>

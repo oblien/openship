@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { mkdtemp, mkdir, writeFile, readFile, access, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, writeFile, readFile, access, rm, realpath, cp, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { commandToArgv } from "@repo/core";
@@ -10,6 +10,7 @@ import type { Oblien } from "oblien";
 import { NotFoundError } from "oblien";
 import { CloudDockerRuntime } from "./docker";
 import { DockerRuntime } from "../docker";
+import { generateDockerfile } from "../docker-build-plan";
 import { BuildLogger } from "../build-pipeline";
 import type { MultiServiceDeployConfig, MultiServiceDeployResult } from "../types";
 import { CLOUD_DOCKER_BRIDGE_VERSION } from "./docker-bridge-source";
@@ -53,13 +54,13 @@ beforeEach(async () => {
       if (!page) throw new NotFoundError("missing");
       return { page };
     }),
-    create: vi.fn(async (input: { slug: string; workspace_id: string; path: string }) => {
-      const page = { slug: input.slug, domain: "opsh.io", url: `https://${input.slug}.opsh.io`, namespace: "namespace-a", source_workspace_id: input.workspace_id, exported_path: input.path };
+    create: vi.fn(async (input: { slug: string; vm_id: string; path: string }) => {
+      const page = { slug: input.slug, domain: "opsh.io", url: `https://${input.slug}.opsh.io`, namespace: "namespace-a", source_vm_id: input.vm_id, exported_path: input.path };
       pageRows.set(input.slug, page); return { page };
     }),
     enable: vi.fn(async () => ({ success: true })), connectDomain: vi.fn(), delete: vi.fn(async () => ({ success: true })),
   };
-  provider = { workspace: vi.fn(() => ws), workspaces: { get: ws.get, create: vi.fn(), delete: vi.fn() }, pages };
+  provider = { vm: vi.fn(() => ws), vms: { get: ws.get, create: vi.fn(), delete: vi.fn() }, pages };
   runtime = await CloudDockerRuntime.forWorkspace(provider as unknown as Oblien, {
     projectId: "project-a", ownerWorkspaceId: "managed-a", workspaceId: "workspace-a", namespace: "namespace-a", beforeProvision: async () => { await spend(); },
     provisionLock: { run: fn => fn() }, resolveRegistryAuth: async () => undefined,
@@ -144,7 +145,7 @@ describe("containers on one Oblien Docker workspace", () => {
     const options = { projectId: "project-a", serviceName: "api", onReplaced: vi.fn() };
     await expect(runtime.applyEnvironment("container-a", { VALUE: "new" }, options)).resolves.toEqual({ containerId: "replacement-a" });
     expect(apply).toHaveBeenCalledExactlyOnceWith("container-a", { VALUE: "new" }, options);
-    expect(provider.workspaces.create).not.toHaveBeenCalled();
+    expect(provider.vms.create).not.toHaveBeenCalled();
     expect(ws.restart).not.toHaveBeenCalled();
     expect(ws.delete).not.toHaveBeenCalled();
     expect(spend).toHaveBeenCalled();
@@ -355,8 +356,8 @@ describe("containers on one Oblien Docker workspace", () => {
     expect(first.hostPortByContainerPort![8080]).not.toBe(first.hostPortByContainerPort![9090]);
     expect(next.hostPortByContainerPort![8080]).toBe(first.hostPortByContainerPort![8080]);
     await infra.publishRoute("project-a.opsh.io", next.hostPortByContainerPort![8080]!, false);
-    expect(routes).toHaveBeenCalledWith("project-a.opsh.io", expect.objectContaining({ routes: [expect.objectContaining({ action: { kind: "proxy", workspace: "workspace-a", port: next.hostPortByContainerPort![8080] } })] }));
-    expect(provider.workspaces.create).not.toHaveBeenCalled();
+    expect(routes).toHaveBeenCalledWith("project-a.opsh.io", expect.objectContaining({ routes: [expect.objectContaining({ action: { kind: "proxy", vm: "workspace-a", port: next.hostPortByContainerPort![8080] } })] }));
+    expect(provider.vms.create).not.toHaveBeenCalled();
   });
   it("keeps named and image-declared volume identities across container replacements", async () => {
     await runtime.deployServiceWorkload(group, config);
@@ -495,7 +496,7 @@ describe("containers on one Oblien Docker workspace", () => {
     expect(ws.delete).not.toHaveBeenCalled();
   });
   it("does not take over another project's hostname in the same organization", async () => {
-    pageRows.set("project-a", { namespace: "namespace-a", source_workspace_id: "workspace-other", exported_path: "/app" });
+    pageRows.set("project-a", { namespace: "namespace-a", source_vm_id: "workspace-other", exported_path: "/app" });
     const result = await runtime.deployServiceWorkload(group, config);
     await expect(infra.publishRoute("project-a.opsh.io", result.hostPortByContainerPort![8080]!, false)).rejects.toThrow(/owned|belong/);
     expect(pages.enable).not.toHaveBeenCalled();
@@ -517,6 +518,21 @@ describe("containers on one Oblien Docker workspace", () => {
     await expect(runtime.deployServiceWorkload(group, config)).rejects.toThrow("out of credits");
     expect(captures).toEqual([]);
   });
+  it("reads only the running image's matching repository digest through Cloud ownership checks", async () => {
+    const id = `sha256:${"1".repeat(64)}`;
+    const expected = `docker.io/library/nginx@sha256:${"a".repeat(64)}`;
+    const inspect = vi.fn(async () => ({
+      Config: { Labels: { "openship.project": "project-a" } },
+      RepoDigests: [`other/image@sha256:${"b".repeat(64)}`, expected],
+    }));
+    vi.spyOn(runtime, "docker", "get").mockReturnValue({ getImage: () => ({ inspect }) } as never);
+    expect(await runtime.resolveImageDigest(id, "nginx:alpine")).toBe(expected);
+    expect(await runtime.resolveImageDigest(id, "redis:7")).toBeUndefined();
+    inspect.mockResolvedValue({ Config: { Labels: { "openship.project": "project-b" } }, RepoDigests: [expected] });
+    await expect(runtime.resolveImageDigest(id, "nginx:alpine")).rejects.toMatchObject({ code: "IMAGE_NOT_FOUND" });
+    expect(ws.start).not.toHaveBeenCalled();
+    expect(ws.restart).not.toHaveBeenCalled();
+  });
   it("observes a stopped workspace without starting it; Start resumes explicitly", async () => {
     status = "stopped";
     expect(await runtime.getContainerInfo("container-a")).toEqual({ containerId: "container-a", status: "stopped" });
@@ -533,7 +549,7 @@ describe("containers on one Oblien Docker workspace", () => {
     const failure = Object.assign(new Error("Provider unavailable"), { status: 503 });
     ws.get.mockRejectedValue(failure);
     await expect(runtime.listAllContainers()).rejects.toBe(failure);
-    expect(provider.workspaces.create).not.toHaveBeenCalled();
+    expect(provider.vms.create).not.toHaveBeenCalled();
   });
   it("refuses another namespace's container inventory", async () => {
     ws.get.mockResolvedValue({ namespace: "another-namespace", status: "running" });
@@ -587,7 +603,7 @@ describe("containers on one Oblien Docker workspace", () => {
       adminProxy: { pages: pages as never, domainRoutes: async () => ({ data: [{ hostname: "project-a.opsh.io", namespace: "namespace-a", owner_type: "page", owner_id: "project-a" }] }) as never } });
     await cleanup.removeRoute("project-a.opsh.io");
     expect(pages.delete).toHaveBeenCalledWith("project-a");
-    pageRows.get("project-a")!.source_workspace_id = "workspace-other";
+    pageRows.get("project-a")!.source_vm_id = "workspace-other";
     await expect(cleanup.removeRoute("project-a.opsh.io")).rejects.toThrow("not owned");
   });
   it("inventories disabled routing Pages without confusing their numeric IDs with slugs", async () => {
@@ -595,7 +611,7 @@ describe("containers on one Oblien Docker workspace", () => {
       Ports: [{ PrivatePort: 8080, PublicPort: 30001, Type: "tcp" }] }];
     await infra.publishRoute("project-a.opsh.io", 30001, false);
     pageRows.get("project-a")!.status = "disabled";
-    pageRows.set("other", { slug: "other", domain: "opsh.io", namespace: "namespace-a", source_workspace_id: "workspace-other", exported_path: "/opt/openship/cloud-docker/routes/other" });
+    pageRows.set("other", { slug: "other", domain: "opsh.io", namespace: "namespace-a", source_vm_id: "workspace-other", exported_path: "/opt/openship/cloud-docker/routes/other" });
     expect(await infra.listProjectRouteHostnames()).toEqual(["project-a.opsh.io"]);
     const cleanup = new CloudInfraProvider(provider as unknown as Oblien, { namespace: "namespace-a", scope: runtime.routingScope() });
     await cleanup.removeRoute("project-a.opsh.io");
@@ -658,16 +674,41 @@ describe("containers on one Oblien Docker workspace", () => {
         { path: "web/Dockerfile", content: "FROM alpine\nCOPY web/config /config" },
         { path: "web/config", content: "configured" },
       ] } as never;
-    await runtime.buildImages([{ serviceName: "web", config: source, logger }], logger);
+    const options = { prepareImages: vi.fn(async () => {}) };
+    await runtime.buildImages([{ serviceName: "web", config: source, logger }], logger, options);
     expect(runtime.executor.writeFile).toHaveBeenCalledWith(expect.stringMatching(/^\/tmp\/openship-cloud-source-[a-f0-9]+\/web\/config$/), "configured");
     expect(transfer).not.toHaveBeenCalled();
     expect(sharedBuild).toHaveBeenCalledExactlyOnceWith([
       expect.objectContaining({ serviceName: "web", config: expect.objectContaining({
         cloneOnServer: true, localPath: undefined, staticExtractOnly: false,
       }) }),
-    ], logger);
+    ], logger, options);
     expect(runtime.connectionOptions?.executor).toBe(runtime.executor);
     expect(runtime.transport.kind).toBe("cloud");
+  });
+  it("preserves a reviewed Bun runtime patch through the isolated Cloud builder", async () => {
+    const sharedBuild = vi.spyOn(DockerRuntime.prototype, "build").mockResolvedValue({
+      sessionId: "security-build", status: "deploying", imageRef: "patched-app",
+    });
+    const transfer = vi.spyOn(runtime.executor, "transferIn").mockRejectedValue(new Error("must not read API-host files"));
+    await runtime.build({
+      projectId: "project-a", sessionId: "security-build", repoUrl: "", branch: "main", stack: "nextjs",
+      packageManager: "bun", buildImage: "oven/bun:1.4.4-alpine", runtimeImage: "oven/bun:1.4.4-alpine",
+      runtimeImageOverride: true, refreshBaseImages: true,
+      installCommand: "bun install", buildCommand: "bun run build", startCommand: "bun run start",
+      outputDirectory: ".next", port: 3000, envVars: {}, resources: { cpuCores: 1, memoryMb: 512, diskMb: 1024 },
+      inlineSourceFiles: [{ path: "package.json", content: '{"packageManager":"bun@1.3.1"}' }],
+    });
+    const passed = sharedBuild.mock.calls[0][0];
+    expect(passed).toMatchObject({ cloneOnServer: true, runtimeImageOverride: true, refreshBaseImages: true });
+    expect(passed.localPath).toBeUndefined();
+    const dockerfile = generateDockerfile(passed);
+    expect(dockerfile).toContain("FROM oven/bun:1.4.4-alpine AS builder");
+    expect(dockerfile).toContain("FROM oven/bun:1.4.4-alpine AS runtime");
+    expect(dockerfile).toContain("OPENSHIP_BUILD_PACKAGE_MANAGER_VERSION='1.4.4'");
+    expect(transfer).not.toHaveBeenCalled();
+    expect(runtime.connectionOptions?.executor).toBe(runtime.executor);
+    expect(provider.vms.create).not.toHaveBeenCalled();
   });
   it("does not let an empty image-only source mask a later inline build context", async () => {
     const source = { projectId: "project-a", sessionId: "build-a", repoUrl: "" };
@@ -726,4 +767,106 @@ it("removes failed static staging files while preserving application data and ne
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
+});
+
+describe("repository mount containment", () => {
+  let directory: string;
+  let repository: string;
+  let mounts: string;
+
+  beforeEach(async () => {
+    directory = await realpath(await mkdtemp(join(tmpdir(), "openship-mount-containment-")));
+    repository = join(directory, "repository");
+    mounts = join(directory, "project-mounts");
+    await mkdir(join(repository, "config"), { recursive: true });
+    await mkdir(mounts);
+    await writeFile(join(repository, "config/app.yml"), "first release");
+    await writeFile(join(directory, "outside"), "outside repository");
+    await symlink(join(directory, "outside"), join(repository, "escape"));
+    await symlink(join(directory, "outside"), join(mounts, "escape"));
+    Object.defineProperties(runtime, {
+      sourcePath: { value: repository, configurable: true },
+      sourceBase: { value: repository, configurable: true },
+      projectPaths: { get: () => ({ mounts }), configurable: true },
+    });
+    vi.spyOn(runtime.executor, "mkdir").mockImplementation(async (path) => {
+      await mkdir(path, { recursive: true });
+    });
+    vi.spyOn(runtime.executor, "exists").mockImplementation(async (path) => {
+      try {
+        await access(path);
+        return true;
+      } catch {
+        return false;
+      }
+    });
+    const fallback = vi.mocked(runtime.executor.exec).getMockImplementation()!;
+    vi.mocked(runtime.executor.exec).mockImplementation(async (command, ...options) => {
+      const args = commandToArgv(command);
+      if (args?.slice(0, 3).join(" ") === "readlink -f --") {
+        expect(args[3]!.startsWith(`${directory}/`)).toBe(true);
+        return realpath(args[3]!);
+      }
+      if (args?.slice(0, 2).join(" ") === "cp -a") {
+        expect(args[2]!.startsWith(`${repository}/`)).toBe(true);
+        expect(args[3]!.startsWith(`${mounts}/`)).toBe(true);
+        await cp(args[2]!, args[3]!, { recursive: true, verbatimSymlinks: true });
+        return "";
+      }
+      return fallback(command, ...options);
+    });
+  });
+
+  afterEach(async () => {
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  it.each(["ro", "rw"])(
+    "copies %s mounts into project storage and preserves the right data on redeploy",
+    async (mode) => {
+      const input = { ...config, volumes: ["data:/data", `./config/app.yml:/etc/app.yml:${mode}`] };
+      await runtime.deployServiceWorkload(group, input);
+      const first = captures[0]!.volumes
+        .find((volume) => volume.endsWith(`:/etc/app.yml:${mode}`))!
+        .split(":")[0]!;
+      expect(first.startsWith(`${mounts}/`)).toBe(true);
+      expect(await readFile(first, "utf8")).toBe("first release");
+      if (mode === "rw") await writeFile(first, "application data");
+      await writeFile(join(repository, "config/app.yml"), "second release");
+      await runtime.deployServiceWorkload(group, { ...input, deploymentId: "d2" });
+      const second = captures[1]!.volumes
+        .find((volume) => volume.endsWith(`:/etc/app.yml:${mode}`))!
+        .split(":")[0]!;
+      expect(await readFile(second, "utf8")).toBe(
+        mode === "ro" ? "second release" : "application data",
+      );
+      expect(await readFile(first, "utf8")).toBe(
+        mode === "ro" ? "first release" : "application data",
+      );
+      expect(second === first).toBe(mode === "rw");
+      expect(captures[1]!.volumes).toContain("openship-project-a-data:/data");
+    },
+  );
+
+  it.each([
+    ["../outside", "escapes its source repository"],
+    ["./escape", "symlink escapes its source repository"],
+    ["./missing", "source is missing"],
+    ["/var/run/docker.sock", "Host paths and the Docker socket are not available"],
+  ])("refuses %s before activating a workload", async (source, error) => {
+    await expect(
+      runtime.deployServiceWorkload(group, { ...config, volumes: [`${source}:/etc/app.yml:ro`] }),
+    ).rejects.toThrow(error);
+    expect(captures).toEqual([]);
+  });
+
+  it("refuses a managed mount that was replaced with a symlink outside its project", async () => {
+    await expect(
+      runtime.deployServiceWorkload(group, {
+        ...config,
+        volumes: [`${mounts}/escape:/etc/app.yml:ro`],
+      }),
+    ).rejects.toThrow("Persistent mount escapes this project's storage");
+    expect(captures).toEqual([]);
+  });
 });

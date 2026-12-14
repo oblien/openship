@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { createShip } from "@repo/sdk/native";
 import { OpenshipClient } from "@repo/sdk/client";
 import type { VerifiedIdentity } from "@repo/platform";
-import { ENV_MASK, type AppTemplate } from "@repo/core";
+import { ENV_MASK, normalizeEdgeResponse, type AppTemplate } from "@repo/core";
 import type { BackupDestination as StoredBackupDestination } from "@repo/db";
 import type { ProjectInfo } from "@repo/platform/engine/modules/deployments/prepare.service";
 import { alice, storedDeployment } from "../../../../../packages/platform/test/fixtures";
@@ -54,6 +54,7 @@ const h = vi.hoisted(() => ({
   domains: new Map<string, { projectId: string; [key: string]: unknown }>(),
   manageSsl: vi.fn(),
   servers: new Map<string, { organizationId: string; [key: string]: unknown }>(),
+  computeBindings: new Map<string, { id: string; organizationId: string; serverId: string; credentialId: string; provider: "aws" | "azure" }>(),
   serverCreate: vi.fn(), serverUpdate: vi.fn(), serverRemove: vi.fn(), serverWorkloads: vi.fn(),
   serverInvalidate: vi.fn(),
   serverExec: vi.fn(), serverWithExecutor: vi.fn(), serverModuleScan: vi.fn(), serverModuleApply: vi.fn(),
@@ -97,6 +98,10 @@ vi.mock("@repo/db", () => ({
   schema: {},
   getDriver: () => "postgres",
   repos: {
+    computeDestination: {
+      boundServers: async (org: string) => [...h.computeBindings.values()].filter(row => row.organizationId === org),
+      forServer: async (org: string, serverId: string) => h.computeBindings.get(org + ":" + serverId),
+    },
     ingress: { byServer: async () => null },
     serverCluster: { membership: async () => null },
     clusterDatabase: { list: async () => [] },
@@ -143,7 +148,10 @@ vi.mock("@repo/db", () => ({
       create: h.backupPolicyCreate, update: h.backupPolicyUpdate, softDelete: h.backupPolicyDelete,
     },
     backupRestore: { findById: async (id: string) => h.backupRestores.get(id) },
-    deployment: { findById: async (id: string) => h.deployments.get(id) },
+    deployment: {
+      findById: async (id: string) => h.deployments.get(id),
+      listInFlightByProject: async () => [],
+    },
     service: { findById: async (id: string) => h.services.get(id), listByProject: async (id: string) => [...h.services.values()].filter(row => row.projectId === id) },
     domain: { findById: async (id: string) => h.domains.get(id), findByHostname: async (hostname: string) => [...h.domains.values()].find(row => row.hostname === hostname),
       listByProject: async (id: string) => [...h.domains.values()].filter(row => row.projectId === id) },
@@ -176,10 +184,12 @@ vi.mock("@repo/db", () => ({
     auditEvent: { create: h.audit },
   },
 }));
-vi.mock("@repo/platform/engine/config/env", () => ({
+vi.mock("@repo/platform/engine/config/env", async () => ({
   env: h.env,
+  get selfHostedOidcAllowed() { return !h.env.CLOUD_MODE; },
   trustedOrigins: [],
   runtimeTargetId: "local",
+  runtimeTarget: (await import("@repo/core")).DASHBOARD_RUNTIME_TARGETS.local,
   cloudRuntimeTarget: { dashboard: "https://openship.test", api: "https://api.openship.test" },
 }));
 vi.mock("@repo/platform/engine/lib/instance-authorization", async () => {
@@ -435,6 +445,15 @@ const native = (organizationId = "org-a") =>
     organizationId,
   });
 
+it.each(["redeploy", "pin"])("rejects broken JSON before a deployment %s can use default options", async action => {
+  const response = await app.request(`/api/deployments/dep-project-a/${action}`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: "{invalid",
+  });
+  expect(response.status).toBe(400);
+  expect(await response.json()).toMatchObject({ code: "INVALID_JSON" });
+  expect(h.trigger).not.toHaveBeenCalled();
+});
+
 describe("deployment preparation HTTP/native parity", () => {
   const remote = () => new OpenshipClient({ baseUrl: "http://openship.test", organizationId: "org-a", fetch: ((url, init) => app.request(url as string, init)) as typeof fetch });
   let info: ProjectInfo;
@@ -463,7 +482,7 @@ describe("deployment preparation HTTP/native parity", () => {
   it.each(["owner", "admin", "member"])("retains scanner inputs and public output for a %s", async role => {
     h.members.set("org-a:alice", { id: "member-a", role });
     const original = structuredClone(info);
-    const input = { owner: "acme", repo: "app", branch: "preview", composePath: "  deploy/compose.yaml  ", env: { API_TOKEN: secret } };
+    const input = { owner: "acme", repo: "app", serverId: "server-a", branch: "preview", composePath: "  deploy/compose.yaml  ", env: { API_TOKEN: secret } };
     const local = await native();
     const result = await local.deployments.prepare(input);
     expect(await remote().deployments.prepare(input)).toEqual(result);
@@ -481,8 +500,8 @@ describe("deployment preparation HTTP/native parity", () => {
     expect(h.localInfo).toHaveBeenCalledTimes(2);
     for (const [source] of h.localInfo.mock.calls) {
       expect(source).toEqual({
-        source: "github", owner: "acme", repo: "app", branch: "preview",
-        composePath: "deploy/compose.yaml", env: { API_TOKEN: secret }, ctx: expect.any(Object),
+        source: "git", provider: "github", owner: "acme", repo: "app", serverId: "server-a", branch: "preview",
+        composePath: "deploy/compose.yaml", rootDirectory: undefined, env: { API_TOKEN: secret }, ctx: expect.any(Object),
       });
       expect(source.ctx).toMatchObject({ userId: "alice", organizationId: "org-a", membershipId: "member-a", role });
       expect(source.ctx).not.toHaveProperty("hono");
@@ -512,6 +531,20 @@ describe("deployment preparation HTTP/native parity", () => {
     expect(h.audit).not.toHaveBeenCalled();
   });
 
+  it("requires project write access before preparing saved configuration in HTTP and native calls", async () => {
+    h.members.set("org-a:alice", { id: "member-a", role: "restricted" });
+    h.grants.set("org-a:alice:deployment:*", { permissions: ["write"] });
+    h.grants.set("org-a:alice:project:project-a", { permissions: ["read"] });
+    const local = await native();
+    for (const deployments of [remote().deployments, local.deployments]) {
+      await deployments.prepare({ owner: "acme", repo: "app" });
+      h.localInfo.mockClear();
+      await expect(deployments.prepare({ projectId: "project-a", owner: "acme", repo: "app" }))
+        .rejects.toMatchObject({ statusCode: 404 });
+      expect(h.localInfo).not.toHaveBeenCalled();
+    }
+  });
+
   it("retains empty-option defaults before calling the scanner", async () => {
     const local = await native();
     for (const deployments of [remote().deployments, local.deployments]) {
@@ -519,7 +552,7 @@ describe("deployment preparation HTTP/native parity", () => {
     }
     expect(h.localInfo).toHaveBeenCalledTimes(2);
     for (const [source] of h.localInfo.mock.calls) {
-      expect(source).toEqual({ source: "github", owner: "acme", repo: "app", branch: undefined, composePath: undefined, env: undefined, ctx: expect.any(Object) });
+      expect(source).toEqual({ source: "git", provider: "github", owner: "acme", repo: "app", branch: undefined, composePath: undefined, rootDirectory: undefined, serverId: undefined, env: undefined, ctx: expect.any(Object) });
     }
   });
 
@@ -585,7 +618,7 @@ describe("deployment preparation HTTP/native parity", () => {
     }
     expect(h.localInfo).toHaveBeenCalledTimes(2);
     for (const [source] of h.localInfo.mock.calls) {
-      expect(source).toMatchObject({ source: "github", owner: "acme", repo: "app", branch: "preview", composePath: "deploy/compose.yaml", env: { OVERRIDE: "typed-value" } });
+      expect(source).toMatchObject({ source: "git", provider: "github", owner: "acme", repo: "app", branch: "preview", composePath: "deploy/compose.yaml", env: { OVERRIDE: "typed-value" } });
       expect(source.ctx).toMatchObject({ userId: "alice", organizationId: "org-a" });
     }
     expect(h.sourceContent).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ owner: "acme", repo: "app" }), "content-whole", "");
@@ -654,6 +687,44 @@ describe("deployment preparation HTTP/native parity", () => {
     }
     expect(h.localInfo).not.toHaveBeenCalled();
     expect(h.audit).not.toHaveBeenCalled();
+  });
+
+  it("requires instance authority for all local preparation outside the native runtime", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "prepare-local-env-"));
+    try {
+      const local = await native();
+      for (const deployments of [remote().deployments, local.deployments]) {
+        await expect(
+          deployments.prepare({ source: "local", path: directory, includeEnv: true }),
+        ).rejects.toMatchObject({ code: "FORBIDDEN", statusCode: 403 });
+      }
+      expect(h.localInfo).not.toHaveBeenCalled();
+      expect(h.audit).not.toHaveBeenCalled();
+
+      for (const deployments of [remote().deployments, local.deployments]) {
+        await expect(deployments.prepare({ source: "local", path: directory }))
+          .rejects.toMatchObject({ code: "FORBIDDEN", statusCode: 403 });
+      }
+      expect(h.localInfo).not.toHaveBeenCalled();
+
+      h.instanceRoles.set("alice", "admin");
+      for (const deployments of [remote().deployments, local.deployments]) {
+        await deployments.prepare({ source: "local", path: directory });
+      }
+      expect(h.localInfo).toHaveBeenCalledTimes(2);
+
+      for (const deployments of [remote().deployments, local.deployments]) {
+        expect(
+          await deployments.prepare({ source: "local", path: directory, includeEnv: true }),
+        ).toMatchObject({
+          rootEnv: { ROOT_TOKEN: secret },
+          services: [{ environment: { API_TOKEN: secret } }],
+        });
+      }
+      expect(h.localInfo).toHaveBeenCalledTimes(4);
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
   });
 });
 
@@ -1055,6 +1126,7 @@ beforeEach(() => {
   h.services.clear();
   h.domains.clear();
   h.servers.clear();
+  h.computeBindings.clear();
   h.containerRows.clear();
   h.instanceRoles.clear();
   h.tunnels.clear();
@@ -1444,7 +1516,20 @@ describe("deployment HTTP/native parity", () => {
 });
 
 describe("project controls HTTP/native parity", () => {
+  it("checks instance authority before accepting a host folder on project writes", async () => {
+    const local = await native();
+    const input = { name: "Local", localPath: "/unread" };
+    const denied = { code: "FORBIDDEN", statusCode: 403 };
+    for (const projects of [remote().projects, local.projects]) {
+      await expect(projects.create(input)).rejects.toMatchObject(denied);
+      await expect(projects.ensure(input)).rejects.toMatchObject(denied);
+      await expect(projects.update("project-a", input)).rejects.toMatchObject(denied);
+    }
+    expect(h.projectCreate).not.toHaveBeenCalled();
+  });
+
   it("imports the scanner's Compose metadata through the shared create path and audits once", async () => {
+    h.instanceRoles.set("alice", "admin");
     const directory = await mkdtemp(join(tmpdir(), "openship-import-parity-"));
     try {
       const services = [{ name: "api", image: "node:22", environment: { TOKEN: secret } }];
@@ -1466,6 +1551,54 @@ describe("project controls HTTP/native parity", () => {
         expect(event).toMatchObject({ resourceId: "imported", eventType: "project.created", after: { source: "local", serviceCount: 1 } });
         expect(JSON.stringify(event)).not.toContain(secret);
       }
+    } finally { await rm(directory, { recursive: true, force: true }); }
+  });
+
+  it("requires instance authority before local scan or import reads host source contents", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "openship-local-content-"));
+    try {
+      h.localInfo.mockResolvedValue({
+        name: "Local", stack: "static", projectType: "static", packageManager: "npm",
+        installCommand: "", buildCommand: "", startCommand: "", buildImage: "static",
+        outputDirectory: "", rootDirectory: "", productionPaths: [], services: [],
+      });
+      h.localScan.mockImplementation((_info, input) => ({
+        name: "Local", stack: "static", projectType: "static", packageManager: "npm",
+        installCommand: "", buildCommand: "", startCommand: "", buildImage: "static",
+        outputDirectory: "", rootDirectory: "",
+        ...(input.includeEnv ? { rootEnv: { TOKEN: secret } } : { rootEnv: { TOKEN: ENV_MASK } }),
+      }));
+      h.projectCreate.mockImplementation(async input => ({ ...projectFixture("imported", input.name), localPath: input.localPath, gitProvider: "local" }));
+      const local = await native();
+      for (const projects of [remote().projects, local.projects]) {
+        await expect(projects.scanLocal({ path: directory, includeEnv: true })).rejects.toMatchObject({ code: "FORBIDDEN", statusCode: 403 });
+        await expect(projects.importLocal({ name: "Blocked", localPath: directory })).rejects.toMatchObject({ code: "FORBIDDEN", statusCode: 403 });
+      }
+      expect(h.localInfo).not.toHaveBeenCalled();
+      expect(h.localScan).not.toHaveBeenCalled();
+      expect(h.projectCreate).not.toHaveBeenCalled();
+
+      for (const projects of [remote().projects, local.projects]) {
+        await expect(projects.scanLocal({ path: directory, includeEnv: false }))
+          .rejects.toMatchObject({ code: "FORBIDDEN", statusCode: 403 });
+      }
+      expect(h.localInfo).not.toHaveBeenCalled();
+      expect(h.localScan).not.toHaveBeenCalled();
+
+      h.instanceRoles.set("alice", "admin");
+      for (const projects of [remote().projects, local.projects]) {
+        expect(await projects.scanLocal({ path: directory })).toMatchObject({ path: directory, rootEnv: { TOKEN: ENV_MASK } });
+      }
+      expect(h.localInfo).toHaveBeenCalledTimes(2);
+      expect(h.localScan).toHaveBeenCalledTimes(2);
+
+      for (const projects of [remote().projects, local.projects]) {
+        expect(await projects.scanLocal({ path: directory, includeEnv: true })).toMatchObject({ rootEnv: { TOKEN: secret } });
+        expect(await projects.importLocal({ name: "Allowed", localPath: directory })).toMatchObject({ localPath: directory, gitProvider: "local" });
+      }
+      expect(h.localInfo).toHaveBeenCalledTimes(6);
+      expect(h.localScan).toHaveBeenCalledTimes(4);
+      expect(h.projectCreate).toHaveBeenCalledTimes(2);
     } finally { await rm(directory, { recursive: true, force: true }); }
   });
 
@@ -1526,6 +1659,17 @@ describe("project controls HTTP/native parity", () => {
     },
   );
 
+  it("passes explicit DNS cleanup consent through both project deletion facades", async () => {
+    h.projectTeardown.mockResolvedValue({ ...teardown, ok: true, rowDeleted: true });
+    const options = { deleteDnsRecords: true };
+    const result = await (await native()).projects.remove("project-a", options);
+    expect(await remote().projects.remove("project-a", options)).toEqual(result);
+    expect(h.projectTeardown).toHaveBeenCalledTimes(2);
+    for (const [, , input] of h.projectTeardown.mock.calls) {
+      expect(input).toMatchObject(options);
+    }
+  });
+
   it("retains partial deletion cleanup as a result and normalizes force-orphan for the engine", async () => {
     const failure = { step: "webmail", status: "failed", error: "Cannot clean directory" };
     h.projectTeardown.mockResolvedValue({
@@ -1550,6 +1694,7 @@ describe("project controls HTTP/native parity", () => {
         forceOrphan: true,
         wipeVolumes: false,
         recordOnly: false,
+        deleteDnsRecords: false,
       });
     }
     expect(h.audit).toHaveBeenCalledTimes(2);
@@ -1606,6 +1751,20 @@ describe("project controls HTTP/native parity", () => {
       });
       expect(JSON.stringify(event)).not.toContain(secret);
     }
+  });
+
+  it("requires instance authority to select a direct runtime over HTTP and the SDK", async () => {
+    const local = await native();
+    const input = { runtimeMode: "bare" };
+    for (const client of [remote(), local]) {
+      await expect(client.projects.setOptions("project-a", input))
+        .rejects.toMatchObject({ code: "FORBIDDEN", statusCode: 403 });
+    }
+    expect(h.projectOptions).not.toHaveBeenCalled();
+    h.instanceRoles.set("alice", "admin");
+    h.projectOptions.mockResolvedValue(projectFixture());
+    await local.projects.setOptions("project-a", input);
+    expect(h.projectOptions).toHaveBeenCalledOnce();
   });
 
   it("shares options presentation and records exactly one audit per call", async () => {
@@ -1785,6 +1944,19 @@ describe("domain and DNS HTTP/native parity", () => {
       expect(await contextFor("domain-b", "provision")).toBeNull();
     }
   });
+  it("accepts empty verification options but never turns malformed JSON into a batch scan", async () => {
+    const data = { verified: 0, stillPending: 0, failed: 0, total: 0, details: [] };
+    h.domainPending.mockResolvedValue(data);
+    for (const body of [undefined, "", "{invalid", '{"limit":"all"}']) {
+      const response = await app.request("/api/domains/verify-pending", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        ...(body === undefined ? {} : { body }),
+      });
+      expect(response.status).toBe(body ? 400 : 200);
+      if (!body) expect(await response.json()).toEqual({ data });
+    }
+    expect(h.domainPending).toHaveBeenCalledTimes(2);
+  });
   it("keeps certificate contents out of audit and refuses uploads to provider-managed Cloud domains", async () => {
     h.domainUpload.mockResolvedValue({ domain: "app.example.com", sslStatus: "active", issuer: "manual" });
     const local = await native();
@@ -1799,14 +1971,15 @@ describe("domain and DNS HTTP/native parity", () => {
     await expect(remote().domains.uploadCert("domain-a", input)).rejects.toMatchObject({ status: 404 });
     expect(h.domainUpload).toHaveBeenCalledTimes(2);
   });
-  it("enforces administrator membership on both credential writes and never audits tokens", async () => {
-    h.dnsAdd.mockResolvedValue(dnsCredentialFixture());
-    const input = { provider: "cloudflare" as const, name: "Production", apiToken: "never-audit-dns-token" };
+  it.each(["cloudflare", "digitalocean"] as const)("enforces administrator membership on %s credential writes and never audits tokens", async (provider) => {
+    h.env.CLOUD_MODE = true;
+    h.dnsAdd.mockResolvedValue({ ...dnsCredentialFixture(), provider });
+    const input = { provider, name: "Production", apiToken: "never-audit-dns-token" };
     const local = await native();
     h.members.set("org-a:alice", { id: "member-a", role: "member" });
     for (const dns of [remote().dns, local.dns]) {
-      await expect(dns.addCredential(input)).rejects.toMatchObject({ code: "INSUFFICIENT_ROLE" });
-      await expect(dns.removeCredential("dns-a")).rejects.toMatchObject({ code: "INSUFFICIENT_ROLE" });
+      await expect(dns.addCredential(input)).rejects.toMatchObject({ code: "NOT_FOUND" });
+      await expect(dns.removeCredential("dns-a")).rejects.toMatchObject({ code: "NOT_FOUND" });
     }
     expect(h.dnsAdd).not.toHaveBeenCalled();
     expect(h.dnsRemove).not.toHaveBeenCalled();
@@ -1818,8 +1991,38 @@ describe("domain and DNS HTTP/native parity", () => {
 });
 
 describe("project routing HTTP/native parity", () => {
+  beforeEach(() => {
+    for (const id of ["project-a", "project-b", "project-sibling"]) h.projects.set(id, { ...h.projects.get(id)!, id });
+  });
   const remote = () => new OpenshipClient({ baseUrl: "http://openship.test", organizationId: "org-a", fetch: ((url, init) => app.request(url as string, init)) as typeof fetch });
   const rule = { id: "rule-a", organizationId: "org-a", projectId: "project-a", domainId: "domain-a", pathPrefix: "/api", spec: { access: { methods: ["GET"] } }, enabled: true, createdAt: "2026-09-12T00:00:00.000Z", updatedAt: "2026-09-12T00:00:00.000Z" };
+  it("uses the same hosting operation and tenant checks on HTTP and native clients", async () => {
+    const local = await native();
+    const input = {
+      deploymentId: "dep-project-a", live: [], saved: [], routes: [],
+      confirmPublicAccessChange: false,
+    };
+    const alias = { hostname: "app.example.com", revision: "v1" };
+    for (const projects of [remote().projects, local.projects]) {
+      await expect(projects.updateHostingRoutes("project-a", input)).rejects.toMatchObject({
+        code: "HOSTING_RELEASE_MISMATCH", statusCode: 409,
+      });
+      await expect(projects.updateHostingRoutes("project-b", input)).rejects.toMatchObject({
+        statusCode: 404,
+      });
+      const unavailable = { code: "HOSTING_DOMAINS_UNAVAILABLE", statusCode: 409 };
+      await expect(projects.getHostingDomains("project-a")).rejects.toMatchObject(unavailable);
+      await expect(projects.attachHostingDomain("project-a", alias)).rejects.toMatchObject(unavailable);
+      await expect(projects.detachHostingDomain("project-a", alias)).rejects.toMatchObject(unavailable);
+      await expect(projects.setHostingPrimaryDomain("project-a", alias)).rejects.toMatchObject(unavailable);
+      const domain = { hostname: alias.hostname };
+      await expect(projects.retryHostingDomainVerification("project-a", domain)).rejects.toMatchObject(unavailable);
+      await expect(projects.getHostingDomainDns("project-a", domain)).rejects.toMatchObject(unavailable);
+      await expect(projects.configureHostingDomainDns("project-a", domain)).rejects.toMatchObject(unavailable);
+    }
+    expect(h.rulePush).not.toHaveBeenCalled();
+  });
+
   it("retains the sanitizer, project/domain checks, edge push, and one audit per facade", async () => {
     h.ruleCreate.mockResolvedValue(rule);
     const input = { domainId: "domain-a", pathPrefix: " api ", spec: { access: { methods: ["get", "GET", "made-up"] } } };
@@ -1843,6 +2046,41 @@ describe("project routing HTTP/native parity", () => {
     }
     expect(h.ruleUpdate).not.toHaveBeenCalled();
     for (const args of h.ruleRemove.mock.calls) expect(args).toEqual(["project-sibling", rule.id]);
+  });
+  it("validates domain responses in both facades and distinguishes persistence from edge application", async () => {
+    const local = await native();
+    h.ruleCreate.mockImplementation(async data => ({ ...rule, ...data }));
+    const input = { domainId: "domain-a", pathPrefix: "/status", spec: { response: normalizeEdgeResponse({ body: "ready", headers: { "Cache-Control": "no-store" } }) } };
+    for (const projects of [remote().projects, local.projects]) {
+      h.rulePush.mockResolvedValue(true);
+      expect(await projects.createRouteRule("project-a", input)).toMatchObject({ domainId: "domain-a", pathPrefix: "/status", edgeApplied: true, spec: { response: { match: "exact", status: 200, body: "ready", headers: { "cache-control": "no-store" } } } });
+      h.rulePush.mockResolvedValue(false);
+      expect(await projects.createRouteRule("project-a", input)).toMatchObject({ edgeApplied: false });
+      for (const invalid of [
+        { ...input, domainId: null },
+        { ...input, domainId: "domain-b" },
+        { ...input, pathPrefix: "/_openship/auth" },
+        { ...input, spec: { response: { ...input.spec.response, headers: { "X-Test": "ok\r\nInjected: yes" } } } },
+        { ...input, spec: { ...input.spec, access: { methods: ["GET"] } } },
+      ]) await expect(projects.createRouteRule("project-a", invalid)).rejects.toMatchObject({ statusCode: 400 });
+    }
+    expect(h.ruleCreate).toHaveBeenCalledTimes(4);
+  });
+  it("refuses unsupported edge targets and prevents changing a response to a foreign domain", async () => {
+    const local = await native();
+    const input = { domainId: "domain-a", spec: { response: normalizeEdgeResponse({ body: "ready" }) } };
+    for (const projects of [remote().projects, local.projects]) {
+      h.domains.set("domain-a", { projectId: "project-a", externalIngress: true });
+      await expect(projects.createRouteRule("project-a", input)).rejects.toMatchObject({ code: "EDGE_RESPONSE_UNSUPPORTED" });
+      h.domains.set("domain-a", { projectId: "project-a" });
+      h.projects.set("project-a", { id: "project-a", organizationId: "org-a", workspaceId: "workspace" });
+      await expect(projects.createRouteRule("project-a", input)).rejects.toMatchObject({ code: "EDGE_RESPONSE_UNSUPPORTED" });
+      h.projects.set("project-a", { id: "project-a", organizationId: "org-a" });
+      h.ruleGet.mockResolvedValue({ ...rule, spec: input.spec });
+      await expect(projects.updateRouteRule("project-a", { ruleId: rule.id, domainId: "domain-b" })).rejects.toMatchObject({ code: "INVALID_DOMAIN" });
+    }
+    expect(h.ruleCreate).not.toHaveBeenCalled();
+    expect(h.ruleUpdate).not.toHaveBeenCalled();
   });
   it("connects a primary domain through the same domain operation and retains legacy errors", async () => {
     h.domainCreate.mockResolvedValue({ domain: domainFixture(), records: { mode: "external", records: [] }, wwwError: "sibling is already owned" });
@@ -1873,6 +2111,48 @@ describe("project routing HTTP/native parity", () => {
 
 describe("provider credential HTTP/native parity", () => {
   const remote = () => new OpenshipClient({ baseUrl: "http://openship.test", organizationId: "org-a", fetch: ((url, init) => app.request(url as string, init)) as typeof fetch });
+  it("forwards explicit Cloudflare revocation confirmation over both transports", async () => {
+    const credential = { ...credentialFixture(), provider: "cloudflare" };
+    h.credentialGet.mockResolvedValue(credential);
+    for (const credentials of [(await native()).credentials, remote().credentials]) {
+      await credentials.remove(credential.id);
+      expect(h.credentialRemove).toHaveBeenLastCalledWith("org-a", credential.id, false);
+      await credentials.remove(credential.id, { revokedInCloudflare: "confirmed" });
+      expect(h.credentialRemove).toHaveBeenLastCalledWith("org-a", credential.id, true);
+    }
+  });
+  it.each(["revokedInCloudflare=true", "revoke=true", "revokedInCloudflare=unknown"])(
+    "rejects invalid credential deletion options before deletion (%s)",
+    async (query) => {
+      const response = await app.request("/api/credentials/credential-a?" + query, { method: "DELETE" });
+      expect(response.status).toBe(400);
+      expect(h.credentialRemove).not.toHaveBeenCalled();
+    },
+  );
+  it("offers GitLab connections without controller CLI access in Cloud over both transports", async () => {
+    h.env.CLOUD_MODE = true;
+    for (const credentials of [(await native()).credentials, remote().credentials]) {
+      const provider = (await credentials.listProviders()).find(row => row.id === "gitlab");
+      expect(provider?.authorization).toBeDefined();
+      expect(provider?.authorization?.hostCli).toBeUndefined();
+    }
+  });
+  it("exposes DigitalOcean through Connections with tenant scoping and secret-free audit", async () => {
+    h.env.CLOUD_MODE = true;
+    const credential = { ...credentialFixture(), provider: "digitalocean", providerLabel: "DigitalOcean", selector: null, publicFields: {}, secretsMasked: { apiToken: credentialFixture().secretsMasked.secret! } };
+    h.credentialCreate.mockResolvedValue(credential);
+    const local = await native();
+    const input = { provider: "digitalocean", name: "Production DNS", values: { apiToken: "do-not-audit-dns-token" } };
+    for (const credentials of [local.credentials, remote().credentials]) {
+      expect(await credentials.listProviders()).toEqual(expect.arrayContaining([
+        expect.objectContaining({ id: "digitalocean", capability: "dns" }),
+      ]));
+      expect(await credentials.create(input)).toEqual(credential);
+    }
+    expect(h.credentialCreate).toHaveBeenCalledWith("org-a", input);
+    expect(h.audit).toHaveBeenCalledTimes(2);
+    expect(JSON.stringify(h.audit.mock.calls)).not.toContain(input.values.apiToken);
+  });
   it("shares verification, tenant arguments, masking and secret-free audit", async () => {
     const credential = credentialFixture();
     h.credentialCreate.mockResolvedValue(credential);
@@ -1899,10 +2179,10 @@ describe("provider credential HTTP/native parity", () => {
     const local = await native();
     h.members.set("org-a:alice", { id: "member-a", role: "member" });
     for (const credentials of [local.credentials, remote().credentials]) {
-      await expect(credentials.create({ provider: "docker-registry", name: "Registry", values: { secret: "value" } })).rejects.toMatchObject({ code: "INSUFFICIENT_ROLE" });
-      await expect(credentials.update("credential-a", { name: "Renamed" })).rejects.toMatchObject({ code: "INSUFFICIENT_ROLE" });
-      await expect(credentials.remove("credential-a")).rejects.toMatchObject({ code: "INSUFFICIENT_ROLE" });
-      await expect(credentials.verify("credential-a")).rejects.toMatchObject({ code: "INSUFFICIENT_ROLE" });
+      await expect(credentials.create({ provider: "docker-registry", name: "Registry", values: { secret: "value" } })).rejects.toMatchObject({ code: "NOT_FOUND" });
+      await expect(credentials.update("credential-a", { name: "Renamed" })).rejects.toMatchObject({ code: "NOT_FOUND" });
+      await expect(credentials.remove("credential-a")).rejects.toMatchObject({ code: "NOT_FOUND" });
+      await expect(credentials.verify("credential-a")).rejects.toMatchObject({ code: "NOT_FOUND" });
     }
     expect(h.credentialCreate).not.toHaveBeenCalled();
     expect(h.credentialUpdate).not.toHaveBeenCalled();
@@ -2262,6 +2542,19 @@ describe("server HTTP/native parity", () => {
     expect(h.serverCreate).not.toHaveBeenCalled();
   });
 
+  it("exposes the same provider ownership on list and detail, and guards the ordinary removal path", async () => {
+    h.computeBindings.set("org-a:server-a", { organizationId: "org-a", serverId: "server-a", id: "vm-a", provider: "aws", credentialId: "cred-a" });
+    const expected = { provider: "aws", destinationId: "vm-a", credentialId: "cred-a" };
+    const local = await native();
+    for (const servers of [local.servers, remote().servers]) {
+      expect((await servers.list())[0]?.cloudResource).toEqual(expected);
+      expect((await servers.get("server-a"))?.cloudResource).toEqual(expected);
+      expect((await servers.update("server-a", { name: "Production" }))?.cloudResource).toEqual(expected);
+      await expect(servers.remove("server-a")).rejects.toMatchObject({ code: "COMPUTE_LIFECYCLE_REQUIRED" });
+    }
+    expect(h.serverRemove).not.toHaveBeenCalled();
+  });
+
   it("updates GPU metadata through HTTP/native without disconnecting retained SSH sessions", async () => {
     const local = await native();
     for (const servers of [local.servers, remote().servers]) {
@@ -2273,6 +2566,62 @@ describe("server HTTP/native parity", () => {
     expect(h.audit.mock.calls.at(-1)?.[0]).toMatchObject({ after: { gpuOverride: "yes" } });
     await local.servers.update("server-a", { sshHost: "gpu.example.com" });
     expect(h.serverInvalidate).toHaveBeenCalledExactlyOnceWith("server-a");
+  });
+
+  it("updates the build-cache budget through HTTP/native and validates its bounds", async () => {
+    const local = await native();
+    const budget = 24 * 1024 ** 3;
+    for (const servers of [local.servers, remote().servers]) {
+      await expect(
+        servers.update("server-a", { buildCacheBudgetBytes: budget }),
+      ).resolves.toMatchObject({ buildCacheBudgetBytes: budget });
+      await expect(
+        servers.update("server-a", { buildCacheBudgetBytes: 1024 }),
+      ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+    }
+    expect(h.serverInvalidate).not.toHaveBeenCalled();
+    expect(h.audit.mock.calls.at(-1)?.[0]).toMatchObject({
+      after: { buildCacheBudgetBytes: budget },
+    });
+  });
+
+  it("keeps the build-cache budget to server admins on remote deployment servers", async () => {
+    const budget = 24 * 1024 ** 3;
+    h.members.set("org-a:alice", { id: "member-a", role: "restricted" });
+    h.grants.set("org-a:alice:server:server-a", { permissions: ["write"] });
+    const writer = await native();
+    for (const servers of [writer.servers, remote().servers]) {
+      expect((await servers.get("server-a")).capabilities).toMatchObject({
+        buildCacheBudget: false,
+      });
+      await expect(servers.update("server-a", { name: "Renamed" })).resolves.toMatchObject({
+        name: "Renamed",
+      });
+      await expect(
+        servers.update("server-a", { buildCacheBudgetBytes: budget }),
+      ).rejects.toMatchObject({ code: "NOT_FOUND" });
+    }
+    h.grants.set("org-a:alice:server:server-a", { permissions: ["admin"] });
+    const admin = await native();
+    for (const servers of [admin.servers, remote().servers]) {
+      expect((await servers.get("server-a")).capabilities).toMatchObject({
+        buildCacheBudget: true,
+      });
+    }
+    // The local row builds through the host daemon's native cache and migration sources never
+    // build, so a budget would do nothing on either.
+    const unsupportedRows = [{ isLocal: true }, { isLocal: false, purpose: "migration_source" }];
+    for (const unsupported of unsupportedRows) {
+      Object.assign(h.servers.get("server-a")!, unsupported);
+      for (const servers of [admin.servers, remote().servers]) {
+        const view = await servers.get("server-a");
+        expect(view).not.toHaveProperty("buildCacheBudgetBytes");
+        expect(view.capabilities).toMatchObject({ buildCacheBudget: false });
+        await expect(
+          servers.update("server-a", { buildCacheBudgetBytes: budget }),
+        ).rejects.toMatchObject({ code: "BUILD_CACHE_BUDGET_UNSUPPORTED" });
+      }
+    }
   });
 
   it("requires server admin for execution and rate-limit writes, beyond a write grant", async () => {
@@ -2288,6 +2637,20 @@ describe("server HTTP/native parity", () => {
     expect(h.serverWithExecutor).not.toHaveBeenCalled();
     expect(h.serverRateApply).not.toHaveBeenCalled();
     expect(h.serverRemove).not.toHaveBeenCalled();
+  });
+
+  it("denies ordinary members host execution through native, SDK and raw HTTP operations", async () => {
+    h.members.set("org-a:alice", { id: "member-a", role: "member" });
+    const local = await native();
+    for (const servers of [local.servers, remote().servers]) {
+      await expect(servers.exec("server-a", { command: "whoami" })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    }
+    const response = await app.request("/api/system/servers/server-a/exec", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ command: "whoami" }),
+    });
+    expect(response.status).toBe(404);
+    expect(h.serverWithExecutor).not.toHaveBeenCalled();
+    expect(h.audit.mock.calls.filter(([event]) => event.eventType === "server.exec")).toHaveLength(0);
   });
 
   it("returns the same partial teardown result and keeps HTTP 409", async () => {
@@ -2382,11 +2745,11 @@ describe("HTTP/native system parity", () => {
       for (const system of [local.system, remote().system]) {
         await expect(system.updateSettings({ productMode: "mail" })).rejects.toMatchObject({ statusCode: 403 });
         await expect(system.updateEmailSettings({ host: null })).rejects.toMatchObject({ statusCode: 403 });
-        await expect(system.resetSettings()).rejects.toMatchObject({ statusCode: 403 });
+        await expect(system.resetSettings()).rejects.toMatchObject({ statusCode: role === "member" ? 404 : 403 });
         await expect(system.health()).rejects.toMatchObject({ statusCode: 403 });
         await expect(system.browse({ path: "/" })).rejects.toMatchObject({ statusCode: 403 });
         await expect(system.listUntrackedEdgeSites()).rejects.toMatchObject({ statusCode: 403 });
-        await expect(system.removeUntrackedEdgeSite({ hostname: "orphan.example.test" })).rejects.toMatchObject({ statusCode: 403 });
+        await expect(system.removeUntrackedEdgeSite({ hostname: "orphan.example.test" })).rejects.toMatchObject({ statusCode: role === "member" ? 404 : 403 });
       }
     }
     expect(h.settingsUpsert).not.toHaveBeenCalled();
@@ -2403,9 +2766,15 @@ describe("HTTP/native system parity", () => {
     const local = await native();
     for (const system of [local.system, remote().system]) {
       expect(await system.getSettings()).toHaveProperty("configured");
-      await expect(system.updateSettings({ productMode: "mail" })).rejects.toMatchObject({ code: "FORBIDDEN" });
-      await expect(system.listUntrackedEdgeSites()).rejects.toMatchObject({ code: "FORBIDDEN" });
-      await expect(system.browse({ path: "/" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+      await expect(
+        system.updateSettings({ productMode: "mail" }),
+      ).rejects.toMatchObject({ code: "INSTANCE_SCOPE_REQUIRED" });
+      await expect(system.listUntrackedEdgeSites()).rejects.toMatchObject({
+        code: "INSTANCE_SCOPE_REQUIRED",
+      });
+      await expect(system.browse({ path: "/" })).rejects.toMatchObject({
+        code: "INSTANCE_SCOPE_REQUIRED",
+      });
     }
     expect(h.settingsUpsert).not.toHaveBeenCalled();
   });
@@ -2647,6 +3016,51 @@ describe("backup HTTP/native parity with retained policy services", () => {
     h.backupPrepare.mockResolvedValue({ restoreId: "restore-a", confirmationToken: "in-force-token" });
     h.backupApply.mockResolvedValue(undefined);
     h.backupCancel.mockResolvedValue({ accepted: true, status: "applying", destructive: true, forced: false });
+  });
+
+  it.each([
+    ["/api/backup-policies/policy-a/run", { runId: "run-a", runIds: ["run-a"] }],
+    ["/api/backup-runs/run-a/protect", { ok: true, retentionLockedUntil: "2099-12-31T23:59:59.000Z" }],
+    ["/api/backup-runs/run-a/restore/prepare", { restoreId: "restore-a", confirmationToken: "in-force-token" }],
+  ])("accepts omitted and zero-byte options through %s", async (path, data) => {
+    for (const body of [undefined, "", "{}"]) {
+      const response = await app.request(path as string, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        ...(body === undefined ? {} : { body }),
+      });
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({ data });
+    }
+  });
+
+  it.each([
+    ["/api/backup-policies/policy-a/run", { serviceId: 42 }],
+    ["/api/backup-runs/run-a/protect", { protected: "false" }],
+    ["/api/backup-runs/run-a/restore/prepare", { mode: "wrong" }],
+  ])("rejects malformed JSON and invalid options before %s acts", async (path, invalid) => {
+    for (const body of ["{invalid", " ", "null", "[]", JSON.stringify(invalid)]) {
+      const response = await app.request(path as string, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body,
+      });
+      expect(response.status).toBe(400);
+    }
+    expect(h.backupEnqueue).not.toHaveBeenCalled();
+    expect(h.backupRetentionLock).not.toHaveBeenCalled();
+    expect(h.backupPrepare).not.toHaveBeenCalled();
+  });
+
+  it("keeps empty backup actions scoped and restore confirmation required", async () => {
+    const post = (path: string) => app.request(path, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: "",
+    });
+    expect((await post("/api/backup-restores/restore-a/apply")).status).toBe(400);
+    h.members.set("org-a:alice", { id: "member-a", role: "restricted" });
+    h.grants.set("org-a:alice:backup_destination:destination-a", { permissions: ["admin"] });
+    expect((await post("/api/backup-policies/policy-a/run")).status).toBe(404);
+    expect((await post("/api/backup-runs/run-a/restore/prepare")).status).toBe(404);
+    expect(h.backupEnqueue).not.toHaveBeenCalled();
+    expect(h.backupPrepare).not.toHaveBeenCalled();
+    expect(h.backupApply).not.toHaveBeenCalled();
   });
 
   it("preserves project-write enumeration while direct destination readers receive masked snapshots", async () => {

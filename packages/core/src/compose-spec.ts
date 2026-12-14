@@ -22,10 +22,14 @@
  * Pure string logic, no dependencies.
  */
 
-/** Identity — the CLI's input is already interpolated by `docker compose config`. */
+import { hasComposeInterpolation, interpolateComposeString, resolveComposeInterpolation } from "./compose-interpolation";
+import type { ComposeAdvanced } from "./types";
 import { isValidEnvKey } from "./utils";
 
 const asIs = (s: string) => s;
+
+/** Dockerfile FROM ... AS stage names, which BuildKit matches case-insensitively. */
+export const DOCKER_BUILD_STAGE_NAME = /^[A-Za-z][A-Za-z0-9_.-]*$/;
 
 /** A Compose `build:` declaration Openship cannot honor faithfully. Values are
  * deliberately never included: build args and SSH/secret configuration may be
@@ -51,24 +55,30 @@ function composeOptionRequestsSomething(value: unknown): boolean {
 /**
  * Validate the Compose build subsection shared by both importers.
  *
- * Openship currently models exactly `context`, `dockerfile`, and `args`. Every
- * other requested key fails closed: ignoring `target`, `additional_contexts`,
+ * Openship currently models `context`, `dockerfile`, `target`, and `args`. Every
+ * other requested key fails closed: ignoring `additional_contexts`,
  * `ssh`, `secrets`, architecture, network, cache/provenance, or a future Compose
  * key can produce a different artifact or silently omit a security contract.
  */
-export function composeBuildIssues(
+export function readComposeBuildOptions(
   build: unknown,
   options: {
     allowAbsoluteContext?: boolean;
     interpolate?: (value: string) => string;
+    /** Raw YAML uses the Compose environment. CLI input is already expanded. */
+    env?: Record<string, string>;
   } = {},
-): ComposeBuildIssue[] {
-  if (build === undefined || build === null) return [];
+) {
   const issues: ComposeBuildIssue[] = [];
+  const config: Pick<ComposeAdvanced, "buildTarget" | "buildTargetTemplate"> = {};
+  const result = { issues, config };
+  if (build == null) return result;
+  const env = options.env;
+  const interpolate = options.interpolate ?? (env ? (value: string) => interpolateComposeString(value, env) : asIs);
   const block = (field: string, reason: string) => issues.push({ field, reason, blocking: true });
 
   const validateContext = (context: string) => {
-    const resolved = (options.interpolate?.(context) ?? context).trim();
+    const resolved = interpolate(context).trim();
     if (!resolved) {
       block("build.context", "build.context must not be empty.");
     } else if (REMOTE_BUILD_CONTEXT_RE.test(resolved)) {
@@ -86,11 +96,11 @@ export function composeBuildIssues(
 
   if (typeof build === "string") {
     validateContext(build);
-    return issues;
+    return result;
   }
   if (typeof build !== "object" || Array.isArray(build)) {
     block("build", "build must be a context string or an object.");
-    return issues;
+    return result;
   }
 
   const value = build as Record<string, unknown>;
@@ -105,7 +115,7 @@ export function composeBuildIssues(
     if (typeof value.dockerfile !== "string") {
       block("build.dockerfile", "build.dockerfile must be a string.");
     } else {
-      const dockerfile = (options.interpolate?.(value.dockerfile) ?? value.dockerfile).trim();
+      const dockerfile = interpolate(value.dockerfile).trim();
       if (!dockerfile) {
         block("build.dockerfile", "build.dockerfile must not be empty.");
       } else if (
@@ -126,7 +136,7 @@ export function composeBuildIssues(
           block(`build.args[${index}]`, "build.args list entries must be strings.");
           return;
         }
-        const resolvedEntry = options.interpolate?.(entry) ?? entry;
+        const resolvedEntry = interpolate(entry);
         const equals = resolvedEntry.indexOf("=");
         const key = (equals >= 0 ? resolvedEntry.slice(0, equals) : resolvedEntry).trim();
         if (!isValidEnvKey(key)) {
@@ -151,7 +161,21 @@ export function composeBuildIssues(
     }
   }
 
-  const modeled = new Set(["context", "dockerfile", "args"]);
+  if (value.target !== undefined) {
+    const expression = value.target;
+    const templated = env && typeof expression === "string" && hasComposeInterpolation(expression);
+    const resolved = templated ? resolveComposeInterpolation(expression, env) : undefined;
+    if (templated) config.buildTargetTemplate = { expression };
+    const target = resolved?.value ?? (typeof expression === "string" ? interpolate(expression) : expression);
+    // The initial scan precedes the wizard's environment form. Never select a
+    // plausible partial name when a variable is missing. Deployment checks it again.
+    if (!resolved?.unresolvedVariables.length) {
+      if (typeof target === "string" && DOCKER_BUILD_STAGE_NAME.test(target)) config.buildTarget = target;
+      else block("build.target", "build.target must resolve to a Dockerfile stage name.");
+    }
+  }
+
+  const modeled = new Set(["context", "dockerfile", "target", "args"]);
   for (const [key, optionValue] of Object.entries(value)) {
     if (modeled.has(key) || /^x-/i.test(key) || !composeOptionRequestsSomething(optionValue)) {
       continue;
@@ -162,16 +186,21 @@ export function composeBuildIssues(
     );
   }
 
-  return issues;
+  return result;
+}
+
+/** Validation-only callers share the importer’s field rules. */
+export function composeBuildIssues(build: unknown, options?: Parameters<typeof readComposeBuildOptions>[1]): ComposeBuildIssue[] {
+  return readComposeBuildOptions(build, options).issues;
 }
 
 /**
  * Long-form mount object → short-form spec, or undefined when it isn't one.
  *
- * The mode suffix carries read-only/SELinux/nocopy intent, and `read_only` WINS
- * over the others when a mount sets more than one: the downstream MODE_SUFFIX
- * regex matches a single flag, and of the possible wrong answers, silently
- * granting write access is the worst one.
+ * The mode suffix carries read-only/SELinux/nocopy intent as one comma-separated
+ * list. `read_only` does not replace the others: Docker's short form accepts
+ * `:ro,z` on a bind and `:ro,nocopy` on a named volume, and dropping the second
+ * flag loses the relabel or empty-volume behavior the file declared.
  *
  * `interpolate` applies to the values compose leaves as `${VAR}` in a raw YAML
  * read; callers whose input is already resolved omit it. Deliberately NOT applied
@@ -188,14 +217,16 @@ export function composeMountToSpec(
   const bindOpts = mount.bind as Record<string, unknown> | undefined;
   const volumeOpts = mount.volume as Record<string, unknown> | undefined;
   const selinux = typeof bindOpts?.selinux === "string" ? bindOpts.selinux : undefined;
-  const mode =
-    mount.read_only === true
-      ? ":ro"
-      : volumeOpts?.nocopy === true
-        ? ":nocopy"
-        : selinux === "z" || selinux === "Z"
-          ? `:${selinux}`
-          : "";
+  const type = typeof mount.type === "string" ? mount.type : undefined;
+  const modeFlags: string[] = [];
+  if (mount.read_only === true) modeFlags.push("ro");
+  // Untyped entries historically prefer nocopy when both blocks are present.
+  if ((type === "volume" || type === undefined) && volumeOpts?.nocopy === true) {
+    modeFlags.push("nocopy");
+  } else if ((type === "bind" || type === undefined) && (selinux === "z" || selinux === "Z")) {
+    modeFlags.push(selinux);
+  }
+  const mode = modeFlags.length ? `:${modeFlags.join(",")}` : "";
 
   if (source && target) return `${source}:${target}${mode}`;
   // No source = an anonymous volume, which is a BARE container path and cannot

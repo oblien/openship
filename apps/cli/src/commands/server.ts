@@ -19,12 +19,12 @@ import { Command, Option } from "commander";
 import chalk from "chalk";
 import ora from "ora";
 import { getShipClient, ApiError, hasShipCredentials } from "../lib/ship-client";
-import type { CreateServerInput } from "@repo/sdk";
-import { AgentExecBody, ServerResourceSchemas, ServerInstallerConfigSchema, UpdateServerInputSchema, parseInput, type DeploymentEvent } from "@repo/contracts";
+import { AgentExecBody, ServerResourceSchemas, ServerInstallerConfigSchema, UpdateServerInputSchema, parseInput, type DeploymentEvent, type SshServerInput } from "@repo/contracts";
 import { isJsonMode, printJson, printJsonLine, printTable, ok, err, info } from "../lib/output";
 import { managedServerCommand } from "./server-managed";
 import { networkCommand, clusterCommand } from "./server-infrastructure";
 import { serverGitHubCommand, tunnelCommand, containerCommand } from "./server-integrations";
+import { serverSecurityCommand } from "./server-security";
 import { confirmOrExit, printResult, reportExecResult } from "../lib/cmd-helpers";
 import { positiveInteger, readJsonInput, readSecret } from "../lib/command-input";
 import { timeoutMilliseconds } from "../lib/command-input";
@@ -57,7 +57,7 @@ interface ConnOpts {
   name?: string;
   port: string;
   user: string;
-  authMethod?: CreateServerInput["sshAuthMethod"];
+  authMethod?: SshServerInput["sshAuthMethod"];
   password?: string;
   passwordFile?: string;
   keyPath?: string;
@@ -65,11 +65,11 @@ interface ConnOpts {
   keyPassphrase?: string;
   jumpHost?: string;
   sshArgs?: string;
-  sshTransport?: CreateServerInput["sshTransport"];
+  sshTransport?: SshServerInput["sshTransport"];
 }
 
 /** Map CLI connection flags to the API's ssh* request body. */
-function connBody(o: ConnOpts): CreateServerInput {
+function connBody(o: ConnOpts): SshServerInput {
   if (o.privateKeyFile && o.authMethod && o.authMethod !== "key")
     throw new Error("--private-key-file requires key authentication.");
   return {
@@ -95,6 +95,7 @@ server.addCommand(clusterCommand);
 server.addCommand(serverGitHubCommand);
 server.addCommand(tunnelCommand);
 server.addCommand(containerCommand);
+server.addCommand(serverSecurityCommand);
 server.command("swarm")
   .description("Inspect an existing Docker Swarm without changing its services")
   .argument("<id>", "Connected server ID; use a Swarm manager for stack inventory")
@@ -120,7 +121,7 @@ for (const [name, method, description] of [
     .action((id: string) => printResult(() => getShipClient().servers[method](id)));
 }
 server.command("configure").argument("<id>", "Server ID").argument("<file>", "JSON patch with the fields to change")
-  .description("Change a server's name or connection settings; omitted fields are preserved")
+  .description("Change a server's name, connection settings or build-cache budget; omitted fields are preserved")
   .action((id: string, file: string) => printResult(() => getShipClient().servers.update(id,
     parseInput(UpdateServerInputSchema, readJsonInput(file)))));
 server.command("exec").argument("<id>", "Server ID").argument("<command>", "Shell command to run on this server")

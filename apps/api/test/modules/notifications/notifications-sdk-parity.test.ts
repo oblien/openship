@@ -7,6 +7,7 @@ import { OpenshipClient } from "@repo/sdk/client";
 import { getPlatformKernel } from "@repo/platform/engine/lib/platform";
 import { flushAudit } from "@repo/platform/engine/lib/audit-emitter";
 import { decrypt } from "@repo/platform/engine/lib/encryption";
+import { env } from "@repo/platform/engine/config/env";
 import { notification } from "@repo/platform/engine/lib/notification-dispatcher";
 import { processQueuedNotifications, stopNotificationRunner } from "@repo/platform/engine/lib/notification-workers";
 import { notificationsRoutes } from "../../../src/modules/notifications/notifications.routes";
@@ -109,6 +110,58 @@ describe("notifications shared SDK/HTTP operations", () => {
     expect(JSON.stringify(changed)).not.toContain(token);
   });
 
+  it("connects X through single-use PKCE state without ever returning or accepting tokens", async () => {
+    const owner = await seedOwner(), other = await seedOwner(), c = await clients(owner), o = await clients(other);
+    const previous = env.X_CLIENT_ID;
+    try {
+      env.X_CLIENT_ID = "";
+      await expect(c.native.createChannel({ kind: "x", label: "X", config: {} })).rejects.toThrow(/X_CLIENT_ID/);
+      env.X_CLIENT_ID = "x-client";
+      const { channel } = await c.native.createChannel({ kind: "x", label: "X", config: { accessToken: "client-supplied" } as never });
+      expect(channel.config).toMatchObject({ connected: false, username: null, oauthConfigured: true });
+      await expect(o.remote.authorizeX(channel.id)).rejects.toThrow();
+
+      const state = (url: string) => new URL(url).searchParams.get("state")!;
+      const first = state((await c.remote.authorizeX(channel.id)).authorizeUrl);
+      h.fetch.mockImplementation(async (url: string) =>
+        url.endsWith("/oauth2/token")
+          ? new Response(JSON.stringify({ access_token: "at-1", refresh_token: "rt-1", expires_in: 7200 }))
+          : new Response(JSON.stringify({ data: { id: "42", username: "shipbot" } })));
+      const callback = (state: string, actor?: SeededOwner, query = "code=test-code") =>
+        app.request(`/api/notifications/x/callback?state=${encodeURIComponent(state)}&${query}`, {
+          headers: actor ? { Authorization: `Bearer ${actor.token}`, "X-Organization-Id": actor.orgId } : {},
+        });
+      // Neither a signed-out browser nor another channel owner may redeem or consume the state.
+      expect((await callback(first)).status).toBe(401);
+      expect((await callback(first, other)).headers.get("location")).toMatch(/[?&]x=expired$/);
+      expect(h.fetch).not.toHaveBeenCalled();
+      const authorized = await callback(first, owner);
+      expect(authorized.headers.get("location")).toMatch(/[?&]x=connected$/);
+      expect(authorized.headers.get("cache-control")).toContain("no-store");
+      // The state is consumed: a replayed callback cannot bind another grant.
+      expect((await callback(first, owner)).headers.get("location")).toMatch(/[?&]x=expired$/);
+      expect((await callback("garbage", owner)).headers.get("location")).toMatch(/[?&]x=expired$/);
+
+      const stored = () => repos.notificationChannel.findById(channel.id).then(row => row!.config as Record<string, string>);
+      expect(decrypt((await stored()).accessToken!)).toBe("at-1");
+      expect((await stored()).pendingAuth).toBeUndefined();
+      const listed = (await c.remote.listChannels()).find(ch => ch.id === channel.id)!;
+      expect(listed).toMatchObject({ verified: false, config: { connected: true, username: "shipbot", accountId: "42" } });
+      expect(JSON.stringify(listed)).not.toMatch(/at-1|rt-1/);
+
+      // Edits cannot inject tokens and keep the connected account.
+      await c.remote.updateChannel(channel.id, { label: "Renamed", config: { accessToken: "injected" } as never });
+      expect(decrypt((await stored()).accessToken!)).toBe("at-1");
+
+      // A cancelled reconnect leaves the working account in place.
+      const second = state((await c.remote.authorizeX(channel.id)).authorizeUrl);
+      expect((await callback(second, owner, "error=access_denied")).headers.get("location")).toMatch(/[?&]x=cancelled$/);
+      expect(decrypt((await stored()).accessToken!)).toBe("at-1");
+    } finally {
+      env.X_CLIENT_ID = previous;
+    }
+  });
+
   it("keeps per-user channels and per-org subscriptions isolated, including idempotent deletes", async () => {
     const alice = await seedOwner(), bob = await seedOwner(), a = await clients(alice), b = await clients(bob);
     const { channel } = await a.native.createChannel({ kind: "in_app", label: "Inbox" });
@@ -133,7 +186,7 @@ describe("notifications shared SDK/HTTP operations", () => {
     expect(await c.native.listDefaults()).toEqual([value]);
     expect(await c.native.categories()).toEqual(await c.remote.categories());
     await db.update(schema.member).set({ role: "member" }).where(eq(schema.member.userId, owner.userId));
-    for (const client of [c.native, c.remote]) await expect(client.upsertDefault({ category: "deploy.failed", defaultEnabled: false })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    for (const client of [c.native, c.remote]) await expect(client.upsertDefault({ category: "deploy.failed", defaultEnabled: false })).rejects.toMatchObject({ code: "NOT_FOUND" });
   });
 
   it("does not verify a replacement configuration or hide normal delivery failures", async () => {
@@ -149,7 +202,19 @@ describe("notifications shared SDK/HTTP operations", () => {
     expect((await c.remote.listChannels())[0]?.verified).toBe(false);
     h.fetch.mockImplementation(async () => { throw new Error("Failed https://receiver.example.test/new"); });
     const result = await c.remote.testChannel(channel.id);
-    expect(result).toEqual({ ok: false, error: "Failed <redacted>" });
+    expect(result).toEqual({ ok: false, error: "Notification delivery failed" });
+  });
+
+  it("persists approved provider evidence while keeping unknown credentials private", async () => {
+    const owner = await seedOwner(), c = await clients(owner);
+    const { channel, secret } = await c.native.createChannel({ kind: "webhook", label: "Receiver", config: { url: "https://receiver.example.test/notify" } });
+    await c.native.testChannel(channel.id);
+    const queued = await delivery(owner, channel.id, undefined, "webhook");
+    const prefix = "p".repeat(1975);
+    h.fetch.mockRejectedValueOnce(Object.assign(new Error(`${prefix}${secret} unregistered-private-value`), { code: "ECONNREFUSED" }));
+    await processQueuedNotifications();
+    expect(await repos.notificationDelivery.findById(queued.id))
+      .toMatchObject({ status: "queued", attempts: 1, lastError: "Notification delivery failed (ECONNREFUSED)" });
   });
 
   it("filters the inbox and dispatch by current project grants and rechecks queued recipients", async () => {

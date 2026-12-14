@@ -16,6 +16,7 @@ const h = vi.hoisted(() => ({
   post: vi.fn(),
   remove: vi.fn(),
   refresh: vi.fn(),
+  replace: vi.fn(),
   cleared: vi.fn(),
   started: vi.fn(),
   removed: vi.fn(),
@@ -32,7 +33,7 @@ vi.mock("@/lib/api/system", () => ({ systemApi: { removeManagedServer: h.remove 
 vi.mock("@/lib/auth-client", () => ({
   useSession: () => ({ data: { user: { id: h.user }, session: { activeOrganizationId: h.org } } }),
 }));
-vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: h.refresh }) }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: h.refresh, replace: h.replace }) }));
 
 const copy = baseDictionary.billing.pendingPayments;
 const server = {
@@ -68,12 +69,6 @@ const ready = {
 const expired = { status: "expired", checkoutId: "cs_pending", checkoutUrl: null };
 let root: Root;
 let host: HTMLDivElement;
-let popup: {
-  opener: object | null;
-  closed: boolean;
-  location: { href: string };
-  close: ReturnType<typeof vi.fn>;
-};
 const recovery = () => (
   <CheckoutRecoveryDialog
     isOpen
@@ -111,11 +106,11 @@ beforeEach(() => {
   h.cloudKey = "cloud-account-a";
   h.user = "user-a";
   h.org = "org-a";
+  window.history.replaceState(null, "", "/projects/new");
   h.get.mockImplementation(async () => ({ data: { items: [structuredClone(item)] } }));
   h.post.mockResolvedValue({ data: ready });
   h.remove.mockResolvedValue({ ...server, state: "deleting" });
-  popup = { opener: {}, closed: false, location: { href: "about:blank" }, close: vi.fn() };
-  vi.spyOn(window, "open").mockReturnValue(popup as unknown as Window);
+  vi.spyOn(window, "open").mockReturnValue(null);
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -128,6 +123,21 @@ afterEach(async () => {
 });
 
 describe("unfinished checkout recovery", () => {
+  it("offers cancellation for a missing payment identity without requiring recovery first", async () => {
+    h.get.mockResolvedValueOnce({
+      data: { items: [{ ...item, state: "unconfirmed", checkoutId: null, canCancel: true }] },
+    });
+    h.post.mockResolvedValueOnce({ data: expired });
+    await render();
+    expect(button(copy.recover)).toBeDefined();
+    await click(copy.cancel);
+    await click(copy.confirmCancel);
+    expect(h.post).toHaveBeenCalledExactlyOnceWith("billing/checkout/cancel", {
+      workspaceId: server.id, id: item.id,
+    });
+    expect(window.open).not.toHaveBeenCalled();
+    expect(h.cleared).toHaveBeenCalledOnce();
+  });
   it("shows saved offer terms and resumes the exact payment without selecting another plan", async () => {
     await render();
     expect(dialog()?.textContent).toContain(item.name);
@@ -140,8 +150,7 @@ describe("unfinished checkout recovery", () => {
       workspaceId: server.id,
       id: item.id,
     });
-    expect(popup.location.href).toBe(ready.checkoutUrl);
-    expect(popup.opener).toBeNull();
+    expect(window.open).toHaveBeenCalledExactlyOnceWith(ready.checkoutUrl, "_blank", "noopener,noreferrer");
     expect(h.started).toHaveBeenCalledExactlyOnceWith(ready.checkoutUrl);
     expect(dialog()?.querySelector('a[target="_blank"]')?.getAttribute("href")).toBe(
       ready.checkoutUrl,
@@ -187,6 +196,48 @@ describe("unfinished checkout recovery", () => {
     await click(copy.choosePlan);
     expect(h.close).toHaveBeenCalledOnce();
     expect(dialog()?.querySelector('a[href^="/billing/plans"]')).toBeNull();
+  });
+
+  it("clears the deleted billing selection and purchase parameters after canceling and removing a draft", async () => {
+    window.history.replaceState(null, "", `/billing/payment?workspaceId=${server.id}&organizationId=org-a&checkout=cancelled&session_id=cs_pending&startCheckout=1`);
+    h.post.mockResolvedValueOnce({ data: expired });
+    await render();
+    await click(copy.cancel);
+    await click(copy.confirmCancel);
+    h.refresh.mockClear();
+    await click(copy.deleteServer);
+    await click(baseDictionary.billing.workspaces.confirmDelete);
+    expect(h.removed).toHaveBeenCalledExactlyOnceWith(server.id);
+    expect(h.replace).toHaveBeenCalledExactlyOnceWith("/billing/plans?newServer=1&organizationId=org-a", { scroll: false });
+    expect(h.refresh).not.toHaveBeenCalled();
+  });
+
+  it("returns from a removed pending plan to plan cards without replaying checkout", async () => {
+    window.history.replaceState(null, "", `/resources?pool=${server.serverId}&tab=payment&organizationId=org-a&checkout=cancelled&session_id=cs_pending&startCheckout=1`);
+    h.post.mockResolvedValueOnce({ data: expired });
+    await render();
+    await click(copy.cancel);
+    await click(copy.confirmCancel);
+    h.refresh.mockClear();
+    await click(copy.deleteServer);
+    await click(baseDictionary.billing.workspaces.confirmDelete);
+    expect(h.removed).toHaveBeenCalledExactlyOnceWith(server.id);
+    expect(h.replace).toHaveBeenCalledExactlyOnceWith("/billing?organizationId=org-a", { scroll: false });
+    expect(h.refresh).not.toHaveBeenCalled();
+  });
+
+  it("preserves another server's billing selection when removing a canceled draft", async () => {
+    window.history.replaceState(null, "", "/billing/payment?workspaceId=cws-paid&organizationId=org-a");
+    h.post.mockResolvedValueOnce({ data: expired });
+    await render();
+    await click(copy.cancel);
+    await click(copy.confirmCancel);
+    h.refresh.mockClear();
+    await click(copy.deleteServer);
+    await click(baseDictionary.billing.workspaces.confirmDelete);
+    expect(h.replace).not.toHaveBeenCalled();
+    expect(h.refresh).toHaveBeenCalledOnce();
+    expect(window.location.search).toContain("workspaceId=cws-paid");
   });
 
   it("keeps an uncertain cancellation recoverable after its request fails", async () => {
@@ -247,7 +298,7 @@ describe("unfinished checkout recovery", () => {
     h.get.mockRejectedValueOnce(new ApiError(503, "Provider unavailable", {}));
     await render();
     expect(dialog()?.querySelector('[role="alert"]')?.textContent).toContain(
-      "Provider unavailable",
+      "temporarily unavailable",
     );
     expect(dialog()?.textContent).not.toContain(copy.empty);
     expect(h.cleared).not.toHaveBeenCalled();
@@ -315,7 +366,7 @@ describe("unfinished checkout recovery", () => {
     expect(h.get).toHaveBeenCalledTimes(2);
   });
 
-  it.each(["local", "cloud"])("ignores earlier payment results after switching the %s account and closes its reserved tab", async (account) => {
+  it.each(["local", "cloud"])("ignores earlier payment results after switching the %s account without opening checkout", async (account) => {
     let finish!: (value: unknown) => void;
     h.post.mockReturnValueOnce(
       new Promise((resolve) => {
@@ -333,8 +384,7 @@ describe("unfinished checkout recovery", () => {
     h.get.mockResolvedValueOnce({ data: { items: [] } });
     await render();
     await act(async () => finish({ data: ready }));
-    expect(popup.location.href).toBe("about:blank");
-    expect(popup.close).toHaveBeenCalled();
+    expect(window.open).not.toHaveBeenCalled();
     expect(h.started).not.toHaveBeenCalled();
     expect(dialog()?.textContent).not.toContain(item.name);
   });
@@ -361,5 +411,16 @@ describe("unfinished checkout recovery", () => {
     await click(copy.confirmCancel);
     expect(host.querySelector("output")?.textContent).toBe("0");
     expect(dialog()?.textContent).toContain(copy.canceled);
+  });
+
+  it("does not reuse the organization's payment data in a foreign billing scope", async () => {
+    function Count({ id }: { id: string }) { return <output id={id}>{usePendingCheckouts()?.count}</output>; }
+    await render(<PendingCheckoutsProvider>
+      <Count id="current" />
+      <BillingWorkspaceProvider organizationId="org-other"><PendingCheckoutsProvider><Count id="foreign" /></PendingCheckoutsProvider></BillingWorkspaceProvider>
+    </PendingCheckoutsProvider>);
+    expect(host.querySelector("#current")?.textContent).toBe("1");
+    expect(host.querySelector("#foreign")?.textContent).toBe("0");
+    expect(h.get).toHaveBeenCalledOnce();
   });
 });

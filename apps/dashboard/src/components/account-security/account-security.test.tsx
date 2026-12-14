@@ -91,7 +91,8 @@ beforeEach(() => {
   h.refetch.mockResolvedValue(undefined);
   h.enable.mockResolvedValue({
     data: {
-      totpURI: "otpauth://totp/Openship:owner?secret=JBSWY3HPEHPK3VXP&issuer=Openship",
+      method: "totp",
+      totpURI: "otpauth://totp/OpenShip:owner?secret=JBSWY3HPEHPK3VXP&issuer=OpenShip",
       backupCodes: codes,
     },
     error: null,
@@ -237,7 +238,8 @@ describe("account security settings", () => {
     await act(async () => {
       resolveSetup({
         data: {
-          totpURI: "otpauth://totp/Openship:owner?secret=JBSWY3HPEHPK3VXP&issuer=Openship",
+          method: "totp",
+          totpURI: "otpauth://totp/OpenShip:owner?secret=JBSWY3HPEHPK3VXP&issuer=OpenShip",
           backupCodes: codes,
         },
         error: null,

@@ -1,25 +1,63 @@
-import { and, eq, isNull, sql } from "drizzle-orm";
-import { generateId } from "@repo/core";
+import { and, eq, isNull, or, sql, type SQL } from "drizzle-orm";
+import { ConflictError, generateId } from "@repo/core";
 import type { Database } from "../client";
-import { credential } from "../schema";
+import { credential, project } from "../schema";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
 export type Credential = typeof credential.$inferSelect;
 export type NewCredential = typeof credential.$inferInsert;
+type VerificationVerdict = { ok: boolean; reason?: string; email?: string };
 
 // ─── Repository ──────────────────────────────────────────────────────────────
 
+function matchesSelector(selector: string | null) {
+  return selector === null ? isNull(credential.selector) : eq(credential.selector, selector);
+}
+
 /**
- * Storage for third-party credentials. Knows nothing about providers — the field split,
- * validation and verification all live above this layer, so a new provider never reaches
- * here (see `CREDENTIAL_PROVIDERS` in @repo/core).
+ * Storage for third-party credentials. Field validation and remote verification
+ * live above this layer. Account changes also need a transactional check here
+ * because project claims can be added during verification.
  *
  * Every read is org-scoped by construction: there is deliberately no `findById(id)`
  * without an organization, because the one thing this table must never do is hand one
  * tenant's secret to another.
  */
 export function createCredentialRepo(db: Database) {
+  function managedReleaseUses(organizationId: string, credentialId: string) {
+    return and(
+      eq(project.organizationId, organizationId),
+      or(
+        eq(project.importCredentialId, credentialId),
+        eq(project.awsCredentialId, credentialId),
+        eq(project.cloudflareCredentialId, credentialId),
+      ),
+    );
+  }
+
+  async function writeVerification(
+    organizationId: string,
+    id: string,
+    verdict: VerificationVerdict,
+    snapshot?: SQL,
+    publicFields?: Credential["publicFields"],
+  ): Promise<void> {
+    const now = new Date();
+    await db
+      .update(credential)
+      .set(
+        verdict.ok
+          ? { status: "active", lastVerifiedAt: now, lastError: null, updatedAt: now, publicFields }
+          : {
+              status: "invalid",
+              lastError: (verdict.reason ?? "Rejected by the provider.").slice(0, 500),
+              updatedAt: now,
+            },
+      )
+      .where(and(eq(credential.organizationId, organizationId), eq(credential.id, id), snapshot));
+  }
+
   return {
     /** Every credential for an org, newest first. */
     async listByOrg(organizationId: string): Promise<Credential[]> {
@@ -57,22 +95,24 @@ export function createCredentialRepo(db: Database) {
           eq(credential.organizationId, organizationId),
           eq(credential.provider, provider),
           eq(credential.status, "active"),
-          selector === null ? isNull(credential.selector) : eq(credential.selector, selector),
+          matchesSelector(selector),
         ),
         orderBy: (c, { desc }) => desc(c.createdAt),
       });
     },
 
-    /** Active credentials for a provider, whatever they are scoped to. */
+    /** Active credentials for a provider, optionally restricted to one destination. */
     async listActiveByProvider(
       organizationId: string,
       provider: string,
+      selector?: string | null,
     ): Promise<Credential[]> {
       return db.query.credential.findMany({
         where: and(
           eq(credential.organizationId, organizationId),
           eq(credential.provider, provider),
           eq(credential.status, "active"),
+          selector === undefined ? undefined : matchesSelector(selector),
         ),
         orderBy: (c, { desc }) => desc(c.createdAt),
       });
@@ -108,34 +148,70 @@ export function createCredentialRepo(db: Database) {
         >
       >,
     ): Promise<Credential | undefined> {
-      await db
-        .update(credential)
-        .set({ ...patch, updatedAt: new Date() })
-        .where(and(eq(credential.organizationId, organizationId), eq(credential.id, id)));
-      return db.query.credential.findFirst({
-        where: and(eq(credential.organizationId, organizationId), eq(credential.id, id)),
+      const scope = and(eq(credential.organizationId, organizationId), eq(credential.id, id));
+      return db.transaction(async (tx) => {
+        if (patch.publicFields) {
+          // Verification runs outside the transaction. Serialize an account move
+          // with reserveWorker's shared credential lock, then read fresh claims.
+          const [current] = await tx
+            .select({ provider: credential.provider, fields: credential.publicFields })
+            .from(credential)
+            .where(scope)
+            .for("update");
+          if (!current) return;
+          if (
+            current.provider === "cloudflare" &&
+            current.fields.accountId !== patch.publicFields.accountId
+          ) {
+            const [claim] = await tx
+              .select({ id: project.id })
+              .from(project)
+              .where(managedReleaseUses(organizationId, id))
+              .limit(1);
+            if (claim)
+              throw new ConflictError(
+                "Create a new connection to change the account of an active destination.",
+              );
+          }
+        }
+        const [updated] = await tx
+          .update(credential)
+          .set({ ...patch, updatedAt: new Date() })
+          .where(scope)
+          .returning();
+        return updated;
       });
     },
 
-    /**
-     * Record the outcome of a verify or a real use.
-     *
-     * The `invalid` half is the point: a credential revoked upstream otherwise fails every
-     * deploy or domain provision forever with nothing in the UI to explain it. `reason`
-     * must already be redacted by the caller — this layer does not inspect it.
-     */
-    async markVerified(organizationId: string, id: string): Promise<void> {
-      await db
-        .update(credential)
-        .set({ status: "active", lastVerifiedAt: new Date(), lastError: null, updatedAt: new Date() })
-        .where(and(eq(credential.organizationId, organizationId), eq(credential.id, id)));
+    /** DNS reports an authorization failure by org and credential ID. */
+    async markInvalid(organizationId: string, id: string, reason: string): Promise<void> {
+      await writeVerification(organizationId, id, { ok: false, reason });
     },
 
-    async markInvalid(organizationId: string, id: string, reason: string): Promise<void> {
-      await db
-        .update(credential)
-        .set({ status: "invalid", lastError: reason.slice(0, 500), updatedAt: new Date() })
-        .where(and(eq(credential.organizationId, organizationId), eq(credential.id, id)));
+    /** Record a redacted result against the same secret and destination that were checked. */
+    async recordVerification(expected: Credential, verdict: VerificationVerdict): Promise<void> {
+      await writeVerification(
+        expected.organizationId,
+        expected.id,
+        verdict,
+        and(
+          eq(credential.provider, expected.provider),
+          matchesSelector(expected.selector),
+          eq(credential.publicFields, expected.publicFields),
+          eq(credential.secretsEnc, expected.secretsEnc),
+          eq(credential.status, expected.status),
+        ),
+        verdict.email ? { ...expected.publicFields, email: verdict.email } : undefined,
+      );
+    },
+
+    async usedByManagedRelease(organizationId: string, credentialId: string): Promise<boolean> {
+      const rows = await db
+        .select({ id: project.id })
+        .from(project)
+        .where(managedReleaseUses(organizationId, credentialId))
+        .limit(1);
+      return rows.length > 0;
     },
 
     async remove(organizationId: string, id: string): Promise<void> {

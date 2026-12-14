@@ -56,9 +56,7 @@ only one read replica, losing it can pause writes; two readers provide more
 headroom. Replica endpoints may lag, and the application chooses which queries
 use its reader connection. Scaling does not automatically split SQL queries.
 
-These controls currently target registered Linux servers managed by a
-self-hosted/Desktop controller. Hosted Cloud clustering, per-service Compose
-replication and automatic server purchases are not enabled by this feature.
+Desktop and self-hosted controllers can cluster registered Linux servers. OpenShip Cloud supports clusters on ready AWS and Azure VMs provisioned through the organization’s [compute destinations](/docs/guides/cloud-account-destinations). Check network capabilities for the eligible server IDs before creating a cluster. Application scaling changes the replica count on the selected servers. Provision additional machines explicitly. The project scaling flow supports single application workloads.
 
 ## Prerequisites and workspace
 
@@ -70,7 +68,7 @@ For source builds, configure an image repository and [registry credentials](/doc
 
 ## Existing Docker Swarm
 
-A self-hosted or desktop controller can connect an existing Linux Swarm manager without installing Kubernetes or changing its existing stacks. In **Servers**, open the manager's **Docker Swarm** card and choose **Use for deployments**. The API and CLI use the same operation:
+An eligible controller can connect an existing Linux Swarm manager without installing Kubernetes or changing its existing stacks. In **Servers**, open the manager's **Docker Swarm** card and choose **Use for deployments**. The API and CLI use the same operation:
 
 ```bash
 openship server swarm SERVER_ID --details
@@ -267,6 +265,8 @@ preserves external archives. Archive deletion is a separate action requiring its
 exact name. Pause application writes when a consistent file backup requires it.
 
 ## Database and backup workflows
+
+The PostgreSQL template supports Kubernetes 1.34, 1.35 and 1.36. New clusters install the latest K3s patch from the 1.36 channel. If your cluster already runs 1.37, provision a separate cluster on a supported version for PostgreSQL. Retrying runtime setup uses the version already saved for that cluster.
 
 Fetch `cluster-database` for managed PostgreSQL/Redis operations. Database replicas are independent of application replicas. Database mutations use `expectedSequence`; creation uses a stable UUID `requestId`. Connection changes save environment values, and applying them requires a separate app redeploy.
 

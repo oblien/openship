@@ -1,5 +1,6 @@
-import { referralRoutes } from "./modules/affiliates/referral.routes";
-import { affiliateRoutes } from "./modules/affiliates/affiliate.routes";
+import { chatAppRoutes } from "./modules/chat-apps/chat-apps.routes";
+import { referralRoutes } from "./modules/referrals/referral.routes";
+import { referralProgramRoutes, legacyReferralProgramRoutes } from "./modules/referrals/referral-program.routes";
 import { actionRoutes } from "./modules/actions/action.routes";
 import { actionRuntimeRoutes, actionTwirpRoutes } from "./modules/actions/action-runtime.routes";
 import { actionOidcRoutes } from "./modules/actions/action-oidc.routes";
@@ -8,12 +9,13 @@ import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { logger } from "hono/logger";
 import { env, trustedOrigins } from "@repo/platform/engine/config/env";
+import { publicContactOrigin } from "./modules/cloud-support/contact-origin";
 import { handleApiError } from "./middleware/error-handler";
 import { observeRequestErrors } from "./middleware/error-observation";
 import { authRouteLimiter, floodGuard } from "./middleware/rate-limiter";
 import { clientIpMiddleware } from "./middleware/client-ip";
 import { betterAuthShield } from "./middleware/better-auth-shield";
-import { forceMcpConsent } from "./middleware/mcp-consent";
+import { bootstrapMcpSession } from "./middleware/mcp-session";
 import { originGuard } from "./middleware/origin-guard";
 import { migrationGuard } from "./middleware/migration-guard";
 import {
@@ -21,6 +23,7 @@ import {
   registerControllerLifecycle,
 } from "./modules/system/instance/controller-state";
 import { resumeControllerSockets } from "./lib/ws";
+import { resumeControllerStreams } from "./lib/sse";
 import { trackBackgroundWork } from "@repo/platform/engine/lib/background-work";
 import { instanceAuthorityGuard } from "./modules/system/instance/authority-guard";
 import { quiesceController } from "./modules/system/instance/quiescence";
@@ -32,7 +35,7 @@ import { sanitizeRequestLogLine } from "./lib/request-log-redaction";
 
 import { authRoutes } from "./modules/auth/auth.routes";
 import { auth } from "@repo/platform/engine/lib/auth";
-import { oAuthDiscoveryMetadata, oAuthProtectedResourceMetadata } from "better-auth/plugins";
+import { oauthProviderAuthServerMetadata } from "@better-auth/oauth-provider";
 import {
   MCP_RESOURCE_PATHS,
   protectedResourceMetadata,
@@ -58,10 +61,15 @@ import { billingPlansRoutes } from "./modules/billing/billing.routes";
 import { webhookRoutes } from "./modules/webhooks/webhook.routes";
 import { healthRoutes } from "./modules/health/health.routes";
 import { githubRoutes } from "./modules/github";
+import { giteaWebhookProvider } from "./modules/gitea/gitea.webhook";
+import { gitlabWebhookProvider } from "./modules/gitlab/gitlab.webhook";
+import { registerWebhookProvider } from "@repo/platform/engine/modules/webhooks/webhook.service";
+import { gitRoutes } from "./modules/git/git.routes";
 import * as githubAuth from "@repo/platform/engine/modules/github/github.auth";
 import { settingsRoutes } from "./modules/settings/settings.routes";
 import { tokenRoutes } from "./modules/tokens/token.routes";
 import { mcpRoutes } from "./modules/mcp/mcp.routes";
+import { assistantRoutes } from "./modules/assistant/assistant.routes";
 import { notificationsRoutes } from "./modules/notifications/notifications.routes";
 import { updatesRoutes } from "./modules/updates/updates.routes";
 import { imageRoutes } from "./modules/images/images.routes";
@@ -85,8 +93,7 @@ if (await controllerIsActive()) await repos.configurationSecrets.backfillLegacy(
 
 export const app = new Hono();
 
-const oauthAuthServerMetadata = oAuthDiscoveryMetadata(auth);
-const oauthProtectedResourceMetadata = oAuthProtectedResourceMetadata(auth);
+const oauthAuthServerMetadata = oauthProviderAuthServerMetadata(auth);
 
 /**
  * Serve one of the plugin's discovery documents re-pointed at the origin THIS
@@ -122,14 +129,19 @@ function requestScopedMetadata(
 }
 
 const serveAuthServerMetadata = requestScopedMetadata(oauthAuthServerMetadata);
-const serveProtectedResourceMetadata = requestScopedMetadata(oauthProtectedResourceMetadata);
+const serveProtectedResourceMetadata = async (req: Request) => {
+  const origin = publicOriginFor(req);
+  return Response.json(protectedResourceMetadata(origin, `${origin}/api/mcp`), {
+    headers: { "Cache-Control": "no-store", "Access-Control-Allow-Origin": "*" },
+  });
+};
 
 /* ---------- Global middleware ---------- */
 app.use("*", observeRequestErrors);
 app.use(
   "*",
   cors({
-    origin: trustedOrigins,
+    origin: (origin, c) => trustedOrigins.includes(origin) || publicContactOrigin(c.req.path, origin) ? origin : undefined,
     credentials: true,
     exposeHeaders: ["X-Request-ID"],
   }),
@@ -193,11 +205,9 @@ app.use("/api/auth/*", authRouteLimiter);
 // /api/auth catch-all route mount so Hono runs it first.
 app.use("/api/auth/organization/*", betterAuthShield);
 
-// Force MCP OAuth clients through our consent page (which writes the org/scope
-// binding) — better-auth otherwise skips consent unless prompt==="consent"
-// exactly, minting a bindingless token that's denied everything. Must run
-// BEFORE the /api/auth catch-all so it can redirect first.
-app.use("/api/auth/mcp/authorize", forceMcpConsent);
+// Establish the desktop loopback session before Better Auth's consent flow.
+app.use("/api/auth/mcp/authorize", bootstrapMcpSession);
+app.use("/api/auth/oauth2/authorize", bootstrapMcpSession);
 
 /* ---------- Shared routes (self-hosted + cloud + desktop) ---------- */
 app.route("/api/health", healthRoutes);
@@ -215,12 +225,19 @@ app.route("/api/dns", dnsRoutes);
 app.route("/api/credentials", credentialRoutes);
 app.route("/api/webhooks", webhookRoutes);
 app.route("/api/github", githubRoutes);
+registerWebhookProvider(gitlabWebhookProvider);
+registerWebhookProvider(giteaWebhookProvider);
+app.route("/api/git", gitRoutes);
 app.route("/api/analytics", analyticsRoutes);
 app.route("/api/settings", settingsRoutes);
 app.route("/api/tokens", tokenRoutes);
 app.route("/api/mcp", mcpRoutes);
+app.route("/api/assistant", assistantRoutes);
+app.route("/api/chat-apps", chatAppRoutes);
 app.route("/api/billing", billingPlansRoutes);
-app.route("/api/affiliates", affiliateRoutes);
+app.route("/api/referral-program", referralProgramRoutes);
+// Existing SDKs use the same handlers; new clients use /api/referral-program.
+app.route("/api/affiliates", legacyReferralProgramRoutes);
 app.route("/api/referrals", referralRoutes);
 app.route("/api/images", imageRoutes);
 app.route("/api", backupRoutes);
@@ -329,8 +346,8 @@ setupWebSocket(app);
 
 // Host resources resolve their own connection; machine-local setup remains self-hosted.
 {
-  const { serverResourceRoutes } = await import("./modules/system/server-resource.routes");
-  app.route("/api/system", serverResourceRoutes);
+  const { mountSystemRoutes } = await import("./modules/system/mount-system-routes");
+  await mountSystemRoutes(app);
   const { terminalRoutes } = await import("./modules/terminal/terminal.routes");
   app.route("/api/terminal", terminalRoutes);
   const { migrationRoutes } = await import("./modules/migration/migration.routes");
@@ -338,37 +355,29 @@ setupWebSocket(app);
 }
 
 /* ---------- Cloud-only routes (gated by CLOUD_MODE) ---------- */
+const { mailAccountRoutes } = await import("./modules/mail/accounts.routes");
+app.route("/api/mail", mailAccountRoutes);
+const { managedMailRoutes } = await import("./modules/managed-mail/managed-mail.routes");
+app.route("/api/mail", managedMailRoutes);
+
 if (env.CLOUD_MODE) {
-  const { connectedServerRoutes } = await import("./modules/system/connected-server.routes");
-  app.route("/api/system", connectedServerRoutes);
   const { diagnosticsRoutes } = await import("./modules/diagnostics/diagnostics.routes");
   app.route("/api/diagnostics", diagnosticsRoutes);
   const { cloudSupportRoutes } = await import("./modules/cloud-support/cloud-support.routes");
   app.route("/api/cloud/support", cloudSupportRoutes);
-  const { cloudAnalyticsRoutes } = await import("./modules/cloud-analytics/cloud-analytics.routes");
-  app.route("/api/cloud/telemetry", cloudAnalyticsRoutes);
   const { cloudSaasRoutes } = await import("./modules/cloud/cloud-saas.routes");
   app.route("/api/cloud", cloudSaasRoutes);
 
   const { billingSaasRoutes } = await import("./modules/billing/billing.routes");
   app.route("/api/billing", billingSaasRoutes);
 } else {
-  /**
-   * System routes - filesystem browse, instance setup, user provisioning.
-   *
-   * Dynamic import: in cloud mode these modules are NEVER loaded into the
-   * process. The filesystem controller (node:fs), setup controller
-   * (admin user creation), and all their dependencies don't exist in
-   * the cloud runtime - not just "protected", but fully absent.
-   */
+  // Instance administration and handoff are available only on self-hosted controllers.
   const { instanceRoutes } = await import("./modules/system/instance/instance.routes");
   app.route("/api/system/instance", instanceRoutes);
   if (process.env.OPENSHIP_API_ONLY === "true") {
     const { instanceAccessPages } = await import("./modules/system/instance/access-page");
     app.route("/", instanceAccessPages);
   }
-  const { systemRoutes } = await import("./modules/system/system.routes");
-  app.route("/api/system", systemRoutes);
 
   /** Mail server setup - self-hosted iRedMail wizard */
   const { mailRoutes } = await import("./modules/mail/mail.routes");
@@ -401,6 +410,7 @@ async function startControllerBackground(): Promise<void> {
   backgroundStarted = true;
   try {
     resumeControllerSockets();
+    resumeControllerStreams();
     // ─── Backup job runner + boot reconcile ─────────────────────────────
     //
     // One JobRunner powers all backup work — BullMQ when Redis is
@@ -422,10 +432,12 @@ async function startControllerBackground(): Promise<void> {
         // process is gone. Complete reconciliation BEFORE starting the runner: a
         // fire-and-forget sweep can otherwise terminalize a backup/deploy/restore
         // that the new process has already claimed.
+        const { recoverDeploymentsAfterRestart } =
+          await import("@repo/platform/engine/modules/deployments/deployment-recovery");
         const [runs, restores, deployments] = await Promise.all([
           repos.backupRun.sweepStaleRuns("API restart while backup in flight"),
           repos.backupRestore.sweepStaleRestores("API restart while restore in flight"),
-          repos.deployment.sweepStaleInFlight(
+          recoverDeploymentsAfterRestart(
             "Interrupted by a server restart — redeploy to try again.",
           ),
         ]);
@@ -467,6 +479,8 @@ async function startControllerBackground(): Promise<void> {
         processRun: (runId) => backupOrchestrator.execute(runId),
         processRecurring: runScheduledJob,
       });
+      // Earlier releases persisted a separate product-telemetry delivery schedule.
+      await runner.removeRecurring("cloud-analytics:deliver");
       console.log(`[boot] backup runner: ${runner.describe()}`);
       (await import("@repo/platform/engine/modules/actions/lifecycle")).startActionController();
       (await import("@repo/platform/engine/modules/ingress/lifecycle")).startIngressController();
@@ -517,20 +531,18 @@ async function startControllerBackground(): Promise<void> {
       );
 
       if (env.CLOUD_MODE) {
+        void import("@repo/platform/engine/modules/managed-mail/reconcile")
+          .then(({ startManagedMail }) => startManagedMail())
+          .catch(() => errorDiagnostics.warn("api/app", "Managed mail allowance reconciliation could not start."));
+        void import("@repo/platform/engine/modules/customer-email/index")
+          .then(({ startCustomerEmails }) => startCustomerEmails())
+          .catch(() => errorDiagnostics.warn("api/app", "[customer-email] Delivery could not start; queued emails remain saved."));
         void import("@repo/platform/engine/modules/cloud-support/index")
           .then(({ startCloudSupport }) => startCloudSupport())
           .catch(() =>
             errorDiagnostics.warn(
               "api/app",
               "[cloud-support] Background delivery could not start; requests remain saved.",
-            ),
-          );
-        void import("@repo/platform/engine/modules/cloud-analytics/index")
-          .then(({ startCloudAnalytics }) => startCloudAnalytics())
-          .catch(() =>
-            errorDiagnostics.warn(
-              "api/app",
-              "[cloud-analytics] Background delivery could not start.",
             ),
           );
         void import("@repo/platform/engine/lib/oblien-client")
@@ -601,6 +613,8 @@ registerControllerLifecycle({
   start: startControllerBackground,
   stop: async () => {
     try {
+      const { assistant } = await import("./modules/assistant/assistant.service");
+      await assistant.close();
       await quiesceController();
     } finally {
       // A late Actions dispatch can refuse the handoff after its reconciler

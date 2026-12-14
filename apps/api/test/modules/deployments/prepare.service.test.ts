@@ -1,9 +1,11 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import {
+  projectInfoToPublicResponse,
+  projectInfoToScanResponse,
   resolveFromReader,
   resolveProjectInfo,
   resolveProjectSourceEnv,
@@ -14,6 +16,56 @@ describe("resolveProjectInfo", () => {
 
   afterEach(async () => {
     await Promise.all(tempDirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
+  });
+
+  it("recognizes a Worker in a selected Git project directory without a package manifest", async () => {
+    const path = await mkdtemp(join(tmpdir(), "openship-worker-source-"));
+    tempDirs.push(path);
+    await mkdir(join(path, "api"));
+    await writeFile(
+      join(path, "api/wrangler.toml"),
+      'main = "index.ts"\ncompatibility_date = "2026-07-01"',
+    );
+    await writeFile(
+      join(path, "api/index.ts"),
+      "export default { fetch() { return new Response('ok') } }",
+    );
+    const info = await resolveProjectInfo({ source: "local", path, rootDirectory: "api" });
+    expect(info).toMatchObject({
+      stack: "cloudflare-worker",
+      rootDirectory: "api",
+      workloadType: "web",
+      installCommand: "",
+      startCommand: "",
+    });
+  });
+
+  it("returns only the selected Worker's plan in both prepare and source scans", async () => {
+    const path = await mkdtemp(join(tmpdir(), "openship-worker-plan-"));
+    tempDirs.push(path);
+    await mkdir(join(path, "api"));
+    await writeFile(join(path, "wrangler.json"), "{}");
+    await writeFile(
+      join(path, "api/wrangler.toml"),
+      [
+        'main = "index.ts"',
+        'compatibility_date = "2026-07-01"',
+        "[vars]",
+        'TOKEN = "private-value"',
+        "[[kv_namespaces]]",
+        'binding = "CACHE"',
+      ].join("\n"),
+    );
+    const info = await resolveProjectInfo({ source: "local", path, rootDirectory: "api" });
+    const plan = projectInfoToPublicResponse(info).workerPlan;
+    expect(plan).toMatchObject({
+      file: "wrangler.toml",
+      environments: [
+        { environment: "", resources: [{ kind: "KV", binding: "CACHE", action: "create" }] },
+      ],
+    });
+    expect(projectInfoToScanResponse(info).workerPlan).toEqual(plan);
+    expect(JSON.stringify(plan)).not.toContain("private-value");
   });
 
   async function nativeServicesProject(compose: string) {
@@ -36,6 +88,27 @@ describe("resolveProjectInfo", () => {
     ]);
     return path;
   }
+
+  it("reads service env files only from inside the selected project", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "openship-contained-env-"));
+    tempDirs.push(directory);
+    const path = join(directory, "project");
+    await mkdir(path);
+    await writeFile(join(directory, "outside.env"), "OUTSIDE=fixture\n");
+    await writeFile(join(path, "inside.env"), "INSIDE=fixture\n");
+    await symlink(join(directory, "outside.env"), join(path, "outside.env"), "file");
+    await symlink("inside.env", join(path, "linked.env"), "file");
+    await writeFile(
+      join(path, "compose.yaml"),
+      "services:\n  web:\n    image: nginx:alpine\n    env_file: [linked.env, outside.env]\n",
+    );
+
+    const info = await resolveProjectInfo({ source: "local", path, expectCompose: true });
+    expect(info.services?.[0]?.environment).toEqual({ INSIDE: "fixture" });
+    expect(info.unsupportedCompose).toEqual([
+      expect.objectContaining({ service: "web", field: "env_file" }),
+    ]);
+  });
 
   it("inspects an explicitly selected root or unlisted folder without promoting another app", async () => {
     const path = await mkdtemp(join(tmpdir(), "openship-selected-root-"));
@@ -107,6 +180,33 @@ describe("resolveProjectInfo", () => {
     const optedOut = await resolveProjectInfo({ source: "local", path });
     expect(optedOut.roles).toEqual([]);
     expect(optedOut.rolePresets).toBeUndefined();
+  });
+
+  it.each([".", "backend"])("does not suggest dev-only Horizon in %s (#1171)", async (directory) => {
+    const path = await mkdtemp(join(tmpdir(), "openship-php-production-roles-"));
+    tempDirs.push(path);
+    const selected = join(path, directory);
+    await mkdir(selected, { recursive: true });
+    await writeFile(
+      join(selected, "composer.json"),
+      JSON.stringify({
+        require: { "laravel/framework": "^12" },
+        "require-dev": { "laravel/horizon": "^5" },
+      }),
+    );
+    await writeFile(join(selected, "artisan"), "<?php\n");
+    const source = { source: "local" as const, path, rootDirectory: directory };
+    const detected = await resolveProjectInfo(source);
+    expect(detected.stack).toBe("laravel");
+    expect(detected.rolePresets?.map((role) => role.name)).toEqual(["queue", "scheduler"]);
+    expect(detected.roles).toBeUndefined();
+
+    // An operator with a custom image/install remains free to choose Horizon.
+    const roles = [{ name: "horizon", kind: "worker", command: "php artisan horizon" }];
+    await writeFile(join(selected, "openship.json"), JSON.stringify({ roles }));
+    const explicit = await resolveProjectInfo(source);
+    expect(explicit.roles).toEqual(expect.arrayContaining([expect.objectContaining(roles[0]!)]));
+    expect(explicit.rolePresets).toBeUndefined();
   });
 
   it("checks a preset's nested files in the selected application root", async () => {
@@ -459,6 +559,46 @@ describe("resolveProjectInfo", () => {
     });
   });
 
+  it("merges a service env_file below environment: and reports files it cannot read (#1854)", async () => {
+    const tempDir = await mkdtemp(join(tmpdir(), "openship-prepare-"));
+    tempDirs.push(tempDir);
+    await mkdir(join(tempDir, "deploy"), { recursive: true });
+    await writeFile(
+      join(tempDir, "deploy", "api.env"),
+      "DATABASE_URL=postgres://db/app\nPORT=9999\n",
+    );
+    await writeFile(
+      join(tempDir, "deploy", "docker-compose.yaml"),
+      [
+        "services:",
+        "  api:",
+        "    image: nginx:alpine",
+        "    env_file:",
+        "      - api.env",
+        "      - ./missing.env",
+        "    environment:",
+        "      PORT: '3000'",
+      ].join("\n"),
+    );
+
+    const info = await resolveProjectInfo({
+      source: "local",
+      path: tempDir,
+      composePath: "deploy/docker-compose.yaml",
+    });
+
+    // env_file resolves against the compose file's directory; `environment:`
+    // still wins over it, exactly like Compose.
+    expect(info.services?.[0]?.environment).toEqual({
+      DATABASE_URL: "postgres://db/app",
+      PORT: "3000",
+    });
+    // The unreadable file is a visible warning, not a silent drop (#533).
+    expect(info.unsupportedCompose).toEqual([
+      expect.objectContaining({ service: "api", field: "env_file" }),
+    ]);
+  });
+
   it("#795 carries native service build args and source-env provenance", async () => {
     const tempDir = await mkdtemp(join(tmpdir(), "openship-build-args-"));
     tempDirs.push(tempDir);
@@ -713,6 +853,36 @@ describe("resolveProjectInfo", () => {
         PUBLIC_URL: "https://app.example.com",
         AUTH_SECRET: { value: "source-secret", secret: true },
       },
+    });
+  });
+
+  it("reads single-app source env from the app folder's openship.json before the root one", async () => {
+    const tempDir = await mkdtemp(join(tmpdir(), "openship-source-env-"));
+    tempDirs.push(tempDir);
+    await mkdir(join(tempDir, "apps", "web"), { recursive: true });
+    await writeFile(
+      join(tempDir, "apps", "web", "openship.json"),
+      JSON.stringify({ env: { API_URL: "https://api.example.com" } }),
+    );
+
+    // Only the app folder declares env: the deploy must see what the scan showed.
+    await expect(
+      resolveProjectSourceEnv({ source: "local", path: tempDir }, "apps/web"),
+    ).resolves.toEqual({
+      rootEnv: { API_URL: "https://api.example.com" },
+      openshipEnv: { API_URL: "https://api.example.com" },
+    });
+
+    // A root manifest is another app's configuration once the folder has its own.
+    await writeFile(
+      join(tempDir, "openship.json"),
+      JSON.stringify({ env: { API_URL: "https://root.example.com", ROOT_ONLY: "x" } }),
+    );
+    await expect(
+      resolveProjectSourceEnv({ source: "local", path: tempDir }, "apps/web"),
+    ).resolves.toEqual({
+      rootEnv: { API_URL: "https://api.example.com" },
+      openshipEnv: { API_URL: "https://api.example.com" },
     });
   });
 

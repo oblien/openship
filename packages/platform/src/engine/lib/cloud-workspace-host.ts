@@ -20,6 +20,8 @@ import { requireCloudWorkspace } from "./cloud-workspace-scope";
 import { getNamespaceClient } from "./openship-cloud";
 import { readCloudWorkspaceAllocation } from "./cloud-capacity";
 import { createProvisionLock } from "./provision-lock";
+import { findActiveDeployment } from "./active-deployment";
+import type { DeploymentMeta } from "./deployment-runtime";
 import { cacheStore } from "./cache-store/index";
 import { decideCloudBuildResources } from "./cloud-build-resources";
 import { sampleServerUsage, unavailableServerUsage } from "./server-usage";
@@ -32,7 +34,7 @@ export async function readCloudWorkspaceHost(organizationId: string, id: string)
   if (!env.CLOUD_MODE) {
     const connection = await remoteServerConnection(organizationId, id);
     const { client } = await getNamespaceClient(organizationId, id, connection);
-    const workspace = await client.workspaces.get(connection.workspaceId);
+    const workspace = await client.vms.get(connection.workspaceId);
     if (workspace.namespace !== connection.namespace) throw new AppError("Cloud space ownership changed", 409, "CLOUD_NAMESPACE_MISMATCH");
     if (workspace.id !== connection.workspaceId)
       throw new AppError("Cloud returned a different Cloud space", 502, "CLOUD_SERVER_IDENTITY_MISMATCH");
@@ -63,20 +65,74 @@ export async function readCloudWorkspaceConnection(organizationId: string, id: s
 
 async function runningConnection(organizationId: string, id: string) {
   const connection = await readCloudWorkspaceConnection(organizationId, id);
+  if (env.CLOUD_MODE && connection.binding.state === "provisioning")
+    throw new AppError(
+      "Your Cloud space is still being set up. Try again when setup finishes.",
+      409,
+      "CLOUD_WORKSPACE_NOT_READY",
+    );
   if (!["running", "active"].includes(cloudWorkspaceStatus(connection.provider.workspace)))
     throw new AppError(
       "Your Cloud space is stopped. Resume it to view resource usage.",
       409,
       "CLOUD_WORKSPACE_NOT_RUNNING",
     );
+  // The SDK attempts owner-only initialization when opening a disabled runtime.
+  // Detect that state before build admission or worker recovery requests access.
+  if (env.CLOUD_MODE && !(await connection.client.vm(connection.binding.workspaceId!).apiAccess.status()).enabled)
+    throw new AppError(
+      "Owner initialization required. Contact OpenShip Support to finish setting up this Cloud server.",
+      409,
+      "CLOUD_RUNTIME_OWNER_INITIALIZATION_REQUIRED",
+    );
   return connection;
+}
+
+function workspaceExecutor({ client, binding }: Awaited<ReturnType<typeof runningConnection>>) {
+  return new CloudWorkspaceExecutor(options => client.vm(binding.workspaceId!).runtime(options), binding.workspaceId!);
 }
 
 /** Commands use the same owned provider connection as Docker, without starting
  * a host or installing the Docker API bridge just to read metrics/open a shell. */
 export async function openCloudWorkspaceExecutor(organizationId: string, id: string) {
-  const { client, binding } = await runningConnection(organizationId, id);
-  return new CloudWorkspaceExecutor(options => client.workspace(binding.workspaceId!).runtime(options), binding.workspaceId!);
+  return workspaceExecutor(await runningConnection(organizationId, id));
+}
+
+/** The Docker shell uses a hijacked exec stream. After losing the controller,
+ * check the daemon for remaining execs without modifying the workload. */
+export async function cloudServiceTerminalHasExited(organizationId: string, id: string, serviceId: string) {
+  const service = await repos.service.findById(serviceId);
+  if (!service) return false;
+  const project = await repos.project.findByIdInOrganization(service.projectId, organizationId);
+  if (project?.workspaceId !== id) return false;
+  const deployment = await findActiveDeployment(project);
+  const snapshot = deployment?.meta as DeploymentMeta | null | undefined;
+  const target = snapshot?.managedServer;
+  // Active releases can stay on their old server after a project is moved.
+  if (target?.projectId !== project.id || snapshot?.managedWorkspaceId !== id ||
+      (target.ownerWorkspaceId && target.ownerWorkspaceId !== id))
+    return false;
+
+  const connection = await runningConnection(organizationId, id);
+  if (target.workspaceId !== connection.binding.workspaceId ||
+      target.workspaceId !== connection.provider.workspace.id) return false;
+  const executor = workspaceExecutor(connection);
+  try {
+    // Inspect all containers owned by the project, including retained releases
+    // and replacements, since the service record may point to a stale ID.
+    const result = await executor.exec([
+      "set -eu",
+      `ids=$(docker container ls -q --no-trunc --filter ${sq("label=openship.project=" + project.id)})`,
+      'if [ -n "$ids" ]; then',
+      "  docker container inspect --format '{{if .ExecIDs}}busy{{else}}idle{{end}}' $ids",
+      "else",
+      "  printf '%s\\n' idle",
+      "fi",
+    ].join("\n"), { timeout: 10_000 });
+    return result.trim().split(/\r?\n/).every(state => state === "idle");
+  } finally {
+    await executor.dispose();
+  }
 }
 
 /** Server-authorized Docker operations (inventory and migration). Applications
@@ -91,6 +147,7 @@ export async function openCloudWorkspaceDockerRuntime(organizationId: string, id
     const runtime = await DockerRuntime.create({
       transport: "cloud", executor: connection.executor,
       cloudConnection: () => connection.connectDocker(),
+      softwareCacheRoot: connection.softwareCacheRoot,
       resolveRegistryAuth: registryAuthResolver(organizationId),
       buildCacheProtection: async () => {
         const { buildCacheProtection } = await import("./build-cache-protection");
@@ -126,7 +183,7 @@ async function measuredHost(organizationId: string, id: string) {
 export async function sampleCloudWorkspaceResources(organizationId: string, id: string, sampleUsage = true) {
   const { client, binding, provider } = await runningConnection(organizationId, id);
   if (!sampleUsage) return { capacity: provider.allocation, usage: unavailableServerUsage("Not sampled for an uncapped build") };
-  const executor = new CloudWorkspaceExecutor(options => client.workspace(binding.workspaceId!).runtime(options), binding.workspaceId!);
+  const executor = new CloudWorkspaceExecutor(options => client.vm(binding.workspaceId!).runtime(options), binding.workspaceId!);
   try {
     return { capacity: provider.allocation, usage: await sampleServerUsage(executor) };
   } finally {

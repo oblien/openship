@@ -1,3 +1,4 @@
+import { assertClusterManagementAvailable } from "../../lib/cluster-access";
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { lookup } from "node:dns/promises";
@@ -43,7 +44,6 @@ import { inspectHostIssuedIdentity } from "../../lib/host-port-target";
 import { withServerInventoryLock } from "../../lib/server-inventory-lock";
 import { createProvisionLock } from "../../lib/provision-lock";
 import {
-  assertClusterManagementAvailable,
   authorizeMember,
   onServer,
   eachMember,
@@ -60,7 +60,7 @@ const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(valu
 const conflict = (message: string) => new AppError(message, 409, "MANAGED_NETWORK_CONFLICT");
 
 export async function fleetAdmin(ctx: ExecutionContext) {
-  assertClusterManagementAvailable();
+  await assertClusterManagementAvailable(ctx.organizationId);
   await authorization.authorize(ctx, {
     resourceType: "server",
     resourceId: "*",
@@ -998,7 +998,7 @@ export const managedNetworkCollection = {
     }
   },
   async getManagedNetworkOperation(ctx, input) {
-    assertClusterManagementAvailable();
+    await assertClusterManagementAvailable(ctx.organizationId);
     return presentManagedOperation(
       await repos.serverCluster.getOperation(ctx.organizationId, input.operationId),
     );

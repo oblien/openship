@@ -1,5 +1,6 @@
 "use client";
 
+import { projectEnvironmentHref } from "@/context/project-environments";
 import { Icon as UiIcon } from "@repo/ui/icons";
 
 import { useState } from "react";
@@ -135,7 +136,7 @@ export function LinkedAppsCard({ projectId }: { projectId: string }) {
                 )}
               </button>
               <Link
-                href={group.serviceId ? `/projects/${group.projectId}/services/${group.serviceId}` : `/projects/${group.projectId}`}
+                href={group.serviceId ? projectEnvironmentHref(group.projectId, "services", group.serviceId) : projectEnvironmentHref(group.projectId)}
                 aria-label={c.openApp}
                 title={c.openApp}
                 className="rounded-lg p-2 text-muted-foreground transition-colors hover:bg-foreground/[0.1] hover:text-foreground"

@@ -3,12 +3,14 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import { swarmFixture } from "../../../../../packages/contracts/test/swarm-fixture";
+vi.mock("@/lib/auth-client", () => ({ useSession: () => ({ data: null }) }));
 
 const h = vi.hoisted(() => ({ inspect: vi.fn(), connect: vi.fn(), push: vi.fn(), platform: { selfHosted: true, deployMode: "docker" }, scope: "instance-a:org-a" }));
 vi.mock("next/navigation", () => ({useRouter: () => ({push: h.push})}));
 vi.mock("@/lib/api/system", () => ({ systemApi: { inspectSwarm: h.inspect, connectSwarm: h.connect } }));
 vi.mock("@/context/PlatformContext", () => ({ usePlatform: () => h.platform }));
 vi.mock("@/context/CloudResourceContext", () => ({ useCloudResourceKey: () => h.scope }));
+vi.mock("@/lib/api/private-networks", () => ({ privateNetworksApi: { capabilities: async () => ({ available: false, serverIds: [] }) } }));
 vi.mock("@repo/core/diagnostics", () => ({ reportCaughtError: vi.fn() }));
 vi.mock("@repo/ui/icons", () => ({ Icon: () => null }));
 import { ServerSwarm } from "./ServerSwarm";

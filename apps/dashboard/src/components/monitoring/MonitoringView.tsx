@@ -38,13 +38,18 @@ import { DomainSwitcher } from "@/components/routing/DomainSwitcher";
 import { ResponseMix } from "./ResponseMix";
 import { CollapsibleCard } from "./CollapsibleCard";
 import { formatCount } from "./format";
+import { projectTrafficCapabilities } from "@repo/core";
+import { requestStat } from "./request-stat";
 import type { ProjectUsage } from "@/hooks/useProjectUsageStream";
 import type { AnalyticsData, AnalyticsGeoResponse } from "@/hooks/useProjectEndpoints";
 
 export interface MonitoringViewProps {
+  capabilities?: ReturnType<typeof projectTrafficCapabilities>;
+  awsCompose?: boolean;
   analytics: AnalyticsData | null;
   isLoadingAnalytics: boolean;
   geo: AnalyticsGeoResponse | null;
+  aliasHostname?: string;
   isLoadingGeo: boolean;
   history: {
     buckets: UsageHistoryBucket[];
@@ -89,6 +94,7 @@ export interface MonitoringViewProps {
   domains?: string[];
   /** null = All. Scopes every analytics query on the tab, not just the map. */
   domainScope?: string | null;
+  originNotice?: React.ReactNode;
   onDomainScopeChange?: (domain: string | null) => void;
   /** Live-hit plumbing, forwarded to the map. Omitted → no switch, which is what keeps
    *  the fixture preview from advertising a stream with nothing behind it. */
@@ -136,6 +142,9 @@ export const MonitoringView: React.FC<MonitoringViewProps> = ({
   analytics,
   isLoadingAnalytics,
   geo,
+  aliasHostname,
+  capabilities = projectTrafficCapabilities({}),
+  awsCompose = false,
   isLoadingGeo,
   history,
   isLoadingHistory,
@@ -159,10 +168,13 @@ export const MonitoringView: React.FC<MonitoringViewProps> = ({
   onPreviewChange,
   domains = [],
   domainScope = null,
+  originNotice,
   onDomainScopeChange,
   live,
 }) => {
   const { t } = useI18n();
+  const { scope, provider, detailedTraffic, containerMetricsAvailable, responseTime, bandwidth } = capabilities;
+  const requests = requestStat(t, provider, analytics?.summary, scope === "zone" ? domainScope : undefined);
   const showAnalyticsError = !!analyticsError;
   const m = t.projects.monitoring;
   const failedReads = [
@@ -171,7 +183,7 @@ export const MonitoringView: React.FC<MonitoringViewProps> = ({
     { section: m.historyTitle, error: historySupported ? historyError : null, hasData: !!history },
   ].filter((read) => read.error);
 
-  const showResources = hasMeasurableWorkload(usage, usageError);
+  const showResources = containerMetricsAvailable && (awsCompose || hasMeasurableWorkload(usage, usageError));
   const services = history?.services ?? [];
   // No label when there is nothing to scope: a single-container app has no services,
   // so tagging its history "All services" describes a set that doesn't exist.
@@ -192,6 +204,21 @@ export const MonitoringView: React.FC<MonitoringViewProps> = ({
   const visitorsLabel = isCloudGeo ? m.visitors : m.visitorDays;
 
   const hasAnalytics = !!analytics;
+
+  const domainSelector = scope === "domain" && domains.length > 1 && onDomainScopeChange ? (
+    <DomainSwitcher
+      domains={domains}
+      value={domainScope ?? ""}
+      onChange={(d) => onDomainScopeChange(d || null)}
+      allowAll
+    />
+  ) : null;
+  const statColumns = detailedTraffic ? "grid-cols-2 sm:grid-cols-4"
+    : responseTime ? "grid-cols-2 sm:grid-cols-3" : bandwidth ? "grid-cols-1 sm:grid-cols-2" : "grid-cols-1";
+
+  if (scope === "none" && !showResources) {
+    return <p className="text-sm text-muted-foreground">{m.trafficUnsupported}</p>;
+  }
 
   return (
     <div className="space-y-5">
@@ -238,22 +265,15 @@ export const MonitoringView: React.FC<MonitoringViewProps> = ({
           retrying={isRefreshingData}
         />
       )}
-      {(!showAnalyticsError || hasAnalytics) && (
-        <div className="grid grid-cols-2 divide-border/50 overflow-hidden rounded-2xl bg-card sm:grid-cols-4 sm:divide-x">
+      {scope !== "none" && (!showAnalyticsError || hasAnalytics) && (
+        <div className={`grid divide-border/50 overflow-hidden rounded-2xl bg-card sm:divide-x ${statColumns}`}>
           <StatTile
-            icon={<UiIcon name="server" className="size-4" />}
-            label={t.projects.stats.serverRequests}
-            value={hasAnalytics ? formatCount(analytics!.summary.totalRequests) : isLoadingAnalytics ? "…" : "0"}
-            hint={
-              hasAnalytics
-                ? interpolate(t.projects.stats.requestsSubtext, {
-                    total: formatCount(analytics!.summary.totalRequests),
-                    avg: String(analytics!.summary.avgRequestsPerHour ?? 0),
-                  })
-                : undefined
-            }
+            icon={<UiIcon name={requests.icon} className="size-4" />}
+            label={requests.label}
+            value={!hasAnalytics && isLoadingAnalytics ? "…" : requests.value}
+            hint={requests.subtext}
           />
-          <StatTile
+          {detailedTraffic && <StatTile
             icon={<UiIcon name="users" className="size-4" />}
             label={visitorsLabel}
             value={geoError && !geo ? "—" : visitors == null ? (isLoadingGeo ? "…" : "0") : formatCount(visitors)}
@@ -261,20 +281,20 @@ export const MonitoringView: React.FC<MonitoringViewProps> = ({
               isCloudGeo ? t.projectDetail.general.traffic.last24Hours : m.dailyWindow,
               geo?.approximate ? m.approximate : null,
             ].filter(Boolean).join(" · ")}
-          />
-          <StatTile
+          />}
+          {responseTime && <StatTile
             icon={<UiIcon name="gauge" className="size-4" />}
             label={t.projects.stats.avgResponse}
             value={
-              hasAnalytics
-                ? `${analytics!.performance.avgResponseTimeMs.toFixed(0)}ms`
+              hasAnalytics && analytics?.performance.avgResponseTimeMs != null
+                ? `${analytics.performance.avgResponseTimeMs.toFixed(0)}ms`
                 : isLoadingAnalytics
                   ? "…"
                   : "—"
             }
             hint={t.projects.stats.responseTime}
-          />
-          <StatTile
+          />}
+          {bandwidth && <StatTile
             icon={<UiIcon name="arrows-up-down" className="size-4" />}
             label={t.projects.stats.bandwidthOut}
             value={hasAnalytics ? analytics!.bandwidth.totalOutFormatted : isLoadingAnalytics ? "…" : "0 B"}
@@ -285,7 +305,7 @@ export const MonitoringView: React.FC<MonitoringViewProps> = ({
                   })
                 : undefined
             }
-          />
+          />}
         </div>
       )}
 
@@ -296,7 +316,9 @@ export const MonitoringView: React.FC<MonitoringViewProps> = ({
             <div>
               <h3 className="text-sm font-medium text-foreground">{m.resourcesTitle}</h3>
               <p className="mt-0.5 text-xs text-muted-foreground">
-                {isUsageConnecting ? m.connecting : usageError ? m.unsupportedTitle : isUsageConnected ? m.resourcesSubtitle : m.offline}
+                {isUsageConnecting ? m.connecting : usageError ? m.unsupportedTitle : isUsageConnected
+                  ? awsCompose ? "Amazon CloudWatch · ECS CPU and memory" : m.resourcesSubtitle
+                  : m.offline}
               </p>
             </div>
             {/* Scope lives in the header of what it governs, not in a card of its own. */}
@@ -321,6 +343,7 @@ export const MonitoringView: React.FC<MonitoringViewProps> = ({
 
           <ResourceCards
             usage={usage}
+            cpuAndMemoryOnly={awsCompose}
             isConnected={isUsageConnected}
             isConnecting={isUsageConnecting}
             error={usageError}
@@ -330,7 +353,7 @@ export const MonitoringView: React.FC<MonitoringViewProps> = ({
         </div>
       )}
 
-      {!showAnalyticsError && !isLoadingAnalytics && !hasAnalytics && (
+      {scope !== "none" && !showAnalyticsError && !isLoadingAnalytics && !hasAnalytics && (
         <div className="rounded-2xl bg-card px-5 py-4">
           <p className="text-sm font-medium text-foreground">{m.noDataTitle}</p>
           <p className="mt-1 text-sm text-muted-foreground">{m.noDataDescription}</p>
@@ -350,45 +373,40 @@ export const MonitoringView: React.FC<MonitoringViewProps> = ({
       )}
 
       {/* ── Where it came from, before how much of it ─────────────────────── */}
-      {(!geoError || geo) && (
+      {(detailedTraffic || aliasHostname) && (!geoError || geo) && (
         <VisitorMap
           data={geo}
           isLoading={isLoadingGeo}
-          live={live}
+          live={detailedTraffic ? live : undefined}
+          hostname={aliasHostname}
           // Lives in the map's header because that is where it was asked for, but it scopes
           // the WHOLE tab — the traffic chart, paths and responses all follow it.
           // `DomainSwitcher`, not a bare <select>: the native control renders in OS chrome,
           // so it ignored the theme entirely and looked nothing like the toggle beside it.
           // This is also the same switcher the logs header and the Overview URL card use, so
           // a multi-domain project changes domain the same way everywhere in the app.
-          domainSelector={
-            domains.length > 1 && onDomainScopeChange ? (
-              <DomainSwitcher
-                domains={domains}
-                value={domainScope ?? ""}
-                onChange={(d) => onDomainScopeChange(d || null)}
-                allowAll
-              />
-            ) : null
-          }
+          domainSelector={domainSelector}
         />
       )}
 
+      {originNotice}
+
       {/* The same 24-hour series as Overview, optionally scoped to one domain.
           Keep the remembered fold state for users who only need its total here. */}
-      {(!showAnalyticsError || hasAnalytics) && (
+      {scope !== "none" && (!showAnalyticsError || hasAnalytics) && (
         <CollapsibleCard
           title={m.trafficTitle}
           summary={trafficSummary}
           storageKey="openship.monitoring.trafficOpen"
         >
+          {!detailedTraffic && domainSelector}
           {trafficChart}
         </CollapsibleCard>
       )}
 
       {/* Two short lists, side by side rather than two more full-width screens. */}
-      {geo && (
-        <div className="grid gap-5 lg:grid-cols-2">
+      {(detailedTraffic || aliasHostname) && geo && (
+        <div className={topPaths ? "grid gap-5 lg:grid-cols-2" : "grid gap-5"}>
           {topPaths}
           <ResponseMix statuses={geo.statuses} />
         </div>

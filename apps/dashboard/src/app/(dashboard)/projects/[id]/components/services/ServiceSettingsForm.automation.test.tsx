@@ -6,11 +6,11 @@ import { baseDictionary } from "@/i18n";
 import { ServiceSettingsForm } from "./ServiceSettingsForm";
 import type { Service } from "@/lib/api/services";
 
-const m = vi.hoisted(() => ({ post: vi.fn() }));
+const m = vi.hoisted(() => ({ post: vi.fn(), projectStart: "" }));
 vi.mock("@/lib/api/client", () => ({ api: { post: m.post }, getApiRequestScopeVersion: () => 0 }));
 vi.mock("@/lib/api", () => ({ getApiErrorMessage: (_: unknown, fallback: string) => fallback }));
 vi.mock("@/context/ProjectSettingsContext", () => ({
-  useOptionalProjectSettings: () => ({ id: "project" }),
+  useOptionalProjectSettings: () => ({ id: "project", projectData: { options: { startCommand: m.projectStart } } }),
 }));
 vi.mock("@/components/i18n-provider", () => ({ useI18n: () => ({ t: baseDictionary }) }));
 vi.mock("@/components/project-settings/ReadinessSection", () => ({ default: () => null }));
@@ -26,6 +26,7 @@ const service = {
 } as Service;
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  m.projectStart = "";
   m.post.mockReset();
   m.post.mockResolvedValue({ data: { candidates: [], canMigrate: false } });
   host = document.createElement("div");
@@ -70,4 +71,23 @@ it("exposes persisted migration actions when enabled by the saved service editor
   expect(m.post).toHaveBeenCalledExactlyOnceWith("projects/project/build-cache/migration", {
     serviceId: "service",
   });
+});
+
+it("offers runtime installs for a process, including an inherited start command, and preserves hidden values", async () => {
+  const app = { ...service, framework: "vite", startCommand: null, runtimeInstallCommand: "install-tools" };
+  const label = baseDictionary.importProject.buildSettings.runtimeInstallCommandLabel;
+  const submit = vi.fn();
+  const render = () => act(async () => root.render(<ServiceSettingsForm service={app} onSubmit={submit} />));
+
+  await render();
+  expect(host.textContent).not.toContain(label);
+  await act(async () => host.querySelector<HTMLFormElement>("form")!.requestSubmit());
+  expect(submit).toHaveBeenCalledOnce();
+  expect(submit.mock.calls[0][0]).not.toHaveProperty("runtimeInstallCommand");
+
+  m.projectStart = "node server.js";
+  await render();
+  expect(host.textContent).toContain(label);
+  await act(async () => host.querySelector<HTMLFormElement>("form")!.requestSubmit());
+  expect(submit).toHaveBeenLastCalledWith(expect.objectContaining({ runtimeInstallCommand: "install-tools" }));
 });

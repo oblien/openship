@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { simulateProjectHistory, useTestPathname } from "../../../../../../test/helpers/project-navigation";
 import { act, type ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -9,10 +10,10 @@ import { ProjectTabSections } from "./ProjectTabSections";
 import { ReleaseImageSourceSettings } from "./ReleaseImageSourceSettings";
 import type { ProjectUpdateStatus } from "@/lib/api/projects";
 
-const platform = vi.hoisted(() => ({ selfHosted: true, commitStatus: vi.fn() }));
+const platform = vi.hoisted(() => ({ selfHosted: true, commitStatus: vi.fn(), getGit: vi.fn() }));
 
 vi.mock("@/lib/api", () => ({
-  projectsApi: { getCommitStatus: platform.commitStatus },
+  projectsApi: { getCommitStatus: platform.commitStatus, getGit: platform.getGit },
   servicesApi: { list: async () => ({ services: [] }) },
 }));
 vi.mock("@/context/ToastContext", () => ({ useToast: () => ({ showToast: vi.fn() }) }));
@@ -20,7 +21,10 @@ vi.mock("@/hooks/useProjectEndpoints", () => ({
   useProjectInfo: () => ({ isLoading: false }),
   PROJECT_INFO_NOT_FOUND: "missing",
 }));
-vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: vi.fn() }) }));
+vi.mock("next/navigation", () => ({
+  usePathname: () => useTestPathname(),
+  useRouter: () => ({ replace: vi.fn() }),
+}));
 vi.mock("@/context/PlatformContext", () => ({
   usePlatform: () => ({ isServerHost: platform.selfHosted, selfHosted: platform.selfHosted }),
 }));
@@ -58,9 +62,10 @@ function Navigation() {
 
 async function render(
   slug: string,
-  deployTarget: "cloud" | "server" | "local" = "server",
+  deployTarget: "cloud" | "server" | "local" | "aws" = "server",
   project: Partial<NonNullable<ComponentProps<typeof ProjectSettingsProvider>["initialProjectData"]>> = {},
 ) {
+  await act(async () => window.history.replaceState(null, "", `/projects/${project.id ?? "project"}/${slug}`));
   await act(async () =>
     root.render(
       <ProjectSettingsProvider
@@ -105,9 +110,11 @@ function expectSelected(group: string, section: string, hasSections = true) {
 
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  simulateProjectHistory();
   platform.selfHosted = true;
   showReleaseSource = false;
   platform.commitStatus.mockReset().mockResolvedValue({ data: { supported: false } });
+  platform.getGit.mockReset();
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -116,10 +123,81 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount());
   host.remove();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
+describe("provider imports use project navigation", () => {
+  const providerImport = {
+    provider: "aws", kind: "cloudfront", credentialId: "account", id: "site",
+    name: "store", status: "Deployed", identity: "link", consoleUrl: "https://console.aws.amazon.com",
+    domains: ["store.example.org"], components: [], releases: [], variables: [], warnings: [], syncedAt: "2026-01-01",
+  } satisfies import("@repo/core").ProviderImport;
+
+  it.each(["desktop", "mobile"])("uses standard workload tabs without exposing server actions on %s", async (layout) => {
+    await render("overview", "aws", { activeDeploymentId: null, providerImport });
+    expect(settings.tabs.map(tab => tab.id)).toEqual([
+      "overview", "topology", "services", "domains", "deployments", "advanced",
+    ]);
+    for (const tab of settings.tabs) {
+      await act(async () => {
+        host.querySelector<HTMLAnchorElement>(`[data-layout="${layout}"] a[href="/projects/project/${tab.id}"]`)!.click();
+      });
+      expectSelected(tab.label, tab.id, false);
+    }
+    expect(platform.commitStatus).not.toHaveBeenCalled();
+    await act(async () => settings.setActiveTab("routing"));
+    expectSelected("Overview", "overview", false);
+  });
+
+  it("exposes only recovery and settings for legacy infrastructure links", async () => {
+    await render("services", "aws", {
+      activeDeploymentId: null, providerImport: { ...providerImport, kind: "acm", domains: [] },
+    });
+    expect(settings.tabs.map(tab => tab.id)).toEqual(["overview", "advanced"]);
+    expectSelected("Overview", "overview", false);
+    expect(host.textContent).not.toContain("Add domain");
+  });
+});
+
 describe("merged project navigation", () => {
+  it.each(["desktop", "mobile"])("keeps Domains & Routes selected through AWS refreshes on %s", async (layout) => {
+    await render("overview", "aws", {
+      awsRelease: {
+        credentialId: "aws",
+        region: "us-east-1",
+        kind: "compose",
+        compose: { confirmed: true, services: { web: { target: "fargate" } } },
+      },
+    });
+    const open = (tab: string) => act(async () => {
+      host.querySelector<HTMLAnchorElement>(`[data-layout="${layout}"] a[href="/projects/project/${tab}"]`)!.click();
+    });
+    await open("domains");
+    for (const progress of ["Connecting the load balancer", "Activating HTTPS", null]) {
+      await act(async () => settings.setProjectData((prev) => ({
+        ...prev,
+        awsRelease: { ...prev.awsRelease! },
+        lifecycleOperation: progress ? { kind: "routing", status: "running", progress } : null,
+      })));
+      expectSelected("Domains & Routes", "domains", false);
+      expect(window.location.pathname).toBe("/projects/project/domains");
+      if (progress) {
+        await open("overview");
+        await open("domains");
+      }
+    }
+  });
+
+  it("clears nested service selection when returning via the top-level link", async () => {
+    await render("services/web/logs");
+    expect(settings.slug).toEqual(["services", "web", "logs"]);
+    await act(async () => settings.setActiveTab("domains"));
+    await act(async () => settings.setActiveTab("services"));
+    expect(settings.slug).toEqual(["services"]);
+    expect(window.location.pathname).toBe("/projects/project/services");
+  });
+
   it.each(["server", "local"] as const)(
     "opens Health links under Monitoring & Logs and switches sections on %s",
     async (deployTarget) => {
@@ -356,5 +434,57 @@ describe("project update indicator", () => {
     expect(platform.commitStatus).toHaveBeenCalledExactlyOnceWith("project");
     expect(indicators()).toHaveLength(0);
     expect(host.textContent).toContain("1.2.3");
+  });
+});
+
+describe("source refresh while switching environments", () => {
+  const git = (branch: string) => ({ success: true, owner: "acme", repo: "app", branch, commits: [] });
+
+  it.each(["success", "failure"])("discards an old source %s without blocking the new environment", async (outcome) => {
+    let finish!: (value: ReturnType<typeof git>) => void;
+    let fail!: (error: Error) => void;
+    platform.getGit.mockImplementationOnce(() => new Promise((resolve, reject) => {
+      finish = resolve;
+      fail = reject;
+    }));
+    await render("source", "server", { id: "preview" });
+    let oldRequest!: Promise<void>;
+    const staleRefresh = settings.refreshGit;
+    await act(async () => { oldRequest = settings.refreshGit(); });
+    expect(settings.gitData.isLoading).toBe(true);
+
+    await render("source", "server", { id: "production" });
+    platform.getGit.mockResolvedValueOnce(git("main"));
+    await act(async () => settings.refreshGit());
+    expect(platform.getGit).toHaveBeenLastCalledWith("production");
+    expect(settings.gitData.branch).toBe("main");
+    await act(async () => {
+      if (outcome === "success") finish(git("dev"));
+      else fail(new Error("old source failed"));
+      await oldRequest;
+      await staleRefresh();
+    });
+    expect(settings.gitData.branch).toBe("main");
+    expect(settings.gitData.error).toBeNull();
+    expect(settings.gitData.isLoading).toBe(false);
+    expect(platform.getGit).toHaveBeenCalledTimes(2);
+  });
+
+  it("deduplicates a source read and keeps the current branch visible during later refreshes", async () => {
+    await render("source");
+    platform.getGit.mockResolvedValueOnce(git("main"));
+    await act(async () => settings.refreshGit());
+    let finish!: (value: ReturnType<typeof git>) => void;
+    platform.getGit.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    let request!: Promise<void>;
+    await act(async () => {
+      request = settings.refreshGit();
+      void settings.refreshGit();
+    });
+    expect(platform.getGit).toHaveBeenCalledTimes(2);
+    expect(settings.gitData.isLoading).toBe(false);
+    expect(settings.gitData.branch).toBe("main");
+    await act(async () => { finish(git("release")); await request; });
+    expect(settings.gitData.branch).toBe("release");
   });
 });

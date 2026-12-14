@@ -11,6 +11,7 @@ import {
 } from "@repo/core";
 import { KubernetesApiError, type KubernetesApi, type KubernetesObject } from "./kubernetes-api";
 import { clusterObject, installDatabaseAddon, waitForClusterResource } from "./database-addons";
+import addons from "./database-addons.json";
 import {
   listNamespaceResources,
   kubernetesProjectNamespace,
@@ -23,8 +24,9 @@ import {
 } from "./database-backups";
 import { kubernetesPodIssue, kubernetesPodPhase } from "./kubernetes-health";
 import { kubernetesIdLabel } from "./kubernetes-label";
-import { patchKubernetesObject } from "./kubernetes-mutation";
+import { deleteKubernetesObject, patchKubernetesObject } from "./kubernetes-mutation";
 import { RedisArchive, DatabaseArchiveTasks } from "./redis-backups";
+import { redisSentinelReadiness } from "./redis-readiness";
 export type { ClusterDatabaseBackupStorage } from "./database-backups";
 
 export const DATABASE_IMAGES = {
@@ -153,6 +155,18 @@ export class ClusterDatabaseAdapter {
         `${object.kind ?? "Resource"} ${object.metadata.name} has different ownership or is being removed. It was left unchanged.`,
       );
   }
+  private removeController(path: string, object: KubernetesObject) {
+    return deleteKubernetesObject(
+      this.api,
+      path,
+      object,
+      async (current) => {
+        this.assertOwned(current, true);
+        await this.fence();
+      },
+      this.signal,
+    );
+  }
   private async declare(path: string, object: KubernetesObject, update = false) {
     const full = `${path}/${object.metadata.name}`;
     const existing = await clusterObject(this.api, full, this.signal);
@@ -212,15 +226,20 @@ export class ClusterDatabaseAdapter {
 
   async preflight() {
     validateClusterDatabase(this.target.config);
-    const version = await this.api.request<any>("GET", "/version", undefined, this.signal);
-    const minor = Number(String(version.minor).replace(/\D/g, ""));
-    if (
-      this.target.config.engine === "postgres" &&
-      (Number(version.major) !== 1 || minor < 34 || minor > 36)
-    )
-      throw new Error(
-        "This PostgreSQL template supports Kubernetes 1.34–1.36. Update the server cluster before installing it.",
+    if (this.target.config.engine === "postgres") {
+      const version = await this.api.request<{ major: string; minor: string }>(
+        "GET",
+        "/version",
+        undefined,
+        this.signal,
       );
+      const minor = `${version.major}.${String(version.minor).replace(/\+$/, "")}`;
+      const supported = addons.postgres.supportedKubernetesMinors;
+      if (!supported.includes(minor))
+        throw new Error(
+          `This cluster runs Kubernetes ${minor}. For PostgreSQL, choose a cluster running a supported Kubernetes version (${supported.join(", ")}).`,
+        );
+    }
     const nodes = await this.api.request<{ items: KubernetesObject[] }>(
       "GET",
       `/api/v1/nodes?labelSelector=${encodeURIComponent(`openship.io/runtime=${this.target.runtimeId}`)}`,
@@ -1011,7 +1030,7 @@ export class ClusterDatabaseAdapter {
         `timeout 10 redis-cli -h ${host} INFO replication | tr -d '\\r' | grep -qx 'role:master'`,
         `timeout 10 redis-cli -h ${host} INFO replication | tr -d '\\r' | grep -qx 'connected_slaves:${c.instances - 1}'`,
         `timeout 15 redis-cli -h ${host} WAIT ${c.instances - 1} 10000 | grep -qx '${c.instances - 1}'`,
-        `timeout 10 redis-cli -h database-sentinel.${this.namespace}.svc.cluster.local -p 26379 SENTINEL CKQUORUM mymaster | grep -q '^OK '`,
+        redisSentinelReadiness(this.namespace, c.instances - 1),
       );
     const check =
       c.engine === "postgres"
@@ -1177,22 +1196,7 @@ export class ClusterDatabaseAdapter {
       const path = `/apis/redis.redis.opstreelabs.in/v1beta2/namespaces/${this.namespace}/redissentinels/database`;
       const sentinel = await clusterObject(this.api, path, this.signal);
       if (sentinel) {
-        this.assertOwned(sentinel, true);
-        if (!sentinel.metadata.deletionTimestamp) {
-          await this.fence();
-          await this.api.request(
-            "DELETE",
-            path,
-            {
-              propagationPolicy: "Foreground",
-              preconditions: {
-                uid: sentinel.metadata.uid,
-                resourceVersion: sentinel.metadata.resourceVersion,
-              },
-            },
-            this.signal,
-          );
-        }
+        await this.removeController(path, sentinel);
         await waitForClusterResource(
           this.signal,
           async () => ((await clusterObject(this.api, path, this.signal)) ? null : true),
@@ -1202,23 +1206,7 @@ export class ClusterDatabaseAdapter {
     }
     const root = await clusterObject(this.api, `${this.crBase()}/database`, this.signal);
     if (root) {
-      if (root.metadata.labels?.[managed] !== this.target.id)
-        throw conflict("The database resource changed ownership.");
-      if (!root.metadata.deletionTimestamp) {
-        await this.fence();
-        await this.api.request(
-          "DELETE",
-          `${this.crBase()}/database`,
-          {
-            propagationPolicy: "Foreground",
-            preconditions: {
-              uid: root.metadata.uid,
-              resourceVersion: root.metadata.resourceVersion,
-            },
-          },
-          this.signal,
-        );
-      }
+      await this.removeController(`${this.crBase()}/database`, root);
       await waitForClusterResource(
         this.signal,
         async () =>

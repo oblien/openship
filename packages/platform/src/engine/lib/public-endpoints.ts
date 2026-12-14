@@ -1,16 +1,19 @@
 import type { Domain, Project, Service, ServicePublicEndpoint } from "@repo/db";
 import {
   SYSTEM,
+  isHostedTarget,
   ValidationError,
   isLoopbackHost as isCoreLoopbackHost,
   resolveServiceHostnameLabel,
   resolveRedirectStatus,
+  type RedirectStatus,
   normalizeCustomHostname,
   isWildcardHostname,
 } from "@repo/core";
 import { getRoutingBaseDomain } from "./routing-domains";
 import { resolveServicePort, serviceKind } from "./deployable-service";
 import { env } from "../config/env";
+import { normalizeRedirect } from "./domain-redirect";
 
 // OpenResty management port (packages/adapters openresty-lua.ts OPENRESTY_MGMT_PORT).
 // Hardcoded here so this leaf module doesn't pull the adapters barrel or the
@@ -127,7 +130,8 @@ export function normalizeTargetPath(targetPath: string | null | undefined): stri
 function normalizeRedirectFields(
   redirectTo: string | null | undefined,
   redirectStatus: number | string | null | undefined,
-): { redirectTo?: string; redirectStatus?: number } {
+): { redirectTo?: string; redirectStatus?: RedirectStatus } {
+  if (redirectTo === "") return { redirectTo: "" };
   const target = redirectTo ? normalizeCustomDomain(redirectTo) : undefined;
   if (!target) return {};
   const raw = typeof redirectStatus === "string" ? Number(redirectStatus) : redirectStatus;
@@ -300,7 +304,7 @@ function normalizeStoredPublicEndpoint(
 
   if (domainType === "free" && !domain) return null;
   if (domainType === "custom" && !customDomain) return null;
-  if (hasPortTarget === hasPathTarget) return null;
+  if (hasPortTarget === hasPathTarget && (hasPortTarget || !endpoint.redirectTo)) return null;
 
   return {
     ...(port !== null ? { port } : {}),
@@ -558,6 +562,7 @@ export function resolveServicePublicEndpoints(
         domain: endpoint.domain,
         customDomain: endpoint.customDomain,
         domainType: endpoint.domainType === "custom" ? "custom" : "free",
+        ...normalizeRedirectFields(endpoint.redirectTo, endpoint.redirectStatus),
       })),
       normalizeOpts,
     );
@@ -594,6 +599,8 @@ export interface ServiceRoutingPatch {
     domain?: string | null;
     customDomain?: string | null;
     domainType?: string | null;
+    redirectTo?: string | null;
+    redirectStatus?: number | null;
   }> | null;
 }
 
@@ -607,15 +614,20 @@ function normalizeServiceRoute(input: {
   domain?: string | null;
   customDomain?: string | null;
   domainType?: string | null;
+  redirectTo?: string | null;
+  redirectStatus?: number | null;
 }): ServicePublicEndpoint | null {
   const port = normalizePort(input.port);
-  if (port === null) return null;
-  if (input.domainType === "custom") {
-    const customDomain = normalizeCustomDomain(input.customDomain);
-    return customDomain ? { port, domainType: "custom", customDomain } : null;
-  }
-  const domain = normalizeSlug(input.domain);
-  return domain ? { port, domainType: "free", domain } : null;
+  if (port === null && !input.redirectTo) return null;
+  const custom = input.domainType === "custom";
+  const hostname = custom ? normalizeCustomDomain(input.customDomain) : normalizeSlug(input.domain);
+  if (!hostname) return null;
+  return {
+    ...(port !== null ? { port } : {}),
+    domainType: custom ? "custom" : "free",
+    ...(custom ? { customDomain: hostname } : { domain: hostname }),
+    ...normalizeRedirectFields(input.redirectTo, input.redirectStatus),
+  };
 }
 
 /** Two routes with this same key resolve to the SAME hostname. */
@@ -638,7 +650,7 @@ function primaryScalars(primary: ServicePublicEndpoint): {
   domainType: "free" | "custom";
 } {
   return {
-    exposedPort: String(primary.port),
+    exposedPort: primary.port === undefined ? "" : String(primary.port),
     domain: primary.domainType === "free" ? (primary.domain ?? null) : null,
     customDomain: primary.domainType === "custom" ? (primary.customDomain ?? null) : null,
     domainType: primary.domainType,
@@ -751,7 +763,10 @@ export function mergeServiceRoutingPatch(opts: {
 
   if (patch.publicEndpoints !== undefined) {
     const routes = (patch.publicEndpoints ?? [])
-      .map((endpoint) => normalizeServiceRoute(endpoint))
+      .map((endpoint) => {
+        normalizeRedirect(endpoint);
+        return normalizeServiceRoute(endpoint);
+      })
       .filter((route): route is ServicePublicEndpoint => route !== null);
     // An explicit array wins outright, so the scalars are PROJECTED from its
     // primary — not resolved a second time from the patch/stored chain, which
@@ -815,6 +830,9 @@ export function mergeServiceRoutingPatch(opts: {
     byPort >= 0
       ? byPort
       : current.findIndex((route) => routeIdentity(route) === routeIdentity(upserted));
+  const previous = current[at];
+  if (previous && routeIdentity(previous) === routeIdentity(upserted))
+    Object.assign(upserted, normalizeRedirectFields(previous.redirectTo, previous.redirectStatus));
   const next =
     at >= 0
       ? current.map((route, index) => (index === at ? upserted : route))
@@ -835,7 +853,7 @@ export function mergeServiceRoutingPatch(opts: {
     return {
       ...scalars,
       exposedPort: derived === single.port ? exposedPort : String(single.port),
-      publicEndpoints: [],
+      publicEndpoints: single.redirectTo !== undefined ? [single] : [],
     };
   }
 
@@ -871,7 +889,7 @@ export function resolveServiceEndpointUrls(
   for (const endpoint of resolveServicePublicEndpoints(service, {
     projectSlug: project.slug ?? project.name,
   })) {
-    if (endpoint.port === undefined || seenPorts.has(endpoint.port)) continue;
+    if (endpoint.redirectTo || endpoint.port === undefined || seenPorts.has(endpoint.port)) continue;
     if (endpoint.domainType === "custom") {
       if (endpoint.customDomain && !isWildcardHostname(endpoint.customDomain)) {
         urls.push({ port: endpoint.port, url: `https://${endpoint.customDomain}` });
@@ -949,7 +967,7 @@ export function serviceDomainRowsToPublicEndpoints(
     .filter((endpoint): endpoint is StoredPublicEndpoint => endpoint !== null);
 }
 
-export type ProjectAccessKind = "custom" | "free" | "local" | "none";
+export type ProjectAccessKind = "custom" | "free" | "local" | "provider" | "none";
 
 /** The single, server-computed "access URL" for a project — what the dashboard
  *  shows in the sidebar and the Domains card. `url` is a full href; `host` the
@@ -965,7 +983,7 @@ export interface ProjectAccess {
 /** The project's ONE canonical public domain row, chosen over ALL rows
  *  (project-level AND service-scoped): a verified primary, else the first
  *  verified row, else none. The single primary-selection rule the detail Access
- *  URL, the list card's primaryDomain, and the favicon refresh all share, so
+ *  URL and the list card's primaryDomain share, so
  *  those surfaces can never disagree on which domain is "the" one. */
 export function pickCanonicalDomainRow<T extends Pick<ProjectDomainRow, "verified" | "isPrimary"> & { hostname?: string }>(
   rows: T[] | null | undefined,
@@ -1009,11 +1027,23 @@ export function pickPrimaryServiceId<S extends { id: string; exposed?: boolean |
  * (the edge terminates TLS), http for localhost.
  */
 export function resolveProjectAccess(input: {
+  providerUrl?: string | null;
+  primaryUrl?: string | null;
   rows: ProjectDomainRow[] | null | undefined;
-  target: "local" | "server" | "cloud" | "cluster";
+  target: import("@repo/core").DeployTarget;
   port: number | null;
 }): ProjectAccess {
   const { rows, target, port } = input;
+  if (isHostedTarget(target)) {
+    const url = input.primaryUrl ?? input.providerUrl;
+    if (url && URL.canParse(url)) {
+      const parsed = new URL(url);
+      if (parsed.protocol === "https:" && !parsed.username && !parsed.password)
+        return { url, host: parsed.host, kind: input.providerUrl && url !== input.providerUrl ? "custom" : "provider",
+          isLocal: false, urls: [...new Set([url, ...(input.providerUrl ? [input.providerUrl] : [])])] };
+    }
+    return { url: null, host: null, kind: "none", isLocal: false, urls: [] };
+  }
   const primaryRow = pickCanonicalDomainRow(rows);
 
   if (primaryRow) {

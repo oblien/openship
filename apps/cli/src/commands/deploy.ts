@@ -5,8 +5,8 @@ import { exitCommand, rethrowCommandExit } from "../lib/command-exit";
  *
  * Two paths:
  *   - Git repo  → POST /api/deployments (git-source build of the linked project).
- *   - --folder (or --name outside Git) → stage the current directory through
- *                 the shared SDK source workflow.
+ *   - [path], --folder (or --name outside Git) → stage local source through
+ *                 the shared SDK source workflow, without a Git connection.
  *
  * The git path's controller accepts an allowlist body ({ projectId, branch,
  * commitSha, environment, serverId, forceAll, serviceIds, smartRoute, refresh }) and
@@ -15,6 +15,7 @@ import { exitCommand, rethrowCommandExit } from "../lib/command-exit";
  */
 import { Command } from "commander";
 import { execFileSync } from "node:child_process";
+import { resolve } from "node:path";
 import ora from "ora";
 import { getShipClient, assertLinkedProjectConnection, ApiError } from "../lib/ship-client";
 import type { CreateDeploymentInput, CreateDeploymentResult } from "@repo/sdk/client";
@@ -37,8 +38,33 @@ function git(args: string[]): string | undefined {
   }
 }
 
+/** When the Compose review gate refuses a deploy, show what changed and how to accept it. */
+function composeReviewDetails(error: unknown): string | null {
+  if (!(error instanceof ApiError) || error.code !== "COMPOSE_REVIEW_REQUIRED")
+    return null;
+  const changes = (error.details as Record<string, unknown> | undefined)
+    ?.composeChanges as
+    | { added?: string[]; changed?: string[]; removed?: string[] }
+    | undefined;
+  const lists: Array<[string, string[] | undefined]> = [
+    ["added", changes?.added],
+    ["changed", changes?.changed],
+    ["removed", changes?.removed],
+  ];
+  const lines = lists
+    .filter(([, names]) => names && names.length > 0)
+    .map(([label, names]) => `  ${label}: ${(names as string[]).join(", ")}`);
+  if (lines.length === 0) return null;
+  return [
+    "Compose changes pending review:",
+    ...lines,
+    "Re-run with --accept-compose-changes to deploy the current Compose source.",
+  ].join("\n");
+}
+
 export const deployCommand = new Command("deploy")
-  .description("Trigger a deployment for the current project")
+  .description("Deploy a project or upload local source without a Git connection")
+  .argument("[path]", "Upload this source directory (defaults to the current directory with --folder)")
   .option("--project <id>", "Project ID (defaults to the linked project in .openship/project.json)")
   .option("--branch <name>", "Git branch to deploy (defaults to the current branch)")
   .option("--commit <sha>", "Specific commit SHA (defaults to the latest commit on the branch)")
@@ -47,6 +73,7 @@ export const deployCommand = new Command("deploy")
   .option("--service-ids <ids>", "Comma-separated service IDs to deploy (smart routing)")
   .option("--smart-route", "Rebuild only services changed since the active deploy")
   .option("--refresh", "Re-apply current env to the active deploy (no git pull, no rebuild)")
+  .option("--accept-compose-changes", "Accept the current Compose source as reviewed for this deploy")
   .option("--folder", "Upload the current folder as source (also works inside a Git repository)")
   .option(
     "--name <name>",
@@ -55,10 +82,11 @@ export const deployCommand = new Command("deploy")
   .option("--server <id>", "Registered server ID (see `openship server list`)")
   .option("--watch", "Stream the deployment logs until it finishes")
   .option("--timeout <ms>", "Maximum watch duration; timing out leaves the deployment running", timeoutMilliseconds, 600_000)
-  .action(async (opts) => {
+  .action(async (path: string | undefined, opts) => {
+    const sourceDirectory = resolve(path ?? process.cwd());
     // An explicit project selects its own target, without inheriting a different
     // project's branch, environment or connection from the working directory.
-    const link = opts.project ? null : readProjectLink();
+    const link = opts.project ? null : readProjectLink(sourceDirectory);
     assertLinkedProjectConnection(link);
     const env = parseDeploymentEnvironment(opts.env ?? link?.defaults?.environment ?? "production");
 
@@ -68,12 +96,19 @@ export const deployCommand = new Command("deploy")
     // --service-ids scopes BOTH a git redeploy and a folder redeploy (so a
     // backend-only change doesn't recreate stateful services), so it is NOT
     // git-only; commit/smart-route/refresh genuinely need git history.
-    const gitOnlyFlags = opts.branch || opts.commit || opts.smartRoute || opts.refresh;
-    if (opts.folder && gitOnlyFlags) {
-      err("--folder cannot be combined with --branch, --commit, --smart-route, or --refresh.");
+    const gitOnlyFlags =
+      opts.branch ||
+      opts.commit ||
+      opts.smartRoute ||
+      opts.refresh ||
+      opts.acceptComposeChanges;
+    if ((opts.folder || path !== undefined) && gitOnlyFlags) {
+      err(
+        "A source path or --folder cannot be combined with --branch, --commit, --smart-route, --refresh, or --accept-compose-changes.",
+      );
       exitCommand(1);
     }
-    const folderUpload = opts.folder || (!inGitRepo && !gitOnlyFlags && opts.name);
+    const folderUpload = path !== undefined || opts.folder || (!inGitRepo && !gitOnlyFlags && opts.name);
     const targetProjectId: string | undefined = opts.project || link?.projectId;
     if (!inGitRepo && !gitOnlyFlags && !folderUpload && !targetProjectId) {
       err(
@@ -96,7 +131,7 @@ export const deployCommand = new Command("deploy")
       const spinner = isJsonMode() ? null : ora("Deploying folder").start();
       try {
         const result = await getShipClient().deploy({
-          source: { type: "directory", path: process.cwd() },
+          source: { type: "directory", path: sourceDirectory },
           name: opts.name,
           projectId: opts.project || link?.projectId,
           environment: env,
@@ -149,6 +184,7 @@ export const deployCommand = new Command("deploy")
         serviceIds,
         smartRoute: opts.smartRoute || undefined,
         refresh: opts.refresh || undefined,
+        acceptComposeChanges: opts.acceptComposeChanges || undefined,
       };
 
       const spinner = isJsonMode() ? null : ora("Triggering deployment").start();
@@ -159,6 +195,8 @@ export const deployCommand = new Command("deploy")
       rethrowCommandExit(e);
         spinner?.fail("Deployment failed to start");
         err(e instanceof ApiError ? e.message : String(e));
+        const details = composeReviewDetails(e);
+        if (details) err(details);
         exitCommand(1);
       }
 

@@ -23,14 +23,14 @@
   },
   "serverCta": {
     "title": "Despliega en tu propio servidor",
-    "description": "Conecta un servidor por SSH para ejecutar proyectos en tu propia infraestructura junto a Openship Cloud.",
+    "description": "Conecta un servidor por SSH para ejecutar proyectos en tu propia infraestructura junto a OpenShip Cloud.",
     "button": "Conectar un servidor"
   },
   "filters": {
     "title": "Filtrar por destino",
     "subtitle": "Dónde se despliegan los proyectos",
     "allProjects": "Todos los proyectos",
-    "cloud": "Openship Cloud",
+    "cloud": "OpenShip Cloud",
     "local": "Local"
   },
   "card": {
@@ -45,6 +45,8 @@
     "appBadge": "App"
   },
   "hosting": {
+    "aws": "Gestionado por AWS",
+    "cluster": "Clúster de servidores",
     "cloud": "Cloud",
     "server": "Servidor",
     "local": "Local"
@@ -111,7 +113,7 @@
     "cleanupPending": "La eliminación ha comenzado. El proyecto no estará disponible hasta completar la limpieza.",
     "alreadyDeleted": "El proyecto ya fue eliminado",
     "forceModalTitle": "No se pudo eliminar en el origen",
-    "forceModalBody": "No se pudo alcanzar el runtime (o siguió fallando), así que este proyecto no se desmontó. Puedes eliminarlo de Openship igualmente: el registro se borra ahora y los recursos restantes se reclaman automáticamente cuando el servidor vuelva a estar accesible.",
+    "forceModalBody": "No se pudo alcanzar el runtime (o siguió fallando), así que este proyecto no se desmontó. Puedes eliminarlo de OpenShip igualmente: el registro se borra ahora y los recursos restantes se reclaman automáticamente cuando el servidor vuelva a estar accesible.",
     "forceModalConfirm": "Eliminar del almacenamiento",
     "forceModalCancel": "Cancelar",
     "unlinked": "Se desvinculó de {projects}: vuelve a desplegarlos para aplicarlo.",
@@ -202,13 +204,15 @@
     "subtextNoSource": "Conecta una fuente para configurar tu primer despliegue."
   },
   "overview": {
-    "platformCloud": "Openship Cloud",
+    "platformCloud": "OpenShip Cloud",
     "platformServer": "Autoalojado (Servidor)",
     "platformLocal": "Autoalojado (Local)",
     "modeStatic": "Sitio estático",
     "modeStandalone": "Independiente",
     "modeServer": "Servidor",
     "modeWorker": "Worker",
+    "modeComposeOne": "Conjunto de servicios Compose · {count} servicio",
+    "modeComposeOther": "Conjunto de servicios Compose · {count} servicios",
     "infrastructure": "Infraestructura",
     "platform": "Plataforma",
     "mode": "Modo",
@@ -232,12 +236,13 @@
   },
   "stats": {
     "serverRequests": "Solicitudes al servidor",
-    "uniqueIPs": "IP únicas",
+    "providerRequests": "Solicitudes a {provider}",
+    "pageRequests": "Solicitudes de página",
     "avgResponse": "Respuesta promedio",
     "bandwidthOut": "Ancho de banda saliente",
     "bandwidth": "Ancho de banda",
     "requestsSubtext": "{total} en total, {avg}/h promedio",
-    "uniqueIPsSubtext": "{pct}% del total",
+    "pageRequestsSubtext": "{pct}% del total",
     "responseTime": "Tiempo de respuesta",
     "bandwidthInSubtext": "{value} entrante",
     "loading": "Cargando...",
@@ -254,6 +259,7 @@
   },
   "monitoring": {
     "noDataTitle": "Aún no hay datos de monitoreo",
+    "trafficUnsupported": "Las métricas de tráfico no están disponibles para este despliegue.",
     "noDataDescription": "Las analíticas aparecerán aquí una vez que la aplicación desplegada comience a recibir tráfico.",
     "resourcesTitle": "Uso de recursos",
     "resourcesSubtitle": "En vivo, actualizado cada pocos segundos",
@@ -270,6 +276,7 @@
     "reconnect": "Reconectar",
     "live": "En vivo",
     "offline": "Desconectado",
+    "visits": "Visitas",
     "visitorsTitle": "Visitantes por país",
     "visitorsSubtitle": "{total} solicitudes desde {countries} países",
     "visitors": "Visitantes",
@@ -352,7 +359,7 @@
     "failedCreateService": "No se pudo crear el servicio",
     "requestFailed": "La solicitud falló",
     "application": "Aplicación",
-    "applicationHint": "Se administra mediante los despliegues de este proyecto.",
+    "applicationHint": "Gestiona el entorno y los despliegues de esta app.",
     "companionsTitle": "Añadir otra aplicación o servicio"
   },
   "serviceStatus": {
@@ -411,7 +418,27 @@
     "suggestedFix": "Solución sugerida",
     "fixStep1": "Abre la pestaña Dominios.",
     "fixStep2": "Añade una ruta o dominio personalizado para el puerto del servicio.",
-    "fixStep3": "Verifica el dominio y despliega."
+    "fixStep3": "Verifica el dominio y despliega.",
+    "composeReview": {
+      "title": "Revisar cambios de Compose",
+      "addedTitle": "Hay nuevos servicios por configurar",
+      "description": "Revisa los cambios en tu archivo Compose. Aplica y despliega ahora, o configura primero los servicios.",
+      "configure": "Configurar",
+      "cancel": "Cancelar",
+      "added": "Añadidos",
+      "changed": "Modificados",
+      "removed": "Eliminados",
+      "reviewHint": "Revisa estos cambios de Compose y despliega para aplicarlos. Los servicios eliminados se detendrán durante el despliegue; sus datos persistentes se conservarán.",
+      "apply": "Aplicar y desplegar",
+      "applying": "Iniciando despliegue…",
+      "before": "Anterior",
+      "after": "Nuevo",
+      "secretsHidden": "Los valores del entorno están ocultos",
+      "preservationHint": "Se conservan los ajustes guardados. Los servicios eliminados se detienen durante el despliegue; sus volúmenes se conservan.",
+      "changedAgain": "El archivo Compose volvió a cambiar. Revisa las diferencias actualizadas antes de desplegar.",
+      "applyFailed": "No se pudo iniciar el despliegue. Revisa el error o configura los servicios.",
+      "settingsChanged": "La configuración del servicio cambió."
+    }
   },
   "connections": {
     "nativeClusterHint": "Elige un proyecto en el clúster de esta base de datos. Solo los proyectos vinculados reciben acceso privado.",
@@ -429,7 +456,7 @@
     "modePublic": "Público",
     "modePublicDesc": "Usa el host:port publicado. Funciona en cualquier lugar; requiere el puerto de la base de datos abierto.",
     "envKeyLabel": "Variable de entorno",
-    "redeployHint": "Si el destino ya está desplegado, Openship intenta volver a desplegarlo de inmediato. Guarda primero los demás cambios de entorno.",
+    "redeployHint": "Si el destino ya está desplegado, OpenShip intenta volver a desplegarlo de inmediato. Guarda primero los demás cambios de entorno.",
     "cancel": "Cancelar",
     "connect": "Conectar",
     "connected": "Conexión guardada. Revisa el estado del despliegue del destino.",
@@ -545,7 +572,7 @@
     "watchOffTitle": "La supervisión de estado de los contenedores está desactivada",
     "watchOffBody": "No se registran incidencias ni se envían alertas, así que una lista vacía aquí no significa que todo esté bien.",
     "watchOffCta": "Actívala en Trabajos",
-    "serverDownTitle": "Openship no puede acceder al servidor de este proyecto",
+    "serverDownTitle": "OpenShip no puede acceder al servidor de este proyecto",
     "serverDownBody": "No se ha observado nada en esta máquina desde hace {duration}, por lo que las incidencias de abajo pueden estar desactualizadas.",
     "loadFailed": "No se pudieron cargar las incidencias.",
     "ongoing": "en curso desde hace {duration}",

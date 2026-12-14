@@ -1,14 +1,32 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useSession } from "@/lib/auth-client";
-import { useCloudResourceKey } from "@/context/CloudResourceContext";
-import { getApiErrorMessage } from "@/lib/api/client";
+import { useCloudResourceKey, useCloudResourceReady } from "@/context/CloudResourceContext";
+import {
+  getApiErrorMessage,
+  getActiveOrganizationId,
+  subscribeActiveOrganization,
+} from "@/lib/api/client";
 
 export function useResourceScope() {
   const { data: session } = useSession();
   const cloud = useCloudResourceKey();
-  return `${session?.user.id ?? "local"}:${session?.session.activeOrganizationId ?? ""}:${cloud}`;
+  // Follow the same workspace header as api.*. It can settle after the session
+  // loads, or differ from its default when another browser tab switches workspace.
+  const organizationId = useSyncExternalStore(
+    subscribeActiveOrganization,
+    getActiveOrganizationId,
+    () => null,
+  );
+  return `${session?.user.id ?? "local"}:${organizationId ?? session?.session.activeOrganizationId ?? ""}:${cloud}`;
+}
+
+/** A scoped handoff must wait for both identities instead of capturing a loading key. */
+export function useResourceScopeReady() {
+  const { data: session, isPending } = useSession();
+  const cloudReady = useCloudResourceReady();
+  return !!session && !isPending && cloudReady;
 }
 
 /** A single in-flight refresh; stale results can never populate another account. */
@@ -20,10 +38,11 @@ export function useScopedResource<T>(
   const [state, setState] = useState<{
     owner: string;
     source: typeof fetcher;
+    revision: number;
     data: T | null;
     error: string | null;
     loading: boolean;
-  }>({ owner: scope, source: fetcher, data: null, error: null, loading: true });
+  }>({ owner: scope, source: fetcher, revision: 0, data: null, error: null, loading: true });
   const [revision, setRevision] = useState(0);
   const refresh = useCallback(() => setRevision((value) => value + 1), []);
   useEffect(() => {
@@ -34,12 +53,13 @@ export function useScopedResource<T>(
       try {
         const data = await fetcher();
         delay = typeof interval === "number" ? interval : interval(data);
-        if (active) setState({ owner: scope, source: fetcher, data, error: null, loading: false });
+        if (active) setState({ owner: scope, source: fetcher, revision, data, error: null, loading: false });
       } catch (error) {
         if (active)
           setState((previous) => ({
             owner: scope,
             source: fetcher,
+            revision,
             data: previous.owner === scope && previous.source === fetcher ? previous.data : null,
             error: getApiErrorMessage(error),
             loading: false,
@@ -60,15 +80,18 @@ export function useScopedResource<T>(
     };
   }, [fetcher, interval, scope, revision]);
   const current = state.owner === scope && state.source === fetcher;
+  const refreshing = current && state.revision !== revision;
+  const retryingWithoutData = refreshing && state.error !== null && state.data === null;
   return {
     data: current ? state.data : null,
-    error: current ? state.error : null,
-    loading: !current || state.loading,
+    error: current && !refreshing ? state.error : null,
+    loading: !current || state.loading || retryingWithoutData,
+    refreshing,
     refresh,
   };
 }
 
-export function useScopedMutation() {
+export function useScopedMutation(onError?: (error: unknown) => boolean) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const active = useRef(true);
@@ -88,7 +111,7 @@ export function useScopedMutation() {
       const result = await operation();
       return active.current ? result : null;
     } catch (error) {
-      if (active.current) setError(getApiErrorMessage(error));
+      if (active.current && !onError?.(error)) setError(getApiErrorMessage(error));
       return null;
     } finally {
       pending.current = false;

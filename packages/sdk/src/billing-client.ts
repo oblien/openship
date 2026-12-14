@@ -1,4 +1,4 @@
-import { BillingPublicSchemas, BillingOperationSchemas, normalizeBillingCreditPacks, isRecord, type BillingOperations } from "@repo/contracts";
+import { ProviderBillingPaths, BillingPublicSchemas, BillingOperationSchemas, normalizeBillingCreditPacks, isRecord, type BillingOperations } from "@repo/contracts";
 import type { HttpClient } from "./http";
 import { createRemoteScopedOperations } from "./resource-client";
 
@@ -6,6 +6,8 @@ export function createRemoteBillingOperations(http: HttpClient): BillingOperatio
   return Object.freeze({
     ...createRemoteScopedOperations(http, BillingPublicSchemas, { listPlans: { method: "GET", path: () => "/billing/plans", envelope: "data" } }),
     ...createRemoteScopedOperations(http, BillingOperationSchemas, {
+      listProviderBilling: { method: "GET", path: () => "/billing" + ProviderBillingPaths.listProviderBilling, envelope: "data" },
+      importProviderBilling: { method: "POST", path: () => "/billing" + ProviderBillingPaths.importProviderBilling, envelope: "data" },
       getManagement: { method: "GET", path: () => "/billing/manage", envelope: "data" },
       purchaseManagement: { method: "POST", path: () => "/billing/manage/checkout", envelope: "data" },
       confirmManagementChange: { method: "POST", path: () => "/billing/manage/change", envelope: "data" },

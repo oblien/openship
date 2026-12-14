@@ -33,6 +33,8 @@ const nullableNumber = Type.Union([Type.Number(), Type.Null()]);
 export const ServiceSchema = Type.Object({
   id: Type.String(),
   projectId: Type.String(),
+  /** Stable primary-app identity; mode preserves service overrides when present. */
+  applicationMode: Type.Optional(Type.Union([Type.Literal("project"), Type.Literal("service")])),
   kind: Type.String(),
   name: Type.String(),
   image: nullableString,
@@ -61,16 +63,19 @@ export const ServiceSchema = Type.Object({
   publicEndpoints: Type.Union([
     Type.Array(
       Type.Object({
-        port: Type.Number(),
+        port: Type.Optional(Type.Number()),
         domainType: Type.Union([Type.Literal("free"), Type.Literal("custom")]),
         domain: Type.Optional(Type.String()),
         customDomain: Type.Optional(Type.String()),
+        redirectTo: Type.Optional(Type.String()),
+        redirectStatus: Type.Optional(Type.Number()),
       }),
     ),
     Type.Null(),
   ]),
   rootDirectory: nullableString,
   installCommand: nullableString,
+  runtimeInstallCommand: Type.Optional(nullableString),
   buildCommand: nullableString,
   startCommand: nullableString,
   outputDirectory: nullableString,

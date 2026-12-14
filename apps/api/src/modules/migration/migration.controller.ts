@@ -52,6 +52,73 @@ import {
 import { assertMigrationEndpoints, requireMigrationServer } from "@repo/platform/engine/modules/migration/migration-access";
 import * as sources from "@repo/platform/engine/modules/migration/migration-sources";
 
+import * as platformImports from "@repo/platform/engine/modules/migration/platform-import-plan";
+import type { PlatformMigrationReview, PlatformMigrationSource } from "@repo/contracts";
+
+import * as providerImports from "@repo/platform/engine/modules/migration/provider-import";
+
+export async function discoverProvider(c: Context) {
+  return c.json(await providerImports.discoverProvider(getRequestContext(c), await c.req.json()));
+}
+export async function providerInventory(c: Context) {
+  return c.json(await providerImports.providerInventory(getRequestContext(c), await c.req.json()));
+}
+export async function reviewProvider(c: Context) {
+  return c.json(await providerImports.reviewProvider(getRequestContext(c), await c.req.json()));
+}
+export async function importProvider(c: Context) {
+  return c.json(await providerImports.importProvider(getRequestContext(c), await c.req.json()));
+}
+export async function providerControls(c: Context) {
+  return c.json(await providerImports.providerControls(getRequestContext(c), await c.req.json()));
+}
+export async function changeProvider(c: Context) {
+  return c.json(await providerImports.changeProvider(getRequestContext(c), await c.req.json()));
+}
+export async function refreshProvider(c: Context) {
+  return c.json(await providerImports.refreshProvider(getRequestContext(c), await c.req.json()));
+}
+export async function unlinkProvider(c: Context) {
+  return c.json(await providerImports.unlinkProvider(getRequestContext(c), await c.req.json()));
+}
+
+export async function platformProjects(c: Context) {
+  return c.json({
+    projects: await platformImports.listPlatformProjects(
+      getRequestContext(c),
+      c.req.query("connectionId")!,
+    ),
+  });
+}
+export async function discoverPlatform(c: Context) {
+  return c.json(
+    await platformImports.discoverPlatform(
+      getRequestContext(c),
+      await c.req.json<PlatformMigrationSource>(),
+    ),
+  );
+}
+export async function reviewPlatform(c: Context) {
+  return c.json(
+    await platformImports.reviewPlatform(
+      getRequestContext(c),
+      await c.req.json<PlatformMigrationReview>(),
+    ),
+  );
+}
+export async function importPlatform(c: Context) {
+  return c.json(
+    {
+      success: true,
+      ...(await migrationOrchestrator.beginPlatformImport(
+        getRequestContext(c),
+        await c.req.json(),
+      )),
+    },
+    202,
+  );
+}
+
 export async function listSources(c: Context) {
   return c.json({ sources: await sources.listMigrationSources(getRequestContext(c)) });
 }
@@ -77,8 +144,8 @@ async function assertRunAccess(c: Context, run: NonNullable<Awaited<ReturnType<t
   for (const id of new Set([run.sourceServerId, run.targetServerId].filter((id): id is string => !!id)))
     await permission.assert(ctx, { resourceType: "server", resourceId: id, action });
   const source = (run.inputSnapshot?.projectMove as { projectId?: string } | undefined)?.projectId;
-  for (const id of new Set([run.projectId, source].filter((id): id is string => !!id))) {
-    if (action === "read" && !await repos.project.findByIdInOrganization(id, ctx.organizationId)) continue;
+  for (const id of new Set([run.projectId, source, ...Object.values(run.recovery.providerImport?.projects ?? {})].filter((id): id is string => !!id))) {
+    if (action === "read" && !(await repos.project.findByIdInOrganization(id, ctx.organizationId))) continue;
     await permission.assert(ctx, { resourceType: "project", resourceId: id, action });
   }
 }
@@ -143,7 +210,8 @@ async function assertServersWritable(
  */
 export async function repoCompose(c: Context) {
   const ctx = getRequestContext(c);
-  const { owner, repo, branch } = await c.req.json<{
+  const { owner, repo, branch, provider } = await c.req.json<{
+    provider?: string;
     owner?: string;
     repo?: string;
     branch?: string;
@@ -157,6 +225,7 @@ export async function repoCompose(c: Context) {
       owner.trim(),
       repo.trim(),
       branch?.trim() || undefined,
+      provider,
     );
     // Template expressions stay server-side; they may contain secret defaults.
     const display = services.map(({ environmentTemplates: _templates, ...service }) => service);
@@ -259,7 +328,7 @@ export async function scanServerStream(c: Context) {
  */
 export async function revealServiceEnv(c: Context) {
   type RevealBody = { serverId?: string; containerId?: string; keys?: unknown };
-  const body = await c.req.json<RevealBody>().catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "api/modules/migration/migration.controller"); return ({}) as RevealBody; });
+  const body = await c.req.json<RevealBody>();
   const { serverId, containerId } = body;
   if (!serverId) return c.json({ error: "serverId is required" }, 400);
   if (!containerId) return c.json({ error: "containerId is required" }, 400);
@@ -749,10 +818,16 @@ export async function getMigration(c: Context) {
 }
 
 /** Mask serviceEnv inside a migration run's inputSnapshot (see #336). */
-function maskMigrationRunEnv<T extends { inputSnapshot?: unknown; recovery?: unknown }>(run: T): Omit<T, "recovery"> {
-  const { recovery: _recovery, ...publicRun } = run;
+function maskMigrationRunEnv<T extends { inputSnapshot?: unknown; recovery?: unknown }>(run: T): Omit<T, "recovery"> & { cancelRequested: boolean } {
+  const { recovery, ...rest } = run;
+  const publicRun = { ...rest, cancelRequested: (recovery as { cancelRequested?: boolean } | undefined)?.cancelRequested === true };
   const snap = run.inputSnapshot as { serviceEnv?: Record<string, Record<string, string>> } | null;
-  if (!snap?.serviceEnv) return publicRun;
+  if (!snap?.serviceEnv) {
+    const imported = (
+      run.recovery as { providerImport?: { projects: Record<string, string> } } | undefined
+    )?.providerImport;
+    return imported ? { ...publicRun, importedProjects: imported.projects } : publicRun;
+  }
   return {
     ...publicRun,
     inputSnapshot: {
@@ -842,7 +917,8 @@ export async function streamMigration(c: Context) {
  * POST /migration/migrations/:id/cutover  { confirmationToken, kill? }
  *
  * Confirm the destructive teardown of the originals (kill=true) or finish the
- * migration keeping them stopped (kill=false). A failed destructive cutover can
+ * migration retaining them (kill=false). External imports restart sources by default;
+ * restartOriginals=false leaves both hosts untouched. A failed destructive cutover can
  * be retried with kill=true; it can never be changed back to the keep choice.
  */
 export async function confirmCutover(c: Context) {
@@ -850,8 +926,11 @@ export async function confirmCutover(c: Context) {
   const ctx = getRequestContext(c);
   const id = param(c, "id");
   const body = await c.req
-    .json<{ confirmationToken?: string; kill?: boolean }>()
-    .catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "api/modules/migration/migration.controller"); return ({}) as { confirmationToken?: string; kill?: boolean }; });
+    .json<{ confirmationToken?: string; kill?: boolean; restartOriginals?: boolean }>()
+    .catch((diagnosticFailure) => {
+      observeCaughtError(diagnosticFailure, "api/modules/migration/migration.controller");
+      return {} as { confirmationToken?: string; kill?: boolean; restartOriginals?: boolean };
+    });
   if (!body.confirmationToken) {
     return c.json({ error: "confirmationToken is required" }, 400);
   }
@@ -861,6 +940,7 @@ export async function confirmCutover(c: Context) {
     ctx.organizationId,
     body.confirmationToken,
     body.kill === true,
+    body.restartOriginals !== false,
   );
   if (!result.ok) return c.json({ error: result.error }, result.status as 400);
   return c.json({ success: true });
@@ -925,7 +1005,7 @@ export async function resumeMigration(c: Context) {
   const ctx = getRequestContext(c);
   const body = await c.req
     .json<{ overrides?: Record<string, string>; skip?: string[] }>()
-    .catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "api/modules/migration/migration.controller"); return ({}) as { overrides?: Record<string, string>; skip?: string[] }; });
+    .catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "api/modules/migration/migration.controller"); return {} as { overrides?: Record<string, string>; skip?: string[] }; });
   const overrides = body.overrides && typeof body.overrides === "object" ? body.overrides : {};
   const skip = Array.isArray(body.skip) ? body.skip.filter((s) => typeof s === "string") : [];
   const result = await migrationOrchestrator.resume(ctx, param(c, "id"), ctx.organizationId, {
@@ -953,7 +1033,10 @@ export async function deleteMigration(c: Context) {
   }
   await assertRunAccess(c, run, "write");
   if (run.executionStartedAt && !run.executionFinishedAt) throw new AppError("Wait for the migration worker to finish before deleting its history", 409, "MIGRATION_BUSY");
-  if (run.recovery?.transferRunTag || run.recovery?.targetRunningContainerIds?.length)
+  if (run.recovery?.transferRunTag || run.recovery?.targetRunningContainerIds?.length||
+    run.recovery?.providerImport?.sshPrivateKeyEnc ||
+    run.recovery?.providerImport?.cleanupPending
+  )
     throw new AppError("Wait for the migration's connection and container recovery before deleting its history", 409, "MIGRATION_RECOVERY_PENDING");
   if (run.status === "rolled_back" && run.projectId && run.projectId === run.recovery?.createdProjectId)
     throw new AppError("Wait for the imported draft's cleanup before deleting its migration history", 409, "MIGRATION_RECOVERY_PENDING");

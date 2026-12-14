@@ -36,6 +36,7 @@ import {
   type CommandExecutor,
 } from "@repo/adapters";
 import { db, eq, repos, schema } from "@repo/db";
+import { buildBackgroundContext } from "@repo/platform/engine/lib/background-context";
 import { LOCAL_HOST_PORT_TARGET } from "@repo/platform/engine/lib/host-port-target";
 import { describeDockerE2E, requireDocker } from "../helpers/docker-e2e";
 import {
@@ -80,6 +81,7 @@ async function get(url: string, attempts = 60): Promise<string> {
 
 describeDockerE2E("compose rollback cycle through the real entry point", () => {
   let runtime: DockerRuntime;
+  let ctx: ReturnType<typeof buildBackgroundContext>;
   let project: { id: string; organizationId: string; slug: string | null };
   let web: { id: string; name: string };
   let api: { id: string; name: string };
@@ -123,6 +125,7 @@ describeDockerE2E("compose rollback cycle through the real entry point", () => {
     }
 
     const org = await seedOrg();
+    ctx = buildBackgroundContext(org);
     webPort = await freePort();
     apiPort = await freePort();
     project = (await seedProject(org.organizationId, {
@@ -199,14 +202,16 @@ describeDockerE2E("compose rollback cycle through the real entry point", () => {
     // This fixture deliberately has no edge daemon. Feed the allocation path
     // the strict scanner's authoritative empty result; all port claims,
     // reservations, Docker binds, and rollback lifecycle remain real.
+    const edgeInventory = () => ({
+      listLoopbackUpstreamPortsStrict: async () => new Set<number>(),
+    });
     vi.doMock("@repo/adapters", async (importOriginal) => {
       const actual = (await importOriginal()) as Record<string, unknown>;
       return {
         ...actual,
         getPlatform: () => localPlatform.platform,
-        edgeProxyFor: () => ({
-          listLoopbackUpstreamPortsStrict: async () => new Set<number>(),
-        }),
+        edgeProxyFor: edgeInventory,
+        loopbackPortInventoryFor: edgeInventory,
       };
     });
     vi.doMock("@repo/platform/engine/modules/deployments/service-checks", async (importOriginal) => {
@@ -319,7 +324,7 @@ describeDockerE2E("compose rollback cycle through the real entry point", () => {
     const imagesBefore = (await runtime.listProjectImages(project.id)).length;
 
     // Bring v2 up for real first, so the restore has a live stack to replace.
-    await rollbackMod.rollback(v2Id(before));
+    await rollbackMod.rollback(ctx, v2Id(before));
     const forward = await waitForFresh(project.id, known);
     expect(forward.status, forward.errorMessage ?? "").toBe("ready");
     expect(await get(`http://127.0.0.1:${webPort}/version.txt`)).toBe("web-v2");
@@ -329,7 +334,7 @@ describeDockerE2E("compose rollback cycle through the real entry point", () => {
     const known2 = new Set(
       (await repos.deployment.listByProject(project.id, { perPage: 50 })).rows.map((r) => r.id),
     );
-    await rollbackMod.rollback(v1.id);
+    await rollbackMod.rollback(ctx, v1.id);
     const restore = await waitForFresh(project.id, known2);
     expect(restore.status, restore.errorMessage ?? "").toBe("ready");
 
@@ -458,7 +463,7 @@ describeDockerE2E("compose rollback cycle through the real entry point", () => {
     expect(await get(`http://127.0.0.1:${apiPort}/version.txt`)).toBe("api-v1");
 
     const nextDep = await seedDeployment(activeProject, {
-      status: "ready",
+      status: "deploying",
       imageRef: "compose",
       containerId: "compose",
       meta: composeSnapshot(WEB_V2) as never,
@@ -482,6 +487,7 @@ describeDockerE2E("compose rollback cycle through the real entry point", () => {
     });
 
     expect(nextResult.status).toBe("ready");
+    await repos.deployment.updateStatus(nextDep.id, "ready");
     expect(await get(`http://127.0.0.1:${webPort}/version.txt`)).toBe("web-v2");
     expect(await get(`http://127.0.0.1:${apiPort}/version.txt`)).toBe("api-v1");
   }, 600_000);

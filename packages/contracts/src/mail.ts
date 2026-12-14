@@ -1,6 +1,7 @@
 import { Type, type Static } from "@sinclair/typebox";
 import type { MailCertificateHealth, MailCertificateStatus } from "@repo/core";
 import { MailRequestSchemas as input } from "./mail-inputs";
+import { MailFail2banStatusSchema, MailFail2banActionSchema } from "./mail-security";
 import { BackupPolicySchema, BackupRunSchema } from "./backups";
 import { DomainDnsPlanSchema, DomainDnsApplySchema } from "./domains";
 import type { DeploymentEvent } from "./deployment-resources";
@@ -184,10 +185,17 @@ export const MailWebmailSummarySchema = Type.Object({
   installed: Type.Boolean(),
   hostname: text,
   url: text,
+  verifiedUrl: Type.Optional(text),
   routingUnknown: Type.Optional(Type.Boolean()),
   projectId: Type.Optional(nullableText),
   legacy: Type.Optional(Type.Boolean()),
 });
+export function isWebmailOnMailServer(
+  webmail: { serverId?: string | null; workspaceId?: string | null },
+  serverId: string,
+) {
+  return webmail.serverId === serverId && !webmail.workspaceId;
+}
 export const MailWebmailRecoveryCandidateSchema = Type.Object({
   projectId: text,
   name: text,
@@ -295,9 +303,10 @@ export const MailDomainDnsSchema = Type.Object({
   domain: text,
   records: Type.Object({
     mx: MailDnsRecordSchema,
-    spf: MailDnsRecordSchema,
-    dkim: MailDnsRecordSchema,
-    dmarc: MailDnsRecordSchema,
+    spf: Type.Optional(MailDnsRecordSchema),
+    dkim: Type.Optional(MailDnsRecordSchema),
+    dmarc: Type.Optional(MailDnsRecordSchema),
+    extraRecords: Type.Optional(Type.Array(MailDnsRecordSchema)),
   }),
   acknowledgedAt: nullableText,
   createdAt: text,
@@ -324,7 +333,17 @@ export const MailDnsScanSchema = Type.Object({
     }),
   ),
 });
+const inboxCount = Type.Union([Type.Integer({ minimum: 0 }), Type.Null()]);
+export const MailInboxCountsSchema = Type.Object({
+  total: inboxCount,
+  domains: Type.Array(Type.Object({
+    domain: text,
+    messages: inboxCount,
+    mailboxes: Type.Array(Type.Object({ username: text, messages: inboxCount })),
+  })),
+});
 export const MailStatsSchema = Type.Object({
+  inbox: Type.Optional(MailInboxCountsSchema),
   domains: Type.Object({ total: count, active: count }),
   mailboxes: Type.Object({ total: count, active: count }),
   aliases: Type.Object({ total: count }),
@@ -335,6 +354,7 @@ const { password: _password, ...relayFields } = input.configureRelay.properties;
 export const MailRelaySchema = Type.Object(
   {
     ...relayFields,
+    linkedInstallation: Type.Optional(Type.String()),
     enabled: Type.Boolean(),
     host: text,
     updatedAt: text,
@@ -439,6 +459,9 @@ export const MailScopedSchemas = {
 } as const satisfies Record<string, ResourceOperationSchema>;
 
 export const MailServerSchemas = {
+  fail2banStatus: { action: "read", input: input.fail2banStatus, optionalInput: true, output: MailFail2banStatusSchema },
+  fail2banBan: { action: "admin", input: input.fail2banBan, output: MailFail2banActionSchema },
+  fail2banUnban: { action: "admin", input: input.fail2banUnban, output: MailFail2banActionSchema },
   forget: { action: "admin", output: ok },
   getHealth: { action: "read", input: input.health, optionalInput: true, output: MailHealthSchema },
   getCertificate: { action: "read", output: MailCertificateStatusSchema },

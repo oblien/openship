@@ -16,9 +16,8 @@ export function createProjectLifecycleOperations(
   return {
     async remove(ctx, id, input) {
       const { organizationId } = ctx;
-      const { force, forceOrphan, wipeVolumes, recordOnly } = normalizeProjectDeleteOptions(
-        input ?? {},
-      );
+      const { force, forceOrphan, wipeVolumes, recordOnly, deleteDnsRecords } =
+        normalizeProjectDeleteOptions(input ?? {});
       // Verify project exists in this org BEFORE the gate so we don't
       // leak "active work" details for a project that isn't ours.
       const proj = await repos.project.findById(id);
@@ -48,6 +47,7 @@ export function createProjectLifecycleOperations(
         forceOrphan,
         wipeVolumes,
         recordOnly,
+        deleteDnsRecords,
       });
       // Typed pre-step rejections short-circuit before we record a
       // `project.deleted` row. Each gets its own audit event + HTTP code.
@@ -79,7 +79,10 @@ export function createProjectLifecycleOperations(
           {
             ok: false,
             code: "PROJECT_HAS_ACTIVE_WORK",
-            error: active.summary,
+            error:
+              result.steps.find(
+                (step) => step.step === "cancel_in_flight" && step.status === "failed",
+              )?.error ?? active.summary,
             active: activePayload,
           },
           409,
@@ -132,6 +135,7 @@ export function createProjectLifecycleOperations(
           forceOrphan,
           wipeVolumes,
           recordOnly,
+          deleteDnsRecords,
           ok: result.ok,
           rowDeleted: result.rowDeleted,
           steps: result.steps,

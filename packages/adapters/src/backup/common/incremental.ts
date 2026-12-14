@@ -81,9 +81,9 @@ function indexBody(
   );
 }
 
-async function putBuffer(destination: BackupDestination, key: string, body: Buffer) {
+async function putBuffer(put: BackupDestination["put"], key: string, body: Buffer) {
   const digest = sha256(body);
-  const result = await destination.put(key, Readable.from([body]), {
+  const result = await put(key, Readable.from([body]), {
     size: body.length,
     sha256: digest,
   });
@@ -101,8 +101,24 @@ async function putBuffer(destination: BackupDestination, key: string, body: Buff
  * reusable. The caller holds the policy lock until the new manifest is durable.
  * Every snapshot records the complete ordered block list, never a delta chain.
  */
-export async function uploadIncrementalArtifact(
+export function uploadIncrementalArtifact(
   destination: BackupDestination,
+  baseKey: { projectSlug: string; serviceName: string; runId: string },
+  artifact: Artifact,
+  previous: StoredBackupArtifact[],
+  uploadedKeys: string[],
+  onBytes?: (bytes: number) => void,
+): Promise<RecordedBackupArtifact> {
+  const upload = (put: BackupDestination["put"]) =>
+    uploadIncrementalBlocks(destination, put, baseKey, artifact, previous, uploadedKeys, onBytes);
+  return destination.withUploadSession
+    ? destination.withUploadSession(upload)
+    : upload(destination.put.bind(destination));
+}
+
+async function uploadIncrementalBlocks(
+  destination: BackupDestination,
+  put: BackupDestination["put"],
   baseKey: { projectSlug: string; serviceName: string; runId: string },
   artifact: Artifact,
   previous: StoredBackupArtifact[],
@@ -148,7 +164,7 @@ export async function uploadIncrementalArtifact(
       const body = await compress(content);
       const key = `${runPrefix(baseKey)}/blocks/${contentSha256}.gz`;
       uploadedKeys.push(key);
-      const digest = await putBuffer(destination, key, body);
+      const digest = await putBuffer(put, key, body);
       uploadedBytes += body.length;
       chunk = {
         key,
@@ -183,7 +199,7 @@ export async function uploadIncrementalArtifact(
   };
   incrementalBackupStorage(recorded);
   uploadedKeys.push(key);
-  await putBuffer(destination, key, body);
+  await putBuffer(put, key, body);
   onBytes?.(storage.uploadedBytes);
   return recorded;
 }

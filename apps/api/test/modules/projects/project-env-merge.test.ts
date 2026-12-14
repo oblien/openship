@@ -98,6 +98,18 @@ describe("project environment merge through HTTP, SDK and real storage", () => {
     expect((await rows()).map((row) => row.key).sort()).toEqual(["API_KEY", "KEEP"]);
   });
 
+  it.each(["delete", "phase"])("validates %s keys before applying other edits", async (edit) => {
+    await expect(
+      client.projects.mergeEnvVars(project.id, {
+        environment: "production",
+        upserts: [{ key: "NEW", value: "must-not-save" }],
+        deletes: edit === "delete" ? ["A-B"] : [],
+        envPhases: edit === "phase" ? { "A-B": "build" } : undefined,
+      }),
+    ).rejects.toThrow(/Invalid environment variable name/);
+    expect((await rows()).map((row) => row.key).sort()).toEqual(["API_KEY", "KEEP"]);
+  });
+
   it("rejects NUL values before writing", async () => {
     await expect(
       client.projects.mergeEnvVars(project.id, {
@@ -137,6 +149,131 @@ describe("project environment merge through HTTP, SDK and real storage", () => {
     expect(
       decrypt((await repos.project.listEnvVars(project.id, "production", service.id))[0]!.value),
     ).toBe("service");
+  });
+
+  it("preserves a phase-only edit and compares templates against the saved secret on mask", async () => {
+    const before = (await rows()).find((row) => row.key === "API_KEY")!;
+    await seedService(project.id, {
+      name: "web",
+      environment: { API_KEY: "${SOURCE}", SOURCE: "real-secret" },
+      advanced: { environmentTemplateKeys: ["API_KEY"] },
+    });
+    await client.projects.mergeEnvVars(project.id, {
+      environment: "production",
+      upserts: [],
+      deletes: [],
+      envPhases: { API_KEY: "runtime" },
+    });
+    const result = await client.projects.mergeEnvVars(project.id, {
+      environment: "production",
+      upserts: [{ key: "API_KEY", value: ENV_MASK }],
+      deletes: [],
+    });
+    expect(result.warnings).toEqual([]);
+    expect((await rows()).find((row) => row.key === "API_KEY")).toMatchObject({
+      value: before.value,
+      phase: "runtime",
+      isSecret: true,
+    });
+  });
+
+  const reference = { connectionId: "store", path: "billing", field: "password" };
+  function linkSecret(serviceId: string | null = null) {
+    return repos.project.mergeEnvVarScopes(project.id, "production", [
+      {
+        serviceId,
+        upserts: [
+          { key: "API_KEY", value: encrypt(""), isSecret: true, externalSecret: reference },
+        ],
+        deletes: [],
+        envPhases: { API_KEY: "runtime" },
+      },
+    ]);
+  }
+
+  it("keeps a service link independent of project edits and deletes", async () => {
+    const service = await seedService(project.id, { name: "worker" });
+    await linkSecret(service.id);
+    await client.projects.mergeEnvVars(project.id, {
+      environment: "production",
+      upserts: [{ key: "API_KEY", value: "new" }],
+      deletes: [],
+      envPhases: { API_KEY: "build" },
+    });
+    expect((await rows()).find((row) => row.key === "API_KEY")).toMatchObject({
+      isSecret: true,
+      phase: "build",
+    });
+    await client.projects.mergeEnvVars(project.id, {
+      environment: "production",
+      upserts: [],
+      deletes: ["API_KEY"],
+    });
+    expect((await rows()).map((row) => row.key)).toEqual(["KEEP"]);
+    expect(await repos.project.listEnvVars(project.id, "production", service.id)).toMatchObject([
+      { externalSecret: reference, phase: "runtime" },
+    ]);
+  });
+
+  it.each(["upsert", "phase"])("rejects a newly linked project key during %s", async (edit) => {
+    const read = repos.project.listEnvVars.bind(repos.project);
+    vi.spyOn(repos.project, "listEnvVars").mockImplementationOnce(async (...args) => {
+      const before = await read(...args);
+      await linkSecret();
+      return before;
+    });
+    await expect(
+      client.projects.mergeEnvVars(project.id, {
+        environment: "production",
+        upserts: edit === "upsert" ? [{ key: "API_KEY", value: "new", isSecret: true }] : [],
+        envPhases: edit === "phase" ? { API_KEY: "build" } : undefined,
+        deletes: ["KEEP"],
+      }),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(await rows()).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ key: "KEEP" }),
+        expect.objectContaining({ key: "API_KEY", externalSecret: reference, phase: "runtime" }),
+      ]),
+    );
+  });
+
+  it("blocks edits to linked keys but allows explicit removal", async () => {
+    await linkSecret();
+    await expect(
+      client.projects.mergeEnvVars(project.id, {
+        environment: "production",
+        upserts: [{ key: "API_KEY", value: ENV_MASK }],
+        deletes: [],
+      }),
+    ).rejects.toThrow(/external secret connection/);
+    await expect(
+      client.projects.mergeEnvVars(project.id, {
+        environment: "production",
+        upserts: [],
+        deletes: [],
+        envPhases: { API_KEY: "build" },
+      }),
+    ).rejects.toThrow(/external secret connection/);
+    await client.projects.mergeEnvVars(project.id, {
+      environment: "production",
+      upserts: [],
+      deletes: ["API_KEY"],
+    });
+    expect((await rows()).map((row) => row.key)).toEqual(["KEEP"]);
+  });
+
+  it("skips the write lock for an empty merge", async () => {
+    const merge = vi.spyOn(repos.project, "mergeEnvVarScopes");
+    await expect(
+      client.projects.mergeEnvVars(project.id, {
+        environment: "production",
+        upserts: [],
+        deletes: [],
+        envPhases: {},
+      }),
+    ).resolves.toMatchObject({ upserted: 0, deleted: 0, warnings: [] });
+    expect(merge).not.toHaveBeenCalled();
   });
 
   // Commit a second writer after the service's read but before its write lock.

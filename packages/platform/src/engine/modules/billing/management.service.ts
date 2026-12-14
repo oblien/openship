@@ -1,10 +1,11 @@
+import { paidComputeCoverage } from "./compute-coverage";
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { AppError, PRICING } from "@repo/core";
 import { repos } from "@repo/db";
 import { OperationError, type ManagementPurchase, type ManagementState } from "@repo/contracts";
 import type { ExecutionContext } from "../../../context";
-import { env, runtimeTarget } from "../../config/env";
+import { env, runtimeTargetId } from "../../config/env";
 import { getOblienBillingApi } from "../../lib/oblien-client";
 import {
   oblienCheckoutInputSchema,
@@ -14,6 +15,7 @@ import { ensureCloudNamespace } from "../../lib/oblien-namespace";
 import { createProvisionLock } from "../../lib/provision-lock";
 import { withServerInventoryLock } from "../../lib/server-inventory-lock";
 import { isExpiredCheckout } from "./workspace-checkout";
+import { billingReturnUrl, preserveCheckoutReturnUrls, subscriptionReturnUrls } from "./billing-return-url";
 import {
   managementOffer,
   managementPlan,
@@ -28,17 +30,13 @@ import {
 const ACCESS_REFRESH_MS = 60_000;
 const lock = <T>(org: string, work: () => Promise<T>) =>
   createProvisionLock(`management-billing:${org}`).run(work);
-const billingUrl = () => `${runtimeTarget.dashboard}/billing/manage`;
+const managementRefreshes = new Map<string, ReturnType<typeof refresh>>();
 export const managementNamespace = (org: string) =>
   `os-manage-${createHash("sha256").update(org).digest("hex").slice(0, 32)}`;
 const key = (org: string, value: string) =>
   `manage:${createHash("sha256").update(`${org}:${value}`).digest("hex")}`;
 const unfinished = (status: string) =>
   !["applied", "canceled", "expired", "failed"].includes(status);
-const connected = async (org: string) =>
-  (await repos.server.listByOrganization(org, true)).filter(
-    (server) => !server.workspaceId && !server.isLocal && server.purpose !== "migration_source",
-  );
 type Account = NonNullable<Awaited<ReturnType<typeof repos.managementBilling.get>>>;
 
 function assertCloud() {
@@ -50,39 +48,7 @@ function assertCloud() {
     );
 }
 
-/** Provider-backed Cloud coverage, including legacy paid subscriptions. A paid
- * sibling is sufficient; an unavailable provider is never treated as cancellation. */
-async function cloudCoverage(org: string): Promise<Date | null> {
-  if (!PRICING.management.includedWithCloud) return null;
-  const [organization, workspaces] = await Promise.all([
-    repos.organization.findById(org),
-    repos.cloudWorkspace.listByOrganization(org),
-  ]);
-  const namespaces = new Set(
-    [
-      organization?.oblienNamespace,
-      ...workspaces
-        .filter((row) => !row.remote && !row.deletionInProgress)
-        .map((row) => row.namespace),
-    ].filter((value): value is string => !!value),
-  );
-  const results = await Promise.allSettled(
-    [...namespaces].map((namespace) => getOblienBillingApi().getEntitlement(namespace)),
-  );
-  let end = 0;
-  for (const result of results)
-    if (
-      result.status === "fulfilled" &&
-      result.value.tierId !== "free" &&
-      result.value.billingMode !== "service" &&
-      result.value.status === "active"
-    )
-      end = Math.max(end, Date.parse(result.value.periodEnd ?? "") || 0);
-  if (end > Date.now()) return new Date(end);
-  const failure = results.find((result) => result.status === "rejected");
-  if (failure?.status === "rejected") throw failure.reason;
-  return null;
-}
+const cloudCoverage = (org: string) => PRICING.management.includedWithCloud ? paidComputeCoverage(org) : Promise.resolve(null);
 
 async function account(org: string) {
   assertCloud();
@@ -177,10 +143,10 @@ async function refresh(org: string) {
   return { row: { ...row, verified: paid, cloudCoveredUntil, checkedAt }, subscription, paid };
 }
 
-async function state(org: string): Promise<ManagementState> {
+async function state(org: string, refreshed = refresh(org)): Promise<ManagementState> {
   const [{ row, subscription }, servers, catalog] = await Promise.all([
-    refresh(org),
-    connected(org),
+    refreshed,
+    repos.server.listManagementSlots(org),
     getOblienBillingApi().getCatalog(),
   ]);
   const serverLimit = managementServerLimit(row.verified, row.cloudCoveredUntil);
@@ -207,7 +173,15 @@ async function state(org: string): Promise<ManagementState> {
 
 export async function getManagement(ctx: ExecutionContext) {
   assertCloud();
-  return lock(ctx.organizationId, () => state(ctx.organizationId));
+  const org = ctx.organizationId;
+  // Several views can request the plan at once. Share the provider refresh
+  // and keep the catalog and inventory reads outside the mutation lock.
+  let pending = managementRefreshes.get(org);
+  if (!pending) {
+    pending = lock(org, () => refresh(org)).finally(() => managementRefreshes.delete(org));
+    managementRefreshes.set(org, pending);
+  }
+  return state(org, pending);
 }
 
 async function assertSales() {
@@ -222,7 +196,7 @@ async function assertSales() {
     );
 }
 async function assertServerCount(org: string, count: number) {
-  if ((await connected(org)).length > count)
+  if ((await repos.server.listManagementSlots(org)).length > count)
     throw new AppError(
       "Disconnect the servers you no longer want to manage before reducing this allowance",
       409,
@@ -243,7 +217,7 @@ export async function purchaseManagement(ctx: ExecutionContext, input: Managemen
           name: "Openship Manage",
           slug: owner.namespace,
           resource_limits: {
-            max_workspaces: 0,
+            max_vms: 0,
             max_vcpus: 0,
             max_ram_mb: 0,
             max_disk_gb: 0,
@@ -295,15 +269,14 @@ export async function purchaseManagement(ctx: ExecutionContext, input: Managemen
           effectiveAt: quote.effectiveAt,
         };
       }
-      const request = {
+      const request = preserveCheckoutReturnUrls({
         ...selected,
         namespace: owner.namespace,
         kind: "subscription" as const,
         billingInterval: "monthly" as const,
         idempotencyKey: key(org, input.idempotencyKey),
-        successUrl: `${billingUrl()}?checkout=success`,
-        cancelUrl: `${billingUrl()}?checkout=cancelled`,
-      };
+        ...subscriptionReturnUrls(org, { service: "manage" }, input.returnMode),
+      }, row.checkout?.request, org);
       if (row.checkout && !isDeepStrictEqual(row.checkout.request, request))
         throw new AppError(
           "Resume or cancel the saved Manage checkout before selecting another plan",
@@ -480,7 +453,7 @@ export async function createManagementPortal(ctx: ExecutionContext) {
     portalUrl: (
       await getOblienBillingApi().createPortal({
         namespace: row.namespace,
-        returnUrl: billingUrl(),
+        returnUrl: billingReturnUrl("manage", ctx.organizationId),
       })
     ).url,
   };
@@ -490,6 +463,8 @@ export async function createManagementPortal(ctx: ExecutionContext) {
  * billing request on each host command; signed events invalidate all replicas. */
 export async function assertManagementActive(org: string) {
   assertCloud();
+  if (runtimeTargetId === "local-saas" && env.NODE_ENV === "development")
+    return { row: null, limit: Infinity };
   let row = await repos.managementBilling.get(org);
   if (!row?.checkedAt || Date.now() - row.checkedAt.getTime() >= ACCESS_REFRESH_MS) {
     row = await lock(org, async () => {
@@ -513,13 +488,14 @@ const managementRequired = () =>
 
 export async function assertManagementAccess(org: string, serverId?: string) {
   if (!env.CLOUD_MODE) return;
+  if (serverId && await repos.server.hasOblienBinding(org, serverId)) return;
   const { row, limit } = await assertManagementActive(org);
-  const eligible = (await connected(org)).sort(
+  const eligible = (await repos.server.listManagementSlots(org)).sort(
     (a, b) => a.createdAt.getTime() - b.createdAt.getTime() || a.id.localeCompare(b.id),
   );
   // A scheduled reduction must not be undermined by connecting more servers
   // during the remaining paid period. Existing access lasts until period end.
-  const connectionLimit = Math.min(limit, row.verified?.newServerLimit ?? limit);
+  const connectionLimit = Math.min(limit, row?.verified?.newServerLimit ?? limit);
   const allowed = serverId
     ? eligible.slice(0, limit).some((server) => server.id === serverId)
     : eligible.length < connectionLimit;

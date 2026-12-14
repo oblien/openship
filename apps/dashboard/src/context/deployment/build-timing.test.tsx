@@ -31,6 +31,7 @@ const api = vi.hoisted(() => ({
   stream: { isConnected: true, connect: vi.fn(), disconnect: vi.fn() },
 }));
 
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
 vi.mock("@/lib/api", () => ({
   deployApi: {
     getBuildStatus: api.status,
@@ -51,7 +52,7 @@ vi.mock("@/context/PlatformContext", () => ({
   canUseCloudConnection: () => false,
 }));
 vi.mock("@/context/ModalContext", () => ({ useModal: () => ({}) }));
-vi.mock("@/context/GitHubContext", () => ({ useGitHub: () => ({ state: {} }) }));
+vi.mock("@/context/GitContext", () => ({ useGit: () => ({}) }));
 vi.mock("@/components/github/ServerGitHubConnect", () => ({
   useServerGitHubConnectModal: () => vi.fn(),
 }));
@@ -78,6 +79,14 @@ const snapshot = (extra: Record<string, unknown> = {}) => ({
   buildDurationMs: null,
   ...extra,
 });
+
+function deferredSnapshot() {
+  let resolve!: (value: ReturnType<typeof snapshot>) => void;
+  const promise = new Promise<ReturnType<typeof snapshot>>((complete) => {
+    resolve = complete;
+  });
+  return { promise, resolve };
+}
 
 let build: ReturnType<typeof useDeploymentBuild>;
 let root: Root;
@@ -107,12 +116,158 @@ async function load(extra: Record<string, unknown> = {}) {
   });
 }
 
-function clockText() {
-  const label = [...container.querySelectorAll("dt")].find(
-    (span) => span.textContent === baseDictionary.importProject.deploymentProcessing.detailBuildTime,
+function clockText(name = baseDictionary.importProject.deploymentProcessing.detailBuildTime) {
+  const label = [...container.querySelectorAll("dt, span")].find(
+    element => element.childElementCount === 0 && element.textContent === name,
   );
   return label?.nextElementSibling?.textContent;
 }
+
+it("restores live verification, keeps progress monotonic and ignores progress after a terminal outcome", async () => {
+  await mount();
+  const verification = { startedAt: START.toISOString(), urls: ["https://example.test"] };
+  await load({ status: "deploying", currentStep: 5, progress: 90, verification });
+  expect(build.deploymentStatus).toBe("verifying");
+  expect(build.state.verification).toEqual(verification);
+  await act(async () => api.callbacks.onProgress(4, 80));
+  expect(build.state.currentStepIndex).toBe(5);
+  expect(build.state.verification).toEqual(verification);
+  await act(async () => api.callbacks.onSuccess());
+  expect(build.deploymentStatus).toBe("ready");
+  expect(build.state.verification).toBeNull();
+  await act(async () => api.callbacks.onProgress(5, 90, verification));
+  expect(build.state.verification).toBeNull();
+  expect(build.state.currentStepIndex).toBe(6);
+});
+
+it("does not let an older poll hide publication received over the stream", async () => {
+  api.stream.isConnected = false;
+  await mount();
+  await load({ status: "deploying", currentStep: 4, progress: 80 });
+  const delayed = deferredSnapshot();
+  api.status.mockReturnValueOnce(delayed.promise);
+  await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+  const verification = { startedAt: START.toISOString(), urls: ["https://example.test"] };
+  await act(async () => api.callbacks.onProgress(5, 90, verification));
+  await act(async () => { delayed.resolve(snapshot({ status: "deploying", currentStep: 4, progress: 80 })); });
+  expect(build.deploymentStatus).toBe("verifying");
+  expect(build.state.verification).toEqual(verification);
+  expect(build.state.currentStepIndex).toBe(5);
+});
+
+describe("build status on browser return", () => {
+  it("reconciles again when browser return overlaps a stale in-flight read", async () => {
+    await mount(); await load();
+    const stale = deferredSnapshot();
+    api.status.mockReturnValueOnce(stale.promise);
+    await act(async () => window.dispatchEvent(new Event("focus")));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000);
+      window.dispatchEvent(new Event("focus"));
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    expect(api.status).toHaveBeenCalledTimes(2);
+    api.status.mockResolvedValue(snapshot({ status: "ready", is_active: false }));
+    await act(async () => stale.resolve(snapshot()));
+    await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+    expect(api.status).toHaveBeenCalledTimes(3);
+    expect(build.state.deploymentSuccess).toBe(true);
+  });
+
+  it("does not consume buffered stream logs during a healthy resume status check", async () => {
+    await mount();
+    await load({ lastEventId: 5 });
+    const write = vi.fn();
+    build.terminalRef.current = { write } as any;
+    build.onTerminalReady();
+    api.status.mockResolvedValue(snapshot({
+      lastEventId: 6,
+      logEntries: [{ eventId: 6, text: "Published image", serviceName: "api" }],
+    }));
+    await act(async () => window.dispatchEvent(new Event("focus")));
+    const bytes = new TextEncoder().encode("Published image\r\n");
+    await act(async () => {
+      api.callbacks.onLog({ eventId: 6, serviceName: "api" }, "Published image", bytes);
+      api.callbacks.onLog({ eventId: 6, serviceName: "api" }, "Published image", bytes);
+    });
+    expect(write).toHaveBeenCalledExactlyOnceWith(bytes);
+    expect(build.state.buildLogs.map(log => log.text)).toEqual(["Published image"]);
+  });
+
+  it("reconciles a missed finish once, without polling a healthy stream or settled result", async () => {
+    await mount(); await load();
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    expect(api.status).toHaveBeenCalledTimes(1);
+    api.status.mockResolvedValue(snapshot({ status: "ready", is_active: false, buildDurationMs: 42000 }));
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+      document.dispatchEvent(new Event("visibilitychange"));
+      window.dispatchEvent(new Event("online"));
+    });
+    expect(api.status).toHaveBeenCalledTimes(2);
+    expect(build.state.deploymentSuccess).toBe(true);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000);
+      window.dispatchEvent(new Event("focus"));
+    });
+    expect(api.status).toHaveBeenCalledTimes(2);
+  });
+
+  it("rate-limits resume events and skips hidden or offline checks", async () => {
+    await mount(); await load();
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    api.stream.isConnected = false;
+    await act(async () => root.render(<Harness />));
+    await act(async () => { await vi.advanceTimersByTimeAsync(9000); });
+    expect(api.status).toHaveBeenCalledTimes(1);
+    visibility.mockReturnValue("visible");
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    await act(async () => window.dispatchEvent(new Event("focus")));
+    expect(api.status).toHaveBeenCalledTimes(1);
+    online.mockReturnValue(true);
+    await act(async () => {
+      window.dispatchEvent(new Event("online")); window.dispatchEvent(new Event("focus"));
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    expect(api.status).toHaveBeenCalledTimes(2);
+    await act(async () => window.dispatchEvent(new Event("focus")));
+    expect(api.status).toHaveBeenCalledTimes(2);
+    visibility.mockRestore(); online.mockRestore();
+  });
+
+  it("returns the loaded snapshot immediately while streaming remains open", async () => {
+    let closeStream!: () => void;
+    api.stream.connect.mockReturnValueOnce(new Promise<void>(resolve => { closeStream = resolve; }));
+    await mount();
+    let finished = false;
+    let load!: Promise<void>;
+    try {
+      await act(async () => {
+        load = build.loadBuildSession("dep-old").then(result => { finished = result.success; });
+      });
+      expect(finished).toBe(true);
+      expect(build.state.isDeploying).toBe(true);
+    } finally {
+      await act(async () => { closeStream(); await load; });
+    }
+  });
+
+  it("coalesces a quick return into one trailing check instead of losing it to the rate limit", async () => {
+    await mount(); await load();
+    await act(async () => window.dispatchEvent(new Event("focus")));
+    expect(api.status).toHaveBeenCalledTimes(2);
+    api.status.mockResolvedValue(snapshot({ status: "ready", is_active: false }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+      window.dispatchEvent(new Event("focus"));
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    expect(api.status).toHaveBeenCalledTimes(2);
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    expect(api.status).toHaveBeenCalledTimes(3);
+    expect(build.state.deploymentSuccess).toBe(true);
+  });
+});
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -412,6 +567,41 @@ describe("monorepo routing at deployment submission", () => {
 });
 
 describe("deployment counter (#919)", () => {
+  it("keeps total time running through publication while measured build and command durations stay fixed", async () => {
+    const copy = baseDictionary.importProject.deploymentProcessing;
+    vi.setSystemTime(START);
+    api.stream.connect.mockResolvedValue(undefined);
+    const deploymentStartedAt = new Date(START.getTime() - 20_000).toISOString();
+    await mount({ deployTarget: "aws" });
+    await load({ status: "deploying", currentStep: 4, deploymentStartedAt, buildDurationMs: 7000 });
+    const timingRow = [...container.querySelectorAll("dt")]
+      .find(term => term.textContent === copy.phaseTimes)!.parentElement!;
+    expect(timingRow.querySelector("details")).toBeNull();
+    await act(async () => api.callbacks.onProgress(4, 80, undefined, { installCommand: 4000, buildCommand: 750 }));
+    const disclosure = timingRow.querySelector("details")!;
+    const summary = disclosure.querySelector("summary")!;
+    expect(summary.textContent).toContain(copy.totalTime);
+    expect(summary.textContent).toContain(copy.detailBuildTime);
+    expect(summary.querySelector(".disclosure-chevron")).not.toBeNull();
+    expect(disclosure.open).toBe(false);
+    await act(async () => summary.click());
+    expect(disclosure.open).toBe(true);
+    expect(clockText(copy.totalTime)).toBe("0:20");
+    expect(clockText(copy.installPhase)).toBe("0:04");
+    expect(clockText(copy.commandPhase)).toBe("<1s");
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    expect(clockText(copy.totalTime)).toBe("1:20");
+    expect(disclosure.open).toBe(true);
+    expect(clockText()).toBe("0:07");
+    await load({ status: "ready", is_active: false, deploymentStartedAt, deploymentFinishedAt: new Date(START.getTime() + 201_000).toISOString(),
+      buildDurationMs: 7000, phaseDurations: { installCommand: 4000, buildCommand: 750, certificate: 30000, edgeCache: 14000, edgePublish: 198000 } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    expect(clockText(copy.totalTime)).toBe("3:41");
+    expect(clockText(copy.edgePhase)).toBe("3:18");
+    expect(clockText(copy.certificatePhase)).toBe("0:30");
+    expect(clockText(copy.releaseStorePhase)).toBe("0:14");
+    expect(clockText()).toBe("0:07");
+  });
   it("picks up a queued build's start time even after its stream connects", async () => {
     await mount();
     const queue = { position: 3, reason: "concurrency", simultaneousBuilds: 1, activeBuilds: 1, workspaceId: "ws-1" };
@@ -522,12 +712,12 @@ describe("deployment counter (#919)", () => {
       await act(async () => {
         api.callbacks[event](event === "onSuccess" ? {} : "Finished");
       });
-      expect(build.state.buildDurationMs).toBe(10_000);
+      expect(build.state.buildDurationMs).toBeNull();
       expect(api.status).toHaveBeenCalledTimes(2);
       await act(async () => {
         await vi.advanceTimersByTimeAsync(12_000);
       });
-      expect(clockText()).toBe("0:10");
+      expect(clockText()).toBe("—");
       // Even a slow status read must not overlap another one.
       expect(api.status).toHaveBeenCalledTimes(2);
       await act(async () => {
@@ -587,11 +777,20 @@ describe("deployment counter (#919)", () => {
       await build.redeploy("dep-old");
     });
     expect(build.state.deploymentId).toBe("dep-new");
-    expect(resolveBuildElapsedMs(build.state)).toBe(0);
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(2000);
-    });
+    expect(resolveBuildElapsedMs(build.state)).toBeNull();
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    expect(clockText()).toBe("—");
+    const start = new Date().toISOString();
+    await act(async () => { api.callbacks.onBuildTiming("dep-new", start, null); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
     expect(clockText()).toBe("0:02");
+    await act(async () => { api.callbacks.onBuildTiming("dep-new", start, 1450); });
+    await act(async () => {
+      api.callbacks.onBuildTiming("dep-new", start, null);
+      api.callbacks.onBuildTiming("dep-old", start, 45000);
+      await vi.advanceTimersByTimeAsync(9000);
+    });
+    expect(clockText()).toBe("0:01");
   });
 
   it("leaves the old deployment's time and outcome intact if retry admission fails", async () => {

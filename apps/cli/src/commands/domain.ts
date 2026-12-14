@@ -9,7 +9,7 @@ import { exitCommand, rethrowCommandExit } from "../lib/command-exit";
 import { Command, Option } from "commander";
 import { UploadCertBody, parseInput } from "@repo/contracts";
 import { readFileSync } from "node:fs";
-import { attachCustomDomainEndpoint } from "../lib/custom-domain-endpoint";
+import { prepareCustomDomainEndpoint } from "../lib/custom-domain-endpoint";
 import { getShipClient } from "../lib/ship-client";
 import { spin, fail, confirmOrExit, printResult } from "../lib/cmd-helpers";
 import type { Domain, DomainRecords, DomainSsl } from "@repo/sdk/client";
@@ -71,14 +71,17 @@ const addCmd = new Command("add")
   .argument("<hostname>", "Domain hostname (e.g. app.example.com)")
   .requiredOption("-p, --project <id>", "Project ID to attach the domain to")
   .option("--primary", "Mark this domain as the project's primary", false)
+  .option("--service <name|id>", "Target service within the selected project")
+  .option("--port <port>", "Container port to route (required for ambiguous service ports)", positiveInteger)
   .action(async (hostname: string, opts) => {
     const sp = spin(`Adding ${hostname}…`);
     try {
       const ship = getShipClient();
+      const attach = await prepareCustomDomainEndpoint(ship, opts.project, { service: opts.service, port: opts.port });
       const res = await ship.domains.create(opts.project, { hostname, isPrimary: !!opts.primary });
-      const routed = await attachCustomDomainEndpoint(ship, opts.project, res.domain.hostname);
+      await attach(res.domain.hostname);
       sp?.succeed(`Added ${res.domain.hostname}`);
-      if (routed) info(`  ${res.domain.hostname} is configured to be routed on the next deploy.`);
+      info(`  ${res.domain.hostname} is configured to be routed on the next deploy.`);
       if (isJsonMode()) {
         printJson(res);
         return;
@@ -251,13 +254,22 @@ const dnsCmd = new Command("dns").description("Plan and apply provider-managed D
 dnsCmd.command("plan").argument("<id>", "Domain ID").option("--server <id>", "Target server ID")
   .description("Preview DNS record changes without applying them")
   .action((id: string, opts) => printResult(() => getShipClient().domains.dnsPlan(id, { serverId: opts.server })));
-dnsCmd.command("apply").argument("<id>", "Domain ID").option("--server <id>", "Target server ID")
+dnsCmd
+  .command("apply")
+  .requiredOption("--plan <id>", "Plan ID from dns plan")
+  .argument("<id>", "Domain ID")
+  .option("--server <id>", "Target server ID")
   .description("Apply DNS records through the shared provider workflow")
-  .action((id: string, opts) => printResult(async () => {
-    const result = await getShipClient().domains.dnsApply(id, { serverId: opts.server });
-    if (!result.provisioned) process.exitCode = 1;
-    return result;
-  }));
+  .action((id: string, opts) =>
+    printResult(async () => {
+      const result = await getShipClient().domains.dnsApply(id, {
+        planId: opts.plan,
+        serverId: opts.server,
+      });
+      if (!result.provisioned) process.exitCode = 1;
+      return result;
+    }),
+  );
 const challengeCmd = new Command("challenge").description("Manage a DNS certificate challenge");
 challengeCmd.command("get").argument("<id>", "Domain ID").description("Inspect the current challenge and required TXT record")
   .action((id: string) => printResult(() => getShipClient().domains.dnsChallenge(id)));

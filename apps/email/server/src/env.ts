@@ -9,6 +9,7 @@
 import { randomBytes } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
+import { appSendingSettings } from './mail/sending-credentials';
 
 const IS_PROD = process.env.NODE_ENV === 'production';
 
@@ -75,22 +76,35 @@ function int(name: string, fallback: number): number {
 }
 
 export interface Env {
+  sendingAdminToken?: string;
+  managedSending: ReturnType<typeof appSendingSettings>;
   NODE_ENV: 'development' | 'production' | 'test';
   PORT: number;
 
   COOKIE_DOMAIN: string;
   TRUSTED_ORIGINS: string[];
+  TRUST_PROXY: boolean;
 
   SESSION_ENCRYPTION_KEY: string;
   SESSION_COOKIE_NAME: string;
   SESSION_TTL_SECONDS: number;
 
+  DEFAULT_SIEVE_HOST: string | undefined;
+  DEFAULT_SIEVE_PORT: number;
   DEFAULT_IMAP_HOST: string | undefined;
   DEFAULT_IMAP_PORT: number;
   DEFAULT_SMTP_HOST: string | undefined;
   DEFAULT_SMTP_PORT: number;
 
   SQLITE_PATH: string;
+  MAIL_PUBLIC_URL: string | undefined;
+  MAIL_LOCAL_ASSISTANT: boolean;
+  MAIL_ASSISTANT_PROVIDER_URLS: string[];
+  MAIL_MINDWIRE_TARGETS: string;
+  /** Dedicated mail runtime engine. Never inherited from the control plane. */
+  MAIL_MINDWIRE_DOCKER_SOCKET: string | undefined;
+  MAIL_MINDWIRE_DOCKER_NETWORK: string | undefined;
+  MAIL_MINDWIRE_MCP_URL: string | undefined;
   /**
    * Filesystem root for white-label config. The directory contains
    *   config.json   - site/login/footer text
@@ -113,6 +127,12 @@ export interface Env {
 }
 
 export const env: Env = {
+  managedSending: appSendingSettings(
+    process.env.OPENSHIP_SENDING_KEY?.trim(),
+    process.env.OPENSHIP_SENDING_NAMESPACE?.trim(),
+    process.env.DEFAULT_IMAP_HOST?.trim(),
+  ),
+  sendingAdminToken: process.env.OPENSHIP_SENDING_ADMIN_TOKEN || undefined,
   NODE_ENV: (process.env.NODE_ENV as Env['NODE_ENV']) ?? 'development',
   PORT: int('PORT', 3030),
 
@@ -125,16 +145,27 @@ export const env: Env = {
     .map((s) => s.trim())
     .filter(Boolean),
 
+  TRUST_PROXY: process.env.TRUST_PROXY === 'true',
+
   SESSION_ENCRYPTION_KEY: required('SESSION_ENCRYPTION_KEY'),
   SESSION_COOKIE_NAME: optional('SESSION_COOKIE_NAME', 'zero_session'),
   SESSION_TTL_SECONDS: int('SESSION_TTL_SECONDS', 60 * 60 * 24 * 30),
 
+  DEFAULT_SIEVE_HOST: process.env.DEFAULT_SIEVE_HOST?.trim() || undefined,
+  DEFAULT_SIEVE_PORT: int('DEFAULT_SIEVE_PORT', 4190),
   DEFAULT_IMAP_HOST: process.env.DEFAULT_IMAP_HOST?.trim() || undefined,
   DEFAULT_IMAP_PORT: int('DEFAULT_IMAP_PORT', 993),
   DEFAULT_SMTP_HOST: process.env.DEFAULT_SMTP_HOST?.trim() || undefined,
   DEFAULT_SMTP_PORT: int('DEFAULT_SMTP_PORT', 587),
 
   SQLITE_PATH: optional('SQLITE_PATH', './data/zero.db'),
+  MAIL_PUBLIC_URL: process.env.MAIL_PUBLIC_URL?.trim() || undefined,
+  MAIL_LOCAL_ASSISTANT: process.env.MAIL_LOCAL_ASSISTANT === 'true',
+  MAIL_ASSISTANT_PROVIDER_URLS: (process.env.MAIL_ASSISTANT_PROVIDER_URLS ?? '').split(',').map(value => value.trim().replace(/\/+$/, "")).filter(Boolean),
+  MAIL_MINDWIRE_TARGETS: optional('MAIL_MINDWIRE_TARGETS', '{}'),
+  MAIL_MINDWIRE_DOCKER_SOCKET: process.env.MAIL_MINDWIRE_DOCKER_SOCKET,
+  MAIL_MINDWIRE_DOCKER_NETWORK: process.env.MAIL_MINDWIRE_DOCKER_NETWORK,
+  MAIL_MINDWIRE_MCP_URL: process.env.MAIL_MINDWIRE_MCP_URL,
   BRANDING_PATH: optional('BRANDING_PATH', './data/mail-branding'),
   BRANDING_ADMIN_TOKEN: required('BRANDING_ADMIN_TOKEN'),
 };

@@ -24,6 +24,9 @@ export function incidentSeverity(kind: IncidentKind): number {
 
 export function createServiceIncidentRepo(db: Database) {
   return {
+    async findById(id: string) {
+      return db.query.serviceIncident.findFirst({ where: eq(serviceIncident.id, id) });
+    },
     /** The open incident for one workload, if any. */
     async findOpen(projectId: string, serviceKey: string): Promise<ServiceIncident | undefined> {
       return db.query.serviceIncident.findFirst({
@@ -305,6 +308,25 @@ export function createServiceIncidentRepo(db: Database) {
         .where(and(eq(serviceIncident.id, id), eq(serviceIncident.status, "open")))
         .returning();
       return rows.length > 0;
+    },
+
+    /**
+     * Self-heal: close open `server_unreachable` incidents whose server row is gone
+     * (`server_id` and `project_id` both NULL). Nothing can ever sweep such a row
+     * again, so left alone it stays open — and counted — forever.
+     */
+    async resolveOrphanedServerIncidents(at = new Date()): Promise<number> {
+      const rows = await db
+        .update(serviceIncident)
+        .set({ status: "resolved", resolvedAt: at, lastSeenAt: at, updatedAt: at })
+        .where(and(
+          eq(serviceIncident.status, "open"),
+          eq(serviceIncident.kind, "server_unreachable"),
+          isNull(serviceIncident.projectId),
+          isNull(serviceIncident.serverId),
+        ))
+        .returning();
+      return rows.length;
     },
 
     /** Record that a notification went out for this incident's current state. */

@@ -67,7 +67,7 @@ describeDockerE2E("PHP selection through build, deploy and rollback (#937)", () 
   beforeAll(async () => {
     await requireDocker();
     runtime = await DockerRuntime.create({ transport: "socket" });
-    owner = await seedOrg();
+    owner = await seedOrg({ ownsHost: true });
     directory = await mkdtemp(join(tmpdir(), "openship-php-937-"));
     await mkdir(join(directory, "public"));
     await writeFile(
@@ -129,10 +129,14 @@ describeDockerE2E("PHP selection through build, deploy and rollback (#937)", () 
       ...(await original<Record<string, unknown>>()),
       platform: () => platform,
     }));
+    const edgeInventory = () => ({
+      listLoopbackUpstreamPortsStrict: async () => new Set<number>(),
+    });
     vi.doMock("@repo/adapters", async (original) => ({
       ...(await original<Record<string, unknown>>()),
       getPlatform: () => platform,
-      edgeProxyFor: () => ({ listLoopbackUpstreamPortsStrict: async () => new Set<number>() }),
+      edgeProxyFor: edgeInventory,
+      loopbackPortInventoryFor: edgeInventory,
     }));
     vi.doMock("@repo/platform/engine/modules/deployments/service-checks", async (original) => ({
       ...(await original<Record<string, unknown>>()),
@@ -237,7 +241,7 @@ describeDockerE2E("PHP selection through build, deploy and rollback (#937)", () 
       ),
     );
     const buildSpy = vi.spyOn(runtime, "build");
-    await rollback.rollback(v83.id);
+    await rollback.rollback(ctx, v83.id);
     let restored: Deployment | undefined;
     await vi.waitFor(
       async () => {

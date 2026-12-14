@@ -28,6 +28,7 @@ interface DropdownMenuProps {
   disabled?: boolean;
   /** Accessible name for the icon-only trigger (also its tooltip). */
   triggerLabel?: string;
+  onOpenChange?: (open: boolean) => void;
 }
 
 const DropdownMenu: React.FC<DropdownMenuProps> = ({
@@ -39,13 +40,18 @@ const DropdownMenu: React.FC<DropdownMenuProps> = ({
   menuClassName,
   disabled = false,
   triggerLabel,
+  onOpenChange,
 }) => {
   const [isOpen, setIsOpen] = useState(false);
+  const changeOpen = React.useCallback((open: boolean) => {
+    setIsOpen(open);
+    onOpenChange?.(open);
+  }, [onOpenChange]);
 
   const handleActionClick = (action: MenuAction) => {
     if (!action.disabled && action.onClick) {
       action.onClick();
-      setIsOpen(false);
+      changeOpen(false);
     }
   };
 
@@ -77,12 +83,15 @@ const DropdownMenu: React.FC<DropdownMenuProps> = ({
   return (
     <DismissiblePopover
       open={isOpen}
-      onOpenChange={setIsOpen}
-      className={`relative ${className}`}
+      onOpenChange={changeOpen}
+      // While open, lift the wrapper above sibling menus that share its z-index
+      // (e.g. the next project card's trigger), which would otherwise paint
+      // over this menu because they come later in the DOM.
+      className={cn("relative", className, isOpen && "z-50")}
     >
       {/* Trigger Button */}
       <button
-        onClick={() => !disabled && setIsOpen(!isOpen)}
+        onClick={() => !disabled && changeOpen(!isOpen)}
         disabled={disabled}
         className={`${triggerClassName ||
           `p-2 rounded-lg transition-all duration-200 ${

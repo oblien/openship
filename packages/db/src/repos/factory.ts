@@ -1,3 +1,9 @@
+import { createChatAppsRepo } from "./chat-apps.repo";
+export { type ChatAppConnection, type ChatAppIdentity } from "./chat-apps.repo";
+import { createAssistantAgentsRepo } from "./assistant-agents.repo";
+import { createAssistantRepo } from "./assistant.repo";
+import { createAssistantAutomationsRepo } from "./assistant-automations.repo";
+export { type AssistantRow, type AssistantConnectionRow, type AssistantOwner } from "./assistant.repo";
 import { createManagementBillingRepo } from "./management-billing.repo";
 import { createPullRequestPreviewRepo } from "./pull-request-preview.repo";
 import { createIngressRepo } from "./ingress.repo";
@@ -16,8 +22,10 @@ export {
   type ActionRun,
   type ActionJob,
 } from "./actions.repo";
-import { createCloudAnalyticsRepo } from "./cloud-analytics.repo";
 import { createCloudSupportRepo } from "./cloud-support.repo";
+import { createCloudCustomerEmailRepo } from "./cloud-customer-email.repo";
+import { createRateLimitRepo } from "./rate-limit.repo";
+export { createCloudCustomerEmailRepo, type CloudCustomerEmailRepo, type CustomerEmail, type CustomerEmailInput, type CustomerPaymentEmail, type CustomerCancellationEmail } from "./cloud-customer-email.repo";
 import { createCloudWorkspaceRepo } from "./cloud-workspace.repo";
 export { createCloudWorkspaceRepo, type CloudWorkspace } from "./cloud-workspace.repo";
 export {
@@ -26,13 +34,6 @@ export {
   type CloudSupportTicket,
   type CloudSupportMessage,
 } from "./cloud-support.repo";
-export {
-  createCloudAnalyticsRepo,
-  type CloudAnalyticsRepo,
-  type CloudAnalyticsOutboxInput,
-  type CloudAnalyticsOutboxEvent,
-  type CloudAnalyticsCheckout,
-} from "./cloud-analytics.repo";
 export { createClusterStorageRepo, type ClusterStorageRecord } from "./cluster-storage.repo";
 export { createUserRepo, type User, type NewUser } from "./user.repo";
 export {
@@ -151,6 +152,7 @@ export {
   normalizeComposeRoutingFields,
   toComposeSpec,
   composeSpecsEqual,
+  composeValuesEqual,
   reconcileComposeSpec,
   unresolvedComposeEnvironmentKeys,
   composeSpecDiff,
@@ -357,6 +359,9 @@ import { createServiceRepo } from "./service.repo";
 import { createServiceDeploymentRepo } from "./service-deployment.repo";
 import { createSettingsRepo } from "./settings.repo";
 import { createInstanceSettingsRepo } from "./instance-settings.repo";
+import { createProviderBillingRepo } from "./provider-billing.repo";
+import { createComputeDestinationRepo } from "./compute-destination.repo";
+export type { ComputeDestination } from "./compute-destination.repo";
 import { createServerRepo } from "./server.repo";
 import { createComputeClusterRepo } from "./compute-cluster.repo";
 import { createClusterRuntimeRepo } from "./cluster-runtime.repo";
@@ -366,6 +371,7 @@ import { createNetworkPreparationRepo } from "./network-preparation.repo";
 import { createServerGithubAuthRepo } from "./server-github-auth.repo";
 import { createGithubDeployKeyRepo } from "./github-deploy-key.repo";
 import { createServerTunnelRepo } from "./server-tunnel.repo";
+import { createManagedMailRepo } from "./managed-mail.repo";
 import { createMailServerRepo } from "./mail-server.repo";
 import { createMailInboundRepo } from "./mail-inbound.repo";
 import { createAnalyticsRepo } from "./analytics.repo";
@@ -452,6 +458,8 @@ export function createRepositories(db: Database, encryption: ConfigurationEncryp
     settings: createSettingsRepo(db),
     instanceSettings: createInstanceSettingsRepo(db),
     server: createServerRepo(db),
+    providerBilling: createProviderBillingRepo(db),
+    computeDestination: createComputeDestinationRepo(db),
     serverCluster: createServerClusterRepo(db),
     computeCluster: createComputeClusterRepo(db),
     clusterRuntime: createClusterRuntimeRepo(db),
@@ -461,6 +469,7 @@ export function createRepositories(db: Database, encryption: ConfigurationEncryp
     serverGithubAuth: createServerGithubAuthRepo(db),
     githubDeployKey: createGithubDeployKeyRepo(db),
     serverTunnel: createServerTunnelRepo(db),
+    managedMail: createManagedMailRepo(db),
     mailServer: createMailServerRepo(db),
     mailInbound: createMailInboundRepo(db),
     analytics: createAnalyticsRepo(db),
@@ -469,8 +478,12 @@ export function createRepositories(db: Database, encryption: ConfigurationEncryp
     serviceTerminalSession: createServiceTerminalSessionRepo(db),
     cloudHandoffCode: createCloudHandoffCodeRepo(db),
     personalAccessToken: createPersonalAccessTokenRepo(db),
+    assistant: createAssistantRepo(db),
+    assistantAgents: createAssistantAgentsRepo(db),
+    assistantAutomations: createAssistantAutomationsRepo(db),
+    chatApps: createChatAppsRepo(db),
     patGrant: createPersonalAccessTokenGrantRepo(db),
-    oauth: createOAuthRepo(db),
+    oauth: createOAuthRepo(db, encryption),
     backupDestination: createBackupDestinationRepo(db),
     backupPolicy: createBackupPolicyRepo(db),
     backupRun: createBackupRunRepo(db),
@@ -500,8 +513,9 @@ export function createRepositories(db: Database, encryption: ConfigurationEncryp
     billingAnniversaryGrant: createBillingAnniversaryGrantRepo(db),
     billingUsageSnapshot: createBillingUsageSnapshotRepo(db),
     billingPlanGrant: createBillingPlanGrantRepo(db),
-    cloudAnalytics: createCloudAnalyticsRepo(db),
     cloudSupport: createCloudSupportRepo(db),
+    cloudCustomerEmail: createCloudCustomerEmailRepo(db),
+    rateLimit: createRateLimitRepo(db),
   } as const;
 }
 

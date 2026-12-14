@@ -1,4 +1,7 @@
+import { assertServiceRedirects } from "../../lib/service-redirects";
+import { resolveRouteRedirect } from "../../lib/domain-redirect";
 import { isMaterializedAppRow } from "./materialized-app-row";
+import { hasComposeFileSource, primaryAppWithInfrastructure, isMultiServiceProject } from "../deployments/compose/project-services";
 export { isMaterializedAppRow } from "./materialized-app-row";
 /**
  * Service business logic - CRUD and compose sync.
@@ -26,9 +29,11 @@ import {
   mergeAdvanced,
   parseContainerHosts,
   validateComposeGpuConfig,
+  validateComposeNamespaces,
   normalizeServiceLabel,
   normalizeAliasStrict,
   resolveCommandArgv,
+  resolveWorkload,
   safeErrorMessage,
   type ComposeAdvanced,
   type ServiceContainerState,
@@ -48,7 +53,6 @@ import { scopedVolumeName, type CommandExecutor } from "@repo/adapters";
 import { isArtifactRef } from "../../lib/container-ref";
 import { assertValidGeneratedConfigFiles } from "../../lib/generated-config-files";
 import { advisoryWork } from "../../lib/advisory-work";
-import { assertServiceNotShared } from "./shared-service-guard";
 import { execInContainer } from "../../lib/agent-exec";
 import { encrypt, decrypt } from "../../lib/encryption";
 import {
@@ -142,6 +146,7 @@ import type {
 } from "@repo/contracts";
 import { withLiveProjectRuntimeMutation, withProjectRuntimeLock } from "../../lib/project-runtime-lock";
 import { assertServiceAccess } from "./service-access";
+import { activeServiceSecrets } from "../external-secrets/runtime";
 import { getServiceEnvironment } from "./service-environment-state";
 import { OperationError, parseOptionalEnvironmentScope } from "@repo/contracts";
 
@@ -280,7 +285,23 @@ function withDrift(svc: Service) {
 export async function listServices(ctx: RequestContext, projectId: string) {
   const project = await repos.project.findById(projectId);
   assertResourceInOrg(project, "Project", ctx.organizationId, projectId);
-  return (await repos.service.listByProject(projectId)).map(withDrift);
+  const services = await repos.service.listByProject(projectId);
+  const primary = !env.CLOUD_MODE && !project.workspaceId && !project.clusterId &&
+    !project.releaseSource && resolveWorkload(project.workloadType, project.hasServer) !== "static"
+    ? primaryAppWithInfrastructure(project, services) : null;
+  // Runtime overrides live in env_vars, separately from Compose's environment
+  // map. Never hide an existing override behind the project editor.
+  const hasPrimaryOverrides = primary
+    ? (await repos.project.listEnvVars(projectId, undefined, primary.app.id)).length > 0
+    : false;
+  return services.map((service) => ({
+    ...withDrift(service),
+    // The materializer alone reserves -1. Keep the identity after renaming or
+    // adding overrides; those edits must still use their service-owned config.
+    ...((!isMultiServiceProject(project) || project.framework === "docker") && !project.composePath?.trim() && service.kind === "monorepo" && service.sortOrder === -1
+      ? { applicationMode: primary?.app.id === service.id && !hasPrimaryOverrides ? "project" as const : "service" as const }
+      : {}),
+  }));
 }
 
 export async function getService(ctx: RequestContext, projectId: string, serviceId: string) {
@@ -612,6 +633,8 @@ export async function createService(
     }),
   );
 
+  await assertServiceRedirects(project, [{ ...data, ...routing, name }]);
+
   // Atomic gate, same rule and placement as updateService: a free (*.opsh.io)
   // route only resolves behind the Openship Cloud edge, so refuse BEFORE the
   // insert. Without this a create could PERSIST a route that is dead by
@@ -633,6 +656,7 @@ export async function createService(
   // caller can send one payload shape to both.
   const advanced = mergeAdvanced(null, data.advanced);
   validateComposeGpuConfig(advanced);
+  validateComposeNamespaces(advanced);
   if (advanced.extraHosts !== undefined) {
     advanced.extraHosts = parseContainerHosts(advanced.extraHosts);
   }
@@ -685,6 +709,7 @@ export async function createService(
       // Monorepo sub-app fields - null for compose rows (the schema invariant).
       rootDirectory: kind === "monorepo" ? trimOrNull(data.rootDirectory) : null,
       installCommand: kind === "monorepo" ? trimOrNull(data.installCommand) : null,
+      runtimeInstallCommand: kind === "monorepo" ? trimOrNull(data.runtimeInstallCommand) : null,
       buildCommand: kind === "monorepo" ? trimOrNull(data.buildCommand) : null,
       startCommand: kind === "monorepo" ? trimOrNull(data.startCommand) : null,
       outputDirectory: kind === "monorepo" ? trimOrNull(data.outputDirectory) : null,
@@ -708,6 +733,7 @@ export async function createService(
       serviceId: created.id,
       hostname: row.hostname,
       targetPort: row.targetPort,
+      ...(row.redirectTo !== undefined ? { redirectTo: row.redirectTo, redirectStatus: row.redirectStatus } : {}),
     });
   }
 
@@ -731,7 +757,7 @@ export async function updateService(
 ) {
   const { project, svc } = await assertServiceAccess(ctx, projectId, serviceId);
 
-  if (data.enabled === false) await assertServiceNotShared(serviceId);
+  if (data.enabled === false) await repos.projectConnection.assertServicesNotShared([serviceId]);
 
   // Normalize routing: when exposed is turned off, clear routing fields.
   // When domainType changes, clear the irrelevant domain field.
@@ -769,6 +795,7 @@ export async function updateService(
   if ("advanced" in patch) {
     patch.advanced = mergeAdvanced(svc.advanced as ComposeAdvanced | null, patch.advanced);
     validateComposeGpuConfig(patch.advanced as ComposeAdvanced);
+    validateComposeNamespaces(patch.advanced as ComposeAdvanced);
     const extraHosts = (patch.advanced as ComposeAdvanced).extraHosts;
     if (extraHosts !== undefined) {
       (patch.advanced as ComposeAdvanced).extraHosts = parseContainerHosts(extraHosts);
@@ -805,6 +832,9 @@ export async function updateService(
     }
   }
 
+  if (data.advanced?.buildTarget !== undefined && data.advanced.buildTarget !== (svc.advanced?.buildTarget ?? null)) {
+    patch.advanced = mergeAdvanced(patch.advanced as ComposeAdvanced, { buildTargetTemplate: null });
+  }
   if ("buildArgs" in patch && !Object.hasOwn(data.advanced ?? {}, "buildArgTemplateKeys")) {
     // A manual arg edit replaces the old value's provenance as well as its
     // value. Otherwise a literal `$HOME` could inherit a repo-template marker
@@ -859,11 +889,21 @@ export async function updateService(
     storedArgv: svc.commandArgv as string[] | null,
   });
   if (nextCommandArgv !== undefined) patch.commandArgv = nextCommandArgv;
+  if (
+    ("command" in patch && patch.command !== svc.command) ||
+    (data.commandArgv !== undefined && JSON.stringify(data.commandArgv) !== JSON.stringify(svc.commandArgv))
+  ) {
+    patch.advanced = mergeAdvanced(
+      ("advanced" in patch ? patch.advanced : svc.advanced) as ComposeAdvanced | null,
+      { commandTemplate: null },
+    );
+  }
   // Monorepo sub-app build settings: same trim-or-null treatment so empty
   // strings become null in DB (matches the rest of the service columns).
   for (const key of [
     "rootDirectory",
     "installCommand",
+    "runtimeInstallCommand",
     "buildCommand",
     "startCommand",
     "outputDirectory",
@@ -906,7 +946,13 @@ export async function updateService(
     patch.customDomain = normalized.customDomain;
     patch.domainType = normalized.domainType;
     patch.publicEndpoints = normalized.publicEndpoints;
+  }
 
+  if (touchesRouting || nameChanged) {
+    await assertServiceRedirects(project, [{ ...svc, ...patch }]);
+  }
+
+  if (touchesRouting) {
     const nextEndpoints = resolveServicePublicEndpoints({
       exposed: patch.exposed,
       exposedPort: patch.exposedPort,
@@ -966,9 +1012,9 @@ export async function updateService(
       // `enabled` / `exposed` are non-nullable DB columns - no need to
       // fall back to `svc.*` on the updated row.
       const isRoutable = updated.enabled && updated.exposed;
-      const domainByHostname = project.compositeRoutes?.length
-        ? new Map((await repos.domain.listByProject(project.id)).map((domain) => [domain.hostname, domain]))
-        : undefined;
+      const domainByHostname = new Map(
+        (await repos.domain.listByProject(project.id)).map((domain) => [domain.hostname, domain]),
+      );
       // Diff the SET of routes (a service can publish several ports). A hostname
       // present before but gone now is removed; every current route is
       // (re-)registered (register is additive/idempotent upstream).
@@ -1073,24 +1119,27 @@ export async function updateService(
       // REPLACES the vhost — so an edit here that omitted them silently deleted the
       // project's redirects/headers/URL shape from that domain until the next deploy.
       const routingFields = compileProjectRoutingFields(project.routingConfig);
-      const registers: RouteRegister[] = nextRoutes.map((route, i) => ({
-        ...routingFields,
-        hostname: route.hostname,
-        targetUrl: targetUrls[i],
-        port: route.targetPort,
-        isCustomDomain: route.domainType === "custom",
-        ...(() => {
-          const observed = route.targetPort
-            ? observedLoopbackPublishFromUrl({
-                targetUrl: targetUrls[i],
-                serviceId,
-                containerId,
-                containerPort: route.targetPort,
-              })
-            : null;
-          return observed ? { observedLoopbackPublishes: [observed] } : {};
-        })(),
-      }));
+      const redirectHosts = [...domainByHostname.keys(), ...nextByHost.keys()];
+      const registers: RouteRegister[] = nextRoutes.map((route, i) => {
+        const redirect = resolveRouteRedirect(route, redirectHosts, domainByHostname);
+        const observed = route.targetPort
+          ? observedLoopbackPublishFromUrl({
+              targetUrl: targetUrls[i],
+              serviceId,
+              containerId,
+              containerPort: route.targetPort,
+            })
+          : null;
+        return {
+          ...routingFields,
+          hostname: route.hostname,
+          ...(redirect ? { redirectHost: redirect } : {}),
+          targetUrl: targetUrls[i],
+          port: route.targetPort,
+          isCustomDomain: route.domainType === "custom",
+          ...(observed ? { observedLoopbackPublishes: [observed] } : {}),
+        };
+      });
 
       // Authoritative port: the upstream above is rebuilt from the LIVE
       // deployment's published port on every publish, so reconcileProjectRoutes
@@ -1127,6 +1176,7 @@ export async function updateService(
           serviceId,
           hostname: row.hostname,
           targetPort: row.targetPort,
+          ...(row.redirectTo !== undefined ? { redirectTo: row.redirectTo, redirectStatus: row.redirectStatus } : {}),
         });
         if (ensured.created && ensured.domainId) freshlyPublishedDomainIds.push(ensured.domainId);
       }
@@ -1298,7 +1348,7 @@ export async function deleteService(ctx: RequestContext, projectId: string, serv
       throw new Error("service-not-found");
     }
     assertNotControlPlane(liveProject);
-    await assertServiceNotShared(serviceId);
+    await repos.projectConnection.assertServicesNotShared([serviceId]);
     await deleteLiveService(liveProject, liveService);
     return true;
   });
@@ -1318,10 +1368,10 @@ export async function listServiceEnvVars(
   await assertServiceAccess(ctx, projectId, serviceId);
 
   const vars = await repos.project.listEnvVars(projectId, environment, serviceId);
-  // Decrypt and mask secrets
-  return vars.map((v) => ({
-    ...v,
-    value: v.isSecret ? ENV_MASK : decrypt(v.value),
+  return vars.map(({ externalSecret, ...row }) => ({
+    ...row,
+    ...(externalSecret && { externalSecret }),
+    value: row.isSecret || externalSecret ? ENV_MASK : decrypt(row.value),
   }));
 }
 
@@ -1367,7 +1417,7 @@ async function setServiceEnvVarsUnlocked(
     }
     if (v.value === ENV_MASK) {
       if (!prior?.isSecret) throw new Error(`masked-env-without-source:${v.key}`);
-      return { key: v.key, value: prior.value, isSecret: v.isSecret ?? prior.isSecret };
+      return { key: v.key, value: prior.value, isSecret: prior.externalSecret ? true : v.isSecret ?? prior.isSecret, externalSecret: prior.externalSecret };
     }
     return {
       key: v.key,
@@ -1389,43 +1439,54 @@ export async function revealServiceEnvVars(
 ): Promise<Record<string, string>> {
   await assertServiceAccess(ctx, projectId, serviceId);
   const rows = await repos.project.listEnvVars(projectId, environment, serviceId);
-  return Object.fromEntries(rows.map((row) => [row.key, decrypt(row.value)]));
+  return Object.fromEntries(rows.filter(row => !row.externalSecret).map((row) => [row.key, decrypt(row.value)]));
 }
 
 // ─── Compose Sync ────────────────────────────────────────────────────────────
 
+type ComposeSyncEntry = Parameters<typeof repos.service.syncFromCompose>[1][number];
+
+/** The settings editor receives masked rows. Keep the server-owned Compose
+ * expressions behind unchanged fields, including literal env values containing
+ * a dollar sign. Only the complete source importer infers fresh provenance. */
+function restoreSettingsTemplates(input: ComposeSyncEntry, stored: Service): ComposeSyncEntry {
+  const advanced = { ...input.advanced };
+  const previous = stored.advanced;
+  if (input.image === stored.image && previous?.imageTemplate) advanced.imageTemplate = previous.imageTemplate;
+  if (input.command === stored.command && previous?.commandTemplate &&
+    (input.commandArgv === undefined || JSON.stringify(input.commandArgv) === JSON.stringify(stored.commandArgv))) {
+    advanced.commandTemplate = previous.commandTemplate;
+  }
+  if (advanced.buildTarget === previous?.buildTarget && previous?.buildTargetTemplate) {
+    advanced.buildTargetTemplate = previous.buildTargetTemplate;
+  }
+  const environment = input.environment;
+  if (!environment) return { ...input, advanced };
+
+  const templates = { ...input.environmentTemplates };
+  const overrides = new Set(previous?.environmentOverrideKeys);
+  const sourceKeys = new Set(previous?.environmentTemplateKeys);
+  const marked = new Set(advanced.environmentTemplateKeys);
+  for (const [key, value] of Object.entries(environment)) {
+    const original = stored.environment?.[key];
+    if (isMaskedValue(value) || value === original) {
+      if (original !== undefined && sourceKeys.has(key)) templates[key] ??= original;
+    } else if (!Object.hasOwn(templates, key) && !marked.has(key)) {
+      overrides.add(key);
+    }
+    if (marked.has(key) && !isMaskedValue(value)) templates[key] ??= value;
+  }
+  advanced.environmentOverrideKeys = [...overrides].filter(
+    key => Object.hasOwn(environment, key) && !Object.hasOwn(templates, key),
+  );
+  return { ...input, advanced, environmentTemplates: templates };
+}
+
 export async function syncComposeServices(
   ctx: RequestContext,
   projectId: string,
-  parsed: {
-    name: string;
-    image?: string;
-    build?: string;
-    dockerfile?: string;
-    buildArgs?: Record<string, string | null>;
-    ports?: string[];
-    dependsOn?: string[];
-    environment?: Record<string, string>;
-    /** Optional explicit provenance from a trusted parser. When absent, this
-     * compose-sync boundary derives it with the canonical parser helper. */
-    environmentTemplates?: Record<string, string>;
-    volumes?: string[];
-    command?: string;
-    commandArgv?: string[] | null;
-    restart?: string;
-    /** Extended compose block (healthcheck, resource caps, shared namespaces).
-     *  Declared so it isn't merely passing through untyped — the wire schema has
-     *  always accepted it and the repo has always stored it. */
-    advanced?: ComposeAdvanced;
-    exposed?: boolean;
-    exposedPort?: string;
-    domain?: string;
-    customDomain?: string;
-    domainType?: "free" | "custom";
-    /** Multi-route services. `syncFromCompose` persists these (service.repo
-     *  normalizeRoutingFields), so they're declared here to be gated below. */
-    publicEndpoints?: NonNullable<Parameters<typeof normalizeRoutingFields>[0]["publicEndpoints"]>;
-  }[],
+  parsed: ComposeSyncEntry[],
+  settings?: { removed: readonly string[]; expected: Record<string, string> },
 ) {
   const project = await repos.project.findById(projectId);
   assertResourceInOrg(project, "Project", ctx.organizationId, projectId);
@@ -1434,10 +1495,7 @@ export async function syncComposeServices(
   // Restore each service's masked values from its stored row (matched by name)
   // before persisting, so a sync never overwrites a secret with "••••••••".
   const stored = await repos.service.listByProject(projectId);
-  const storedEnvByName = new Map(
-    stored.map((s) => [s.name, (s.environment as Record<string, string> | null) ?? {}]),
-  );
-  const storedByName = new Map(stored.map((svc) => [svc.name, svc]));
+  const storedByName = new Map(stored.filter(svc => !svc.kind || svc.kind === "compose").map(svc => [svc.name, svc]));
 
   // Import path, but the hostnames are still client-authored — same gate as the
   // create/update editors (normalizeRoutingPatch); `syncFromCompose` writes the
@@ -1445,6 +1503,8 @@ export async function syncComposeServices(
   // Hostnames the stored rows already carry are exempt: a re-sync of a project
   // holding a bad one (persisted before #342) must not be refused wholesale.
   assertValidCustomDomains(parsed, { known: customHostnamesOf(stored) });
+  if (settings?.removed.length) assertNotControlPlane(project);
+  await assertServiceRedirects(project, parsed, settings?.removed);
   const routes = composeEndpointChanges(parsed, stored);
   await assertFreeEndpointsAllowed(ctx.organizationId, routes.endpoints, {
     capability: "managed-compose-domains", workspaceId: project.workspaceId,
@@ -1456,12 +1516,16 @@ export async function syncComposeServices(
   // resolveCommandArgv) is the ONE place that decides whether an unchanged string
   // keeps the stored argv or a changed one re-derives — so every writer into that
   // path, including the deploy request's own service list, gets the same rule.
-  const reconciled = parsed.map((svc) => {
+  const reconciled = parsed.map((entry) => {
+    const previous = storedByName.get(entry.name);
+    const svc = settings && previous ? restoreSettingsTemplates(entry, previous) : entry;
     const environment = svc.environment
-      ? unmaskEnv(svc.environment, storedEnvByName.get(svc.name) ?? null)
+      ? unmaskEnv(svc.environment, previous?.environment)
       : svc.environment;
     const advanced = svc.advanced as ComposeAdvanced | undefined;
+    if (advanced?.files !== undefined) assertValidGeneratedConfigFiles(advanced.files);
     validateComposeGpuConfig(advanced);
+    validateComposeNamespaces(advanced);
     if (advanced?.extraHosts !== undefined) {
       advanced.extraHosts = parseContainerHosts(advanced.extraHosts);
     }
@@ -1491,7 +1555,6 @@ export async function syncComposeServices(
     // is a whole-map replacement, so new literals must not inherit a marker
     // from the previous value. An explicit parser marker still takes priority
     // (notably [] from `docker compose config`, whose values are already final).
-    const previous = storedByName.get(svc.name);
     const buildArgs = svc.buildArgs && unmaskBuildArgs(svc.buildArgs, previous?.buildArgs);
     const buildArgTemplateKeys =
       buildArgs && !Object.hasOwn(advanced ?? {}, "buildArgTemplateKeys")
@@ -1511,29 +1574,12 @@ export async function syncComposeServices(
     };
   });
 
-  // composeAuthoritative: this endpoint's contract is "the FULL service list from
-  // the compose file" — it already removes services missing from it. So an absent
-  // compose-owned key (a `network_mode` the author deleted) is a deletion here,
-  // not silence, and must not survive the sync.
-  const synced = await repos.service.syncFromCompose(projectId, reconciled, {
-    composeAuthoritative: true,
-  });
+  // Only a source import owns the Compose baseline. The settings editor sends
+  // saved configuration overrides and identifies removals by persisted id.
+  const synced = settings
+    ? await repos.service.saveComposeSettings(projectId, reconciled, settings)
+    : await repos.service.syncFromCompose(projectId, reconciled, { composeAuthoritative: true });
 
-  // Mint a verifiable PENDING row for every custom hostname this sync persisted —
-  // the same thing createService and updateService already do, and the reason they
-  // do it: the row is what the routing UI keys Verify / DNS-records / SSL on.
-  //
-  // This path wrote the routing COLUMNS straight through `syncFromCompose` and no
-  // domain row at all, which is how a wizard-configured compose project reached its
-  // first deploy with none: the Domains tab then rendered cards synthesized from the
-  // service config (Pending / Inactive, with a Verify button keyed on an id that
-  // doesn't exist), and the deploy planned every route against a missing row — the
-  // exact condition that made `provisionSsl` false and skipped the certificate.
-  //
-  // Best-effort per hostname: an invalid or foreign hostname throws here (Validation
-  // / Conflict), and a compose sync that already persisted its services must not
-  // fail on the follow-up bookkeeping. The deploy path re-attempts the same
-  // ensure and reports what it couldn't claim.
   // Verifiable PENDING rows for every custom hostname this sync persisted — the
   // same thing createService and updateService do, and for the same reason: the row
   // is what the routing UI keys Verify / DNS-records / SSL on. This path wrote the
@@ -1559,6 +1605,7 @@ export async function syncComposeServices(
         serviceId: svc.id,
         hostname: row.hostname,
         targetPort: row.targetPort,
+        ...(row.redirectTo !== undefined ? { redirectTo: row.redirectTo, redirectStatus: row.redirectStatus } : {}),
       }).catch((err: unknown) => {
         errorDiagnostics.warn("platform/engine/modules/services/service.service",
           `[services] ${svc.name}: could not record domain "${row.hostname}" — ${safeErrorMessage(err)}`, err,
@@ -2007,7 +2054,7 @@ export async function getServiceVolumeSizes(
  * (it's the only key an adopted container with a foreign name has) — see
  * live-state.ts for the resolution order.
  */
-async function resolveServiceContainer(
+async function serviceRuntimeTarget(
   ctx: RequestContext,
   projectId: string,
   serviceId: string,
@@ -2031,6 +2078,16 @@ async function resolveServiceContainer(
   const svc = (await repos.service.listByProject(projectId)).find((s) => s.id === serviceId);
   if (!svc) throw new Error("Service not found");
 
+  return { project, dep, svc };
+}
+
+async function resolveServiceContainer(
+  ctx: RequestContext,
+  projectId: string,
+  serviceId: string,
+  target?: Awaited<ReturnType<typeof serviceRuntimeTarget>>,
+) {
+  const { project, dep, svc } = target ?? await serviceRuntimeTarget(ctx, projectId, serviceId);
   const rows = await repos.service.listByDeployment(dep.id);
   const row = rows.find((r) => r.serviceId === serviceId);
 
@@ -2128,6 +2185,7 @@ async function provisionServiceContainer(
     throw new AppError(`"${service.name}" builds from source — use Redeploy to build and start it.`,
       409, "SERVICE_BUILD_REQUIRED");
   }
+  const runtimeSecrets = await activeServiceSecrets(dep, service);
   if (!service.enabled) {
     await repos.service.update(serviceId, { enabled: true });
   }
@@ -2152,6 +2210,7 @@ async function provisionServiceContainer(
     if (entry.level === "error" || entry.level === "warn") errorDiagnostics.error("platform/engine/modules/services/service.service", tag, line);
     else console.log(tag, line);
   });
+  if (runtimeSecrets) logger.protectSecrets(runtimeSecrets.values());
   const snapshot = (dep.meta ?? {}) as DeploymentConfigSnapshot;
   if (snapshot.managedServer) {
     if (snapshot.managedServer.projectId !== projectId) {
@@ -2187,6 +2246,7 @@ async function provisionServiceContainer(
   }
   try {
     const result = await deployComposeServices(project, dep, runtime, logger, {
+      runtimeSecrets,
       // The project's own caps. Omitting this fell back to the cloud free tier
       // inside createServiceDeployConfig, so adding/starting a single service
       // always produced a 512 MB container no matter what the project was set to.
@@ -2418,7 +2478,11 @@ export async function getServiceRuntimeLogs(
   tail?: number,
   deploymentId?: string,
 ) {
-  const { runtime, containerId } = await resolveServiceContainer(ctx, projectId, serviceId, deploymentId);
+  const target = await serviceRuntimeTarget(ctx, projectId, serviceId, deploymentId);
+  const { composeMonitor } = await import("../monitoring/aws/compose");
+  const monitor = await composeMonitor(target.project, target.dep);
+  if (monitor) return monitor.logs(tail, target.svc.name);
+  const { runtime, containerId } = await resolveServiceContainer(ctx, projectId, serviceId, target);
   try {
     return await runtime.getRuntimeLogs(containerId, tail);
   } finally {
@@ -2478,11 +2542,15 @@ export async function streamServiceRuntimeLogs(
   onLog: (entry: LogEntry) => void,
   opts?: RuntimeLogStreamOptions & Pick<RuntimeLogsInput, "deploymentId">,
 ) {
+  const target = await serviceRuntimeTarget(ctx, projectId, serviceId, opts?.deploymentId);
+  const { composeMonitor } = await import("../monitoring/aws/compose");
+  const monitor = await composeMonitor(target.project, target.dep);
+  if (monitor) return monitor.stream(onLog, opts, target.svc.name);
   const { runtime, containerId, serverId } = await resolveServiceContainer(
     ctx,
     projectId,
     serviceId,
-    opts?.deploymentId,
+    target,
   );
   try {
     const stop = await runtime.streamRuntimeLogs(containerId, onLog, opts);

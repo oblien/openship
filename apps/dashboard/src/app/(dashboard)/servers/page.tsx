@@ -12,6 +12,7 @@ import type { ContainerApplyActive, ContainerApplyIntent } from "@/lib/api/syste
 import { PageContainer } from "@/components/ui/PageContainer";
 import { Button } from "@/components/ui/button";
 import DropdownMenu from "@/components/ui/DropdownMenu";
+import { providerHref } from "@/lib/integration-navigation";
 import { Tabs, type TabDef } from "@/components/ui/Tabs";
 import { usePlatform } from "@/context/PlatformContext";
 import { useI18n, interpolate } from "@/components/i18n-provider";
@@ -20,13 +21,14 @@ import { useInfraFleet, type InfraSegment } from "@/hooks/useInfraFleet";
 import { useContainerApplyModal } from "@/hooks/useSystemPrepareModal";
 import { InfraFleetCard } from "@/components/infra/InfraFleetCard";
 import { InfraFilters } from "@/components/infra/InfraFilters";
-import type { CloudWorkspaceSummary, ClusterCapabilities } from "@repo/contracts";
+import type { CloudWorkspaceSummary } from "@repo/contracts";
+import { useResourceScope, useScopedResource } from "@/hooks/use-scoped-resource";
 import { privateNetworksApi } from "@/lib/api/private-networks";
 import { ServerClustersPanel } from "@/components/servers/clusters/ServerClustersPanel";
 import { useServerClustersOverview } from "@/hooks/useServerClustersOverview";
+import { ServerEmptyState } from "@/components/servers/ServerEmptyState";
 import { ServerDeletionModal } from "@/components/servers/ServerDeletionModal";
 import { ManagedServerStatus } from "@/components/servers/managed/ManagedServerStatus";
-import { useCloudResourceKey } from "@/context/CloudResourceContext";
 import { ServerListSkeleton } from "./_components/server-list-skeleton";
 import * as CountryFlags from "country-flag-icons/react/3x2";
 
@@ -39,6 +41,7 @@ type Reachability = "checking" | "online" | "offline";
 type ServersTab = "servers" | "cluster" | "networking";
 
 interface ServerEntry {
+  cloudResource?: import("@repo/contracts").ServerDetail["cloudResource"];
   id: string;
   name: string;
   host: string;
@@ -73,55 +76,43 @@ export default function ServersPage() {
 }
 
 function ServerInventoryPage() {
-  const resourceKey = useCloudResourceKey();
+  const resourceKey = useResourceScope();
   const resourceRef = useRef(resourceKey);
   resourceRef.current = resourceKey;
   const { t } = useI18n();
   const router = useRouter();
   const { selfHosted, deployMode, isServerHost, hostControlEnabled } = usePlatform();
   const { toast } = useToast();
+  const addServer = () => router.push("/servers/new");
   const isDesktop = deployMode === "desktop";
   /** Managed edge/mail containers exist only where we operate the boxes. */
   const infraEnabled = true;
 
   const searchParams = useSearchParams();
-  const [clusterCapabilities, setClusterCapabilities] = useState<ClusterCapabilities | null>(null);
-  const [clusterCapabilitiesError, setClusterCapabilitiesError] = useState<string | null>(null);
-  const [clusterCapabilitiesAttempt, setClusterCapabilitiesAttempt] = useState(0);
-  const clustersEligible = selfHosted && deployMode !== "cloud";
+  const {
+    data: clusterCapabilities,
+    error: clusterCapabilitiesError,
+    refresh: refreshClusterCapabilities,
+  } = useScopedResource(privateNetworksApi.capabilities);
+  const clustersEligible =
+    deployMode === "desktop" || (selfHosted && deployMode !== "cloud") || !!clusterCapabilities?.available;
   const requestedTab = searchParams.get("tab");
   const activeTab: ServersTab =
     clustersEligible && (requestedTab === "cluster" || requestedTab === "networking")
       ? requestedTab
       : "servers";
+  const clusterTab = activeTab === "cluster" || activeTab === "networking";
   const clusterOverview = useServerClustersOverview(
-    clustersEligible && activeTab !== "servers" && !!clusterCapabilities?.available,
+    clustersEligible && clusterTab && !!clusterCapabilities?.available,
   );
   const setActiveTab = (tab: ServersTab) =>
     router.replace(tab === "servers" ? "/servers" : `/servers?tab=${tab}`);
-  useEffect(() => {
-    let current = true;
-    setClusterCapabilities(null);
-    setClusterCapabilitiesError(null);
-    if (clustersEligible) {
-      void privateNetworksApi
-        .capabilities()
-        .then((value) => {
-          if (current) setClusterCapabilities(value);
-        })
-        .catch((error) => {
-          if (current) setClusterCapabilitiesError(getApiErrorMessage(error));
-        });
-    }
-    return () => {
-      current = false;
-    };
-  }, [clustersEligible, clusterCapabilitiesAttempt]);
   const [serverRows, setServers] = useState<ServerEntry[]>([]);
   const [serversOwner, setServersOwner] = useState(resourceKey);
   const servers = serversOwner === resourceKey ? serverRows : [];
   const [removeServer, setRemoveServer] = useState<ServerEntry | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [pendingInventory, setLoading] = useState(true);
+  const loading = pendingInventory || serversOwner !== resourceKey;
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const fetching = useRef<string | null>(null);
@@ -145,12 +136,12 @@ function ServerInventoryPage() {
       setRefreshing(true);
       const list = await systemApi.listServers();
       if (resourceRef.current !== resourceKey || request !== fetchRequest.current) return;
-      setServersOwner(resourceKey);
       setServers(
-        list.filter(s => selfHosted || !s.managed && !s.isLocal).map((s) => ({
+        list.filter(s => !s.managed && (selfHosted || !s.isLocal)).map((s) => ({
           id: s.id,
           name: s.name || s.sshHost || s.id,
-          host: s.sshHost ?? "",
+          cloudResource: s.cloudResource,
+          host: s.connection === "oblien" ? "Oblien VM" : s.sshHost ?? "",
           port: s.sshPort ?? 22,
           user: s.sshUser ?? "root",
           auth: (s.sshAuthMethod as "key" | "password" | null) ?? null,
@@ -166,6 +157,7 @@ function ServerInventoryPage() {
     } finally {
       if (resourceRef.current === resourceKey && request === fetchRequest.current) {
         fetching.current = null;
+        setServersOwner(resourceKey);
         setLoading(false);
         setRefreshing(false);
       }
@@ -174,6 +166,7 @@ function ServerInventoryPage() {
 
   useEffect(() => {
     setServers([]);
+    setError(null);
     setReach({});
     setReachHint({});
     setForwardCounts({});
@@ -356,7 +349,8 @@ function ServerInventoryPage() {
   }, [servers, search, segment, bucketOf, infraEnabled]);
 
   /** The filter strip only earns its space once the list is long enough to hunt in. */
-  const showFilters = infraEnabled && servers.length > 6;
+  const showFilters = infraEnabled && (servers.length > 6 || !!search || segment !== "all");
+  const emptyInventory = !loading && !error && servers.length === 0;
 
   const tabs: TabDef<ServersTab>[] = [
     { key: "servers", label: t.servers.tabsNav.servers, icon: "server" },
@@ -364,14 +358,12 @@ function ServerInventoryPage() {
       key: "cluster",
       label: t.servers.tabsNav.cluster,
       icon: "cluster",
-      hidden: !clustersEligible,
       href: "/servers?tab=cluster",
     },
     {
       key: "networking",
       label: t.servers.tabsNav.networking,
       icon: "network",
-      hidden: !clustersEligible,
       href: "/servers?tab=networking",
     },
   ];
@@ -386,11 +378,11 @@ function ServerInventoryPage() {
           <h1 className="text-2xl font-medium text-foreground/80" style={{ letterSpacing: "-0.2px" }}>
             {t.servers.list.title}
           </h1>
-          <p className="text-sm text-muted-foreground/70 mt-1">{selfHosted ? t.servers.list.subtitle : "Your infrastructure, managed from Openship Cloud."}</p>
+          <p className="text-sm text-muted-foreground/70 mt-1">{selfHosted ? t.servers.list.subtitle : "Your infrastructure, managed from OpenShip Cloud."}</p>
         </div>
         <div className="flex items-center gap-2">
         {activeTab === "servers" && <Button variant="ghost" size="icon" disabled={refreshing} aria-label={t.servers.networks.refresh} onClick={() => void fetchServers()}><UiIcon name="refresh" className={`size-4 ${refreshing ? "animate-spin" : ""}`} /></Button>}
-        {activeTab === "servers" &&
+        {activeTab === "servers" && !emptyInventory &&
           (canAddThisMachine ? (
             <DropdownMenu
               align="right"
@@ -406,7 +398,7 @@ function ServerInventoryPage() {
                   id: "remote",
                   label: t.servers.list.addRemoteServer,
                   icon: <UiIcon name="server" className="size-4" />,
-                  onClick: () => router.push("/servers/new"),
+                  onClick: addServer,
                 },
                 {
                   id: "this-machine",
@@ -418,14 +410,14 @@ function ServerInventoryPage() {
             />
           ) : (
             <button
-              onClick={() => router.push("/servers/new")}
+              onClick={addServer}
               className="inline-flex items-center gap-2 px-4 py-2.5 bg-primary text-primary-foreground text-sm font-medium rounded-xl hover:bg-primary/90 transition-all hover:shadow-lg hover:shadow-primary/25"
             >
               <UiIcon name="plus" className="size-4" />
               {t.servers.list.addServer}
             </button>
           ))}
-        {activeTab !== "servers" && clusterCapabilities?.available && (
+        {clusterTab && clusterCapabilities?.available && (
           <div className="flex items-center gap-2">
             <Button
               type="button"
@@ -454,10 +446,10 @@ function ServerInventoryPage() {
 
       </div>
 
-      {error && <div role="alert" className="mb-5 flex items-center justify-between gap-3 rounded-xl bg-danger/5 p-4 text-sm text-danger"><span>{error}</span><Button variant="secondary" size="sm" disabled={refreshing} onClick={() => void fetchServers()}>{t.billing.plansRoute.tryAgain}</Button></div>}
+      {serversOwner === resourceKey && error && <div role="alert" className="mb-5 flex items-center justify-between gap-3 rounded-xl bg-danger/5 p-4 text-sm text-danger"><span>{error}</span><Button variant="secondary" size="sm" disabled={refreshing} onClick={() => void fetchServers()}>{t.billing.plansRoute.tryAgain}</Button></div>}
       {clustersEligible && <Tabs tabs={tabs} value={activeTab} onChange={setActiveTab} className="mb-6" />}
 
-      {activeTab !== "servers" &&
+      {clusterTab &&
         (clusterCapabilitiesError ? (
           <div
             role="alert"
@@ -467,7 +459,7 @@ function ServerInventoryPage() {
             <button
               type="button"
               className="shrink-0 font-medium underline"
-              onClick={() => setClusterCapabilitiesAttempt((attempt) => attempt + 1)}
+              onClick={refreshClusterCapabilities}
             >
               {t.servers.networks.retry}
             </button>
@@ -493,11 +485,9 @@ function ServerInventoryPage() {
         ))}
 
       {activeTab === "servers" &&
-        (!loading && error && servers.length === 0 ? null : !loading && servers.length === 0 ? (
-          // Empty state stands alone (no Quick Info card) and centers.
-          <EmptyState
-            managed={false}
-            onAdd={() => router.push("/servers/new")}
+        (!loading && error && servers.length === 0 ? null : emptyInventory ? (
+          <ServerEmptyState
+            onAdd={addServer}
             onAddThisMachine={canAddThisMachine ? () => void addThisMachine() : undefined}
           />
         ) : (
@@ -517,7 +507,20 @@ function ServerInventoryPage() {
                 {loading ? (
                   <ServerListSkeleton label={t.widgets.shared.serverSelector.loadingServers} />
                 ) : visibleServers.length === 0 && (
-                  <p className="px-5 py-8 text-center text-sm text-muted-foreground">{ic.noMatches}</p>
+                  <div className="flex flex-col items-center gap-3 px-5 py-8 text-center">
+                    <UiIcon name="search" aria-hidden="true" className="size-5 text-muted-foreground" />
+                    <p className="text-sm font-medium">{ic.noMatches}</p>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => {
+                        setSearch("");
+                        setSegment("all");
+                      }}
+                    >
+                      {t.support.clearFilters}
+                    </Button>
+                  </div>
                 )}
                 {!loading && visibleServers.map((server) => {
                   const state = reach[server.id] ?? "checking";
@@ -646,10 +649,10 @@ function ServerInventoryPage() {
                         triggerLabel={`${server.name}: ${t.servers.detail.removeServer}`}
                         actions={[{
                           id: "remove",
-                          label: t.servers.detail.removeServer,
+                          label: server.cloudResource?.destinationId ? t.servers.accountInventory.deleteVm : server.cloudResource ? t.servers.accountInventory.disconnect : t.servers.detail.removeServer,
                           icon: <UiIcon name="trash" className="size-4" />,
                           variant: "danger",
-                          onClick: () => server.managed ? router.push(`/servers/${server.id}?remove=true`) : setRemoveServer(server),
+                          onClick: () => server.cloudResource?.destinationId ? router.push(providerHref(server.cloudResource.provider, server.cloudResource.credentialId, server.cloudResource.destinationId, true)) : server.managed ? router.push(`/servers/${server.id}?remove=true`) : setRemoveServer(server),
                         }]}
                       />
                     </div>
@@ -756,114 +759,5 @@ function ServerInventoryPage() {
         />
       )}
     </PageContainer>
-  );
-}
-
-/** No-servers illustration + primer. Unchanged from the original list view,
- *  now scoped to the Servers tab. */
-function EmptyState({
-  onAdd,
-  onAddThisMachine,
-  managed = false,
-}: {
-  onAdd: () => void;
-  managed?: boolean;
-  /** Present only on a server-host with host control on — offers registering the
-   *  box OpenShip runs on right from the empty state (#527). */
-  onAddThisMachine?: () => void;
-}) {
-  const { t } = useI18n();
-  return (
-    <div className="py-16 text-center">
-      <div className="relative mx-auto w-64 h-44 mb-8">
-        <svg className="absolute inset-0 w-full h-full" viewBox="0 0 260 180" fill="none">
-          {/* Stacked server card */}
-          <rect x="58" y="52" width="116" height="88" rx="14" fill="var(--th-sf-04)" />
-          <rect x="48" y="42" width="116" height="88" rx="14" fill="var(--th-sf-03)" stroke="var(--th-bd-subtle)" strokeWidth="1" />
-          <rect x="38" y="32" width="116" height="88" rx="14" fill="var(--th-card-bg)" stroke="var(--th-bd-default)" strokeWidth="1" />
-          {/* Rack units — one online (single success accent), the rest idle */}
-          <rect x="52" y="46" width="74" height="16" rx="4" fill="var(--th-on-05)" stroke="var(--th-on-10)" strokeWidth="0.8" />
-          <rect x="58" y="52" width="38" height="4" rx="2" fill="var(--th-on-12)" />
-          <circle cx="138" cy="54" r="3" fill="#22c55e" fillOpacity="0.7" />
-          <rect x="52" y="68" width="74" height="16" rx="4" fill="var(--th-on-04)" stroke="var(--th-on-08)" strokeWidth="0.8" />
-          <rect x="58" y="74" width="38" height="4" rx="2" fill="var(--th-on-10)" />
-          <circle cx="138" cy="76" r="3" fill="var(--th-on-16)" />
-          <rect x="52" y="90" width="74" height="16" rx="4" fill="var(--th-on-04)" stroke="var(--th-on-08)" strokeWidth="0.8" />
-          <rect x="58" y="96" width="38" height="4" rx="2" fill="var(--th-on-08)" />
-          <circle cx="138" cy="98" r="3" fill="var(--th-on-12)" />
-          {/* Dashed connector → add node */}
-          <path d="M154 86 Q 176 84 188 86" stroke="var(--th-on-16)" strokeWidth="1.5" strokeDasharray="3 3" fill="none" />
-          {/* Add-server node */}
-          <circle cx="210" cy="86" r="22" fill="var(--th-on-05)" />
-          <circle cx="210" cy="86" r="16" fill="var(--th-card-bg)" stroke="var(--th-on-20)" strokeWidth="2" strokeDasharray="4 3" />
-          <path d="M210 78v16M202 86h16" stroke="var(--th-on-40)" strokeWidth="2" strokeLinecap="round" />
-          {/* Decorative dots + sparkles */}
-          <circle cx="26" cy="58" r="4" fill="var(--th-on-10)" />
-          <circle cx="34" cy="146" r="6" fill="var(--th-on-06)" />
-          <circle cx="238" cy="40" r="3.5" fill="var(--th-on-12)" />
-          <circle cx="248" cy="132" r="4.5" fill="var(--th-on-06)" />
-          <path d="M22 104l2-4 2 4-4-2 4 0-4 2z" fill="var(--th-on-16)" />
-          <path d="M228 150l1.6-3.2 1.6 3.2-3.2-1.6 3.2 0-3.2 1.6z" fill="var(--th-on-12)" />
-        </svg>
-      </div>
-
-      <h3 className="text-2xl font-medium text-foreground/80 mb-2" style={{ letterSpacing: "-0.2px" }}>
-        {managed ? t.billing.workspaces.empty : t.servers.list.emptyTitle}
-      </h3>
-      <p className="text-sm text-muted-foreground/70 max-w-sm mx-auto mb-8 leading-relaxed">
-        {managed ? t.billing.workspaces.defaultHint : t.servers.list.emptyDescription}
-      </p>
-
-      <div className="flex flex-col sm:flex-row items-center justify-center gap-3 mb-10">
-        <button
-          onClick={onAdd}
-          className="inline-flex items-center gap-2 px-6 py-3 bg-primary text-primary-foreground text-sm font-medium rounded-xl hover:bg-primary/90 transition-all hover:shadow-lg hover:shadow-primary/25 hover:-translate-y-0.5"
-        >
-          <UiIcon name="plus" className="size-4" />
-          {managed ? t.billing.onboarding.choosePlan : t.servers.list.addFirstServer}
-        </button>
-        {onAddThisMachine && (
-          <button
-            onClick={onAddThisMachine}
-            className="inline-flex items-center gap-2 rounded-xl bg-muted/50 px-6 py-3 text-sm font-medium text-foreground transition-colors hover:bg-muted"
-          >
-            <UiIcon name="hard-drive" className="size-4" />
-            {t.servers.list.addThisMachine}
-          </button>
-        )}
-        <a
-          href={managed ? "https://openship.io/docs/guides/cloud-workspaces" : "https://openship.io/docs/guides/custom-servers"}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="inline-flex items-center gap-2 rounded-xl bg-muted/50 px-6 py-3 text-sm font-medium text-foreground transition-colors hover:bg-muted"
-        >
-          <UiIcon name="book" className="size-4" />
-          {t.servers.list.seeDocs}
-          <UiIcon name="external-link" className="size-3.5 opacity-60" />
-        </a>
-      </div>
-
-      {!managed && <div className="max-w-2xl mx-auto">
-        <p className="text-xs text-muted-foreground/60 uppercase tracking-wider mb-4">
-          {t.servers.list.whatGetsConfigured}
-        </p>
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-          {[
-            { label: t.servers.list.featContainer, desc: t.servers.list.featContainerDesc, Icon: "docker" as const },
-            { label: t.servers.list.featProxy, desc: t.servers.list.featProxyDesc, Icon: "globe" as const },
-            { label: t.servers.list.monitoring, desc: t.servers.list.monitoringDesc, Icon: "activity" as const },
-            { label: "Git", desc: t.servers.list.gitDesc, Icon: "git-branch" as const },
-          ].map((f) => (
-            <div key={f.label} className="bg-card border border-border/50 rounded-xl p-4 text-start">
-              <div className="w-8 h-8 rounded-lg bg-muted flex items-center justify-center mb-3">
-                <UiIcon name={f.Icon} className="size-4 text-muted-foreground" />
-              </div>
-              <p className="text-sm font-medium text-foreground">{f.label}</p>
-              <p className="text-xs text-muted-foreground mt-0.5">{f.desc}</p>
-            </div>
-          ))}
-        </div>
-      </div>}
-    </div>
   );
 }

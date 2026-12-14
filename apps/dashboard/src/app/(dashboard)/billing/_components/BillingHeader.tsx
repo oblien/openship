@@ -1,9 +1,15 @@
 "use client";
 
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { PageContainer } from "@/components/ui/PageContainer";
+import { Button } from "@/components/ui/button";
+import { BillingSupportLink } from "@/components/billing/BillingSupportLink";
 import { useI18n } from "@/components/i18n-provider";
 import { useOptionalCloudPurchase } from "@/components/billing/CloudPurchaseContext";
 
 export function BillingHeader({ children }: { children?: React.ReactNode }) {
+  const pathname = usePathname();
   const { t } = useI18n();
   const purchase = useOptionalCloudPurchase();
   const buyingServer = purchase?.tabs === "header";
@@ -27,9 +33,20 @@ export function BillingHeader({ children }: { children?: React.ReactNode }) {
             className="min-w-0 empty:hidden"
           />
         )}
-        {buyingServer && <div ref={purchase.setDetailsTarget} hidden={purchase.mode === "manage"} className="empty:hidden" />}
-        {purchase?.mode !== "manage" && children}
+        {buyingServer && <div ref={purchase.setDetailsTarget} hidden={purchase.mode !== "monthly"} className="empty:hidden" />}
+        {(!purchase || purchase.mode === "monthly") && children}
+        {pathname !== "/billing" && pathname !== "/billing/providers" && <Button variant="secondary" size="sm" asChild><Link href="/billing/providers">{t.billing.providerReports.title}</Link></Button>}
+        <BillingSupportLink />
       </div>
     </header>
+  );
+}
+
+export function BillingStatusPage({ children }: { children: React.ReactNode }) {
+  return (
+    <PageContainer className="space-y-6">
+      <BillingHeader />
+      {children}
+    </PageContainer>
   );
 }

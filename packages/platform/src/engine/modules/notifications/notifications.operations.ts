@@ -22,6 +22,7 @@ export const notificationsDependencies: NotificationDependencies = {
   resources: {
     updateChannel: service.updateChannel,
     testChannel: service.testChannel,
+    authorizeX: service.authorizeXChannel,
     removeChannel: service.deleteChannel,
     removeSubscription: service.deleteSubscription,
     markSeen: service.markSeen,

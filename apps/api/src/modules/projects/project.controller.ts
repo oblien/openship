@@ -1,3 +1,4 @@
+import { readOptionalJsonBody } from "../../lib/request-body";
 import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
 import { getPlatformKernel } from "@repo/platform/engine/lib/platform";
 import { operationContext, applyOperationContext } from "../../lib/operation-context";
@@ -137,7 +138,6 @@ export async function update(c: Context) {
  * row only drops after remote cleanup; FK CASCADE handles dependents.
  */
 export async function remove(c: Context) {
-  const raw = await c.req.text();
   const options = parseProjectDeleteOptions(
     {
       force: c.req.query("force"),
@@ -145,8 +145,9 @@ export async function remove(c: Context) {
       orphan: c.req.query("orphan"),
       wipeVolumes: c.req.query("wipeVolumes"),
       recordOnly: c.req.query("recordOnly"),
+      deleteDnsRecords: c.req.query("deleteDnsRecords"),
     },
-    raw.trim() ? JSON.parse(raw) : undefined,
+    await readOptionalJsonBody(c),
   );
   const result = await getPlatformKernel().projects.remove(
     operationContext(c),
@@ -178,6 +179,18 @@ export async function clearBuildCache(c: Context) {
 
 // ─── Environment variables ───────────────────────────────────────────────────
 
+export async function externalSecretOptions(c: Context) {
+  const result = await getPlatformKernel().projects.externalSecretOptions(operationContext(c), param(c, "id"), c.req.query() as import("@repo/contracts").ExternalSecretScope);
+  applyOperationContext(c, result.context);
+  return c.json({ data: result.data });
+}
+
+export async function linkExternalSecret(c: Context) {
+  const result = await getPlatformKernel().projects.linkExternalSecret(operationContext(c), param(c, "id"), await c.req.json());
+  applyOperationContext(c, result.context);
+  return c.json({ data: result.data });
+}
+
 export async function listEnvVars(c: Context) {
   const result = await getPlatformKernel().projects.listEnvVars(
     operationContext(c),
@@ -196,6 +209,16 @@ export async function mergeEnvVars(c: Context) {
   );
   applyOperationContext(c, result.context);
   return c.json(result.data);
+}
+
+export async function revealEnv(c: Context) {
+  const result = await getPlatformKernel().projects.revealEnv(
+    operationContext(c),
+    param(c, "id"),
+    await c.req.json(),
+  );
+  applyOperationContext(c, result.context);
+  return c.json({ success: true, environment: result.data });
 }
 
 export async function migrateCommandEnvironment(c: Context) {
@@ -388,7 +411,7 @@ async function clusterResourceStream(c: Context, kind: "database" | "volume") {
           event: "error",
           data: JSON.stringify({
             type: "error",
-            error: error instanceof Error ? error.message : "Live status disconnected",
+            error: error instanceof AppError && error.statusCode < 500 ? error.message : "Live status disconnected",
           }),
         });
     } finally {

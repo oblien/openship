@@ -29,7 +29,7 @@ import {
   type ServerLogsInput,
   type ProjectRuntimeLogsInput,
 } from "@repo/contracts";
-import type { Authorization } from "./authorization";
+import { FILTERED_PROJECT_LIST, type Authorization } from "./authorization";
 import type { ExecutionContext } from "./context";
 import type { OperationResult } from "./deployments";
 import { createResourceOperations, type ResourceServices } from "./resource-operations";
@@ -232,12 +232,7 @@ export function createProjectOperations(
       }
     },
     async getHome(ctx) {
-      const context = await authorization.authorize(ctx, {
-        resourceType: "project",
-        resourceId: "*",
-        action: "read",
-        scope: "list",
-      });
+      const context = await authorization.authorize(ctx, FILTERED_PROJECT_LIST);
       const home = resources().home;
       if (!home)
         throw new AppError("Project overview is not configured", 501, "CAPABILITY_UNAVAILABLE");
@@ -360,12 +355,7 @@ export function createProjectOperations(
     },
     async list(ctx, value = {}) {
       const input = parseInput(ListProjectsSchema, value);
-      const context = await authorization.authorize(ctx, {
-        resourceType: "project",
-        resourceId: "*",
-        action: "read",
-        scope: "list",
-      });
+      const context = await authorization.authorize(ctx, FILTERED_PROJECT_LIST);
       const result = await resources().list(context, input);
       return {
         context,

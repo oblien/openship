@@ -1,4 +1,5 @@
 import { savedOffer as subscriptionOffer, savedMetadata as subscriptionMetadata } from "../../helpers/saved-cloud-offer";
+import { providerBillingFixture } from "../../helpers/oblien-vm-billing";
 import capacityCatalog from "../../fixtures/oblien-capacity-catalog.json";
 import { monthlyCloudBilling } from "../../helpers/monthly-cloud-offer";
 import managedTransfer from "../../fixtures/oblien-managed-transfer.json";
@@ -41,6 +42,7 @@ vi.mock("@repo/platform/engine/lib/oblien-client", () => ({
     assertResellerSupport: provider.support,
     assertMonthlyCapacitySupport: provider.monthlySupport,
     getCheckout: provider.checkoutStatus,
+    getPendingCapacityCheckout: async () => ({ pendingCheckout: null }),
     getCatalog: provider.catalog,
     getEntitlement: provider.entitlement,
     getBalance: provider.balance,
@@ -60,7 +62,7 @@ vi.mock("@repo/platform/engine/lib/oblien-client", () => ({
     }),
   }),
   getOblienClient: () => ({
-    workspaces: { getQuota: provider.quota, get: provider.workspace },
+    vms: { getQuota: provider.quota, get: provider.workspace },
     namespaces: {
       ensure: provider.namespaces,
       get: provider.resourceRead,
@@ -140,7 +142,7 @@ beforeEach(() => {
     provider.limits.set(slug, resource_limits);
     return { data: { id: slug, slug, resource_limits } };
   });
-  provider.checkoutStatus.mockResolvedValue({ checkout: { status: "open", fulfilled: false } });
+  provider.checkoutStatus.mockResolvedValue({ checkout: { status: "open", paymentStatus: "unpaid", fulfilled: false } });
   provider.checkout.mockResolvedValue({ success: true, url: "https://checkout.stripe.com/private-session", checkoutId: "cs_test" });
   provider.entitlement.mockImplementation(async (namespace) => ({
     success: true, namespace, tierId: provider.subscriptions.get(namespace)?.tierId ?? null, status: provider.subscriptions.has(namespace) ? "active" : "credit_exhausted",
@@ -192,8 +194,12 @@ describe("billing through the same SDK and HTTP application operations", () => {
     // Exercise the actual SDK/validator before the shared application operation;
     // a mock entitlement alone missed the provider's newly included transfer.
     const billing = new OblienBillingApi({ clientId: "test-id", clientSecret: "test-secret",
-      fetch: (async url => Response.json(new URL(String(url)).pathname === "/billing/balance"
-        ? monthly.balance : monthly.entitlement)) as typeof fetch });
+      fetch: (async url => {
+        const { pathname } = new URL(String(url));
+        if (pathname === "/v2/billing/balance") return Response.json(providerBillingFixture(monthly.balance));
+        if (pathname === "/v2/billing/entitlement") return Response.json(providerBillingFixture(monthly.entitlement));
+        throw new Error(`Unexpected billing path ${pathname}`);
+      }) as typeof fetch });
     provider.subscriptions.set(selected.namespace!, monthly.subscription);
     provider.entitlement.mockImplementation(async namespace => namespace === selected.namespace
       ? billing.getEntitlement(namespace) : { success: true, namespace, tierId: null, status: "credit_exhausted",
@@ -267,13 +273,13 @@ describe("billing through the same SDK and HTTP application operations", () => {
       data: {
         slug,
         effective_resource_limits: {
-          max_workspaces: 12,
+          max_vms: 12,
           max_total_vcpus: 8,
           max_total_ram_mb: 16384,
           max_total_disk_gb: 256,
         },
         allocated_resource_usage: {
-          workspaces: 0,
+          vms: 0,
           vcpus: 0,
           ram_mb: 0,
           disk_gb: 0,
@@ -612,6 +618,65 @@ describe("billing through the same SDK and HTTP application operations", () => {
     }
   });
 
+  describe("organization checkout admission", () => {
+    async function setup() {
+      const owner = await seedOwner();
+      const first = await billingWorkspace(owner);
+      const second = await repos.cloudWorkspace.create({ organizationId: owner.orgId, name: "Staging" });
+      const { native, remote } = await clients(owner);
+      const plan = { planTierId: "starter", interval: "monthly" } as const;
+      return {
+        first,
+        second,
+        remote,
+        buyFirst: () => native.createSubscription({ ...plan, workspaceId: first.id, idempotencyKey: "checkout-production" }),
+        buySecond: () => remote.createSubscription({ ...plan, workspaceId: second.id, idempotencyKey: "checkout-staging" }),
+      };
+    }
+
+    it("admits only one of two concurrent purchases across the SDK and HTTP", async () => {
+      const { buyFirst, buySecond, remote } = await setup();
+      const outcomes = await Promise.allSettled([buyFirst(), buySecond()]);
+      expect(outcomes.map(result => result.status).sort()).toEqual(["fulfilled", "rejected"]);
+      expect(outcomes.find(result => result.status === "rejected")).toMatchObject({
+        reason: { code: "CLOUD_ORGANIZATION_CHECKOUT_PENDING" },
+      });
+      expect(provider.checkout).toHaveBeenCalledOnce();
+      const { items } = await remote.listCheckouts();
+      expect(items).toHaveLength(1);
+      expect(items[0]).toMatchObject({ checkoutId: "cs_test", state: "open" });
+    });
+
+    it.each([
+      { status: "expired", fulfilled: false },
+      { status: "complete", fulfilled: true },
+    ])("allows another purchase after $status without modifying the earlier receipt", async (checkout) => {
+      const { first, buyFirst, buySecond } = await setup();
+      await buyFirst();
+      const receipt = (await repos.cloudWorkspace.findById(first.id))!.pendingCheckouts;
+      provider.checkoutStatus.mockResolvedValueOnce({ checkout });
+      await expect(buySecond()).resolves.toHaveProperty("checkoutUrl");
+      expect(provider.checkoutStatus).toHaveBeenCalledWith(first.namespace, "cs_test");
+      expect((await repos.cloudWorkspace.findById(first.id))!.pendingCheckouts).toEqual(receipt);
+    });
+
+    it.each(["unavailable", "processing", "unconfirmed"])("keeps the %s receipt in recovery without replaying it", async (state) => {
+      const { first, second, buyFirst, buySecond, remote } = await setup();
+      if (state === "unconfirmed") {
+        provider.checkout.mockRejectedValueOnce(new Error("Lost response"));
+        await expect(buyFirst()).rejects.toThrow();
+      } else {
+        await buyFirst();
+        if (state === "unavailable") provider.checkoutStatus.mockRejectedValue(new Error("Provider unavailable"));
+        else provider.checkoutStatus.mockResolvedValue({ checkout: { status: "complete", fulfilled: false } });
+      }
+      await expect(buySecond()).rejects.toMatchObject({ code: "CLOUD_ORGANIZATION_CHECKOUT_PENDING" });
+      expect((await repos.cloudWorkspace.findById(second.id))!.namespace).toBeNull();
+      expect((await remote.listCheckouts()).items).toMatchObject([{ server: { id: first.id }, state }]);
+      expect(provider.checkout).toHaveBeenCalledOnce();
+    });
+  });
+
   it("still refuses checkout when the customer's subscription cannot be verified", async () => {
     provider.subscription.mockRejectedValue(new AppError("Namespace subscription unavailable", 503, "OBLIEN_BILLING_UNAVAILABLE"));
     const c = await clients(await seedOwner());
@@ -727,6 +792,26 @@ describe("billing through the same SDK and HTTP application operations", () => {
       expect((await client.getState()).billing.enabled).toBe(false);
     }
     expect(provider.checkout).not.toHaveBeenCalled();
+    expect(provider.checkout).not.toHaveBeenCalled();
+  });
+
+  it("accepts empty request streams for optional billing actions", async () => {
+    const owner = await seedOwner(), c = await clients(owner);
+    await c.native.getState();
+    const namespace = (await billingWorkspace(owner)).namespace!;
+    provider.subscriptions.set(namespace, {
+      tierId: "hobby", status: "active", billingInterval: "yearly", periodStart: "2026-09-01T00:00:00Z", periodEnd: "2027-09-01T00:00:00Z",
+      cancelAtPeriodEnd: false, canceledAt: null,
+    });
+    for (const endpoint of ["portal", "cancel", "resume"]) {
+      const response = await app.request(`/api/billing/${endpoint}`, {
+        method: "POST", headers: { Authorization: `Bearer ${owner.token}`, "X-Organization-Id": owner.orgId }, body: "",
+      });
+      expect(response.status).toBe(200);
+    }
+    expect(provider.portal).toHaveBeenCalledWith(expect.objectContaining({ namespace }));
+    expect(provider.cancel).toHaveBeenCalledWith(namespace);
+    expect(provider.resume).toHaveBeenCalledWith(namespace);
     expect(provider.checkout).not.toHaveBeenCalled();
   });
 

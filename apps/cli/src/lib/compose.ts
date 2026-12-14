@@ -31,6 +31,7 @@ import { dirname, join, relative, resolve } from "node:path";
 
 import {
   LocalExecutor,
+  recordComponentImage,
   DEFAULT_DOCKER_SOCKET_PATH,
   EDGE_CONTAINER_MOUNTS,
   EDGE_HOST_STATE_DIR,
@@ -55,9 +56,12 @@ import {
 import {
   COMPOSE_DIR,
   COMPOSE_ENV_FILE as ENV_FILE,
+  BUILD_FILE,
+  fromOurComposeFile,
   COMPOSE_FILE,
   readComposeEnvFile,
 } from "./compose-env";
+import { RELEASE_SERVICES, recoverInterruptedUpdate, withUpdateRecovery, type Rollback } from "./compose-recovery";
 import { OS_DIR } from "./paths";
 import {
   DEFAULT_API_PORT,
@@ -179,8 +183,12 @@ export function renderComposeYaml(): string {
 declare const __CLI_VERSION__: string;
 
 const INSTALL_METHOD_FILE = join(OS_DIR, "install-method");
-/** From-source override: BUILDs api/dashboard/edge instead of pulling them. */
-const BUILD_FILE = join(COMPOSE_DIR, "docker-compose.build.yml");
+/**
+ * Operator-owned override, never written by the CLI. `docker-compose.yml` is
+ * regenerated on every run, so anything an operator customises (extra volumes,
+ * env) can only live here. Layered last so it wins over the generated files.
+ */
+const USER_OVERRIDE_FILE = join(COMPOSE_DIR, "docker-compose.override.yml");
 /** The `.env` this run replaced. See writeEnvFile — recovery for #488. */
 const ENV_BACKUP_FILE = join(COMPOSE_DIR, ".env.bak");
 const ENV_TMP_FILE = join(COMPOSE_DIR, ".env.tmp");
@@ -199,7 +207,7 @@ const BUILT_SERVICES = [
  * read only credentials, which `keepSecret` never rotates, and recreating them
  * for an unrelated config change is downtime for nothing.
  */
-const ENV_CONSUMING_SERVICES = ["api", "dashboard", "edge"] as const;
+const ENV_CONSUMING_SERVICES = RELEASE_SERVICES;
 
 export type InstallMethod = "compose" | "bare";
 
@@ -626,10 +634,10 @@ ${edgeVolumeYaml("      ")}
     depends_on:
       api: { condition: service_healthy }
     healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:'+process.env.PORT+'/',{redirect:'manual'}).then(r=>process.exit(r.status<500?0:1)).catch(()=>process.exit(1))"]
-      interval: 5s
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:'+process.env.PORT+'/login',{redirect:'manual'}).then(async r=>{await r.arrayBuffer();process.exit(r.status===200?0:1)}).catch(()=>process.exit(1))"]
+      interval: 15s
       timeout: 5s
-      retries: 24
+      retries: 8
       start_period: 20s
 
   edge:
@@ -2218,11 +2226,6 @@ function psSweep(): PsRow[] {
   return parsePsSweep(psSweepRaw() ?? "");
 }
 
-/** Was this container created from the compose file we generate? */
-function fromOurComposeFile(row: { configFiles: string }): boolean {
-  return row.configFiles.split(",").some((f) => f.trim() === COMPOSE_FILE);
-}
-
 /**
  * Containers from a PREVIOUS run of this same compose file that are now orphaned
  * under a different project name.
@@ -3187,8 +3190,7 @@ function writeEnvFile(rendered: string, before: string): void {
   renameSync(ENV_TMP_FILE, ENV_FILE);
 }
 
-/** `.env` keys whose VALUE must never be printed. Suffix-matched so a key added
- *  to renderEnv later is masked by default rather than leaked by omission. */
+/** Managed `.env` secret keys. Operator-set values are always hidden in the preview. */
 const SECRET_ENV_KEY = /(PASSWORD|SECRET|TOKEN|HMAC_KEY)$/;
 
 /**
@@ -3208,7 +3210,7 @@ export interface ComposePlan {
   buildFile?: string;
   /** The compose file that would be written, verbatim. */
   yaml: string;
-  /** The `.env` that would be written, with secret values masked. */
+  /** The `.env` that would be written, with managed secrets and operator-set values masked. */
   settings: Array<{ key: string; value: string }>;
   /** Secret keys this run would GENERATE (absent from the current `.env`). */
   newSecrets: string[];
@@ -3241,13 +3243,18 @@ export function composePlan(opts: ComposeUpOpts): ComposePlan {
   const settings: Array<{ key: string; value: string }> = [];
   const newSecrets: string[] = [];
   const pgData = resolvePgData(prev);
-  const rendered = renderEnvAndCarried(
+  const { text: rendered, carried } = renderEnvAndCarried(
     opts, hostChannel, cfg, prev, pgData.path ?? "<unresolved>",
-  ).text;
+  );
+  const operatorKeys = new Set(carried);
   for (const line of rendered.split("\n")) {
     const at = line.indexOf("=");
     if (at < 1 || line.startsWith("#")) continue;
     const key = line.slice(0, at);
+    if (operatorKeys.has(key)) {
+      settings.push({ key, value: "<preserved>" });
+      continue;
+    }
     const value = line.slice(at + 1);
     if (!SECRET_ENV_KEY.test(key)) {
       settings.push({ key, value });
@@ -3293,10 +3300,19 @@ function dbVolumeExists(project: string): boolean {
   );
 }
 
-/** Run `docker compose <args>` in the compose dir, inheriting stdio. */
-function compose(args: string[], opts?: { quiet?: boolean; withBuildOverride?: boolean }): number {
+/** The `-f` flags for a compose run: generated file, optional build override,
+ *  then the operator's own override when one exists. */
+export function composeFileFlags(opts?: { withBuildOverride?: boolean }): string[] {
   const files = ["-f", COMPOSE_FILE];
   if (opts?.withBuildOverride) files.push("-f", BUILD_FILE);
+  if (existsSync(USER_OVERRIDE_FILE)) files.push("-f", USER_OVERRIDE_FILE);
+  return files;
+}
+
+/** Run `docker compose <args>` in the compose dir, inheriting stdio. */
+function compose(args: string[], opts?: { quiet?: boolean; withBuildOverride?: boolean; recoveryFile?: string }): number {
+  const files = composeFileFlags(opts);
+  if (opts?.recoveryFile) files.push("-f", opts.recoveryFile);
   const r = spawnSync("docker", ["compose", ...files, ...args], {
     cwd: COMPOSE_DIR,
     stdio: opts?.quiet ? "ignore" : "inherit",
@@ -3471,6 +3487,7 @@ function isRootlessDocker(): boolean {
  */
 export async function composeUp(
   opts: ComposeUpOpts,
+  beforeReplace?: () => boolean,
 ): Promise<{ ok: boolean; apiPort: string; dashPort: string; refused?: boolean }> {
   // #486 gate for callers that DON'T prefetch (openship update → composeUpdate). The
   // prefetch path already checked and set alreadyFetched, so it's skipped there. Runs
@@ -3519,8 +3536,11 @@ export async function composeUp(
   // the host and outlives the container. Compose never carried anything, so it never
   // ran this; the file was created by some earlier path and then poisoned every
   // `openship up` after it. Sanitize what we're about to mount, every start.
-  const up = (extra: { withBuildOverride?: boolean } = {}) =>
-    compose(
+  const up = (extra: { withBuildOverride?: boolean } = {}) => {
+    // Pulling new dependency tags must not replace running Postgres or Redis.
+    // A stopped install still needs Compose to start its dependencies.
+    const storageRunning = beforeReplace?.();
+    return compose(
       shouldRecreate
         ? [
             "up",
@@ -3528,11 +3548,13 @@ export async function composeUp(
             "--force-recreate",
             // An explicit update is not applied until the replacements are ready.
             ...(opts.forceRecreate ? ["--wait", "--wait-timeout", "180"] : []),
+            ...(storageRunning ? ["--no-deps"] : []),
             ...ENV_CONSUMING_SERVICES,
           ]
         : ["up", "-d"],
       extra,
     );
+  };
 
   // A previous stack under a different project name would still hold :80/:443
   // (host-networked edge) and 4000/3001, leaving the new edge in a bind() crash
@@ -3674,6 +3696,15 @@ export function composeUninstall(opts: { removeImages?: boolean } = {}): {
   return { ok, removedImages };
 }
 
+const rollbackCompose: Rollback = (recoveryFile, withBuildOverride, services) => compose(
+  ["up", "-d", "--no-build", "--pull", "never", "--no-deps", "--wait", "--wait-timeout", "180", ...services],
+  { recoveryFile, withBuildOverride },
+) === 0;
+
+export function recoverComposeUpdate() {
+  return recoverInterruptedUpdate(composeProjectName(readEnvFile()), rollbackCompose);
+}
+
 /**
  * `openship update` (compose): the WHOLE update, so nothing has to be run after it.
  *
@@ -3693,8 +3724,30 @@ export async function composeUpdate(
   version?: string,
 ): Promise<{ applied: boolean; refused: boolean }> {
   if (!existsSync(COMPOSE_FILE)) return { applied: false, refused: false };
-  const r = await composeUp({ forceRecreate: true, ...(version ? { version } : {}) });
-  return { applied: r.ok, refused: !!r.refused };
+  const project = composeProjectName(readEnvFile());
+  const result = await withUpdateRecovery(
+    project,
+    async (beforeReplace) => {
+      await recordComposeComponentImages(project);
+      return composeUp({ forceRecreate: true, ...(version ? { version } : {}) }, beforeReplace);
+    },
+    rollbackCompose,
+  );
+  if (result.ok) await recordComposeComponentImages(project);
+  return { applied: result.ok, refused: !!result.refused };
+}
+
+/** Only the release components in this Compose project can create retirement receipts. */
+async function recordComposeComponentImages(project: string): Promise<void> {
+  const result = spawnSync("docker", ["ps", "--filter", `label=com.docker.compose.project=${project}`,
+    "--format", '{{.ID}} {{.Label "com.docker.compose.service"}}'], { encoding: "utf8", timeout: 5_000 });
+  if (result.status !== 0 || !result.stdout) return;
+  const executor = new LocalExecutor();
+  for (const line of result.stdout.trim().split("\n")) {
+    const [id, service] = line.split(" ");
+    if (id && /^[a-f0-9]{12,64}$/.test(id) && (service === "api" || service === "dashboard" || service === "edge"))
+      await recordComponentImage(executor, service, id);
+  }
 }
 
 export function composePs(): number {

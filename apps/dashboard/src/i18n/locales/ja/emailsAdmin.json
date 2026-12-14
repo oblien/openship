@@ -136,6 +136,9 @@
     "dnsHint": "プロバイダーの送信ホップレコードが「DNS」タブに表示されるようになりました。完全な到達率を確保するために公開して検証してください。"
   },
   "overview": {
+    "calendarContacts": "カレンダーと連絡先",
+    "calendarContactsDesc": "Radicale でお使いのアプリのカレンダーと連絡先を同期できます。上記の IMAP ホスト名と既存のメールアカウントを使用します。",
+    "calendarContactsSetup": "Radicale を設定",
     "mailServer": "メールサーバー",
     "protocolDetails": "プロトコルの詳細 →",
     "hostname": "ホスト名",
@@ -166,7 +169,7 @@
     "addMailbox": "メールボックスを追加",
     "addDomain": "ドメインを追加",
     "reviewDns": "DNS レコードを確認",
-    "legacyWebmail": "旧バージョンの Openship によってデプロイされました — リリースとともに更新される Web メールアプリに置き換えることができます。",
+    "legacyWebmail": "旧バージョンの OpenShip によってデプロイされました — リリースとともに更新される Web メールアプリに置き換えることができます。",
     "upgradeWebmail": "Web メールを置き換える"
   },
   "webmail": {
@@ -187,7 +190,7 @@
   },
   "domains": {
     "heading": "ドメイン",
-    "description": "各行はメール VPS 上の vmail.domain の 1 行に対応します。追加ドメインは、その MX レコードがここを指すようになるとメールを受け付けます。",
+    "description": "独自ドメインのアドレスでメールを受信できます。",
     "addDomain": "ドメインを追加",
     "editAction": "編集",
     "deleteAction": "削除",
@@ -210,7 +213,7 @@
     "loadFailed": "ドメインの読み込みに失敗しました",
     "create": {
       "title": "ドメインを追加",
-      "description": "メール VPS 上の vmail.domain に新しいエントリを追加します。このドメインでメールを送信する前に、MX レコードがメールサーバーを指していることを確認してください。",
+      "description": "メールに使用するドメインを追加してください。",
       "submit": "ドメインを作成",
       "submitting": "作成中…",
       "domainLabel": "ドメイン",
@@ -276,7 +279,7 @@
   },
   "mailboxes": {
     "heading": "メールボックス",
-    "description": "各行はメールサーバー上の IMAP/SMTP アカウントです。パスワードは保存前に doveadm SSHA512 でハッシュ化されます。",
+    "description": "メールの送受信に使うアドレスを管理します。",
     "addMailbox": "メールボックスを追加",
     "domainLabel": "ドメイン",
     "loading": "読み込み中…",
@@ -296,18 +299,21 @@
     "rotateSubmitting": "修復中…",
     "rotateFailed": "プラットフォームメールボックスを修復できませんでした",
     "rotateNote": "ユーザーメールボックスと保存済みメッセージは変更されません。",
+    "readOnlyServer": "このメールサーバーは読み取り専用です。メールボックスの管理には OpenShip Mail ワーカーが必要です。",
+    "manageAction": "管理",
+    "changePassword": "パスワードを変更",
     "editAction": "編集",
     "deleteAction": "削除",
     "loadDomainsFailed": "ドメインの読み込みに失敗しました",
     "loadFailed": "メールボックスの読み込みに失敗しました",
     "emptyTitle": "メールボックスがまだありません",
-    "emptyDesc": "{domain} の最初のメールボックスを作成しましょう。パスワードは doveadm SSHA512 でハッシュ化され、ディスクにはハッシュのみが保存されます。",
+    "emptyDesc": "{domain} の最初のメールボックスを作成しましょう。パスワードは SSHA512 でハッシュ化され、ディスクにはハッシュのみが保存されます。",
     "create": {
       "title": "新しいメールボックス · {domain}",
-      "description": "メールサーバー上に IMAP/SMTP アカウントを作成します。パスワードは VPS 上で doveadm SSHA512 によりハッシュ化され、ハッシュのみが保存されます。",
+      "description": "メールボックスのアドレスとパスワードを設定してください。",
       "submit": "メールボックスを作成",
       "submitting": "作成中…",
-      "localPartLabel": "ローカル部分",
+      "localPartLabel": "メールアドレス",
       "localPartHint": "@ より前の部分です。小文字の英数字を使用してください。",
       "fullNameLabel": "氏名",
       "fullNameHint": "メールクライアントに表示される表示名です。任意。",
@@ -335,13 +341,13 @@
     },
     "deleteForm": {
       "title": "{username} を削除しますか?",
-      "descHard": "ハード削除: DB の行とディスク上の Maildir の両方を削除します。元に戻せません。",
-      "descSoft": "ソフト削除: active = 0 に設定し、vmail.deleted_mailboxes に行を挿入します。メールサーバーのクリーンアップ cron が後でそれを処理します。それまで Maildir はディスク上に残ります。",
-      "submitHard": "メールボックスをハード削除",
-      "submitSoft": "メールボックスをソフト削除",
+      "descHard": "メールボックスとすべてのメッセージが完全に削除されます。",
+      "descSoft": "ログインとメールの受信は直ちに停止します。保存済みのメールは、サーバーがクリーンアップを実行するまで保持されます。",
+      "submitHard": "完全に削除",
+      "submitSoft": "メールボックスを削除",
       "submitting": "削除中…",
-      "hardDeleteLabel": "ハード削除",
-      "hardDeleteDesc": "DB の行と Maildir ファイルをただちに削除します。元に戻せません。",
+      "hardDeleteLabel": "保存済みのメッセージを今すぐ削除",
+      "hardDeleteDesc": "メールボックスとそのメッセージをサーバーから完全に削除します。",
       "postmasterNote": "ポストマスターのメールボックスはハード削除から保護されています - ソフト削除のみ利用可能で、メールサーバーのブートストラップアカウントは維持されます。"
     }
   },
@@ -360,7 +366,7 @@
     "dnsEmpty": "DNS レコードがまだ登録されていません。インストールウィザードを完了するとスキャンに反映されます。",
     "reachability": {
       "title": "公開メールポート",
-      "desc": "ローカルのリスナーを確認し、Openship コントロールプレーンから公開メールアドレスへ接続します。",
+      "desc": "ローカルのリスナーを確認し、OpenShip コントロールプレーンから公開メールアドレスへ接続します。",
       "descFor": "ローカルのリスナーと {hostname}（{address}）への外部アクセスを確認します。",
       "remediation": "サーバーは待ち受けていますが、1つ以上の公開ポートに接続できません。ホストのファイアウォールとプロバイダーのファイアウォール／セキュリティグループ／NSG の両方で TCP 25、465、587、993 を許可してください。",
       "reachableHint": "ホストで待ち受けており、コントロールプレーンから接続できます。",
@@ -516,7 +522,7 @@
     "accountsTitle": "アカウント、ドメイン、エイリアス",
     "accountsDesc": "メールボックス (パスワードハッシュを含む)、ドメイン、エイリアス — vmail データベースです。",
     "messageTitle": "メールボックスのメッセージデータ",
-    "messageDesc": "保存されているすべてのメール (/var/vmail の maildir)。サイズが大きくなることがあります。",
+    "messageDesc": "メール、フォルダー、キュー、隔離データ。コピー中は配信とIMAPが一時停止します。",
     "keysTitle": "DKIM 鍵とシークレット",
     "keysDesc": "DKIM 鍵 + 設定 + mail-state.json。リストア時に DKIM を有効なまま保ちます - ただしアーカイブには秘密鍵とシークレットが含まれることになります。",
     "keysWarning": "バックアップにはパスワードハッシュ、DKIM 秘密鍵、平文のシークレットが含まれます。保存先は非公開に保ってください。",
@@ -738,7 +744,7 @@
     "renewing": "更新中…",
     "autoRenew": "自動更新",
     "autoRenewHint": "有効期限前に更新し、メールサービスを再読み込みします。",
-    "desktopHint": "自動更新には Openship を起動したままにしてください。",
+    "desktopHint": "自動更新には OpenShip を起動したままにしてください。",
     "jobDisabled": "共通の SSL 更新ジョブが無効です。",
     "manageJob": "更新ジョブを開く",
     "failed": "メール証明書を更新できませんでした。",
@@ -784,7 +790,8 @@
       "localPartLabel": "ローカル部",
       "localPartHint": "@ の前の部分。小文字の英数字。",
       "destinationLabel": "転送先",
-      "destinationHint": "有効なメールアドレス（このサーバー上のメールボックス、または Gmail などの外部アドレス）。"
+      "destinationHint": "有効なメールアドレス（このサーバー上のメールボックス、または Gmail などの外部アドレス）。",
+      "senderNote": "エイリアスから送信するには、直接の転送先メールボックスでログインしてください。外部への転送とキャッチオールは受信専用です。最新のメールエンジンが必要です。"
     },
     "deleteForm": {
       "title": "このエイリアスを削除しますか？",
@@ -797,5 +804,29 @@
       "mailboxConflict": "{address} は実際のメールボックスです。ここにエイリアスを作成するとそのメールがリダイレクトされます。代わりにメールボックスを編集または削除してください。",
       "alreadyExists": "その転送設定は既に存在します。"
     }
+  },
+  "fail2ban": {
+    "manage": "ブロックを管理",
+    "title": "Fail2ban のブロック",
+    "description": "このメールサーバーでブロックされたアドレスを確認し、アクセスを管理します。",
+    "checkedAt": "最終確認 {time}",
+    "failed": "Fail2ban の状態を取得できません。",
+    "stale": "最後に取得できた情報を表示しています。変更する前に更新してください。",
+    "completed": "リクエストが完了しました。",
+    "emptyJails": "有効な Jail はありません。",
+    "emptyBans": "この Jail で現在ブロックされているアドレスはありません。",
+    "banned": "現在のブロック数",
+    "failedNow": "現在の失敗数",
+    "totalBans": "累計ブロック数",
+    "readOnly": "ブロックを確認できます。管理にはメール管理者の権限が必要です。",
+    "ban": "IP をブロック",
+    "unban": "解除",
+    "jail": "Jail",
+    "chooseJail": "Jail を選択",
+    "address": "IP アドレス",
+    "banHint": "IPv4 または IPv6 アドレスを指定してください。自分のアドレスをブロックするとメールにアクセスできなくなる場合があります。",
+    "reviewBan": "ブロックを確認",
+    "banReview": "{jail} で {ip} をブロックしますか？",
+    "unbanReview": "{jail} の {ip} のブロックを解除しますか？"
   }
 }

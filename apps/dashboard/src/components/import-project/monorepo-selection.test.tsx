@@ -16,6 +16,7 @@ import { MonorepoDomains } from "./MonorepoDomains";
 import { RepositoryAppPicker } from "./RepositoryAppPicker";
 vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 const api = vi.hoisted(() => ({ tree: vi.fn(), prepare: vi.fn() }));
+vi.mock("@/lib/api/git", () => ({ gitApi: () => ({ getRepoTree: api.tree }), gitSourcesChangedEvent: (provider: string) => `openship:${provider}-sources-changed` }));
 vi.mock("@/lib/api/github", () => ({ githubApi: { getRepoTree: api.tree } }));
 vi.mock("@/lib/api/deploy", () => ({ deployApi: { prepare: api.prepare } }));
 vi.mock("@/components/i18n-provider", () => ({
@@ -65,6 +66,7 @@ function Harness({
     owner: "acme",
     repo: "repo",
     branch: "main",
+    serverId: "server-pat-host",
     projectName: "repo",
     projectType: "monorepo",
     serviceDeploymentMode: "services",
@@ -176,12 +178,14 @@ describe("monorepo selection UI", () => {
     api.prepare.mockResolvedValue({ ...scan, projectType: "app", rootDirectory: "custom" });
     const add = vi.fn();
     await render(<RepositoryAppPicker onClose={() => {}} onAdd={add} />);
+    expect(api.tree).toHaveBeenCalledWith("acme", "repo", "main", "server-pat-host");
     await click("custom");
     await click("Inspect folder");
     expect(api.prepare).toHaveBeenCalledWith({
       owner: "acme",
       repo: "repo",
       branch: "main",
+      serverId: "server-pat-host",
       rootDirectory: "custom",
     });
     expect(add).not.toHaveBeenCalled();

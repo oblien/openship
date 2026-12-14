@@ -2,8 +2,10 @@ import { repos } from "@repo/db";
 import { ProjectControlSchemas } from "@repo/contracts";
 import { presentProject, type ProjectDependencies } from "../../../projects";
 import type { ResourceServices } from "../../../resource-operations";
+import { assertDirectRuntimeAccess } from "../deployments/runtime-access";
 import { authorization } from "../../lib/authorization";
 import { encrypt } from "../../lib/encryption";
+import { parseRevealKeys, pickRevealed } from "../../lib/env-reveal";
 import { assertResourceInOrg } from "../../lib/resource-access";
 import { createProjectLifecycleOperations } from "./project-lifecycle.operations";
 import { createProjectGitOperations } from "./project-git.operations";
@@ -85,6 +87,14 @@ export function createProjectControls(
       });
       return data;
     },
+    async externalSecretOptions(ctx, id, input) {
+      return (await import("../external-secrets/links")).externalSecretOptions(ctx, id, input);
+    },
+    async linkExternalSecret(ctx, id, input) {
+      const result = await (await import("../external-secrets/links")).linkExternalSecret(ctx, id, input);
+      updated(ctx, id, { action: input.reference ? "envVars.link" : "envVars.unlink", key: input.key, environment: input.environment, serviceId: input.serviceId ?? null });
+      return result;
+    },
     async listEnvVars(ctx, id, input) {
       return (await service()).listEnvVars(id, ctx.organizationId, input?.environment);
     },
@@ -98,6 +108,20 @@ export function createProjectControls(
         deletedNames: input.deletes,
       });
       return data;
+    },
+    async revealEnv(ctx, id, input) {
+      const keys = parseRevealKeys(input.keys);
+      const stored = await (
+        await service()
+      ).revealEnvVars(id, ctx.organizationId, input.environment);
+      const result = pickRevealed(stored, keys);
+      // Names only: values must never enter audit history, including non-secrets.
+      updated(ctx, id, {
+        action: "envVars.reveal",
+        environment: input.environment ?? null,
+        revealedEnvKeys: Object.keys(result),
+      });
+      return result;
     },
     async migrateCommandEnvironment(ctx, id, input) {
       if (input.serviceId)
@@ -180,6 +204,8 @@ export function createProjectControls(
       return data;
     },
     async setOptions(ctx, id, input) {
+      if (input.runtimeMode === "bare") await assertDirectRuntimeAccess(ctx);
+      await (await import("../deployments/host-mount-policy")).assertHostMountWriteAccess(ctx, input, id);
       const data = presentProject(
         await (await service()).updateOptions(id, input, ctx.organizationId),
       );

@@ -257,11 +257,13 @@ describeDockerE2E("primary source app with attached infrastructure (#1312)", () 
     );
     // The Noop provider has no host vhost files. Its authoritative inventory is
     // empty; durable claims and actual Docker port bindings still run normally.
+    const edgeInventory = () => ({
+      listLoopbackUpstreamPortsStrict: async () => new Set<number>(),
+    });
     vi.doMock("@repo/adapters", async (original) => ({
       ...(await original<Record<string, unknown>>()),
-      edgeProxyFor: () => ({
-        listLoopbackUpstreamPortsStrict: async () => new Set<number>(),
-      }),
+      edgeProxyFor: edgeInventory,
+      loopbackPortInventoryFor: edgeInventory,
     }));
     pipeline = await import("@repo/platform/engine/modules/deployments/build-pipeline");
   }, 180_000);
@@ -357,6 +359,21 @@ describeDockerE2E("primary source app with attached infrastructure (#1312)", () 
       await rename(hiddenSource, source);
       build.mockRestore();
       pull.mockRestore();
+    }
+  });
+  it("rejects a crash-looping web process before routing with default readiness", async () => {
+    const { readiness } = await current();
+    await repos.project.update(project.id, { readiness: null });
+    try {
+      registrations.mockClear();
+      const failed = await deploy([], "manual", { startCommand: "exit 127" });
+      expect(failed.status, failed.errorMessage ?? "").toBe("failed");
+      expect(failed.errorMessage).toMatch(/restart|exit|crash/i);
+      expect(registrations).not.toHaveBeenCalled();
+      expect((await current()).activeDeploymentId).toBe(live.id);
+      expect((await runtime.getContainerInfo(live.containerId!)).status).toBe("running");
+    } finally {
+      await repos.project.update(project.id, { readiness });
     }
   });
   it("authenticates to PostgreSQL from the candidate before web and role activation", async () => {
@@ -476,7 +493,7 @@ describeDockerE2E("primary source app with attached infrastructure (#1312)", () 
     const database = await dbRow(live);
     const previous = live;
     const result = await configureRuntimeRoles(
-      { organizationId: project.organizationId } as never,
+      buildBackgroundContext(owner),
       project.id,
       {
         expectedDeploymentId: config.deploymentId!,
@@ -549,5 +566,51 @@ describeDockerE2E("primary source app with attached infrastructure (#1312)", () 
     } finally {
       build.mockRestore();
     }
+  });
+  it("can configure roles and deploy after deleting the last attached service (#1308)", async () => {
+    if (!live) live = await deploy([]);
+    const { deleteService } = await import("@repo/platform/engine/modules/services/service.service");
+    const { getRoleConfiguration, configureRuntimeRoles } =
+      await import("@repo/platform/engine/modules/projects/role-configuration.service");
+    const ctx = buildBackgroundContext(owner);
+    const previous = live;
+    await deleteService(ctx, project.id, dbId);
+    expect(await repos.service.findById(dbId)).toBeUndefined();
+    expect((await runtime.getContainerInfo(previous.containerId!)).status).toBe("running");
+    const config = await getRoleConfiguration(project.id, project.organizationId);
+    expect(config.supported, config.reason ?? "").toBe(true);
+    const nextRoles = [
+      {
+        ...roles[0]!,
+        kind: "worker" as const,
+        command: "trap 'exit 0' TERM; while :; do sleep 1 & wait $!; done",
+      },
+      { ...roles[1]!, kind: "scheduler" as const },
+    ];
+    const result = await configureRuntimeRoles(ctx, project.id, {
+      expectedDeploymentId: config.deploymentId!,
+      expectedUpdatedAt: config.updatedAt,
+      roles: nextRoles,
+    });
+    attempts.add(result.deploymentId);
+    live = await settle({ id: result.deploymentId });
+    expect(live.status, live.errorMessage ?? "").toBe("ready");
+    expect(live.containerId).toBe(previous.containerId);
+    expect(live.roleContainers!.find((role) => role.role === "scheduler")!.containerId).toBe(
+      previous.roleContainers!.find((role) => role.role === "scheduler")!.containerId,
+    );
+    const deployed = await deploy(["echo release-after-service-removal"], "manual", {
+      roles: nextRoles,
+    });
+    expect(deployed.status, deployed.errorMessage ?? "").toBe("ready");
+    expect((await repos.service.listByDeployment(deployed.id)).map((row) => row.serviceId)).toEqual([
+      appId,
+    ]);
+    expect((await repos.service.listByProject(project.id)).map((row) => row.id)).toEqual([appId]);
+    expect(await repos.domain.findByHostname(hostname)).toMatchObject({ serviceId: appId });
+    expect((await runtime.getContainerInfo(deployed.containerId!)).status).toBe("running");
+    const session = await repos.deployment.findBuildSessionByDeploymentId(deployed.id);
+    expect(JSON.stringify(session?.logs)).toContain("release-after-service-removal");
+    live = deployed;
   });
 });

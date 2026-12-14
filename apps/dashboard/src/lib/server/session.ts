@@ -75,18 +75,20 @@ export async function needsOrgSelection(
  * Wrapped with `React.cache()` so multiple server components
  * calling `getSession()` in the same request share one fetch.
  *
- * Returns the session data or `null` if unauthenticated.
+ * A null session means the user is signed out. An undefined result means
+ * the API could not verify the session, e.g. during a container restart.
+ * Neither grants access, but only a signed-out user should be sent to login.
  */
-export const getSession = cache(async (): Promise<SessionData | null> => {
+export const getSession = cache(async (): Promise<SessionData | null | undefined> => {
   const MAX_RETRIES = 3;
   const RETRY_DELAY = 1000; // ms
 
   for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
     try {
-      const data = await serverApi.get<SessionData>("auth/get-session", {
+      const data = await serverApi.get<SessionData | null>("auth/get-session", {
         cache: "no-store",
       });
-      return data;
+      return data ?? null;
     } catch (err) {
       observeCaughtError(err, "dashboard/lib/server/session");
       // 401 = genuinely unauthenticated - no point retrying
@@ -98,20 +100,17 @@ export const getSession = cache(async (): Promise<SessionData | null> => {
         await new Promise((r) => setTimeout(r, RETRY_DELAY));
         continue;
       }
-      // Exhausted retries - return null so the page shows login
-      return null;
+      break;
     }
   }
-  return null;
+  return undefined;
 });
 
 /* ------------------------------------------------------------------ */
-/*  Deployment info (fetched once, cached in module memory forever)    */
+/*  Deployment info (short-lived cache shared between requests)       */
 /* ------------------------------------------------------------------ */
 
 export type DeploymentInfo = {
-  /** Advertised only by the production SaaS API; contains no PostHog key. */
-  cloudAnalytics?: { dashboardOrigin: string };
   selfHosted: boolean;
   deployMode: string;
   /** True when OpenShip runs ON a server (self-hosted, non-desktop) — the host
@@ -179,8 +178,8 @@ export interface GetDeploymentInfoOptions {
    * for any caller that gates UI on `migrationInProgress` — the
    * migration lock can flip true→false (or false→true) faster than the
    * 30s TTL, and a stale cached value will route the operator to the
-   * wrong screen during the cutover window. The dashboard layout uses
-   * this; everywhere else the cache is fine.
+   * wrong screen during the cutover window. The login layout also needs
+   * the current auth mode immediately after initial setup.
    */
   skipCache?: boolean;
 }

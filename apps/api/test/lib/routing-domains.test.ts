@@ -27,6 +27,7 @@ import { repos } from "@repo/db";
 import type { SslProvider, SslResult } from "@repo/adapters";
 import {
   buildProjectRouteDomains,
+  toRoutedDomainInputs,
   buildServiceRouteDomain,
   buildServiceRouteDomains,
   collectUncertifiedRouteWarnings,
@@ -58,7 +59,7 @@ describe("tracked SSL provisioning progress", () => {
         if (issueError) throw issueError;
         return active;
       }),
-      renewCert: vi.fn(), installCert: vi.fn(),
+      renewCert: vi.fn(), installCert: vi.fn(), activateCert: vi.fn(),
     };
     const rows = new Map([[missing.domain, { id: "dom_1", verified: true, sslStatus: "active" }]]) as Parameters<typeof createTrackedSslProvider>[1];
     return { ssl, rows, lines, tracked: createTrackedSslProvider(ssl, rows, line => lines.push(line)) };
@@ -77,10 +78,50 @@ describe("tracked SSL provisioning progress", () => {
     "does not claim a missing certificate for $reason / verified=$verified", async onDisk => {
       const { tracked, lines } = create(onDisk);
       await tracked.provisionCert(missing.domain);
-      expect(lines[0]).toBe(`Requesting SSL certificate for ${missing.domain}…`);
+      expect(lines[0]).toBe(onDisk.verified
+        ? `Reusing the verified HTTPS certificate for ${missing.domain} (expires ${onDisk.expiresAt}).`
+        : `Checking or renewing SSL certificate for ${missing.domain}…`);
       expect(lines.join(" ")).not.toContain("HTTP route is configured");
     },
   );
+
+  it("reuses a valid certificate without bypassing activation or the final verification", async () => {
+    const { ssl, tracked } = create(active);
+    await tracked.provisionCert(missing.domain);
+    await expect(tracked.verifyCert(missing.domain)).resolves.toEqual(active);
+    expect(ssl.verifyCert).toHaveBeenCalledTimes(2);
+    expect(ssl.provisionCert).not.toHaveBeenCalled();
+    expect(ssl.activateCert).toHaveBeenCalledExactlyOnceWith(missing.domain);
+  });
+
+  it("still activates an existing certificate when the caller did not register its route", async () => {
+    const { ssl, tracked } = create(active);
+    await tracked.provisionCert(missing.domain);
+    expect(ssl.activateCert).toHaveBeenCalledExactlyOnceWith(missing.domain);
+    expect(ssl.provisionCert).not.toHaveBeenCalled();
+  });
+
+  it("does not reuse successful issuance evidence after the certificate disappears", async () => {
+    const { ssl, tracked } = create(active);
+    await tracked.provisionCert(missing.domain);
+    vi.mocked(ssl.verifyCert).mockResolvedValue(missing);
+    await expect(tracked.verifyCert(missing.domain)).resolves.toEqual(missing);
+    await tracked.provisionCert(missing.domain);
+    expect(ssl.provisionCert).toHaveBeenCalledOnce();
+  });
+
+  it("records activation failures even when the certificate itself is valid", async () => {
+    const { ssl, tracked } = create(active);
+    vi.mocked(ssl.activateCert!).mockRejectedValue(new Error("nginx reload failed"));
+    await expect(tracked.provisionCert(missing.domain)).resolves.toMatchObject({ verified: false, reason: "read_error" });
+    expect(repos.domain.recordSslFailure).toHaveBeenCalledWith("dom_1", "nginx reload failed", "unknown");
+  });
+
+  it("keeps the renewal path for certificates inside the existing renewal window", async () => {
+    const { ssl, tracked } = create({ ...active, expiresAt: new Date(Date.now() + 86_400_000).toISOString() });
+    await tracked.provisionCert(missing.domain);
+    expect(ssl.provisionCert).toHaveBeenCalledExactlyOnceWith(missing.domain);
+  });
 
   it("does not let a failed read-only progress probe block issuance", async () => {
     const { ssl, tracked, lines } = create();
@@ -386,6 +427,37 @@ describe("buildProjectRouteDomains", () => {
     }
   });
 
+  it("keeps the managed www redirect when the operator takes over the apex", () => {
+    const domain = { domainType: "custom", externalIngress: true, verified: true, targetPort: 3000 };
+    const apex = { ...domain, hostname: "example.com", operatorManagedOrigin: true };
+    const www = { ...domain, hostname: "www.example.com", redirectTo: apex.hostname, redirectStatus: 301 };
+    const planned = buildProjectRouteDomains({
+      project: { slug: "my-app" } as never, projectDomains: [apex, www] as never,
+      runtimeName: "docker", usesManagedRouting: true,
+    });
+
+    const owners = new Map([[apex.hostname, apex]]);
+    expect(toRoutedDomainInputs(planned, owners)).toMatchObject([{
+      hostname: www.hostname, redirectHost: { target: apex.hostname, statusCode: 301 },
+    }]);
+    apex.verified = false;
+    expect(toRoutedDomainInputs(planned, owners)[0]).not.toHaveProperty("redirectHost");
+    owners.clear();
+    expect(toRoutedDomainInputs(planned, owners)[0]).not.toHaveProperty("redirectHost");
+  });
+
+  it("does not plan an operator-managed project vhost from either a row or a saved endpoint", () => {
+    const hostname = "query.example.com";
+    expect(buildProjectRouteDomains({
+      project: { slug: "my-app" } as never,
+      projectDomains: [{ hostname, verified: true, externalIngress: true, operatorManagedOrigin: true }] as never,
+      publicEndpoints: [{ port: 3000, customDomain: hostname, domainType: "custom" }],
+      defaultTargetPort: 3000,
+      runtimeName: "docker",
+      usesManagedRouting: true,
+    })).toEqual([]);
+  });
+
   it("does not prepare certbot for external-ingress custom routes", () => {
     const [route] = buildProjectRouteDomains({
       project: { slug: "my-app" } as any,
@@ -544,6 +616,16 @@ describe("buildProjectRouteDomains", () => {
 
 describe("buildServiceRouteDomains — custom-domain SSL gate", () => {
   const project = { slug: "my-app", name: "My App" } as any;
+
+  it("skips an operator-managed Compose route without losing its upstream port", () => {
+    const hostname = "api.example.com";
+    const context = {
+      project, service: customSvc, runtimeName: "docker", usesManagedRouting: true,
+      domainByHostname: new Map([[hostname, { hostname, verified: true, externalIngress: true, operatorManagedOrigin: true } as never]]),
+    };
+    expect(buildServiceRouteDomains(context)).toEqual([]);
+    expect(buildServiceRouteDomains({ ...context, includeOperatorManaged: true })).toMatchObject([{ hostname }]);
+  });
 
   it("does NOT provision SSL for a custom domain with no verified row (pending)", () => {
     // No domain map → row unknown → treated as unverified → no certbot attempt.

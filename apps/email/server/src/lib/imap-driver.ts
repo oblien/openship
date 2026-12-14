@@ -23,7 +23,9 @@ import type { ImapFlow } from 'imapflow';
 import { simpleParser } from 'mailparser';
 import { sanitizeMailHtml } from './sanitize';
 import { withImap, type ImapAuth } from './imap';
-import { sendMail, type SmtpAuth, type SendInput } from './smtp';
+import { composeRfc822, decodeAttachments, type UploadedAttachment, type SmtpAuth, type SendInput } from './smtp';
+
+import { deliverMailboxMessage } from './outbound';
 
 export type FolderSlug =
   | 'inbox'
@@ -65,7 +67,7 @@ const FOLDER_SLUGS: readonly FolderSlug[] = [
 export function normalizeFolderSlug(input: string | undefined | null): FolderSlug {
   if (!input) return 'inbox';
   const lower = input.toLowerCase();
-  if (lower in FOLDER_ALIASES) return FOLDER_ALIASES[lower]!;
+  if (Object.hasOwn(FOLDER_ALIASES, lower)) return FOLDER_ALIASES[lower]!;
   return (FOLDER_SLUGS as readonly string[]).includes(lower) ? (lower as FolderSlug) : 'inbox';
 }
 
@@ -286,6 +288,7 @@ export interface AttachmentMeta {
   contentType: string;
   size: number;
   inline: boolean;
+  contentId?: string;
   // Legacy ParsedMessage attachment fields the client still reads.
   // `body` (base64) is empty on list/thread reads - the download
   // path returns it separately. Keeping them required-with-empty
@@ -306,6 +309,7 @@ export function encodeAttachmentBody(
 
 export interface GetThreadOptions {
   includeAttachmentBytes?: boolean;
+  preserveContentIds?: boolean;
 }
 
 export interface ListThreadsInput {
@@ -853,7 +857,7 @@ function normalizeMessageId(id: string | null | undefined): string {
   return value.trim();
 }
 
-async function resolveMessageUids(
+export async function resolveMessageUids(
   client: Pick<ImapFlow, 'search' | 'fetch'>,
   id: string,
 ): Promise<number[] | null> {
@@ -1014,7 +1018,7 @@ export async function getThread(
       }
       gtDebug('hit', { totalMs: Math.round(performance.now() - startedAt), bytes: (msg.source as Buffer).length });
 
-      const parsed = await simpleParser(msg.source as Buffer);
+      const parsed = await simpleParser(msg.source as Buffer, { skipImageLinks: options.preserveContentIds });
       const env = msg.envelope;
 
       const html =
@@ -1048,7 +1052,7 @@ export async function getThread(
       const message: ThreadMessage = {
         id,
         threadId: id,
-        messageId: id,
+        messageId: parsed.messageId ?? env?.messageId ?? '',
         subject: env?.subject ?? parsed.subject ?? '(no subject)',
         snippet: (parsed.text ?? '').slice(0, 240),
         from: sender,
@@ -1087,6 +1091,7 @@ export async function getThread(
             mimeType: ct,
             size: a.size ?? 0,
             inline: a.contentDisposition === 'inline',
+            ...(a.cid && a.contentType.startsWith('image/') && { contentId: a.cid }),
             body: encodeAttachmentBody(a.content, options.includeAttachmentBytes),
             attachmentId: attId,
             headers: [],
@@ -1282,9 +1287,8 @@ export async function deleteThreads(auth: ImapAuth, input: FlagInput): Promise<v
 
 // Snooze: stamp the $Snoozed custom keyword on INBOX messages so they
 // disappear from inbox (we exclude that keyword in listThreads/inbox)
-// and surface under /mail/snoozed. The `until` timestamp is accepted by
-// the API for forward-compat but not persisted yet - there's no
-// wake-up worker, so messages stay snoozed until manually unsnoozed.
+// and surface under /mail/snoozed. The mail outbox persists the wake-up
+// time and invokes the same unsnooze operation when it is due.
 export async function snoozeThreads(
   auth: ImapAuth,
   input: { ids: string[]; until?: string },
@@ -1296,10 +1300,40 @@ export async function unsnoozeThreads(
   auth: ImapAuth,
   input: { ids: string[] },
 ): Promise<void> {
-  // After unsnooze we don't know which mailbox the message currently
-  // lives in - but snoozed messages live in INBOX with $Snoozed set, so
-  // INBOX is where the keyword needs to be removed.
-  return modifyFlag(auth, input.ids, 'inbox', SNOOZE_KEYWORD, false);
+  if (!input.ids.length) return;
+  return withImap(auth, async (client) => {
+    // Messages can be moved or deleted while asleep. List actual mailboxes so
+    // absence is a safe no-op, while connection/SELECT failures still retry.
+    const mailboxes = (await client.list())
+      .filter((mailbox) => !mailbox.flags.has('\\Noselect') && !mailbox.flags.has('\\NonExistent'))
+      .map((mailbox) => mailbox.path);
+    const remaining = new Set(input.ids);
+    for (const mailbox of new Set(['INBOX', ...mailboxes])) {
+      if (!remaining.size) break;
+      const ids = [...remaining].filter((id) => mailbox === 'INBOX' || !/^uid:\d+$/.test(id));
+      if (!ids.length) continue;
+      const lock = await client.getMailboxLock(mailbox);
+      try {
+        for (const id of ids) {
+          // Legacy UID handles belong to INBOX; another mailbox's equal UID
+          // identifies an unrelated message and must never be modified.
+          const uid = /^uid:(\d+)$/.exec(id)?.[1];
+          const found = uid
+            ? (await client.fetchOne(uid, { uid: true }, { uid: true }))
+              ? [Number(uid)]
+              : null
+            : await resolveMessageUids(client, id);
+          if (!found?.length) continue;
+          if (!(await client.messageFlagsRemove(found, [SNOOZE_KEYWORD], { uid: true }))) {
+            throw new Error(`IMAP refused snooze removal: ${id}`);
+          }
+          remaining.delete(id);
+        }
+      } finally {
+        lock.release();
+      }
+    }
+  });
 }
 
 export async function modifyLabels(
@@ -1353,6 +1387,7 @@ export async function modifyLabels(
 }
 
 export interface SendMailInput {
+  messageId?: string;
   to: string[];
   cc?: string[];
   bcc?: string[];
@@ -1361,7 +1396,7 @@ export interface SendMailInput {
   html?: string;
   inReplyTo?: string;
   references?: string[];
-  attachments?: Array<{ name: string; type: string; base64: string }>;
+  attachments?: UploadedAttachment[];
 }
 
 export async function send(
@@ -1369,8 +1404,9 @@ export async function send(
   imap: ImapAuth,
   from: string,
   input: SendMailInput,
-): Promise<{ messageId: string }> {
+): Promise<{ messageId: string; sentCopySaved?: boolean }> {
   const send: SendInput = {
+    messageId: input.messageId,
     from,
     to: input.to,
     cc: input.cc,
@@ -1380,41 +1416,15 @@ export async function send(
     html: input.html,
     inReplyTo: input.inReplyTo,
     references: input.references,
-    attachments: input.attachments?.map((a) => ({
-      filename: a.name,
-      content: Buffer.from(a.base64, 'base64'),
-      contentType: a.type,
-    })),
+    attachments: decodeAttachments(input.attachments),
   };
-  const result = await sendMail(smtp, send);
+  const result = await deliverMailboxMessage(smtp, imap, send);
 
-  // Append a copy to Sent so the user sees the message in the UI.
-  // Postfix's sender_bcc would also do this, but appending lets us
-  // reflect the message immediately without waiting for delivery.
-  await withImap(imap, async (client) => {
-    const rfc822 = buildRfc822(from, send, result.messageId);
-    await client.append('Sent', rfc822, ['\\Seen']);
-  }).catch(() => {
-    // Best-effort: an APPEND failure shouldn't fail the send.
-  });
+  // Submission has succeeded. An IMAP failure must never trigger another send.
+  const sentCopySaved = await withImap(imap, async (client) => {
+    const rfc822 = await composeRfc822({ ...send, messageId: result.messageId });
+    return Boolean(await client.append('Sent', rfc822, ['\\Seen']));
+  }).catch(() => false);
 
-  return result;
-}
-
-function buildRfc822(from: string, m: SendInput, messageId: string): Buffer {
-  const headers = [
-    `From: ${from}`,
-    `To: ${m.to.join(', ')}`,
-    m.cc?.length ? `Cc: ${m.cc.join(', ')}` : null,
-    `Subject: ${m.subject}`,
-    `Date: ${new Date().toUTCString()}`,
-    `Message-Id: ${messageId}`,
-    m.inReplyTo ? `In-Reply-To: ${m.inReplyTo}` : null,
-    m.references?.length ? `References: ${m.references.join(' ')}` : null,
-    'MIME-Version: 1.0',
-    m.html ? 'Content-Type: text/html; charset=UTF-8' : 'Content-Type: text/plain; charset=UTF-8',
-  ]
-    .filter(Boolean)
-    .join('\r\n');
-  return Buffer.from(`${headers}\r\n\r\n${m.html ?? m.text ?? ''}`);
+  return { ...result, sentCopySaved };
 }

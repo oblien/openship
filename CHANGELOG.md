@@ -1,14 +1,1257 @@
 # Changelog
 
-All notable changes to Openship. Versions follow [semver](https://semver.org);
-the in-app updater surfaces critical advisories from `release-advisories.json`.
+All notable changes to OpenShip. Versions follow [semver](https://semver.org).
+The in-app updater shows recommended and critical advisories from `release-advisories.json`.
 Runtime security notices use the signed feed published from `security-advisories.json`.
 
 ## Unreleased
 
-- **Preserve project environment secrets** — round trips through API and CLI
-  keep masked values and secrecy flags intact. Reject a stale save under the
-  existing configuration lock so it cannot undo a concurrent credential rotation.
+- **Preserve project environment secrets**. API and CLI edits keep masked
+  values and existing secrecy flags unless explicitly changed. A stale save
+  can no longer undo a concurrent secret rotation or replace a new external link.
+
+## 2.1.1
+
+### Self-hosted updates
+
+- On Linux, `openship update` now keeps running if the terminal disconnects
+  while Docker Compose replaces the API. When upgrading from an older CLI,
+  use a separate SSH session and run `openship status` afterward.
+- If an image pull fails, OpenShip restores the previous configuration. If
+  replacement services fail their readiness checks, OpenShip tries to restore
+  the previous API, dashboard and edge images from the local Docker cache.
+  The control plane may be briefly unavailable during replacement.
+- With the new CLI, run `openship update --recover` to retry an interrupted
+  rollback or repair a replacement left behind by an older updater. Recovery
+  works offline and leaves data volumes in place. Back up before upgrading
+  because recovery cannot undo database migrations.
+
+### Dashboard and CLI
+
+- The dashboard keeps your current URL when it temporarily cannot verify
+  your session. The sign-in page also picks up the new login mode immediately
+  after you create the first administrator.
+- Running `curl -fsSL https://get.openship.io | sh` in an interactive terminal
+  now opens the CLI menu after installation. CI and unattended installs still
+  exit automatically. To install only, run
+  `curl -fsSL https://get.openship.io | OPENSHIP_NO_LAUNCH=1 sh`.
+
+[Upgrade and recovery guide](https://github.com/oblien/openship/blob/v2.1.1/apps/web/content/docs/guides/updating.mdx) · [#2051](https://github.com/oblien/openship/pull/2051)
+
+## 2.1.0
+
+**Critical security update.** Update Desktop and self-hosted installations,
+especially those shared by several users. Review the build location and
+permissions below before your next deployment.
+
+### Deployment permissions
+
+- Desktop now builds remote server projects on the selected server, even
+  with a saved local build preference. Check that the destination has the
+  tools and repository access your build needs. Self-hosted operators keep
+  their build preferences.
+- Reading or deploying from a folder on the controller requires instance
+  administrator access. This includes local Compose scans, queued builds
+  and redeployments from saved folders. For workspace-scoped automation,
+  upload the project files or use a Git repository.
+- Running commands directly on a host in bare mode requires an instance
+  administrator on self-hosted installations or an organization administrator
+  on managed Cloud. The checks also apply when a deployment is retried.
+  Native SDK integrations running bare builds need a trusted instance
+  administrator as well as the host execution policy. Existing identities
+  retain their roles. Docker builds keep their existing runtime permissions.
+- Rollbacks and restores triggered by rejecting a deployment now carry the
+  requesting user's permissions through the build, including token limits.
+- Linked Cloud requests now verify the selected resource in the connected
+  organization before acting for another member. Applying DNS changes through
+  a linked Cloud account requires an organization owner or administrator.
+  Members with read access can still preview the plan.
+
+### Cloudflare
+
+- Connect Cloudflare through OAuth, choose an authorized account and browse
+  Workers, storage, queues and domains. Choose read access to inspect resources
+  or deployment access to publish Workers. Existing API tokens still work.
+  Thanks to Mahmoud Salem for [#2047](https://github.com/oblien/openship/pull/2047).
+
+### Dashboard
+
+- Export the full project topology as a PNG. Updated node colors, status
+  indicators and lighter connections improve readability in light and dark
+  themes. [#2049](https://github.com/oblien/openship/pull/2049)
+- Payment returns keep the billing page layout and workspace selection.
+  Retry a temporary connection failure or sign in again if your session
+  expired. [#2050](https://github.com/oblien/openship/pull/2050)
+
+## 2.0.2
+
+**Recommended update.** Self-hosted OpenShip can now deploy native Cloudflare
+Workers from Git. Choose a new Worker or connect an existing HTTP Worker after
+reviewing what will change. Thanks to Mahmoud Salem for [#2045](https://github.com/oblien/openship/pull/2045).
+
+### Deploy from Git
+
+- Open a repository with a Wrangler configuration, choose the Cloudflare
+  account and environment, and review the required resources. For
+  `cloudflare.config.ts`, an administrator can explicitly run a Docker preview.
+  It executes repository code with the build variables you supply.
+- Select D1 databases, Workers KV namespaces, R2 buckets and queues. Review
+  supported consumers, cron schedules and Durable Object declarations. Creating
+  storage during setup immediately creates it in Cloudflare and may incur charges.
+- Browse resources in **Providers**, check which project owns a Worker and
+  return to that project from the import screen.
+
+### Existing Workers
+
+- Use **Import existing project** to inspect a Worker without changing code,
+  domains or traffic. Choose **Connect an existing Worker** in a Git deployment
+  to replace its live code and configuration on the first approved deploy.
+- OpenShip checks the reviewed version, routes and bindings before reserving the
+  name and again before uploading. Credentials for the same Cloudflare account
+  share ownership checks within an organization.
+- Existing secret values stay in Cloudflare unless an administrator explicitly
+  transfers or removes them. A retry checks the live version and saved progress
+  before continuing. Deleting the OpenShip project preserves a linked Worker.
+
+See the [Cloudflare deployment guide](https://github.com/oblien/openship/blob/v2.0.2/docs/cloudflare-deployments.md)
+for permissions, supported configurations and recovery steps.
+
+## 2.0.1
+
+**Recommended update.** Bring existing AWS and Cloudflare applications into
+OpenShip, catch startup failures before switching traffic on your own servers,
+and send attachments from webmail and the mail API.
+
+### Import existing applications
+
+- Choose **New Project → Import existing project** to link Cloudflare Workers,
+  static assets, Pages sites and supported AWS deployments. Review the project
+  before importing. Code, secrets, DNS and traffic stay in your account.
+- Discover AWS applications across regions and review suggested relationships.
+  Select services from a shared ECS cluster and check their database, cache,
+  storage and load balancer connections in Topology. Supporting resources such
+  as certificates and DNS zones appear alongside the application.
+- Review changes to the original deployment separately. Supported actions include
+  scaling ECS services, switching Worker versions or Lambda aliases, rolling back
+  Pages and invalidating CloudFront caches. You can also start a private Compose
+  draft from selected ECS services.
+- Topology uses flatter cards, clearer labels and more space for connections.
+
+### Deployment and recovery
+
+- Self-hosted and remote Docker deployments now check startup stability before
+  publishing a release as ready. This catches containers that repeatedly restart.
+- Next.js monorepos launch the standalone server when the output directory
+  points to the standalone bundle.
+- Compose volume handling preserves combined options such as `ro,Z` and
+  `ro,nocopy` across deployment and backup discovery. AWS Compose accepts
+  supported combinations on named volumes.
+- Automatic PostgreSQL backups now recognize pgvector and Supabase PostgreSQL images.
+- GitHub auto-deploy verifies signed pings and checks that project domains can
+  reach the controller. For desktop deployments to a remote server, set
+  `OPENSHIP_PUBLIC_URL` to the controller's public HTTPS address or connect a
+  GitHub App with a reachable endpoint. Check recent webhook deliveries after updating.
+
+### Mail and Assistant
+
+- Webmail and the API support up to 10 attachments, including inline images,
+  with a 2 MiB limit per file and 5 MiB combined. Replies retain threading headers.
+  Cloud mail counts one send per recipient plus 10 sends per MiB of decoded
+  attachments, rounded up once per recipient.
+- Connect MCP clients from shared inboxes, choose mailbox permissions and review
+  proposed sends in the redesigned webmail settings.
+- Self-hosted installations can run Assistant agents on a connected server
+  they administer. Cloud and self-hosted installations now use the SDK's
+  public Mindwire daemon download location by default.
+
+### Upgrade notes
+
+- Back up your database before updating. Existing server deployments stay on
+  their current servers. Importing a cloud project is optional.
+- **Managed Cloud mail operators** should apply migration 0268 before rolling
+  out the API, drain older replicas that issue direct provider keys and run
+  `bun run --cwd apps/api cloud:check --mail-sending` in the SaaS environment.
+  Move clients to mailbox SMTP or a domain-scoped OpenShip key, verify delivery,
+  revoke old direct credentials in Sending and repeat the check until it passes.
+  Keep the instance secret consistent across replicas for encrypted retries.
+
+## 2.0.0
+
+**Recommended update.** OpenShip can now deploy applications directly into
+your cloud accounts. Choose a destination, review resources and estimated costs,
+and manage the release from the same project dashboard you use for a VPS.
+
+**Already running on a server?** Your projects stay on their current servers.
+Updating OpenShip does not move your workloads, change your proxy owner, or
+provision new cloud resources.
+
+### Deployment destinations
+
+- **AWS Compose** — run web apps and workers on ECS Fargate, migrations as
+  one-off tasks, and scheduled jobs through EventBridge Scheduler. CodeBuild
+  builds Dockerfiles and publishes images to private ECR repositories. Stacks
+  using prebuilt images can skip the build.
+- **Data and storage** — choose RDS or Aurora for PostgreSQL and MySQL,
+  ElastiCache for Valkey, existing endpoints, and EFS for shared files.
+  New managed databases start empty. Import existing data separately.
+- **AWS sites and applications** — publish static assets through S3 and
+  CloudFront or run supported server applications on Lambda. Follow builds,
+  certificate validation, DNS setup and distribution changes in OpenShip.
+- **Cloudflare** — publish static sites, supported Node.js HTTP apps and
+  Next.js projects to Workers and Static Assets. OpenShip checks Next.js
+  compatibility in a temporary checkout and respects existing OpenNext setups.
+  Test dynamic routes and image handling before switching a production domain.
+- **Virtual machines** — create and manage supported machines on AWS, Azure,
+  Google Cloud and Oblien. Connected VMs use the standard server workflow.
+  Review the region, machine size and estimated charges before provisioning.
+
+[Deploy Compose on AWS](https://github.com/oblien/openship/blob/v2.0.0/docs/aws-compose.md) · [Deploy to Cloudflare](https://github.com/oblien/openship/blob/v2.0.0/docs/cloudflare-deployments.md) · [Connect an Oblien VM](https://github.com/oblien/openship/blob/v2.0.0/docs/oblien-connected-servers.md)
+
+### Building and operating projects
+
+- **Deploy wizard** — save a draft, configure each service, choose public
+  routes and review the topology and costs. Compare managed AWS containers
+  with running the stack on a VM. Estimates depend on usage and region.
+- **Sources** — connect self-hosted GitLab and Gitea instances or deploy a
+  local folder from the browser, desktop app or CLI. Private GitHub image
+  releases use repository authorization (#1970, #1890, #1967).
+- **Compose** — import `env_file` variables, respect multi-stage Dockerfile
+  `build.target` selections and include `docker-compose.override.yml` in CLI
+  runs. Review service changes while keeping saved overrides (#1878, #1933, #2002).
+- **Builds and rollbacks** — configure a runtime install command, scope
+  variables to build or runtime, and link external secrets. Fix protected
+  builds on OrbStack and clean up pulled images outside the rollback window
+  (#1899, #1943, #1956).
+- **Server compatibility** — align PHP upload limits with the web edge, fix
+  MinIO S3 redirect loops and check dashboard readiness before routing traffic
+  (#1885, #1958, #1963).
+- **Operations** — inspect service resources, task logs, traffic and health
+  from the project dashboard. Review usage, charges and invoices where the
+  connected provider and account permissions support them.
+
+### Networking, domains and backups
+
+- **Live routing** — change public paths and ports on AWS Compose projects
+  without rebuilding images. Choose a primary hostname and follow DNS,
+  certificate and routing retries from Domains & Routes. Routing uses the
+  active deployment's provider and account (#2027).
+- **Self-hosted proxies** — external TLS can still forward to OpenShip.
+  If your own proxy manages the origin too, opt in per hostname. Deploy,
+  retry and removal leave that proxy configuration to you. Disconnect an
+  OpenShip-managed tunnel and remove local password protection before handing
+  off a route. You handle cleanup of existing proxy files. Other hostnames
+  keep their existing settings (#2026).
+- **Server networking** — add IPv6 support on the web edge, honor real IP
+  headers, return rate-limit headers on route-rule rejections, and diagnose
+  stale container addresses. DNS and TLS use the serving server. Fix HTTP-01
+  and DNS-01 challenges on containerized edges (#1999, #1975, #1813, #1881,
+  #1931, #1965, #1983).
+- **DNS cleanup** — track records created by OpenShip and verify ownership
+  before removing them during project cleanup. Tunnel settings identify the
+  connected Cloudflare account responsible for DNS (#1887, #1964, #2027).
+- **Backups** — create private S3 or R2 destinations from connected accounts
+  and estimate storage costs. Reuse SFTP sessions for incremental transfers.
+  When pause-while-copying is enabled, Docker stays paused across all selected
+  volumes (#2016, #2025).
+
+### Mail, Cloud and integrations
+
+- **Mail** — add shared and dedicated Cloud mail plans, guided DNS and mailbox
+  setup, usage and recipient allowances, and plan upgrades. Self-hosted mail
+  setup remains available. Manage SMTP passwords per mailbox, edit sender
+  display names and find incoming and outgoing settings together (#1891,
+  #1908, #1959, #2019, #2020, #2024).
+- **Webmail and billing** — improve dark mode and sender selection, show
+  usage per mailbox and send invoices for paid mail subscriptions (#1937,
+  #1947, #2010).
+- **Cloud** — recover abandoned workspace locks, report proxied DNS correctly,
+  honor renewal grace for existing VMs, and prevent competing subscription
+  checkouts (#1888, #2014, #2011, #2000).
+- **Security** — patch the OpenResty edge, scope provider operations and
+  cluster access to the owning organization, and improve credential masking
+  and error reporting. Runtime security advisories now appear in Monitoring
+  (#1961, #1973, #2027).
+- **Dashboard and desktop** — close stale monitoring incidents when servers
+  are removed, improve mobile and translated screens, and restore the desktop
+  window after a renderer crash. Make project recovery easier to find after
+  reinstalling the desktop app and improve navigation for restricted accounts
+  (#1882, #1957, #1962).
+- **Integrations** — send notifications to X and Telegram topics. Improve MCP
+  authorization and action review, and refresh HTTP, SDK, CLI and MCP references
+  (#1986, #2023, #1918, #1883).
+- **Documentation** — refresh installation instructions, provider comparisons,
+  pricing, mail setup, migration and deployment guides (#1974, #2004, #2006,
+  #2008).
+
+### Upgrading from 1.x
+
+- Back up the database and configuration. Keep the existing encryption secret
+  so saved credentials remain readable. Update the API and dashboard together.
+  For a manual installation, apply the included migrations before serving traffic.
+- If you ran a managed mail preview, check that existing mail assignments have
+  a verified hostname before migrating.
+- Direct DNS API clients must send the plan ID returned by preview in the
+  apply request body, along with the selected server ID when applicable.
+  The dashboard supplies these fields automatically.
+- Managed hosting and backup destinations are optional. Your provider bills
+  the resources you create. For AWS Compose, use a dedicated account for
+  trusted workloads and review the requested administrator access.
+
+[All changes since v1.0.2](https://github.com/oblien/openship/compare/v1.0.2...v2.0.0)
+
+## 1.0.2
+
+**Recommended update** for GitLab connections, Cloud deployment reliability,
+Compose imports, and certificate renewal on remote edges.
+
+### Git and deployments
+
+- **GitLab.com connections** — connect with OAuth or an access token, or link the
+  host GitLab CLI on supported installations. Browse repositories, detect stacks,
+  deploy, and enable Auto Deploy through a signed repository webhook. GitHub and
+  GitLab share the repository picker and deployment pipeline (#1871, #1875).
+- **Deployment destinations** — choose the target after clicking Deploy and
+  avoid defaulting to a Cloud space without an active plan (#1826, #1828).
+- **Compose builds and imports** — pull registry images alongside source builds.
+  Honor Compose memory units, empty published ports, and `extra_hosts`.
+  Validate health check durations in `openship.json` (#1827, #1846, #1847, #1849, #1850).
+- **Folder imports and environment variables** — handle multibyte PAX archive
+  records and reveal shared Compose values through the project-level store
+  with authorization and auditing (#1843, #1852).
+- **Image updates** — recover missing source files and simplify reviewing image
+  changes before creating a source update pull request (#1831).
+- **Rollback retention** — default to two previous deployments on new instances.
+  Existing retention settings and project overrides keep their saved values (#1839).
+
+### Cloud, networking, and TLS
+
+- **Cloud provisioning** — initialize the scoped VM runtime and verify that its
+  gateway is reachable before starting builds. Enable the edge ingress gate and
+  report blocked route publication (#1861).
+- **Cloud metrics and domain verification** — use the Oblien SDK v4, read
+  edge traffic aggregates for the selected server, verify domain ownership
+  using namespace DNS proofs, and recover tunnel retries (#1835).
+- **Controller isolation** — require a destination executor for Cloud Docker
+  checkout and static output extraction. Package uploaded folders without
+  inspecting their Git metadata on the controller (#1876).
+- **Certificate renewal** — stage temporary DNS-01 hooks and ACME credentials
+  inside the remote Certbot container so OrbStack bind-mount permissions do not
+  block renewal (#1842).
+- **Routing diagnostics** — clear the warning for a removed hostname, name the
+  selected ingress credential in settings when it cannot manage a zone, and
+  identify the affected component in monitoring update notices (#1837, #1859, #1868).
+- **K3s provisioning** — use a Kubernetes minor compatible with the bundled
+  PostgreSQL operator and report compatibility before enabling the add-on (#1865).
+
+### Mail and webhook delivery
+
+- **Cloud system mail** — route password resets, verification codes, invitations,
+  and other platform mail through the Oblien API with a consistent no-reply
+  sender and idempotent retries. Apply per-recipient limits to signup and
+  recovery messages after validating the request (#1869, #1870, #1872).
+- **Webmail sender** — send from the signed-in mailbox address (#1863).
+- **Webhook failures** — show delivery errors in the dashboard and keep failed
+  deliveries retryable. Unexpected exceptions stay in server diagnostics
+  while callers receive a retry message (#1856, #1875).
+
+### Dashboard, CLI, and website
+
+- **Settings and setup** — rename a workspace in Team settings, manage
+  repository connections from Git settings, and keep server setup usable
+  while Manage plan checks run (#1829, #1830, #1832).
+- **Dashboard and assistant** — keep long domains inside the project sidebar
+  and resolve the shared assistant runtime without a startup import cycle
+  (#1799, #1853).
+- **Self-hosted CLI** — read Compose `.env` values using Compose-compatible
+  parsing (#1851).
+- **Pricing and referrals** — update Cloud pricing and uptime information,
+  link dedicated quotes to the contact form, and validate referral products
+  against the current Oblien contract (#1834, #1855, #1860).
+- **Website** — add the deployments page, refresh mail pricing and localized
+  marketing pages, and add Google Tag Manager to the website (#1866, #1873).
+
+### Upgrade notes
+
+- Upgrade the API, dashboard, edge, Desktop, and CLI components you run.
+  The API applies the Git provider and rollback-default migrations.
+- For a new GitLab.com project, enable Auto Deploy in the project's Git
+  settings with an account that can manage the repository webhook.
+
+## 1.0.1
+
+**Recommended update** for self-hosted startup, application image updates, and
+private GitHub repository access. This patch also fixes postmaster password
+rotation metadata and preserves referral attribution through Cloud deploy links.
+
+### Deployments and connections
+
+- **Application updates** — accept requests with an empty body when the action
+  takes no options. Continue validating malformed JSON and required payloads (#1817).
+- **Container image refresh** — pull the current image when refreshing a mutable
+  tag, and keep verified local images available for redeploys. Report failed
+  refreshes before replacing a running service (#1816, #1819).
+- **Registry credential checks** — record confirmed login rejections and preserve
+  the previous credential status when the registry response is inconclusive (#1816, #1819).
+- **Private GitHub repositories** — restore the connected-server token fallback
+  for authorized self-hosted repository reads on GitHub.com. A local server
+  without credentials no longer prevents selecting an eligible connected server
+  (#1821, #1822).
+- **Custom PHP base images** — run build-time dependency and setup steps as root
+  when the base image defaults to a non-root user. Keep the app running as
+  `www-data` (#1810).
+- **Swarm network setup** — wait for Docker to allocate a new overlay network
+  before checking its driver and encryption settings.
+
+### CLI and mail
+
+- **macOS service reinstall** — wait for launchd to unload the previous service
+  and verify the replacement is running before reporting success (#1808).
+- **CLI shutdown during startup** — stop the API process when the foreground
+  supervisor receives a stop signal, releasing the port and local database lock (#1809).
+- **Postmaster password rotation** — record the password change timestamp together
+  with the new hash when rotating through the CLI or API (#1825).
+
+### Cloud and website
+
+- **Cloud deploy referrals** — retain the referral code through the deploy link
+  and Cloud plan selection (#1806).
+- **Social previews** — use page-specific share cards across the website and
+  documentation (#1824).
+
+### Upgrade notes
+
+- **Component updates** — update the API, dashboard, Desktop and CLI for your
+  installation. This patch adds no control-plane database migrations.
+- **Image refreshes** — use Refresh images when you want a new image for a
+  mutable tag. A normal redeploy can reuse the local image.
+
+## 1.0.0
+
+OpenShip 1.0 brings a refreshed dashboard, edge maintenance and custom pages,
+deploy links, and scheduled mail workflows. Includes every change since 0.9.12,
+with more reliable builds, imports, billing and recovery.
+
+**Recommended update:** administrators should update all OpenShip components. This
+release closes an authorization flaw that allowed ordinary organization members
+to invoke administrative operations, including host command execution.
+
+### Security and access
+
+- **Administrative authorization** — Require administrative authority across HTTP, SDK,
+  native and MCP access. Scoped tokens remain bounded by their owner's current organization
+  role, including after demotion. Preserve explicitly delegated, resource-scoped
+  administration (#1783, #1784).
+- **Hostname sign-in** — Choose a sign-in page or the browser's native authentication prompt
+  for self-hosted hostnames. Customize sign-in HTML and session duration, revoke sessions,
+  and see enabled protection directly on domain cards.
+- **Actions tracing** — Update the Actions worker to OpenTelemetry 1.47.0, fixing bypassed
+  attribute-length limits in its tracing dependency.
+- **Release build isolation** — Keep generated local mail credentials and runtime caches out
+  of image build contexts. Bundle the shared assistant client and its dependency patch so
+  release builds do not depend on a sibling checkout or baked development URLs.
+- **Website image verification** — Include the website's client-message generator in its
+  Docker build, and verify the production website image and its public pages before release.
+
+### Edge pages and routing
+
+- **Edge maintenance** — Serve maintenance HTML directly from the edge while the application
+  keeps running. Restore normal routing when maintenance is disabled.
+- **Custom error pages** — Upload HTML pages and assign error statuses, with server defaults
+  and project or hostname overrides. Customize unmatched-host and direct-IP pages.
+- **Authentication header limits** — Accept larger authentication response headers and
+  returning cookies at the edge, with bounded defaults and preserved custom buffer settings
+  (#1763).
+- **Domains & Routes** — Organize Domains & Routes into routing, access, proxy, and page
+  controls, with inline protection settings, HTML previews, and visible loading and retry
+  states.
+- **CLI domain targeting** — Target the correct project service and port when adding domains
+  from the CLI. Keep primary domains, aliases and www redirects consistent when editing
+  routes.
+
+### Deployments, imports and recovery
+
+- **Shareable deploy links** — Add shareable deploy links and `openship launch`, carrying
+  the selected repository and deployment intent through sign-in and installation.
+- **Independent service copies** — Copy selected services to the same server or another
+  server as independent projects. Validate dependencies and port bindings, preserve separate
+  volumes, and improve restoration and rollback if a transfer fails. Keep application
+  instance scaling distinct from independent copies.
+- **Compose change review** — Review Compose changes in a shared before/after dialog and
+  apply the exact reviewed revision without repeating setup. Preserve deployment options and
+  saved overrides, mask credentials, and require a new review if source changes (#1796).
+- **Private registry guidance** — Explain private-image pull failures with the affected
+  image and a direct link to registry connections. Preserve public-image recovery and
+  distinguish registry credentials from GitHub repository access (#1798).
+- **Compose environment values** — Reveal and hide service environment values through the
+  shared Compose editor while retaining the existing permission checks (#1771).
+- **Multi-repository Railway imports** — Import Railway projects with multiple repositories
+  as native services and project connections, preserving source ownership and private
+  service wiring.
+- **Compose web ports** — Show container ports declared with Compose `expose`, explain how
+  to publish a TCP port for a web domain, and handle protocol suffixes and port ranges.
+- **Folder deployments** — Improve folder deployment names, scan errors and streamed
+  uploads. Resolve template placeholders consistently in service ports, and explain recovery
+  when duplicate containers block deployment.
+- **BuildKit cache retention** — Retain warm BuildKit caches and reduce remote cleanup
+  overhead without dropping build ownership, cancellation or capacity checks.
+- **Empty-volume backups** — Back up verified empty Docker volumes and bind directories
+  alongside populated sources. Refuse missing sources and preserve errors for unavailable
+  storage.
+- **Redis Sentinel readiness** — Verify every Redis Sentinel has discovered the writable
+  primary, its replicas and the full voting group before reporting replicated databases
+  ready.
+- **Controller relocation** — Fence event-stream admission while relocating the controller,
+  restore access when it resumes, and link server preparation to its deployment progress.
+- **Mail engine updates** — Preserve the mail host's configured ignored IP addresses when
+  updating its engine.
+
+### Mail and agents
+
+- **Scheduled mail and snoozing** — Schedule messages, cancel queued mail with Undo Send,
+  and snooze conversations. Recover interrupted or temporarily failed wake-ups, including
+  messages moved or deleted before their wake-up time.
+- **Mailbox agents and MCP** — Connect mailbox-scoped agents and MCP clients with encrypted
+  state, isolated runtimes, scoped permissions and explicit approval for sending mail.
+- **Assistant workspace** — Improve the agent workspace, shared conversation rendering,
+  connection setup, and empty and error states. Add the OpenShip plugin directory submission
+  metadata.
+
+### Cloud, billing and CLI
+
+- **Oblien provider API** — Move the Oblien integration to SDK 3.2.0 and the provider's
+  native versioned VM API. Preserve saved VM identities, customer metadata and purchased
+  offers; validate scoped credentials against the selected VM.
+- **Cloud checkout recovery** — Recover unfinished Cloud purchases instead of creating
+  duplicate unpaid spaces. Open checkout after its payment URL is ready and retain a
+  fallback action.
+- **Renewals and pricing** — Keep billing accessible during pending renewals and show
+  payment warnings in Plans & billing. Align monthly and yearly pricing across the website
+  and dashboard.
+- **Cloud setup recovery** — Recover repeated signup attempts during Cloud linking and
+  improve first-admin recovery and Compose managed-edge setup.
+- **CLI install and sign-in** — Keep the installed service's existing ports when `openship
+  up` runs again. Support CLI login through public instance URLs and use Node.js for the
+  container-to-host connectivity probe.
+- **Cloud update notices** — Limit the managed Cloud update banner to verified
+  workload-security notices.
+
+### Dashboard and website
+
+- **Dashboard refresh** — Refresh billing, monitoring, jobs, backups, connections, server
+  and agent screens with shared illustrations, compact controls and theme-aware surfaces.
+- **Service controls** — Improve service inspectors and copy/scale flows, put actions before
+  runtime details, and replace native disclosure markers with shared icon controls.
+- **Avatar and project icons** — Add avatar and project icon URL settings, with inline
+  editing, previews and reset.
+- **Marketing site and docs** — Refresh landing, Cloud, mail, download, migration and
+  app-catalog pages; improve Arabic headlines, language navigation and documentation
+  navigation.
+- **Comparisons and Cloud information** — Expand product comparisons, feature pages and
+  search discovery, and publish Cloud SLA, support and privacy information.
+
+### Upgrade notes
+
+- **Component updates** — Update the API and all its replicas, dashboard, Desktop, CLI and
+  mail components together. This release includes database migrations; retain a current
+  instance and database backup before updating.
+- **Organization roles** — Ordinary organization members no longer have implicit
+  administrative access. Review membership roles and scoped grants for integrations that
+  perform admin actions.
+- **Oblien provider rollout** — Cloud operators must coordinate this release with the
+  matching Oblien `/v1` API, database, gateway and scoped-credential rollout. Review old
+  unversioned `OBLIEN_API_URL` and gateway overrides, and verify existing-VM access before
+  directing customers to the upgraded provider.
+- **Edge requirements** — Maintenance, custom edge pages and hostname protection require the
+  updated self-hosted edge. These controls do not protect direct application ports or
+  hostnames outside their configured scope.
+- **Service copies and database scaling** — Independent service copies are separate
+  deployments. Managed database replicas and failover use their existing database scaling
+  flows.
+
+## 0.9.12
+
+**Critical update** for build-secret protection, database upgrade repairs and
+backup/restore reliability. Includes all changes since 0.9.11, with reviewed
+source-image update PRs, platform imports, mail improvements and a translated
+website.
+
+### Build security
+
+- Pass generated Docker build environments through temporary BuildKit secrets instead of
+  embedding values in Dockerfiles or image history. Mask configured values in streamed
+  logs, error summaries and failure notifications, including split and multiline output.
+  Preserve Cloud worker limits, parallel server builds and cleanup after cancellation.
+- Attribute REST audit events to the personal access token used, and audit token
+  reads through the existing authorization path.
+- Preserve private edge-vhost permissions and verify access with unprivileged
+  workers. Keep tunnel hostnames out of unsupported password-protection flows.
+
+### Runtime and source updates
+
+- Keep image services with missing deployment digests visible as unverified. Inspect the
+  running image through the existing deployment runtime to detect moved tags, with bounded
+  reads and no deployment-row writes. Show unavailable update status without an update badge.
+- Propose Dockerfile and Compose image changes through reviewed GitHub pull
+  requests. Check repository access first and guide users to reconnect or update
+  their GitHub installation when the required permissions are missing.
+- Apply security fixes to managed runtime versions instead of repeatedly refreshing
+  an unchanged image. Distinguish a runtime that is absent from a failed probe.
+
+### Deployments and infrastructure
+
+- Allow webhook and CLI deployments to approve reviewed Compose source changes
+  through the shared approval flow.
+- Keep branch and Compose-path controls available after an unsuccessful first
+  scan, reject blank required build commands, and offer Static Site for folder uploads.
+- Keep token-authenticated repository clones on HTTPS even when a server's global
+  Git configuration rewrites GitHub URLs to SSH.
+- Recover orphaned builds through shared worker ownership, preserve application
+  runtime/log access when adding services, and scope shared image-export paths.
+- Scale managed build-cache budgets with available disk and expose server cache
+  settings. Improve local image exports without sharing another build's output.
+- Let edge upgrades finish safely after an SSH disconnect. Preserve owned mounts
+  in imported Cloud workloads and explain host paths that cannot be imported safely.
+- Support hosted Jobs on Manage-connected SSH servers. Match BullMQ repeatable
+  jobs by name so changing a cron schedule removes the previous schedule.
+- Accept bounded YAML aliases in imported GitHub workflows, show the latest run
+  for every workflow, and avoid duplicate GitHub-owned workflow webhook payloads.
+- Recover failed installed-CLI updates and verify release installation and updates
+  on disposable VPS instances before publishing images and packages.
+
+### Domains
+
+- Configure static HTML, JSON or text responses on a domain through its normal
+  route editor, including maintenance and verification responses without an app container.
+- Avoid rewriting unchanged edge route files and repeating remote reads during a
+  registration. Preserve exact file contents and permissions while retaining route
+  validation, reloads, certificate activation and transactional rollback.
+
+- **DigitalOcean DNS** — connect a DigitalOcean token in Settings → Connections to preview
+  and apply a custom domain's records and issue DNS-verified HTTPS automatically, as with
+  Cloudflare. Each record OpenShip creates is paired with an `_openship-owner` TXT marker,
+  so removing a domain deletes only OpenShip's own records.
+
+### Imports, backups and database upgrades
+
+- Improve platform imports, including Railway and Vercel setup, source and
+  destination review, progress reporting and cancellation.
+- Keep migration environment fields visible while entering missing secrets, with
+  a plain section heading instead of a nested disclosure that collapses during editing.
+- Preserve source project boundaries during platform imports: one project contains
+  its native services, private DNS, encrypted service environments and separate volumes.
+  Keep service environment values scoped correctly during source builds too.
+- Carry imported custom domains and aliases through the existing migration routing
+  flow, pending normal verification. Show DNS cutover guidance and replacement
+  notices for Railway and Vercel URLs in review and saved migration progress.
+- Restore portable instance exports with their server credentials and workspace
+  ownership. Normalize restored data for the destination schema and keep the
+  instance import and server selection views consistent.
+- Repair missing workspace and security-advisory fields on upgrades, including
+  databases whose earlier migrations were already marked as applied.
+- Serialize backup execution per destination to prevent connection exhaustion.
+  Recover orphaned Cloud backup activities through the existing ownership checks.
+- Complete local mail backups and portable restores through the shared backup
+  orchestration, including target-server mail configuration and real mail round trips.
+- Prevent browser autofill of backup destination credentials and keep destination
+  menus visible outside their cards.
+
+### Mail
+
+- Preserve mail logs and Fail2ban ban history across engine updates, and remove
+  Dovecot's stale PID file before startup.
+- List all signed-in mailboxes and keep account menus usable when they overflow.
+- Correct webmail message colors in light/dark themes and when printing, and
+  refresh security dependencies.
+- Protect support intake and add mailbox sender blocking.
+
+### Assistants
+
+- Reuse managed agent setup for custom API connections and report the actual
+  runtime setup state.
+- Find agent CLIs installed outside the macOS GUI PATH, restore public BuildKit
+  pulls, and correct scoped Claude startup.
+- Allow reviewed repository patches to delete regular files through the existing
+  review and validation flow.
+- Add OpenShip plugins for Codex and Claude Code.
+
+### Dashboard, billing and website
+
+- Keep the shared destination dropdown available with one server or Cloud plan,
+  with Add server in its menu across deployment and migration flows.
+- Refresh deployment state after navigation and browser resume. Unify project
+  settings and shared environment controls with the existing service views.
+- Keep plan overview, usage and payments together under Plans & billing, align
+  Cloud plan presentation across the website and dashboard, and retain payment
+  recovery for expired renewals.
+- Improve deployment, verification and cancellation emails, and standardize the
+  Referral experience.
+- Translate website content into the existing supported languages, with localized
+  URLs, navigation and product screenshots. Correct Arabic layout and preserve
+  English framework names. Documentation remains in English.
+- Add migration guidance for teams moving an existing app, group website
+  navigation, and provide a direct Start on Cloud action.
+- Use the BytesMap SDK for unified Cloud telemetry and remove PostHog.
+
+### Upgrade notes
+
+- Update the API (including all replicas), dashboard and Desktop app together.
+  This release includes control-plane database migrations; keep a current
+  instance/database backup before upgrading.
+- Build-secret protection applies to new builds. Rebuild older application images
+  to use the updated build flow; upgrading does not rewrite existing images.
+- Dockerfile and Compose image pins remain controlled by the repository. Review
+  and merge a source-update PR when the fix requires a source change, then deploy
+  that revision. Refreshing an unchanged pin does not change its runtime version.
+- Update the mail engine as well to receive mail startup, log persistence and
+  restore fixes.
+
+## 0.9.11
+
+Recommended update for Desktop sign-in recovery, assistant connections, repository
+scans and deployment reliability. Includes every change merged into main since
+0.9.10, with mail administration improvements and clearer runtime security updates.
+
+### Assistants and Desktop
+
+- **Codex sign-in on hosted instances** — use device-code sign-in on Cloud, VPS
+  and remote assistant hosts, while keeping browser sign-in on the local Desktop
+  host. Explain the available method in AI connections, use the shared ChatGPT
+  mark, and update the Mindwire runtime and SDK to 0.1.61.
+- **Desktop account recovery** — preserve verified sign-ins during refresh and
+  startup, and remember the administrator selected through Desktop's authenticated
+  sign-in. Missing or stale Local User cookies recover to that saved identity
+  without selecting an unrelated user's session or changing account permissions.
+- **Claude Code on macOS** — make the system keychain available inside the
+  isolated assistant home so sign-in can complete.
+- **Investigations and questions** — start an explicitly requested deployment
+  investigation when the assistant is ready. Answer agent questions above the
+  composer while retaining drafts, separate answer state and retry behavior. Keep
+  expanded questions focused and the latest-messages control readable.
+- **Assistant workspace setup** — keep connection setup inline and use the shared
+  drawer for agents and automations. Preserve unfinished configuration and the
+  underlying chat, recover access to changed specialists, and refresh activation
+  reviews when saved settings change.
+
+### Deployments, routing and security
+
+- **Compose command updates** — resolve authored command expressions against the
+  current service environment during deployment and Apply environment. Preserve
+  referenced file defaults and explicit command edits without exposing internal
+  source metadata as environment values.
+- **Environment apply failures** — show structured startup, health, restart and
+  OOM evidence while retaining the existing replacement and rollback flow. Keep
+  credentials and unrestricted provider error text out of responses, monitoring,
+  notification failures and backup diagnostics.
+- **Static environment changes** — offer Rebuild and redeploy for static sites
+  and single-app Cloud deployments whose variables cannot be applied through a
+  runtime-only refresh. Open the new build's progress and retain retry controls.
+- **Static 404 behavior** — add an explicit SPA fallback setting to shared routing
+  controls, the API and `openship.json`. Keep SPA fallback enabled by default;
+  disabling it returns real 404 responses and uses `404.html` when available.
+- **Compose edge inventory** — inspect loopback upstream ports through the edge's
+  own connection, including mounted Docker sockets without host SSH. Quarantine
+  existing routes before allocating ports and continue refusing unreadable or
+  ambiguous inventory.
+- **Private repository scans** — allow the only eligible connected server's
+  stored token when an organization has no local server. Ask for an explicit
+  server when several qualify, retain the choice across scan retries, and keep
+  public reads anonymous when no credential is needed.
+- **Parked Docker imports** — offer an explicit finish-without-restart decision
+  for imports awaiting cutover. Keep originals untouched and provide actionable
+  guidance when a parked migration prevents project deletion.
+- **Cloud host boundaries** — enforce shared safeguards against local workload
+  execution on the SaaS API host while retaining authorized managed-server and
+  SSH execution. Keep command availability probes separate from execution.
+- **Conditional security reviews** — distinguish PHP's conditional session
+  upload-progress review from confirmed runtime vulnerabilities. Share advisory
+  guidance while retaining each service's confidence, progress and actions;
+  offer saved configuration and an editable, scoped Fix with AI request without
+  automatic submission. High and Critical warnings retain their priority.
+- **Database removal conflicts** — reread controller state after explicit
+  Kubernetes version conflicts during database cleanup. Retain object identity,
+  ownership, generation and operation fences while tolerating status-only updates.
+
+### Mail and application catalog
+
+- **Fail2ban management** — on self-hosted mail installations, inspect jail
+  counters and banned addresses from Health, the API, SDK and MCP. Review the exact
+  address and jail
+  before banning or unbanning; stale observations disable changes until refreshed.
+- **Direct alias senders** — allow active direct aliases to authorize their owning
+  mailbox consistently across mail sender checks. Disabled aliases, external
+  forwards, catch-alls and alias chains grant no sender identity. Clarify the
+  distinction between incoming forwarding and direct-alias sending in the UI.
+- **Appwrite setup** — deduplicate generated credential writes and verify owner
+  bootstrap before reporting success. Exclude the optional Geo service while its
+  upstream PHP runtime remains affected, and document the geolocation limitation.
+- **Security refresh verification** — reject unchanged-image refreshes, track
+  manual remediation through deployment and runtime inspection, and show progress
+  or a verified failure instead of silently repeating an ineffective update.
+  Validate Compose hostname availability against scoped Cloud ownership receipts.
+- **Supabase images** — update the catalog's Storage, Meta and Studio image pins
+  for the bundled Node.js/Brotli security fixes.
+- **RabbitMQ readiness** — run probes as the image's RabbitMQ user and wait for
+  the management listener, avoiding the startup Erlang-cookie ownership race.
+
+### Dashboard, billing and documentation
+
+- **Theme restoration** — render the saved base theme and background on the server
+  through a validated cookie. Preserve custom theme caching, System mode and
+  unsaved previews without flashing Light on refresh.
+- **Checkout returns** — retain the purchasing organization, server and payment
+  receipt through hosted checkout and authorized organization switching. Keep
+  checkout retries tied to their original payment contract.
+- **Gateway failures** — request JSON from the API and explain upstream proxy
+  errors with recovery guidance instead of showing an opaque status or HTML page.
+- **First-deployment analytics** — wait for an active deployment before reading
+  traffic for a reserved domain. Start reads when deployment activates and retain
+  existing traffic during redeploys; genuine provider failures remain errors.
+- **Quickstart wording** — remove an abrupt line break in the setup description.
+
+### Upgrade notes
+
+- Update the API (including all replicas), dashboard and Desktop app together.
+  This patch adds no new control-plane database migration.
+- If an older Desktop installation already shows only Local User and has no
+  saved authenticated identity, use Back to setup, Continue with Cloud and sign
+  in once. This preserves existing data and records the owner for future recovery.
+- Apply direct-alias sender policy changes by updating the managed mail engine
+  image as well as the control plane. Custom SQL and host-native mail policies
+  remain operator-managed.
+- Redeploy an existing generated static-site container after changing its SPA
+  fallback setting. Existing sites retain SPA behavior until explicitly changed.
+- Runtime security refreshes verify the deployed result; an image that still
+  contains the affected runtime requires a corrected image configuration rather
+  than repeated redeployment. Appwrite's optional Geo service remains excluded.
+
+## 0.9.10
+
+Recommended patch for Cloud assistant startup, recovery and OAuth consent
+failures in 0.9.9. Also fixes deployments, routing and restores, and includes every
+change merged into main since 0.9.9, with additional catalog applications and
+optional calendar/contact sync.
+
+### Cloud, agents and GitHub Actions
+
+- **Cloud assistant recovery** — preserve executable launcher permissions during
+  workspace uploads and recover dead assistant endpoints after checking health
+  inside the guest. Keep reachable busy daemons and existing profiles intact.
+- **Consent callbacks** — let the consent form own OAuth continuation so automatic
+  navigation cannot consume the same callback twice.
+- **Customer email senders** — use the SMTP transport's authorized sender by
+  default. Optional `SMTP_SUPPORT_FROM` and `SMTP_BILLING_FROM` aliases require
+  send-as permission on that SMTP account; aliases stay out of the Cloud relay.
+- **Referral pricing** — show referral discounts consistently in plan cards for
+  monthly and annual billing, using the existing shared pricing calculation.
+- **Pull request Actions** — verify the executed merge against the captured base
+  and head, and publish Checks on the pull request head. Preserve trusted workflow
+  selection, fork restrictions and per-attempt Check identity.
+
+### Deployments, domains and backups
+
+- **Compose reconfiguration** — retain existing DNS setup when redeploying to the
+  same destination; request setup only for new hostnames. Normalize saved endpoint
+  ports before submitting the deployment so source-review redeploys no longer fail
+  with `Expected string`.
+- **Stored image deployments** — retain stored image-only Compose services and
+  their environment when a containerized controller cannot read the original
+  local directory. Source-built services still require their build inputs.
+- **Service www redirects** — share the apex/www controls across the wizard and
+  Add domain form, and support editing existing service redirects. Preserve
+  portless redirect intent, reject missing targets and loops before service
+  writes, and commit domain API changes with their service endpoint atomically.
+- **Wildcard route rules** — enforce the configured wildcard virtual host's
+  policies when no exact-host policy exists, while preserving exact-host overrides.
+- **Volume restore safety** — finish and validate the incoming archive before
+  clearing destination contents. Failed, truncated or timed-out uploads preserve
+  existing data; temporary staging files are cleaned up on completion or failure.
+
+### Catalog, mail and dashboard
+
+- **Application catalog** — add Appwrite, Prometheus, Alertmanager, VictoriaMetrics,
+  Loki, OpenTelemetry Collector, Beszel, Listmonk and pgAdmin4, with setup guidance,
+  service icons and runtime smoke coverage.
+- **Catalog port routing** — publish Listmonk and pgAdmin4 on their own host ports
+  instead of accidentally reusing another service's port.
+- **Calendar and contacts** — add an optional Radicale template and setup guidance
+  for calendar/contact sync alongside the existing mail installation.
+- **Error details** — add a copy action to error toasts for sharing diagnostics.
+
+### Upgrade notes
+
+- Update the API, dashboard and all API replicas together. This patch adds no new
+  database migration. When upgrading from before 0.9.9, also follow that release's
+  authentication, connection and SMTP upgrade notes below.
+- Volume restores now require enough temporary disk space to stage the incoming
+  archive before extraction. Extraction after validation is not transactional.
+- Release verification retains the published 0.9.9 Compose template so the update
+  gate tests the actual previous installation, including stored data and routes.
+
+## 0.9.9
+
+Critical security update covering authentication, Cloud connection approvals,
+server isolation and encrypted email delivery. Includes all changes merged into
+main since 0.9.8, plus deployment, billing, assistant and dashboard improvements.
+
+### Security
+
+- **Authentication dependencies** — upgrade Better Auth and its plugins/adapters
+  to 1.7.15 and the Hono Node adapter to 2.1.3. Address OAuth state, proxy,
+  consent, rate-limit and static-path middleware advisories.
+- **OAuth and sign-in compatibility** — use the provider's supported APIs for
+  resources, signing, PKCE and refresh rotation. Preserve GET/POST authorization
+  parameters, silent-request validation, signed login/MFA continuation, OIDC
+  callbacks and existing MCP endpoint aliases. Register resources and token
+  issuers from trusted instance configuration, while retaining HTTP setup and
+  desktop loopback support.
+- **Cloud connection approval** — require explicit approval before connecting
+  Desktop to a Cloud account. Headless CLI connections require the code shown
+  in the terminal, bound to an expiring, single-use request and its PKCE proof.
+  Recheck the approving session against live state. Share Better Auth's cookie
+  and session handling across bridges and preserve issued bearer lifetimes.
+- **Client identity and limits** — apply auth rate limits to the client's IP,
+  using the existing trusted-proxy boundary. Normalize linked-instance IP
+  fingerprints without combining distinct IPv6 hosts.
+- **Server isolation** — resolve shared network/PID namespaces only through
+  services in the same stack; reject authored raw container references and host
+  namespaces. Restrict host bind mounts across HTTP, MCP, native SDK and background
+  deployment paths. Managed Docker repository mounts remain confined to prepared
+  project storage. Reading local source contents or environment values over HTTP
+  requires instance authority.
+- **Encrypted SMTP** — require TLS for authenticated mail delivery, including
+  verified STARTTLS on submission ports. Refuse a plaintext fallback when the
+  server cannot provide the required encryption.
+- **Umami catalog** — update the PostgreSQL image to 2.20.2 and verify the
+  catalog's configuration remains compatible.
+
+### Security advisories and host maintenance
+
+- **Reviewed host patches** — inspect supported Ubuntu hosts, review the exact
+  package changes, and apply scoped security fixes through the dashboard, CLI,
+  SDK or MCP. Verify signed advisory data, trusted package origins, current
+  permissions and server state before execution. A kernel reboot requires a
+  separate review; unsupported hosts retain manual guidance.
+- **Observable maintenance** — persist task steps and bounded logs, reconnect to
+  running jobs, and verify the resulting package/kernel state. Keep pending
+  reboots visible and expose maintenance runs from the server and Monitoring.
+- **Advisory preferences** — let workspace owners/admins pause advisory checks,
+  and save each user's banner visibility preference. Show scan freshness and
+  availability accurately, preserve upstream severity, and explain when an
+  application runtime must change before refreshing images can fix a finding.
+
+### Deployments and host support
+
+- **Compose source review** — show added, changed and removed source services
+  before redeploying. Reject a stale review, preserve saved settings when adopting
+  an older baseline, and retire removed services only after a successful cutover.
+  Preserve volumes and keep archived services available to rollback handling.
+- **Pinned Git builds** — fetch a requested commit even when it is outside the
+  cloned branch. Improve submodule preparation and credential handling across
+  local and remote build paths.
+- **Edge recovery** — preserve unreadable virtual-host configurations during
+  cleanup, and avoid identifying similarly named application containers as the
+  OpenShip edge.
+- **Arch-family hosts** — use pacman for Arch/Manjaro package preparation and
+  component version checks instead of Debian commands.
+- **Fresh GeoIP data** — refresh and validate the country database before creating
+  release tags, with a scheduled refresh workflow for ongoing updates.
+- **Release verification** — retain the published 0.9.8 Compose template for real
+  upgrade tests. Retry transient Apple ticket-validation failures while still
+  requiring a successfully validated installer before publication.
+
+### Cloud, billing and email
+
+- **Checkout recovery** — cancel unconfirmed purchases without manual cleanup,
+  and recover the billing workspace after removing a canceled checkout's server.
+  Preserve payment verification and scoped provider ownership.
+- **Provisioning escalation** — send exhausted provisioning failures to support
+  once, retaining the recovery context without duplicate escalation.
+- **Customer emails** — welcome verified Cloud signups and confirmed purchasers,
+  and send separate payment/renewal notices with scoped billing links. Queue mail
+  durably, deduplicate webhook events, recheck the recipient's verified ownership,
+  and retry delivery failures. The billing provider remains the invoice issuer.
+- **Cloud plan guidance** — update the public plan descriptions and Hobby plan
+  guidance, and make plan-selection hints more compact in the dashboard.
+
+### Assistants and dashboard
+
+- **Connected model discovery** — list models through the connected assistant
+  runtime and MCP, keeping connection setup and agent selection consistent.
+- **Agents on paid Cloud servers** — prepare and run agents on an existing paid
+  instance while preserving host access checks, profiles and sign-ins.
+- **Compact tool activity** — keep routine assistant lookups inline, with detailed
+  previews available when useful instead of expanding every tool result into a card.
+- **Domains and referrals** — simplify domain actions and plan guidance. Use
+  consistent referral wording across the dashboard and website, and place referral
+  code entry below the plan controls.
+
+### Upgrade notes
+
+- Deploy the API, dashboard and all API replicas together. The OAuth migration
+  preserves accounts and client registrations but expires legacy access/refresh
+  tokens: reconnect existing MCP clients, assistant connections and chat connectors.
+  Some older confidential clients may need to register again. Check for duplicate
+  `(provider_id, account_id)` account pairs before upgrading from Better Auth 1.6.
+- Replace authored `container:` namespace references with `service:<name>` for a
+  service in the same stack. Host bind mounts are disabled by default. Operators
+  of trusted self-hosted instances can explicitly enable
+  `OPENSHIP_ALLOW_HOST_BIND_MOUNTS=true`; Cloud host mounts remain restricted.
+- Authenticated SMTP must support verified TLS/STARTTLS. Configure a TLS-capable
+  submission endpoint if the previous endpoint only accepted plaintext delivery.
+
+## 0.9.8
+
+Recommended patch restoring scoped agent creation and agent-backed automations
+introduced in 0.9.7.
+
+- **Compatible assistant runtime** — update all Mindwire dependencies to 0.1.60,
+  which supports the required bot protocol 9 and application-managed tools.
+  OpenShip provisions the matching runtime on local and remote assistant hosts
+  while preserving existing profiles and sign-ins.
+- **Release verification** — create, edit and reopen scoped Codex and Claude
+  profiles against the actual released daemon, and verify scoped agent creation
+  and reuse over SSH before publishing. Keep the protocol and permission checks.
+
+## 0.9.7
+
+Recommended update introducing scoped AI agents, reviewed automations, and chat
+app integrations. Includes dependency security updates and all 0.9.6 fixes.
+
+- **Agent characters** — choose from 16 original flat bots with distinct silhouettes,
+  gazes and expressions. Give default specialists a stable individual look across
+  the switcher, automation setup and tool results, and preserve the chosen character
+  when saving a new agent. Keep the chat header to the agent's name and role.
+
+- **Monitoring AI shortcuts** — prepare scoped repairs from the shorter Fix with AI
+  action on app issues and a read-only workspace health report from the Monitoring
+  header. Keep status labels in a dedicated column and move actions below details
+  when the list is narrow.
+
+- **Assistant action handoffs** — offer a compact inline review when enabling saved
+  automations, approve the exact revisions together, and continue the task in the
+  same chat. Recheck existing permissions and reject stale batches atomically.
+  Clarify that authorized MCP actions should be executed and verified, not handed
+  back as manual instructions. Simplify the chat header and float the composer
+  above the transcript without reducing its scrolling area.
+
+- **AI Agents workspace** — switch between the general assistant, specialists and
+  automations in a collapsible 340px right column. Resume each agent's last valid chat,
+  browse conversations from the header’s history drawer, and inspect automation runs with
+  their existing investigation chats. Use a right drawer on mobile and keep agent
+  configuration in the shared drawer. Simplify the conversation header and preserve
+  scoped navigation, fresh requests and paused flow controls.
+
+- **Automation editing** — show Trigger, Investigate, Respond and Notify as compact
+  connected settings rows, with fields expanding in place and full-width hover/focus.
+  Keep saved summaries visible while fields load, and use matching skeletons across
+  the agents workspace, conversations and editors. Edit a selected automation inline
+  in AI Agents using the same forms, permissions and save checks as the dedicated
+  editor. Use one app/status line and Save/Cancel toolbar, and return to run history
+  after editing. Reuse the row summary in expanded chat previews. Chat-created flows
+  stay paused until reviewed.
+
+- **Investigate with AI** — open a prepared assistant request from failed deployment
+  headers, failed app setup pages and active app issues. Keep the original app and
+  deployment context through setup, use existing permissions, and scope the handoff
+  to its originating account and workspace. Logs and errors stay out of shortcut URLs.
+
+- **Scoped assistant agents** — create specialists with saved instructions, an AI
+  connection and named resource permissions. Assign tasks or select a specialist
+  in an automation. Each task uses one inspectable conversation, including live
+  follow-ups, through the existing Assistant and MCP execution path. Add agent and
+  automation tools to the normal API, inline task links, and paused flow drafts
+  for user review. Bound each task to its original authority; recheck scope changes,
+  deduplicate requests, and revoke temporary execution tokens on completion or agent edits.
+  Manage agents in an animated drawer, expand creation and editing across the screen,
+  choose a flat character avatar, and open scoped chats in the main assistant workspace.
+  The chat header identifies the active assistant or specialist and the current conversation.
+  Keep connection management in the overflow menu and Assistant settings.
+
+- **AI Agents introduction** — show what agents can do through selectable deployment,
+  investigation and automation examples. Keep one enable action, a compact host choice
+  and original Codex/Claude Code marks. Put setup first on mobile and show a
+  permissions-shaped skeleton while access setup loads.
+
+- **Native harness identity** — show Codex and Claude Code with their native marks
+  across the composer, connections, history and agent settings. Preserve the
+  harness’s original authentication prompts, including ChatGPT sign-in for Codex.
+
+- **Assistant live chat and composer** — smooth incoming text and scrolling, expand
+  live thinking, and show animated tool activity with reduced-motion support. Attach,
+  paste or drop images with removable previews, and switch models between replies
+  in the same conversation. Images use Mindwire's conversation-bound uploads on the
+  selected agent host; size/type validation and existing workspace permissions apply.
+  Show immediate send progress and keep activity visible between replies and tool steps;
+  use a solid stop icon.
+  Clear the composer on send and reset conversation input to a medium-height, two-line field;
+  restore failed submissions with their original attachments for retry.
+
+- **Assistant Markdown** — render streaming replies with Streamdown, syntax-highlighted
+  code, readable tables and nested lists across light, dim and dark themes. Keep copy
+  controls tied to completed text and retain safe links without loading model-supplied
+  images or executing raw HTML.
+
+- **Assistant access and tool results** — stop offering instance-only diagnostics
+  to workspace-scoped MCP connections. Keep the shared instance authorization gate
+  for direct calls, and refresh completed chats after permission edits. Retire stale
+  access requests and carry the last request into a new chat as an unsent draft.
+  Add expandable tool activity, per-call request/result inspection, and inline app,
+  server, deployment, service and repository cards using the existing view/import flows.
+
+- **Assistant in chat apps** — talk to your own Claude Code or Codex agent from Slack,
+  Discord, Telegram and Teams through the existing Assistant runtime and MCP grant.
+  Workspace allowance and personal opt-in start off. Conversations are isolated by
+  sender and chat; history, resume, new and stop reuse native conversations. Continue
+  chat-origin conversations in the dashboard with the same approved access. Choose
+  dedicated Assistant, deployment-command or combined bots.
+  Durable replies read the exact native turn, including after dashboard continuation,
+  and survive delivery retries without replaying turns. Access
+  changes stop further execution. Add settings and per-provider setup guidance;
+  preserve private command replies and assistant threads in the shared chat transport.
+
+- **Assistant automations** — add Assistant settings and an opt-in flow editor for
+  failed deployments and confirmed service incidents. Investigate and notify,
+  request approval, or explicitly choose app recovery and repository permissions.
+  Support custom API endpoints and models, code fixes on new branches and draft PRs.
+  Each flow stays within existing Assistant consent; exact patches are reviewed
+  before approval and published through shared GitHub operations. Results appear in
+  the agent conversation, with optional existing notification channels.
+  Reuses MCP, deployment, jobs and notification paths, with private investigations,
+  fresh health verification, run history, cooldowns and daily limits. Duplicate
+  incidents and action retries cannot execute twice; changing access or pausing
+  invalidates pending work. Cloud agents remain on the chosen customer server.
+
+- **Chat app commands** — connect Slack, Discord, Telegram or Microsoft Teams in Settings to
+  list projects, check deployments, open private logs, and confirm redeploys or restarts.
+  Each sender links their own account through the existing permission flow. Commands are
+  opt-in, use the normal deployment path without AI, and deduplicate provider retries.
+  Slack Socket Mode, Discord Gateway and Telegram polling work from Desktop or private
+  servers without a public URL. Connections report their status, reconnect and recover
+  durable cursors; Teams retains its public HTTPS webhook requirement. Bot connectivity
+  runs directly in OpenShip with encrypted credentials and a durable inbox, without
+  installing or requiring Mindwire. Only the optional assistant uses its agent runtime.
+  Add separate account-link instructions and URL messages, localized replies following each
+  user’s OpenShip language, and Telegram welcome, project and confirmation buttons. Share
+  project command syntax between CLI and chat through `@repo/commands`; preserve permission
+  checks and track individual reply messages through retries.
+
+- **Opt-in assistant** — use Claude Code or Codex through Mindwire in the
+  Assistant tab, with streaming conversations, structured questions, tool results,
+  agent connections and private history. Inline permission review reuses the existing
+  MCP consent form; operations use the normal MCP permissions, deployment flows and audit
+  rules. Native tools are restricted, retries reuse request receipts, and changing
+  access requires a new conversation. Disabled by default; available on macOS and
+  Linux hosts. Cloud uses a private Mindwire profile on the chosen customer server;
+  Desktop can reuse local sign-in, while self-hosted and Cloud keep separate agent
+  credentials. Tenant checks, durable consent and renewable turn leases protect
+  conversations across API replicas. Agents can request additional access in the
+  conversation; users review it in the shared permission editor. Requests grant
+  nothing, retain current permissions until saved, and never retry a task automatically.
+  Remote assistant hosts tolerate slow startup and retain their private
+  connection record so a retry can reconnect to the same daemon.
+
+- **Release hardening** — include the shared commands package in self-hosted source
+  distributions, keep repository changes explicitly classified as source writes,
+  report safe background failure summaries without logging native credentials,
+  and refresh the generated API and MCP references. Update compatible dependencies
+  for published security fixes while retaining the existing OAuth/MCP data model.
+  Implicit OAuth account linking now requires a verified local account as well
+  as a provider-verified email, preventing pre-registered account hijacking.
+  Migrate authenticator confirmation and lockout fields while preserving existing
+  active factors and unfinished enrollments, including older instance backups.
+  Preserve failed authenticator and recovery-code counters across denied requests,
+  so challenge attempt limits and account lockouts cannot be reset by transaction rollback.
+  Include the assistant type dependency in the public SDK and catalog new audit events.
+
+- **Deployment fixes** — redact long clone tokens from stored errors and skip the
+  workspace dependency crawl when checking changes for Compose projects (#1546, #1547).
+
+## 0.9.6
+
+Recommended update for database recovery, reliable builds and migrations, GitHub
+Actions scheduling, and managed infrastructure updates.
+
+- **Recover PGlite after a container crash** — hold a Linux kernel file lock so
+  reused PIDs cannot strand the database or admit an owner in another container.
+  Preserve conservative checks for older locks and other operating systems (#1524).
+
+- **Keep Docker build failures readable** — surface the cause before long generated
+  commands, preserve the full output in build logs, and retain Cloud recovery
+  guidance after reload. Exit 137 is reported as a killed process with possible
+  memory pressure, without claiming a confirmed out-of-memory event.
+
+- **Keep monorepo runtime images aligned with each service** — use the service's
+  framework and selected builder for its runtime instead of inheriting an
+  unrelated parent image. Fill missing builders from the stack registry, preserve
+  explicit runtime selections for unchanged apps, and use the same resolution
+  when checking whether runtime images can be refreshed.
+
+- **Add a scoped Kubernetes manifest foundation** — admit supported resources into
+  a project's namespace with ownership checks on objects, pod/job templates and
+  selectors. Validate the full change against Kubernetes before writing, reject
+  changed Job definitions, and preserve conflict checks when updating or pruning.
+  Exercise apply, update and cleanup against K3s in CI and the release gate. This
+  foundation does not yet expose a manifest upload UI or deployment route (#1039).
+
+- **Preserve live Docker logs** — decode stdout and stderr independently across
+  split frames and UTF-8 characters, keep TTY logs intact, and report malformed or
+  truncated streams so the existing reconnect flow can recover (#1482).
+
+- **Support verified self-hosted OIDC sign-in** — discover a configured identity provider and
+  verify signed ID tokens, issuer, audience, expiry and sign-in nonce before
+  creating sessions. Preserve invitation and two-factor checks, require matching
+  UserInfo subjects, and refuse insecure or redirected provider endpoints. Require
+  verified email, scope accounts to the issuer and exact subject, and keep instance
+  OIDC disabled on Openship Cloud and outside local-account auth mode (#1489).
+
+- **Keep BuildKit sessions alive** — answer Docker’s session health checks so
+  builds can use optional secret mounts after long install/build steps. Close
+  sessions on completion, cancellation, and transport errors (#1488).
+
+- **Move digest-referenced images between servers** — use the reference restored
+  by Docker load for migration's one-time deployment handover. Direct and relayed
+  transfers no longer try to create a Docker tag containing a digest (#1526).
+
+- **Move stateless single-app projects between servers** — deploy a project-owned
+  app with no service rows through its single-app pipeline using the transferred image.
+  Reject unsafe empty service scopes before copying data or stopping the source;
+  reused containers stay outside the deployment scope. Single apps with mounted
+  data remain unsupported and are refused before data movement (#1525).
+
+- **Keep queued GitHub jobs moving** — replace a registration that GitHub assigned
+  to another job, and only count spare registrations whose runners remain admitted
+  and capable for the waiting workflow. Excluded runners, stale approvals and
+  incompatible hosts no longer block dispatch (#1505, #1509, #1541).
+
+- **Keep Cloud diagnostics available during replica startup** — allow bounded
+  schema initialization to wait for another replica, while preserving the short
+  write deadlines and local-log fallback used during normal operation.
+
+- **Recover health after a service container is replaced** — refresh only the
+  stale service binding when the continuous watcher verifies a healthy successor
+  under the same active deployment. Preserve native and Compose service identity
+  through managed edge updates and rollback; leave unrelated services and
+  deployment history intact (#1496).
+
+- **Scan private repositories with server credentials** — repository preparation,
+  monorepo folder selection and branch rescans use the shared GitHub credential
+  chain, including the selected self-hosted server's saved token. Without a
+  selection, only the active organization's local server is eligible. Borrowing
+  requires repository access and server write permission; SSH provisioning,
+  GitHub mutations and Cloud authentication remain unchanged (#1500).
+
+- **Match Laravel worker suggestions to production dependencies** — suggest the
+  standard queue worker when Horizon is only in `require-dev`, matching the
+  default Composer `--no-dev` install. Explicit role choices remain available (#1171).
+
+- **Keep runtime roles available after removing attached services** — a single
+  source app retains its existing deployment and role configuration flow after
+  the last attached service is removed or disabled, preserving its service and
+  routing identity (#1308).
+
+- **Prevent false stale-role warnings after deployments** — background image
+  cleanup updates storage measurements without changing the project's configuration
+  revision. Real configuration edits still invalidate previously reviewed changes.
 
 - **OpenShip Earn** — explain the Cloud affiliate program at `/affiliates`, with
   an interactive commission split, monthly and annual reward timing, payout
@@ -23,7 +1266,9 @@ Runtime security notices use the signed feed published from `security-advisories
 - **Recover storage from slow build-cache scans** — when free disk space or inodes
   already block deployment, allow up to two minutes to measure unused, owned build
   caches before reclaiming them. Healthy hosts retain the short best-effort scan;
-  active builders and application volumes remain protected.
+  defer timed-out SSH measurements during automatic retention without blocking
+  unrelated builds. Explicit cleanup still reports measurement failures; active
+  builders and application volumes remain protected (#1527).
 - **Reclaim images from interrupted first deployments** — include projects that
   have never reached a running release in managed image collection. Resolve the
   last attempt through the existing tenant checks and retain the same rollback,
@@ -49,6 +1294,40 @@ Runtime security notices use the signed feed published from `security-advisories
 - **Clarify referral checkout and earnings** — retain unavailable referral codes
   through sign-in until the customer removes them, and show commission per
   confirmed payment with renewals limited to the program's reward period.
+
+- **Restore managed services after an interrupted image update** — attempt to
+  restore the previous edge or mail image when replacement startup throws,
+  including a lost SSH command channel after removal. Report unsuccessful
+  recovery instead of treating a connection failure as proof of an outage (#1540).
+- **Validate permission resource names at startup** — reject unknown permission
+  leaf types during route registration using the shared authorization validator,
+  so misspelled tags cannot reach request-time resource resolution (#1521).
+- **Load the selected app's source environment** — use the app folder's
+  `openship.json` when present and fall back to the repository root otherwise,
+  matching the configuration shown during setup (#1480).
+- **Authenticate private submodules with the selected GitHub token** — support
+  relative, HTTPS, SSH and recursive private dependencies through the shared
+  deployment credential helper, while preserving repository and namespace scope
+  and keeping credentials out of saved remote URLs (#1522).
+- **Preserve Docker restart retries and port mappings** — retain configured
+  `on-failure` retry limits and every published binding during container creation.
+- **Keep edge routes usable before a first deploy** — resolve domains through the
+  project's saved server binding, preserve the origin of password-form submissions,
+  and forward the visitor country to upstream applications. Document the scope
+  of edge password protection and direct-port access (#1498, #1515, #1506).
+- **Keep deployment source identity intact** — expose the selected revision as
+  `OPENSHIP_COMMIT_SHA`, retain carried Compose image digests, and apply configured
+  deployment paths consistently (#1499, #1475, #1472).
+- **Show the right dashboard feedback** — use custom apps' own logos, keep open
+  card menus above adjacent controls, and clarify expiring-domain notifications
+  (#1508, #1518, #1512).
+- **Retain update advisory scope** — keep installation-specific notices scoped in
+  Monitoring and recheck deployment eligibility before presenting update actions
+  (#1467).
+- **Align Cloud pricing with billing periods** — present management plans and
+  recurring compute charges using their actual billing periods (#1466).
+- **Keep desktop release builds available** — build and notarize macOS installers
+  on the supported macOS 15 runner.
 
 ## 0.9.5
 

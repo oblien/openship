@@ -23,6 +23,7 @@ export interface ServiceDeploymentSummary {
 
 export interface Deployment {
   id: string;
+  publishingManagedRelease?: boolean;
   /** Monotonic per-project version (v1, v2, …). Null for legacy rows. */
   version: number | null;
   /** `action_required` = failed on a named, clearable cause (see the API's
@@ -51,14 +52,14 @@ export interface Deployment {
   createdAt: string;
   type: string;
   environment: string;
+  gitProvider?: string;
   owner?: string;
   repo?: string;
   branch?: string;
   projectId?: string;
   projectName?: string;
-  /** Auto-detected favicon of the deployed site, cached on the project.
-   *  When present it replaces the framework/Docker glyph as the row logo. */
-  favicon?: string | null;
+  /** Project icon shared with project lists and settings. */
+  iconUrl?: string | null;
   failureReason?: string;
   /** Rollback state — populated by the orchestrator-aware listing endpoint.
    *  `artifactRetainedAt` non-null = artifact is archived, rollback-eligible.

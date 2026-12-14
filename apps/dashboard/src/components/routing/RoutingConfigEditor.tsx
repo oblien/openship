@@ -9,7 +9,8 @@ import { Icon as UiIcon } from "@repo/ui/icons";
  *
  * Detected from the repo's vercel.json at prepare; the user can review/edit here
  * before deploy, or edit a live project (the backend re-applies to OpenResty
- * without a rebuild). Self-hosted only today — cloud edge routing is pending.
+ * without a rebuild for edge-served files). Generated static containers pick up
+ * fallback changes on redeploy.
  */
 
 import React, { useCallback } from "react";
@@ -28,10 +29,12 @@ type HeaderRule = { source: string; headers: { key: string; value: string }[] };
 
 function normalize(value: RoutingConfig | null | undefined): RoutingConfig {
   return {
+    edgePages: value?.edgePages,
     rewrites: value?.rewrites ?? [],
     redirects: value?.redirects ?? [],
     headers: value?.headers ?? [],
     cleanUrls: value?.cleanUrls,
+    spaFallback: value?.spaFallback,
     trailingSlash: value?.trailingSlash,
     proxy: value?.proxy,
   };
@@ -40,10 +43,12 @@ function normalize(value: RoutingConfig | null | undefined): RoutingConfig {
 /** Collapse to null when nothing is configured, so we don't persist an empty blob. */
 function compact(cfg: RoutingConfig): RoutingConfig | null {
   const out: RoutingConfig = {};
+  if (cfg.edgePages) out.edgePages = cfg.edgePages;
   if (cfg.rewrites?.length) out.rewrites = cfg.rewrites;
   if (cfg.redirects?.length) out.redirects = cfg.redirects;
   if (cfg.headers?.length) out.headers = cfg.headers;
   if (cfg.cleanUrls !== undefined) out.cleanUrls = cfg.cleanUrls;
+  if (cfg.spaFallback !== undefined) out.spaFallback = cfg.spaFallback;
   if (cfg.trailingSlash !== undefined) out.trailingSlash = cfg.trailingSlash;
   // Carried even when this editor doesn't render the section (the wizard), or
   // saving from there would silently wipe a limit set on the project tab.
@@ -124,6 +129,7 @@ export const RoutingConfigEditor: React.FC<{
    * wizard can't wipe a limit set on the project tab.
    */
   showProxySettings?: boolean;
+  section?: "routing" | "proxy";
   /** Live edge read-back for the proxy section (saved vs. served), when fetched. */
   edgeConfig?: EdgeConfigReport | null;
   onRefreshEdgeConfig?: () => void;
@@ -133,6 +139,7 @@ export const RoutingConfigEditor: React.FC<{
   onChange,
   disabled,
   showProxySettings,
+  section,
   edgeConfig,
   onRefreshEdgeConfig,
   edgeConfigLoading,
@@ -152,6 +159,7 @@ export const RoutingConfigEditor: React.FC<{
 
   return (
     <div className="@container space-y-4">
+      {section !== "proxy" && <>
       {/* Rewrites */}
       <section aria-label={w.rewrites} className="rounded-2xl bg-card p-5 space-y-4">
         <SectionHeader
@@ -395,6 +403,18 @@ export const RoutingConfigEditor: React.FC<{
         <h4 className="text-sm font-medium text-foreground">{w.urlBehavior}</h4>
         <div className="flex items-center justify-between gap-4">
           <div>
+            <p className="text-sm text-foreground">{w.spaFallback}</p>
+            <p className="text-xs text-muted-foreground">{w.spaFallbackHint}</p>
+          </div>
+          <Switch
+            checked={cfg.spaFallback !== false}
+            disabled={disabled}
+            ariaLabel={w.spaFallback}
+            onChange={(checked) => patch({ spaFallback: checked })}
+          />
+        </div>
+        <div className="flex items-center justify-between gap-4">
+          <div>
             <p className="text-sm text-foreground">{w.cleanUrls}</p>
             <p className="text-xs text-muted-foreground">{w.cleanUrlsHint}</p>
           </div>
@@ -431,6 +451,7 @@ export const RoutingConfigEditor: React.FC<{
         </div>
       </section>
 
+      </>}
       {showProxySettings && (
         <ProxySettingsSection
           cfg={cfg}
