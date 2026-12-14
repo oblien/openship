@@ -107,7 +107,7 @@ export async function mergeEnvVars(
   const changedKeys = new Set([...editedKeys, ...data.deletes]);
   if (!changedKeys.size) return { upserted: 0, deleted: 0, warnings: [] };
 
-  for (const key of changedKeys) {
+  for (const key of editedKeys) {
     if (!isValidEnvKey(key)) {
       throw new ValidationError(`Invalid environment variable name "${key}"`);
     }
@@ -125,6 +125,13 @@ export async function mergeEnvVars(
   const priorRows = new Map(
     stored.filter((row) => !row.serviceId).map((row) => [row.key, row] as const),
   );
+
+  // Legacy names may only be removed from the project scope where they exist.
+  for (const key of deleteSet) {
+    if (!isValidEnvKey(key) && !priorRows.has(key)) {
+      throw new ValidationError(`Invalid environment variable name "${key}"`);
+    }
+  }
 
   for (const key of editedKeys) {
     if (priorRows.get(key)?.externalSecret) {

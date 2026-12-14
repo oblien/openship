@@ -110,6 +110,72 @@ describe("project environment merge through HTTP, SDK and real storage", () => {
     expect((await rows()).map((row) => row.key).sort()).toEqual(["API_KEY", "KEEP"]);
   });
 
+  const seedLegacy = (environment = "production", serviceId?: string) =>
+    repos.project.mergeEnvVars(
+      project.id,
+      environment,
+      [{ key: "A-B", value: encrypt("legacy"), isSecret: false }],
+      [],
+      serviceId,
+    );
+
+  it("removes a legacy project key without deleting its service copy", async () => {
+    const service = await seedService(project.id, { name: "worker" });
+    await seedLegacy();
+    await seedLegacy("production", service.id);
+    await client.projects.mergeEnvVars(project.id, {
+      environment: "production",
+      upserts: [],
+      deletes: ["A-B"],
+    });
+    expect((await rows()).map((row) => row.key).sort()).toEqual(["API_KEY", "KEEP"]);
+    expect(await repos.project.listEnvVars(project.id, "production", service.id)).toMatchObject([
+      { key: "A-B" },
+    ]);
+  });
+
+  it("renames a legacy project key in one merge", async () => {
+    await seedLegacy();
+    await client.projects.mergeEnvVars(project.id, {
+      environment: "production",
+      upserts: [{ key: "A_B", value: "legacy" }],
+      deletes: ["A-B"],
+    });
+    const saved = await rows();
+    expect(saved.some((row) => row.key === "A-B")).toBe(false);
+    expect(decrypt(saved.find((row) => row.key === "A_B")!.value)).toBe("legacy");
+  });
+
+  it.each(["service", "preview"])("rejects deletion when only %s has the legacy key", async (scope) => {
+    if (scope === "service") {
+      const service = await seedService(project.id, { name: "worker" });
+      await seedLegacy("production", service.id);
+    } else {
+      await seedLegacy("preview");
+    }
+    await expect(
+      client.projects.mergeEnvVars(project.id, {
+        environment: "production",
+        upserts: [{ key: "NEW", value: "must-not-save" }],
+        deletes: ["A-B"],
+      }),
+    ).rejects.toThrow(/Invalid environment variable name/);
+    expect((await rows()).map((row) => row.key).sort()).toEqual(["API_KEY", "KEEP"]);
+  });
+
+  it.each(["upsert", "phase", "phase and delete"])("rejects a legacy key %s", async (edit) => {
+    await seedLegacy();
+    await expect(
+      client.projects.mergeEnvVars(project.id, {
+        environment: "production",
+        upserts: edit === "upsert" ? [{ key: "A-B", value: "changed" }] : [],
+        deletes: edit === "phase and delete" ? ["A-B"] : [],
+        envPhases: edit === "upsert" ? undefined : { "A-B": "build" },
+      }),
+    ).rejects.toThrow(/Invalid environment variable name/);
+    expect(decrypt((await rows()).find((row) => row.key === "A-B")!.value)).toBe("legacy");
+  });
+
   it("rejects NUL values before writing", async () => {
     await expect(
       client.projects.mergeEnvVars(project.id, {
