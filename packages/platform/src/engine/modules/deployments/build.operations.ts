@@ -49,9 +49,8 @@ async function preparationSource(ctx: ExecutionContext, body: PrepareDeploymentI
   if (source === "local") {
     if (env.CLOUD_MODE) throw new AppError("Local projects are not available in cloud mode", 403);
     if (!body.path) throw new ValidationError("path is required");
-    // A local path reads server-side files. Native callers are confined to
-    // sourceRoots; outside that runtime, revealing values needs instance authority.
-    if (body.includeEnv) await assertLocalSourceContentAccess(ctx);
+    // Compose resolves source values before the response is filtered.
+    await assertLocalSourceContentAccess(ctx);
     const native = process.env.OPENSHIP_NATIVE === "true";
     const path = native ? await assertNativeSourcePath(body.path) : body.path;
     // A relative folder can resolve through a symlink beyond the approved roots.

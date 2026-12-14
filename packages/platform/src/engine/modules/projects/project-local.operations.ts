@@ -30,7 +30,7 @@ async function localDirectory(path: string): Promise<string> {
 export function createProjectLocalDependencies(create: (ctx: ExecutionContext, input: EnsureProjectInput) => Promise<unknown>): NonNullable<ProjectDependencies["local"]> {
   return {
     async scan(ctx, input) {
-      if (input.includeEnv) await assertLocalSourceContentAccess(ctx);
+      await assertLocalSourceContentAccess(ctx);
       const directory = await localDirectory(input.path);
       const info = await prepareService.resolveProjectInfo({ source: "local", path: directory });
       return { success: true, path: input.path, ...prepareService.projectInfoToScanResponse(info, input) };
