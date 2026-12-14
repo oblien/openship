@@ -493,7 +493,7 @@ describeDockerE2E("primary source app with attached infrastructure (#1312)", () 
     const database = await dbRow(live);
     const previous = live;
     const result = await configureRuntimeRoles(
-      { organizationId: project.organizationId } as never,
+      buildBackgroundContext(owner),
       project.id,
       {
         expectedDeploymentId: config.deploymentId!,
