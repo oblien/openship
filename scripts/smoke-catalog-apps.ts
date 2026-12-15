@@ -48,9 +48,36 @@ function inputValue(html: string, name: string): string | undefined {
   return input && /\bvalue=['"]([^'"]*)/.exec(input)?.[1];
 }
 let operation = "initialization";
+
+// Shared CI runners can hit the registry's per-minute limit mid-download.
+// Only replay pulls. Setup commands may already have changed persistent data.
+export async function retryThrottledPull<T>(
+  command: string,
+  runOnce: () => Promise<T>,
+  wait = pause,
+) {
+  if (command !== "pull") return runOnce();
+  for (const delay of [5_000, 15_000, 45_000]) {
+    try {
+      return await runOnce();
+    } catch (error) {
+      const { killed, stderr } = error as { killed?: boolean; stderr?: string };
+      if (killed || !/\b(?:toomanyrequests|429 too many requests)\b/i.test(stderr ?? ""))
+        throw error;
+      console.warn(
+        `Registry throttled docker pull during ${operation}. Retrying in ${delay / 1000}s.`,
+      );
+      await wait(delay + Math.floor(Math.random() * 1_000));
+    }
+  }
+  return runOnce();
+}
+
 const docker = async (...args: string[]) => {
   try {
-    const result = await run("docker", args, { timeout: 600_000, maxBuffer: 4 * 1024 * 1024 });
+    const result = await retryThrottledPull(args[0]!, () =>
+      run("docker", args, { timeout: 600_000, maxBuffer: 4 * 1024 * 1024 }),
+    );
     return (result.stdout + (args[0] === "logs" ? result.stderr : "")).trim();
   } catch (error) {
     // Docker errors embed argv, which can contain the disposable test credentials.
