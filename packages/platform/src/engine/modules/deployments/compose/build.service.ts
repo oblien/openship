@@ -39,6 +39,7 @@ import {
   resolveSubAppRecipe,
   resolveSubAppImages,
 } from "../../../lib/deployable-service";
+import { parseDeclaredComposePath } from "./path";
 import { normalizeProjectRootDirectory } from "../../../lib/project-root-detector";
 import {
   resolveComposeEnvironmentTemplates,
@@ -307,6 +308,16 @@ export function resolveComposeBuildContext(composeDirectory: string, context: st
   }
 
   return resolved.join("/");
+}
+
+/** A declared file or folder takes precedence, including an explicit repository root. */
+export function composeBuildDirectory(snapshot: {
+  rootDirectory?: string;
+  composePath?: string;
+}): string {
+  return snapshot.composePath?.trim()
+    ? parseDeclaredComposePath(snapshot.composePath).directory
+    : (snapshot.rootDirectory ?? "");
 }
 
 /**
@@ -782,7 +793,7 @@ export async function buildComposeImages(opts: {
       const context = inlineBuild
         ? ""
         : service.build != null
-          ? resolveComposeBuildContext(opts.snapshot.rootDirectory ?? "", service.build)
+          ? resolveComposeBuildContext(composeBuildDirectory(opts.snapshot), service.build)
           : (service.rootDirectory ?? opts.snapshot.rootDirectory);
       // #634: `build` is a build CONTEXT, so the runtime must point docker AT it —
       // not merely resolve the Dockerfile inside it while building the whole clone.
