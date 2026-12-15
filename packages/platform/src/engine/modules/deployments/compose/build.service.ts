@@ -39,6 +39,7 @@ import {
   resolveSubAppRecipe,
   resolveSubAppImages,
 } from "../../../lib/deployable-service";
+import { parseDeclaredComposePath } from "./path";
 import { normalizeProjectRootDirectory } from "../../../lib/project-root-detector";
 import {
   resolveComposeEnvironmentTemplates,
@@ -309,24 +310,14 @@ export function resolveComposeBuildContext(composeDirectory: string, context: st
   return resolved.join("/");
 }
 
-/**
- * The directory a compose service's `build.context` is relative to.
- *
- * A declared `composePath` is repository-relative and names the file (or its
- * folder), so its directory is the compose directory. `rootDirectory` only
- * matches it when the dashboard's scan saved the two together; a project
- * created or updated through the API, CLI or SDK with a `composePath` alone
- * keeps `rootDirectory` empty, and resolving `../../api` against the repo root
- * then refused a context the compose file and the docs both treat as valid.
- */
+/** A declared file or folder takes precedence, including an explicit repository root. */
 export function composeBuildDirectory(snapshot: {
   rootDirectory?: string;
   composePath?: string;
 }): string {
-  const declared = normalizeProjectRootDirectory(snapshot.composePath);
-  if (!declared) return snapshot.rootDirectory ?? "";
-  const segments = declared.split("/");
-  return /\.ya?ml$/i.test(segments.at(-1) ?? "") ? segments.slice(0, -1).join("/") : declared;
+  return snapshot.composePath?.trim()
+    ? parseDeclaredComposePath(snapshot.composePath).directory
+    : (snapshot.rootDirectory ?? "");
 }
 
 /**

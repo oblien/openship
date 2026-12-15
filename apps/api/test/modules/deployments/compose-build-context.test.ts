@@ -133,6 +133,16 @@ describe("composeBuildDirectory", () => {
     );
   });
 
+  it.each([".", "./", "stack.yaml"])("honors a declared repo root at %s", (composePath) => {
+    expect(composeBuildDirectory({ rootDirectory: "packages/api", composePath })).toBe("");
+  });
+
+  it("rejects the same parent traversal as the Compose scanner", () => {
+    expect(() => composeBuildDirectory({ composePath: "deploy/../stack.yml" })).toThrow(
+      /inside the repository/,
+    );
+  });
+
   it("falls back to rootDirectory when no compose path is declared", () => {
     expect(composeBuildDirectory({ rootDirectory: "packages/api" })).toBe("packages/api");
     expect(composeBuildDirectory({ rootDirectory: "packages/api", composePath: "  " })).toBe(
