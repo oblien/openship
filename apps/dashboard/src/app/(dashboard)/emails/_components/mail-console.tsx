@@ -1078,9 +1078,10 @@ function MailConsoleInner({ hostedHref }: { hostedHref?: string }) {
 
         {/* ── DNS hold gate - dominates the page when active so the user
               can't miss it. Records are surfaced inline with copy buttons
-              + an auto-configure escape hatch into the provider modal. ── */}
+              and the same provider choices used by saved domains. ── */}
         {dnsPendingStep && dnsRecords && selectedServer?.id && domain && (
           <DnsHoldBanner
+            serverId={selectedServer.id}
             records={dnsRecords}
             domain={domain}
             resumeStep={dnsPendingStep}

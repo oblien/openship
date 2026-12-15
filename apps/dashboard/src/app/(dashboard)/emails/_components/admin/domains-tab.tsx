@@ -360,6 +360,7 @@ export function DomainsTab({
         <div className="space-y-4">
           {pendingDns.map((p) => (
             <DnsHoldBanner
+              serverId={serverId}
               key={p.domain}
               records={p.records}
               domain={p.domain}

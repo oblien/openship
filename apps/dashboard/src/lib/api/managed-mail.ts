@@ -72,10 +72,10 @@ export function createManagedMailApi(serviceId?: string) {
         "mail/managed/services/" + encodeURIComponent(id) + "/webmail-app"),
     configureInboxDomain: (id: string, domain: string, draft?: true, senderId?: string) =>
       api.put<{ domain: string }>(inboxDomainPath(id), { domain, ...(draft && { draft }), ...(senderId && { senderId }) }),
-    inboxDnsPlan: (id: string, input: InboxDnsRequest) =>
-      api.post<{ data: DnsPlanResult }>(inboxDomainPath(id) + "/dns/plan", input),
-    inboxDnsApply: (id: string, input: InboxDnsRequest) =>
-      api.post<{ data: DnsProvisionResult }>(inboxDomainPath(id) + "/dns/apply", input),
+    inboxDnsPlan: (id: string, input: InboxDnsRequest, credentialId: string) =>
+      api.post<{ data: DnsPlanResult }>(inboxDomainPath(id) + "/dns/plan", input, { params: { credentialId } }),
+    inboxDnsApply: (id: string, input: InboxDnsRequest, planId: string) =>
+      api.post<{ data: DnsProvisionResult }>(inboxDomainPath(id) + "/dns/apply", { ...input, planId }),
     order: (id: string, action: "resume" | "portal") =>
       api.post<{ url: string }>("mail/managed/services/" + encodeURIComponent(id) + "/" + action),
     cancelOrder: (id: string) =>
@@ -90,8 +90,10 @@ export function createManagedMailApi(serviceId?: string) {
     domain: (domain: string) => api.post<SendingDomainStatus>(scoped("mail/sending/domains"), { domain }),
     sender: (id: string) =>
       api.get<SendingDomainStatus>(scoped(senderPath(id))),
-    senderDnsPlan: (id: string) => api.post<{ data: DnsPlanResult }>(scoped(senderPath(id) + "/dns/plan")),
-    senderDnsApply: (id: string) => api.post<{ data: DnsProvisionResult }>(scoped(senderPath(id) + "/dns/apply")),
+    senderDnsPlan: (id: string, credentialId: string) =>
+      api.post<{ data: DnsPlanResult }>(scoped(senderPath(id) + "/dns/plan"), undefined, { params: { credentialId } }),
+    senderDnsApply: (id: string, planId: string) =>
+      api.post<{ data: DnsProvisionResult }>(scoped(senderPath(id) + "/dns/apply"), { planId }),
     verify: (id: string) =>
       api.post<SendingDomainStatus>(scoped(senderPath(id) + "/verify")),
     testEmail: (id: string, input: ManagedTestEmailRequest) =>

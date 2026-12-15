@@ -318,8 +318,9 @@ function CreateDomainForm({
       <Form
         key={review ? "verification" : "details"}
         title={title}
-        description={review ? [t.emailsAdmin.dns.domainLabel, hostname, selectedSender?.state === "ready" && t.emails.cloudClient.ownershipVerified].filter(Boolean).join(" · ")
-          : t.emailsAdmin.domains.description}
+        description={t.emailsAdmin.domains.description}
+        reviewDomain={review ? hostname : undefined}
+        verified={selectedSender?.state === "ready"}
         status={pendingStatus}
         pendingMessage={pendingMessage}
         checkedAt={checkedAt && interpolate(verification.checkedAt, { time: checkedAt.toLocaleTimeString(locale) })}

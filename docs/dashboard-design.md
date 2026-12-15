@@ -1407,7 +1407,7 @@ Show the selected mailbox plan’s storage limit beside its quota fields. A doma
 After ownership verification, open the saved domain’s DNS tab. Reuse the self-hosted Mail **Records for publishing** panel for setup and saved domains. Each card shows the DNS type, any priority or verification feedback, and copyable Name and Value fields. A successful copy highlights the field while the records are open. **Copy all** in the panel header includes MX priorities. Show signing and bounce records as the provider issues them. For new sender registrations OpenShip requests `openship-bounce.<sending-domain>` as the return path. Publish the provider’s MX and SPF records at this subdomain. The receiving MX stays on the mailbox domain. Reopening a previously registered sender reuses its existing identity and credentials. One verification action refreshes the domain’s checks. Show pending DNS as a muted line with a clock and the last check time. Use a compact inline alert when the verification request fails.
 For receive-only domains, offer sending setup beside the saved hostname. Sending-only plans retain the sender form.
 On an empty Domains tab, place a short DNS guide beside the setup action, stacking it below on narrow screens. Describe the records relevant to that mail service and show their actual values during setup.
-Mail and deployment screens share the DNS provider connection, change preview and apply controls. Manual records appear first in Mail. Domain setup offers manual entry and provider setup as tabs. Opening provider setup previews the records for the current step. The customer applies those changes explicitly.
+Mail and deployment screens share the DNS provider connection, change preview and apply controls. Keep the domain, ownership status and verification action in one responsive header. Use the project provider cards with manual setup selected by default. Selecting an account previews the changes for the current domain and step. Apply only the reviewed changes. Keep mailbox activation and receiving mail as separate actions.
 If capacity is unavailable, show the hosting status with **Check availability** and a link to Sending.
 Keep the same availability and activation actions compact in Overview. Sending-only subscribers
 land on Sending. Their Mailboxes tab shows a webmail preview and a link to mailbox pricing.
@@ -1434,7 +1434,7 @@ Sending has a collapsed **SMTP** section. Expand it to select a mailbox, copy it
 Load additional mailbox cards on demand.
 Hosted and self-hosted Mail use the same New mailbox dialog. Give the address and password a full row each. Place name and quota side by side when space permits and stack them on phones.
 In the Mailboxes table, use a labeled Manage menu for password changes, mailbox settings and deletion.
-A password change has its own form. Delete opens a confirmation with the mailbox address.
+The password dialog identifies the mailbox beside its avatar. Place Generate beside the label, with reveal and copy controls inside the full-width field. Delete opens a confirmation with the mailbox address.
 Show an unavailable count as a dash.
 Mail and project overviews share the same status card label and value typography. Mail quota rings round
 percentages down to whole numbers and show positive usage below one percent as `<1%`. The sending ring shows accepted

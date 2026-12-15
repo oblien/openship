@@ -1,13 +1,22 @@
 import { useCallback, type ReactNode } from "react";
 import type { InboxDnsRequest } from "@repo/contracts/managed-mail";
+import { mailAdminApi } from "@/lib/api";
 import { DnsSetup } from "@/components/shared/DnsSetup";
 import { managedMailApi } from "@/lib/api/managed-mail";
+
+export function mailboxDnsProvider(serverId: string, domain: string) {
+  return {
+    reloadKey: [serverId, domain].join(":"),
+    plan: (credentialId: string) => mailAdminApi.domains.dnsPlan(serverId, domain, credentialId).then(r => r.data),
+    apply: (planId: string) => mailAdminApi.domains.dnsApply(serverId, domain, planId).then(r => r.data),
+  };
+}
 
 export function inboxDnsProvider(serviceId: string, input: InboxDnsRequest) {
   return {
     reloadKey: [serviceId, input.domain, input.stage, input.senderId].join(":"),
-    plan: () => managedMailApi.inboxDnsPlan(serviceId, input).then(r => r.data),
-    apply: () => managedMailApi.inboxDnsApply(serviceId, input).then(r => r.data),
+    plan: (credentialId: string) => managedMailApi.inboxDnsPlan(serviceId, input, credentialId).then(r => r.data),
+    apply: (planId: string) => managedMailApi.inboxDnsApply(serviceId, input, planId).then(r => r.data),
   };
 }
 

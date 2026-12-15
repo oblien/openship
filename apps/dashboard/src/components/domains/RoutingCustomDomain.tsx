@@ -10,17 +10,14 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { Icon } from "@repo/ui/icons";
 import {
-  ROUTING_DNS_PROVIDERS,
-  getCredentialProvider,
   isRoutingDnsProvider,
   type RoutingDnsProvider,
 } from "@repo/core";
 import { ProviderChoiceCards } from "@/components/shared/ProviderChoiceCards";
 import { useI18n } from "@/components/i18n-provider";
 import { Input } from "@/components/ui/input";
-import { InfrastructureProviderLogo } from "@/components/servers/InfrastructureProviderLogo";
+import { useDnsProviderOptions } from "./dns-provider-options";
 import { credentialsApi } from "@/lib/api/credentials";
 import { DnsZonePicker } from "./DnsZonePicker";
 
@@ -77,12 +74,7 @@ export function RoutingCustomDomain({
 }: Props) {
   const id = useId();
   const { t } = useI18n();
-  const logoSize = compact ? "size-6 rounded-md" : "size-10 rounded-xl";
-  const domainIcon = (
-    <span className={`grid shrink-0 place-items-center bg-muted text-muted-foreground ${logoSize}`}>
-      <Icon name="globe" aria-hidden className={compact ? "size-4" : "size-5"} />
-    </span>
-  );
+  const { manual, providers: dnsProviders } = useDnsProviderOptions(compact);
   const [choice, setChoice] = useState<Source>();
   const clearUnavailableSelection = useEffectEvent(() => onHostnameChange(""));
   useEffect(() => {
@@ -158,21 +150,10 @@ export function RoutingCustomDomain({
               {
                 id: "cloudflare" as const,
                 label: t.projectSettings.domains.add.custom,
-                icon: domainIcon,
+                icon: manual.icon,
               },
             ]
-          : [
-              ...ROUTING_DNS_PROVIDERS.map((provider) => ({
-                id: provider,
-                label: getCredentialProvider(provider)?.label ?? provider,
-                icon: <InfrastructureProviderLogo providerId={provider} large className={logoSize} />,
-              })),
-              {
-                id: "manual" as const,
-                label: t.autoDns.manualSetup,
-                icon: domainIcon,
-              },
-            ]),
+          : [...dnsProviders, manual]),
       ]}
       onChange={select}
     />

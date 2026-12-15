@@ -66,6 +66,7 @@ export interface DnsRecordPlan {
   action: RecordPlanAction;
   /** The value apply would write. */
   desired: string;
+  priority?: number;
   /** The value of the record apply would touch, when one already exists. */
   current?: string;
 }
