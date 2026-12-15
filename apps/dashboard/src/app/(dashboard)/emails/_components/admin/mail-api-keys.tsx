@@ -32,7 +32,8 @@ export function MailApiKeys({ domain, domainId, keys, loading, canCreate, onChan
   const c = t.emails.cloudClient;
   const [issued, setIssued] = useState<IssuedKey | null>(null);
   const { busy, error, execute } = useScopedMutation();
-  const visibleKeys = domainId ? keys?.data.filter(key => key.domainId === domainId) : keys?.data;
+  // Relay credentials span the plan and must remain revocable from any domain.
+  const visibleKeys = keys?.data.filter(key => key.domainId === domainId || (key.smtp && key.domainId === null));
 
   const dates = new Intl.DateTimeFormat(locale, { dateStyle: "medium" });
   function date(value?: string | null) {

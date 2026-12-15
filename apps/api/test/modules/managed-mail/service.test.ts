@@ -133,6 +133,7 @@ vi.mock("node:dns/promises", async (original) => ({
   Resolver: class extends (await original<typeof import("node:dns/promises")>()).Resolver {
     resolveTxt = h.discoveryTxt;
     resolveMx = h.discoveryMx;
+    resolve6 = h.ipv6;
   },
 }));
 
@@ -965,6 +966,7 @@ it("routes two Cloud organizations to one shared worker with different sending a
   };
   h.engines = JSON.stringify([engine]);
   const tenants = owners.map((o) => sendingNamespace(o.orgId));
+  let inboxCount = 1;
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: URL, init: RequestInit) => {
@@ -998,6 +1000,8 @@ it("routes two Cloud organizations to one shared worker with different sending a
       const i = tenants.indexOf(url.pathname.split("/")[4]!);
       expect(i).toBeGreaterThanOrEqual(0);
       const root = `/api/mail/tenants/${tenants[i]}/admin/shared`;
+      if (url.pathname === root + `/domains/tenant-${i}.test`)
+        return Response.json({ domain: { domain: `tenant-${i}.test`, active: true, mailboxes: inboxCount } });
       if (url.pathname === root + `/domains/tenant-${i}.test/dns`) {
         return Response.json({ domain: `tenant-${i}.test`, records: {
           spf: { type: "TXT", name: `tenant-${i}.test`, value: "v=spf1 mx -all" },
@@ -1052,6 +1056,28 @@ it("routes two Cloud organizations to one shared worker with different sending a
   h.mail.domains.get.mockResolvedValueOnce({ ...sender, domain: "other.test" });
   expect((await call(owners[0], proofPath + "apply", { ...combined, planId: "review_1" })).status).toBe(404);
   expect(h.dnsApply).toHaveBeenCalledTimes(1);
+
+  // One reviewed change covers the tenant MX plus the provider's sender records.
+  const saved = { ...combined, stage: "receiving" };
+  const apply = { ...saved, planId: "review_both" };
+  const desired = [
+    { type: "MX", name: saved.domain, content: engine.hostname, priority: 10 },
+    { type: "TXT", name: sender.records[0].name, content: "verify=fixture", append: true },
+  ];
+  expect((await call(owners[0], proofPath + "plan?credentialId=cred_1", saved)).status).toBe(200);
+  const scope = h.dnsPlan.mock.calls.at(-1)![3];
+  expect(scope).toMatchObject({ serverId: services[0].id, userId: owners[0].userId });
+  expect(h.dnsPlan).toHaveBeenLastCalledWith(owners[0].orgId, saved.domain, desired, scope, "cred_1");
+  expect((await call(owners[1], proofPath + "apply", apply)).status).toBe(404);
+  h.mail.domains.get.mockResolvedValueOnce({ ...sender, domain: "other.test" });
+  expect((await call(owners[0], proofPath + "apply", apply)).status).toBe(404);
+  inboxCount = 0;
+  expect((await call(owners[0], proofPath + "apply", apply)).status).toBe(409);
+  expect(h.dnsApply).toHaveBeenCalledTimes(1);
+  inboxCount = 1;
+  expect((await call(owners[0], proofPath + "apply", apply)).status).toBe(200);
+  expect(h.dnsApply).toHaveBeenLastCalledWith(owners[0].orgId, saved.domain, desired, scope, apply.planId);
+
   const addInbox = "/admin/" + services[0].id + "/domains";
   const input = { domain: "second-domain.test", senderId: sender.id };
   const claim = { domain: input.domain, id: sender.id, disabled: false, ownership: "pending" };
@@ -1981,6 +2007,11 @@ it.each(["legacy-config", "worker-only", "operator-dns"])("provisions dedicated 
     ], expect.objectContaining({ userId: owner.userId }), "review_1");
     const admin = "/admin/" + row!.id;
     expect(await (await call(owner, admin + "/domains")).json()).toEqual({ domains: [{ domain }] });
+    h.discoveryMx.mockResolvedValue([{ priority: 10, exchange: "mail." + domain }]);
+    const scan = () => call(owner, admin + "/dns-scan?domain=" + domain).then(res => res.json());
+    expect(await scan()).toMatchObject({ checks: [{ key: "mx", status: "pass" }, { key: "aaaa", status: "pass" }] });
+    h.ipv6.mockResolvedValueOnce([networkState.address, "2001:db8::456"]);
+    expect(await scan()).toMatchObject({ checks: [{ key: "mx", status: "pass" }, { key: "aaaa", status: "warn" }] });
     expect((await call(owner, admin + "/domains/" + domain, undefined, "DELETE")).status).toBe(409);
     expect((await call(owner, admin + "/mailboxes/postmaster@" + domain, undefined, "DELETE")).status).toBe(404);
     expect((await call(owner, admin + "/stats?inbox=1&excludeDomain=foreign.test&excludeMailbox=customer%40example.test")).status).toBe(200);

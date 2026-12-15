@@ -19,6 +19,7 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import {
   mailAdminApi,
   getApiErrorMessage,
+  type AdminDomain,
   type DnsCheck,
   type DnsCheckStatus,
   type DnsRecords,
@@ -27,7 +28,7 @@ import {
 } from "@/lib/api";
 import { isManagedMailId } from "@repo/contracts/managed-mail";
 import { MailboxSendingButton, useSenderDomain, useSenderDomains } from "./sender-domain-form";
-import { senderDnsProvider, senderRecordRows } from "./sender-domain-verification";
+import { senderDnsComplete, senderDnsProvider, senderRecordRows } from "./sender-domain-verification";
 import { useSendingApi } from "../mail-sending-context";
 import { useScopedMutation, useScopedResource } from "@/hooks/use-scoped-resource";
 import { Button } from "@/components/ui/button";
@@ -38,7 +39,6 @@ import { DnsReviewHeader } from "./_shared/dns-review-header";
 import { inboxDnsProvider, mailboxDnsProvider } from "../inbox-dns-setup";
 import { recordsToList, type DisplayDnsRecord } from "@/components/shared/DnsRecordsView";
 import { DnsSetup, type ReviewedDnsSource } from "@/components/shared/DnsSetup";
-import { CustomSelect } from "@/components/ui/CustomSelect";
 import { DnsRecordsPanel } from "./_shared/dns-records-panel";
 import { SectionCard } from "./_shared/section-card";
 import { DomainPicker } from "./_shared/domain-picker";
@@ -68,17 +68,18 @@ export function DnsTab({
   const names = [...new Set([...(primaryDomain ? [primaryDomain] : []), ...inboxesByName, ...(senders.data ?? []).map(row => row.domain)])];
   const activeDomain = selectedDomain || primaryDomain || names[0] || "";
   const isPrimary = !!primaryDomain && activeDomain === primaryDomain;
-  const hasMailbox = isPrimary || inboxesByName.includes(activeDomain);
+  const inbox = inboxes.data?.domains.find(row => row.domain === activeDomain);
+  const hasInboxDomain = isPrimary || !!inbox;
 
   useEffect(() => {
-    if (!hosted && selectedDomain && inboxes.data && !hasMailbox) onSelectDomain(primaryDomain);
-  }, [hosted, selectedDomain, inboxes.data, hasMailbox, primaryDomain, onSelectDomain]);
+    if (!hosted && selectedDomain && inboxes.data && !hasInboxDomain) onSelectDomain(primaryDomain);
+  }, [hosted, selectedDomain, inboxes.data, hasInboxDomain, primaryDomain, onSelectDomain]);
 
   const records = useScopedResource(useCallback(async () => {
-    if (!activeDomain || (hosted && !hasMailbox)) return null;
+    if (!activeDomain || (hosted && !hasInboxDomain)) return null;
     if (isPrimary) return (status.dnsRecords as unknown as DnsRecords) ?? null;
     return (await mailAdminApi.domains.getDns(serverId, activeDomain)).records;
-  }, [activeDomain, hosted, hasMailbox, isPrimary, serverId, status.dnsRecords]));
+  }, [activeDomain, hosted, hasInboxDomain, isPrimary, serverId, status.dnsRecords]));
 
   const mailProvider = isPrimary && hosted
     ? inboxDnsProvider(serverId, { domain: activeDomain, stage: "receiving" })
@@ -110,7 +111,8 @@ export function DnsTab({
         </p>
       )}
       {!activeDomain ? picker : hosted ? (
-        <HostedDomainDns key={serverId + ":" + activeDomain} {...review} hasMailbox={hasMailbox} domains={senders} />
+        <HostedDomainDns key={serverId + ":" + activeDomain} {...review} domains={senders}
+          primary={isPrimary} inbox={inbox} inboxes={inboxes} />
       ) : (
         <SelfHostedDomainDns key={serverId + ":" + activeDomain} {...review} />
       )}
@@ -201,30 +203,64 @@ function SelfHostedDomainDns({ domain, serverId, records, mailProvider, picker, 
   );
 }
 
-function HostedDomainDns({ domain, serverId, records, mailProvider, hasMailbox, domains, picker, applying, trackApplying }: DomainReviewProps & {
-  hasMailbox: boolean;
+function HostedDomainDns({
+  domain, serverId, records, mailProvider, primary, inbox, inboxes, domains, picker, applying, trackApplying,
+}: DomainReviewProps & {
+  primary: boolean;
+  inbox?: AdminDomain;
+  inboxes: { loading: boolean; error: string | null; refresh(): void };
   domains: ReturnType<typeof useSenderDomains>;
 }) {
   const sendingApi = useSendingApi();
   const { t } = useI18n();
   const mail = t.emails.cloudClient;
+  const inboxesPending = inboxes.loading || !!inboxes.error;
+  const hasInboxDomain = primary || !!inbox;
+  const receiveEnabled = !!inbox?.active && inbox.mailboxes > 0;
   const identity = domains.data?.find(item => item.domain === domain);
   const sender = useSenderDomain(identity?.id);
-  const scan = useScopedResource(useCallback(() => hasMailbox ? mailAdminApi.dns.scan(serverId, domain) : Promise.resolve(null), [serverId, domain, hasMailbox]));
+  const scan = useScopedResource(useCallback(() => hasInboxDomain ? mailAdminApi.dns.scan(serverId, domain) : Promise.resolve(null), [serverId, domain, hasInboxDomain]));
   const verification = useScopedMutation();
   const mx = scan.data?.checks.find(check => check.key === "mx");
+  const aaaa = scan.data?.checks.find(check => check.key === "aaaa");
   const sending = sender.data;
-  const [target, setTarget] = useState<"mailbox" | "sender">("mailbox");
-  const hostRows: DisplayDnsRecord[] = records.data ? recordsToList(records.data).map(rec => ({
-    ...rec,
-    note: rec === records.data?.mx && mx?.message,
-  })) : [];
-  const senderRows = sending ? senderRecordRows(sending, mail.verification.records) : [];
-  const senderProvider = sending && sending.state !== "disabled" && senderRows.length ? senderDnsProvider(sending, sendingApi) : null;
-  const provider = senderProvider && (target === "sender" || !hostRows.length) ? senderProvider : hasMailbox ? mailProvider : undefined;
+  const loading = records.loading || domains.loading || sender.loading || scan.loading;
   const busy = scan.refreshing || verification.busy;
+  const hostRows: DisplayDnsRecord[] = records.data ? recordsToList(records.data).map(rec => {
+    if (rec === records.data?.aaaa) return {
+      ...rec,
+      note: aaaa?.message,
+      badge: aaaa?.status === "pass" && <StatusPill tone="success">{mail.verification.records.verified}</StatusPill>,
+    };
+    if (rec !== records.data?.mx) return rec;
+    return {
+      ...rec,
+      note: receiveEnabled || mx?.status === "pass" ? mx?.message : mail.domainWizard.cutover,
+      badge: mx?.status === "pass" && <StatusPill tone="success">{mail.verification.records.verified}</StatusPill>,
+    };
+  }) : [];
+  const senderRows = sending ? senderRecordRows(sending, mail.verification.records) : [];
+  const rows = [...hostRows, ...senderRows];
+  const error = records.error || domains.error || verification.error || sender.error || scan.error;
+  const incomingReady = mx?.status === "pass" && (!records.data?.aaaa || aaaa?.status === "pass");
+  const complete = !inboxesPending && !error && (!hasInboxDomain || incomingReady)
+    && (!identity || (!!sending && senderDnsComplete(sending)));
+  // Keep the provider review on the same hostname as the manual records. Never
+  // repoint incoming mail during ownership verification or before a mailbox exists.
+  const receive = hasInboxDomain && receiveEnabled && hostRows.length > 0;
+  const send = sending && sending.state !== "disabled" && senderRows.length > 0;
+  const provider = receive && send
+    ? {
+        ...inboxDnsProvider(serverId, { domain, stage: "receiving", senderId: sending.id }, { acknowledge: !primary }),
+        refreshKey: Date.parse(sending.checkedAt) || 0,
+      }
+    : receive ? mailProvider : send ? senderDnsProvider(sending, sendingApi) : null;
+  const panel = rows.length ? <DnsRecordsPanel domain={domain} records={rows} complete={complete} />
+    : !error && <p className="text-sm text-muted-foreground">{interpolate(t.emailsAdmin.dns.noRecordsFor, { domain })}</p>;
+
   async function verify() {
     scan.refresh();
+    if (!receiveEnabled) inboxes.refresh();
     if (records.error) records.refresh();
     if (domains.error) domains.refresh();
     if (sender.error) sender.refresh();
@@ -233,37 +269,26 @@ function HostedDomainDns({ domain, serverId, records, mailProvider, hasMailbox, 
       if (checked) sender.update(checked);
     }
   }
-  const error = records.error || domains.error || verification.error || sender.error || scan.error;
   return <div className="min-w-0 space-y-5">
     <DnsReviewHeader
       title={t.emailsAdmin.dns.heading}
-      domain={picker}
-      verified={identity?.ownership === "verified"}
+      domain={<>{picker}{sending?.state === "ready" && <StatusPill tone="success">{mail.verification.ready}</StatusPill>}</>}
+      verified={sending?.state !== "ready" && identity?.ownership === "verified"}
       actions={
-        <Button type="button" variant="secondary" size="sm" disabled={applying || busy || domains.loading || scan.loading} onClick={verify}>
+        <Button type="button" variant="secondary" size="sm" disabled={applying || busy || loading} onClick={verify}>
           <UiIcon name="refresh" className={busy ? "motion-safe:animate-spin" : ""} />
           {busy ? mail.verification.checking : mail.domainWizard.verifyDns}
         </Button>
       }
     />
-    {provider && <DnsSetup hostname={domain} layout="methods" {...provider} onApplyingChange={trackApplying}
-      providerPicker={senderProvider && hostRows.length > 0 && (
-        <CustomSelect variant="filled" className="max-w-sm" aria-label={t.emailsAdmin.dns.heading} disabled={applying} value={target} onChange={setTarget}
-          options={[
-            { value: "mailbox", label: t.emailsAdmin.panel.tabs.mailboxes, description: hostRows.map(row => row.type).join(", ") + " · " + domain },
-            { value: "sender", label: t.emailsAdmin.panel.tabs.sending, description: [...new Set(senderRows.map(row => row.type))].join(", ") + " · " + domain },
-          ]} />
-      )}>
-      {hostRows.length + senderRows.length > 0 && <DnsRecordsPanel domain={domain} records={[...hostRows, ...senderRows]} />}
-      {records.loading || domains.loading || sender.loading ? <Skeleton className="h-12 w-full" />
-        : !hostRows.length && !senderRows.length && !error && <p className="text-sm text-muted-foreground">{interpolate(t.emailsAdmin.dns.noRecordsFor, { domain })}</p>}
-    </DnsSetup>}
-    {!provider && (domains.loading || sender.loading ? <SenderDomainDetailSkeleton dns /> : !error &&
-      <p className="text-sm text-muted-foreground">{interpolate(t.emailsAdmin.dns.noRecordsFor, { domain })}</p>)}
+    {loading ? <SenderDomainDetailSkeleton dns /> :
+      complete || inboxesPending || !provider || records.error || sender.error || domains.error ? panel :
+      <DnsSetup hostname={domain} layout="methods" compact {...provider} onApplyingChange={trackApplying}>
+        {panel}
+      </DnsSetup>}
     {error && <p role="alert" className="text-sm text-danger">{error}</p>}
-    {sending?.state === "ready" && <StatusPill tone="success">{mail.verification.ready}</StatusPill>}
     {sending?.reason && <p role="status" className="text-sm text-muted-foreground">{sending.reason}</p>}
-    {hasMailbox && !domains.loading && !identity && !domains.error && <MailboxSendingButton domain={domain} />}
+    {hasInboxDomain && !domains.loading && !identity && !domains.error && <MailboxSendingButton domain={domain} />}
   </div>;
 }
 

@@ -56,6 +56,7 @@ export type MailEngine = Omit<ConfiguredEngine, "webmailUrl"> & {
   ensureInstallerAccess?: () => Promise<void>;
   customerProjectId?: string;
   customerDomain?: string;
+  customerIpv6?: string;
   dedicatedServiceId?: string;
 };
 function configError() {

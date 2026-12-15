@@ -23,7 +23,7 @@ type RecordSetupProps = ReviewedDnsSource & {
   layout: "methods";
   hostname: string;
   children?: ReactNode;
-  providerPicker?: ReactNode;
+  compact?: boolean;
   onApplyingChange?: AutoDnsPanelProps["onApplyingChange"];
 };
 
@@ -50,11 +50,11 @@ export function DnsSetup(props: Props) {
   );
 }
 
-function RecordSetup({ children, providerPicker, hostname, plan, apply, onApplyingChange, reloadKey, refreshKey }: RecordSetupProps) {
+function RecordSetup({ children, compact, hostname, plan, apply, onApplyingChange, reloadKey, refreshKey }: RecordSetupProps) {
   const { t } = useI18n();
   const [method, setMethod] = useState("manual");
   const [applying, setApplying] = useState(false);
-  const { manual, providers } = useDnsProviderOptions();
+  const { manual, providers } = useDnsProviderOptions(compact);
   // Cloud accounts with DNS enabled can also own this domain. Only offer
   // connections the workspace DNS registry can actually use.
   const accounts = useScopedResource(dnsApi.listCredentials);
@@ -64,7 +64,7 @@ function RecordSetup({ children, providerPicker, hostname, plan, apply, onApplyi
     return [{
       id: account.id,
       label: account.name,
-      icon: <InfrastructureProviderLogo providerId={providerId} large className="size-10 rounded-xl" />,
+      icon: <InfrastructureProviderLogo providerId={providerId} large className={compact ? "size-6 rounded-md" : "size-10 rounded-xl"} />,
     }];
   });
   const reportApplying = useCallback((name: string, pending: boolean) => {
@@ -99,21 +99,17 @@ function RecordSetup({ children, providerPicker, hostname, plan, apply, onApplyi
   return (
     <div className="min-w-0 space-y-4">
       <ProviderChoiceCards<string>
+        compact={compact}
         label={t.autoDns.connection.provider}
         value={method}
         disabled={applying}
         options={[manual, ...providers, ...connected]}
         onChange={setMethod}
       />
-      {method === "manual" ? children : (
-        <>
-          {providerPicker}
-          {isRoutingDnsProvider(method) ? (
-            <DnsZonePicker key={method} providerId={method} hostname={hostname} disabled={applying}
-              renderRecords={(account, revision, reconnect) => preview(account.id, revision, reconnect)} />
-          ) : connected.some(account => account.id === method) && preview(method, 0)}
-        </>
-      )}
+      {method === "manual" ? children : isRoutingDnsProvider(method) ? (
+        <DnsZonePicker key={method} providerId={method} hostname={hostname} disabled={applying}
+          renderRecords={(account, revision, reconnect) => preview(account.id, revision, reconnect)} />
+      ) : connected.some(account => account.id === method) && preview(method, 0)}
     </div>
   );
 }

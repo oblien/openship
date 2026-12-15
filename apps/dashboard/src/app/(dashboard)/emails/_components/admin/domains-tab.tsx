@@ -177,7 +177,9 @@ export function DomainsTab({
     try {
       const [domainsRes, pendingRes] = await Promise.all([
         mailAdminApi.domains.list(serverId),
-        mailAdminApi.domains.pendingDns(serverId).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "dashboard/app/(dashboard)/emails/_components/admin/domains-tab"); return ({ pending: [] }); }),
+        // Hosted domains link to the unified DNS review. The installer hold
+        // and its independent provider picker only apply to self-hosted mail.
+        managed ? { pending: [] } : mailAdminApi.domains.pendingDns(serverId).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "dashboard/app/(dashboard)/emails/_components/admin/domains-tab"); return ({ pending: [] }); }),
       ]);
       setRows(domainsRes.domains);
       setPendingDns(pendingRes.pending);
@@ -186,7 +188,7 @@ export function DomainsTab({
     } finally {
       setLoading(false);
     }
-  }, [serverId]);
+  }, [serverId, managed]);
 
   useEffect(() => {
     void reload();
@@ -356,7 +358,7 @@ export function DomainsTab({
         </div>
       )}
 
-      {pendingDns.length > 0 && (
+      {!managed && pendingDns.length > 0 && (
         <div className="space-y-4">
           {pendingDns.map((p) => (
             <DnsHoldBanner
@@ -365,7 +367,7 @@ export function DomainsTab({
               records={p.records}
               domain={p.domain}
               title={interpolate(t.emailsAdmin.domains.pendingTitle, { domain: p.domain })}
-              description={managed ? t.emails.cloudClient.domainWizard.cutover :
+              description={
                 <>
                   {t.emailsAdmin.domains.pendingDescBefore}
                   <strong>{p.domain}</strong>

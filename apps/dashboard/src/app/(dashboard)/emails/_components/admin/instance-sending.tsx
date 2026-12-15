@@ -141,6 +141,7 @@ function LinkedSending({
         options={options} value={selected?.value ?? ""} placeholder={copy.plans} onChange={value => {
           const query = new URLSearchParams(params.toString());
           query.set("sendingServiceId", value);
+          query.delete("domain");
           query.delete("senderId");
           query.delete("senderView");
           router.push(path + "?" + query, { scroll: false });

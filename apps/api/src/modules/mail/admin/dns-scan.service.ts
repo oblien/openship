@@ -200,12 +200,20 @@ async function checkA(domain: string, exp?: ExpectedRecord): Promise<DnsCheck | 
   }
 }
 
-async function checkAaaa(domain: string, exp?: ExpectedRecord): Promise<DnsCheck | null> {
+/** A dedicated mailbox must resolve exclusively to the assigned server. */
+export function matchesDedicatedMailHost(addresses: string[], ipv6: string) {
+  const expected = new URL("http://[" + ipv6 + "]").hostname;
+  return addresses.length > 0 && addresses.every(ip => new URL("http://[" + ip + "]").hostname === expected);
+}
+
+export async function checkAaaa(domain: string, exp?: ExpectedRecord, scope: "worker" | "hosted" = "worker"): Promise<DnsCheck | null> {
   if (!exp?.value) return null;
   const name = exp.name || mailHostname(domain);
   try {
     const ips = await resolve6(name);
-    const match = ips.some((ip) => normaliseIpv6(ip) === normaliseIpv6(exp.value!));
+    const match = scope === "hosted"
+      ? matchesDedicatedMailHost(ips, exp.value)
+      : ips.some((ip) => normaliseIpv6(ip) === normaliseIpv6(exp.value!));
     if (!match && ips.length > 0 && ips.every(looksSyntheticAddress)) {
       return {
         key: "aaaa",
@@ -238,7 +246,6 @@ async function checkAaaa(domain: string, exp?: ExpectedRecord): Promise<DnsCheck
     };
   } catch (err) {
     observeCaughtError(err, "api/modules/mail/admin/dns-scan.service");
-    // AAAA is recommended, not required → warn on NXDOMAIN.
     if (isNotFound(err)) {
       return {
         key: "aaaa",
@@ -249,8 +256,9 @@ async function checkAaaa(domain: string, exp?: ExpectedRecord): Promise<DnsCheck
         status: "warn",
         expected: exp.value,
         actual: "",
-        message:
-          "AAAA record not published. IPv6 delivery to Gmail is more reliable when this exists, but it's not required.",
+        message: scope === "hosted"
+          ? `Publish the AAAA record for ${name} to route mail to this server.`
+          : "AAAA record not published. IPv6 delivery to Gmail is more reliable when this exists, but it's not required.",
       };
     }
     return missing("aaaa", "AAAA record", name, "AAAA", exp.value, err);
