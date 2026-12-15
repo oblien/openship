@@ -13,6 +13,8 @@ import { blockRemoteContent, sanitizeMailHtml } from "../lib/sanitize";
 
 type PreparedMessage = { from: string; message: SendMailInput };
 type Job = typeof schema.mailJob.$inferSelect;
+type SendOptions = { grantId?: string; requestId?: string; directSend?: boolean };
+const sendScope = (direct: boolean) => direct ? "mail:send-direct" : "mail:send";
 type Payload = PreparedMessage | { ids: string[] };
 const context = (row: Pick<Job, "id" | "mailboxId">, purpose: string) =>
   `mail-job:${row.mailboxId}:${row.id}:${purpose}`;
@@ -78,7 +80,7 @@ function insertJob(
   kind: Job["kind"],
   payload: Payload,
   dueAt: () => number,
-  options: { grantId?: string; requestId?: string } = {},
+  options: SendOptions = {},
 ) {
   const owner = mailboxId(mailbox);
   const id = options.requestId
@@ -92,9 +94,17 @@ function insertJob(
     throw new TRPCError({ code: "PAYLOAD_TOO_LARGE", message: "Message exceeds 25 MB." });
   }
   return db.transaction((tx) => {
+    const direct = options.directSend === true;
+    const grant = options.grantId && liveGrant(options.grantId, owner, sendScope(direct));
+    if ((direct || options.grantId) && !grant) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: "Sending is not permitted for this connection.",
+      });
+    }
     const existing = tx.select().from(schema.mailJob).where(eq(schema.mailJob.id, id)).get();
     if (existing) {
-      if (decryptSecret(existing.payload, context(existing, "payload")) !== encoded) {
+      if (existing.directSend !== direct || decryptSecret(existing.payload, context(existing, "payload")) !== encoded) {
         throw error("This request was already used for a different message.");
       }
       return existing;
@@ -121,6 +131,9 @@ function insertJob(
       .get()!;
     if (pending.count >= 100) throw error("Review or cancel queued mail before adding more.");
     const due = dueAt();
+    if (direct && grant && due >= grant.expiresAt) {
+      throw error("Choose a send time before this connection expires.");
+    }
     if (kind === "snooze" && "ids" in payload) clearSnoozes(tx, owner, payload.ids);
     return tx
       .insert(schema.mailJob)
@@ -128,7 +141,8 @@ function insertJob(
         ...key,
         kind,
         grantId: options.grantId,
-        state: options.grantId ? "approval" : "pending",
+        directSend: direct,
+        state: options.grantId && !direct ? "approval" : "pending",
         payload: encryptSecret(encoded, context(key, "payload")),
         credentials: encryptSecret(
           JSON.stringify(mailboxCredentials(mailbox)),
@@ -147,14 +161,8 @@ export function enqueueSend(
   mailbox: MailboxCredentials,
   message: PreparedMessage,
   scheduleAt?: string,
-  options: { grantId?: string; requestId?: string } = {},
+  options: SendOptions = {},
 ) {
-  if (options.grantId && !liveGrant(options.grantId, mailboxId(mailbox), "mail:send")) {
-    throw new TRPCError({
-      code: "FORBIDDEN",
-      message: "Sending is not permitted for this connection.",
-    });
-  }
   const prefs = db
     .select()
     .from(schema.userSettings)
@@ -162,7 +170,10 @@ export function enqueueSend(
     .get()?.settings;
   const settings = { ...defaultUserSettings, ...prefs };
   const delay = settings.undoSendEnabled ? settings.undoSendTime * 1000 : 0;
-  const job = insertJob(mailbox, "send", message, () => scheduledTime(scheduleAt, delay), options);
+  const job = insertJob(mailbox, "send", message, () => {
+    const at = scheduledTime(scheduleAt, delay);
+    return options.directSend ? Math.max(at, Date.now() + 15_000) : at;
+  }, options);
   return { messageId: job.id, sendAt: job.dueAt, state: job.state, error: job.error };
 }
 
@@ -444,7 +455,8 @@ export async function runOutboxPass(now = Date.now()) {
     try {
       if (
         !row.credentials ||
-        (row.grantId && !liveGrant(row.grantId, row.mailboxId, "mail:send"))
+        (row.directSend && !row.grantId) ||
+        (row.grantId && !liveGrant(row.grantId, row.mailboxId, sendScope(row.directSend)))
       ) {
         state = "cancelled";
       } else {

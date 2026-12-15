@@ -20,12 +20,16 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { AccessFields } from "./agent-access";
+import type { Scope } from "@/lib/agent-setup";
 
 export function ConnectAiDialog({
+  mailboxId,
   open,
   onOpenChange,
   onConnected,
 }: {
+  mailboxId: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onConnected: () => void;
@@ -33,6 +37,7 @@ export function ConnectAiDialog({
   const trpc = useTRPC();
   const cache = useQueryClient();
   const [provider, setProvider] = useState<"openai" | "anthropic" | "custom">("openai");
+  const [scopes, setScopes] = useState<Scope[]>(["mail:read", "mail:draft"]);
   const [apiKey, setApiKey] = useState("");
   const [model, setModel] = useState("");
   const [baseUrl, setBaseUrl] = useState("");
@@ -109,6 +114,8 @@ export function ConnectAiDialog({
           onSubmit={(event) => {
             event.preventDefault();
             connect.mutate({
+              mailboxId,
+              scopes,
               provider,
               apiKey,
               model,
@@ -208,9 +215,9 @@ export function ConnectAiDialog({
               disabled={connect.isPending}
             />
           </label>
+          <AccessFields scopes={scopes} setScopes={setScopes} />
           <p className="text-muted-foreground text-xs leading-relaxed">
-            The assistant can read this mailbox and save drafts. Sending always requires your
-            approval. API usage is billed by your provider.
+            Only grant access you trust your provider with. Your provider bills for API usage.
           </p>
           {connect.isError && (
             <p role="alert" className="text-destructive text-[13px]">
@@ -242,7 +249,11 @@ export function ConnectAiDialog({
             >
               Cancel
             </Button>
-            <Button type="submit" size="sm" disabled={connect.isPending || !ready}>
+            <Button
+              type="submit"
+              size="sm"
+              disabled={connect.isPending || !ready || !scopes.length}
+            >
               {connect.isPending ? "Connecting…" : "Connect AI"}
             </Button>
           </div>

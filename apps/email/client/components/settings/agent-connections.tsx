@@ -62,11 +62,14 @@ function ManageConnection({
         {!revoking && (
           <AccessFields allowed={connection.scopes} scopes={scopes} setScopes={setScopes} />
         )}
-        {!revoking && connection.scopes.includes("mail:send") && !scopes.includes("mail:send") && (
-          <p className="text-xs text-muted-foreground">
-            Removing send access cancels this agent’s pending sends.
-          </p>
-        )}
+        {!revoking &&
+          (["mail:send", "mail:send-direct"] as const).some(
+            (scope) => connection.scopes.includes(scope) && !scopes.includes(scope),
+          ) && (
+            <p className="text-xs text-muted-foreground">
+              Pending sends that rely on a removed permission will be cancelled.
+            </p>
+          )}
         {(revoke.error || restrict.error) && (
           <p role="alert" className="text-sm text-destructive">
             Could not update access. Refresh the page and try again.

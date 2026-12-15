@@ -52,7 +52,7 @@ export function SharedAssistant({ onConnect }: { onConnect: () => void }) {
         </div>
         <h3 className="text-xl font-semibold tracking-tight">Bring your own agent</h3>
         <p className="mx-auto mt-2 max-w-64 text-sm leading-relaxed text-muted-foreground">
-          Connect Claude, Codex or another MCP client to search this mailbox and draft replies.
+          Connect Claude, Codex or another MCP client to organize your inbox, draft replies and send mail.
         </p>
         <Button asChild className="mt-5 rounded-full px-5">
           <Link to="/settings/agents#connect" onClick={onConnect}>
@@ -60,7 +60,7 @@ export function SharedAssistant({ onConnect }: { onConnect: () => void }) {
           </Link>
         </Button>
         <p className="mx-auto mt-3 flex max-w-72 items-center justify-center gap-1.5 text-xs text-muted-foreground">
-          <MailIcon name="shield-check" /> Every send needs your approval.
+          <MailIcon name="shield-check" /> You choose what your agent can do.
         </p>
       </section>
       <DedicatedMail />

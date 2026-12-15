@@ -45,7 +45,7 @@ const STATEMENTS = [
   `CREATE INDEX IF NOT EXISTS idx_mail_grant_mailbox ON mail_grant(mailbox_id)`,
   `CREATE INDEX IF NOT EXISTS idx_mail_grant_expiry ON mail_grant(expires_at)`,
   `CREATE TABLE IF NOT EXISTS mail_job (
-    id TEXT PRIMARY KEY, mailbox_id TEXT NOT NULL, grant_id TEXT,
+    id TEXT PRIMARY KEY, mailbox_id TEXT NOT NULL, grant_id TEXT, direct_send INTEGER NOT NULL DEFAULT 0,
     kind TEXT NOT NULL, state TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1,
     payload BLOB NOT NULL, credentials BLOB, due_at INTEGER NOT NULL,
     created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, error TEXT
@@ -115,4 +115,6 @@ export function bootstrapSchema(sqlite: Database): void {
   const fields = sqlite.query<{ name: string }, []>('PRAGMA table_info(mail_grant)').all();
   if (!fields.some(f => f.name === 'last_used_at')) sqlite.exec('ALTER TABLE mail_grant ADD COLUMN last_used_at INTEGER');
   if (!fields.some(f => f.name === 'oauth')) sqlite.exec('ALTER TABLE mail_grant ADD COLUMN oauth TEXT');
+  const jobs = sqlite.query<{ name: string }, []>('PRAGMA table_info(mail_job)').all();
+  if (!jobs.some(f => f.name === 'direct_send')) sqlite.exec('ALTER TABLE mail_job ADD COLUMN direct_send INTEGER NOT NULL DEFAULT 0');
 }

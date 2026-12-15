@@ -9,8 +9,9 @@ import { mailHostingPlacement } from "./sending-settings";
 import { assistantTarget } from "./assistant-targets";
 import { hasMailboxProvider } from "./assistant-connection-store";
 import { mailboxAssistantPermitted, usesEmbeddedAssistant } from "./assistant-hosting";
+import { mailPermissions } from "../lib/mail-permissions";
 
-export const mailScope = z.enum(["mail:read", "mail:draft", "mail:send"]);
+export const mailScope = z.enum(mailPermissions.map(({ scope }) => scope));
 export type MailScope = z.infer<typeof mailScope>;
 export const tokenHash = (token: string) => createHash("sha256").update(token).digest("hex");
 const grantContext = (id: string, mailbox: string) => `mail-grant:${mailbox}:${id}`;
@@ -27,8 +28,9 @@ type GrantInput = {
 export const agentScopes = z
   .array(mailScope)
   .min(1)
-  .max(3)
-  .refine((scopes) => new Set(scopes).size === scopes.length, "Choose each permission once.");
+  .max(mailScope.options.length)
+  .refine((scopes) => new Set(scopes).size === scopes.length, "Choose each permission once.")
+  .refine((scopes) => !scopes.includes("mail:attachments") || scopes.includes("mail:read"), "Attachments require read access.");
 export const grantDays = z.number().int().min(1).max(90).default(30);
 export const agentName = z
   .string()
@@ -148,6 +150,8 @@ export function liveGrant(id: string, owner: string, scope?: MailScope) {
       (scope && !parent.scopes.includes(scope))
     )
       return null;
+    // Discovery and multi-permission actions must use the same effective access as single checks.
+    return { ...row, scopes: row.scopes.filter(item => parent.scopes.includes(item)) };
   }
   return row;
 }
@@ -221,7 +225,8 @@ export function manageAgent(mailbox: MailboxCredentials, id: string, scopes?: Ma
         .set({ scopes })
         .where(and(eq(schema.mailGrant.mailboxId, owner), eq(schema.mailGrant.id, id)))
         .run();
-      if (!scopes.includes("mail:send")) cancelProposals(owner, [id]);
+      if (!scopes.includes("mail:send")) cancelAgentMail(owner, [id], false);
+      if (!scopes.includes("mail:send-direct")) cancelAgentMail(owner, [id], true);
       return { ok: true };
     },
     { behavior: "immediate" },
@@ -254,7 +259,7 @@ export function endGrant(
       if (ifPresent) return;
       throw new TRPCError({ code: "NOT_FOUND", message: "Connection not found" });
     }
-    cancelProposals(
+    cancelAgentMail(
       owner,
       rows.map((row) => row.id),
     );
@@ -262,7 +267,7 @@ export function endGrant(
   return { ok: true };
 }
 
-function cancelProposals(owner: string, ids: string[]) {
+function cancelAgentMail(owner: string, ids: string[], direct?: boolean) {
   db.update(schema.mailJob)
     .set({
       state: "cancelled",
@@ -274,6 +279,7 @@ function cancelProposals(owner: string, ids: string[]) {
       and(
         eq(schema.mailJob.mailboxId, owner),
         inArray(schema.mailJob.grantId, ids),
+        direct === undefined ? undefined : eq(schema.mailJob.directSend, direct),
         inArray(schema.mailJob.state, ["approval", "pending"]),
       ),
     )

@@ -13,6 +13,8 @@ import * as imap from '../src/lib/imap';
 import { runOutboxPass, readJob } from '../src/mail/outbox';
 import { db, schema } from '../src/db';
 import { mailboxAuth } from '../src/mail/identity';
+import { createGrant, revokeGrant } from '../src/mail/grants';
+import { mailMcpRoutes } from '../src/mail/mcp';
 import { mailRouter } from '../src/trpc/routes/mail';
 import { simpleParser } from 'mailparser';
 
@@ -193,6 +195,61 @@ describe('webmail submission over real local SMTP sockets', () => {
       await server.close();
     }
   });
+  it('delivers an MCP send exactly once to the local STARTTLS fixture and saves its Sent copy', async () => {
+    const server = await localSmtp('starttls');
+    const mailbox = {
+      email: 'agent@example.test', name: 'Mailbox owner', password: 'fixture',
+      smtpHost: 'localhost', smtpPort: 587, imapHost: 'localhost', imapPort: 993,
+    };
+    const grant = createGrant(mailbox, { name: 'Local fixture', scopes: ['mail:send-direct'], expiresInDays: 1 });
+    const copies: Buffer[] = [];
+    spyOn(imap, 'withImap').mockImplementation(async (_auth, use) =>
+      use({
+        append: async (folder: string, body: Buffer) => {
+          expect(folder).toBe('Sent');
+          copies.push(body);
+          return { uid: 1 };
+        },
+      } as never),
+    );
+    try {
+      routeTo(server.port);
+      const requestId = crypto.randomUUID();
+      const send = async () => {
+        const response = await mailMcpRoutes.request('/', {
+          method: 'POST',
+          headers: {
+            Authorization: 'Bearer ' + grant.token,
+            'Content-Type': 'application/json',
+            Accept: 'application/json, text/event-stream',
+          },
+          body: JSON.stringify({
+            jsonrpc: '2.0', id: 1, method: 'tools/call',
+            params: { name: 'mail_send', arguments: { requestId, to: message.to, subject: message.subject, text: message.text } },
+          }),
+        });
+        const { result } = await response.json();
+        expect(result.isError).toBeUndefined();
+        return JSON.parse(result.content[0].text);
+      };
+      const queued = await send();
+      expect(queued.state).toBe('pending');
+      await runOutboxPass(queued.sendAt);
+      expect((await send()).state).toBe('done');
+      await runOutboxPass(queued.sendAt + 60000);
+      await waitForClose(server);
+      expect(server.deliveries).toEqual([{ delivered: true, secure: true }]);
+      expect(copies).toHaveLength(1);
+      const sent = await simpleParser(copies[0]!);
+      expect(sent.from?.value).toEqual([{ address: mailbox.email, name: mailbox.name }]);
+      expect(sent.subject).toBe(message.subject);
+    } finally {
+      revokeGrant(mailbox, grant.id);
+      db.delete(schema.mailJob).run();
+      await server.close();
+    }
+  });
+
   it.each(['tls', 'starttls'] as const)(
     'sends with verified %s through the OS hostname resolver',
     async (mode) => {

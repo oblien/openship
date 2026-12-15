@@ -348,13 +348,16 @@ describe("published Mindwire SDK mail integration", () => {
       const firstTurn = calls.filter(call => call.key === key).length === 1;
       const propose = key === "Bearer alice-fixture" && firstTurn;
       const read = key === "Bearer bob-fixture" && firstTurn;
-      const fn = functions.find(tool => tool.description.startsWith(propose ? "mail_prepare_send " : "mail_search "));
+      const direct = key === "Bearer alice-fixture" && messages.includes("Send my update now") &&
+        !calls.slice(0, -1).some(call => call.messages.includes("Send my update now"));
+      const operation = direct ? "mail_send " : propose ? "mail_prepare_send " : "mail_search ";
+      const fn = functions.find(tool => tool.description.startsWith(operation));
       if (propose) proposalFunction = fn!.name;
       const prohibited = messages.includes("Request unavailable tool") &&
         !calls.slice(0, -1).some(call => call.messages.includes("Request unavailable tool"));
-      const invoke = propose || read || prohibited;
+      const invoke = propose || read || prohibited || direct;
       const params = read ? { q: "receipts", mailboxId: mailboxId(alice) } :
-        { to: ["recipient@example.test"], subject: "Approval test", text: "Test" };
+        { to: ["recipient@example.test"], subject: "Mail action", text: "Test", requestId: crypto.randomUUID() };
       const output = invoke ? [{ type: "function_call", name: prohibited ? proposalFunction : fn?.name,
         call_id: "call_1", arguments: JSON.stringify({ params, userLabel: "Mail action" }) }] : [];
       const events = [
@@ -370,16 +373,17 @@ describe("published Mindwire SDK mail integration", () => {
       expect(bindHostedSending(namespace, true)).toBe(true);
       for (const [api, apiKey] of [[aliceApi, "alice-fixture"], [secondApi, "bob-fixture"]] as const)
         await api.connect({ provider: "custom", baseUrl, model: "test-mail", apiKey });
-      await aliceApi.configure({ enabled: true, allowSend: true });
+      await expect(aliceApi.configure({ mailboxId: mailboxId(second), enabled: true, scopes: ["mail:send-direct"] })).rejects.toThrow("mailbox");
+      await aliceApi.configure({ mailboxId: mailboxId(alice), enabled: true, scopes: ["mail:read", "mail:draft", "mail:send"] });
       const answer = await aliceApi.ask({ prompt: "Alice-only: prepare my proposal" });
       expect(answer.tools).toContainEqual(expect.objectContaining({ name: "mail_prepare_send", state: "completed" }));
       expect(await secondApi.ask({ prompt: "List my tools" })).toMatchObject({ text: "Finished." });
       expect(search).toHaveBeenCalledTimes(1);
       expect(search.mock.calls[0]?.[0].user).toBe(second.email);
       expect(calls.filter(call => call.key === "Bearer alice-fixture").length).toBeGreaterThan(1);
-      const expected = ["mail_read", "mail_save_draft", "mail_search"];
+      const expected = ["mail_get_draft", "mail_list_drafts", "mail_list_labels", "mail_read", "mail_save_draft", "mail_search", "mail_sender"];
       for (const call of calls) {
-        expect(call.tools.sort()).toEqual(call.key === "Bearer alice-fixture" ? ["mail_prepare_send", ...expected] : expected);
+        expect(call.tools.sort()).toEqual(call.key === "Bearer alice-fixture" ? ["mail_prepare_send", ...expected].sort() : expected);
         expect(call.messages).not.toContain("osm_");
         if (call.key === "Bearer bob-fixture") expect(call.messages).not.toContain("Alice-only");
       }
@@ -393,7 +397,13 @@ describe("published Mindwire SDK mail integration", () => {
       await expect(secondApi.ask({ prompt: "Request unavailable tool" })).rejects.toMatchObject({ code: "BAD_GATEWAY" });
       expect(db.select().from(schema.mailJob).all()).toHaveLength(1);
       expect((await secondApi.state()).messages).toHaveLength(2);
+      await aliceApi.configure({ mailboxId: mailboxId(alice), enabled: true, scopes: ["mail:send-direct"] });
+      const sent = await aliceApi.ask({ prompt: "Send my update now" });
+      expect(sent.tools).toContainEqual(expect.objectContaining({ name: "mail_send", state: "completed" }));
+      expect(calls.at(-1)?.tools.sort()).toEqual(["mail_send", "mail_send_status"]);
+      expect(listJobs(alice).items.map(job => job.state).sort()).toEqual(["cancelled", "pending"]);
       await aliceApi.disconnect();
+      expect(listJobs(alice).items.every(job => job.state === "cancelled")).toBe(true);
       expect(embedded.mailboxProvider(mailboxId(alice))).toBeNull();
       expect(embedded.mailboxProvider(mailboxId(second))?.apiKey).toBe("bob-fixture");
     } finally {
@@ -766,7 +776,7 @@ describe("published Mindwire SDK mail integration", () => {
   });
 
   it("creates approval-only mail through the real MCP endpoint and keeps owner consent after the turn", async () => {
-    await configureAssistant(alice, true, true);
+    await configureAssistant(alice, true, ["mail:read", "mail:draft", "mail:send"]);
     fixture.state.onTurn = async (turn) => {
       const config = mailServer(turn);
       const token = config.httpHeaders.Authorization!.slice(7);
@@ -803,8 +813,35 @@ describe("published Mindwire SDK mail integration", () => {
     expect(listJobs(alice).items[0]?.state).toBe("cancelled");
   });
 
+  it("limits each turn to the configured tools and queues direct mail under durable consent", async () => {
+    await configureAssistant(alice, true, ["mail:send-direct", "mail:delete-drafts"]);
+    expect(assistantState(alice).scopes).toEqual(["mail:send-direct", "mail:delete-drafts"]);
+    fixture.state.onTurn = async turn => {
+      const { url, httpHeaders } = mailServer(turn);
+      const call = async (method: string, params = {}) => {
+        const response = await fetch(url, {
+          method: "POST",
+          headers: { ...httpHeaders, "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
+          body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+        });
+        return (await response.json()).result;
+      };
+      expect((await call("tools/list")).tools.map((tool: { name: string }) => tool.name).sort())
+        .toEqual(["mail_delete_draft", "mail_send", "mail_send_status"]);
+      const queued = await call("tools/call", { name: "mail_send", arguments: {
+        requestId: crypto.randomUUID(), to: ["recipient@example.test"], subject: "Fixture", text: "Hello",
+      } });
+      expect(queued.isError).toBeUndefined();
+    };
+    await askAssistant(alice, "Send my message");
+    expect(listJobs(alice).items[0]?.state).toBe("pending");
+    expect(listJobs(bob).items).toHaveLength(0);
+    await configureAssistant(alice, true, ["mail:draft"]);
+    expect(listJobs(alice).items[0]?.state).toBe("cancelled");
+  });
+
   it("keeps compose suggestions tool-free and separate from the global conversation", async () => {
-    await configureAssistant(alice, true, true);
+    await configureAssistant(alice, true, ["mail:read", "mail:draft", "mail:send"]);
     await askAssistant(alice, "Improve this draft", { compose: true });
     const turn = fixture.state.turns[0]!;
     expect(turn.options!.mcpServers).toEqual({ mcpServers: {} });
