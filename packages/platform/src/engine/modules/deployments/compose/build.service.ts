@@ -310,6 +310,26 @@ export function resolveComposeBuildContext(composeDirectory: string, context: st
 }
 
 /**
+ * The directory a compose service's `build.context` is relative to.
+ *
+ * A declared `composePath` is repository-relative and names the file (or its
+ * folder), so its directory is the compose directory. `rootDirectory` only
+ * matches it when the dashboard's scan saved the two together; a project
+ * created or updated through the API, CLI or SDK with a `composePath` alone
+ * keeps `rootDirectory` empty, and resolving `../../api` against the repo root
+ * then refused a context the compose file and the docs both treat as valid.
+ */
+export function composeBuildDirectory(snapshot: {
+  rootDirectory?: string;
+  composePath?: string;
+}): string {
+  const declared = normalizeProjectRootDirectory(snapshot.composePath);
+  if (!declared) return snapshot.rootDirectory ?? "";
+  const segments = declared.split("/");
+  return /\.ya?ml$/i.test(segments.at(-1) ?? "") ? segments.slice(0, -1).join("/") : declared;
+}
+
+/**
  * Resolve a monorepo sub-app's build overrides on top of the project-level
  * snapshot, with a SINGLE, NAMED precedence rule:
  *
@@ -779,7 +799,7 @@ export async function buildComposeImages(opts: {
       const context = inlineBuild
         ? ""
         : service.build != null
-          ? resolveComposeBuildContext(opts.snapshot.rootDirectory ?? "", service.build)
+          ? resolveComposeBuildContext(composeBuildDirectory(opts.snapshot), service.build)
           : (service.rootDirectory ?? opts.snapshot.rootDirectory);
       // #634: `build` is a build CONTEXT, so the runtime must point docker AT it —
       // not merely resolve the Dockerfile inside it while building the whole clone.

@@ -114,6 +114,13 @@ it("plans a real Compose file with ordered migration, named Dockerfile, cache an
   });
   const { services } = planAwsCompose({ ...snapshot, rootDirectory: "packages/api" });
   expect(services.map((s) => s.name)).toEqual(["db", "migrate", "cache", "api"]);
+  // Declared through the API with no rootDirectory: the compose file's own folder.
+  const declared = planAwsCompose({
+    ...snapshot,
+    rootDirectory: "",
+    composePath: "packages/api/compose.yaml",
+  });
+  expect(declared.services[3]).toMatchObject({ build: "packages/api/api" });
   expect(services[1]!.command![0]).toEqual("psql");
   expect(services[3]).toMatchObject({ dockerfile: "Containerfile", build: "packages/api/api" });
   snapshot.awsRelease!.compose!.services.db = {

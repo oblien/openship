@@ -291,6 +291,8 @@ export interface DeploymentConfigSnapshot {
    *  what that deployment mounted, not what the project says today. */
   volumes: string[];
   rootDirectory: string;
+  /** The declared compose file or folder, repository-relative; see composeBuildDirectory. */
+  composePath?: string;
   port: number;
   startCommand: string;
   /**
@@ -588,6 +590,8 @@ export function buildConfigSnapshot(project: Project, branch?: string): Deployme
     productionPaths: parseProductionPaths(project.productionPaths, project.framework),
     volumes: resolveProjectVolumes(project.volumes as string[] | null, project.framework),
     rootDirectory: project.rootDirectory || "",
+    // Only when declared, so a snapshot without one stays byte-identical.
+    ...(project.composePath ? { composePath: project.composePath } : {}),
     port: project.port ?? 3000,
     startCommand: project.startCommand!,
     // Only carried when the project declared some: an absent key keeps the

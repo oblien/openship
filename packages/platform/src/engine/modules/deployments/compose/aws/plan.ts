@@ -20,6 +20,7 @@ import type { DeploymentConfigSnapshot } from "../../build.service";
 import { loadServiceDeployEnvironment } from "../required-env-preflight";
 import { deploymentExternalSecrets } from "../../../external-secrets/runtime";
 import {
+  composeBuildDirectory,
   resolveComposeBuildArgs,
   resolveComposeBuildContext,
   resolveComposeImage,
@@ -48,7 +49,12 @@ function seconds(
 }
 type ComposeInput = Pick<
   DeploymentConfigSnapshot,
-  "awsRelease" | "rootDirectory" | "composeServices" | "hostingDomains" | "hostingHostname"
+  | "awsRelease"
+  | "rootDirectory"
+  | "composePath"
+  | "composeServices"
+  | "hostingDomains"
+  | "hostingHostname"
 >;
 export function planAwsCompose(snapshot: ComposeInput): AwsComposePlan {
   const options = snapshot.awsRelease?.compose;
@@ -228,7 +234,7 @@ export function planAwsCompose(snapshot: ComposeInput): AwsComposePlan {
       ...(task && {
         image: row.image,
         build: row.build
-          ? resolveComposeBuildContext(snapshot.rootDirectory ?? "", row.build) || "."
+          ? resolveComposeBuildContext(composeBuildDirectory(snapshot), row.build) || "."
           : undefined,
         dockerfile: row.dockerfile,
         command: row.commandArgv ?? (row.command ? shellSplitWords(row.command) : undefined),
