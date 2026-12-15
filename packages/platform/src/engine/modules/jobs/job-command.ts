@@ -36,7 +36,8 @@ import { withServerExecution } from "../../lib/server-execution";
 import { assertManagedServerCanWork } from "../../lib/cloud-workspace-access";
 import { assertDeploymentServer, assertServerExecution } from "../system/server-access";
 import { decryptEnvMap } from "../../lib/encryption";
-import { notification } from "../../lib/notification-dispatcher";
+import { enqueueNotification, notification } from "../../lib/notification-dispatcher";
+import { scheduledAccessBlock, scheduledAccessEmailKey } from "../../lib/scheduled-access";
 import { createJobRunRecorder } from "./job-run-recorder";
 import { boundedStorableText } from "../deployments/build-log-sanitize";
 import {
@@ -135,7 +136,7 @@ async function executeAttempt(
   cfg: CommandConfig,
   publish: (line: string, level: LogEntry["level"]) => void,
   organizationId: string | null,
-): Promise<{ status: JobRunState; output: string; error?: string; exitCode?: number }> {
+): Promise<{ status: JobRunState; output: string; error?: string; exitCode?: number; blocked?: string }> {
   try {
     const servers = resolveServerIds(cfg);
     if (!servers.length || !cfg.command?.trim()) {
@@ -182,7 +183,7 @@ async function executeAttempt(
     observeCaughtError(err, "platform/engine/modules/jobs/job-command");
     const message = safeErrorMessage(err);
     publish(message, "error");
-    return { status: "failed", output: message, error: message };
+    return { status: "failed", output: message, error: message, blocked: scheduledAccessBlock(err) };
   }
 }
 
@@ -205,6 +206,7 @@ async function runLoop(row: Job, run: JobRun): Promise<void> {
   let finalStatus: JobRunState = "failed";
   let exitCode: number | undefined;
   let lastError: string | undefined;
+  let emailIdempotencyKey: string | undefined;
   let attemptsUsed = 0;
   const chunks: string[] = [];
   const recorder = createJobRunRecorder({ ...run, startedAt: run.startedAt ?? new Date(startedMs) });
@@ -228,6 +230,11 @@ async function runLoop(row: Job, run: JobRun): Promise<void> {
       break;
     }
     lastError = res.error;
+    if (res.blocked) {
+      if (run.trigger === "schedule")
+        emailIdempotencyKey = scheduledAccessEmailKey(res.blocked, ["job", row.key, ...resolveServerIds(cfg)]);
+      break;
+    }
     if (attempt < maxAttempts && backoffMs) await sleep(backoffMs);
   }
 
@@ -241,6 +248,7 @@ async function runLoop(row: Job, run: JobRun): Promise<void> {
   await emitJobRun(row, run.id, finalStatus, organizationId, {
     durationMs,
     exitCode,
+    emailIdempotencyKey,
     error: lastError ? boundedStorableText(lastError, MAX_ERROR) : undefined,
     output: chunks.join("\n"),
   });
@@ -326,6 +334,7 @@ export async function emitJobRun(
   status: JobRunState,
   organizationId: string | null,
   meta?: {
+    emailIdempotencyKey?: string;
     durationMs?: number;
     exitCode?: number;
     error?: string;
@@ -354,7 +363,7 @@ export async function emitJobRun(
         const channel = await repos.notificationChannel.findById(channelId);
         if (!channel || !channel.enabled || !channel.verified) continue;
         if (!(await repos.member.isMember(organizationId, channel.userId))) continue;
-        await repos.notificationDelivery.create({
+        await enqueueNotification({
           userId: channel.userId,
           organizationId,
           auditEventId: null,
@@ -364,7 +373,7 @@ export async function emitJobRun(
           status: "queued",
           attempts: 0,
           payload,
-        });
+        }, meta?.emailIdempotencyKey);
       }
       return;
     }
@@ -373,6 +382,7 @@ export async function emitJobRun(
     notification.emit({
       organizationId,
       eventType: STATE_EVENT[status],
+      emailIdempotencyKey: meta?.emailIdempotencyKey,
       resourceType: "job",
       resourceId: row.key,
       payload,
