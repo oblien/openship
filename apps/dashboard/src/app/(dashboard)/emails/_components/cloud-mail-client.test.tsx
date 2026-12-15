@@ -42,6 +42,8 @@ const h = vi.hoisted(() => ({
   mailboxApply: vi.fn(),
   addMailboxDomain: vi.fn(),
   mailboxDns: vi.fn(),
+  pendingDns: vi.fn(async () => ({ pending: [] })),
+  acknowledgeDns: vi.fn(async () => ({ ok: true })),
   scanDns: vi.fn(),
   mailboxes: vi.fn(),
   createMailbox: vi.fn(),
@@ -79,7 +81,7 @@ vi.mock("@/lib/api", async (importOriginal) => ({
   mailAdminApi: {
     relay: { get: h.relay, save: h.saveRelay },
     dns: { scan: h.scanDns },
-    stats: { get: h.stats }, domains: { list: h.mailboxDomains, create: h.addMailboxDomain, getDns: h.mailboxDns, dnsPlan: h.mailboxPlan, dnsApply: h.mailboxApply, pendingDns: async () => ({ pending: [] }) },
+    stats: { get: h.stats }, domains: { list: h.mailboxDomains, create: h.addMailboxDomain, getDns: h.mailboxDns, dnsPlan: h.mailboxPlan, dnsApply: h.mailboxApply, pendingDns: h.pendingDns, acknowledgeDns: h.acknowledgeDns },
     mailboxes: { list: h.mailboxes, create: h.createMailbox, update: h.updateMailbox, softDelete: h.removeMailbox, hardDelete: h.purgeMailbox },
   },
   systemApi: { getServerById: async (id: string) => ({ id, name: "Mail host", sshHost: "192.0.2.1" }) },
@@ -771,7 +773,11 @@ it("reviews and applies one set of inbox and sending records, then hides provide
       { name: record.name, type: record.type, desired: record.value, action: "in-sync" }],
   } });
   h.inboxDnsApply.mockResolvedValue({ data: { provisioned: true, records: [] } });
-  await renderView("tab=dns&serviceId=" + service.id + "&domain=" + domain);
+  await renderView("tab=domains&serviceId=" + service.id);
+  const dnsLink = container.querySelector<HTMLAnchorElement>('a[href*="tab=dns"]')!;
+  expect(dnsLink.search).toContain("domain=" + domain);
+  expect(h.pendingDns).not.toHaveBeenCalled();
+  await renderView(dnsLink.search.slice(1));
   expect(container.querySelectorAll('ul[aria-label="DNS records"] li')).toHaveLength(2);
   await chooseDnsMethod(container);
   expect(container.querySelector('button[aria-label="DNS records"]')).toBeNull();
@@ -782,6 +788,7 @@ it("reviews and applies one set of inbox and sending records, then hides provide
   expect(h.inboxDnsApply).not.toHaveBeenCalled();
   await act(async () => buttonNamed("Auto-configure DNS").click());
   expect(h.inboxDnsApply).toHaveBeenCalledExactlyOnceWith(service.id, input, "review_both");
+  expect(h.acknowledgeDns).toHaveBeenCalledExactlyOnceWith(service.id, domain);
   await act(async () => buttonNamed("Verify DNS records").click());
   expect(container.querySelector('input[type="radio"]')).toBeNull();
   expect(container.textContent).toContain("All records in place");

@@ -19,6 +19,7 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import {
   mailAdminApi,
   getApiErrorMessage,
+  type AdminDomain,
   type DnsCheck,
   type DnsCheckStatus,
   type DnsRecords,
@@ -110,9 +111,8 @@ export function DnsTab({
         </p>
       )}
       {!activeDomain ? picker : hosted ? (
-        <HostedDomainDns key={serverId + ":" + activeDomain} {...review} hasInboxDomain={hasInboxDomain} domains={senders}
-          inboxesPending={inboxes.loading || !!inboxes.error} refreshInboxes={inboxes.refresh}
-          receiveEnabled={!!inbox?.active && inbox.mailboxes > 0} />
+        <HostedDomainDns key={serverId + ":" + activeDomain} {...review} domains={senders}
+          primary={isPrimary} inbox={inbox} inboxes={inboxes} />
       ) : (
         <SelfHostedDomainDns key={serverId + ":" + activeDomain} {...review} />
       )}
@@ -204,17 +204,19 @@ function SelfHostedDomainDns({ domain, serverId, records, mailProvider, picker, 
 }
 
 function HostedDomainDns({
-  domain, serverId, records, mailProvider, hasInboxDomain, domains, picker, applying, trackApplying, inboxesPending, refreshInboxes, receiveEnabled,
+  domain, serverId, records, mailProvider, primary, inbox, inboxes, domains, picker, applying, trackApplying,
 }: DomainReviewProps & {
-  inboxesPending: boolean;
-  refreshInboxes(): void;
-  receiveEnabled: boolean;
-  hasInboxDomain: boolean;
+  primary: boolean;
+  inbox?: AdminDomain;
+  inboxes: { loading: boolean; error: string | null; refresh(): void };
   domains: ReturnType<typeof useSenderDomains>;
 }) {
   const sendingApi = useSendingApi();
   const { t } = useI18n();
   const mail = t.emails.cloudClient;
+  const inboxesPending = inboxes.loading || !!inboxes.error;
+  const hasInboxDomain = primary || !!inbox;
+  const receiveEnabled = !!inbox?.active && inbox.mailboxes > 0;
   const identity = domains.data?.find(item => item.domain === domain);
   const sender = useSenderDomain(identity?.id);
   const scan = useScopedResource(useCallback(() => hasInboxDomain ? mailAdminApi.dns.scan(serverId, domain) : Promise.resolve(null), [serverId, domain, hasInboxDomain]));
@@ -248,14 +250,17 @@ function HostedDomainDns({
   const receive = hasInboxDomain && receiveEnabled && hostRows.length > 0;
   const send = sending && sending.state !== "disabled" && senderRows.length > 0;
   const provider = receive && send
-    ? { ...inboxDnsProvider(serverId, { domain, stage: "receiving", senderId: sending.id }), refreshKey: Date.parse(sending.checkedAt) || 0 }
+    ? {
+        ...inboxDnsProvider(serverId, { domain, stage: "receiving", senderId: sending.id }, { acknowledge: !primary }),
+        refreshKey: Date.parse(sending.checkedAt) || 0,
+      }
     : receive ? mailProvider : send ? senderDnsProvider(sending, sendingApi) : null;
   const panel = rows.length ? <DnsRecordsPanel domain={domain} records={rows} complete={complete} />
     : !error && <p className="text-sm text-muted-foreground">{interpolate(t.emailsAdmin.dns.noRecordsFor, { domain })}</p>;
 
   async function verify() {
     scan.refresh();
-    if (!receiveEnabled) refreshInboxes();
+    if (!receiveEnabled) inboxes.refresh();
     if (records.error) records.refresh();
     if (domains.error) domains.refresh();
     if (sender.error) sender.refresh();
