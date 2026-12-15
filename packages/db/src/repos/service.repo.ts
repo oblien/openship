@@ -330,6 +330,7 @@ export function composeWritePatch(
   parsed: ParsedComposeService,
   stored?: {
     image?: string | null;
+    importedSpec?: ComposeServiceSpec | null;
     advanced?: ComposeAdvanced | null;
     buildArgs?: Record<string, string | null> | null;
     command?: string | null;
@@ -359,6 +360,17 @@ export function composeWritePatch(
     parsed.advanced === null ? null : (stored?.advanced ?? null),
     spec.advanced,
   );
+  // A healthcheck can also be configured manually. Only remove a deleted
+  // Compose check if the live value still matches the last import.
+  const importedCheck = stored?.importedSpec?.advanced?.healthcheck;
+  if (
+    composeAuthoritative &&
+    importedCheck &&
+    spec.advanced?.healthcheck === undefined &&
+    composeValuesEqual(advanced.healthcheck, importedCheck)
+  ) {
+    delete advanced.healthcheck;
+  }
   // `resources` is replaced wholesale when a compose file supplies mem_limit /
   // cpus, but `swapDisabled` is an operator-owned Docker setting with no
   // compose equivalent. Losing it here would silently re-enable swap on the

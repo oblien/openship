@@ -2,27 +2,8 @@ import type { ComposeAdvanced, ComposeHealthcheck } from "./types";
 
 const asIs = (value: string) => value;
 
-/**
- * The Docker HEALTHCHECK a compose service declares, normalized to the shape
- * `service.advanced.healthcheck` stores and `toDockerHealthcheck` consumes.
- *
- * Shared for the same reason the mount fold is: there are two importers — the
- * API's YAML parser and the CLI's `docker compose config --format json` reader —
- * and the CLI one never read `healthcheck` at all, so a stack synced through
- * `openship service sync` deployed with no health check. Docker never marked
- * the container unhealthy and dependents gated on `service_healthy` had nothing
- * to wait for. Keeping one reader means both doors fold the block identically.
- *
- * `test` is reduced to the form the runtime re-wraps: a shell string (compose
- * `test: "…"` or the `CMD-SHELL` array form) or an argv array (the `CMD` array
- * form). `["NONE"]` and `disable: true` both collapse to `disable`. Durations
- * are kept as compose strings ("30s") — the runtime converts to nanoseconds at
- * container-create time.
- *
- * `interpolate` applies to the values compose leaves as `${VAR}` in a raw YAML
- * read; callers whose input is already resolved (`docker compose config`)
- * omit it.
- */
+/** Normalize a Docker healthcheck for both YAML and resolved Compose JSON.
+ * Only YAML needs interpolation. Keep durations as strings until container creation. */
 export function readComposeHealthcheckConfig(
   raw: unknown,
   interpolate: (value: string) => string = asIs,

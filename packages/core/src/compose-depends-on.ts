@@ -1,22 +1,8 @@
 import type { ComposeAdvanced } from "./types";
 
-/**
- * Long-form `depends_on` startup conditions, normalized to the
- * `service.advanced.dependsOnConditions` map the deploy pipeline waits on.
- *
- * Shared for the same reason the mount fold is: there are two importers — the
- * API's YAML parser and the CLI's `docker compose config --format json` reader —
- * and the CLI one carried only the dependency NAMES (`dependsOn: ["db"]`), so a
- * synced stack started `api` while `db` was still initializing. One reader keeps
- * "wait for service_healthy" meaningful on both doors.
- *
- * `service_started` — the compose default — is the absence of a gate, so it is
- * never stored: `dependsOn` alone already means "start the dependency first".
- * An unknown condition is a BLOCKING issue (the file asked for startup ordering
- * we cannot honor); `required: false` / `restart: true` are reported but not
- * blocking, matching the API door — both are unmodeled there too, and the
- * dependency stays required either way.
- */
+/** Normalize long-form dependency gates for YAML imports and Docker Compose JSON.
+ * The default service_started gate is implicit. Unsupported conditions block
+ * deployment, while unmodeled restart and optionality flags produce warnings. */
 export function readComposeDependsOnConditions(raw: unknown): {
   config: Pick<ComposeAdvanced, "dependsOnConditions">;
   issues: { field: string; reason: string; blocking?: boolean }[];
@@ -25,7 +11,7 @@ export function readComposeDependsOnConditions(raw: unknown): {
   const issues: { field: string; reason: string; blocking?: boolean }[] = [];
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { config, issues };
 
-  const conditions: NonNullable<ComposeAdvanced["dependsOnConditions"]> = {};
+  const conditions: NonNullable<ComposeAdvanced["dependsOnConditions"]> = Object.create(null);
   for (const [name, entry] of Object.entries(raw)) {
     const settings = entry && typeof entry === "object" ? (entry as Record<string, unknown>) : {};
     const condition = settings.condition ?? "service_started";
