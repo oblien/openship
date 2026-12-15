@@ -187,3 +187,11 @@ it("keeps combined long-form volume modes in CLI and SDK Compose sync", () => {
   );
   expect(service?.volumes).toEqual(["/host/data:/data:ro,z", "cache:/cache:ro,nocopy"]);
 });
+
+it("keeps dependency names from normalized Compose JSON literal", () => {
+  const [service] = normalizeComposeServices(
+    { services: { api: { image: "app", depends_on: ["$db", "cache"] } } },
+    "/repo",
+  );
+  expect(service?.dependsOn).toEqual(["$db", "cache"]);
+});

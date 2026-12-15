@@ -21,6 +21,7 @@ export function normalizeComposeServices(
 import {
   commandToArgv,
   readComposeBuildOptions,
+  composeDependencyNames,
   composeMountIssues,
   composeMountToSpec,
   composePortToSpec,
@@ -100,12 +101,6 @@ function mapEnv(env: unknown): Record<string, string> {
   return {};
 }
 
-function mapDependsOn(deps: unknown): string[] {
-  if (Array.isArray(deps)) return deps.filter((d): d is string => typeof d === "string");
-  if (deps && typeof deps === "object") return Object.keys(deps);
-  return [];
-}
-
 function mapBuildArgs(raw: unknown): Record<string, string | null> | undefined {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
   const args: Record<string, string | null> = {};
@@ -178,7 +173,7 @@ export function mapComposeService(
 
   const ports = mapPorts(d.ports);
   if (ports.length) svc.ports = ports;
-  const dependsOn = mapDependsOn(d.depends_on);
+  const dependsOn = composeDependencyNames(d.depends_on);
   if (dependsOn.length) svc.dependsOn = dependsOn;
   const environment = mapEnv(d.environment);
   if (Object.keys(environment).length) svc.environment = environment;
