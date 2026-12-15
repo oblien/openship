@@ -9,6 +9,7 @@ import { parse as parseYaml } from "yaml";
 import {
   commandToArgv,
   readComposeBuildOptions,
+  composeDependencyNames,
   composeMountIssues,
   composeMountToSpec,
   composePortToSpec,
@@ -303,7 +304,9 @@ export function parseComposeFile(
       ...(build.args && { buildArgs: build.args }),
       ports: parsePorts(svc.ports, interpolationEnv),
       ...(exposePorts.length > 0 && { expose: exposePorts }),
-      dependsOn: parseDependsOn(svc.depends_on, interpolationEnv),
+      dependsOn: composeDependencyNames(svc.depends_on, (name) =>
+        interpolateComposeString(name, interpolationEnv),
+      ),
       environment: environmentValues,
       ...(Object.keys(environment.templates).length > 0 && {
         environmentTemplates: environment.templates,
@@ -478,17 +481,6 @@ function parseExpose(expose: unknown, env: Record<string, string>): string[] {
       return String(value);
     })
     .filter((value) => value.length > 0);
-}
-
-function parseDependsOn(deps: unknown, env: Record<string, string>): string[] {
-  // List entries are service names and interpolate once. Mapping keys stay raw.
-  if (Array.isArray(deps)) {
-    return deps
-      .filter((d): d is string => typeof d === "string")
-      .map((name) => interpolateComposeString(name, env));
-  }
-  if (deps && typeof deps === "object") return Object.keys(deps);
-  return [];
 }
 
 function parseEnvironment(
