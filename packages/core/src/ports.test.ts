@@ -8,6 +8,7 @@ import {
   getFreePort,
   isPortFree,
   resolvePortPair,
+  waitPortFree,
 } from "./ports";
 
 /**
@@ -57,6 +58,13 @@ async function freePortAway(exclude: number[]): Promise<number> {
 afterEach(async () => {
   await Promise.all(held.splice(0).map((s) => new Promise((r) => s.close(r))));
 });
+
+/** A port the resolver may return or persist. 0 and anything past 65535 are not. */
+function expectUsablePort(port: number) {
+  expect(Number.isInteger(port)).toBe(true);
+  expect(port).toBeGreaterThanOrEqual(1);
+  expect(port).toBeLessThanOrEqual(65535);
+}
 
 describe("resolvePortPair", () => {
   it("keeps a free preference (a stable origin is what keeps you logged in)", async () => {
@@ -165,6 +173,142 @@ describe("resolvePortPair", () => {
     expect(r.api).toBe(port);
     expect(r.dashboard).not.toBe(port);
   });
+
+  it("skips an explicit 0 and uses the next usable stored port", async () => {
+    // `--port 0` is truthy as a flag string, and node:net treats 0 as "any port",
+    // so the probe succeeds and the resolver used to return 0 for persistence.
+    const storedApi = await getFreePort();
+    const storedDash = await freePortAway([storedApi]);
+
+    const r = await resolvePortPair({
+      api: 0,
+      dashboard: 0,
+      stored: { api: storedApi, dashboard: storedDash },
+      defaults: { api: DEFAULT_API_PORT, dashboard: DEFAULT_DASHBOARD_PORT },
+    });
+
+    expect(r.api).toBe(storedApi);
+    expect(r.dashboard).toBe(storedDash);
+    expect(r.preferred).toEqual({ api: storedApi, dashboard: storedDash });
+    expect(r.switched).toEqual({ api: false, dashboard: false });
+  });
+
+  it("skips a remembered 0 and uses the documented defaults", async () => {
+    const r = await resolvePortPair({
+      stored: { api: 0, dashboard: 0 },
+      defaults: { api: DEFAULT_API_PORT, dashboard: DEFAULT_DASHBOARD_PORT },
+    });
+
+    expect(r.preferred).toEqual({ api: DEFAULT_API_PORT, dashboard: DEFAULT_DASHBOARD_PORT });
+    expect(r.api).not.toBe(0);
+    expect(r.dashboard).not.toBe(0);
+    expectUsablePort(r.api);
+    expectUsablePort(r.dashboard);
+  });
+
+  it("skips invalid explicit and remembered values without probing them", async () => {
+    const storedApi = await getFreePort();
+    const storedDash = await freePortAway([storedApi]);
+    const invalid = [Number.NaN, 1.5, -1, 65536, Number.POSITIVE_INFINITY];
+
+    for (const api of invalid) {
+      const r = await resolvePortPair({
+        api,
+        dashboard: api,
+        previous: { api: -5, dashboard: 1.5 },
+        stored: { api: storedApi, dashboard: storedDash },
+        defaults: { api: DEFAULT_API_PORT, dashboard: DEFAULT_DASHBOARD_PORT },
+      });
+      expect(r.api).toBe(storedApi);
+      expect(r.dashboard).toBe(storedDash);
+      expect(r.preferred).toEqual({ api: storedApi, dashboard: storedDash });
+    }
+  });
+
+  it("falls through an unusable explicit and stored port to the default", async () => {
+    const dashboard = await getFreePort();
+
+    const r = await resolvePortPair({
+      api: 0,
+      dashboard,
+      previous: { api: -1 },
+      stored: { api: 65536 },
+      defaults: { api: DEFAULT_API_PORT },
+    });
+
+    expect(r.dashboard).toBe(dashboard);
+    expect(r.preferred.api).toBe(DEFAULT_API_PORT);
+    expect(r.api).not.toBe(0);
+    expectUsablePort(r.api);
+  });
+
+  it("reclaims a remembered port when the explicit value is not usable", async () => {
+    const { port } = await freePair();
+    await occupy(port);
+    const dashboard = await freePortAway([port]);
+
+    const r = await resolvePortPair({
+      api: 0,
+      dashboard,
+      stored: { api: port },
+      reclaimable: [port],
+    });
+
+    expect(r.api).toBe(port);
+    expect(r.preferred.api).toBe(port);
+    expect(r.switched.api).toBe(false);
+  });
+
+  it("keeps a usable explicit port ahead of a reclaimable remembered one", async () => {
+    const explicit = await getFreePort();
+    const remembered = await freePortAway([explicit]);
+    await occupy(remembered);
+    const dashboard = await freePortAway([explicit, remembered]);
+
+    const r = await resolvePortPair({
+      api: explicit,
+      dashboard,
+      stored: { api: remembered },
+      reclaimable: [remembered],
+      defaults: { api: DEFAULT_API_PORT },
+    });
+
+    expect(r.api).toBe(explicit);
+    expect(r.preferred.api).toBe(explicit);
+    expect(r.switched.api).toBe(false);
+  });
+
+  it("keeps a free upper-bound port and moves inside the range when it is busy", async () => {
+    const dashboard = await freePortAway([65535]);
+    if (await isPortFree(65535)) {
+      const kept = await resolvePortPair({ api: 65535, dashboard });
+      expect(kept.api).toBe(65535);
+      expect(kept.preferred.api).toBe(65535);
+      expect(kept.switched.api).toBe(false);
+      await occupy(65535);
+    }
+
+    const moved = await resolvePortPair({
+      api: 65535,
+      dashboard: await freePortAway([65535]),
+    });
+    expect(moved.preferred.api).toBe(65535);
+    expect(moved.switched.api).toBe(true);
+    expect(moved.api).not.toBe(65535);
+    expectUsablePort(moved.api);
+    expectUsablePort(moved.dashboard);
+  });
+
+  it("hands out free ports when the remembered pair is unusable and there are no defaults", async () => {
+    const r = await resolvePortPair({ stored: { api: 0, dashboard: Number.NaN } });
+
+    expect(r.api).not.toBe(DEFAULT_API_PORT);
+    expect(r.dashboard).not.toBe(DEFAULT_DASHBOARD_PORT);
+    expect(r.api).not.toBe(r.dashboard);
+    expect(r.switched).toEqual({ api: false, dashboard: false });
+    expectUsablePort(r.api);
+    expectUsablePort(r.dashboard);
+  });
 });
 
 describe("findPortNear", () => {
@@ -175,5 +319,21 @@ describe("findPortNear", () => {
 
     expect(found).not.toBe(port);
     expect(found).not.toBe(next);
+  });
+
+  it("does not probe 0 or an out-of-range port", async () => {
+    await expect(isPortFree(0)).resolves.toBe(false);
+    await expect(isPortFree(-1)).resolves.toBe(false);
+    await expect(isPortFree(1.5)).resolves.toBe(false);
+    await expect(isPortFree(65536)).resolves.toBe(false);
+    await expect(isPortFree(Number.NaN)).resolves.toBe(false);
+    await expect(waitPortFree(0, { timeoutMs: 50, intervalMs: 10 })).resolves.toBe(false);
+    await expect(waitPortFree(65536, { timeoutMs: 50, intervalMs: 10 })).resolves.toBe(false);
+
+    const above = await findPortNear(65536);
+    const fromZero = await findPortNear(0);
+    expectUsablePort(above);
+    expectUsablePort(fromZero);
+    expect(fromZero).not.toBe(0);
   });
 });
