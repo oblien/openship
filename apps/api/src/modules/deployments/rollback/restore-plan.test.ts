@@ -2,6 +2,7 @@ import { COMPOSE_SENTINEL } from "@repo/platform/engine/lib/container-ref";
 import { describe, it, expect } from "vitest";
 import {
   ROLLBACK_ERROR_CODES,
+  assertRestoreCommit,
   planNeedsRepository,
   planRestore,
   type RestorePlanInput,
@@ -29,6 +30,15 @@ const input = (over: Partial<RestorePlanInput> = {}): RestorePlanInput => ({
 });
 
 describe("planRestore — eligibility", () => {
+  it("rejects a blank commit when a queued rollback discovers it needs Git", () => {
+    expect(() => assertRestoreCommit("rollback", " ")).toThrow(/no commit/);
+    expect(() => assertRestoreCommit("rollback", "a".repeat(40))).not.toThrow();
+    expect(() => assertRestoreCommit("manual", null)).not.toThrow();
+    const release = input({ imagePresent: () => false });
+    release.target.commitSha = " ";
+    expect(planRestore(release).mode).toBe("ineligible");
+  });
+
   it("refuses a deployment that never succeeded", () => {
     const plan = planRestore(input({ target: { status: "failed" } as never }));
     expect(plan).toMatchObject({ mode: "ineligible", code: ROLLBACK_ERROR_CODES.NOT_READY });

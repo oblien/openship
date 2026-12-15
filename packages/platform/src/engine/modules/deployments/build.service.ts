@@ -75,7 +75,8 @@ import { decryptEnvMap, encrypt } from "../../lib/encryption";
 import { projectRepository, hasProjectRepository, assertProjectRepositoryAccess } from "../git/provider";
 import { resolveSmartRoute } from "./smart-route";
 import type { SecurityUpdateApproval } from "../updates/security-refresh-guard";
-import { missingRestoreCommit } from "./rollback/restore-plan";
+import { assertRestoreCommit } from "./rollback/restore-plan";
+import { freezeResolvedServicePipeline } from "./compose/project-services";
 import { snapshotNeedsGitSource, snapshotNeedsProjectSource, withoutPinnedArtifacts, strictRefreshImages } from "./pinned-artifacts";
 import { deploymentWorkload, projectToClass, snapshotToClass } from "./deployment-class";
 import { needsRunningApplication } from "./build-execution-plan";
@@ -1188,22 +1189,6 @@ async function resolveLifecycleSourceEnv(
     }
     errorDiagnostics.warn("platform/engine/modules/deployments/build.service", `[source-env] refresh skipped for ${project.id}:`, err);
     return undefined;
-  }
-}
-
-/** Freeze an auto-discovered service shape into the release snapshot. This is
- * what makes a composePath bootstrap visible in deployment metadata and keeps a
- * later rollback self-contained. An explicit single-app choice never reaches
- * this helper because resolveServicePipelineMode returns false for it. */
-function freezeResolvedServicePipeline(
-  snapshot: DeploymentConfigSnapshot,
-  resolved: { useServicePipeline: boolean; servicePreflightServices: DeployableService[]; primaryApp?: { app: { name: string } } },
-): void {
-  snapshot.primaryAppServiceName = resolved.primaryApp?.app.name;
-  if (!resolved.useServicePipeline && !resolved.primaryApp) return;
-  snapshot.serviceDeploymentMode ??= "services";
-  if (!snapshot.composeServices?.length && resolved.servicePreflightServices.length > 0) {
-    snapshot.composeServices = resolved.servicePreflightServices;
   }
 }
 
@@ -3484,9 +3469,7 @@ async function triggerDeploymentNow(ctx: RequestContext, data: DeploymentTrigger
   if (!commitSha && !data.refresh && snapshotNeedsGitSource(snapshot)) {
     // Legacy snapshots resolve saved services at admission. They may have
     // changed since rollback planning, so never substitute today's branch.
-    if (data.trigger === "rollback") {
-      throw new AppError(missingRestoreCommit.message, 409, missingRestoreCommit.code);
-    }
+    assertRestoreCommit(data.trigger, commitSha);
     const head = await resolveLatestCommitInfo(ctx, project, branch);
     commitSha = head.commitSha;
     commitMessage = commitMessage ?? head.commitMessage;

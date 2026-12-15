@@ -57,11 +57,13 @@ import { retainedArtifacts, effectiveServiceArtifacts } from "../retained-artifa
 import { withRetentionLock } from "../retention-lock";
 import { reclaimAutomaticRollbackArtifacts } from "../automatic-retention";
 import { getHostDisk } from "../../../lib/host-disk";
-import { snapshotNeedsGitSource, withoutPinnedArtifacts } from "../pinned-artifacts";
+import { snapshotNeedsGitSource } from "../pinned-artifacts";
+import { freezeResolvedServicePipeline } from "../compose/project-services";
 import { roleTeardownTimeoutMs } from "../role-runtime";
 import {
   missingRestoreCommit,
   selectRestoreArtifacts,
+  restoreSnapshot,
   planNeedsRepository,
   shouldRetainArtifact,
   staticReleaseDir,
@@ -235,17 +237,9 @@ export async function resolveRestorePlan(targetDeploymentId: string): Promise<{
     !target.commitSha?.trim()
   ) {
     const { resolveServicePipelineMode } = await import("../build-pipeline");
-    const replay = {
-      ...withoutPinnedArtifacts(frozen),
-      handoverImages: plan.handoverImages,
-      handoverAppImage: plan.handoverAppImage,
-    };
-    const mode = await resolveServicePipelineMode(project, replay);
-    replay.primaryAppServiceName = mode.primaryApp?.app.name;
-    // Explicit single mode skips service preflight, but admission still checks
-    // any frozen service list before it would look up branch HEAD.
-    const services = replay.composeServices?.length ? replay.composeServices : mode.servicePreflightServices;
-    if (snapshotNeedsGitSource(replay, services)) {
+    const replay = restoreSnapshot(frozen, plan);
+    freezeResolvedServicePipeline(replay, await resolveServicePipelineMode(project, replay));
+    if (snapshotNeedsGitSource(replay)) {
       return { target, project, plan: missingRestoreCommit };
     }
   }
@@ -334,13 +328,9 @@ async function restoreViaRedeploy(
   // fields we overwrite: handover fields pin retained artifacts; the reacquire
   // branch reasserts the exact release ref selected from this same snapshot.
   const frozen = (target.meta ?? {}) as DeploymentConfigSnapshot;
-  const meta = withoutPinnedArtifacts({ ...frozen });
+  const meta = restoreSnapshot(frozen, plan);
   meta.rollbackSecretSourceId = target.id;
-  if (plan.mode === "redeploy-pinned") {
-    if (Object.keys(plan.handoverImages).length > 0) meta.handoverImages = plan.handoverImages;
-    if (plan.handoverAppImage) meta.handoverAppImage = plan.handoverAppImage;
-    if (plan.handoverStaticDir) meta.handoverStaticDir = plan.handoverStaticDir;
-  } else if (plan.mode === "reacquire-image") {
+  if (plan.mode === "reacquire-image") {
     // Carry the ref selected by the pure plan back onto the cloned snapshot. Do
     // not call the release resolver here: today's project template/source may
     // differ, while this digest is the artifact the target actually ran.
