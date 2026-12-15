@@ -11,6 +11,7 @@ import { oblienEntitlementSchema, type OblienSubscription, type OblienPlanChange
 vi.hoisted(() => { vi.stubEnv("OPENSHIP_CACHE_STORE", "memory"); });
 
 const h = vi.hoisted(() => ({
+  callback: "https://cloud.example.test/api/billing/oblien-webhook",
   client: {} as any,
   billing: {} as any,
   exec: vi.fn(),
@@ -26,6 +27,7 @@ vi.mock("@repo/platform/engine/config/env", async (original) => {
       ...actual.env,
       BILLING_ENABLED: true,
       OBLIEN_WEBHOOK_SECRET: "workspace-test-webhook-secret",
+      OBLIEN_WEBHOOK_URL: h.callback,
       get CLOUD_MODE() {
         return h.cloud;
       },
@@ -69,7 +71,7 @@ import { resetMcpToolCache } from "../../../src/modules/mcp/mcp-tools";
 import { handleApiError } from "../../../src/middleware/error-handler";
 import { scanRoutes } from "../../../src/lib/route-scanner";
 import { ensureCloudDockerWorkspace } from "@repo/platform/engine/lib/cloud-docker-workspace";
-import { ensureNamespace } from "@repo/platform/engine/lib/openship-cloud";
+import { ensureNamespace, ensureOblienWebhook, OBLIEN_WEBHOOK_EVENTS } from "@repo/platform/engine/lib/openship-cloud";
 import { createTenantCloudAdmin } from "@repo/platform/engine/lib/cloud-tenant-admin";
 import { cloudBillingOwner } from "@repo/platform/engine/lib/cloud-workspace-scope";
 import { withCloudWorkspaceActivity } from "@repo/platform/engine/lib/cloud-workspace-lock";
@@ -731,6 +733,23 @@ describe("subscription-owned Cloud workspace lifecycle", () => {
     expect((await repos.cloudWorkspace.listPendingOperations()).map(row => row.id)).not.toContain(workspace.id);
     createTicket.mockRestore();
   });
+  it("replaces the existing billing webhook subscription without duplicating it or touching other callbacks", async () => {
+    const webhooks = {
+      list: async () => ({ webhooks: [
+        { id: 1, url: "https://other.example.test/events" },
+        { id: 2, url: h.callback, events: ["credits.usage", "payment.succeeded"] },
+      ] }),
+      create: vi.fn(),
+      update: vi.fn(),
+    };
+    h.client.webhooks = webhooks;
+    await ensureOblienWebhook();
+    expect(webhooks.create).not.toHaveBeenCalled();
+    expect(webhooks.update).toHaveBeenCalledExactlyOnceWith(2, {
+      events: OBLIEN_WEBHOOK_EVENTS, secret: "workspace-test-webhook-secret", active: true, namespace: null,
+    });
+  });
+
   it("reconciles signed duplicate billing events and a checkout poll into one subscribed host", async () => {
     const other = await repos.cloudWorkspace.create({
       organizationId: owner.orgId,
