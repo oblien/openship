@@ -8,6 +8,7 @@ import { blockedSendersRouter } from './routes/blocked-senders';
 import { mailRouter } from './routes/mail';
 import { draftsRouter } from './routes/drafts';
 import { labelsRouter } from './routes/labels';
+import { notificationsRouter } from './routes/notifications';
 import { settingsRouter } from './routes/settings';
 import { shortcutRouter } from './routes/shortcut';
 import { templatesRouter } from './routes/templates';
@@ -33,6 +34,7 @@ export const appRouter = router({
   drafts: draftsRouter,
   labels: labelsRouter,
   settings: settingsRouter,
+  notifications: notificationsRouter,
   shortcut: shortcutRouter,
   templates: templatesRouter,
   user: userRouter,

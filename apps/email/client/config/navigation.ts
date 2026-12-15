@@ -1,5 +1,6 @@
 import {
   Archive,
+  Bell,
   Bin,
   ExclamationCircle,
   Folder,
@@ -170,6 +171,7 @@ export const navigationConfig: Record<string, NavConfig> = {
             icon: SettingsGear,
             shortcut: 'g + s',
           },
+          { title: 'Notifications', url: '/settings/notifications', icon: Bell },
           { title: 'AI & agents', url: '/settings/agents', icon: AssistantIcon },
           {
             title: m['navigation.settings.privacy'](),
@@ -208,11 +210,6 @@ export const navigationConfig: Record<string, NavConfig> = {
           //   url: '/settings/shortcuts',
           //   icon: Tabs,
           //   disabled: true,
-          // },
-          // {
-          //   title: "Notifications",
-          //   url: "/settings/notifications",
-          //   icon: BellIcon,
           // },
         ].map((item) => ({
           ...item,

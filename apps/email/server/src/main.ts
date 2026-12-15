@@ -37,6 +37,7 @@ import { renderIndexHtml } from './lib/index-html';
 import { sendingAdminRoute } from './routes/sending-admin';
 import { brandingAdminRoute } from './routes/branding-admin';
 import type { Server } from 'bun';
+import { startNotificationWorker } from './mail/notifications/worker';
 import { startOutboxWorker } from './mail/outbox';
 import { agentOAuthRoutes } from './mail/agent-oauth';
 import { mailMcpRoutes } from './mail/mcp';
@@ -190,6 +191,7 @@ app.get('*', sendIndexHtml);
 
 const port = env.PORT;
 startOutboxWorker();
+startNotificationWorker();
 console.log(`[zero] listening on http://localhost:${port}`);
 
 export default {
