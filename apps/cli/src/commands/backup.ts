@@ -46,6 +46,15 @@ function pick(row: Row, keys?: string[]): Row {
   return out;
 }
 
+function retentionValue(value: string | undefined, label: string): number | undefined {
+  if (value === undefined) return undefined;
+  const n = Number(value);
+  if (!/^\d+$/.test(value) || !Number.isSafeInteger(n)) {
+    throw new Error(`${label} must be a non-negative integer`);
+  }
+  return n;
+}
+
 function toInt(v: string | undefined, label: string): number | undefined {
   if (v === undefined) return undefined;
   const n = Number.parseInt(v, 10);
@@ -174,8 +183,8 @@ policyCmd
         serviceId: opts.service ?? null,
         cronExpression: opts.cron,
         triggerOnPreDeploy: opts.preDeploy || undefined,
-        retainCount: toInt(opts.retainCount, "--retain-count"),
-        retainDays: toInt(opts.retainDays, "--retain-days"),
+        retainCount: retentionValue(opts.retainCount, "--retain-count"),
+        retainDays: retentionValue(opts.retainDays, "--retain-days"),
         payloadKind: opts.payloadKind,
         payloadConfig,
         preHook: opts.preHook,
