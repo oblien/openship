@@ -70,6 +70,7 @@ const h = vi.hoisted(() => ({
    *  be ignored at startup, so the restore must refuse rather than no-op. */
   appendonly: "no",
   artifacts: [] as unknown[],
+  pathPolicy: null as { paths: string[]; clearPath: boolean } | null,
   /** Ordered log of everything that touches the target. */
   calls: [] as string[],
   transitions: [] as Tr[],
@@ -89,13 +90,13 @@ vi.mock("@repo/db", () => ({
         projectId: "prj_1",
         serviceId: "svc_1",
         sourceKind: "service",
-        policyId: null,
+        policyId: h.pathPolicy ? "policy" : null,
         manifestKey: null,
         deletedAt: null,
         artifacts: h.artifacts,
       }),
     },
-    backupPolicy: { findById: async () => undefined },
+    backupPolicy: { findById: async () => h.pathPolicy ? { payloadConfig: h.pathPolicy } : undefined },
     backupDestination: {
       findById: async () => ({ id: "dst_1", organizationId: "org_1", name: "local" }),
     },
@@ -378,6 +379,7 @@ beforeEach(() => {
   h.applyBody = null;
   h.appendonly = "no";
   h.artifacts = [];
+  h.pathPolicy = null;
   h.calls.length = 0;
   h.transitions.length = 0;
   h.row = null;
@@ -844,5 +846,42 @@ describe("a payload restored THROUGH the container must not have it stopped firs
     // Started back, because WE stopped it.
     expect(h.calls).toContain("start");
     expect(h.containers.get("ctr_app")!.Running).toBe(true);
+  });
+});
+
+describe("folder replacement scope", () => {
+  beforeEach(() => {
+    h.liveContainerId = "app";
+    h.activeDeploymentId = "dep_1";
+    h.containers.set("app", { Running: true, Mounts: [] });
+    h.artifacts = ["uploads", "cache"].map(name => ({
+      key: name, sizeBytes: ARCHIVE.length, sha256: null, payloadKind: "path",
+      metadata: { path: "/app/" + name, compression: "none" },
+    }));
+    h.pathPolicy = { paths: ["/app//cache/"], clearPath: true };
+  });
+
+  it("only clears the archived directory named by the replacement policy", async () => {
+    const write = vi.spyOn(TestExecutor.prototype, "pipeIntoCommand");
+    try {
+      expect((await restore()).status).toBe("succeeded");
+      const commands = write.mock.calls.map(([, command]) => command.join(" "));
+      expect(commands).toHaveLength(2);
+      expect(commands[0]).not.toContain("rm -rf");
+      expect(commands[1]).toContain("rm -rf");
+    } finally {
+      write.mockRestore();
+    }
+  });
+
+  it.each(["merge", "legacy"])("rejects newly destructive apply after %s prepare", async mode => {
+    h.pathPolicy!.clearPath = mode === "legacy";
+    expect((await prepare()).status).toBe("prepared");
+    if (mode === "legacy") delete (h.row!.meta as Record<string, unknown>).replacePaths;
+    h.pathPolicy!.clearPath = true;
+    const done = waitFor(t => TERMINAL.includes(t.status));
+    await new RestoreOrchestrator().apply(CTX, h.row!.id as string, TOKEN);
+    expect((await done).status).toBe("failed");
+    expect(h.calls).toEqual([]);
   });
 });

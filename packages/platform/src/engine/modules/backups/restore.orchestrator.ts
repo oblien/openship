@@ -66,6 +66,7 @@ import {
   isPayloadKind,
   restoreAppliesAfterBounce,
   restoreClearsTarget,
+  normalizeBackupPath,
   restoreFailureLeavesTargetIntact,
   restoreNeedsLiveContainer,
   safeErrorMessage,
@@ -600,6 +601,7 @@ export class RestoreOrchestrator {
       // openship-restore-<id> plus a Cloud workspace path; it's a follow-up.
       const artifacts = recordedArtifacts(sourceRun);
 
+      const replacePaths = await this.replacementPaths(sourceRun, artifacts);
       const manifest = await this.checkManifest(destination, sourceRun, artifacts);
       const target = await this.preflightTarget(restore, sourceRun, destinationRow, artifacts);
       const verification = await this.verifyArtifacts(
@@ -617,7 +619,10 @@ export class RestoreOrchestrator {
 
       await this.transition(restoreId, "prepared", {
         bytesRestored: verification.totalBytes,
-        meta: { ...manifest, ...verification.meta, ...target.meta },
+        meta: {
+          ...manifest, ...verification.meta, ...target.meta,
+          ...(replacePaths.length ? { replacePaths } : {}),
+        },
       });
     } catch (err) {
       if (err instanceof RestoreCancelled) {
@@ -752,6 +757,23 @@ export class RestoreOrchestrator {
     }
   }
 
+  /** A policy edit may have replaced the entire list of folders since capture.
+   * Only its current, explicit selections can opt an archived path into clearing. */
+  private async replacementPaths(run: BackupRun, artifacts: RecordedArtifact[]): Promise<string[]> {
+    if (!run.policyId || !artifacts.some(a => a.payloadKind === "path")) return [];
+    const policy = await repos.backupPolicy.findById(run.policyId);
+    const config = policy?.payloadConfig;
+    if (!config || !clearsTarget("path", config) || !Array.isArray(config.paths)) return [];
+    const selected = new Set(
+      config.paths.filter((p): p is string => typeof p === "string").map(normalizeBackupPath),
+    );
+    return artifacts.flatMap(({ payloadKind, metadata }) => {
+      if (payloadKind !== "path" || typeof metadata.path !== "string") return [];
+      const path = normalizeBackupPath(metadata.path);
+      return selected.has(path) ? [path] : [];
+    });
+  }
+
   /**
    * Policy-level opt-out of prepare-time verification.
    *
@@ -760,30 +782,6 @@ export class RestoreOrchestrator {
    * restore that matters. Default ON, and a run whose policy is gone still
    * verifies — absence of a policy is not consent to skip the check.
    */
-  /**
-   * Does this artifact's target get EMPTIED before the write, or written over?
-   *
-   * Was the literal `clearTarget: true` at the apply call site, for every kind. With
-   * only volumes and logical dumps in the table that was the volume default spelled in
-   * the wrong place; it became a defect the moment a kind existed whose default is the
-   * opposite. A `path` artifact restored under it emptied a folder the operator never
-   * asked to replace — and for the paths `validateClearPath` refuses outright
-   * (`/etc/nginx`, the ordinary case for a config tree) the producer threw instead,
-   * turning a perfectly good capture into one that could never be restored.
-   *
-   * Per ARTIFACT, not per restore: one run can hold a volume artifact and a path
-   * artifact, and they do not want the same answer.
-   *
-   * Policy-level like `shouldVerifyOnPrepare`, and for the same reason — a per-request
-   * "wipe the target" checkbox is one an operator clicks past at 3am. A run whose policy
-   * is gone falls back to the KIND's default, never to clearing.
-   */
-  private async shouldClearTarget(run: BackupRun, kind: PayloadKind): Promise<boolean> {
-    if (!run.policyId) return clearsTarget(kind, null);
-    const policy = await repos.backupPolicy.findById(run.policyId).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/backups/restore.orchestrator"); return undefined; });
-    return clearsTarget(kind, (policy?.payloadConfig ?? null) as Record<string, unknown> | null);
-  }
-
   private async shouldVerifyOnPrepare(run: BackupRun): Promise<boolean> {
     if (!run.policyId) return true;
     const policy = await repos.backupPolicy.findById(run.policyId).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/backups/restore.orchestrator"); return undefined; });
@@ -1027,6 +1025,18 @@ export class RestoreOrchestrator {
       const sourceRun = await repos.backupRun.findById(restore.runId);
       if (!sourceRun) throw new Error("Source backup run disappeared");
 
+      // Confirm the full plan before stopping anything. A legacy prepared row
+      // has no recorded permission to clear folders. Never reread policy mid-write.
+      const replacePaths = await this.replacementPaths(sourceRun, recordedArtifacts(sourceRun));
+      const preparedPaths = this.metaValue(restore, "replacePaths") ?? [];
+      if (
+        !Array.isArray(preparedPaths) ||
+        preparedPaths.length !== replacePaths.length ||
+        replacePaths.some((path, index) => path !== preparedPaths[index])
+      ) {
+        throw new Error("Folder replacement settings changed. Prepare the restore again before applying it.");
+      }
+
       const destinationRow = await repos.backupDestination.findById(restore.destinationId);
       if (!destinationRow) throw new Error("Destination disappeared");
       this.assertDestinationOrg(destinationRow, restore.organizationId);
@@ -1184,7 +1194,9 @@ export class RestoreOrchestrator {
                 },
               },
               {
-                clearTarget: await this.shouldClearTarget(sourceRun, recorded.payloadKind),
+                clearTarget: recorded.payloadKind === "path"
+                  ? typeof recorded.metadata.path === "string" && replacePaths.includes(normalizeBackupPath(recorded.metadata.path))
+                  : clearsTarget(recorded.payloadKind, null),
                 signal: this.signalFor(restoreId),
               },
             );
