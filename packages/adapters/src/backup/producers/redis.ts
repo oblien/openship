@@ -91,6 +91,20 @@ async function probeOutput(res: {
   }
 }
 
+// BGSAVE and startup use the configured location. A leftover dump.rdb can
+// still be readable after the server switched to a different file.
+function requireSnapshotLocation(cli: string): string {
+  return [
+    `rdb_dir=$(${cli} --raw CONFIG GET dir 2>/dev/null) &&`,
+    `rdb_file=$(${cli} --raw CONFIG GET dbfilename 2>/dev/null) &&`,
+    `[ "$rdb_dir" = "$(printf 'dir\\n/data')" ] &&`,
+    `[ "$rdb_file" = "$(printf 'dbfilename\\ndump.rdb')" ] || {`,
+    `  echo "Could not confirm Redis/Valkey snapshot location /data/dump.rdb. Check dir, dbfilename and CONFIG GET permissions." >&2`,
+    `  exit 95`,
+    `}`,
+  ].join("\n");
+}
+
 const PROBE_TIMEOUT_MS = 30_000;
 
 /**
@@ -150,6 +164,7 @@ class RedisRdbProducerImpl implements BackupProducer {
         ` proven fresh — refusing to archive a possibly stale one. redis-cli said: $RAW" >&2`,
       `  exit 91`,
       `}`,
+      requireSnapshotLocation(cli),
       `LAST=$TS`,
       // Require a known acknowledgement, not just the absence of "ERR": older
       // redis-cli versions exit zero on error replies, including NOPERM. An active
@@ -265,13 +280,13 @@ class RedisRdbProducerImpl implements BackupProducer {
     // A failed or cancelled artifact open must not leave snapshots disabled.
     const saveConfig = await probeOutput(
       await executor.execStream(service, [
-        "sh", "-c", `${this.cli(service)} --raw CONFIG GET save 2>/dev/null`,
+        "sh", "-c", `${requireSnapshotLocation(this.cli(service))}\n${this.cli(service)} --raw CONFIG GET save 2>/dev/null`,
       ]),
     );
     const previousSave = saveConfig.match(/^save\r?\n([^\r\n]*)\r?\n?$/)?.[1];
     if (previousSave === undefined || !/^(?:\d+ \d+(?: \d+ \d+)*)?$/.test(previousSave)) {
       throw new Error(
-        "Could not read Redis/Valkey snapshot settings before restore. " +
+        "Could not read Redis/Valkey snapshot settings or confirm /data/dump.rdb before restore. " +
           "Check CONFIG permissions; no snapshot was written.",
       );
     }
