@@ -90,8 +90,8 @@ export type RestorePlan =
       /** Services whose image is gone; they rebuild inside the same deploy
        *  (a service with no pinned image simply falls into the buildable set). */
       rebuildServices: string[];
-      /** Includes source requirements discovered outside the recorded service images. */
-      needsRepository?: true;
+      /** Resolved from the effective services. Until then, assume missing images need Git. */
+      needsRepository?: boolean;
     }
   | {
       mode: "reacquire-image";
@@ -349,6 +349,6 @@ export function selectRestoreArtifacts(input: RestorePlanInput): RestorePlan {
  *  a Git repository, commit, or source token. */
 export function planNeedsRepository(plan: RestorePlan): boolean {
   if (plan.mode === "rebuild") return true;
-  if (plan.mode === "redeploy-pinned") return plan.needsRepository === true || plan.rebuildServices.length > 0;
+  if (plan.mode === "redeploy-pinned") return plan.needsRepository ?? (plan.rebuildServices.length > 0);
   return false;
 }
