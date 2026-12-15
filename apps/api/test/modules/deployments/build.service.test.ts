@@ -1841,10 +1841,10 @@ describe("triggerDeployment", () => {
     },
   );
 
-  it("refuses an existing-project redeploy when changed Compose config is unsafe", async () => {
+  it.each(["deploy/stack.yml", "deploy\\stack.yml"])("refuses unsafe changes to the declared Compose file %s", async (composePath) => {
     repos.project.findById.mockResolvedValue(
       baseProject({
-        composePath: "deploy/stack.yml",
+        composePath,
         gitProvider: "github",
         gitUrl: "https://github.com/acme/app.git",
         gitOwner: "acme",

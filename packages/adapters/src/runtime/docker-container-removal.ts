@@ -77,6 +77,11 @@ export async function gracefulStopBeforeRemoval(
   }
 }
 
+/** Short IDs and names are mutable references across container handovers. */
+export function isExactContainerId(id: string | undefined): boolean {
+  return /^[a-f0-9]{64}$/.test(id ?? "");
+}
+
 /** Removal can outlive the caller's teardown ceiling. Join that operation by
  * exact ID; never delete or inspect a successor that reused the old name. */
 export async function removeDockerContainer(
@@ -126,7 +131,7 @@ export async function removeDockerContainer(
       if (isRuntimeNotFoundError(error)) return;
       throw error;
     }
-    if (!/^[a-f0-9]{64}$/.test(inspected.Id ?? ""))
+    if (!isExactContainerId(inspected.Id))
       throw new Error("Cannot verify the exact container identity before removal.");
     const id = inspected.Id;
     // A configured graceful shutdown may take longer than the removal wait.

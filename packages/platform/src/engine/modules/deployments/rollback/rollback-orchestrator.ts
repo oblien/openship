@@ -64,7 +64,6 @@ import {
   missingRestoreCommit,
   selectRestoreArtifacts,
   restoreSnapshot,
-  planNeedsRepository,
   shouldRetainArtifact,
   staticReleaseDir,
   ROLLBACK_ERROR_CODES,
@@ -231,16 +230,13 @@ export async function resolveRestorePlan(targetDeploymentId: string): Promise<{
   // the primary app even for frozen lists. Only its current primary can use
   // the app image in place of a service pin.
   const frozen = target.meta as DeploymentConfigSnapshot;
-  if (
-    plan.mode === "redeploy-pinned" &&
-    !plan.handoverStaticDir &&
-    !target.commitSha?.trim()
-  ) {
+  if (plan.mode === "redeploy-pinned" && !plan.handoverStaticDir) {
     const { resolveServicePipelineMode } = await import("../build-pipeline");
     const replay = restoreSnapshot(frozen, plan);
     freezeResolvedServicePipeline(replay, await resolveServicePipelineMode(project, replay));
     if (snapshotNeedsGitSource(replay)) {
-      return { target, project, plan: missingRestoreCommit };
+      if (!target.commitSha?.trim()) return { target, project, plan: missingRestoreCommit };
+      plan.needsRepository = true;
     }
   }
 
