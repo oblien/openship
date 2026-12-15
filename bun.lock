@@ -276,7 +276,6 @@
         "fflate": "0.8.3",
         "ignore": "^7.0.5",
         "ioredis": "^5.10.0",
-        "ipaddr.js": "^2.4.0",
         "oblien": "4.5.0",
         "ssh2": "^1.17.0",
         "tar-fs": "^2.1.4",
@@ -320,6 +319,7 @@
       "name": "@repo/core",
       "version": "0.1.0",
       "dependencies": {
+        "ipaddr.js": "^2.4.0",
         "semver": "7.7.4",
         "zod": "^4.6.7",
       },

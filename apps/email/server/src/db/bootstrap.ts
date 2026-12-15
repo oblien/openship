@@ -24,6 +24,14 @@
 import type { Database } from 'bun:sqlite';
 
 const STATEMENTS = [
+  `CREATE TABLE IF NOT EXISTS mail_notification_channel (
+    id TEXT PRIMARY KEY, mailbox_id TEXT NOT NULL, config BLOB NOT NULL, credentials BLOB,
+    uid_validity TEXT NOT NULL, next_uid INTEGER NOT NULL, next_at INTEGER,
+    revision INTEGER NOT NULL DEFAULT 1, pending TEXT, failures INTEGER NOT NULL DEFAULT 0,
+    issue TEXT, last_sent_at INTEGER
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_mail_notification_due ON mail_notification_channel(next_at)`,
+  `CREATE INDEX IF NOT EXISTS idx_mail_notification_owner ON mail_notification_channel(mailbox_id)`,
   `CREATE TABLE IF NOT EXISTS sending_domain (
     domain TEXT PRIMARY KEY, namespace TEXT NOT NULL, key_id TEXT NOT NULL, secret BLOB NOT NULL
   )`,

@@ -418,3 +418,32 @@ This document covers Phase 0. Phase 1 has shipped (db-email).
 - A shared user table between openship and email. They're separate
   identities; openship admins create mailboxes for OTHER people (or
   themselves separately).
+
+## Personal notification channels
+
+Webmail owns personal notification rules in its SQLite database. The authenticated mailbox
+determines the owner. The submitted mailbox ID only guards against another tab switching accounts.
+The encrypted destination and filters are bound to the mailbox, the channel ID and the mailbox
+credential at setup. Only enabled channels retain a separate, encrypted IMAP grant.
+Removing the channel deletes both. Neither MCP grants nor control-plane permissions grant access.
+
+The Webmail worker polls only enabled channels. One read-only IMAP check serves due channels
+with the same mailbox credentials. It requests UIDs and, when filtering, envelopes. It never
+configures domain capture or requests message bodies. Each channel starts at the inbox's current
+UIDNEXT. Changed UIDVALIDITY or rejected credentials pause the channel. Keep the SQLite file
+and SESSION_ENCRYPTION_KEY persistent across restarts.
+
+Each pass checks up to 128 UID positions per channel. The worker leases rows, stores a pending
+count before sending and checks the lease and settings revision before dispatch and acknowledgement.
+Delivery retries back off. Five failed deliveries pause the channel. A provider can accept a request
+before a timeout or restart, so consumers should deduplicate by event ID. Pausing cannot recall
+an HTTP request that has already left the server.
+
+Custom HTTPS endpoints are restricted to dedicated and standalone installations. They receive
+JSON with an event ID, category (`test` or `mail.received`), creation time and a payload with
+`count` and `message`. When a signing secret is set, verify `X-Openship-Signature-256`
+against `sha256=` followed by the hex HMAC-SHA256 of the raw request body.
+
+OpenShip and Webmail share the stateless channel adapters and pinned HTTP transport in
+`packages/core`. The release builder bundles only the Webmail imports. The administrator's
+channel store, domain-wide rules and engine access stay in the control plane.

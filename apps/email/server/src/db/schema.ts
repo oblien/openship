@@ -186,3 +186,23 @@ export const sendingDomain = sqliteTable('sending_domain', {
   keyId: text('key_id').notNull(),
   secret: blob('secret', { mode: 'buffer' }).notNull(),
 });
+
+// Each connection owns its cutoff, so a new destination never receives the
+// backlog of an existing one. Pausing drops the IMAP grant and pending alert.
+export const notificationChannel = sqliteTable('mail_notification_channel', {
+  id: text('id').primaryKey(),
+  mailboxId: text('mailbox_id').notNull(),
+  config: blob('config', { mode: 'buffer' }).notNull(),
+  credentials: blob('credentials', { mode: 'buffer' }),
+  uidValidity: text('uid_validity').notNull(),
+  nextUid: integer('next_uid').notNull(),
+  nextAt: integer('next_at'),
+  revision: integer('revision').notNull().default(1),
+  pending: text('pending', { mode: 'json' }).$type<{ count: number; through: number; at: number }>(),
+  failures: integer('failures').notNull().default(0),
+  issue: text('issue', { enum: ['connection', 'mailbox', 'delivery', 'unavailable'] }),
+  lastSentAt: integer('last_sent_at'),
+}, t => [
+  index('idx_mail_notification_due').on(t.nextAt),
+  index('idx_mail_notification_owner').on(t.mailboxId),
+]);
