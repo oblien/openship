@@ -80,6 +80,24 @@ it("verifies v2 public terms and requires the configured provider namespace", as
   });
 });
 
+it("accepts only known VM terms from the reseller and returns the canonical public product", async () => {
+  h.env.CLOUD_MODE = true;
+  h.env.REFERRALS_ENABLED = true;
+  const scope = { namespace: "openship" };
+  const legacy = { ...offer, productId: "workspace_vm" };
+  h.provider.mockResolvedValueOnce({ success: true, scope, offer: legacy });
+  await expect(readReferralOffer(code)).resolves.toEqual(offer);
+  for (const invalid of [
+    { ...legacy, productId: "other" },
+    { ...legacy, discountBps: -1 },
+    { ...legacy, wallet: 1000 },
+    { ...legacy, code: "AF-9876543210" },
+  ]) {
+    h.provider.mockResolvedValueOnce({ success: true, scope, offer: invalid });
+    await expect(readReferralOffer(code)).rejects.toThrow();
+  }
+});
+
 it("preserves existing participant ownership across the Referral rename", () => {
   expect(referralParticipantKey("alice")).toBe("9128fa57b97e7d6776411ffefba433b4e312abb60f221daedf2afec80a92d240");
 });

@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ReferralDashboard } from "./ReferralDashboard";
 import { payoutCents } from "./referral-presentation";
 import { baseDictionary } from "@/i18n";
+import { ApiError } from "@/lib/api/client";
 import type { ReferralOverview } from "@repo/contracts";
 
 const h = vi.hoisted(() => ({ request: vi.fn(), user: "alice" }));
@@ -77,6 +78,18 @@ afterEach(async () => {
   host.remove();
   vi.unstubAllGlobals();
 });
+it("recovers the links tab after a gateway failure without showing a false empty list", async () => {
+  h.request
+    .mockImplementationOnce(async () => state())
+    .mockRejectedValueOnce(new ApiError(502, "", { detail: "Gateway diagnostics" }));
+  await render();
+  expect(host.textContent).toContain(baseDictionary.referrals.loadFailed);
+  expect(host.textContent).not.toContain("Gateway diagnostics");
+  expect(host.textContent).not.toContain(baseDictionary.referrals.emptyLinksTitle);
+  await act(async () => button("Try again").click());
+  expect(host.textContent).toContain(baseDictionary.referrals.emptyLinksTitle);
+});
+
 it("opens the payout form on demand and preserves an uncertain request across reopening", async () => {
   await render();
   expect(host.textContent).toContain("$65.00");

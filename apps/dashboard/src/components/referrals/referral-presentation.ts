@@ -1,3 +1,18 @@
+import { ApiError, getApiErrorCode, isAbortError, isNetworkError } from "@/lib/api/client";
+
+// A gateway can replace the API response with its own diagnostic page.
+// Keep actionable OpenShip errors, including eligibility and permission failures.
+export function referralError(error: unknown, fallback: string): never {
+  const code = getApiErrorCode(error);
+  const unconfirmed =
+    error instanceof ApiError &&
+    error.status >= 500 &&
+    (!code || code === "AFFILIATE_PROVIDER_RESPONSE_INVALID");
+  if (unconfirmed || isAbortError(error) || isNetworkError(error))
+    throw new Error(fallback, { cause: error });
+  throw error;
+}
+
 export const referralMoney = (cents: number, locale?: string) =>
   new Intl.NumberFormat(locale, {
     style: "currency",

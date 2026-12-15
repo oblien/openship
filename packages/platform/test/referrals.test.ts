@@ -128,10 +128,15 @@ describe("provider boundary", () => {
   };
   const dashboardUrl = "https://app.openship.test";
 
-  it.each(["createOffer", "revokeOffer"] as const)(
-    "accepts the v2 product and keeps private fields out of %s",
-    async (operation) => {
-      const billing = { referralRequest: vi.fn(async () => envelope(providerOffer)) };
+  it.each([
+    ["createOffer", "vm_compute"],
+    ["createOffer", "workspace_vm"],
+    ["revokeOffer", "vm_compute"],
+    ["revokeOffer", "workspace_vm"],
+  ] as const)(
+    "returns canonical terms and keeps private fields out of %s with %s",
+    async (operation, productId) => {
+      const billing = { referralRequest: async () => envelope({ ...providerOffer, productId }) };
       const result = await callReferralProvider(billing, scope, dashboardUrl, operation, { id });
       expect(result).toMatchObject({
         productId: "vm_compute",
@@ -143,29 +148,35 @@ describe("provider boundary", () => {
     },
   );
 
-  it("lists v2 offers and rejects other product IDs", async () => {
+  it("lists mixed VM offers and rejects unrelated or malformed terms", async () => {
+    const legacy = { ...providerOffer, productId: "workspace_vm", code: "AF-9876543210" };
     const billing = {
-      referralRequest: vi.fn(async () => envelope({ total: 1, items: [providerOffer] })),
+      referralRequest: vi.fn(async () => envelope({ total: 2, items: [providerOffer, legacy] })),
     };
     const result = await callReferralProvider(billing, scope, dashboardUrl, "offers");
-    expect(result.items).toHaveLength(1);
+    expect(result.items).toHaveLength(2);
+    expect(result.items[1]).toMatchObject({
+      productId: "vm_compute",
+      url: "https://app.openship.test/r/AF-9876543210",
+    });
     expect(result.items[0]).toMatchObject({
       productId: "vm_compute",
       url: "https://app.openship.test/r/AF-0123456789",
     });
     expect(result.items[0]).not.toHaveProperty("wallet");
 
-    for (const productId of ["workspace_vm", "unrelated_product"]) {
-      billing.referralRequest.mockResolvedValueOnce(
-        envelope({ total: 1, items: [{ ...providerOffer, productId }] }),
-      );
+    for (const item of [
+      { ...legacy, productId: "unrelated_product" },
+      { ...legacy, discountBps: 10001 },
+    ]) {
+      billing.referralRequest.mockResolvedValueOnce(envelope({ total: 1, items: [item] }));
       await expect(callReferralProvider(billing, scope, dashboardUrl, "offers")).rejects.toMatchObject({
         code: "AFFILIATE_PROVIDER_RESPONSE_INVALID",
       });
     }
   });
 
-  it("keeps referred customers visible after the provider product rename", async () => {
+  it.each(["vm_compute", "workspace_vm"])("shows referred customers for %s", async (productId) => {
     const billing = {
       referralRequest: async () =>
         envelope({
@@ -174,7 +185,7 @@ describe("provider boundary", () => {
             id,
             offerId: id,
             customer: "Customer",
-            productId: "vm_compute",
+            productId,
             planId: null,
             status: "active",
             paidThrough: null,

@@ -3,6 +3,7 @@ import { Value } from "@sinclair/typebox/value";
 import {
   ReferralOperationSchemas,
   AppError,
+  isRecord,
   parseInput,
   type ReferralOperations,
   type ReferralOverview,
@@ -44,8 +45,14 @@ const endpoints = {
   setPayoutDestination: "payout-destination",
   cancelPayout: "payouts",
 } as const;
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  !!value && typeof value === "object" && !Array.isArray(value);
+
+// Oblien may still return its original VM product ID for reseller referrals.
+// Only translate that exact ID on the way in. The shared contract stays v2.
+export function readReferralTerms(value: unknown) {
+  return isRecord(value) && value.productId === "workspace_vm"
+    ? { ...value, productId: "vm_compute" }
+    : value;
+}
 
 /** Provider is the financial authority. Identity is bound before projecting any records. */
 export async function callReferralProvider<K extends keyof ReferralOperations>(
@@ -85,15 +92,16 @@ export async function callReferralProvider<K extends keyof ReferralOperations>(
       "AFFILIATE_PROVIDER_SCOPE_MISMATCH",
     );
   let data = response.data;
-  const link = (offer: unknown) => {
+  const link = (value: unknown) => {
+    const offer = readReferralTerms(value);
     if (!isRecord(offer) || typeof offer.code !== "string") return offer;
     return { ...offer, url: new URL(`/r/${encodeURIComponent(offer.code)}`, dashboardUrl).href };
   };
   if (operation === "overview" || operation === "enroll") data = { ...data, available: true };
   if (operation === "createOffer" || operation === "revokeOffer")
     data = link(data) as Record<string, unknown>;
-  if (operation === "offers" && Array.isArray(data.items))
-    data = { ...data, items: data.items.map(link) };
+  if ((operation === "offers" || operation === "referrals") && Array.isArray(data.items))
+    data = { ...data, items: data.items.map(operation === "offers" ? link : readReferralTerms) };
   try {
     // Drop provider namespace, beneficiary, wallet and provider payment identifiers.
     return parseInput(spec.output, Value.Clean(spec.output, structuredClone(data))) as Awaited<

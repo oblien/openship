@@ -4,6 +4,8 @@
   "create": "Créer un lien",
   "refresh": "Actualiser",
   "loading": "Chargement des données de parrainage…",
+  "loadFailed": "Impossible de charger vos données de parrainage. Réessayez dans un instant.",
+  "createUnconfirmed": "Votre lien existe peut-être déjà. Réessayez ici sans modifier les informations ou consultez vos liens avant d’en créer un autre.",
   "retry": "Réessayer",
   "unavailable": "Le programme de parrainage n’est pas encore disponible.",
   "joinTitle": "Recommandez OpenShip. Gagnez sur les renouvellements.",

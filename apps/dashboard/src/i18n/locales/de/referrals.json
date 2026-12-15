@@ -4,6 +4,8 @@
   "create": "Link erstellen",
   "refresh": "Aktualisieren",
   "loading": "Empfehlungsdaten werden geladen…",
+  "loadFailed": "Deine Empfehlungsdaten konnten nicht geladen werden. Versuche es gleich noch einmal.",
+  "createUnconfirmed": "Der Link wurde möglicherweise schon erstellt. Versuche es hier ohne Änderungen erneut oder prüfe deine Links, bevor du einen weiteren erstellst.",
   "retry": "Erneut versuchen",
   "unavailable": "Das Empfehlungsprogramm ist noch nicht verfügbar.",
   "joinTitle": "Empfiehl OpenShip. Verdiene an Verlängerungen.",
