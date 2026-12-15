@@ -64,6 +64,7 @@ import {
   runReleasePhase,
 } from "../release-phase";
 import { createBuildConfig } from "../build-config";
+import { assertRestoreCommit } from "../rollback/restore-plan";
 import { snapshotNeedsGitSource, strictRefreshImages } from "../pinned-artifacts";
 import { snapshotToClass } from "../deployment-class";
 import { resolveClonePlan } from "../clone-plan";
@@ -501,6 +502,7 @@ export async function executeRuntimeRelease({
 
     // Pinned artifacts, image-only stacks and local uploads have no Git credential path.
     const needsGitSource = snapshotNeedsGitSource(snapshot, servicePreflightServices);
+    if (needsGitSource) assertRestoreCommit(dep.trigger, dep.commitSha);
     const gitProvider = needsGitSource ? projectGitProvider(project) : null;
 
     // Projects created before a GitHub Enterprise source was connected may

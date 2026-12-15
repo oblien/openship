@@ -42,9 +42,10 @@
  * same shape as image-gc's `computeKeepSet`.
  */
 
-import { validateImageReference } from "@repo/core";
+import { AppError, validateImageReference } from "@repo/core";
 import { COMPOSE_SENTINEL, usableRef } from "../../../lib/container-ref";
 import { hasRedactedFrozenConfiguration } from "../compose/redacted-frozen-env";
+import { snapshotNeedsGitSource, withoutPinnedArtifacts, type PinnedArtifactSnapshot } from "../pinned-artifacts";
 
 export { usableRef };
 
@@ -97,6 +98,12 @@ export type RestorePlan =
   | { mode: "rebuild"; commitSha: string }
   | { mode: "ineligible"; code: RollbackErrorCode; message: string };
 
+export const missingRestoreCommit = {
+  mode: "ineligible",
+  code: ROLLBACK_ERROR_CODES.ARTIFACT_GONE,
+  message: "This release still needs repository files but has no commit to restore them from.",
+} as const;
+
 export interface RestorePlanInput {
   target: {
     id: string;
@@ -137,7 +144,43 @@ export function staticReleaseDir(target: { containerId: string | null }): string
   return id && id.startsWith("/") ? id : null;
 }
 
+/** A queued rollback can see different services when the worker picks it up.
+ * Check again before any Git fallback, including on legacy deployments. */
+export function assertRestoreCommit(trigger: string | null | undefined, sha: string | null | undefined) {
+  if (trigger === "rollback" && !sha?.trim()) {
+    throw new AppError(missingRestoreCommit.message, 409, missingRestoreCommit.code);
+  }
+}
+
+/** Plan and execute with the same surviving pins, without inheriting old deployment intent. */
+export function restoreSnapshot<T extends PinnedArtifactSnapshot>(frozen: T, plan: RestorePlan): T {
+  const replay = withoutPinnedArtifacts(frozen);
+  if (plan.mode === "redeploy-pinned") {
+    if (Object.keys(plan.handoverImages).length) replay.handoverImages = plan.handoverImages;
+    if (plan.handoverAppImage) replay.handoverAppImage = plan.handoverAppImage;
+    if (plan.handoverStaticDir) replay.handoverStaticDir = plan.handoverStaticDir;
+  }
+  return replay;
+}
+
+/** Callers without live topology must rely on the frozen primary and services. */
 export function planRestore(input: RestorePlanInput): RestorePlan {
+  const plan = selectRestoreArtifacts(input);
+  const snapshot = input.target.meta as PinnedArtifactSnapshot | null;
+  if (
+    plan.mode === "redeploy-pinned" &&
+    !plan.handoverStaticDir &&
+    !input.target.commitSha?.trim() &&
+    snapshot?.composeServices?.length &&
+    snapshotNeedsGitSource(restoreSnapshot(snapshot, plan))
+  ) {
+    return missingRestoreCommit;
+  }
+  return plan;
+}
+
+/** A pinned candidate still needs a source check against the effective primary. */
+export function selectRestoreArtifacts(input: RestorePlanInput): RestorePlan {
   const { target, project, unitRestore } = input;
 
   // `partial_failure` counts as success: some services are up and the release
@@ -187,7 +230,7 @@ export function planRestore(input: RestorePlanInput): RestorePlan {
         rebuildServices: [],
       };
     }
-    return target.commitSha
+    return target.commitSha?.trim()
       ? { mode: "rebuild", commitSha: target.commitSha }
       : {
           mode: "ineligible",
@@ -274,7 +317,7 @@ export function planRestore(input: RestorePlanInput): RestorePlan {
   }
 
   // Nothing retained — but the commit is the other artifact.
-  if (target.commitSha) {
+  if (target.commitSha?.trim()) {
     return { mode: "rebuild", commitSha: target.commitSha };
   }
 
