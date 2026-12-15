@@ -312,6 +312,10 @@ describe("resolvePortPair", () => {
 });
 
 describe("findPortNear", () => {
+  it("never returns an excluded port when the OS fallback exhausts its retries", async () => {
+    await expect(findPortNear(65536, { skip: () => true })).rejects.toThrow(/distinct free port/);
+  });
+
   it("skips ports the caller excluded", async () => {
     const { port, next } = await freePair();
 

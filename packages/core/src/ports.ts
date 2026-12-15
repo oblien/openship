@@ -119,9 +119,15 @@ export async function findPortNear(
       if (!skip(port) && (await isPortFree(port, host))) return port;
     }
   }
-  let port = await getFreePort(host);
-  for (let tries = 0; tries < 10 && skip(port); tries++) port = await getFreePort(host);
-  return port;
+  return freePortExcluding(host, skip);
+}
+
+async function freePortExcluding(host: string, skip: (port: number) => boolean): Promise<number> {
+  for (let tries = 0; tries < 10; tries++) {
+    const port = await getFreePort(host);
+    if (!skip(port)) return port;
+  }
+  throw new Error("Could not allocate a distinct free port");
 }
 
 export interface StoredPorts {
@@ -218,26 +224,19 @@ export async function resolvePortPair(prefs: PortPrefs = {}): Promise<ResolvedPo
   const apiPref = prefFor("api");
   const dashPref = prefFor("dashboard");
 
+  const skipForApi = (p: number) => ours.has(p) || p === dashPref;
   let api: number;
-  if (apiPref === undefined) api = await getFreePort(host);
+  if (apiPref === undefined) api = await freePortExcluding(host, skipForApi);
   else if (await availableForPref(apiPref)) api = apiPref;
   else if (remembered("api", apiPref) && (await waitPortFree(apiPref, { host }))) api = apiPref;
   else {
-    api = await findPortNear(apiPref + 1, {
-      host,
-      skip: (p) => ours.has(p) || p === dashPref,
-    });
+    api = await findPortNear(apiPref + 1, { host, skip: skipForApi });
   }
 
   const skipForDash = (p: number) => ours.has(p) || p === api;
   let dashboard: number;
   if (dashPref === undefined) {
-    dashboard = await getFreePort(host);
-    // getFreePort can hand back the port the api just reserved (nothing is bound
-    // to it yet), and two services on one port is a launch failure.
-    for (let tries = 0; tries < 10 && dashboard === api; tries++) {
-      dashboard = await getFreePort(host);
-    }
+    dashboard = await freePortExcluding(host, skipForDash);
   } else if (dashPref !== api && (await availableForPref(dashPref))) {
     dashboard = dashPref;
   } else if (
