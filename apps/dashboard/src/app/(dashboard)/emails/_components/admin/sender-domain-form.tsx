@@ -6,6 +6,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Icon } from "@repo/ui/icons";
 import { useI18n } from "@/components/i18n-provider";
 import { Button } from "@/components/ui/button";
+import { Drawer } from "@/components/ui/Drawer";
 import { Input } from "@/components/ui/input";
 import { useScopedMutation, useScopedResource } from "@/hooks/use-scoped-resource";
 import { useSendingApi } from "../mail-sending-context";
@@ -29,17 +30,14 @@ export function useSenderDomain(id?: string) {
 export function useSenderHref() {
   const path = usePathname();
   const params = useSearchParams();
-  return (id?: string) => {
+  return (selection?: { id: string } | { domain: string }) => {
     const next = new URLSearchParams(params.toString());
     next.set("tab", "sending");
     next.delete("domain");
-    if (id) {
-      next.delete("senderView");
-      next.set("senderId", id);
-    } else {
-      next.delete("senderId");
-      next.set("senderView", "list");
-    }
+    next.delete("senderId");
+    next.delete("senderView");
+    if (selection && "id" in selection) next.set("senderId", selection.id);
+    else if (selection) next.set("domain", selection.domain);
     return path + "?" + next.toString();
   };
 }
@@ -52,7 +50,7 @@ export function MailboxSendingButton({ domain, senderId }: { domain: string; sen
   const { busy, error, execute } = useScopedMutation();
   async function open() {
     const id = senderId ?? (await execute(() => sendingApi.domain(domain)))?.id;
-    if (id) router.push(senderHref(id), { scroll: false });
+    if (id) router.push(senderHref({ id }), { scroll: false });
   }
   return (
     <div>
@@ -96,5 +94,22 @@ export function SenderDomainForm({ initialDomain = "", disabled, onConnected }: 
       </div>
       {error && <p role="alert" className="mt-2 text-sm text-destructive">{error}</p>}
     </form>
+  );
+}
+
+export function SenderDomainDrawer({ onClose, onConnected }: {
+  onClose(): void;
+  onConnected(domain: SendingDomainStatus): void;
+}) {
+  const { t } = useI18n();
+  const copy = t.emails.cloudClient;
+  return (
+    <Drawer isOpen onClose={onClose} label={copy.connectSender} closeLabel={t.emailsAdmin.shared.close} width="440px">
+      <div className="overflow-y-auto px-6 py-7">
+        <h2 className="pe-10 text-lg font-semibold">{copy.connectSender}</h2>
+        <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{copy.domainSetupHint}</p>
+        <SenderDomainForm onConnected={onConnected} />
+      </div>
+    </Drawer>
   );
 }

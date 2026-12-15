@@ -163,7 +163,6 @@ const inboxDnsSpec = { tag: "mail_server:admin", ids: { mail_server: "serverId" 
 const resolveInboxRecords = async (org: string, c: Context) => {
   const input = await c.req.json<Static<typeof InboxDnsInput>>();
   if (input.senderId) {
-    if (input.stage === "receiving") throw new AppError("Sender records belong to domain verification.", 400);
     await permission.assert(getRequestContext(c), { resourceType: "billing", resourceId: "*", action: "admin" });
   }
   const records = await inboxDnsRecords(org, c.req.param("serverId")!, input);

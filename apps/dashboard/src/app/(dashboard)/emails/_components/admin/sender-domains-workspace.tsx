@@ -6,10 +6,9 @@ import { useRouter } from "next/navigation";
 import { Icon } from "@repo/ui/icons";
 import { DomainSetupCard } from "./domain-setup-card";
 import { Button } from "@/components/ui/button";
-import { Drawer } from "@/components/ui/Drawer";
 import { interpolate, useI18n } from "@/components/i18n-provider";
 import type { SendingDomainStatus } from "@repo/contracts/managed-mail";
-import { SenderDomainForm, useSenderDomain, useSenderDomains } from "./sender-domain-form";
+import { SenderDomainDrawer, SenderDomainForm, useSenderDomain, useSenderDomains } from "./sender-domain-form";
 import { SenderDomainVerification } from "./sender-domain-verification";
 import { DataTable, RowActionsMenu, type DataTableColumn } from "./_shared/data-table";
 import { DomainCell } from "./_shared/domain-cell";
@@ -170,13 +169,7 @@ export function SenderDomainsWorkspace({ configured, sendingHref, onDomainConnec
       </p>}
       {caps.editor}
 
-      {adding && <Drawer isOpen onClose={() => setAdding(false)} label={copy.connectSender} closeLabel={t.emailsAdmin.shared.close} width="440px">
-        <div className="overflow-y-auto px-6 py-7">
-          <h2 className="pe-10 text-lg font-semibold">{copy.connectSender}</h2>
-          <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{copy.domainSetupHint}</p>
-          <SenderDomainForm onConnected={connected} />
-        </div>
-      </Drawer>}
+      {adding && <SenderDomainDrawer onClose={() => setAdding(false)} onConnected={connected} />}
     </section>
   );
 }

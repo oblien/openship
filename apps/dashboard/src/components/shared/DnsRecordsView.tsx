@@ -139,7 +139,7 @@ function DnsRecordField({ label, value }: { label: string; value: string }) {
   );
 }
 
-function RecordCopy({ value, label, showLabel = false, className }: {
+export function RecordCopy({ value, label, showLabel = false, className }: {
   value: string;
   label: string;
   showLabel?: boolean;

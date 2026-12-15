@@ -32,7 +32,7 @@ export function InboxDnsSetup({
   const input = { domain, stage, ...(senderId && { senderId }) };
   const reportApplying = useCallback((_: string, applying: boolean) => onApplyingChange?.(applying), [onApplyingChange]);
   return (
-    <DnsSetup layout="methods" hostname={domain} {...inboxDnsProvider(serviceId, input)}
+    <DnsSetup layout="methods" compact hostname={domain} {...inboxDnsProvider(serviceId, input)}
       refreshKey={refreshKey} onApplyingChange={reportApplying}>
       {children}
     </DnsSetup>
