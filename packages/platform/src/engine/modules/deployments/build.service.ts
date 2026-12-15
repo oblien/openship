@@ -75,7 +75,7 @@ import { decryptEnvMap, encrypt } from "../../lib/encryption";
 import { projectRepository, hasProjectRepository, assertProjectRepositoryAccess } from "../git/provider";
 import { resolveSmartRoute } from "./smart-route";
 import type { SecurityUpdateApproval } from "../updates/security-refresh-guard";
-import { assertRestoreCommit } from "./rollback/restore-plan";
+import { assertRestoreSource } from "./rollback/restore-plan";
 import { freezeResolvedServicePipeline } from "./compose/project-services";
 import { snapshotNeedsGitSource, snapshotNeedsProjectSource, withoutPinnedArtifacts, strictRefreshImages } from "./pinned-artifacts";
 import { deploymentWorkload, projectToClass, snapshotToClass } from "./deployment-class";
@@ -3218,23 +3218,18 @@ async function triggerDeploymentNow(ctx: RequestContext, data: DeploymentTrigger
       throw new ForbiddenError("Project has no git repository or local path configured");
     }
   }
-  // GitHub access gate (default-deny; webhook ctx is the org owner and
-  // passes). A reused snapshot that needs no Git source is an exact artifact
-  // replay, so it must not be judged against a repository linked *after* the
-  // target deployment was created. That is particularly important for a
-  // release-image rollback after the project has since been relinked to Git.
-  // Any replay that still clones source remains gated as usual.
-  const needsGitRepositoryAccess =
-    !data.reuseSnapshot || snapshotNeedsGitSource(data.reuseSnapshot.meta);
-  if (needsGitRepositoryAccess) {
-    await assertProjectRepositoryAccess(ctx, project);
-  }
+  // Keep artifact replays independent of today's linked repository. Even a
+  // default branch or an abbreviated commit can otherwise trigger a provider call.
+  const artifactOnly = data.reuseSnapshot && !snapshotNeedsGitSource(data.reuseSnapshot.meta);
+  if (!artifactOnly) await assertProjectRepositoryAccess(ctx, project);
 
-  const branch = await resolveProjectBranch(ctx, project, data.branch);
-  // Before the dedupe below and before anything stores it: one canonical sha, so
-  // the row a webhook compares against and the row the drift check reads are
-  // written in the same alphabet. See canonicalizeCommitRef.
-  const requestedCommitSha = await canonicalizeCommitRef(ctx, project, data.commitSha);
+  const branch = artifactOnly
+    ? data.branch?.trim() || data.reuseSnapshot?.meta.branch?.trim() || "main"
+    : await resolveProjectBranch(ctx, project, data.branch);
+  // Webhook dedupe and drift detection both compare the canonical commit.
+  let requestedCommitSha = artifactOnly
+    ? data.commitSha?.trim()
+    : await canonicalizeCommitRef(ctx, project, data.commitSha);
 
   if (data.trigger === "webhook" && !data.actionRequestId) {
     const request = await (await import("../actions/deployment-gate")).queueActionDeployment(ctx, project, { ...data, branch, commitSha: requestedCommitSha });
@@ -3400,6 +3395,12 @@ async function triggerDeploymentNow(ctx: RequestContext, data: DeploymentTrigger
   const { useServicePipeline, servicePreflightServices } = serviceMode;
   await assertBuildRuntimeAccess(ctx, snapshot, useServicePipeline || !!serviceMode.primaryApp);
   freezeResolvedServicePipeline(snapshot, serviceMode);
+  // A legacy snapshot can look fully pinned until admission discovers a source
+  // service or reclassifies the primary. Authorize that repository before preflight.
+  if (artifactOnly && snapshotNeedsGitSource(snapshot)) {
+    await assertProjectRepositoryAccess(ctx, project);
+    requestedCommitSha = await canonicalizeCommitRef(ctx, project, requestedCommitSha);
+  }
   if (data.securityApproval) {
     const service = await repos.service.findById(data.securityApproval.serviceId);
     if (
@@ -3473,7 +3474,7 @@ async function triggerDeploymentNow(ctx: RequestContext, data: DeploymentTrigger
   if (!commitSha && !data.refresh && snapshotNeedsGitSource(snapshot)) {
     // Legacy snapshots resolve saved services at admission. They may have
     // changed since rollback planning, so never substitute today's branch.
-    assertRestoreCommit(data.trigger, commitSha);
+    assertRestoreSource(data.trigger, commitSha);
     const head = await resolveLatestCommitInfo(ctx, project, branch);
     commitSha = head.commitSha;
     commitMessage = commitMessage ?? head.commitMessage;

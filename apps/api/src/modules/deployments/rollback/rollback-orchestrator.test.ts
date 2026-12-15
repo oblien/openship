@@ -91,7 +91,7 @@ vi.mock("@repo/platform/engine/modules/deployments/build.service", () => ({
 }));
 
 import { buildBackgroundContext } from "@repo/platform/engine/lib/background-context";
-import { resolveRestorePlan, rollback } from "@repo/platform/engine/modules/deployments/rollback/rollback-orchestrator";
+import { planNeedsRepository, resolveRestorePlan, rollback } from "@repo/platform/engine/modules/deployments/rollback/rollback-orchestrator";
 import { snapshotNeedsGitSource, withoutPinnedArtifacts } from "@repo/platform/engine/modules/deployments/pinned-artifacts";
 
 const ctx = buildBackgroundContext({ userId: "requester", organizationId: "org-1" });
@@ -325,6 +325,21 @@ describe("mixed Compose rollback", () => {
         code: "ROLLBACK_ARTIFACT_GONE",
       });
       expect(h.triggerDeployment).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      [{ build: "./worker" }, true],
+      [{ image: "redis:7" }, false],
+    ] as const)("checks repository access for live services with %j", async (config, expected) => {
+      h.target!.imageRef = "app:old";
+      h.target!.commitSha = "a".repeat(40);
+      h.serviceImages = [];
+      h.liveServices.mockResolvedValue([
+        { id: "worker", name: "worker", kind: "compose", enabled: true, ...config },
+      ]);
+      const { plan } = await resolveRestorePlan("dep-target");
+      expect(plan).toMatchObject({ mode: "redeploy-pinned", rebuildServices: [] });
+      expect(planNeedsRepository(plan)).toBe(expected);
     });
 
     it("checks a live source worker even without any deployment service rows", async () => {

@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { repos } from "@repo/db";
+import { assertProjectRepositoryAccess, projectRepository } from "@repo/platform/engine/modules/git/provider";
 import { buildBackgroundContext } from "@repo/platform/engine/lib/background-context";
 import { triggerDeployment, type DeploymentConfigSnapshot } from "@repo/platform/engine/modules/deployments/build.service";
 
@@ -10,7 +11,7 @@ vi.mock("@repo/db", () => ({
     deployment: { listInFlightByProject: async () => [], findLatestByProject: async () => null },
     project: { findById: async () => ({
       id: "project", organizationId: "org", gitProvider: "github",
-      gitUrl: "https://github.com/acme/app.git", gitBranch: "main", framework: "docker-compose",
+      gitUrl: "https://github.com/acme/app.git", gitBranch: null, framework: "docker-compose",
     }) },
     service: { listByProject: vi.fn(async () => [
       { id: "web", name: "web", kind: "compose", enabled: true, build: "./web" },
@@ -22,7 +23,7 @@ vi.mock("@repo/db", () => ({
 vi.mock("@repo/platform/engine/modules/git/provider", () => ({
   assertProjectRepositoryAccess: vi.fn(),
   hasProjectRepository: () => true,
-  projectRepository: () => ({ latestCommit }),
+  projectRepository: vi.fn(() => ({ latestCommit })),
 }));
 vi.mock("@repo/platform/engine/modules/domains/project-route.service", () => ({
   resolveProjectRouteState: async () => ({ publicEndpoints: [] }),
@@ -36,7 +37,7 @@ describe("rollback admission after service resolution", () => {
     vi.clearAllMocks();
   });
 
-  it.each(["absent", "empty"])("never fetches HEAD for an %s frozen list with an unpinned build", async (list) => {
+  function setup(list: string) {
     const ctx = buildBackgroundContext({ userId: "user", organizationId: "org" });
     const meta: DeploymentConfigSnapshot = {
       repoUrl: "https://github.com/acme/app.git", branch: "main",
@@ -48,6 +49,25 @@ describe("rollback admission after service resolution", () => {
       ...(list === "empty" ? { composeServices: [] } : {}),
       handoverImages: { web: "web:old" },
     };
+    return { ctx, meta };
+  }
+
+  it("checks repository access before rebuilding a newly discovered worker", async () => {
+    const { ctx, meta } = setup("absent");
+    meta.handoverAppImage = "app:old";
+    const denied = new Error("Repository access denied");
+    vi.mocked(assertProjectRepositoryAccess).mockRejectedValueOnce(denied);
+    await expect(triggerDeployment(ctx, {
+      projectId: "project", trigger: "rollback", commitSha: "abcdef0",
+      reuseSnapshot: { meta, envVars: null },
+    })).rejects.toBe(denied);
+    expect(repos.service.listByProject).toHaveBeenCalledWith("project");
+    expect(assertProjectRepositoryAccess).toHaveBeenCalledTimes(1);
+    expect(projectRepository).not.toHaveBeenCalled();
+  });
+
+  it.each(["absent", "empty"])("never fetches HEAD for an %s frozen list with an unpinned build", async (list) => {
+    const { ctx, meta } = setup(list);
     const result = triggerDeployment(ctx, {
       projectId: "project", trigger: "rollback", branch: "main",
       reuseSnapshot: { meta, envVars: null },

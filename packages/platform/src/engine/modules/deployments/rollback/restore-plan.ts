@@ -53,6 +53,7 @@ export const ROLLBACK_ERROR_CODES = {
   NOT_READY: "ROLLBACK_NOT_READY",
   ALREADY_ACTIVE: "ROLLBACK_ALREADY_ACTIVE",
   ARTIFACT_GONE: "ROLLBACK_ARTIFACT_GONE",
+  SOURCE_CHANGED: "ROLLBACK_SOURCE_CHANGED",
   UNSUPPORTED_RUNTIME: "ROLLBACK_UNSUPPORTED_RUNTIME",
   CONFIGURATION_REDACTED: "ROLLBACK_CONFIGURATION_REDACTED",
 } as const;
@@ -89,6 +90,8 @@ export type RestorePlan =
       /** Services whose image is gone; they rebuild inside the same deploy
        *  (a service with no pinned image simply falls into the buildable set). */
       rebuildServices: string[];
+      /** Includes source requirements discovered outside the recorded service images. */
+      needsRepository?: true;
     }
   | {
       mode: "reacquire-image";
@@ -146,9 +149,21 @@ export function staticReleaseDir(target: { containerId: string | null }): string
 
 /** A queued rollback can see different services when the worker picks it up.
  * Check again before any Git fallback, including on legacy deployments. */
-export function assertRestoreCommit(trigger: string | null | undefined, sha: string | null | undefined) {
-  if (trigger === "rollback" && !sha?.trim()) {
+export function assertRestoreSource(
+  trigger: string | null | undefined,
+  sha: string | null | undefined,
+  artifactOnly = false,
+) {
+  if (trigger !== "rollback") return;
+  if (!sha?.trim()) {
     throw new AppError(missingRestoreCommit.message, 409, missingRestoreCommit.code);
+  }
+  if (artifactOnly) {
+    throw new AppError(
+      "Rollback now requires repository access. Review the changed services and retry.",
+      409,
+      ROLLBACK_ERROR_CODES.SOURCE_CHANGED,
+    );
   }
 }
 
@@ -334,6 +349,6 @@ export function selectRestoreArtifacts(input: RestorePlanInput): RestorePlan {
  *  a Git repository, commit, or source token. */
 export function planNeedsRepository(plan: RestorePlan): boolean {
   if (plan.mode === "rebuild") return true;
-  if (plan.mode === "redeploy-pinned") return plan.rebuildServices.length > 0;
+  if (plan.mode === "redeploy-pinned") return plan.needsRepository === true || plan.rebuildServices.length > 0;
   return false;
 }
