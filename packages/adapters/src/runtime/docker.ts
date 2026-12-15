@@ -31,7 +31,7 @@
 /// <reference path="./tar-fs.d.ts" />
 import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
 import { currentManagedCommandTracking } from "./cloud/command-tracking";
-import { gracefulStopBeforeRemoval, removeDockerContainer } from "./docker-container-removal";
+import { containerStopGraceSeconds, gracefulStopBeforeRemoval, removeDockerContainer } from "./docker-container-removal";
 export { gracefulStopBeforeRemoval } from "./docker-container-removal";
 import Dockerode from "dockerode";
 import { buildSecretValues } from "./build-log-redactor";
@@ -4820,7 +4820,18 @@ OPENSHIP_BASES_PY`, { timeout: 5_000 });
   async stop(containerId: string): Promise<void> {
     await this.assertContainerAccess(containerId);
     const container = this.docker.getContainer(containerId);
-    await gracefulStopBeforeRemoval(container);
+    // Singleton handover stops through here and keeps the container. Read the
+    // grace first so the client wait can cover it. A missing container is
+    // already stopped; any other inspect failure is observed and still attempts
+    // the stop, with the finite fallback, instead of leaving a live process running.
+    let graceSeconds: number | undefined;
+    try {
+      graceSeconds = containerStopGraceSeconds(await container.inspect());
+    } catch (error) {
+      if (isDockerNotFoundError(error)) return;
+      observeCaughtError(error, "adapters/runtime/docker");
+    }
+    await gracefulStopBeforeRemoval(container, undefined, graceSeconds);
   }
 
   async start(containerId: string): Promise<void> {
