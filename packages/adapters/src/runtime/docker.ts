@@ -4831,7 +4831,7 @@ OPENSHIP_BASES_PY`, { timeout: 5_000 });
       if (isDockerNotFoundError(error)) return;
       observeCaughtError(error, "adapters/runtime/docker");
     }
-    await gracefulStopBeforeRemoval(container, undefined, { graceSeconds });
+    await gracefulStopBeforeRemoval(container, undefined, graceSeconds);
   }
 
   async start(containerId: string): Promise<void> {

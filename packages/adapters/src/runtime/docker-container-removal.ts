@@ -5,53 +5,21 @@ import { isRuntimeNotFoundError } from "../system/errors";
 /** Slack after Docker's configured grace so the silent stop response can arrive. */
 export const DOCKER_STOP_DEADLINE_MARGIN_MS = 30_000;
 
-/**
- * Finite client budget when the container has no positive grace and the shared
- * client has no positive timeout. Matches the SSH and cloud inactivity timeout.
- * Zero would disable docker-modem's timer for every later request on a shared client.
- */
 export const DOCKER_STOP_DEADLINE_FALLBACK_MS = 600_000;
+const MAX_TIMER_MS = 2_147_483_647;
 
-/** Node's timer ceiling. A longer value overflows and fires immediately. */
-const MAX_STOP_DEADLINE_MS = 2_147_483_647;
-
-export type DockerStopDeadline = {
-  /** Container Config.StopTimeout, in seconds. Absent uses Docker's default; zero stays an immediate stop. */
-  graceSeconds?: number;
-  marginMs?: number;
-  fallbackMs?: number;
-  modemTimeoutMs?: number;
-};
-
-function finiteMilliseconds(value: number | undefined, fallback: number, allowZero: boolean): number {
-  if (typeof value !== "number" || !Number.isFinite(value)) return fallback;
-  if (allowZero ? value < 0 : value <= 0) return fallback;
-  return value;
-}
-
-/**
- * How long this one stop request may stay silent. A configured grace widens the
- * budget by that many seconds plus margin. Every other path keeps a finite
- * fallback, and an already longer client timeout is left as it is.
- */
-export function dockerStopDeadlineMs(input: DockerStopDeadline = {}): number {
-  const marginMs = finiteMilliseconds(input.marginMs, DOCKER_STOP_DEADLINE_MARGIN_MS, true);
-  const fallbackMs = Math.min(
-    MAX_STOP_DEADLINE_MS,
-    finiteMilliseconds(input.fallbackMs, DOCKER_STOP_DEADLINE_FALLBACK_MS, false),
-  );
-  const graceMs =
-    typeof input.graceSeconds === "number" && Number.isFinite(input.graceSeconds) && input.graceSeconds > 0
-      ? input.graceSeconds * 1_000
-      : 0;
-  const needed = graceMs > 0 ? graceMs + marginMs : 0;
-  const current =
-    typeof input.modemTimeoutMs === "number" && Number.isFinite(input.modemTimeoutMs) && input.modemTimeoutMs > 0
-      ? input.modemTimeoutMs
-      : 0;
-  const deadline = Math.max(needed, current || fallbackMs);
-  if (!Number.isFinite(deadline) || deadline <= 0) return fallbackMs;
-  return Math.min(Math.floor(deadline), MAX_STOP_DEADLINE_MS);
+/** Cover Docker's grace without shortening a longer client timeout or overflowing a Node timer. */
+export function dockerStopDeadlineMs({
+  graceSeconds = 0,
+  modemTimeoutMs = 0,
+}: { graceSeconds?: number; modemTimeoutMs?: number } = {}): number {
+  const current = Number.isFinite(modemTimeoutMs) && modemTimeoutMs >= 1
+    ? modemTimeoutMs
+    : DOCKER_STOP_DEADLINE_FALLBACK_MS;
+  const needed = Number.isFinite(graceSeconds) && graceSeconds > 0
+    ? graceSeconds * 1_000 + DOCKER_STOP_DEADLINE_MARGIN_MS
+    : 0;
+  return Math.min(MAX_TIMER_MS, Math.ceil(Math.max(current, needed)));
 }
 
 /** Whole seconds from inspect. Absent and unreadable values stay unset. Zero is kept. */
@@ -63,37 +31,15 @@ export function containerStopGraceSeconds(inspected: {
   return value;
 }
 
-type StopModem = {
-  timeout?: number;
-  dial?: (...args: unknown[]) => unknown;
-};
-
-function modemTimeoutMs(modem: StopModem | undefined): number | undefined {
-  const timeout = modem?.timeout;
-  return typeof timeout === "number" && Number.isFinite(timeout) && timeout > 0 ? timeout : undefined;
-}
-
-/**
- * docker-modem applies `modem.timeout` as an inactivity timer on every request,
- * and container.stop() sends nothing until the process exits. Copy the modem and
- * raise that timer for this request only. The shared client stays unchanged, and
- * the copy never uses 0, which would turn the timer off.
- */
-function containerForStop(container: Dockerode.Container, deadlineMs: number): Dockerode.Container {
-  const modem = container.modem as StopModem | undefined;
-  const current = modemTimeoutMs(modem);
-  if (
-    !modem ||
-    typeof modem.dial !== "function" ||
-    !container.id ||
-    (current !== undefined && current >= deadlineMs)
-  ) {
-    return container;
-  }
-  const scoped = Object.assign(Object.create(Object.getPrototypeOf(modem)), modem) as StopModem;
-  scoped.timeout = deadlineMs;
-  const Ctor = container.constructor as new (modem: StopModem, id: string) => Dockerode.Container;
-  return new Ctor(scoped, container.id);
+/** docker-modem reads the receiver's timeout. Scope it to this stop without
+ * mutating the transport shared by concurrent requests or replacing its hooks. */
+function containerForStop(container: Dockerode.Container, graceSeconds?: number): Dockerode.Container {
+  const modem = container.modem as { timeout?: number } | undefined;
+  if (!modem) return container;
+  const timeout = dockerStopDeadlineMs({ graceSeconds, modemTimeoutMs: modem.timeout });
+  if (timeout === modem.timeout) return container;
+  const scoped = Object.create(modem, { timeout: { value: timeout } });
+  return Object.create(container, { modem: { value: scoped } });
 }
 
 /** Docker's one retryable removal conflict. Other 409s remain real failures. */
@@ -114,17 +60,9 @@ export function isDockerRemovalInProgress(error: unknown): boolean {
 export async function gracefulStopBeforeRemoval(
   container: Dockerode.Container,
   signal?: AbortSignal,
-  deadline?: DockerStopDeadline,
+  graceSeconds?: number,
 ): Promise<void> {
-  const target = containerForStop(
-    container,
-    dockerStopDeadlineMs({
-      graceSeconds: deadline?.graceSeconds,
-      marginMs: deadline?.marginMs,
-      fallbackMs: deadline?.fallbackMs,
-      modemTimeoutMs: modemTimeoutMs(container.modem as StopModem | undefined),
-    }),
-  );
+  const target = containerForStop(container, graceSeconds);
   try {
     // No `t`. Docker keeps the container's StopTimeout, and only this request's
     // inactivity timer is widened to cover it.
@@ -148,8 +86,6 @@ export async function removeDockerContainer(
     signal?: AbortSignal;
     timeoutMs?: number;
     assertAccess?: (containerId: string) => Promise<void>;
-    /** Overrides for the client-side stop inactivity budget. Production omits this. */
-    stopDeadline?: Pick<DockerStopDeadline, "marginMs" | "fallbackMs">;
   } = {},
 ): Promise<void> {
   let timeoutMs = options.timeoutMs ?? 120_000;
@@ -163,7 +99,7 @@ export async function removeDockerContainer(
         `Container removal did not finish within ${timeoutMs}ms; the old container's removal is still unconfirmed.`,
       ),
     );
-  let timer = setTimeout(expire, timeoutMs);
+  let timer = setTimeout(expire, Math.min(timeoutMs, MAX_TIMER_MS));
   timer.unref?.();
   const signal = options.signal
     ? AbortSignal.any([options.signal, deadline.signal])
@@ -200,20 +136,14 @@ export async function removeDockerContainer(
     if (options.timeoutMs === undefined && Number.isFinite(graceMs) && graceMs > 0) {
       timeoutMs += graceMs;
       clearTimeout(timer);
-      timer = setTimeout(expire, Math.min(timeoutMs, 2_147_483_647));
+      timer = setTimeout(expire, Math.min(timeoutMs, MAX_TIMER_MS));
       timer.unref?.();
     }
     await request(async () => options.assertAccess?.(id));
     const container = docker.getContainer(id);
     if (inspected.State?.Status !== "removing") {
       try {
-        await request(() =>
-          gracefulStopBeforeRemoval(container, signal, {
-            graceSeconds,
-            marginMs: options.stopDeadline?.marginMs,
-            fallbackMs: options.stopDeadline?.fallbackMs,
-          }),
-        );
+        await request(() => gracefulStopBeforeRemoval(container, signal, graceSeconds));
         await request(() => container.remove({ force: true, abortSignal: signal }));
       } catch (error) {
         if (isRuntimeNotFoundError(error)) return;

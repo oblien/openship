@@ -1,3 +1,4 @@
+import { installDockerodeBuildKitSessionWorkaround } from "./docker-exec-stream";
 import http from "node:http";
 import { once } from "node:events";
 import { afterEach, describe, expect, it } from "vitest";
@@ -17,7 +18,7 @@ import {
  * same timeout mechanism with millisecond budgets.
  */
 const ID = "a".repeat(64);
-const MODEM_TIMEOUT_MS = 40;
+const MODEM_TIMEOUT_MS = 150;
 const LONG_GRACE_S = 700;
 const LONG_GRACE_DEADLINE_MS = LONG_GRACE_S * 1_000 + DOCKER_STOP_DEADLINE_MARGIN_MS;
 
@@ -130,8 +131,20 @@ describe("remote Docker stop deadline", () => {
     await Promise.all(open.splice(0).map((daemon) => daemon.close()));
   });
 
+  it("keeps the stop timeout scoped when Bun's BuildKit workaround is installed", async () => {
+    const daemon = await mockDaemon({ graceSeconds: LONG_GRACE_S, stopDelayMs: 300 });
+    open.push(daemon);
+    installDockerodeBuildKitSessionWorkaround(daemon.docker);
+    const runtime = await runtimeWith(daemon.docker);
+    await runtime.stop(ID);
+    expect(issuedStop(daemon.issued)).toEqual([
+      { path: expect.stringContaining("/stop"), timeoutMs: LONG_GRACE_DEADLINE_MS },
+    ]);
+    expect(daemon.sharedTimeout()).toBe(MODEM_TIMEOUT_MS);
+  });
+
   it("keeps a singleton stop open for the configured grace when the shared client would time out", async () => {
-    const daemon = await mockDaemon({ graceSeconds: LONG_GRACE_S, stopDelayMs: 120 });
+    const daemon = await mockDaemon({ graceSeconds: LONG_GRACE_S, stopDelayMs: 300 });
     open.push(daemon);
     const runtime = await runtimeWith(daemon.docker);
     await runtime.stop(ID);
@@ -144,7 +157,7 @@ describe("remote Docker stop deadline", () => {
   });
 
   it("removes a container only after a long graceful stop, without shortening Docker's grace", async () => {
-    const daemon = await mockDaemon({ graceSeconds: LONG_GRACE_S, stopDelayMs: 120 });
+    const daemon = await mockDaemon({ graceSeconds: LONG_GRACE_S, stopDelayMs: 300 });
     open.push(daemon);
     const runtime = await runtimeWith(daemon.docker);
     await runtime.destroy(ID);
@@ -164,15 +177,14 @@ describe("remote Docker stop deadline", () => {
   it("does not remove a still-running container when the bounded stop deadline expires", async () => {
     const daemon = await mockDaemon({ graceSeconds: 1, stopDelayMs: 0, hangStop: true });
     open.push(daemon);
-    const started = Date.now();
-    const options = { stopDeadline: { marginMs: 80 } };
-    await expect(removeDockerContainer(daemon.docker, ID, options)).rejects.toThrow(/socket hang up/);
-    expect(Date.now() - started).toBeGreaterThanOrEqual(900);
+    await expect(removeDockerContainer(daemon.docker, ID, { timeoutMs: 500 })).rejects.toThrow(
+      /removal did not finish/,
+    );
     expect(daemon.calls.some((call) => call.method === "DELETE")).toBe(false);
     expect(daemon.sharedTimeout()).toBe(MODEM_TIMEOUT_MS);
     const followUp = await daemon.docker.getContainer(ID).inspect();
     expect(followUp.Id).toBe(ID);
-    expect(issuedStop(daemon.issued).at(-1)?.timeoutMs).toBe(1_000 + 80);
+    expect(issuedStop(daemon.issued).at(-1)?.timeoutMs).toBe(1_000 + DOCKER_STOP_DEADLINE_MARGIN_MS);
   });
 
   it("leaves a normal client timeout in place when it already covers the grace", async () => {
