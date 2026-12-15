@@ -129,6 +129,8 @@ export interface ExecuteCommandOpts {
 }
 
 export interface StreamPathOpts {
+  /** Physical store selected before the executor refreshes its mount list. */
+  expectedSource?: Pick<BackupSource, "source" | "type">;
   compression?: PayloadCompression;
   /** Glob-ish patterns to exclude (passed to tar `--exclude`). */
   exclude?: string[];

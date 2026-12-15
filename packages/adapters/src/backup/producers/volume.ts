@@ -16,7 +16,6 @@
 
 import type { Readable } from "node:stream";
 import { recordedCodec } from "../common/dump-pipeline";
-import { matchBackupSource } from "../common/source-match";
 import { sourceArchiveName } from "../common/source-names";
 import { yieldArtifact } from "../common/artifact-stream";
 import { registerProducer } from "../registry";
@@ -67,8 +66,18 @@ class VolumeCopyProducerImpl implements BackupProducer {
     }
 
     const requested = opts.sourceIds?.length ? opts.sourceIds.map(id => {
-      const source = matchBackupSource(sources, id);
-      if (!source || source.type === "tmpfs") {
+      // Policies name stores. A Docker fallback id like data-0 can also be
+      // the literal name of another store, so never infer a name from an index.
+      const wanted = id.trim();
+      const matches = sources.filter((s) => {
+        if (s.source === wanted) return true;
+        if (s.id !== wanted) return false;
+        const suffix = s.id.slice(s.source.length);
+        return !s.id.startsWith(s.source) || !/^-\d+$/.test(suffix);
+      });
+      const source = matches[0];
+      const ambiguous = matches.some((s) => s.source !== source?.source || s.type !== source?.type);
+      if (!wanted || !source || ambiguous || source.type === "tmpfs") {
         throw new Error(`Selected backup source "${id}" is missing, ambiguous, or temporary on service "${service.name}". No partial snapshot was captured.`);
       }
       return source;
@@ -103,6 +112,7 @@ class VolumeCopyProducerImpl implements BackupProducer {
         const { stdout, awaitExit } = await executor.streamPath(service, source.id, {
           compression,
           exclude: opts.exclude,
+          expectedSource: { source: source.source, type: source.type },
         });
 
         yield* yieldArtifact({

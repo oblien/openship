@@ -547,6 +547,10 @@ export class DockerBackupExecutor implements BackupExecutor {
   ): Promise<{ stdout: Readable; awaitExit: Promise<ExecExitInfo> }> {
     const sources = await this.listSources(service);
     const source = matchBackupSource(sources, sourceId);
+    const expected = opts?.expectedSource;
+    if (expected && (source?.source !== expected.source || source?.type !== expected.type)) {
+      throw new Error(`Backup source "${sourceId}" changed before capture on service ${service.name}`);
+    }
     if (!source) {
       throw new Error(`Backup source "${sourceId}" not found on service ${service.name}`);
     }
