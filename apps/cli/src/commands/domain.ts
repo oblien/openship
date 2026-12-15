@@ -7,7 +7,7 @@ import { exitCommand, rethrowCommandExit } from "../lib/command-exit";
  */
 
 import { Command, Option } from "commander";
-import { UploadCertBody, parseInput, isRecord } from "@repo/contracts";
+import { UploadCertBody, parseInput } from "@repo/contracts";
 import { readFileSync } from "node:fs";
 import { prepareCustomDomainEndpoint } from "../lib/custom-domain-endpoint";
 import { getShipClient } from "../lib/ship-client";
@@ -15,7 +15,7 @@ import { spin, fail, confirmOrExit, printResult } from "../lib/cmd-helpers";
 import type { Domain, DomainRecords, DomainSsl } from "@repo/sdk/client";
 import { printJson, printTable, isJsonMode, ok, err, info } from "../lib/output";
 import { positiveInteger, timeoutMilliseconds } from "../lib/command-input";
-import { printEvents } from "../lib/event-output";
+import { operationCompletion, printEvents } from "../lib/event-output";
 
 // ─── Shapes (subset of @repo/db Domain we render) ────────────────────────────
 
@@ -126,10 +126,7 @@ const verifyCmd = new Command("verify")
             { force: opts.force },
             { signal: opts.timeout ? AbortSignal.timeout(opts.timeout) : undefined },
           ),
-          {
-            event: "complete",
-            successful: (data) => isRecord(data) && data.status === "completed",
-          },
+          operationCompletion,
         );
         return;
       }

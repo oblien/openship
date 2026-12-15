@@ -2,14 +2,14 @@
 import { Command, Option } from "commander";
 import {
   UpdateProjectBody, UpdateResourcesBody, CreateProjectEnvironmentBody,
-  ProjectControlSchemas, parseInput, isRecord,
+  ProjectControlSchemas, parseInput,
   ImportLocalProjectBody,
 } from "@repo/contracts";
 import { getShipClient } from "../lib/ship-client";
 import { readJsonInput, positiveInteger, readSecret, timeoutMilliseconds } from "../lib/command-input";
 import { confirmOrExit, printResult } from "../lib/cmd-helpers";
 import { jsonCommand, jsonResourceCommand } from "../lib/json-command";
-import { printEvents } from "../lib/event-output";
+import { operationCompletion, printEvents } from "../lib/event-output";
 
 export const projectUpdateCommand = new Command("update")
   .description("Patch a project's build and runtime configuration")
@@ -191,10 +191,7 @@ projectRoutingCommand.command("retry").argument("<id>", "Project ID")
         getShipClient().projects.retryRoutingStream(id, {
           signal: opts.timeout ? AbortSignal.timeout(opts.timeout) : undefined,
         }),
-        {
-          event: "complete",
-          successful: (data) => isRecord(data) && data.status === "completed",
-        },
+        operationCompletion,
       );
     }
     await printResult(async () => {
