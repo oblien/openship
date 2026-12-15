@@ -168,6 +168,8 @@ export interface StreamPathOpts {
 }
 
 export interface ReceiveStreamOpts {
+  /** Recheck capture identity against the mounts visible at write time. */
+  recordedVolume?: Record<string, unknown>;
   compression?: PayloadCompression;
   /** Incoming archive contains one file at the canonical `file` entry. */
   sourceIsFile?: boolean;

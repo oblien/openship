@@ -11,16 +11,40 @@ import type { BackupSource } from "../types";
  * of that artifact into a stopped project failed with "restore target not
  * found" even though the volume was right there under a different label.
  *
- * Matching is deliberately narrow — exact id, then physical source, then the
- * positional suffix stripped — and refuses ambiguity rather than guessing,
- * because the wrong answer here writes an archive into the wrong volume.
+ * Restore callers pass the recorded metadata. Only callers without an archive
+ * can use the positional fallback without checking a recorded identity.
  */
 export function matchBackupSource(
   sources: BackupSource[],
   targetSourceId: string,
+  recorded?: Record<string, unknown>,
 ): BackupSource | null {
   const wanted = targetSourceId.trim();
   if (!wanted) return null;
+
+  // Docker appends a mount index when no container is available. That alias
+  // can also be another volume's real name. Never reinterpret a known source.
+  if (recorded?.volumeSource !== undefined) {
+    const physical = recorded.volumeSource;
+    if (typeof physical !== "string" || !physical.trim()) return null;
+    const matches = sources.filter(
+      (s) => s.source === physical && (recorded.volumeType === undefined || s.type === recorded.volumeType),
+    );
+    if (matches.length === 1) return matches[0];
+    const atTarget = matches.filter((s) => s.target === recorded.volumeTarget);
+    return atTarget.length === 1 ? atTarget[0] : null;
+  }
+
+  // Legacy archives may lack a physical name. Accept a unique literal match,
+  // but never guess that a numeric suffix was generated rather than user named.
+  if (recorded) {
+    const matches = sources.filter((s) => s.source === wanted || s.id === wanted);
+    if (matches.length !== 1) return null;
+    const match = matches[0]!;
+    if (match.source !== wanted && /^-\d+$/.test(wanted.slice(match.source.length)) &&
+        wanted.startsWith(match.source)) return null;
+    return match;
+  }
 
   const exact = sources.find((s) => s.id === wanted);
   if (exact) return exact;

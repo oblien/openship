@@ -678,7 +678,7 @@ export class DockerBackupExecutor implements BackupExecutor {
     // A broken stdin transport must never turn EOF into permission to clear data.
     opts?.signal?.throwIfAborted();
     const sources = await this.listSources(service);
-    const source = matchBackupSource(sources, targetSourceId);
+    const source = matchBackupSource(sources, targetSourceId, opts?.recordedVolume);
     if (!source) {
       throw new Error(`Restore target "${targetSourceId}" not found on service ${service.name}`);
     }

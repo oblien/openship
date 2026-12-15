@@ -715,7 +715,7 @@ export class RestoreOrchestrator {
         );
       }
       const unresolved = volumeArtifacts.filter(
-        (a) => !matchBackupSource(restorable, a.metadata.volumeId as string),
+        (a) => !matchBackupSource(restorable, a.metadata.volumeId as string, a.metadata),
       );
       if (unresolved.length > 0) {
         throw new Error(
@@ -1061,8 +1061,20 @@ export class RestoreOrchestrator {
       //
       // A volume restore is the opposite: it wants the writer stopped, and it does not need
       // the container at all because the volume is mounted into a separate helper.
-      const artifactKinds = recordedArtifacts(sourceRun).map((a) => a.payloadKind);
+      const artifacts = recordedArtifacts(sourceRun);
+      const artifactKinds = artifacts.map((a) => a.payloadKind);
       this.assertOfflineVolumeRestore(executor, artifactKinds.includes("volume"));
+      // Mounts may have changed while waiting for confirmation. Check the
+      // whole set before stopping the service or overwriting the first volume.
+      if (artifactKinds.includes("volume")) {
+        const sources = (await executor.listSources(serviceHandle)).filter(s => s.type !== "tmpfs");
+        for (const { payloadKind, metadata } of artifacts) {
+          if (payloadKind !== "volume") continue;
+          if (typeof metadata.volumeId !== "string" || !matchBackupSource(sources, metadata.volumeId, metadata)) {
+            throw new Error("A backed-up volume is missing or ambiguous. Check the service mounts and prepare again.");
+          }
+        }
+      }
       const restoresThroughContainer = artifactKinds.some(needsLiveContainer);
       const wasRunning = await executor.isRunning(serviceHandle);
       // Seeded from the service's actual state, so a restore into something that was
@@ -1131,8 +1143,6 @@ export class RestoreOrchestrator {
       // kind means, rather than inferred here from control flow.
       let wroteInto: string | null = null;
       try {
-        const artifacts = recordedArtifacts(sourceRun);
-
         let bytesRestored = 0;
         for (const [index, recorded] of artifacts.entries()) {
           // Checkpoint 3 — between producers. Honored, and it carries whatever

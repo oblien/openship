@@ -159,6 +159,7 @@ class VolumeCopyProducerImpl implements BackupProducer {
       // build a pipeline for. `recordedCodec` maps the unknown to `zstd` — the only
       // safe guess, and for the same documented reason.
       compression: recordedCodec(artifact.metadata.compression),
+      recordedVolume: artifact.metadata,
       clearTarget: opts.clearTarget ?? true,
       signal: opts.signal,
     });

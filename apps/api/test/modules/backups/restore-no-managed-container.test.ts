@@ -179,7 +179,7 @@ class TestExecutor extends DockerBackupExecutor {
     opts?: ReceiveStreamOpts,
   ): Promise<{ bytesWritten: number }> {
     opts?.signal?.throwIfAborted();
-    const source = matchBackupSource(await this.listSources(service), targetSourceId);
+    const source = matchBackupSource(await this.listSources(service), targetSourceId, opts?.recordedVolume);
     if (!source) {
       throw new Error(`Restore target "${targetSourceId}" not found on service ${service.name}`);
     }
@@ -477,6 +477,40 @@ describe("the unrunnable shapes fail in prepare, in seconds", () => {
 });
 
 describe("a container-less service is a legitimate target", () => {
+  function physicalVolume(name: string, target: string) {
+    const artifact = volumeArtifact("openship-shop-" + name);
+    return {
+      ...artifact,
+      metadata: { ...artifact.metadata, volumeSource: artifact.metadata.volumeId, volumeType: "volume", volumeTarget: target },
+    };
+  }
+
+  it("keeps live archives distinct when a physical name matches another volume's fallback id", async () => {
+    h.volumes = ["data:/one", "data-0:/two"];
+    h.artifacts = [physicalVolume("data", "/one"), physicalVolume("data-0", "/two")];
+    expect((await restore()).status).toBe("succeeded");
+    expect(h.calls).toEqual(["receive:openship-shop-data", "receive:openship-shop-data-0"]);
+  });
+
+  it("refuses a missing numbered volume before restoring any sibling", async () => {
+    h.volumes = ["data:/one"];
+    h.artifacts = [physicalVolume("data", "/one"), physicalVolume("data-16", "/two")];
+    expect((await restore()).status).toBe("failed");
+    expect(h.transitions.map(t => t.status)).not.toContain("prepared");
+    expect(h.calls).toEqual([]);
+  });
+
+  it("rechecks all physical targets before writing if mounts changed after prepare", async () => {
+    h.volumes = ["data:/one", "data-16:/two"];
+    h.artifacts = [physicalVolume("data", "/one"), physicalVolume("data-16", "/two")];
+    expect((await prepare()).status).toBe("prepared");
+    h.volumes = ["data:/one"];
+    const done = waitFor(t => TERMINAL.includes(t.status));
+    await new RestoreOrchestrator().apply(CTX, h.row!.id as string, TOKEN);
+    expect((await done).status).toBe("failed");
+    expect(h.calls).toEqual([]);
+  });
+
   it("restores into a DB-declared volume without stopping or starting anything", async () => {
     h.volumes = ["pgdata:/var/lib/postgresql/data"];
     // Recorded from the live container at capture time, so it is the PHYSICAL
