@@ -264,9 +264,9 @@ describe("RDB restore verifies persistence before writing", () => {
   );
 
   it("writes the snapshot only after both persistence checks succeed", async () => {
-    const restore = restoreWith(probe("appendonly\r\nno\r\n"), probe("save\r\n3600 1\r\n"), probe("OK\n"));
+    const restore = restoreWith(probe("appendonly\r\nno\r\n"), probe("save\r\n3600 1\r\n"), probe("OK\n"), probe("OK\n"));
     await restore.run();
-    expect(restore.execStream).toHaveBeenCalledTimes(3);
+    expect(restore.execStream).toHaveBeenCalledTimes(4);
     expect(restore.open).toHaveBeenCalledTimes(1);
     expect(restore.pipeIntoCommand).toHaveBeenCalledTimes(1);
   });
@@ -282,7 +282,7 @@ describe("RDB restore verifies persistence before writing", () => {
   );
 
   it("accepts an empty automatic snapshot schedule", async () => {
-    const restore = restoreWith(probe("appendonly\nno\n"), probe("save\n\n"), probe("OK\n"));
+    const restore = restoreWith(probe("appendonly\nno\n"), probe("save\n\n"), probe("OK\n"), probe("OK\n"));
     await restore.run();
     expect(restore.pipeIntoCommand).toHaveBeenCalledOnce();
   });
@@ -296,11 +296,30 @@ describe("RDB restore verifies persistence before writing", () => {
     expect(restore.pipeIntoCommand).not.toHaveBeenCalled();
   });
 
-  it("keeps snapshots disabled after a possible partial write until the service restarts", async () => {
-    const restore = restoreWith(probe("appendonly\nno\n"), probe("save\n3600 1\n"), probe("OK\n"));
-    restore.pipeIntoCommand.mockRejectedValueOnce(new Error("write interrupted"));
-    await expect(restore.run()).rejects.toThrow("write interrupted");
-    expect(restore.execStream).toHaveBeenCalledTimes(3);
+  it.each(["transport", "exit", "publish"])(
+    "restores the previous save schedule when staging fails before replacement (%s)",
+    async failure => {
+      const restore = restoreWith(
+        probe("appendonly\nno\n"), probe("save\n900 1\n"), probe("OK\n"),
+        ...(failure === "publish" ? [probe("FAILED\n")] : []),
+        probe("OK\n"), probe("OK\n"),
+      );
+      if (failure === "transport") restore.pipeIntoCommand.mockRejectedValueOnce(new Error("write interrupted"));
+      if (failure === "exit") restore.pipeIntoCommand.mockResolvedValueOnce({ code: 1, stderr: "disk full" });
+      await expect(restore.run()).rejects.toThrow(/write interrupted|disk full|replace/);
+      const commands = JSON.stringify(restore.execStream.mock.calls);
+      expect(commands).toContain("CONFIG SET save '900 1'");
+      expect(commands).toContain("rm -f");
+      if (failure !== "publish") expect(commands).not.toContain("mv ");
+    },
+  );
+
+  it("keeps snapshots disabled if the rename succeeded but its reply may have been lost", async () => {
+    const restore = restoreWith(
+      probe("appendonly\nno\n"), probe("save\n900 1\n"), probe("OK\n"), probe("", 1),
+    );
+    await expect(restore.run()).rejects.toThrow(/confirm/);
+    expect(JSON.stringify(restore.execStream.mock.calls)).not.toContain("CONFIG SET save '900 1'");
   });
 
   it.each(["artifact-open", "save-reply", "save-transport"])(
