@@ -552,7 +552,7 @@ function tailStoredLogSnapshot(logs: LogEntry[], tail?: number): LogEntry[] {
       continue;
     }
     const cut = dropRenderedLogLines(message, count - budget);
-    if (cut !== "") kept.push(cut === message ? entry : { ...entry, message: cut });
+    kept.push({ ...entry, message: cut });
     kept.reverse();
     return kept;
   }

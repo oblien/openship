@@ -186,7 +186,10 @@ beforeEach(() => {
 
 describe("deployment log snapshots", () => {
   const entry = (message: string): LogEntry => ({
-    message, timestamp: "2026-01-01T00:00:00Z", level: "warn", serviceName: "web",
+    message,
+    timestamp: "2026-01-01T00:00:00Z",
+    level: "warn",
+    serviceName: "web",
   });
 
   it("returns the last requested lines in order and keeps full history when omitted", async () => {
@@ -200,10 +203,12 @@ describe("deployment log snapshots", () => {
   it("cuts only the first retained message and counts a final newline as a terminator", async () => {
     h.buildSession = { logs: [entry("one\r\ntwo\r\nthree\r\n"), entry("four\n")] };
     expect(await getDeploymentLogs("dep_1", "org_1", 3)).toEqual([
-      entry("two\r\nthree\r\n"), entry("four\n"),
+      entry("two\r\nthree\r\n"),
+      entry("four\n"),
     ]);
     expect(await getDeploymentLogs("dep_1", "org_1", 10)).toEqual([
-      entry("one\r\ntwo\r\nthree\r\n"), entry("four\n"),
+      entry("one\r\ntwo\r\nthree\r\n"),
+      entry("four\n"),
     ]);
   });
 
