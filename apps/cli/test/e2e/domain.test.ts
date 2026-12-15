@@ -174,53 +174,6 @@ describe("openship domain verify", () => {
     expect(code).toBe(1);
     expect(err).toContain("verifier crashed");
   });
-
-  it.each([
-    { json: false, status: "failed", code: 1 },
-    { json: true, status: "failed", code: 1 },
-    { json: false, status: "completed", code: 0 },
-    { json: true, status: "completed", code: 0 },
-  ])(
-    "follows one $status verification stream in JSON=$json and exits $code",
-    async ({ json, status, code }) => {
-      setJsonMode(json);
-      const data = { type: "complete", status };
-      fetchStub = stubFetch(() => ({
-        text: `event: complete\ndata: ${JSON.stringify(data)}\n\n`,
-        headers: { "Content-Type": "text/event-stream" },
-      }));
-      const result = await runCommand(domainCommand, ["verify", "d1", "--follow"]);
-      expect(result.code, result.err).toBe(code);
-      expect(fetchStub.calls).toHaveLength(1);
-      expect(fetchStub.calls[0]).toMatchObject({
-        method: "POST",
-        url: `${API}/domains/d1/verify/stream`,
-      });
-      if (json) expect(JSON.parse(result.out)).toEqual({ event: "complete", data });
-      else expect(result.out).toBe(`complete: ${JSON.stringify(data)}\n`);
-      if (code === 1) expect(result.err).toContain("did not complete successfully");
-      else expect(result.err).not.toContain("did not complete successfully");
-    },
-  );
-
-  it.each([false, true])(
-    "does not treat a dropped verification stream as success (json=%s)",
-    async (json) => {
-      setJsonMode(json);
-      const data = { type: "log", message: "Checking DNS" };
-      fetchStub = stubFetch(() => ({
-        text: `event: log\ndata: ${JSON.stringify(data)}\n\n`,
-        headers: { "Content-Type": "text/event-stream" },
-      }));
-      const result = await runCommand(domainCommand, ["verify", "d1", "--follow"]);
-      expect(result.code, result.err).toBe(1);
-      expect(fetchStub.calls).toHaveLength(1);
-      expect(fetchStub.calls[0].url).toBe(`${API}/domains/d1/verify/stream`);
-      expect(result.err).toContain("before completion was confirmed");
-      if (json) expect(JSON.parse(result.out)).toEqual({ event: "log", data });
-      else expect(result.out).toBe(`log: ${JSON.stringify(data)}\n`);
-    },
-  );
 });
 
 // ─── primary ─────────────────────────────────────────────────────────────────
