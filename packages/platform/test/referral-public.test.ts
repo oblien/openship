@@ -80,17 +80,15 @@ it("verifies v2 public terms and requires the configured provider namespace", as
   });
 });
 
-it("accepts only known VM terms from the reseller and returns the canonical public product", async () => {
+it("rejects unexpected reseller terms and never exposes private fields", async () => {
   h.env.CLOUD_MODE = true;
   h.env.REFERRALS_ENABLED = true;
   const scope = { namespace: "openship" };
-  const legacy = { ...offer, productId: "workspace_vm" };
-  h.provider.mockResolvedValueOnce({ success: true, scope, offer: legacy });
-  await expect(readReferralOffer(code)).resolves.toEqual(offer);
   for (const invalid of [
-    { ...legacy, productId: "other" },
-    { ...legacy, discountBps: -1 },
-    { ...legacy, wallet: 1000 },
+    { ...offer, productId: "workspace_vm" },
+    { ...offer, productId: "other" },
+    { ...offer, discountBps: -1 },
+    { ...offer, wallet: 1000 },
   ]) {
     h.provider.mockResolvedValueOnce({ success: true, scope, offer: invalid });
     await expect(readReferralOffer(code)).rejects.toMatchObject({
@@ -98,7 +96,9 @@ it("accepts only known VM terms from the reseller and returns the canonical publ
     });
   }
   h.provider.mockResolvedValueOnce({
-    success: true, scope, offer: { ...legacy, code: "AF-9876543210" },
+    success: true,
+    scope,
+    offer: { ...offer, code: "AF-9876543210" },
   });
   await expect(readReferralOffer(code)).rejects.toMatchObject({
     code: "AFFILIATE_PROVIDER_SCOPE_MISMATCH",

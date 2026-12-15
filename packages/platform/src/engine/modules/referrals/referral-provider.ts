@@ -46,14 +46,6 @@ const endpoints = {
   cancelPayout: "payouts",
 } as const;
 
-// Oblien may still return its original VM product ID for reseller referrals.
-// Only translate that exact ID on the way in. The shared contract stays v2.
-export function readReferralTerms(value: unknown) {
-  return isRecord(value) && value.productId === "workspace_vm"
-    ? { ...value, productId: "vm_compute" }
-    : value;
-}
-
 /** Provider is the financial authority. Identity is bound before projecting any records. */
 export async function callReferralProvider<K extends keyof ReferralOperations>(
   billing: Pick<OblienBillingApi, "referralRequest">,
@@ -93,15 +85,14 @@ export async function callReferralProvider<K extends keyof ReferralOperations>(
     );
   const { data } = response;
   let output: unknown = data;
-  const link = (value: unknown) => {
-    const offer = readReferralTerms(value);
+  const link = (offer: unknown) => {
     if (!isRecord(offer) || typeof offer.code !== "string") return offer;
     return { ...offer, url: new URL(`/r/${encodeURIComponent(offer.code)}`, dashboardUrl).href };
   };
   if (operation === "overview" || operation === "enroll") output = { ...data, available: true };
   else if (operation === "createOffer" || operation === "revokeOffer") output = link(data);
-  else if ((operation === "offers" || operation === "referrals") && Array.isArray(data.items))
-    output = { ...data, items: data.items.map(operation === "offers" ? link : readReferralTerms) };
+  else if (operation === "offers" && Array.isArray(data.items))
+    output = { ...data, items: data.items.map(link) };
   try {
     // Drop provider namespace, beneficiary, wallet and provider payment identifiers.
     return parseInput(spec.output, Value.Clean(spec.output, structuredClone(output))) as Awaited<

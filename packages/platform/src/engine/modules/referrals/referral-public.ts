@@ -8,7 +8,6 @@ import {
 import { cloudRuntimeTarget, env } from "../../config/env";
 import { reportCaughtError } from "@repo/core/diagnostics";
 import { getOblienBillingApi } from "../../lib/oblien-client";
-import { readReferralTerms } from "./referral-provider";
 
 function verifyPublicOffer(code: string, value: unknown) {
   let offer;
@@ -78,5 +77,5 @@ export async function readReferralOffer(code: string) {
       502,
       "AFFILIATE_PROVIDER_SCOPE_MISMATCH",
     );
-  return verifyPublicOffer(code, readReferralTerms(result.offer));
+  return verifyPublicOffer(code, result.offer);
 }
