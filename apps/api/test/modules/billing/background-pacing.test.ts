@@ -45,7 +45,8 @@ describe("background Cloud billing", () => {
     expect(h.schedules.get("billing:anniversary-reset")?.cronExpression).toBe("15 * * * * *");
     expect(management.cronExpression).toBe("45 * * * * *");
     const page = Array.from({ length: 10 }, (_, i) => ({ organizationId: String(i) }));
-    h.listReady.mockResolvedValueOnce(page).mockResolvedValueOnce([{ organizationId: "last" }]).mockResolvedValueOnce([]);
+    const last = { organizationId: "last" };
+    h.listReady.mockResolvedValueOnce([...page, last]).mockResolvedValueOnce([last]).mockResolvedValueOnce([]);
     await Promise.all([management.onTick(), management.onTick()]);
     expect(h.sync).toHaveBeenCalledTimes(10);
     // Replace the runner while retaining only the shared scan position.
@@ -55,14 +56,31 @@ describe("background Cloud billing", () => {
     expect(h.listReady).toHaveBeenCalledTimes(1);
     vi.advanceTimersByTime(60_000);
     await other.onTick();
-    expect(h.listReady).toHaveBeenLastCalledWith("9", 10);
+    expect(h.listReady).toHaveBeenLastCalledWith("9", 11);
     expect(h.sync).toHaveBeenLastCalledWith("last");
     vi.advanceTimersByTime(60_000);
     await management.onTick();
     expect(h.listReady).toHaveBeenCalledTimes(2);
     vi.advanceTimersByTime(180_000);
     await management.onTick();
-    expect(h.listReady).toHaveBeenLastCalledWith(undefined, 10);
+    expect(h.listReady).toHaveBeenLastCalledWith(undefined, 11);
+  });
+
+  it("restarts a full 50-account pass at minute five without skipping or repeating the lookahead", async () => {
+    vi.useFakeTimers();
+    await scheduleBillingAnniversary();
+    const management = h.schedules.get("billing:management-subscriptions")!;
+    const accounts = Array.from({ length: 50 }, (_, i) => ({ organizationId: String(i).padStart(2, "0") }));
+    h.listReady.mockImplementation(async (after: string | undefined, take: number) =>
+      accounts.filter(row => !after || row.organizationId > after).slice(0, take));
+    for (let minute = 0; minute < 5; minute++) {
+      await management.onTick();
+      vi.advanceTimersByTime(60_000);
+    }
+    expect(h.sync.mock.calls.map(([id]) => id)).toEqual(accounts.map(row => row.organizationId));
+    await management.onTick();
+    expect(h.sync).toHaveBeenCalledTimes(60);
+    expect(h.sync).toHaveBeenNthCalledWith(51, "00");
   });
 
   it("coalesces only concurrent reads within the organization and drops failed and successful reads", async () => {

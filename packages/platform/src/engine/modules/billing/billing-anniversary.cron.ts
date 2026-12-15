@@ -21,17 +21,18 @@ const MANAGEMENT_BATCH = 10;
 // cursor only restarts a scan; billing authority always comes from Oblien.
 type Sweep = { cursor?: string; started: number; minute: number };
 async function claimPage<T>(name: string, limit: number,
-  list: (after?: string) => Promise<T[]>, key: (row: T) => string): Promise<T[]> {
+  list: (after: string | undefined, take: number) => Promise<T[]>, key: (row: T) => string): Promise<T[]> {
   const store = await cacheStore<Sweep>("billing-sweeps");
   return await tryWithProvisionLock(`billing:sweep:${name}`, async () => {
     const previous = await store.get(name);
     const minute = Math.floor(Date.now() / 60_000);
     // A small installation should still be checked only every five minutes.
     if (previous && (previous.minute === minute || (!previous.cursor && minute < previous.started + 5))) return [];
-    const rows = await list(previous?.cursor);
-    const cursor = rows.length === limit ? key(rows[limit - 1]!) : undefined;
+    // Look ahead one row so an exact multiple never costs an empty tick.
+    const rows = await list(previous?.cursor, limit + 1);
+    const cursor = rows.length > limit ? key(rows[limit - 1]!) : undefined;
     await store.set(name, { cursor, started: previous?.cursor ? previous.started : minute, minute }, 3600);
-    return rows;
+    return rows.slice(0, limit);
   }) ?? [];
 }
 
@@ -51,8 +52,8 @@ export async function runEntitlementReconcile(): Promise<ReconcileStats> {
   // Keyset pagination reaches every server instead of repeating the first batch.
   const { id, organizationId, namespace } = schema.cloudWorkspace;
   const workspaces = await claimPage("workspaces", WORKSPACE_BATCH,
-    after => db.select({ id, organizationId }).from(schema.cloudWorkspace)
-      .where(and(isNotNull(namespace), after ? gt(id, after) : undefined)).orderBy(asc(id)).limit(WORKSPACE_BATCH),
+    (after, take) => db.select({ id, organizationId }).from(schema.cloudWorkspace)
+      .where(and(isNotNull(namespace), after ? gt(id, after) : undefined)).orderBy(asc(id)).limit(take),
     row => row.id);
   for (const workspace of workspaces) {
     stats.scanned += 1;
@@ -92,7 +93,7 @@ export async function scheduleBillingAnniversary(): Promise<void> {
     onTick: async () => {
       const { syncManagementBilling } = await import("./management.service");
       const rows = await claimPage("management", MANAGEMENT_BATCH,
-        after => repos.managementBilling.listReady(after, MANAGEMENT_BATCH), row => row.organizationId);
+        (after, take) => repos.managementBilling.listReady(after, take), row => row.organizationId);
       for (const row of rows) {
         try { await syncManagementBilling(row.organizationId); }
         catch (error) { observeCaughtError(error, "platform/engine/modules/billing/billing-anniversary.cron"); }
