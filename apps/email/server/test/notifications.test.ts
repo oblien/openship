@@ -174,6 +174,7 @@ it('checks placement at setup and delivery and blocks unsupported targets before
   bindHostedSending(sharedHosting);
   expect((await a.api.list()).allowsWebhook).toBe(false);
   await expect(a.add(webhook)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+  expect(opened).toBe(1);
   for (const webhookUrl of [
     'https://hooks.slack.com.evil.test/services/T/B/X',
     'https://hooks.slack.com/services/../bad',
@@ -330,11 +331,17 @@ it('backs off transient inbox failures separately and pauses after five failed d
   expect(calls).toHaveLength(6);
 });
 
-it('requires a pinned IMAP backend for hosted grants even if the guessed hostname matches', async () => {
+it.each([
+  ['missing', undefined, 993],
+  ['different host', 'mail.other.test', 993],
+  ['different port', 'mail.example.test', 1993],
+] as const)('stops hosted alerts when the pinned IMAP server changes (%s)', async (_, host, port) => {
   const a = account();
-  await a.add();
-  bindHostedSending(sharedHosting);
-  env.DEFAULT_IMAP_HOST = undefined;
+  bindHostedSending(namespace, true);
+  await a.add(webhook);
+  env.DEFAULT_IMAP_HOST = host;
+  env.DEFAULT_IMAP_PORT = port;
+  expect((await a.api.list()).allowsWebhook).toBe(false);
   nextUid++;
   await runNotificationPass(now());
   expect(rows()[0]).toMatchObject({ credentials: null, nextAt: null, issue: 'unavailable' });

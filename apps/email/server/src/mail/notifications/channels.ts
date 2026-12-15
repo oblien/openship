@@ -1,11 +1,11 @@
 import { TRPCError } from '@trpc/server';
-import { and, eq, min } from 'drizzle-orm';
+import { and, count, eq, min } from 'drizzle-orm';
 import { z } from 'zod';
 import { db, schema } from '../../db';
 import { decryptSecret, encryptSecret } from '../../lib/crypto';
 import { withImap } from '../../lib/imap';
 import { env } from '../../env';
-import { mailHostingPlacement } from '../sending-settings';
+import { isPinnedImapHost, mailHostingPlacement } from '../sending-settings';
 import { defaultMailHosts } from '../../lib/session';
 import { mailboxAuth, mailboxCredentials, mailboxId, type MailboxCredentials } from '../identity';
 import { allowsWebhook, deliver, destination } from './delivery';
@@ -47,8 +47,8 @@ export function readGrant(row: Channel) {
 }
 
 function currentHost(mailbox: MailboxCredentials) {
-  if (!env.DEFAULT_IMAP_HOST && (env.sendingAdminToken || mailHostingPlacement() !== 'standalone'))
-    return false;
+  if (env.DEFAULT_IMAP_HOST) return isPinnedImapHost(mailbox.imapHost, mailbox.imapPort);
+  if (env.sendingAdminToken || mailHostingPlacement() !== 'standalone') return false;
   const { imapHost, imapPort } = defaultMailHosts(mailbox.email);
   return imapHost.toLowerCase() === mailbox.imapHost.toLowerCase() && imapPort === mailbox.imapPort;
 }
@@ -115,8 +115,6 @@ async function startAtInbox(mailbox: MailboxCredentials) {
 }
 
 async function sendTest(mailbox: MailboxCredentials, config: Configuration) {
-  if (config.destination.kind === 'webhook' && !allowsWebhook(mailbox))
-    throw new TRPCError({ code: 'FORBIDDEN', message: 'Custom webhooks are unavailable for this mailbox.' });
   try {
     await deliver(mailbox, config.destination);
   } catch {
@@ -143,19 +141,22 @@ function grant(key: Key, mailbox: MailboxCredentials) {
 }
 
 export async function connect(mailbox: MailboxCredentials, config: Configuration) {
+  if (config.destination.kind === 'webhook' && !allowsWebhook(mailbox))
+    throw new TRPCError({ code: 'FORBIDDEN', message: 'Custom webhooks are unavailable for this mailbox.' });
   const key = { mailboxId: mailboxId(mailbox), id: crypto.randomUUID() };
   const condition = eq(channels.mailboxId, key.mailboxId);
-  const checkLimit = (count: number) => {
-    if (count >= maxChannels)
+  const checkLimit = (connection: Pick<typeof db, 'select'>) => {
+    const { used } = connection.select({ used: count() }).from(channels).where(condition).get()!;
+    if (used >= maxChannels)
       throw new TRPCError({ code: 'CONFLICT', message: 'Remove a channel before adding another.' });
   };
-  checkLimit(db.select({ id: channels.id }).from(channels).where(condition).all().length);
+  checkLimit(db);
   const cursor = await startAtInbox(mailbox);
   await sendTest(mailbox, config);
   db.transaction(
     (tx) => {
       // Parallel verifications cannot oversubscribe a single mailbox.
-      checkLimit(tx.select({ id: channels.id }).from(channels).where(condition).all().length);
+      checkLimit(tx);
       tx.insert(channels)
         .values({
           ...key,

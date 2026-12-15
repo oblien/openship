@@ -11,7 +11,7 @@ import {
   webhookHeaders,
 } from '../../lib/notification-channels';
 import { safeUrl } from '../agent-origin';
-import { mailHostingPlacement } from '../sending-settings';
+import { isPinnedImapHost, mailHostingPlacement } from '../sending-settings';
 import type { MailboxIdentity } from '../identity';
 
 function publicWebhook(value: string) {
@@ -53,11 +53,7 @@ export type Destination = z.infer<typeof destination>;
 export function allowsWebhook(mailbox: MailboxIdentity) {
   const placement = mailHostingPlacement();
   if (placement === 'standalone') return !env.sendingAdminToken;
-  return (
-    placement === 'dedicated' &&
-    mailbox.imapHost.toLowerCase() === env.DEFAULT_IMAP_HOST?.toLowerCase() &&
-    mailbox.imapPort === env.DEFAULT_IMAP_PORT
-  );
+  return placement === 'dedicated' && isPinnedImapHost(mailbox.imapHost, mailbox.imapPort);
 }
 
 type Alert = { id: string; count: number; at: number };
