@@ -234,9 +234,9 @@ export async function resolveRestorePlan(targetDeploymentId: string): Promise<{
     const { resolveServicePipelineMode } = await import("../build-pipeline");
     const replay = restoreSnapshot(frozen, plan);
     freezeResolvedServicePipeline(replay, await resolveServicePipelineMode(project, replay));
-    if (snapshotNeedsGitSource(replay)) {
-      if (!target.commitSha?.trim()) return { target, project, plan: missingRestoreCommit };
-      plan.needsRepository = true;
+    plan.needsRepository = snapshotNeedsGitSource(replay);
+    if (plan.needsRepository && !target.commitSha?.trim()) {
+      return { target, project, plan: missingRestoreCommit };
     }
   }
 

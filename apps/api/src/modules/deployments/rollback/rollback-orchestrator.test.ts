@@ -483,6 +483,8 @@ describe("mixed Compose rollback", () => {
 
   it("rebuilds only from the recorded commit and retains the surviving pin", async () => {
     h.target!.commitSha = "a".repeat(40);
+    const { plan } = await resolveRestorePlan("dep-target");
+    expect(planNeedsRepository(plan)).toBe(true);
     await rollback(ctx, "dep-target");
     const [, request] = h.triggerDeployment.mock.calls[0] as [unknown, TriggerRequest];
     expect(request.commitSha).toBe(h.target!.commitSha);
@@ -499,6 +501,8 @@ describe("mixed Compose rollback", () => {
     (h.target!.meta as Record<string, unknown>).composeServices = [
       { name: "web", build: "./web" }, { name: "worker", ...config },
     ];
+    const { plan } = await resolveRestorePlan("dep-target");
+    expect(planNeedsRepository(plan)).toBe(false);
     await rollback(ctx, "dep-target");
     const [, request] = h.triggerDeployment.mock.calls[0] as [unknown, TriggerRequest];
     expect(request.commitSha).toBeUndefined();
