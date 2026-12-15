@@ -244,9 +244,7 @@ async function enableLiveProject(p: ProjectRow, organizationId: string) {
     await assertCloudRuntimeLimits(organizationId, runtime, computeIds.map(containerId => ({
       containerId, allocatedResources: serviceRows.find(row => row.containerId === containerId)?.allocatedResources,
     })), p.workspaceId ?? null, p.serverId);
-    for (const containerId of containerIds) {
-      await startOne(runtime, containerId);
-    }
+    await toggleContainers(runtime, containerIds, "start");
   });
   // Cleared AFTER the start succeeded — the mirror of disableProject's ordering.
   // Clearing first would tell the health watch to expect a container that hasn't
@@ -328,9 +326,7 @@ async function disableLiveProject(p: ProjectRow) {
       await stopEdgeServing(p, dep);
     } else {
       await withDeploymentRuntime(dep, async (runtime) => {
-        for (const containerId of containerIds) {
-          await stopOne(runtime, containerId);
-        }
+        await toggleContainers(runtime, containerIds, "stop");
       });
     }
   } catch (err) {
@@ -347,25 +343,65 @@ async function disableLiveProject(p: ProjectRow) {
   return { success: true, message: "Project disabled" };
 }
 
-/** Stop one container, treating "already stopped" and "already gone" as done.
- *  Everything else — above all an unreachable host — propagates. */
-async function stopOne(runtime: RuntimeAdapter, containerId: string): Promise<void> {
+type ToggleAction = "start" | "stop";
+
+async function toggleOne(runtime: RuntimeAdapter, id: string, action: ToggleAction): Promise<boolean> {
   try {
-    await runtime.stop(containerId);
+    await runtime[action](id);
+    return true;
   } catch (err) {
-    if (isAlreadyInState(err) || isAbsent(err)) return;
+    if (isAlreadyInState(err) || (action === "stop" && isAbsent(err))) return false;
     throw err;
   }
 }
 
-/** Start one container, treating "already running" as done. An ABSENT container
- *  is a real failure here — unlike a stop, there is nothing to converge on. */
-async function startOne(runtime: RuntimeAdapter, containerId: string): Promise<void> {
+async function toggleStatus(runtime: RuntimeAdapter, id: string) {
+  const { status } = await runtime.getContainerInfo(id);
+  // An unhealthy Docker container still has a running process.
+  if (status === "failed" && runtime.supports("stabilityProbe") && runtime.sampleStability) {
+    const { state } = await runtime.sampleStability(id);
+    if (state === "running") return "running";
+  }
+  return status;
+}
+
+/** The project lock and runtime stay held through recovery. Only reverse
+ * transitions from a known prior state, including a lost acknowledgement. */
+async function toggleContainers(runtime: RuntimeAdapter, ids: string[], action: ToggleAction) {
+  const inspect = ids.length > 1 && runtime.supports("containerInfo");
+  const original = action === "start" ? "stopped" : "running";
+  const desired = action === "start" ? "running" : "stopped";
+  const candidates: string[] = [];
   try {
-    await runtime.start(containerId);
-  } catch (err) {
-    if (isAlreadyInState(err)) return;
-    throw err;
+    for (const id of ids) {
+      const track = inspect && !isArtifactRef(id) && (await toggleStatus(runtime, id)) === original;
+      if (track) candidates.push(id);
+      const changed = await toggleOne(runtime, id, action);
+      if (track && !changed) candidates.pop();
+    }
+  } catch (error) {
+    const unresolved: string[] = [];
+    for (const id of candidates.reverse()) {
+      try {
+        const status = await toggleStatus(runtime, id);
+        if (status === original) continue;
+        if (status !== desired) {
+          unresolved.push(id);
+          continue;
+        }
+        await toggleOne(runtime, id, action === "start" ? "stop" : "start");
+      } catch (recoveryError) {
+        observeCaughtError(recoveryError, "platform/engine/modules/projects/project-runtime.service");
+        unresolved.push(id);
+      }
+    }
+    if (unresolved.length) {
+      throw new Error(
+        `${safeErrorMessage(error)} Could not confirm recovery of containers: ${unresolved.join(", ")}.`,
+        { cause: error },
+      );
+    }
+    throw error;
   }
 }
 
