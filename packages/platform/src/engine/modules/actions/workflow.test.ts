@@ -28,6 +28,46 @@ jobs:
       - run: echo done
 `;
 
+describe("Actions schedule spacing", () => {
+  function scheduled(cron: string) {
+    return source.replace(
+      "on: [push, workflow_dispatch]",
+      `on:\n  schedule:\n    - cron: '${cron}'`,
+    );
+  }
+
+  it.each([
+    "0,58 9 * * *",
+    "0,58 9,11 * * *",
+    "0,58 0,23 * * MON",
+    "0,58 0,23 1,31 JAN *",
+    "0,55 * * * *",
+    "5,10 9 * * *",
+    // Day 31 never occurs in April or June, so the 9/10 hour pair never runs.
+    "0,58 9,10 31 4,6 *",
+  ])("accepts %s with at least five minutes between runs", async (cron) => {
+    await expect(parseActionWorkflow(scheduled(cron))).resolves.toBeDefined();
+  });
+
+  it.each([
+    "0,58 9,10 * * *",
+    "0,58 0,23 * * *",
+    "0,58 0,23 * * SUN,MON",
+    "0,58 0,23 1,31 DEC,JAN *",
+    "0,58 0,23 28,29 FEB *",
+    "0,58 0,23 1 * MON",
+    "5,9 9 * * *",
+  ])("rejects %s with runs less than five minutes apart", async (cron) => {
+    await expect(parseActionWorkflow(scheduled(cron))).rejects.toThrow("at least five minutes");
+  });
+
+  it("leaves GitHub schedule spacing to GitHub", async () => {
+    await expect(
+      parseActionWorkflow(scheduled("* * * * *"), undefined, "github"),
+    ).resolves.toBeDefined();
+  });
+});
+
 describe("Actions workflow planning", () => {
   it("validates GitHub YAML and preserves dependencies/matrix definitions", async () => {
     const plan = await parseActionWorkflow(source);
