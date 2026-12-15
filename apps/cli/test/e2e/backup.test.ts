@@ -37,6 +37,66 @@ describe("backup commands through named SDK operations", () => {
     expect(fetchStub.calls).toHaveLength(0);
   });
 
+  it.each([
+    ["succeeded", "failed", 1],
+    ["succeeded", "cancelled", 1],
+    ["succeeded", "server_error", 1],
+    ["succeeded", "queued", 1],
+    ["failed", "succeeded", 1],
+    ["succeeded", "succeeded", 0],
+  ] as const)("follows both policy runs when they report %s and %s", async (first, second, code) => {
+    fetchStub = stubFetch(request => {
+      if (request.method === "POST") {
+        return { json: { data: { runId: "alpha", runIds: ["alpha", "beta"] } } };
+      }
+      const status = request.url.includes("/alpha/") ? first : second;
+      const event = status === "queued" ? { type: "snapshot", run: { status } } : { type: "complete", status };
+      return new Response(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`, {
+        headers: { "Content-Type": "text/event-stream" },
+      });
+    });
+    setJsonMode(true);
+    const result = await runCommand(backupCommand, ["policy", "run", "project-a", "--follow"]);
+    expect(result.code).toBe(code);
+    expect(fetchStub.calls.slice(1).map(call => call.url)).toEqual([
+      "http://api.test/api/backup-runs/alpha/stream",
+      "http://api.test/api/backup-runs/beta/stream",
+    ]);
+    const events = result.out.trim().split("\n").map(line => JSON.parse(line));
+    expect(events.map(event => event.runId)).toEqual(["alpha", "beta"]);
+    if (code === 1) expect(result.err).toContain(first === "failed" ? "alpha" : "beta");
+  });
+
+  it("reports a broken stream and still follows each remaining run once", async () => {
+    fetchStub = stubFetch(request => {
+      if (request.method === "POST") {
+        return { json: { data: { runId: "alpha", runIds: ["alpha", "beta", "beta"] } } };
+      }
+      if (request.url.includes("/alpha/")) return new Response("offline", { status: 404 });
+      return new Response('event: complete\ndata: {"type":"complete","status":"succeeded"}\n\n', {
+        headers: { "Content-Type": "text/event-stream" },
+      });
+    });
+    setJsonMode(true);
+    const result = await runCommand(backupCommand, ["policy", "run", "project-a", "--follow"]);
+    expect(result.code).toBe(1);
+    expect(result.err).toContain("alpha");
+    expect(JSON.parse(result.out)).toMatchObject({ runId: "beta", status: "succeeded" });
+    expect(fetchStub.calls).toHaveLength(3);
+  });
+
+  it("keeps single-run follow output for older servers without runIds", async () => {
+    fetchStub = stubFetch(request => request.method === "POST"
+      ? { json: { data: { runId: "alpha" } } }
+      : new Response('event: complete\ndata: {"type":"complete","status":"succeeded"}\n\n', {
+        headers: { "Content-Type": "text/event-stream" },
+      }));
+    setJsonMode(true);
+    const result = await runCommand(backupCommand, ["policy", "run", "project-a", "--follow"]);
+    expect(result.code).toBe(0);
+    expect(JSON.parse(result.out)).toEqual({ type: "complete", status: "succeeded" });
+  });
+
   it("stops following preparation at prepared and closes the stream", async () => {
     const cancelled = vi.fn();
     fetchStub = stubFetch(request => request.method === "POST"
