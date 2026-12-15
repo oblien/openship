@@ -4336,7 +4336,7 @@
       "services": [
         {
           "name": "webmail",
-          "image": "ghcr.io/oblien/openship-webmail:2.1.1",
+          "image": "ghcr.io/oblien/openship-webmail:latest",
           "secretEnv": [
             "OPENSHIP_SENDING_KEY"
           ],
