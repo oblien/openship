@@ -76,6 +76,7 @@ import { projectRepository, hasProjectRepository, assertProjectRepositoryAccess 
 import { resolveSmartRoute } from "./smart-route";
 import type { SecurityUpdateApproval } from "../updates/security-refresh-guard";
 import { assertRestoreSource } from "./rollback/restore-plan";
+import { composeCouldHaveChanged } from "./compose/path";
 import { freezeResolvedServicePipeline } from "./compose/project-services";
 import { snapshotNeedsGitSource, snapshotNeedsProjectSource, withoutPinnedArtifacts, strictRefreshImages } from "./pinned-artifacts";
 import { deploymentWorkload, projectToClass, snapshotToClass } from "./deployment-class";
@@ -939,37 +940,6 @@ function sameComposeSource(a: DeployableService[], b: DeployableService[]): bool
   });
 }
 
-/**
- * Re-parse the project's current docker-compose source and 3-way reconcile it against the
- * stored service rows (repos.service.reconcileFromCompose): source-owned fields
- * follow the repo while explicit service overrides are preserved. Declared or
- * previously imported Compose sources must remain valid before deployment.
- * Independently attached services do not require Compose in an app's repository.
- * GitHub and local-path sources converge on
- * resolveProjectInfo, so deploy has one parser and one 3-way merge policy.
- *
- * `changedPaths` (webhook only) is an optimization: when we have a definite,
- * non-empty changed-file list that does NOT include a compose file, skip drift
- * scans for an already-materialized project. Bootstrap always scans once: an
- * optimization must not leave a declared compose project with zero services.
- * When the list is absent (manual redeploy) or empty, reconcile runs to be safe.
- * Image-only Compose rows also always refresh: old rows cannot prove whether
- * their stored string was authored literally or produced by missing interpolation.
- */
-const COMPOSE_PATH_RE = /(^|\/)(docker-compose|compose)\.ya?ml$/i;
-function composeCouldHaveChanged(project: Project, changedPaths: string[]): boolean {
-  const declared = project.composePath?.trim().replace(/^\.\//, "").replace(/\/$/, "");
-  return changedPaths.some((rawPath) => {
-    const changed = rawPath.replace(/^\.\//, "");
-    // openship.json can itself declare the complete native service set and its
-    // buildArgs, so it is a Compose-source change even when no YAML changed.
-    if (/(^|\/)openship\.json$/i.test(changed)) return true;
-    if (COMPOSE_PATH_RE.test(changed)) return true;
-    if (!declared) return false;
-    return changed === declared || changed.startsWith(`${declared}/`);
-  });
-}
-
 /** A stored baseline written before a newly modeled compose field existed must
  * be normalized once even when the triggering push only changed application
  * code. `buildArgs` is the version marker here: every current `toComposeSpec`
@@ -994,6 +964,23 @@ function composeRowsNeedBaselineUpgrade(
   });
 }
 
+/**
+ * Re-parse the project's current docker-compose source and 3-way reconcile it against the
+ * stored service rows (repos.service.reconcileFromCompose): source-owned fields
+ * follow the repo while explicit service overrides are preserved. Declared or
+ * previously imported Compose sources must remain valid before deployment.
+ * Independently attached services do not require Compose in an app's repository.
+ * GitHub and local-path sources converge on
+ * resolveProjectInfo, so deploy has one parser and one 3-way merge policy.
+ *
+ * `changedPaths` (webhook only) is an optimization: when we have a definite,
+ * non-empty changed-file list that does NOT include a compose file, skip drift
+ * scans for an already-materialized project. Bootstrap always scans once: an
+ * optimization must not leave a declared compose project with zero services.
+ * When the list is absent (manual redeploy) or empty, reconcile runs to be safe.
+ * Image-only Compose rows also always refresh: old rows cannot prove whether
+ * their stored string was authored literally or produced by missing interpolation.
+ */
 async function reconcileComposeSource(
   ctx: RequestContext,
   project: Project,
@@ -1038,7 +1025,7 @@ async function reconcileComposeSource(
       options.changedPaths &&
       options.changedPaths.length > 0 &&
       !needsSourceRefresh &&
-      !composeCouldHaveChanged(project, options.changedPaths)
+      !composeCouldHaveChanged(project.composePath, options.changedPaths)
     ) {
       return; // this push didn't touch the compose file → no drift possible
     }

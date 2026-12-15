@@ -17,7 +17,7 @@
 import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
 import { findActiveDeployment } from "@repo/platform/engine/lib/active-deployment";
 import { repos, restoreSubgraph, PkCollisionError, type Service } from "@repo/db";
-import { DEFAULT_GIT_PROVIDER, slugify, safeErrorMessage, mergeAdvanced, looksLikeSecretKey, ValidationError } from "@repo/core";
+import { COMPOSE_FILES, DEFAULT_GIT_PROVIDER, slugify, safeErrorMessage, mergeAdvanced, looksLikeSecretKey, ValidationError } from "@repo/core";
 import { buildNetworkAliases, type ContainerInfo, type ContainerStatus } from "@repo/adapters";
 import { serviceAliasExtras } from "../../lib/deployable-service";
 import { COMPOSE_SENTINEL } from "../../lib/container-ref";
@@ -54,14 +54,6 @@ type ParsedComposeList = Parameters<typeof repos.service.syncFromCompose>[1];
 /** Openship deployment id shape — validated before trusting a server label as a PK. */
 const DEPLOYMENT_ID_RE = /^dep_[A-Za-z0-9]+$/;
 
-/** Compose file names to probe in a linked repo (mirrors prepare.service COMPOSE_FILES). */
-const REPO_COMPOSE_FILES = [
-  "docker-compose.yml",
-  "docker-compose.yaml",
-  "compose.yml",
-  "compose.yaml",
-];
-
 /** Compose-service shape returned to the migrate wizard's mapping step. Carries
  *  enough to render a full native service card (env + deps), so a repo service
  *  with no running container (e.g. `redis`) is a first-class, editable unit. */
@@ -91,7 +83,7 @@ export async function parseRepoCompose(
   // as service overrides, hiding later rotations in the project store. A bare
   // `${VAR}` without an inline default resolves to "" and defers to that store.
   const repository = gitRepository(ctx, { provider, namespace: owner, name: repo });
-  for (const file of REPO_COMPOSE_FILES) {
+  for (const file of COMPOSE_FILES) {
     let content: string | null = null;
     try {
       const res = await repository.file(file, branch);

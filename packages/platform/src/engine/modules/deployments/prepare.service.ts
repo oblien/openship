@@ -67,6 +67,7 @@ import {
   type ComposeAdvanced,
   type WorkloadType,
   resolveTierResources,
+  COMPOSE_FILES,
   STACKS,
   resolveStackRoles,
   runtimeRoleDefinition,
@@ -75,7 +76,6 @@ import {
 import { env } from "../../config/index";
 import { createGitReader, type ProjectReader } from "./project-reader";
 import {
-  COMPOSE_FILES,
   ComposePathNotFoundError,
   parseDeclaredComposePath,
   type DeclaredComposeTarget,

@@ -1,12 +1,5 @@
-import { normalizeProjectRootDirectory } from "../../../lib/project-root-detector";
+import { COMPOSE_FILES, normalizeProjectRootDirectory } from "@repo/core";
 import { ComposeConfigurationError } from "../compose-configuration-error";
-
-export const COMPOSE_FILES = [
-  "docker-compose.yml",
-  "docker-compose.yaml",
-  "compose.yml",
-  "compose.yaml",
-] as const;
 
 /** Thrown when a declared `composePath` has no compose file behind it. */
 export class ComposePathNotFoundError extends ComposeConfigurationError {
@@ -50,4 +43,16 @@ export function parseDeclaredComposePath(composePath: string): DeclaredComposeTa
     return { directory: segments.slice(0, -1).join("/"), candidates: [basename] };
   }
   return { directory: normalized, candidates: [...COMPOSE_FILES] };
+}
+
+/** Match webhook paths using the same directory separators as the repository scan. */
+export function composeCouldHaveChanged(composePath: string | null | undefined, changedPaths: string[]): boolean {
+  const declared = normalizeProjectRootDirectory(composePath ?? undefined);
+  return changedPaths.some((rawPath) => {
+    const changed = normalizeProjectRootDirectory(rawPath);
+    // openship.json can declare the complete native service set and its build args.
+    const filename = changed.slice(changed.lastIndexOf("/") + 1).toLowerCase();
+    if (filename === "openship.json" || COMPOSE_FILES.some((name) => name === filename)) return true;
+    return !!declared && (changed === declared || changed.startsWith(`${declared}/`));
+  });
 }
