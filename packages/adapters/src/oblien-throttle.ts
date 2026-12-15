@@ -1,31 +1,53 @@
 import { setTimeout as sleep } from "node:timers/promises";
+import type { RequestOptions } from "oblien";
 
-// Retry-After permits seconds or an HTTP date. Never forward an arbitrary header.
+const MAX_RETRY_AFTER_SECONDS = 5;
+
+// Accept only whole seconds or a canonical HTTP date. Date.parse alone also
+// accepts partial dates and unrelated strings containing numbers.
 export function oblienRetryAfter(value: string | null) {
-  const delay = value === null ? NaN : /^\d+$/.test(value)
-    ? Number(value)
-    : /^[A-Za-z]{3}, /.test(value) ? Math.ceil((Date.parse(value) - Date.now()) / 1000) : NaN;
-  return Number.isSafeInteger(delay) && delay >= 0 && delay <= 86400 ? delay : undefined;
+  if (!value) return;
+  if (/^\d+$/.test(value)) {
+    const seconds = Number(value);
+    return seconds <= 86_400 ? seconds : undefined;
+  }
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime()) || date.toUTCString() !== value) return;
+  const seconds = Math.ceil((date.getTime() - Date.now()) / 1000);
+  return seconds >= 0 && seconds <= 86_400 ? seconds : undefined;
 }
 
-/** Retry one explicit gateway throttle inside the original deadline. Quotas,
- * ambiguous failures and other writes must retain their normal error handling. */
+type OblienRequest = Pick<RequestOptions, "method" | "path" | "signal"> & { headers?: Headers };
+
+function canReplay({ method, path, headers }: OblienRequest) {
+  if (method === "GET") return true;
+  // Only this SDK write has a provider-enforced tenant + message key.
+  return method === "POST" && /^\/mail\/[A-Za-z0-9_-]+\/messages$/.test(path)
+    && /^[!-~]{1,128}$/.test(headers?.get("Idempotency-Key") ?? "");
+}
+
+/** Both attempts and the wait share one deadline. Never replay a network
+ * failure, a quota refusal, or a response without an explicit gateway delay. */
 export async function withOblienThrottleRetry(
-  request: { method: string; path: string; headers?: Headers },
-  signal: AbortSignal,
-  attempt: () => Promise<{ response: Response; body: unknown }>,
+  request: OblienRequest,
+  timeoutMs: number,
+  attempt: (signal: AbortSignal) => Promise<{ response: Response; body: unknown }>,
 ) {
-  const result = await attempt();
-  if (result.response.status !== 429) return result;
+  const deadline = performance.now() + timeoutMs;
+  const timeout = AbortSignal.timeout(timeoutMs);
+  const signal = request.signal ? AbortSignal.any([request.signal, timeout]) : timeout;
+  signal.throwIfAborted();
+  const replayable = canReplay(request);
+  const result = await attempt(signal);
+  if (!replayable || result.response.status !== 429) return result;
   const error = result.body as { code?: unknown; error?: unknown } | null;
   if ((error?.code ?? error?.error) !== "rate_limit") return result;
-  const keyedMail = request.method === "POST" && /^\/mail\/[^/]+\/messages$/.test(request.path)
-    && request.headers?.get("Idempotency-Key");
-  if (request.method !== "GET" && !keyedMail) return result;
 
   const seconds = oblienRetryAfter(result.response.headers.get("Retry-After"));
-  if (seconds === undefined || seconds > 5) return result;
-  await sleep(seconds * 1000 + 50 + Math.floor(Math.random() * 200), undefined, { signal });
+  if (seconds === undefined || seconds > MAX_RETRY_AFTER_SECONDS) return result;
+  const delayMs = seconds * 1000 + 50 + Math.floor(Math.random() * 200);
+  if (performance.now() + delayMs >= deadline) return result;
+  await sleep(delayMs, undefined, { signal });
   signal.throwIfAborted();
-  return attempt();
+  return performance.now() < deadline ? attempt(signal) : result;
 }

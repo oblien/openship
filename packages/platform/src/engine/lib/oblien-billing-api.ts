@@ -332,7 +332,7 @@ export class OblienBillingApi {
     return withDiagnosticSpan({ kind: "operation", component: "oblien-billing", operation: "oblien.billing", method: input.method }, () => this.requestBilling<T>(input), { kind: "client" });
   }
 
-  private async requestBilling<T>({ method, path, body, query }: Parameters<Oblien["_http"]["request"]>[0]): Promise<T> {
+  private async requestBilling<T>({ method, path, body, query, signal }: Parameters<Oblien["_http"]["request"]>[0]): Promise<T> {
     const meteredPricing = method === "GET" && path === "/pricing/calculator";
     if (!path.startsWith("/billing/") && !meteredPricing) throw new Error("Billing transport only accepts billing routes");
     const url = oblienApiUrl(oblienApiBaseUrl(this.baseUrl), path);
@@ -354,16 +354,17 @@ export class OblienBillingApi {
     let response: Response;
     let payload: unknown;
     try {
-      const signal = AbortSignal.timeout(this.options.timeoutMs ?? 15_000);
-      ({ response, body: payload } = await withOblienThrottleRetry({ method, path }, signal, async () => {
+      const timeoutMs = this.options.timeoutMs ?? 15_000;
+      ({ response, body: payload } = await withOblienThrottleRetry({ method, path, signal }, timeoutMs, async (attemptSignal) => {
         const response = await this.fetcher(url.toString(), {
-          method, headers, ...(body === undefined ? {} : { body: JSON.stringify(body) }), signal,
+          method, headers, ...(body === undefined ? {} : { body: JSON.stringify(body) }), signal: attemptSignal,
           // A redirect must never carry the reseller's credentials to another host.
           redirect: "error",
         });
         return { response, body: await response.json() };
       }));
     } catch (diagnosticFailure) {
+      signal?.throwIfAborted();
       observeCaughtError(diagnosticFailure, "platform/engine/lib/oblien-billing-api");
       throw new AppError("Cloud billing is temporarily unavailable. Please retry.", 503, "OBLIEN_BILLING_UNAVAILABLE");
     }

@@ -263,12 +263,13 @@ export class Oblien extends OblienSdk {
       return response;
     }, signal);
     this._http.request = async <T>(request: RequestOptions): Promise<T> => withDiagnosticSpan({ kind: "operation", component: "oblien", operation: "oblien.request", method: request.method }, async () => {
-      request.signal?.throwIfAborted();
-      const url = oblienApiUrl(base, request.path);
+      const { method, path, signal: callerSignal } = request;
+      callerSignal?.throwIfAborted();
+      const url = oblienApiUrl(base, path);
       if (url.origin !== base.origin || url.username || url.password) throw new Error("Oblien request escaped its API origin");
       const renewal = ensureAuth();
       if (renewal) await renewal;
-      request.signal?.throwIfAborted();
+      callerSignal?.throwIfAborted();
       for (const [key, value] of Object.entries(request.query ?? {})) if (value !== undefined) url.searchParams.set(key, String(value));
       const headers = new Headers(request.headers);
       const parent = diagnosticTraceparent();
@@ -277,26 +278,29 @@ export class Oblien extends OblienSdk {
       headers.set("Accept", "application/json");
       headers.set("Content-Type", "application/json");
       for (const [key, value] of auth) headers.set(key, value);
-      const waitingCreate = request.method === "POST" && /^\/vms\/?$/.test(request.path) &&
+      const waitingCreate = method === "POST" && /^\/vms\/?$/.test(path) &&
         (request.body as { wait_ready?: boolean } | undefined)?.wait_ready !== false;
       let response: Response;
       let body: unknown;
       try {
-        const timeout = AbortSignal.timeout(waitingCreate ? 600_000 : 60_000);
-        const signal = request.signal ? AbortSignal.any([request.signal, timeout]) : timeout;
-        const init = { method: request.method, headers, signal, redirect: "error" as const,
+        const init = { method, headers, redirect: "error" as const,
           ...(request.body === undefined ? {} : { body: JSON.stringify(request.body) }) };
-        ({ response, body } = await withOblienThrottleRetry({ ...request, headers }, signal, async () => {
-          const response = await fetch(url, init);
-          const body = response.status === 204 ? { success: true } : await response.json().catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "adapters/oblien"); return null; });
+        const timeoutMs = waitingCreate ? 600_000 : 60_000;
+        const operation = { method, path, headers, signal: callerSignal };
+        ({ response, body } = await withOblienThrottleRetry(operation, timeoutMs, async (signal) => {
+          const response = await fetch(url, { ...init, signal });
+          const body = response.status === 204 ? { success: true } : await response.json().catch((error) => {
+            observeCaughtError(error, "adapters/oblien");
+            return null;
+          });
           return { response, body };
         }));
       } catch (diagnosticFailure) {
         observeCaughtError(diagnosticFailure, "adapters/oblien");
-        request.signal?.throwIfAborted();
+        callerSignal?.throwIfAborted();
         throw new OblienError("Oblien is temporarily unreachable. Retry the operation.", 503, "OBLIEN_UNAVAILABLE");
       }
-      request.signal?.throwIfAborted();
+      callerSignal?.throwIfAborted();
       if (!response.ok) {
         if (response.status === 401) await invalidateRejectedToken(headers.get("Authorization"));
         throw providerError(response.status, body, response.headers.get("Retry-After"));

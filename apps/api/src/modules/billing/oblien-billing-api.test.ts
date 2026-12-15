@@ -42,6 +42,13 @@ describe("Oblien billing SDK and transport contract", () => {
     await expect(api.cancelSubscription("os-one")).rejects.toMatchObject({ statusCode: 429 });
     expect(fetcher).toHaveBeenCalledTimes(3);
   });
+  it("preserves the initial throttle when Retry-After cannot fit the billing deadline", async () => {
+    const fetcher = vi.fn<typeof fetch>(async () =>
+      Response.json({ error: "rate_limit" }, { status: 429, headers: { "Retry-After": "1" } }));
+    const api = new OblienBillingApi({ clientId: "test-id", clientSecret: "test-secret", fetch: fetcher, timeoutMs: 100 });
+    await expect(api.getSubscription("os-one")).rejects.toMatchObject({ statusCode: 429 });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
   it.each([
     ["affiliate_payout_destination_required", 400, "Add a payout account before requesting a payout."],
     ["affiliate_payout_destination_changed", 409, "Your payout account changed. Review it before trying again."],
