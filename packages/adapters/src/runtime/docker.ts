@@ -4817,21 +4817,25 @@ OPENSHIP_BASES_PY`, { timeout: 5_000 });
     }
   }
 
-  async stop(containerId: string): Promise<void> {
+  /** Cloud overrides this inspection to check ownership on the same result. */
+  protected async inspectStopTarget(containerId: string) {
     await this.assertContainerAccess(containerId);
-    const container = this.docker.getContainer(containerId);
-    // Singleton handover stops through here and keeps the container. Read the
-    // grace first so the client wait can cover it. A missing container is
-    // already stopped; any other inspect failure is observed and still attempts
-    // the stop, with the finite fallback, instead of leaving a live process running.
-    let graceSeconds: number | undefined;
     try {
-      graceSeconds = containerStopGraceSeconds(await container.inspect());
+      return await this.docker.getContainer(containerId).inspect();
     } catch (error) {
-      if (isDockerNotFoundError(error)) return;
+      if (isDockerNotFoundError(error)) return null;
+      // Operator-owned Docker hosts can still attempt the stop without grace metadata.
       observeCaughtError(error, "adapters/runtime/docker");
+      return undefined;
     }
-    await gracefulStopBeforeRemoval(container, undefined, graceSeconds);
+  }
+
+  async stop(containerId: string): Promise<void> {
+    const inspected = await this.inspectStopTarget(containerId);
+    if (inspected === null) return;
+    // Pin the ID from inspection in case a name is reassigned during handover.
+    const container = this.docker.getContainer(inspected?.Id ?? containerId);
+    await gracefulStopBeforeRemoval(container, undefined, inspected && containerStopGraceSeconds(inspected));
   }
 
   async start(containerId: string): Promise<void> {
