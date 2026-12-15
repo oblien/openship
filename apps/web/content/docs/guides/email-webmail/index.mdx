@@ -55,6 +55,28 @@ for it and discard its background mailbox credentials. Resuming starts with new 
 Use **Manage** to change filters, send a test or remove the channel. Reconnect after a mailbox
 password change. Server administrators manage their own rules separately under **Emails → Notifications**.
 
+## Sync your mailbox with HubSpot
+
+If your Webmail administrator has enabled HubSpot, open **Settings → Notifications → HubSpot**.
+Each mailbox can connect one HubSpot account. The connection counts toward the five-channel limit.
+
+1. Choose what to sync. By default, Webmail logs incoming mail and creates missing contacts.
+   Turn off **Create missing contacts** to log mail only for existing contacts.
+2. Optionally log replies saved in **Sent** or open a support ticket for each new incoming thread.
+   Use **Message filters** to match a contact email, text in the subject, or both.
+3. Choose **Continue to HubSpot** and authorize the app. Back in Webmail, review the account,
+   ticket stage and shared fields. Select **Enable sync** to start with new messages.
+
+HubSpot receives the mailbox address, the sender or first direct reply recipient, the time and
+the direction. Subject, plain text and files are off by default. Text includes quoted replies and
+is limited to 32,000 characters. Webmail uploads up to ten private attachments per message,
+up to 2 MiB each and 5 MiB combined. It skips inline files. For messages over 8 MiB including
+encoding, it skips both text and attachments.
+
+Sync continues after sign-out. Pause or remove the channel to stop future sync. Records already
+in HubSpot stay there. Use **Manage** to change filters. To change the data you share, remove
+the channel and connect again.
+
 ## Set up your own mail server
 
 The remaining steps apply to Desktop and self-hosted instances.

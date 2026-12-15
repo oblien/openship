@@ -1,5 +1,5 @@
 import { TRPCError } from '@trpc/server';
-import { and, count, eq, min } from 'drizzle-orm';
+import { and, eq, min } from 'drizzle-orm';
 import { z } from 'zod';
 import { db, schema } from '../../db';
 import { decryptSecret, encryptSecret } from '../../lib/crypto';
@@ -9,6 +9,7 @@ import { isPinnedImapHost, mailHostingPlacement } from '../sending-settings';
 import { defaultMailHosts } from '../../lib/session';
 import { mailboxAuth, mailboxCredentials, mailboxId, type MailboxCredentials } from '../identity';
 import { allowsWebhook, deliver, destination } from './delivery';
+import { hubspot, publicHubSpot } from './hubspot';
 
 export const channels = schema.notificationChannel;
 export type Channel = typeof channels.$inferSelect;
@@ -20,7 +21,7 @@ export const preferences = z.strictObject({
   sender: z.email().max(254).toLowerCase().optional(),
   subject: z.string().trim().min(1).max(120).optional(),
 });
-const configuration = z.strictObject({ preferences, destination });
+const configuration = z.strictObject({ preferences, destination: z.union([destination, hubspot]) });
 type Configuration = z.infer<typeof configuration>;
 type Key = Pick<Channel, 'mailboxId' | 'id'>;
 export const owned = (key: Key) => and(eq(channels.mailboxId, key.mailboxId), eq(channels.id, key.id));
@@ -32,10 +33,21 @@ function configContext(key: Key, mailbox: MailboxCredentials) {
   return grantContext(key) + '/config/' + mailbox.password;
 }
 
+export function sealConfig(key: Key, mailbox: MailboxCredentials, config: Configuration) {
+  return encryptSecret(JSON.stringify(config), configContext(key, mailbox));
+}
+
 export function readConfig(row: Channel, mailbox: MailboxCredentials) {
   const config = configuration.parse(JSON.parse(decryptSecret(row.config, configContext(row, mailbox))));
   if (config.destination.kind === 'webhook' && !allowsWebhook(mailbox))
     throw new Error('Channel unavailable');
+  if (
+    config.destination.kind === 'hubspot' &&
+    (!env.MAIL_HUBSPOT_CLIENT_SECRET ||
+      !env.MAIL_PUBLIC_URL ||
+      config.destination.clientId !== env.MAIL_HUBSPOT_CLIENT_ID)
+  )
+    throw new Error('HubSpot app unavailable');
   return config;
 }
 
@@ -77,6 +89,7 @@ export function listChannels(mailbox: MailboxCredentials) {
           id: row.id,
           kind: config.destination.kind,
           preferences: config.preferences,
+          hubspot: config.destination.kind === 'hubspot' ? publicHubSpot(config.destination) : undefined,
           enabled: !!row.credentials,
           issue: row.issue,
           lastSentAt: row.lastSentAt,
@@ -94,7 +107,7 @@ function find(key: Key) {
   return row;
 }
 
-async function startAtInbox(mailbox: MailboxCredentials) {
+async function startAtInbox(mailbox: MailboxCredentials, target: Configuration['destination']) {
   try {
     if (!currentHost(mailbox)) throw new Error('Mailbox changed');
     return await withImap(
@@ -102,7 +115,16 @@ async function startAtInbox(mailbox: MailboxCredentials) {
       async (client) => {
         const inbox = await client.mailboxOpen('INBOX', { readOnly: true });
         if (!inbox.uidValidity || !inbox.uidNext) throw new Error('Missing inbox cursor');
-        return { uidValidity: String(inbox.uidValidity), nextUid: inbox.uidNext };
+        const cursor = { uidValidity: String(inbox.uidValidity), nextUid: inbox.uidNext };
+        if (target.kind === 'hubspot') {
+          delete target.progress;
+          if (target.options.logReplies) {
+            const sent = await client.mailboxOpen('Sent', { readOnly: true });
+            if (!sent.uidValidity || !sent.uidNext) throw new Error('Missing Sent cursor');
+            target.sent = { uidValidity: String(sent.uidValidity), nextUid: sent.uidNext };
+          }
+        }
+        return cursor;
       },
       { label: 'notification-setup', timeoutMs: 12_000 },
     );
@@ -115,6 +137,8 @@ async function startAtInbox(mailbox: MailboxCredentials) {
 }
 
 async function sendTest(mailbox: MailboxCredentials, config: Configuration) {
+  if (config.destination.kind === 'hubspot')
+    throw new TRPCError({ code: 'BAD_REQUEST', message: 'HubSpot does not send test alerts.' });
   try {
     await deliver(mailbox, config.destination);
   } catch {
@@ -146,13 +170,25 @@ export async function connect(mailbox: MailboxCredentials, config: Configuration
   const key = { mailboxId: mailboxId(mailbox), id: crypto.randomUUID() };
   const condition = eq(channels.mailboxId, key.mailboxId);
   const checkLimit = (connection: Pick<typeof db, 'select'>) => {
-    const { used } = connection.select({ used: count() }).from(channels).where(condition).get()!;
-    if (used >= maxChannels)
+    const rows = connection.select().from(channels).where(condition).all();
+    if (rows.length >= maxChannels)
       throw new TRPCError({ code: 'CONFLICT', message: 'Remove a channel before adding another.' });
+    if (config.destination.kind === 'hubspot') {
+      for (const row of rows) {
+        let existing;
+        try {
+          existing = readConfig(row, mailbox);
+        } catch {
+          continue;
+        }
+        if (existing.destination.kind === 'hubspot')
+          throw new TRPCError({ code: 'CONFLICT', message: 'HubSpot is already connected.' });
+      }
+    }
   };
   checkLimit(db);
-  const cursor = await startAtInbox(mailbox);
-  await sendTest(mailbox, config);
+  const cursor = await startAtInbox(mailbox, config.destination);
+  if (config.destination.kind !== 'hubspot') await sendTest(mailbox, config);
   db.transaction(
     (tx) => {
       // Parallel verifications cannot oversubscribe a single mailbox.
@@ -163,7 +199,7 @@ export async function connect(mailbox: MailboxCredentials, config: Configuration
           ...cursor,
           nextAt: firstCheck(key.mailboxId),
           credentials: grant(key, mailbox),
-          config: encryptSecret(JSON.stringify(config), configContext(key, mailbox)),
+          config: sealConfig(key, mailbox, config),
         })
         .run();
     },
@@ -206,24 +242,22 @@ export async function manage(mailbox: MailboxCredentials, id: string, input: z.i
       input.preferences.subject !== config.preferences.subject;
     db.update(channels)
       .set({
-        config: encryptSecret(
-          JSON.stringify({ ...config, preferences: input.preferences }),
-          configContext(row, mailbox),
-        ),
-        ...(filtersChanged && { pending: null, revision }),
+        config: sealConfig(row, mailbox, { ...config, preferences: input.preferences }),
+        ...((filtersChanged || config.destination.kind === 'hubspot') && { pending: null, revision }),
       })
       .where(owned(row))
       .run();
     return;
   }
   if (row.credentials) return;
-  const cursor = await startAtInbox(mailbox);
+  const cursor = await startAtInbox(mailbox, config.destination);
   const result = db
     .update(channels)
     .set({
       ...paused,
       revision,
       ...cursor,
+      config: sealConfig(row, mailbox, config),
       credentials: grant(row, mailbox),
       nextAt: firstCheck(row.mailboxId),
     })

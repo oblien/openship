@@ -24,6 +24,10 @@
 import type { Database } from 'bun:sqlite';
 
 const STATEMENTS = [
+  `CREATE TABLE IF NOT EXISTS mail_hubspot_authorization (
+    session_id TEXT PRIMARY KEY REFERENCES session(id) ON DELETE CASCADE,
+    state_hash TEXT, payload BLOB NOT NULL, expires_at INTEGER NOT NULL
+  )`,
   `CREATE TABLE IF NOT EXISTS mail_notification_channel (
     id TEXT PRIMARY KEY, mailbox_id TEXT NOT NULL, config BLOB NOT NULL, credentials BLOB,
     uid_validity TEXT NOT NULL, next_uid INTEGER NOT NULL, next_at INTEGER,

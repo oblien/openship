@@ -1,6 +1,6 @@
 import { and, asc, eq, lte } from 'drizzle-orm';
 import type { FetchMessageObject } from 'imapflow';
-import { db } from '../../db';
+import { db, schema } from '../../db';
 import { withImap } from '../../lib/imap';
 import { classifyImapFailure } from '../../lib/imap-errors';
 import { mailboxAuth } from '../identity';
@@ -12,14 +12,17 @@ import {
   pollInterval,
   readConfig,
   readGrant,
+  sealConfig,
   type Channel,
 } from './channels';
-import { deliver } from './delivery';
+import { deliver, type Destination } from './delivery';
+import { type HubSpot, syncHubSpot } from './hubspot';
+import { readHubSpotMail } from './hubspot-mail';
 
 const parallelMailboxes = 4;
 const maxRange = 128;
-// Worst case per channel is a 15s IMAP deadline, 2s teardown and 8s HTTP deadline.
-const leaseMs = 30_000 * maxChannels;
+// Allow for the bounded CRM requests (up to ten files) as well as count alerts.
+const leaseMs = 30_000 * maxChannels + 150_000;
 
 // Both the worker's lease and the user's settings revision must still match.
 // Revoking or editing a channel invalidates any in-flight inbox read.
@@ -59,7 +62,50 @@ function matches({ preferences }: Watch, message: FetchMessageObject) {
   );
 }
 
-async function checkInbox(watches: Watch[], now: number) {
+async function checkHubSpot(watch: Watch, destination: HubSpot, now: number) {
+  const { row, mailbox, preferences } = watch;
+  if (destination.progress?.posting) {
+    save(row, { ...paused, issue: 'uncertain' });
+    return;
+  }
+  const result = await withImap(
+    mailboxAuth(mailbox).imap,
+    (client) => readHubSpotMail(client, row, mailbox.email, preferences, destination, maxRange),
+    { label: 'notifications-hubspot', timeoutMs: 15_000 },
+  );
+  if (result.issue) {
+    save(row, { ...paused, issue: result.issue });
+    return;
+  }
+  const config = () => sealConfig(row, mailbox, { preferences, destination });
+  const checkpoint = () => {
+    if (!save(row, { config: config() })) throw new Error('Channel changed');
+  };
+  let logged = false;
+  if (result.event) {
+    try {
+      logged = await syncHubSpot(destination, mailbox.email, result.event, checkpoint);
+      result.cursor.nextUid = destination.progress!.uid + 1;
+      delete destination.progress;
+    } catch {
+      if (destination.progress?.posting) save(row, { ...paused, issue: 'uncertain' });
+      else retry(row, 'delivery', now);
+      return;
+    }
+  }
+  // A completed email and both folder cutoffs are committed together.
+  save(row, {
+    config: config(),
+    nextUid: row.nextUid,
+    nextAt: now + (result.backlog ? 1000 : pollInterval),
+    failures: 0,
+    issue: null,
+    ...(logged && { lastSentAt: now }),
+  });
+}
+
+type AlertWatch = Watch & { destination: Destination };
+async function checkInbox(watches: AlertWatch[], now: number) {
   // Each range is bounded even if delivery has been offline for days. The
   // per-connection cutoff also handles mail arriving between two signups.
   const batches = await withImap(
@@ -138,6 +184,11 @@ async function checkInbox(watches: Watch[], now: number) {
   }
 }
 
+function inboxFailure(row: Channel, error: unknown, now: number) {
+  if (classifyImapFailure(error) === 'credentials') save(row, { ...paused, issue: 'mailbox' });
+  else retry(row, 'connection', now);
+}
+
 async function pollMailbox(owner: string, now: number) {
   // SQLite claims all due destinations for one mailbox in one statement.
   // A crash releases them automatically after the lease. No long-lived sockets.
@@ -147,14 +198,21 @@ async function pollMailbox(owner: string, now: number) {
     .where(and(eq(channels.mailboxId, owner), lte(channels.nextAt, now)))
     .returning()
     .all();
-  const groups = new Map<string, Watch[]>();
+  const groups = new Map<string, AlertWatch[]>();
+  const syncs: Promise<void>[] = [];
   for (const row of rows) {
     try {
       const watch = open(row);
       // Never reuse a successful login to authorize a previous mailbox password.
+      const { destination } = watch;
+      if (destination.kind === 'hubspot') {
+        // Large uploads must not hold up this mailbox's count alerts.
+        syncs.push(checkHubSpot(watch, destination, now).catch((error) => inboxFailure(row, error, now)));
+        continue;
+      }
       const key = watch.mailbox.password;
       const group = groups.get(key) ?? [];
-      group.push(watch);
+      group.push({ ...watch, destination });
       groups.set(key, group);
     } catch {
       save(row, { ...paused, issue: 'unavailable' });
@@ -164,13 +222,10 @@ async function pollMailbox(owner: string, now: number) {
     try {
       await checkInbox(group, now);
     } catch (error) {
-      const rejected = classifyImapFailure(error) === 'credentials';
-      for (const { row } of group) {
-        if (rejected) save(row, { ...paused, issue: 'mailbox' });
-        else retry(row, 'connection', now);
-      }
+      for (const { row } of group) inboxFailure(row, error, now);
     }
   }
+  await Promise.all(syncs);
 }
 
 export async function runNotificationPass(now = Date.now()) {
@@ -188,10 +243,16 @@ export async function runNotificationPass(now = Date.now()) {
 
 export function startNotificationWorker() {
   let running = false;
+  let cleanupAt = 0;
   async function tick() {
     if (running) return;
     running = true;
     try {
+      if (Date.now() >= cleanupAt) {
+        const pending = schema.hubspotAuthorization;
+        db.delete(pending).where(lte(pending.expiresAt, Date.now())).run();
+        cleanupAt = Date.now() + 10 * 60_000;
+      }
       // Drain due batches, then return to a single indexed idle check.
       while ((await runNotificationPass()) === parallelMailboxes) await Bun.sleep(50);
     } catch {
