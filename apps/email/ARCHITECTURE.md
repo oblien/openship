@@ -448,6 +448,18 @@ OpenShip and Webmail share the stateless channel adapters and pinned HTTP transp
 `packages/core`. The release builder bundles only the Webmail imports. The administrator's
 channel store, domain-wide rules and engine access stay in the control plane.
 
+### Notification authorization
+
+Webmail keeps one pending OAuth setup per signed-in session and provider in
+`mail_notification_authorization`. Starting again replaces only that provider's attempt.
+The callback claims its state once before contacting the provider. The server accepts a
+response only while the same attempt is active. Signing out removes pending approvals.
+
+The mailbox owner has ten minutes to confirm the provider's account and permissions.
+Webmail verifies mailbox access first, then consumes the approval and creates the
+`mail_notification_channel` row in a single transaction. A temporary IMAP error leaves
+the approval available for retry. Existing connections keep working after sign-out.
+
 ### Enabling HubSpot in Webmail
 
 Set up one [HubSpot OAuth app](https://developers.hubspot.com/docs/apps/developer-platform/build-apps/authentication/oauth/working-with-oauth)
@@ -470,9 +482,8 @@ callback query strings from proxy logs. Keep the client secret in the operator's
 store. Each independently operated server needs its own app configuration. Never distribute
 the Cloud secret to customer machines. The HubSpot option appears only on a configured origin.
 
-The signed-in mailbox authorizes each connection. The server consumes a random, session-bound
-state once. Pending approval expires after ten minutes. Only account information, sync choices
-and a one-use confirmation ID return to the browser. No sync begins before confirmation.
+Only account information, sync choices and a one-use confirmation ID return to the browser.
+No sync begins before confirmation.
 The worker refreshes tokens and keeps them encrypted alongside the channel settings.
 
 HubSpot uses a separate read-only mailbox check so CRM permissions cannot affect count alerts.

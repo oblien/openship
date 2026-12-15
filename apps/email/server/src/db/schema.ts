@@ -187,13 +187,18 @@ export const sendingDomain = sqliteTable('sending_domain', {
   secret: blob('secret', { mode: 'buffer' }).notNull(),
 });
 
-// Only the latest, short-lived authorization for an active sign-in is valid.
-export const hubspotAuthorization = sqliteTable('mail_hubspot_authorization', {
-  sessionId: text('session_id').primaryKey().references(() => session.id, { onDelete: 'cascade' }),
-  stateHash: text('state_hash'),
+// Each browser session can have one pending setup per notification provider.
+export const notificationAuthorization = sqliteTable('mail_notification_authorization', {
+  sessionId: text('session_id').notNull().references(() => session.id, { onDelete: 'cascade' }),
+  provider: text('provider').notNull(),
+  stateHash: text('state_hash').notNull(),
+  phase: text('phase', { enum: ['authorize', 'exchange', 'review'] }).notNull(),
   payload: blob('payload', { mode: 'buffer' }).notNull(),
   expiresAt: integer('expires_at').notNull(),
-});
+}, t => [
+  primaryKey({ columns: [t.sessionId, t.provider] }),
+  index('idx_mail_notification_authorization_expiry').on(t.expiresAt),
+]);
 
 // Each connection owns its cutoff, so a new destination never receives the
 // backlog of an existing one. Pausing drops the IMAP grant and pending alert.

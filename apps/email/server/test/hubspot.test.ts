@@ -32,7 +32,7 @@ const defaults = {
   includeAttachments: false,
 };
 const row = () => db.select().from(channels).get()!;
-const pending = () => db.select().from(schema.hubspotAuthorization).get();
+const pending = () => db.select().from(schema.notificationAuthorization).get();
 const now = () => Date.now() + 65_000;
 const result = (id: string) => Response.json({ id });
 const sessions: SessionContext[] = [];
@@ -45,6 +45,7 @@ let contactExists: boolean;
 let scopes: string[];
 let calls: { path: string; body: unknown; bearer: string | null }[];
 let respond: ((path: string) => Response | undefined) | undefined;
+let onOpen: (() => Promise<void>) | undefined;
 let onRead: (() => Promise<void>) | undefined;
 function caller(user: SessionContext | null = session, host = origin) {
   return notificationsRouter.createCaller(buildContext(user, new Context(new Request(host + '/api/trpc'))));
@@ -106,11 +107,13 @@ beforeEach(async () => {
   contactExists = false;
   calls = [];
   respond = undefined;
+  onOpen = undefined;
   onRead = undefined;
   spyOn(imap, 'withImap').mockImplementation(async (_auth, run) => {
     let inbound = true;
     return run({
       mailboxOpen: async (name: string) => {
+        await onOpen?.();
         inbound = name === 'INBOX';
         return { uidNext: inbound ? inbox : sent, uidValidity: inbound ? 1n : 2n };
       },
@@ -243,7 +246,7 @@ it('rejects injected credentials, disabled apps, insufficient scopes and expired
     }),
   ).rejects.toMatchObject({ code: 'BAD_REQUEST' });
   const stale = await begin();
-  db.update(schema.hubspotAuthorization).set({ expiresAt: 1 }).run();
+  db.update(schema.notificationAuthorization).set({ expiresAt: 1 }).run();
   expect((await callback(stale)).headers.get('location')).toContain('failed');
   expect(calls).toHaveLength(0);
   const missing = await begin({ tickets: true });
@@ -260,6 +263,35 @@ it('rejects injected credentials, disabled apps, insufficient scopes and expired
   env.MAIL_HUBSPOT_CLIENT_SECRET = undefined;
   expect((await caller().list()).hubspotAvailable).toBe(false);
   await expect(begin()).rejects.toMatchObject({ code: 'FORBIDDEN' });
+});
+
+it('keeps approval after a failed mailbox check and allows only one activation', async () => {
+  await callback(await begin());
+  const draft = (await caller().list()).pendingHubSpot!;
+  const finish = { mailboxId: owner, id: draft.id, enable: true };
+  onOpen = async () => {
+    throw new Error('IMAP temporarily unavailable');
+  };
+  await expect(caller().finishHubSpot(finish)).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+  expect(row()).toBeUndefined();
+  expect((await caller().list()).pendingHubSpot?.id).toBe(draft.id);
+  onOpen = undefined;
+  const attempts = await Promise.allSettled([caller().finishHubSpot(finish), caller().finishHubSpot(finish)]);
+  expect(attempts.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
+  expect((await caller().list()).channels).toHaveLength(1);
+  expect(pending()).toBeUndefined();
+  expect(calls.filter((call) => call.path === auth)).toHaveLength(1);
+});
+
+it('cannot activate if the owner signs out during the mailbox check', async () => {
+  await callback(await begin());
+  const draft = (await caller().list()).pendingHubSpot!;
+  onOpen = () => deleteSession(session.sessionId);
+  await expect(
+    caller().finishHubSpot({ mailboxId: owner, id: draft.id, enable: true }),
+  ).rejects.toMatchObject({ code: 'CONFLICT' });
+  expect(pending()).toBeUndefined();
+  expect(row()).toBeUndefined();
 });
 
 it('logs only new mail and approved metadata after sign-out, without reading bodies or other recipients', async () => {

@@ -1,9 +1,10 @@
 import { and, asc, eq, lte } from 'drizzle-orm';
 import type { FetchMessageObject } from 'imapflow';
-import { db, schema } from '../../db';
+import { db } from '../../db';
 import { withImap } from '../../lib/imap';
 import { classifyImapFailure } from '../../lib/imap-errors';
 import { mailboxAuth } from '../identity';
+import { pruneNotificationAuthorizations } from './authorization';
 import {
   channels,
   maxChannels,
@@ -249,8 +250,7 @@ export function startNotificationWorker() {
     running = true;
     try {
       if (Date.now() >= cleanupAt) {
-        const pending = schema.hubspotAuthorization;
-        db.delete(pending).where(lte(pending.expiresAt, Date.now())).run();
+        pruneNotificationAuthorizations(Date.now());
         cleanupAt = Date.now() + 10 * 60_000;
       }
       // Drain due batches, then return to a single indexed idle check.

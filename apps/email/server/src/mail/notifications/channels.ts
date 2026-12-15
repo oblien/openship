@@ -8,6 +8,7 @@ import { env } from '../../env';
 import { isPinnedImapHost, mailHostingPlacement } from '../sending-settings';
 import { defaultMailHosts } from '../../lib/session';
 import { mailboxAuth, mailboxCredentials, mailboxId, type MailboxCredentials } from '../identity';
+import type { ChannelApproval } from './authorization';
 import { allowsWebhook, deliver, destination } from './delivery';
 import { hubspot, publicHubSpot } from './hubspot';
 
@@ -21,6 +22,7 @@ export const preferences = z.strictObject({
   sender: z.email().max(254).toLowerCase().optional(),
   subject: z.string().trim().min(1).max(120).optional(),
 });
+export const directSetup = z.object({ preferences, destination });
 const configuration = z.strictObject({ preferences, destination: z.union([destination, hubspot]) });
 type Configuration = z.infer<typeof configuration>;
 type Key = Pick<Channel, 'mailboxId' | 'id'>;
@@ -164,7 +166,11 @@ function grant(key: Key, mailbox: MailboxCredentials) {
   return encryptSecret(JSON.stringify(mailboxCredentials(mailbox)), grantContext(key));
 }
 
-export async function connect(mailbox: MailboxCredentials, config: Configuration) {
+export async function connect(
+  mailbox: MailboxCredentials,
+  setup: z.infer<typeof directSetup> | ChannelApproval<Configuration>,
+) {
+  const { config, consume } = 'config' in setup ? setup : { config: setup, consume: undefined };
   if (config.destination.kind === 'webhook' && !allowsWebhook(mailbox))
     throw new TRPCError({ code: 'FORBIDDEN', message: 'Custom webhooks are unavailable for this mailbox.' });
   const key = { mailboxId: mailboxId(mailbox), id: crypto.randomUUID() };
@@ -188,11 +194,14 @@ export async function connect(mailbox: MailboxCredentials, config: Configuration
   };
   checkLimit(db);
   const cursor = await startAtInbox(mailbox, config.destination);
-  if (config.destination.kind !== 'hubspot') await sendTest(mailbox, config);
+  if (!consume) await sendTest(mailbox, config);
   db.transaction(
     (tx) => {
       // Parallel verifications cannot oversubscribe a single mailbox.
       checkLimit(tx);
+      // Only an approved setup may skip the test. Consume it in the same
+      // transaction as the channel so failed verification remains retryable.
+      consume?.(tx);
       tx.insert(channels)
         .values({
           ...key,

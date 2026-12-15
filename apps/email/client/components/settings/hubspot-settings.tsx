@@ -128,7 +128,7 @@ export function HubSpotConfirmation({
       await client.notifications.finishHubSpot.mutate({ mailboxId, id: draft.id, enable });
       toast.success(enable ? 'HubSpot sync is on' : 'HubSpot setup cancelled');
     } catch {
-      toast.error('Could not finish setup. Check your mailbox and connect again.');
+      toast.error('Could not finish setup. Check your mailbox and try again.');
     } finally {
       refresh();
       setBusy(false);
