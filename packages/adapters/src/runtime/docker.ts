@@ -4822,13 +4822,14 @@ OPENSHIP_BASES_PY`, { timeout: 5_000 });
     const container = this.docker.getContainer(containerId);
     // Singleton handover stops through here and keeps the container. Read the
     // grace first so the client wait can cover it. A missing container is
-    // already stopped; any other inspect failure still attempts the stop, with
-    // the finite fallback, instead of leaving a live process running.
+    // already stopped; any other inspect failure is observed and still attempts
+    // the stop, with the finite fallback, instead of leaving a live process running.
     let graceSeconds: number | undefined;
     try {
       graceSeconds = containerStopGraceSeconds(await container.inspect());
     } catch (error) {
       if (isDockerNotFoundError(error)) return;
+      observeCaughtError(error, "adapters/runtime/docker");
     }
     await gracefulStopBeforeRemoval(container, undefined, { graceSeconds });
   }

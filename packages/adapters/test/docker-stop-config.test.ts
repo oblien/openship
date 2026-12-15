@@ -1,7 +1,9 @@
 import type Dockerode from "dockerode";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { errorReporter, type ErrorEvent } from "@repo/core/diagnostics";
 
 import { DockerRuntime, gracefulStopBeforeRemoval, toStopConfig } from "../src/runtime/docker";
+import { DOCKER_STOP_DEADLINE_FALLBACK_MS } from "../src/runtime/docker-container-removal";
 
 /** Minimal container double that records stop calls and detects any extra inspect request. */
 function fakeContainer(opts: {
@@ -163,4 +165,112 @@ describe("DockerRuntime.stop: confirmed shutdown", () => {
       expect(c.inspect).toHaveBeenCalledOnce();
     },
   );
+});
+
+type Modem = { timeout?: number; dial: () => undefined };
+type StopCall = { timeout: number | undefined; args: unknown[] };
+
+/** A container whose constructor matches dockerode, so a stop can copy its modem. */
+function modemContainer(opts: {
+  inspectError?: unknown;
+  stopError?: unknown;
+  modemTimeout?: number;
+}) {
+  const stops: StopCall[] = [];
+  class Container {
+    modem: Modem;
+    id: string;
+    constructor(modem: Modem, id = "old-scheduler") {
+      this.modem = modem;
+      this.id = id;
+    }
+    async inspect() {
+      if (opts.inspectError) throw opts.inspectError;
+      return { Config: { StopTimeout: 90 } };
+    }
+    async stop(...args: unknown[]) {
+      stops.push({ timeout: this.modem.timeout, args });
+      if (opts.stopError) throw opts.stopError;
+    }
+  }
+  const modem: Modem = { timeout: opts.modemTimeout, dial() { return undefined; } };
+  return { container: new Container(modem), modem, stops };
+}
+
+async function runtimeFor(container: object) {
+  const runtime = await DockerRuntime.create({
+    dockerSocketPath: "/tmp/openship-test-absent.sock",
+  });
+  (runtime as unknown as { _docker: unknown })._docker = {
+    getContainer: vi.fn(() => container),
+  };
+  return runtime;
+}
+
+describe("DockerRuntime.stop: inspection failure", () => {
+  const events: ErrorEvent[] = [];
+  let restoreObserver: (() => void) | undefined;
+
+  afterEach(() => {
+    restoreObserver?.();
+    restoreObserver = undefined;
+    errorReporter.setEnabled(false);
+    events.length = 0;
+  });
+
+  function watchDiagnostics() {
+    errorReporter.setEnabled(true);
+    restoreObserver = errorReporter.setObserver((event) => {
+      events.push(event);
+    });
+  }
+
+  it.each([
+    ["status 404", Object.assign(new Error("missing"), { statusCode: 404 })],
+    ["no such container", new Error("No such container: old-scheduler")],
+  ])("treats a missing container as already stopped (%s)", async (_label, inspectError) => {
+    watchDiagnostics();
+    const c = modemContainer({ inspectError, modemTimeout: 0 });
+    const runtime = await runtimeFor(c.container);
+    await expect(runtime.stop("old-scheduler")).resolves.toBeUndefined();
+    expect(c.stops).toEqual([]);
+    expect(c.modem.timeout).toBe(0);
+    expect(events).toEqual([]);
+  });
+
+  it.each([
+    ["status 500", Object.assign(new Error("daemon unreachable"), { statusCode: 500 })],
+    ["connection reset", Object.assign(new Error("socket hang up"), { code: "ECONNRESET" })],
+  ])(
+    "observes a non-missing inspect failure and still stops on the finite fallback (%s)",
+    async (_label, inspectError) => {
+      watchDiagnostics();
+      const c = modemContainer({ inspectError, modemTimeout: 0 });
+      const runtime = await runtimeFor(c.container);
+      await expect(runtime.stop("old-scheduler")).resolves.toBeUndefined();
+      expect(c.stops).toEqual([{ timeout: DOCKER_STOP_DEADLINE_FALLBACK_MS, args: [] }]);
+      expect(c.modem.timeout).toBe(0);
+      expect(events).toEqual([
+        expect.objectContaining({
+          error: expect.objectContaining({ message: (inspectError as Error).message }),
+          context: expect.objectContaining({
+            component: "adapters/runtime/docker",
+            handled: true,
+          }),
+        }),
+      ]);
+    },
+  );
+
+  it("propagates a stop failure after an inspect failure", async () => {
+    watchDiagnostics();
+    const inspectError = Object.assign(new Error("daemon unreachable"), { statusCode: 500 });
+    const stopError = Object.assign(new Error("stop refused"), { statusCode: 500 });
+    const c = modemContainer({ inspectError, stopError, modemTimeout: 0 });
+    const runtime = await runtimeFor(c.container);
+    await expect(runtime.stop("old-scheduler")).rejects.toBe(stopError);
+    expect(c.stops).toEqual([{ timeout: DOCKER_STOP_DEADLINE_FALLBACK_MS, args: [] }]);
+    expect(c.modem.timeout).toBe(0);
+    expect(events.map((event) => event.error.message)).toEqual(["daemon unreachable"]);
+  });
 });
