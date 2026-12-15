@@ -79,12 +79,6 @@ const TOP_LEVEL_KEYS = new Set([
 
 const DECIMAL_RE = /^[+-]?(?:\d+\.?\d*|\.\d+)$/;
 
-function parseDecimal(v: unknown): unknown {
-  if (typeof v !== "string") return v;
-  const trimmed = v.trim();
-  return DECIMAL_RE.test(trimmed) ? Number(trimmed) : Number.NaN;
-}
-
 class Ctx {
   errors: string[] = [];
   warnings: string[] = [];
@@ -110,28 +104,20 @@ class Ctx {
     }
     return v;
   }
-  num(v: unknown, path: string, min: number, max: number): number | undefined {
-    if (v === undefined) return undefined;
-    const n = parseDecimal(v);
-    if (typeof n !== "number" || !Number.isFinite(n)) {
-      this.err(path, "must be a number");
-      return undefined;
-    }
-    if (n < min || n > max) {
-      this.err(path, `must be between ${min} and ${max}`);
-      return undefined;
-    }
-    return n === 0 ? 0 : n;
-  }
   int(v: unknown, path: string, min: number, max: number): number | undefined {
+    return this.num(v, path, min, max, true);
+  }
+  num(v: unknown, path: string, min: number, max: number, integer = false): number | undefined {
     if (v === undefined) return undefined;
-    const n = parseDecimal(v);
+    const text = typeof v === "string" ? v.trim() : undefined;
+    const n = text !== undefined && DECIMAL_RE.test(text) ? Number(text) : v;
+    // A fractional string can round to a whole number during conversion.
     if (
       typeof n !== "number" ||
-      !Number.isSafeInteger(n) ||
-      (typeof v === "string" && /\.\d*[1-9]/.test(v.trim()))
+      !Number.isFinite(n) ||
+      (integer && (!Number.isSafeInteger(n) || (text !== undefined && /\.\d*[1-9]/.test(text))))
     ) {
-      this.err(path, "must be an integer");
+      this.err(path, integer ? "must be an integer" : "must be a number");
       return undefined;
     }
     if (n < min || n > max) {
