@@ -13,7 +13,7 @@ import { useScopedMutation } from "@/hooks/use-scoped-resource";
 import { useDialogFocus } from "@/hooks/useDialogFocus";
 import { referralRequest } from "@/lib/api/referral-program";
 import { randomUUID } from "@/lib/random-uuid";
-import { discountBasisPoints, referralDate, referralError } from "./referral-presentation";
+import { discountBasisPoints, referralDate, referralErrorHandler } from "./referral-presentation";
 import { ReferralPlanPicker, referralPlanOptions } from "./ReferralPlanPicker";
 
 export function CreateReferralLink({
@@ -125,7 +125,7 @@ export function CreateReferralLink({
                   eligiblePlans: selection,
                   ...(expires ? { expiresAt: new Date(expiry).toISOString() } : {}),
                   idempotencyKey: key,
-                }).catch((error) => referralError(error, copy.createUnconfirmed)),
+                }).catch(referralErrorHandler(copy.createUnconfirmed)),
               )
             )
               onCreated();

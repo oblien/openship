@@ -18,7 +18,7 @@ import { useScopedResource, useScopedMutation } from "@/hooks/use-scoped-resourc
 import { referralRequest } from "@/lib/api/referral-program";
 import { reportClientError } from "@/lib/error-reporting";
 import { randomUUID } from "@/lib/random-uuid";
-import { referralDate, referralError, referralMoney, payoutCents } from "./referral-presentation";
+import { referralDate, referralErrorHandler, referralMoney, payoutCents } from "./referral-presentation";
 import { ReferralEmptyState } from "./ReferralEmptyState";
 import { ReferralSidebar } from "./ReferralSidebar";
 import { PayoutDestinationForm } from "./PayoutDestinationForm";
@@ -407,8 +407,8 @@ function Records({
   const [copied, setCopied] = useState<string | null>(null);
   const fetcher = useCallback(() => {
     void revision;
-    return referralRequest(tab, { limit: pageSize, offset }).catch((error) =>
-      referralError(error, copy.loadFailed),
+    return referralRequest(tab, { limit: pageSize, offset }).catch(
+      referralErrorHandler(copy.loadFailed),
     );
   }, [tab, offset, revision, copy.loadFailed]);
   const state = useScopedResource(fetcher);

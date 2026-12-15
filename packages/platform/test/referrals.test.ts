@@ -148,6 +148,19 @@ describe("provider boundary", () => {
     },
   );
 
+  it("rejects another participant's legacy offers before projecting links", async () => {
+    const billing = {
+      referralRequest: async () => ({
+        success: true,
+        scope: { ...scope, participantKey: referralParticipantKey("bob") },
+        data: { total: 1, items: [{ ...providerOffer, productId: "workspace_vm" }] },
+      }),
+    };
+    await expect(callReferralProvider(billing, scope, dashboardUrl, "offers")).rejects.toMatchObject({
+      code: "AFFILIATE_PROVIDER_SCOPE_MISMATCH",
+    });
+  });
+
   it("lists mixed VM offers and rejects unrelated or malformed terms", async () => {
     const legacy = { ...providerOffer, productId: "workspace_vm", code: "AF-9876543210" };
     const billing = {

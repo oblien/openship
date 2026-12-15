@@ -91,11 +91,18 @@ it("accepts only known VM terms from the reseller and returns the canonical publ
     { ...legacy, productId: "other" },
     { ...legacy, discountBps: -1 },
     { ...legacy, wallet: 1000 },
-    { ...legacy, code: "AF-9876543210" },
   ]) {
     h.provider.mockResolvedValueOnce({ success: true, scope, offer: invalid });
-    await expect(readReferralOffer(code)).rejects.toThrow();
+    await expect(readReferralOffer(code)).rejects.toMatchObject({
+      code: "AFFILIATE_PROVIDER_RESPONSE_INVALID",
+    });
   }
+  h.provider.mockResolvedValueOnce({
+    success: true, scope, offer: { ...legacy, code: "AF-9876543210" },
+  });
+  await expect(readReferralOffer(code)).rejects.toMatchObject({
+    code: "AFFILIATE_PROVIDER_SCOPE_MISMATCH",
+  });
 });
 
 it("preserves existing participant ownership across the Referral rename", () => {

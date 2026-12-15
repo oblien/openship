@@ -91,20 +91,20 @@ export async function callReferralProvider<K extends keyof ReferralOperations>(
       502,
       "AFFILIATE_PROVIDER_SCOPE_MISMATCH",
     );
-  let data = response.data;
+  const { data } = response;
+  let output: unknown = data;
   const link = (value: unknown) => {
     const offer = readReferralTerms(value);
     if (!isRecord(offer) || typeof offer.code !== "string") return offer;
     return { ...offer, url: new URL(`/r/${encodeURIComponent(offer.code)}`, dashboardUrl).href };
   };
-  if (operation === "overview" || operation === "enroll") data = { ...data, available: true };
-  if (operation === "createOffer" || operation === "revokeOffer")
-    data = link(data) as Record<string, unknown>;
-  if ((operation === "offers" || operation === "referrals") && Array.isArray(data.items))
-    data = { ...data, items: data.items.map(operation === "offers" ? link : readReferralTerms) };
+  if (operation === "overview" || operation === "enroll") output = { ...data, available: true };
+  else if (operation === "createOffer" || operation === "revokeOffer") output = link(data);
+  else if ((operation === "offers" || operation === "referrals") && Array.isArray(data.items))
+    output = { ...data, items: data.items.map(operation === "offers" ? link : readReferralTerms) };
   try {
     // Drop provider namespace, beneficiary, wallet and provider payment identifiers.
-    return parseInput(spec.output, Value.Clean(spec.output, structuredClone(data))) as Awaited<
+    return parseInput(spec.output, Value.Clean(spec.output, structuredClone(output))) as Awaited<
       ReturnType<ReferralOperations[K]>
     >;
   } catch {
