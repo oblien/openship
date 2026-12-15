@@ -15,35 +15,30 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, afterEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 
 const root = mkdtempSync(join(tmpdir(), "openship-bare-preview-"));
 const HOME = join(root, "openship-home");
-const previousHome = process.env.OPENSHIP_HOME;
-process.env.OPENSHIP_HOME = HOME;
+vi.stubEnv("OPENSHIP_HOME", HOME);
 
-function restoreEnv(): void {
-  if (previousHome === undefined) delete process.env.OPENSHIP_HOME;
-  else process.env.OPENSHIP_HOME = previousHome;
-}
+// Model a clean host. In particular, composePlan inspects existing Postgres
+// volumes even in a preview. Never inspect the developer's Docker daemon.
+vi.mock("node:child_process", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("node:child_process")>()),
+  spawnSync: (command: string, args: string[] = []) => ({
+    status: 1,
+    stdout: "",
+    stderr: command === "docker" && args[0] === "volume" ? "No such volume" : "",
+  }),
+}));
 
-function cleanup(): void {
+afterAll(() => {
+  vi.unstubAllEnvs();
   rmSync(root, { recursive: true, force: true });
-  restoreEnv();
-}
+});
 
-afterAll(cleanup);
-
-let planUp: typeof import("../../src/lib/up-plan").planUp;
-let renderUpPlan: typeof import("../../src/lib/up-plan").renderUpPlan;
-let PORTS_FILE: string;
-try {
-  ({ planUp, renderUpPlan } = await import("../../src/lib/up-plan"));
-  ({ PORTS_FILE } = await import("../../src/lib/ports"));
-} catch (error) {
-  cleanup();
-  throw error;
-}
+const { planUp, renderUpPlan } = await import("../../src/lib/up-plan");
+const { PORTS_FILE } = await import("../../src/lib/ports");
 
 let held: Server | undefined;
 
@@ -51,44 +46,16 @@ function flagPattern(flag: string, value: number): RegExp {
   return new RegExp(`${flag}(?:\\s+|</string>\\s*<string>)${value}(?!\\d)`);
 }
 
-function closeServer(server: Server): Promise<void> {
-  const withConnections = server as Server & { closeAllConnections?: () => void };
-  withConnections.closeAllConnections?.();
-  return new Promise((resolve, reject) => {
-    server.close((error) => {
-      if (error && (!("code" in error) || error.code !== "ERR_SERVER_NOT_RUNNING")) {
-        reject(error);
-        return;
-      }
-      resolve();
-    });
+async function occupy(): Promise<number> {
+  const server = createServer();
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
   });
-}
-
-/** Hold one loopback port until the test releases it. `listen(0)` is the bind. */
-function occupy(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const server = createServer();
-    let settled = false;
-    const fail = (error: Error) => {
-      if (settled) return;
-      settled = true;
-      void closeServer(server).finally(() => reject(error));
-    };
-    server.once("error", fail);
-    server.listen(0, "127.0.0.1", () => {
-      if (settled) return;
-      const address = server.address();
-      if (address === null || typeof address === "string" || address.port === 0) {
-        fail(new Error("listen(0) did not bind a loopback port"));
-        return;
-      }
-      settled = true;
-      server.removeAllListeners("error");
-      held = server;
-      resolve(address.port);
-    });
-  });
+  held = server;
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("Expected a TCP listener");
+  return address.port;
 }
 
 function expectNothingPersisted(): void {
@@ -99,7 +66,7 @@ function expectNothingPersisted(): void {
 afterEach(async () => {
   const server = held;
   held = undefined;
-  if (server) await closeServer(server);
+  if (server) await new Promise<void>((resolve) => server.close(() => resolve()));
   rmSync(HOME, { recursive: true, force: true });
 });
 
