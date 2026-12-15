@@ -134,6 +134,7 @@ export const mailJob = sqliteTable(
     id: text('id').primaryKey(),
     mailboxId: text('mailbox_id').notNull(),
     grantId: text('grant_id'),
+    directSend: integer('direct_send', { mode: 'boolean' }).notNull().default(false),
     kind: text('kind', { enum: ['send', 'snooze'] }).notNull(),
     state: text('state', {
       enum: ['approval', 'pending', 'running', 'done', 'cancelled', 'failed', 'uncertain'],

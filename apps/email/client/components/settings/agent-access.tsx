@@ -21,39 +21,78 @@ export function AccessFields({
   days?: number;
   setDays?: (value: number) => void;
 }) {
+  const choices = permissions.filter((p) => !allowed || allowed.includes(p.scope));
+  const groups = [...new Set(choices.map((p) => p.group))];
+  function toggle(scope: Scope, checked: boolean) {
+    setScopes(
+      checked
+        ? [...scopes, scope]
+        : scopes.filter(
+            (item) => item !== scope && !(scope === "mail:read" && item === "mail:attachments"),
+          ),
+    );
+  }
   return (
-    <fieldset>
+    <fieldset className="min-w-0">
       <legend className="text-sm font-medium">Mailbox permissions</legend>
-      <div className="mt-2.5 rounded-[20px] bg-[#f4f6fb] px-4 py-1 dark:bg-[#242529]">
-        {permissions
-          .filter((p) => !allowed || allowed.includes(p.scope))
-          .map(({ scope, name, detail, icon }) => (
-            <label key={scope} className="flex cursor-pointer items-center gap-3 py-3">
-              <MailIcon
-                name={icon}
-                className={
-                  scopes.includes(scope)
-                    ? "text-[#4261a5] dark:text-[#c6d7ff]"
-                    : "text-muted-foreground"
-                }
-              />
-              <span className="min-w-0 flex-1 text-[13px] font-medium">
-                {name}
-                <span className="mt-0.5 block text-xs font-normal leading-relaxed text-muted-foreground">
-                  {detail}
+      <div className="mt-2.5 space-y-2">
+        {groups.map((group) => {
+          const items = choices.filter((p) => p.group === group);
+          const selected = items.filter((p) => scopes.includes(p.scope));
+          return (
+            <details
+              key={group}
+              open={choices.length <= 5 || group === "Sending"}
+              className="group rounded-[20px] bg-[#f4f6fb] px-4 dark:bg-[#242529]"
+            >
+              <summary className="flex cursor-pointer list-none items-center gap-3 py-3.5 [&::-webkit-details-marker]:hidden">
+                <MailIcon name={items[0].icon} className="text-muted-foreground" />
+                <span className="min-w-0 flex-1 text-[13px] font-medium">
+                  {group}
+                  <span className="mt-0.5 block text-xs font-normal leading-relaxed text-muted-foreground group-open:hidden">
+                    {(selected.length ? selected : items).map((p) => p.name).join(" · ")}
+                  </span>
                 </span>
-              </span>
-              <Switch
-                className="data-[state=checked]:bg-[#4569cb] data-[state=unchecked]:bg-foreground/20 dark:data-[state=checked]:bg-[#668af0]"
-                aria-label={name}
-                checked={scopes.includes(scope)}
-                onCheckedChange={(checked) =>
-                  setScopes(checked ? [...scopes, scope] : scopes.filter((item) => item !== scope))
-                }
-              />
-            </label>
-          ))}
+                <span className="text-xs tabular-nums text-muted-foreground">
+                  {selected.length} / {items.length}
+                </span>
+                <ChevronDown className="w-3 fill-current text-muted-foreground group-open:rotate-180" />
+              </summary>
+              <div className="space-y-4 pb-4">
+                {items.map(({ scope, name, detail }) => {
+                  const disabled = scope === "mail:attachments" && !scopes.includes("mail:read");
+                  return (
+                    <label key={scope} className="flex cursor-pointer items-center gap-3">
+                      <span className="min-w-0 flex-1 text-[13px] font-medium">
+                        {name}
+                        <span className="mt-0.5 block text-xs font-normal leading-relaxed text-muted-foreground">
+                          {detail}
+                        </span>
+                      </span>
+                      <Switch
+                        className="data-[state=checked]:bg-[#4569cb] data-[state=unchecked]:bg-foreground/20 dark:data-[state=checked]:bg-[#668af0]"
+                        aria-label={name}
+                        disabled={disabled}
+                        checked={scopes.includes(scope)}
+                        onCheckedChange={(checked) => toggle(scope, checked)}
+                      />
+                    </label>
+                  );
+                })}
+              </div>
+            </details>
+          );
+        })}
       </div>
+      {scopes.includes("mail:send-direct") && (
+        <p
+          role="status"
+          className="mt-3 rounded-2xl bg-amber-500/10 px-4 py-3 text-xs leading-relaxed text-amber-900 dark:text-amber-200"
+        >
+          This agent can send mail as you without review, even if proposals are also enabled. Sends
+          count toward your mailbox’s sending allowance.
+        </p>
+      )}
       {setDays && (
         <label className="flex items-center justify-between gap-3 pt-4 text-[13px]">
           Access expires in

@@ -1,3 +1,4 @@
+import { agentScopes } from "./grants";
 import { env } from "../env";
 import { usesEmbeddedAssistant } from "./assistant-hosting";
 import type { Mindwire } from "mindwire";
@@ -19,6 +20,8 @@ const agentFor = (provider: AiProvider) =>
   provider === "anthropic" ? ("claude-code" as const) : ("codex" as const);
 
 export const connectAiInput = z.object({
+  mailboxId: z.string().length(64).optional(),
+  scopes: agentScopes.optional(),
   provider: aiProvider,
   apiKey: z.string().trim().min(1).max(8192),
   model: z.string().trim().max(200).default(""),
@@ -119,6 +122,8 @@ export async function connectAssistant(
   input: z.infer<typeof connectAiInput>,
 ) {
   const owner = mailboxId(mailbox);
+  if ((input.scopes || input.mailboxId) && input.mailboxId !== owner)
+    throw new TRPCError({ code: "FORBIDDEN", message: "Your mailbox changed. Reopen AI settings." });
   if (connecting.has(owner) || assistantState(mailbox).busy)
     throw new TRPCError({
       code: "CONFLICT",
@@ -158,7 +163,7 @@ export async function connectAssistant(
   connecting.add(owner);
   let credentialWritten = false;
   try {
-    await configureAssistant(mailbox, true, false, {
+    await configureAssistant(mailbox, true, input.scopes, {
       connect: async (assertActive) => {
         assertActive();
         if (!mw) {

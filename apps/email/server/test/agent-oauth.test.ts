@@ -285,6 +285,18 @@ it("limits manual tokens to one mailbox and permits only narrowing or revoking e
   expect(authenticateGrant(token)).toBeNull();
 });
 
+it("only issues direct send access when requested and explicitly selected", async () => {
+  const legacy = await begin("mail:send");
+  await expect(caller().authorize({ ...legacy.approval, scopes: ["mail:send-direct"] })).rejects.toThrow();
+  const requested = await begin("mail:send mail:send-direct mail:delete-drafts");
+  const back = new URL(await caller().authorize({ ...requested.approval, scopes: ["mail:send-direct"] }));
+  const result = await requested.exchange(back.searchParams.get("code")!);
+  expect(result.scope).toBe("mail:send-direct");
+  expect(authenticateGrant(result.access_token, "mail:send-direct", resource)?.mailbox.email).toBe(session.email);
+  expect(authenticateGrant(result.access_token, "mail:send", resource)).toBeNull();
+  expect(authenticateGrant(result.access_token, "mail:delete-drafts", resource)).toBeNull();
+});
+
 it("limits access tokens to an hour and never refreshes past mailbox consent", async () => {
   const { approval, client_id, exchange } = await begin();
   const back = new URL(
@@ -323,8 +335,11 @@ it("upgrades existing SQLite grants without reissuing credentials", () => {
       "CREATE TABLE mail_grant (id TEXT PRIMARY KEY, mailbox_id TEXT, token_hash TEXT, expires_at INTEGER)",
     );
     old.exec("INSERT INTO mail_grant VALUES ('existing','owner','digest',42)");
+    old.exec("CREATE TABLE mail_job (mailbox_id TEXT, state TEXT, due_at INTEGER, updated_at INTEGER)");
+    old.exec("INSERT INTO mail_job VALUES ('owner', 'approval', 100, 10)");
     bootstrapSchema(old);
     bootstrapSchema(old);
+    expect(old.query("SELECT state, direct_send FROM mail_job").get()).toEqual({ state: "approval", direct_send: 0 });
     expect(old.query("SELECT token_hash, last_used_at, oauth FROM mail_grant").get()).toEqual({
       token_hash: "digest",
       last_used_at: null,

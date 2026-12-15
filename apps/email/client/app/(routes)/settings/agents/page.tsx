@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useLocation } from "react-router";
+import { useLocation } from "react-router";
 import { toast } from "sonner";
 import { MailIcon } from "@/components/icons/mail-icons";
 import { AiProviderIcon } from "@/components/icons/ai-provider-icon";
@@ -12,7 +12,9 @@ import { AssistantHostingNotice } from "@/components/assistant/assistant-hosting
 import { ConnectAiDialog } from "@/components/settings/connect-ai-dialog";
 import { useActiveConnection } from "@/hooks/use-connections";
 import { SettingsCard } from "@/components/settings/settings-card";
-import { ReviewAgent } from "@/components/settings/agent-access";
+import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog";
+import type { Scope } from "@/lib/agent-setup";
+import { AccessFields, ReviewAgent } from "@/components/settings/agent-access";
 import { AgentConnections } from "@/components/settings/agent-connections";
 
 export default function AgentsPage() {
@@ -23,7 +25,7 @@ export default function AgentsPage() {
   return (
     <SettingsCard
       title="AI & agents"
-      description="You control mailbox access and approve every send in Scheduled."
+      description="Choose who can read, organize and send mail from this mailbox."
     >
       <AgentConnections />
       <AssistantSettings key={account.data?.id} />
@@ -35,6 +37,7 @@ function AssistantSettings() {
   const trpc = useTRPC();
   const cache = useQueryClient();
   const [aiOpen, setAiOpen] = useState(false);
+  const [editing, setEditing] = useState<{ mailboxId: string; scopes: Scope[] }>();
   const assistant = useQuery(trpc.assistant.state.queryOptions());
   const refresh = () => {
     void cache.invalidateQueries({ queryKey: trpc.assistant.pathKey() });
@@ -42,7 +45,13 @@ function AssistantSettings() {
   };
   const onError = (error: { message: string }) => toast.error(error.message);
   const configure = useMutation(
-    trpc.assistant.configure.mutationOptions({ onError, onSuccess: refresh }),
+    trpc.assistant.configure.mutationOptions({
+      onError,
+      onSuccess: () => {
+        setEditing(undefined);
+        refresh();
+      },
+    }),
   );
   const disconnect = useMutation(
     trpc.assistant.disconnect.mutationOptions({ onError, onSuccess: refresh }),
@@ -59,6 +68,9 @@ function AssistantSettings() {
         </Button>
       </div>
     );
+  const { mailboxId, scopes } = assistant.data;
+  const editAccess = () =>
+    setEditing({ mailboxId, scopes: enabled ? scopes : ["mail:read", "mail:draft"] });
   if (assistant.data.placement === "standard")
     return <AssistantHostingNotice {...assistant.data} />;
   return (
@@ -110,7 +122,7 @@ function AssistantSettings() {
                   checked={!!enabled}
                   disabled={configure.isPending || disconnect.isPending}
                   onCheckedChange={(value) =>
-                    configure.mutate({ enabled: value, allowSend: assistant.data?.allowSend })
+                    value ? editAccess() : configure.mutate({ enabled: false, mailboxId, scopes })
                   }
                 />
                 <Button
@@ -129,25 +141,26 @@ function AssistantSettings() {
             )}
           </div>
           {enabled && (
-            <div className="flex items-center justify-between gap-6 bg-foreground/[0.03] px-4 py-3">
+            <div className="flex flex-wrap items-center justify-between gap-3 bg-foreground/[0.03] px-4 py-3">
               <div className="space-y-1">
-                <label htmlFor="assistant-sends" className="text-[13px]">
-                  Prepare send proposals
-                </label>
+                <p className="text-[13px] font-medium">Mailbox permissions</p>
                 <p className="text-muted-foreground text-xs">
-                  You review and approve every message in{" "}
-                  <Link to="/mail/scheduled" className="underline underline-offset-2">
-                    Scheduled
-                  </Link>
-                  .
+                  {scopes.includes("mail:send-direct")
+                    ? "Can send without approval"
+                    : scopes.includes("mail:send")
+                      ? "You approve each send in Scheduled"
+                      : "Sending is off"}
                 </p>
               </div>
-              <Switch
-                id="assistant-sends"
-                checked={assistant.data?.allowSend ?? false}
+              <Button
+                variant="secondary"
+                size="sm"
+                className="rounded-full"
                 disabled={configure.isPending}
-                onCheckedChange={(value) => configure.mutate({ enabled: true, allowSend: value })}
-              />
+                onClick={editAccess}
+              >
+                <MailIcon name="shield-check" /> Manage access
+              </Button>
             </div>
           )}
         </div>
@@ -157,8 +170,54 @@ function AssistantSettings() {
           Uses your AI account. Mail you ask it to read is shared with your provider.
         </p>
       )}
-      {assistant.data.configured && (
-        <ConnectAiDialog open={aiOpen} onOpenChange={setAiOpen} onConnected={refresh} />
+      {assistant.data.configured && aiOpen && (
+        <ConnectAiDialog
+          mailboxId={mailboxId}
+          open={aiOpen}
+          onOpenChange={setAiOpen}
+          onConnected={refresh}
+        />
+      )}
+      {editing && (
+        <Dialog
+          open
+          onOpenChange={(open) => {
+            if (!open) setEditing(undefined);
+          }}
+        >
+          <DialogContent
+            showOverlay
+            className="mail-settings max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] overflow-y-auto rounded-[28px] border-0 p-5 sm:p-6 [&_button]:rounded-full"
+          >
+            <DialogTitle>Assistant access</DialogTitle>
+            <DialogDescription className="break-words text-[13px]">
+              Choose what Assistant can do in {assistant.data.email}.
+              {enabled &&
+                " Saving replaces its access and cancels its pending sends and proposals."}
+            </DialogDescription>
+            <AccessFields
+              scopes={editing.scopes}
+              setScopes={(scopes) => setEditing({ ...editing, scopes })}
+            />
+            <div className="flex justify-end gap-2">
+              <Button variant="ghost" onClick={() => setEditing(undefined)}>
+                Cancel
+              </Button>
+              <Button
+                disabled={
+                  configure.isPending ||
+                  !editing.scopes.length ||
+                  (!!enabled &&
+                    scopes.length === editing.scopes.length &&
+                    scopes.every((scope) => editing.scopes.includes(scope)))
+                }
+                onClick={() => configure.mutate({ enabled: true, ...editing })}
+              >
+                {enabled ? "Save permissions" : "Enable assistant"}
+              </Button>
+            </div>
+          </DialogContent>
+        </Dialog>
       )}
     </section>
   );
