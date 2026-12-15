@@ -3,6 +3,7 @@ import { Value } from "@sinclair/typebox/value";
 import {
   ReferralOperationSchemas,
   AppError,
+  isRecord,
   parseInput,
   type ReferralOperations,
   type ReferralOverview,
@@ -44,8 +45,6 @@ const endpoints = {
   setPayoutDestination: "payout-destination",
   cancelPayout: "payouts",
 } as const;
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  !!value && typeof value === "object" && !Array.isArray(value);
 
 /** Provider is the financial authority. Identity is bound before projecting any records. */
 export async function callReferralProvider<K extends keyof ReferralOperations>(
@@ -84,19 +83,19 @@ export async function callReferralProvider<K extends keyof ReferralOperations>(
       502,
       "AFFILIATE_PROVIDER_SCOPE_MISMATCH",
     );
-  let data = response.data;
+  const { data } = response;
+  let output: unknown = data;
   const link = (offer: unknown) => {
     if (!isRecord(offer) || typeof offer.code !== "string") return offer;
     return { ...offer, url: new URL(`/r/${encodeURIComponent(offer.code)}`, dashboardUrl).href };
   };
-  if (operation === "overview" || operation === "enroll") data = { ...data, available: true };
-  if (operation === "createOffer" || operation === "revokeOffer")
-    data = link(data) as Record<string, unknown>;
-  if (operation === "offers" && Array.isArray(data.items))
-    data = { ...data, items: data.items.map(link) };
+  if (operation === "overview" || operation === "enroll") output = { ...data, available: true };
+  else if (operation === "createOffer" || operation === "revokeOffer") output = link(data);
+  else if (operation === "offers" && Array.isArray(data.items))
+    output = { ...data, items: data.items.map(link) };
   try {
     // Drop provider namespace, beneficiary, wallet and provider payment identifiers.
-    return parseInput(spec.output, Value.Clean(spec.output, structuredClone(data))) as Awaited<
+    return parseInput(spec.output, Value.Clean(spec.output, structuredClone(output))) as Awaited<
       ReturnType<ReferralOperations[K]>
     >;
   } catch {

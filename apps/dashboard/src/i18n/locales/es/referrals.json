@@ -4,6 +4,8 @@
   "create": "Crear enlace",
   "refresh": "Actualizar",
   "loading": "Cargando información de referidos…",
+  "loadFailed": "No se pudieron cargar los datos de tus referidos. Inténtalo de nuevo en un momento.",
+  "createUnconfirmed": "Es posible que el enlace ya exista. Vuelve a intentarlo aquí sin cambiar los datos o revisa tus enlaces antes de crear otro.",
   "retry": "Reintentar",
   "unavailable": "El programa de referidos aún no está disponible.",
   "joinTitle": "Recomienda OpenShip. Gana con las renovaciones.",

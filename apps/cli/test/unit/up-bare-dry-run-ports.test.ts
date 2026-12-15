@@ -21,6 +21,16 @@ const root = mkdtempSync(join(tmpdir(), "openship-bare-preview-"));
 const HOME = join(root, "openship-home");
 vi.stubEnv("OPENSHIP_HOME", HOME);
 
+// Linux needs a service manager to render a unit. The child-process stub below
+// also blocks the local host probe, so use the shared systemd host fixture.
+vi.mock("@repo/adapters", async (importOriginal) => {
+  const { profileFixture } = await import("../../../../packages/adapters/src/system/environment.fixtures");
+  return {
+    ...(await importOriginal<typeof import("@repo/adapters")>()),
+    resolveLocalEnvironmentSync: () => profileFixture(),
+  };
+});
+
 // Model a clean host. In particular, composePlan inspects existing Postgres
 // volumes even in a preview. Never inspect the developer's Docker daemon.
 vi.mock("node:child_process", async (importOriginal) => ({

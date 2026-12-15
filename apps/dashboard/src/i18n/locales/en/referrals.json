@@ -4,6 +4,8 @@
   "create": "Create link",
   "refresh": "Refresh",
   "loading": "Loading referral information…",
+  "loadFailed": "We couldn’t load your referral data. Try again in a moment.",
+  "createUnconfirmed": "Your link may already exist. Retry here without changing the details, or check your links before creating another.",
   "retry": "Try again",
   "unavailable": "The referral program is not available yet.",
   "joinTitle": "Share OpenShip. Earn on renewals.",

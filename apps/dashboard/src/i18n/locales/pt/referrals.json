@@ -4,6 +4,8 @@
   "create": "Criar link",
   "refresh": "Atualizar",
   "loading": "Carregando dados de indicações…",
+  "loadFailed": "Não foi possível carregar os dados das suas indicações. Tente novamente em instantes.",
+  "createUnconfirmed": "O link pode já existir. Tente novamente aqui sem alterar os dados ou confira seus links antes de criar outro.",
   "retry": "Tentar novamente",
   "unavailable": "O programa de indicações ainda não está disponível.",
   "joinTitle": "Indique o OpenShip. Ganhe nas renovações.",

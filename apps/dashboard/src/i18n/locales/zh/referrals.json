@@ -4,6 +4,8 @@
   "create": "创建链接",
   "refresh": "刷新",
   "loading": "正在加载推荐信息…",
+  "loadFailed": "无法加载推荐数据，请稍后重试。",
+  "createUnconfirmed": "链接可能已经创建。请在此处直接重试，不要更改信息，或先检查链接列表再创建新链接。",
   "retry": "重试",
   "unavailable": "推荐计划尚未开放。",
   "joinTitle": "推荐OpenShip，持续赚取续订佣金。",
