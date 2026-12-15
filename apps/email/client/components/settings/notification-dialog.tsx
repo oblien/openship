@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { useTRPCClient } from '@/providers/query-provider';
 import { ChannelIcon, providers, type Provider } from './channel-icon';
+import { defaultHubSpotOptions, HubSpotChoices, HubSpotSummary } from './hubspot-settings';
 
 type Channel = inferRouterOutputs<AppRouter>['notifications']['list']['channels'][number];
 type Destination = inferRouterInputs<AppRouter>['notifications']['connect']['destination'];
@@ -21,7 +22,7 @@ function Field({ label, ...props }: { label: string } & InputHTMLAttributes<HTML
   );
 }
 
-function DestinationFields({ kind }: { kind: Provider }) {
+function DestinationFields({ kind }: { kind: Destination['kind'] }) {
   if (kind === 'telegram')
     return (
       <>
@@ -88,7 +89,7 @@ function DestinationFields({ kind }: { kind: Provider }) {
   );
 }
 
-function readDestination(kind: Provider, values: FormData): Destination {
+function readDestination(kind: Destination['kind'], values: FormData): Destination {
   const field = (key: string) => String(values.get(key) || '').trim();
   if (kind === 'telegram')
     return {
@@ -112,10 +113,13 @@ interface Props {
 
 export function NotificationDialog({ kind, channel, mailboxId, close, refresh }: Props) {
   const client = useTRPCClient();
+  const hubspot = kind === 'hubspot';
+  const [options, setOptions] = useState(defaultHubSpotOptions);
   const [busy, setBusy] = useState<Action>();
   const [error, setError] = useState('');
   const [removing, setRemoving] = useState(!kind);
   const name = kind ? providers[kind].name : 'channel';
+  const setupHubSpot = hubspot && !channel;
   const settings = channel?.preferences;
   const filtered = !!(settings?.sender || settings?.subject);
 
@@ -130,7 +134,7 @@ export function NotificationDialog({ kind, channel, mailboxId, close, refresh }:
         // durable mutation cache or put it into query keys or a URL.
         const form = new FormData(event.currentTarget);
         const preferences = {
-          label: String(form.get('label')).trim(),
+          label: setupHubSpot ? name : String(form.get('label')).trim(),
           sender: String(form.get('sender') || '').trim() || undefined,
           subject: String(form.get('subject') || '').trim() || undefined,
         };
@@ -140,6 +144,10 @@ export function NotificationDialog({ kind, channel, mailboxId, close, refresh }:
             id: channel.id,
             change: { action: 'edit', preferences },
           });
+        } else if (kind === 'hubspot') {
+          const { url } = await client.notifications.beginHubSpot.mutate({ mailboxId, preferences, options });
+          window.location.assign(url);
+          return;
         } else {
           await client.notifications.connect.mutate({
             mailboxId,
@@ -159,7 +167,7 @@ export function NotificationDialog({ kind, channel, mailboxId, close, refresh }:
       const code = (cause as { data?: { code?: string } })?.data?.code;
       setError(
         code === 'TOO_MANY_REQUESTS'
-          ? 'Too many tests. Try again in a minute.'
+          ? 'Too many attempts. Try again in a minute.'
           : code === 'CONFLICT' || code === 'FORBIDDEN' || code === 'NOT_FOUND'
             ? 'Channel or mailbox changed. Reload your settings.'
             : 'Could not verify this channel. Check the details and permissions and try again.',
@@ -187,13 +195,19 @@ export function NotificationDialog({ kind, channel, mailboxId, close, refresh }:
               {removing ? 'Remove channel?' : channel ? `Manage ${name}` : `Connect ${name}`}
             </DialogTitle>
             <DialogDescription className="break-words text-[13px]">
-              {removing
-                ? `Alerts to ${settings?.label ?? 'this destination'} will stop immediately.`
-                : channel
-                  ? channel.lastSentAt
-                    ? `Last alert on ${new Date(channel.lastSentAt).toLocaleString()}`
-                    : 'No new mail alerts sent yet.'
-                  : 'We’ll send a test before turning on alerts.'}
+              {hubspot
+                ? removing
+                  ? 'Sync will stop. Existing records in HubSpot will remain.'
+                  : channel
+                    ? 'Reconnect to change which data you share.'
+                    : 'Choose what to sync with your CRM.'
+                : removing
+                  ? `Alerts to ${settings?.label ?? 'this destination'} will stop immediately.`
+                  : channel
+                    ? channel.lastSentAt
+                      ? `Last alert on ${new Date(channel.lastSentAt).toLocaleString()}`
+                      : 'No new mail alerts sent yet.'
+                    : 'We’ll send a test before turning on alerts.'}
             </DialogDescription>
           </div>
         </div>
@@ -217,8 +231,22 @@ export function NotificationDialog({ kind, channel, mailboxId, close, refresh }:
           </div>
         ) : (
           <form className="space-y-4" onSubmit={(event) => void run('save', event)}>
-            <Field label="Channel name" name="label" maxLength={64} defaultValue={settings?.label ?? name} />
-            {!channel && kind && <DestinationFields kind={kind} />}
+            {!setupHubSpot && (
+              <Field
+                label="Channel name"
+                name="label"
+                maxLength={64}
+                defaultValue={settings?.label ?? name}
+              />
+            )}
+            {channel?.hubspot && <HubSpotSummary sync={channel.hubspot} />}
+            {!channel &&
+              kind &&
+              (kind === 'hubspot' ? (
+                <HubSpotChoices options={options} update={setOptions} />
+              ) : (
+                <DestinationFields kind={kind} />
+              ))}
             <details open={filtered || undefined} className="group text-[13px]">
               <summary className="flex cursor-pointer items-center gap-2 py-1 font-medium">
                 <MailIcon name="mail" /> Message filters
@@ -227,12 +255,12 @@ export function NotificationDialog({ kind, channel, mailboxId, close, refresh }:
               <div className="mt-3 space-y-3">
                 <Field
                   name="sender"
-                  label="From address"
+                  label={hubspot ? 'Contact email' : 'From address'}
                   type="email"
                   required={false}
                   maxLength={254}
                   defaultValue={settings?.sender}
-                  placeholder="Any sender"
+                  placeholder={hubspot ? 'Any contact' : 'Any sender'}
                 />
                 <Field
                   name="subject"
@@ -247,11 +275,14 @@ export function NotificationDialog({ kind, channel, mailboxId, close, refresh }:
             </details>
             {!channel && (
               <p className="text-[13px] leading-relaxed text-muted-foreground">
-                Webmail checks your inbox after sign-out using encrypted credentials. Pause or remove the
-                channel to stop.
+                {hubspot
+                  ? 'Review the account before enabling sync. Sync continues after sign-out.'
+                  : 'Webmail checks your inbox after sign-out using encrypted credentials. Pause or remove the channel to stop.'}
               </p>
             )}
-            <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+            <div
+              className={`flex flex-wrap items-center justify-end gap-2 ${setupHubSpot ? 'sticky -bottom-5 -mx-5 bg-panelLight px-5 py-2 sm:-bottom-6 sm:-mx-6 sm:px-6 dark:bg-panelDark' : 'pt-1'}`}
+            >
               {channel && (
                 <>
                   <Button
@@ -268,28 +299,38 @@ export function NotificationDialog({ kind, channel, mailboxId, close, refresh }:
                   >
                     <MailIcon name="trash" />
                   </Button>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    className="rounded-xl"
-                    disabled={!!busy}
-                    onClick={() => void run('test')}
-                  >
-                    {busy === 'test' ? 'Testing…' : 'Send test'}
-                  </Button>
+                  {!hubspot && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      className="rounded-xl"
+                      disabled={!!busy}
+                      onClick={() => void run('test')}
+                    >
+                      {busy === 'test' ? 'Testing…' : 'Send test'}
+                    </Button>
+                  )}
                 </>
               )}
               <Button type="button" className="rounded-xl" variant="ghost" disabled={!!busy} onClick={close}>
                 Cancel
               </Button>
-              <Button type="submit" className="rounded-xl" disabled={!!busy}>
+              <Button
+                type="submit"
+                className="rounded-xl"
+                disabled={!!busy || (setupHubSpot && !options.logIncoming && !options.logReplies)}
+              >
                 {channel
                   ? busy === 'save'
                     ? 'Saving…'
                     : 'Save'
-                  : busy === 'save'
-                    ? 'Testing…'
-                    : 'Test & connect'}
+                  : hubspot
+                    ? busy
+                      ? 'Connecting…'
+                      : 'Continue to HubSpot'
+                    : busy === 'save'
+                      ? 'Testing…'
+                      : 'Test & connect'}
               </Button>
             </div>
           </form>

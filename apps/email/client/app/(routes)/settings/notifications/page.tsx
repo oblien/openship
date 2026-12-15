@@ -1,4 +1,6 @@
 import { useState } from 'react';
+import { useSearchParams } from 'react-router';
+import { HubSpotConfirmation } from '@/components/settings/hubspot-settings';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import type { inferRouterOutputs } from '@trpc/server';
 import type { AppRouter } from '@zero/server/trpc';
@@ -17,6 +19,7 @@ type Channels = inferRouterOutputs<AppRouter>['notifications']['list'];
 type Channel = Channels['channels'][number];
 
 const issues = {
+  uncertain: 'Check HubSpot for a partial sync before resuming. Resuming starts with new mail.',
   connection: 'Inbox unavailable. Retrying automatically.',
   mailbox: 'Inbox changed. Sign in again to resume.',
   delivery: 'Delivery failed.',
@@ -37,13 +40,19 @@ function description(item: Channel) {
   if (!item.enabled || !item.preferences) return 'Paused';
   const { sender, subject } = item.preferences;
   return (
-    [sender && `From ${sender}`, subject && `Subject contains “${subject}”`].filter(Boolean).join(' · ') ||
-    'All new mail'
+    [
+      item.hubspot && 'HubSpot account ' + item.hubspot.account,
+      sender && (item.hubspot ? 'With ' : 'From ') + sender,
+      subject && `Subject contains “${subject}”`,
+    ]
+      .filter(Boolean)
+      .join(' · ') || 'All new mail'
   );
 }
 
 function ChannelsList({ data, refresh }: { data: Channels; refresh: () => void }) {
   const trpc = useTRPC();
+  const [params, setParams] = useSearchParams();
   const [dialog, setDialog] = useState<{ kind: Provider | null; channel?: Channel }>();
   const toggle = useMutation(
     trpc.notifications.manage.mutationOptions({
@@ -52,11 +61,42 @@ function ChannelsList({ data, refresh }: { data: Channels; refresh: () => void }
     }),
   );
   const full = data.channels.length >= data.maxChannels;
-  const kinds = (Object.keys(providers) as Provider[]).filter(
-    (kind) => kind !== 'webhook' || data.allowsWebhook,
-  );
+  const kinds = (Object.keys(providers) as Provider[]).filter((kind) => {
+    if (kind === 'hubspot')
+      return (
+        data.hubspotAvailable &&
+        !data.pendingHubSpot &&
+        !data.channels.some((item) => item.kind === 'hubspot')
+      );
+    return kind !== 'webhook' || data.allowsWebhook;
+  });
   return (
     <>
+      {params.get('hubspot') === 'failed' && (
+        <div
+          role="alert"
+          className="flex items-center gap-3 rounded-2xl bg-foreground/[0.04] p-4 text-[13px]"
+        >
+          HubSpot wasn’t connected. Check your account and permissions, then try again.
+          <Button
+            variant="ghost"
+            size="sm"
+            className="ms-auto rounded-xl"
+            onClick={() => setParams({}, { replace: true })}
+          >
+            Dismiss
+          </Button>
+        </div>
+      )}
+      {data.pendingHubSpot && (
+        <HubSpotConfirmation
+          key={data.pendingHubSpot.id}
+          draft={data.pendingHubSpot}
+          mailboxId={data.mailboxId}
+          email={data.email}
+          refresh={refresh}
+        />
+      )}
       {data.channels.length > 0 && (
         <section className="space-y-3">
           <h2 className="font-medium">Your channels</h2>
@@ -138,8 +178,9 @@ function ChannelsList({ data, refresh }: { data: Channels; refresh: () => void }
       <div className="flex items-start gap-2 text-[13px] leading-relaxed text-muted-foreground">
         <MailIcon name="shield-check" className="mt-0.5" />
         <p>
-          Only the number of matching messages is shared. Senders, subjects and message content stay in your
-          mailbox.
+          Alerts share only the number of matching messages.
+          {(data.hubspotAvailable || data.channels.some((item) => item.kind === 'hubspot')) &&
+            ' HubSpot sync shares the contact and message details you approve.'}
         </p>
       </div>
       {dialog && (

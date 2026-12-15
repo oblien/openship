@@ -5,6 +5,7 @@ export const providers = {
   telegram: { name: 'Telegram', hint: 'Send to a chat, group or topic.' },
   slack: { name: 'Slack', hint: 'Post to a channel in your workspace.' },
   discord: { name: 'Discord', hint: 'Post to a channel in your server.' },
+  hubspot: { name: 'HubSpot', hint: 'Log mail on contacts and open support tickets.' },
   webhook: { name: 'Webhook', hint: 'Send a count to a public HTTPS endpoint.' },
 };
 export type Provider = keyof typeof providers;
@@ -31,6 +32,15 @@ export function ChannelIcon({ kind }: { kind: Provider | null }) {
               <path d="M11.4 5.9H8.95a2.45 2.45 0 1 1 2.45-2.45Z" />
             </g>
           ))}
+        </svg>
+      ) : kind === 'hubspot' ? (
+        <svg viewBox="0 0 24 24" className="size-6 text-[#ff7143]" fill="currentColor">
+          <path d="M4 5 16 14V4m0 10-7 7" fill="none" stroke="currentColor" strokeWidth="2.2" />
+          <circle cx="4" cy="5" r="3" />
+          <circle cx="16" cy="3" r="2.4" />
+          <circle cx="9" cy="21" r="2.2" />
+          <circle cx="16" cy="14" r="4.6" fill="none" stroke="currentColor" strokeWidth="3" />
+          <circle cx="16" cy="14" r="3.1" className="fill-background" />
         </svg>
       ) : kind === 'discord' ? (
         <Discord className="size-6 fill-[#6672f5]" />
