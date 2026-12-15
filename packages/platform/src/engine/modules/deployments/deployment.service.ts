@@ -500,6 +500,65 @@ function readInstanceLog(tail?: number): LogEntry[] {
   });
 }
 
+/**
+ * Lines `openship logs` actually prints. The CLI writes each message as stored,
+ * and appends one "\n" only when the message does not already end with one.
+ * That final newline terminates the last line; it is not another blank line.
+ * "\r\n" counts as a single break so a cut keeps the remaining CRLF bytes.
+ */
+function renderedLogLineCount(message: string): number {
+  let breaks = 0;
+  for (let i = 0; i < message.length; i++) {
+    if (message.charCodeAt(i) === 10) breaks++;
+  }
+  return message.endsWith("\n") ? breaks : breaks + 1;
+}
+
+/** Drop the first `drop` rendered lines. The remainder keeps its original bytes. */
+function dropRenderedLogLines(message: string, drop: number): string {
+  if (drop <= 0) return message;
+  let seen = 0;
+  for (let i = 0; i < message.length; i++) {
+    if (message.charCodeAt(i) !== 10) continue;
+    seen++;
+    if (seen === drop) return message.slice(i + 1);
+  }
+  return "";
+}
+
+/**
+ * Last `tail` rendered lines of a stored snapshot, oldest first.
+ * A missing or non-positive tail returns the snapshot unchanged. Entries before
+ * the window are omitted whole; only the first kept entry is copied, and only
+ * when its message has to be shortened. The stored array and its entries stay
+ * as they were.
+ */
+function tailStoredLogSnapshot(logs: LogEntry[], tail?: number): LogEntry[] {
+  if (typeof tail !== "number" || !Number.isInteger(tail) || tail <= 0) return logs;
+
+  let budget = tail;
+  const kept: LogEntry[] = [];
+  for (let i = logs.length - 1; i >= 0; i--) {
+    const entry = logs[i]!;
+    const message = entry.message ?? "";
+    const count = renderedLogLineCount(message);
+    if (count <= budget) {
+      kept.push(entry);
+      budget -= count;
+      if (budget === 0) {
+        kept.reverse();
+        return kept;
+      }
+      continue;
+    }
+    const cut = dropRenderedLogLines(message, count - budget);
+    if (cut !== "") kept.push(cut === message ? entry : { ...entry, message: cut });
+    kept.reverse();
+    return kept;
+  }
+  return logs;
+}
+
 export async function getDeploymentLogs(
   deploymentId: string,
   organizationId: string,
@@ -517,7 +576,8 @@ export async function getDeploymentLogs(
   // would always miss here (returning [] then falling back to container logs).
   const buildSessions = await repos.deployment.findBuildSessionByDeploymentId(deploymentId);
   if (buildSessions?.logs) {
-    return buildSessions.logs as LogEntry[];
+    const logs = buildSessions.logs as LogEntry[];
+    return Array.isArray(logs) ? tailStoredLogSnapshot(logs, tail) : logs;
   }
 
   if (dep.containerId) {
