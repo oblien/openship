@@ -6,6 +6,10 @@ import { createHmac, randomUUID } from "node:crypto";
 import { Hono } from "hono";
 import { oblienEntitlementSchema, type OblienSubscription, type OblienPlanChange, type OblienPlanChangeQuote, type OblienPlanChangeInput } from "@repo/platform/engine/lib/oblien-billing-api";
 
+// The database is private to this suite. Its billing cursor must be, too,
+// even when the developer has a local Redis instance running.
+vi.hoisted(() => { vi.stubEnv("OPENSHIP_CACHE_STORE", "memory"); });
+
 const h = vi.hoisted(() => ({
   client: {} as any,
   billing: {} as any,

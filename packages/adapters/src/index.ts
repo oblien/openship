@@ -607,6 +607,7 @@ export {
 } from "./platform";
 
 // ─── Oblien SDK (re-export for single source of truth) ───────────────────────
+export { withOblienThrottleRetry } from "./oblien-throttle";
 export { Oblien, OblienError, cloudWorkspaceCreationFailure } from "./oblien";
 export { oblienApiBaseUrl, oblienApiUrl, toOblienVmLimits, toOblienVmCapacity, toOblienVmPolicy, toOblienVmOffer, cloudBillingContract } from "./oblien-contract";
 export type {

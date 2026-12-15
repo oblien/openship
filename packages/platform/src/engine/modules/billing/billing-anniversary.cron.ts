@@ -6,12 +6,34 @@
 import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
 import { and, asc, db, gt, isNotNull, repos, schema } from "@repo/db";
 import { env } from "../../config/env";
+import { cacheStore } from "../../lib/cache-store/index";
+import { tryWithProvisionLock } from "../../lib/provision-lock";
 import { getJobRunner } from "../../lib/job-runner/index";
 import { reconcileOblienEntitlement } from "./billing-oblien-quota";
 
-const RECONCILE_BATCH = 200;
-let managementCursor: string | undefined;
-let workspaceCursor: string | undefined;
+// Keep the existing five-minute budgets (200 workspaces, 50 Manage accounts),
+// but leave the top of each minute free for scheduled customer workloads.
+const WORKSPACE_BATCH = 40;
+const MANAGEMENT_BATCH = 10;
+
+// BullMQ can dispatch consecutive ticks to different replicas. Claim a page
+// once per minute and release the lock before any provider calls. Losing this
+// cursor only restarts a scan; billing authority always comes from Oblien.
+type Sweep = { cursor?: string; started: number; minute: number };
+async function claimPage<T>(name: string, limit: number,
+  list: (after?: string) => Promise<T[]>, key: (row: T) => string): Promise<T[]> {
+  const store = await cacheStore<Sweep>("billing-sweeps");
+  return await tryWithProvisionLock(`billing:sweep:${name}`, async () => {
+    const previous = await store.get(name);
+    const minute = Math.floor(Date.now() / 60_000);
+    // A small installation should still be checked only every five minutes.
+    if (previous && (previous.minute === minute || (!previous.cursor && minute < previous.started + 5))) return [];
+    const rows = await list(previous?.cursor);
+    const cursor = rows.length === limit ? key(rows[limit - 1]!) : undefined;
+    await store.set(name, { cursor, started: previous?.cursor ? previous.started : minute, minute }, 3600);
+    return rows;
+  }) ?? [];
+}
 
 export interface ReconcileStats {
   scanned: number;
@@ -27,10 +49,11 @@ export async function runEntitlementReconcile(): Promise<ReconcileStats> {
   // Each subscribed server is a billing owner. An organization-level pass would
   // select the same server twice, or fail when the customer owns several.
   // Keyset pagination reaches every server instead of repeating the first batch.
-  const workspaces = await db.select().from(schema.cloudWorkspace).where(and(
-    isNotNull(schema.cloudWorkspace.namespace),
-    workspaceCursor ? gt(schema.cloudWorkspace.id, workspaceCursor) : undefined,
-  )).orderBy(asc(schema.cloudWorkspace.id)).limit(RECONCILE_BATCH);
+  const { id, organizationId, namespace } = schema.cloudWorkspace;
+  const workspaces = await claimPage("workspaces", WORKSPACE_BATCH,
+    after => db.select({ id, organizationId }).from(schema.cloudWorkspace)
+      .where(and(isNotNull(namespace), after ? gt(id, after) : undefined)).orderBy(asc(id)).limit(WORKSPACE_BATCH),
+    row => row.id);
   for (const workspace of workspaces) {
     stats.scanned += 1;
     const drift = await reconcileOblienEntitlement(workspace.organizationId, workspace.id);
@@ -44,7 +67,6 @@ export async function runEntitlementReconcile(): Promise<ReconcileStats> {
     } catch (diagnosticFailure) {
       observeCaughtError(diagnosticFailure, "platform/engine/modules/billing/billing-anniversary.cron"); stats.errors += 1; }
   }
-  workspaceCursor = workspaces.length === RECONCILE_BATCH ? workspaces[workspaces.length - 1]!.id : undefined;
   return stats;
 }
 
@@ -54,7 +76,7 @@ export async function scheduleBillingAnniversary(): Promise<void> {
   await runner.scheduleRecurring({
     // Replaces the old recurring entry so a rollout cannot leave a reset job live.
     jobId: "billing:anniversary-reset",
-    cronExpression: "*/5 * * * *",
+    cronExpression: "15 * * * * *",
     onTick: async () => {
       try {
         const stats = await runEntitlementReconcile();
@@ -66,15 +88,15 @@ export async function scheduleBillingAnniversary(): Promise<void> {
   });
   await runner.scheduleRecurring({
     jobId: "billing:management-subscriptions",
-    cronExpression: "*/5 * * * *",
+    cronExpression: "45 * * * * *",
     onTick: async () => {
       const { syncManagementBilling } = await import("./management.service");
-      const rows = await repos.managementBilling.listReady(managementCursor);
+      const rows = await claimPage("management", MANAGEMENT_BATCH,
+        after => repos.managementBilling.listReady(after, MANAGEMENT_BATCH), row => row.organizationId);
       for (const row of rows) {
         try { await syncManagementBilling(row.organizationId); }
         catch (error) { observeCaughtError(error, "platform/engine/modules/billing/billing-anniversary.cron"); }
       }
-      managementCursor = rows.length === 50 ? rows.at(-1)!.organizationId : undefined;
     },
   });
   await runner.scheduleRecurring({

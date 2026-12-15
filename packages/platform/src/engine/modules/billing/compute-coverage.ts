@@ -5,6 +5,20 @@ import { subscriptionPlan } from "./billing-catalog";
 import { repos } from "@repo/db";
 import { getOblienBillingApi } from "../../lib/oblien-client";
 
+// Manage and included mail can check the same compute space concurrently.
+// Only share an outstanding read after each caller resolved its own bindings.
+// Never cache a grant, a failure, or a read across organizations.
+const pendingEntitlements = new Map<string, Promise<OblienEntitlement>>();
+function readCoverage(org: string, namespace: string) {
+  const key = JSON.stringify([org, namespace]);
+  const pending = pendingEntitlements.get(key);
+  if (pending) return pending;
+  const request = getOblienBillingApi().getEntitlement(namespace)
+    .finally(() => pendingEntitlements.delete(key));
+  pendingEntitlements.set(key, request);
+  return request;
+}
+
 /** Provider-backed Cloud coverage, including legacy paid subscriptions. A paid
  * sibling is sufficient; an unavailable provider is never treated as cancellation. */
 async function activeComputeBenefits<T>(
@@ -25,7 +39,7 @@ async function activeComputeBenefits<T>(
   );
   const results = await Promise.allSettled(
     [...namespaces].map(async namespace => {
-      const entitlement = await getOblienBillingApi().getEntitlement(namespace);
+      const entitlement = await readCoverage(org, namespace);
       const until = new Date(entitlement.periodEnd ?? "");
       if (!entitlement.tierId || entitlement.tierId === "free" || entitlement.billingMode === "service" ||
           entitlement.status !== "active" || !(until.getTime() > Date.now())) return null;

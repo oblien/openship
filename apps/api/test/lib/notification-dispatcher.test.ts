@@ -1,4 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
+import { AppError } from "@repo/core";
+import { scheduledAccessBlock, scheduledAccessEmailKey } from "@repo/platform/engine/lib/scheduled-access";
 
 // This file isolates subscription/default fan-out; real recipient policy is
 // exercised through notification SDK/HTTP parity and queue tests.
@@ -46,6 +48,7 @@ vi.mock("@repo/db", () => ({
       listByOrganization: async () => h.members,
     },
     notificationDelivery: {
+      createOnce: async (key: string, data: { userId: string; organizationId: string; channelId: string }) => { h.durable.push({ key, ...data }); },
       create: async (row: { userId: string; channelId: string; channelKind: string; category: string }) => {
         h.created.push({ userId: row.userId, channelId: row.channelId, channelKind: row.channelKind, category: row.category });
         return row;
@@ -85,6 +88,38 @@ beforeEach(() => {
 });
 
 describe("notification dispatcher", () => {
+  it("keeps incidents distinct and allows a reminder on the next UTC day", () => {
+    vi.useFakeTimers();
+    try {
+      const scope = ["backup", "policy", "project", "service", null, "destination"];
+      vi.setSystemTime(new Date("2026-01-01T23:59:59Z"));
+      const key = scheduledAccessEmailKey("CLOUD_WORKSPACE_STOPPED", scope);
+      expect(scheduledAccessEmailKey("CLOUD_BILLING_BLOCKED", scope)).not.toBe(key);
+      expect(scheduledAccessEmailKey("CLOUD_WORKSPACE_STOPPED", [...scope, "other"])).not.toBe(key);
+      expect(scheduledAccessBlock(new AppError("Access", 409, "CLOUD_WORKSPACE_STOPPED"))).toBe("CLOUD_WORKSPACE_STOPPED");
+      expect(scheduledAccessBlock(new Error("CLOUD_WORKSPACE_STOPPED"))).toBeUndefined();
+      expect(scheduledAccessBlock(new AppError("Unavailable", 503, "OBLIEN_BILLING_ERROR"))).toBeUndefined();
+      vi.advanceTimersByTime(1000);
+      expect(scheduledAccessEmailKey("CLOUD_WORKSPACE_STOPPED", scope)).not.toBe(key);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("coalesces scheduled access emails without suppressing other channels or job events", async () => {
+    h.channelsById = { mail: ch("mail", "u1", "email"), app: ch("app", "u1", "in_app") };
+    const event = {
+      organizationId: "org-one", eventType: "backup_run.failed",
+      destinations: { channelIds: ["mail", "app"] },
+    };
+    await notification.emitSync({ ...event, emailIdempotencyKey: "scheduled-failure" });
+    expect(h.durable).toMatchObject([{ channelId: "mail", key: "scheduled-failure" }]);
+    expect(h.created.map(c => c.channelId)).toEqual(["app"]);
+    await notification.emitSync(event);
+    expect(h.created.map(c => c.channelId)).toEqual(["app", "mail", "app"]);
+    expect(h.jobTriggers).toHaveLength(2);
+  });
+
   it("merges explicit workflow channels with subscriptions without duplicate recipients", async () => {
     h.channelsById = { c_mail: ch("c_mail", "u1", "email"), c_denied: ch("c_denied", "u2", "email"), c_unverified: ch("c_unverified", "u1", "slack", { verified: false }) };
     h.enabledSubs = [{ id: "s1", userId: "u1", channelId: "c_mail" }];

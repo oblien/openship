@@ -1,3 +1,4 @@
+import { oblienRetryAfter, withOblienThrottleRetry } from "./oblien-throttle";
 import { workspaceMetricsStream } from "./oblien-metrics";
 import { oblienApiBaseUrl, oblienApiUrl } from "./oblien-contract";
 import { diagnosticTraceparent, reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
@@ -133,12 +134,7 @@ function providerError(status: number, body: unknown, retryAfter: string | null 
       ? namespaceCapacityDetails(input?.details)
       : undefined;
   const workspaceId = workspaceIdFromDetails(input?.details);
-  // Retry-After permits seconds or an HTTP date. Only carry a bounded numeric
-  // value across our public error boundary; never reflect an arbitrary header.
-  const delay = retryAfter === null ? NaN : /^\d+$/.test(retryAfter)
-    ? Number(retryAfter)
-    : /^[A-Za-z]{3}, /.test(retryAfter) ? Math.ceil((Date.parse(retryAfter) - Date.now()) / 1000) : NaN;
-  const retryAfterSeconds = Number.isSafeInteger(delay) && delay >= 0 && delay <= 86400 ? delay : undefined;
+  const retryAfterSeconds = oblienRetryAfter(retryAfter);
   const details = capacity || workspaceId || retryAfterSeconds !== undefined ? {
     ...capacity,
     ...(workspaceId ? { vm_id: workspaceId } : {}),
@@ -287,11 +283,14 @@ export class Oblien extends OblienSdk {
       let body: unknown;
       try {
         const timeout = AbortSignal.timeout(waitingCreate ? 600_000 : 60_000);
-        response = await fetch(url, { method: request.method, headers,
-          ...(request.body === undefined ? {} : { body: JSON.stringify(request.body) }),
-          redirect: "error", signal: request.signal ? AbortSignal.any([request.signal, timeout]) : timeout,
-        });
-        body = response.status === 204 ? { success: true } : await response.json().catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "adapters/oblien"); return null; });
+        const signal = request.signal ? AbortSignal.any([request.signal, timeout]) : timeout;
+        const init = { method: request.method, headers, signal, redirect: "error" as const,
+          ...(request.body === undefined ? {} : { body: JSON.stringify(request.body) }) };
+        ({ response, body } = await withOblienThrottleRetry({ ...request, headers }, signal, async () => {
+          const response = await fetch(url, init);
+          const body = response.status === 204 ? { success: true } : await response.json().catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "adapters/oblien"); return null; });
+          return { response, body };
+        }));
       } catch (diagnosticFailure) {
         observeCaughtError(diagnosticFailure, "adapters/oblien");
         request.signal?.throwIfAborted();
