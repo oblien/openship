@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { isRetryableRemoteConnectionError } from "@repo/adapters";
 import {
   AppError,
+  ACTIONS_WORKER_READY_TIMEOUT_MS,
   ACTIONS_MAX_JOB_SECONDS,
   actionRunnerMismatch,
   actionContainerPlatform,
@@ -22,8 +23,6 @@ import { synchronizeGitHubRun } from "./github-sync";
 
 const owner = `github-runners-${randomUUID()}`;
 const idleMs = 10 * 60_000;
-/** Same readiness limit as the job controller when open() has not produced a worker. */
-const provisioningMs = 15 * 60_000;
 
 export function requestsOpenshipRunner(labels: string[]) {
   const normalized = labels.map((label) => label.toLowerCase());
@@ -409,12 +408,8 @@ async function reconcileSession(
     }
     // Ephemeral registrations disappear before Runner.Listener finishes its
     // shutdown. The supervisor journal, not registry disappearance, owns exit.
-    // createdAt is only the reservation for a Cloud pool. The assignment
-    // window starts at workerStartedAt, written once before the listener
-    // starts and left unchanged by later observations. A provider request
-    // that never produces a worker keeps a separate readiness bound and
-    // error. A self-hosted server never records that request, so a preparing
-    // session with no worker measures the same bound from createdAt.
+    // A Cloud reservation can precede provisioning. The assignment window only
+    // starts with the worker, independently of the readiness timeout.
     const now = Date.now();
     const readinessStartedAt =
       session.providerRequestedAt ?? (runner.cloudPoolId ? null : session.createdAt);
@@ -433,7 +428,7 @@ async function reconcileSession(
       session.state === "preparing" &&
       !session.workerStartedAt &&
       readinessStartedAt &&
-      now - readinessStartedAt.getTime() > provisioningMs
+      now - readinessStartedAt.getTime() > ACTIONS_WORKER_READY_TIMEOUT_MS
     )
       await update({
         state: "stopping",
