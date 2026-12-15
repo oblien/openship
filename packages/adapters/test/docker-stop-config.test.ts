@@ -160,7 +160,7 @@ describe("DockerRuntime.stop: confirmed shutdown", () => {
         await expect(runtime.stop("old-scheduler")).rejects.toBe(error);
       }
       expect(c.stop).toHaveBeenCalledExactlyOnceWith();
-      expect(c.inspect).not.toHaveBeenCalled();
+      expect(c.inspect).toHaveBeenCalledOnce();
     },
   );
 });
