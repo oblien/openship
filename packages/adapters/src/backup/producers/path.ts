@@ -153,12 +153,13 @@ function guardRestorePath(path: string, codec: DumpCodec, clear: boolean): strin
   }
   lines.push(`mkdir -p ${q} || exit 91`);
   if (clear) {
-    // Confined to one directory's immediate children, by construction: `-mindepth 1
-    // -maxdepth 1` under a path that `validateClearPath` already required to be at
-    // least two segments deep and outside every system root. `|| true` on the delete
-    // alone — a file the container cannot remove must not abort the restore, and tar
-    // will overwrite it anyway.
-    lines.push(`find ${q} -mindepth 1 -maxdepth 1 -exec rm -rf {} + 2>/dev/null || true`);
+    // Check the directory itself too: find can succeed even when a child
+    // removal fails. Extracting over leftovers would silently merge two states.
+    lines.push(
+      `find ${q} -mindepth 1 -maxdepth 1 -exec rm -rf {} + &&`,
+      `remaining=$(find ${q}/. -mindepth 1 -maxdepth 1 -print -quit) &&`,
+      '[ -z "$remaining" ] || { echo "Could not clear the restore folder. Extraction stopped." >&2; exit 91; }',
+    );
   }
   return lines.join("\n");
 }
