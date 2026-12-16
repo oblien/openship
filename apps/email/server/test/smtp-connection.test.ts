@@ -13,7 +13,7 @@ import * as imap from '../src/lib/imap';
 import { runOutboxPass, readJob } from '../src/mail/outbox';
 import { db, schema } from '../src/db';
 import { mailboxAuth } from '../src/mail/identity';
-import { createGrant, revokeGrant } from '../src/mail/grants';
+import { createGrant, replaceAgentToken, revokeGrant } from '../src/mail/grants';
 import { mailMcpRoutes } from '../src/mail/mcp';
 import { mailRouter } from '../src/trpc/routes/mail';
 import { simpleParser } from 'mailparser';
@@ -195,13 +195,13 @@ describe('webmail submission over real local SMTP sockets', () => {
       await server.close();
     }
   });
-  it('delivers an MCP send exactly once to the local STARTTLS fixture and saves its Sent copy', async () => {
+  it('delivers an MCP send once over STARTTLS after upgrading a draft-only token and saves its Sent copy', async () => {
     const server = await localSmtp('starttls');
     const mailbox = {
       email: 'agent@example.test', name: 'Mailbox owner', password: 'fixture',
       smtpHost: 'localhost', smtpPort: 587, imapHost: 'localhost', imapPort: 993,
     };
-    const grant = createGrant(mailbox, { name: 'Local fixture', scopes: ['mail:send-direct'], expiresInDays: 1 });
+    const grant = createGrant(mailbox, { name: 'Local fixture', scopes: ['mail:draft'], expiresInDays: 1 });
     const copies: Buffer[] = [];
     spyOn(imap, 'withImap').mockImplementation(async (_auth, use) =>
       use({
@@ -214,12 +214,13 @@ describe('webmail submission over real local SMTP sockets', () => {
     );
     try {
       routeTo(server.port);
+      const { token } = replaceAgentToken(mailbox, grant.id, ['mail:draft'], ['mail:draft', 'mail:send-direct']);
       const requestId = crypto.randomUUID();
       const send = async () => {
         const response = await mailMcpRoutes.request('/', {
           method: 'POST',
           headers: {
-            Authorization: 'Bearer ' + grant.token,
+            Authorization: 'Bearer ' + token,
             'Content-Type': 'application/json',
             Accept: 'application/json, text/event-stream',
           },

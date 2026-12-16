@@ -11,17 +11,21 @@ import { Link } from "react-router";
 export function AccessFields({
   scopes,
   setScopes,
-  allowed,
+  requested,
+  granted,
   days,
   setDays,
 }: {
   scopes: Scope[];
   setScopes: (value: Scope[]) => void;
-  allowed?: string[];
+  requested?: string[];
+  granted?: string[];
   days?: number;
   setDays?: (value: number) => void;
 }) {
-  const choices = permissions.filter((p) => !allowed || allowed.includes(p.scope));
+  // OAuth consent is limited to the client's request. In Manage, keep the
+  // other actions visible so owners know which ones require a new sign-in.
+  const choices = permissions.filter((p) => !requested || requested.includes(p.scope));
   const groups = [...new Set(choices.map((p) => p.group))];
   function toggle(scope: Scope, checked: boolean) {
     setScopes(
@@ -45,13 +49,15 @@ export function AccessFields({
               open={choices.length <= 5 || group === "Sending"}
               className="group rounded-[20px] bg-[#f4f6fb] px-4 dark:bg-[#242529]"
             >
-              <summary className="flex cursor-pointer list-none items-center gap-3 py-3.5 [&::-webkit-details-marker]:hidden">
+              <summary className="flex cursor-pointer list-none items-center gap-3 py-3 [&::-webkit-details-marker]:hidden">
                 <MailIcon name={items[0].icon} className="text-muted-foreground" />
                 <span className="min-w-0 flex-1 text-[13px] font-medium">
                   {group}
-                  <span className="mt-0.5 block text-xs font-normal leading-relaxed text-muted-foreground group-open:hidden">
-                    {(selected.length ? selected : items).map((p) => p.name).join(" · ")}
-                  </span>
+                  {selected.length > 0 && (
+                    <span className="mt-0.5 block text-xs font-normal leading-relaxed text-muted-foreground group-open:hidden">
+                      {selected.map((p) => p.name).join(" · ")}
+                    </span>
+                  )}
                 </span>
                 <span className="text-xs tabular-nums text-muted-foreground">
                   {selected.length} / {items.length}
@@ -60,13 +66,20 @@ export function AccessFields({
               </summary>
               <div className="space-y-4 pb-4">
                 {items.map(({ scope, name, detail }) => {
-                  const disabled = scope === "mail:attachments" && !scopes.includes("mail:read");
+                  const reconnect = granted && !granted.includes(scope);
+                  const disabled =
+                    reconnect || (scope === "mail:attachments" && !scopes.includes("mail:read"));
                   return (
-                    <label key={scope} className="flex cursor-pointer items-center gap-3">
+                    <label
+                      key={scope}
+                      className="flex cursor-pointer items-center gap-3 has-[:disabled]:cursor-default"
+                    >
                       <span className="min-w-0 flex-1 text-[13px] font-medium">
                         {name}
                         <span className="mt-0.5 block text-xs font-normal leading-relaxed text-muted-foreground">
-                          {detail}
+                          {reconnect && scope === "mail:send-direct"
+                            ? "Sign in again from your agent and request mail:send-direct."
+                            : detail}
                         </span>
                       </span>
                       <Switch
@@ -89,8 +102,8 @@ export function AccessFields({
           role="status"
           className="mt-3 rounded-2xl bg-amber-500/10 px-4 py-3 text-xs leading-relaxed text-amber-900 dark:text-amber-200"
         >
-          This agent can send mail as you without review, even if proposals are also enabled. Sends
-          count toward your mailbox’s sending allowance.
+          This agent can send as you without review. Sends count toward your allowance.
+          {scopes.includes("mail:send") && " Proposals won’t prevent direct sends."}
         </p>
       )}
       {setDays && (
@@ -169,12 +182,18 @@ export function ReviewAgent({ query }: { query: string }) {
         {details.redirect}
       </p>
       <AccessFields
-        allowed={details.scopes}
+        requested={details.scopes}
         scopes={scopes}
         setScopes={setSelected}
         days={days}
         setDays={setDays}
       />
+      {!details.scopes.includes("mail:send-direct") && (
+        <p className="rounded-2xl bg-muted/60 p-3 text-xs leading-relaxed text-muted-foreground">
+          This app didn’t request direct sending. To send without approval, request{" "}
+          <code>mail:send-direct</code> in your client and reconnect.
+        </p>
+      )}
       <p className="text-xs leading-relaxed text-muted-foreground">
         Access continues after sign-out. Revoke it anytime in AI & agents.
       </p>

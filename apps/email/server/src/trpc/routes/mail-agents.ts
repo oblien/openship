@@ -10,6 +10,7 @@ import {
   createGrant,
   listGrants,
   manageAgent,
+  replaceAgentToken,
 } from "../../mail/grants";
 import { mailboxId } from "../../mail/identity";
 import { mailIssuer } from "../../mail/agent-origin";
@@ -27,6 +28,11 @@ import {
 const item = z.object({ id: z.string().min(1).max(100), revision: z.number().int().positive() });
 
 const issuance = createRateLimiter({ windowMs: 60_000, max: 10 });
+const issueToken = selectedMailbox.use(({ ctx, next }) => {
+  if (!issuance.hit(mailboxId(ctx.session)).ok)
+    throw new TRPCError({ code: "TOO_MANY_REQUESTS", message: "Try again in a minute." });
+  return next();
+});
 const query = z.string().min(1).max(12000);
 export const mailAgentsRouter = router({
   list: privateMailbox.query(({ ctx }) => ({
@@ -35,15 +41,18 @@ export const mailAgentsRouter = router({
     issuer: ctx.hono ? (mailIssuer(ctx.hono) ?? null) : null,
     connections: listGrants(ctx.session),
   })),
-  create: selectedMailbox
+  create: issueToken
     .input(z.object({ name: agentName, scopes: agentScopes, expiresInDays: grantDays }))
     .mutation(({ ctx, input }) => {
-      if (!issuance.hit(mailboxId(ctx.session)).ok)
-        throw new TRPCError({ code: "TOO_MANY_REQUESTS", message: "Try again in a minute." });
       const { name, scopes, expiresInDays } = input;
       const { token, id } = createGrant(ctx.session, { name, scopes, expiresInDays });
       return { token, id };
     }),
+  replaceToken: issueToken
+    .input(z.object({ id: z.uuid(), previousScopes: agentScopes, scopes: agentScopes }))
+    .mutation(({ ctx, input }) =>
+      replaceAgentToken(ctx.session, input.id, input.previousScopes, input.scopes),
+    ),
   review: privateMailbox.input(z.object({ query })).query(({ ctx, input }) => {
     if (!ctx.hono) throw new TRPCError({ code: "BAD_REQUEST" });
     return {

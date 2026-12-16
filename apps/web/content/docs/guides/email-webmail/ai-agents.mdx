@@ -51,17 +51,27 @@ Some clients use `httpHeaders` for the headers field.
 
 Only **Read and search** starts selected when requested. Expand a group to choose the actions your agent can take in this mailbox. For example, you can let an agent send email without allowing it to read your inbox.
 
-Choose 1, 7, 30 or 90 days and confirm. The default is 30 days. A connection can keep working after you sign out. Go to **Connected agents → Manage** to remove permissions or revoke access. To grant more permissions or replace a lost token, create a new connection.
+Choose 1, 7, 30 or 90 days and confirm. The default is 30 days. A connection can keep working after you sign out. Go to **Connected agents → Manage** to review permissions or revoke access.
 
 ### 3. Choose how to send
 
 - **Save drafts** lets an agent write or replace a draft for you to edit and send.
 - **Propose sends** lets an agent submit a message for your approval. Open **Mail → Scheduled** to review the recipients, body, attachments and schedule. Only you can approve it.
-- **Send without approval** lets an agent send immediately or schedule a message. Enable this only for a trusted agent. If you select both sending options, the agent can choose to send directly. Leave this option off if you want to review every send.
+- **Send email without approval** lets an agent queue a message for delivery now or schedule it for later. Enable this only for a trusted agent. If you select both sending options, the agent can choose to send directly. Leave this option off if you want to review every send.
 
 For example, ask “Draft a reply to Sam about the launch” or “Send the draft titled Launch dates to the recipients already on it.” Sending an existing draft requires read and direct send access. If it contains files, also enable **Download attachments**. The draft stays in Drafts until you or an agent with **Delete drafts** removes it.
 
 Direct sends and approved proposals give you at least 15 seconds to cancel in **Scheduled**. Both use the mailbox’s usual sending allowance. The connection must still have the relevant permission when the message is due.
+
+### Enable sending for an existing agent
+
+Open **Settings → AI & agents**. For MCP connections, choose **Manage** next to your agent.
+
+- For an **access token**, turn on **Sending → Send email without approval** and choose **Replace token**. The old token stops working immediately. Copy the replacement into your MCP client before closing the dialog. The expiry date stays the same.
+- For **browser sign-in**, reconnect from your MCP client. If it asks for specific permissions, include `mail:send-direct`. Choose **Send email without approval** in Webmail and confirm. Revoke the previous connection when you no longer need it.
+- For the built-in Assistant, open **Mail assistant → Manage access**, turn on **Send email without approval** and choose **Save permissions**.
+
+Removing a sending permission cancels pending sends that require it. When you remove permissions from a manual token, you can keep using the same token.
 
 ### Available tools
 
@@ -71,7 +81,7 @@ Direct sends and approved proposals give you at least 15 seconds to cancel in **
 | Download attachments | `mail:attachments` | `mail_get_attachment` and forwarding original files. Requires read access |
 | Save drafts | `mail:draft` | `mail_save_draft` |
 | Propose sends | `mail:send` | `mail_prepare_send` |
-| Send without approval | `mail:send-direct` | `mail_send`, `mail_send_status`, `mail_send_draft` with read access |
+| Send email without approval | `mail:send-direct` | `mail_send`, `mail_send_status`, `mail_send_draft` with read access |
 | Manage scheduled mail | `mail:outbox` | `mail_list_scheduled`, `mail_cancel_send`, `mail_remove_history`, `mail_get_scheduled` with read access, `mail_reschedule` with direct sending |
 | Flags and labels | `mail:organize` | `mail_mark_read`, `mail_star`, `mail_important`, `mail_modify_labels` |
 | Move messages | `mail:move` | `mail_move` to Inbox, Archive or Spam, including restoring from Trash |

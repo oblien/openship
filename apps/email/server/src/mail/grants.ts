@@ -159,13 +159,15 @@ export function liveGrant(id: string, owner: string, scope?: MailScope) {
 /** Resolve again for every call. A transport session or a known id never authorizes mail access. */
 export function authenticateGrant(token: string, scope?: MailScope, resource?: string) {
   if (!/^osm_[\w-]{43}$/.test(token)) return null;
+  const hash = tokenHash(token);
   const found = db
-    .select()
+    .select({ id: schema.mailGrant.id, mailboxId: schema.mailGrant.mailboxId })
     .from(schema.mailGrant)
-    .where(eq(schema.mailGrant.tokenHash, tokenHash(token)))
+    .where(eq(schema.mailGrant.tokenHash, hash))
     .get();
   const row = found && liveGrant(found.id, found.mailboxId, scope);
-  if (!row?.credentials) return null;
+  // Another worker may have rotated the credential between the two reads.
+  if (!row?.credentials || row.tokenHash !== hash) return null;
   if (row.oauth && (row.oauth.accessUntil <= Date.now() || resource !== row.oauth.resource))
     return null;
   // Native MCP accepts a short-lived child token. The durable consent remains server-side.
@@ -177,7 +179,7 @@ export function authenticateGrant(token: string, scope?: MailScope, resource?: s
   if (!row.internal && (!row.lastUsedAt || row.lastUsedAt < Date.now() - 60_000)) {
     db.update(schema.mailGrant)
       .set({ lastUsedAt: Date.now() })
-      .where(eq(schema.mailGrant.id, row.id))
+      .where(eq(schema.mailGrant.tokenHash, hash))
       .run();
   }
   return { grant: row, mailbox };
@@ -207,22 +209,54 @@ export function listGrants(mailbox: MailboxCredentials) {
     .all();
 }
 
-/** Broader access always requires a new connection. */
+/** A credential that has already been handed out may only lose permissions. */
 export function manageAgent(mailbox: MailboxCredentials, id: string, scopes?: MailScope[]) {
-  const owner = mailboxId(mailbox);
-  if (!scopes) return endGrant(owner, id, { externalOnly: true });
+  if (!scopes) return endGrant(mailboxId(mailbox), id, { externalOnly: true });
+  return updateAgentScopes(mailboxId(mailbox), id, scopes);
+}
+
+export function replaceAgentToken(
+  mailbox: MailboxCredentials,
+  id: string,
+  previousScopes: MailScope[],
+  scopes: MailScope[],
+) {
+  const token = newMailToken();
+  updateAgentScopes(mailboxId(mailbox), id, scopes, { previousScopes, hash: tokenHash(token) });
+  return { token };
+}
+
+function updateAgentScopes(
+  owner: string,
+  id: string,
+  scopes: MailScope[],
+  replacement?: { previousScopes: MailScope[]; hash: string },
+) {
   return db.transaction(
     () => {
       const row = liveGrant(id, owner);
       if (!row || row.internal || row.parentId)
         throw new TRPCError({ code: "NOT_FOUND", message: "Connection not found" });
-      if (scopes.some((scope) => !row.scopes.includes(scope)))
+      const addsAccess = scopes.some((scope) => !row.scopes.includes(scope));
+      if (replacement) {
+        if (row.oauth)
+          throw new TRPCError({ code: "FORBIDDEN", message: "Sign in again from your MCP client." });
+        if (
+          !addsAccess ||
+          replacement.previousScopes.length !== row.scopes.length ||
+          replacement.previousScopes.some((scope) => !row.scopes.includes(scope))
+        )
+          throw new TRPCError({ code: "CONFLICT", message: "Access changed. Reopen this connection." });
+      } else if (addsAccess) {
         throw new TRPCError({
           code: "FORBIDDEN",
-          message: "Create a new connection for more access.",
+          message: "Replace your token or sign in again to grant more access.",
         });
+      }
+      // Rotate the secret in the same write as the consent change. Keep expiry
+      // and queued mail bound to the original connection.
       db.update(schema.mailGrant)
-        .set({ scopes })
+        .set({ scopes, ...(replacement && { tokenHash: replacement.hash, lastUsedAt: null }) })
         .where(and(eq(schema.mailGrant.mailboxId, owner), eq(schema.mailGrant.id, id)))
         .run();
       if (!scopes.includes("mail:send")) cancelAgentMail(owner, [id], false);

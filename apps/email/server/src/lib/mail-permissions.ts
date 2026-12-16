@@ -1,6 +1,28 @@
 // Shared by MCP discovery, consent screens and Assistant activity. No server imports.
 export const mailPermissions = [
   {
+    scope: "mail:send-direct",
+    group: "Sending",
+    name: "Send email without approval",
+    detail: "Send, reply or forward now or later.",
+    icon: "send",
+  },
+  {
+    scope: "mail:send",
+    group: "Sending",
+    name: "Propose sends",
+    detail: "You approve sends in Scheduled.",
+    icon: "scheduled",
+  },
+  {
+    scope: "mail:outbox",
+    group: "Sending",
+    name: "Manage scheduled mail",
+    detail:
+      "View subjects and recipients, cancel sends and remove history. Rescheduling also requires direct sending.",
+    icon: "clock",
+  },
+  {
     scope: "mail:read",
     group: "Messages",
     name: "Read and search",
@@ -20,28 +42,6 @@ export const mailPermissions = [
     name: "Save drafts",
     detail: "Create and edit drafts in this mailbox.",
     icon: "pen",
-  },
-  {
-    scope: "mail:send",
-    group: "Sending",
-    name: "Propose sends",
-    detail: "Prepare messages for you to approve in Scheduled.",
-    icon: "scheduled",
-  },
-  {
-    scope: "mail:send-direct",
-    group: "Sending",
-    name: "Send without approval",
-    detail: "Send or schedule mail from this address without asking you first.",
-    icon: "send",
-  },
-  {
-    scope: "mail:outbox",
-    group: "Sending",
-    name: "Manage scheduled mail",
-    detail:
-      "View subjects and recipients, cancel sends and remove history. Rescheduling also requires direct sending.",
-    icon: "clock",
   },
   {
     scope: "mail:organize",

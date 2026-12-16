@@ -36,7 +36,12 @@ For clients with manual headers, choose **Access token → Create token**, name 
 }
 ```
 
-Some clients call the header field `httpHeaders`. Keep all copies out of logs and source control. Both methods default to 30 days and allow up to 90 days. Under **Manage**, removing a sending permission cancels pending mail that used it. Broader access requires fresh consent. Revocation blocks new calls, withholds data from in-flight reads and cancels queued sends and proposals. It cannot recall a message whose SMTP dispatch has already begun.
+Some clients call the header field `httpHeaders`. Keep all copies out of logs and source control. Both methods default to 30 days and allow up to 90 days. Under **Manage**, removing a sending permission cancels pending mail that used it. Revocation blocks new calls, withholds data from in-flight reads and cancels queued sends and proposals. It cannot recall a message whose SMTP dispatch has already begun.
+
+Open **Manage → Sending** to review sending access for an existing agent.
+
+- For a manual token, turn on **Send email without approval** and choose **Replace token**. The old token stops working immediately. The connection keeps its expiry and any scheduled mail that still has permission. Copy the new token into the client before closing the dialog.
+- For browser sign-in, reconnect from the MCP client. If it requests specific scopes, include `mail:send-direct`. Choose **Send email without approval** in Webmail and confirm. Revoke any connection you no longer use.
 
 ## Built-in AI connections
 
