@@ -430,25 +430,6 @@ describe("the generated restore script behaves as claimed under /bin/sh", () => 
     },
   );
 
-  it("does not merge the backup into a folder it could not clear", async () => {
-    const root = mkdtempSync("/tmp/openship-path-clear-");
-    try {
-      const target = join(root, "target");
-      mkdirSync(target);
-      writeFileSync(join(target, "old"), "old");
-      // A folder on a read-only mount can pass the archive checks but refuse removal.
-      writeFileSync(join(root, "find"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
-      const { run } = await runRestore(target, tarWithRestoredFile(), { clear: true });
-      const result = run({ ...process.env, PATH: root + ":" + process.env.PATH });
-      expect(result.status).not.toBe(0);
-      expect(result.stderr.toString()).toContain("Could not clear");
-      expect(existsSync(join(target, "old"))).toBe(true);
-      expect(existsSync(join(target, "restored.txt"))).toBe(false);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
-
   it("extracts a verified gzip replacement and removes the old files", async () => {
     const target = mkdtempSync("/tmp/openship-path-gzip-");
     try {
@@ -499,6 +480,30 @@ describe("the generated restore script behaves as claimed under /bin/sh", () => 
     expect(existsSync(join(target, ".hidden"))).toBe(false);
     expect(existsSync(join(target, "sub"))).toBe(false);
     expect(existsSync(join(target, "restored.txt"))).toBe(true);
+  });
+
+  it.each([0, 1])("refuses to extract over stale files when cleanup exits %i", async (code) => {
+    const root = mkdtempSync("/tmp/openship-path-incomplete-");
+    try {
+      const target = join(root, "target");
+      mkdirSync(target);
+      writeFileSync(join(target, ".stale"), "old");
+      // Make deletion fail deterministically even under root. Some find
+      // implementations do not propagate the child process's exit status.
+      writeFileSync(join(root, "rm"), [
+        "#!/bin/sh",
+        `case "$*" in *"/.stale"*) exit ${code} ;; esac`,
+        'exec /bin/rm "$@"',
+      ].join("\n"), { mode: 0o755 });
+      const { run } = await runRestore(target, tarWithRestoredFile(), { clear: true });
+      const result = run({ ...process.env, PATH: `${root}:${process.env.PATH}` });
+      expect(result.status).not.toBe(0);
+      expect(result.stderr.toString()).toContain("clear");
+      expect(existsSync(join(target, ".stale"))).toBe(true);
+      expect(existsSync(join(target, "restored.txt"))).toBe(false);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it("confines the clear to the target: a sibling directory is untouched", async () => {
