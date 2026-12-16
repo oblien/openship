@@ -55,16 +55,6 @@
     padding-inline: 24px;
   }
 }
-.hero-providers {
-  display: block;
-  width: fit-content;
-  margin-inline: auto;
-  text-wrap: balance;
-  color: inherit;
-}
-.hero-providers > svg { display: inline-block; vertical-align: -.125em; }
-.hero-providers:dir(rtl) > svg { transform: scaleX(-1); }
-.hero-providers:hover { text-decoration: underline; text-underline-offset: 4px; }
 .hero-cloud-price {
   display: inline-flex;
   align-items: center;

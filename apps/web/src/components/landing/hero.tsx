@@ -68,11 +68,9 @@ export async function Hero() {
         </h1>
 
         <p className="hero-description mx-auto mt-6 max-w-[520px] text-[16px] leading-[1.65] th-text-body">
-          {copy("Run apps and databases on OpenShip Cloud or your own servers.")}{" "}
-          <Link className="hero-providers" href="/cloud-providers">
-            {copy("Connect AWS, Cloudflare, Azure or Google Cloud.")}&nbsp;
-            <Icon name="chevron-right" size={14} aria-hidden="true" />
-          </Link>
+          {copy(
+            "Deploy applications across AWS, Google Cloud, Azure, Cloudflare or your own servers. Manage everything from one platform, without managing the infrastructure yourself.",
+          )}
         </p>
 
         <div className="hero-actions animate-fade-in-up animate-delay-300">
