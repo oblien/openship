@@ -21,16 +21,16 @@ const NAV: NavEntry[] = [
       { label: "Features", href: "/features", hint: "Everything the platform does" },
       { label: "Cloud providers", href: "/cloud-providers", hint: "AWS · Azure · GCP · Cloudflare · Oblien" },
       { label: "Apps", href: "/apps", hint: "Ready-to-deploy templates" },
-      { label: "Email", href: "/email", hint: "Your own mail server, any domain" },
       { label: "Desktop app", href: "/download", hint: "Mac, Windows and Linux" },
     ],
   },
   { label: "Pricing", href: "/pricing" },
   { label: "Migrate", href: "/migrate" },
-  { label: "Docs", href: "/docs" },
+  { label: "Email", href: "/email" },
   {
     label: "Resources",
     items: [
+      { label: "Docs", href: "/docs", hint: "Guides and API reference" },
       { label: "Compare", href: "/compare", hint: "Find the right home for your stack" },
       { label: "Blog", href: "/blog", hint: "Guides and product news" },
       { label: "Changelog", href: "/changelog", hint: "What shipped, release by release" },

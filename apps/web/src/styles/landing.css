@@ -60,8 +60,10 @@
   width: fit-content;
   margin-inline: auto;
   text-wrap: balance;
-  color: var(--th-text-strong);
+  color: inherit;
 }
+.hero-providers > svg { display: inline-block; vertical-align: -.125em; }
+.hero-providers:dir(rtl) > svg { transform: scaleX(-1); }
 .hero-providers:hover { text-decoration: underline; text-underline-offset: 4px; }
 .hero-cloud-price {
   display: inline-flex;
@@ -705,7 +707,7 @@
   --column-gap: 14px;
   --status: #c5e5a2;
 }
-.cp-demo:has([value="new-cart"]:checked) { --status: #c9bafb; }
+.cp-demo:has([value="dev"]:checked) { --status: #c9bafb; }
 
 .repo-label, .repo-marks, .cp-repo, .cp-result, .cp-command {
   display: flex;
@@ -815,7 +817,7 @@
 }
 .cp-result small::before { content: ""; flex: none; width: 9px; height: 9px; border: 2px solid; border-radius: 50%; }
 .cp-demo:has([value="main"]:checked) :is(.cp-command b,.cp-result):last-child,
-.cp-demo:has([value="new-cart"]:checked) :is(.cp-command b,.cp-result):first-of-type { display: none; }
+.cp-demo:has([value="dev"]:checked) :is(.cp-command b,.cp-result):first-of-type { display: none; }
 @media (prefers-reduced-motion: no-preference) {
   .cp-result, .cp-command b { animation: reveal-example .25s ease both; }
   @keyframes reveal-example { from { opacity: 0; } }

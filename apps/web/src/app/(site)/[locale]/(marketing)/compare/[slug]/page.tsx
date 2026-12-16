@@ -8,6 +8,7 @@ import { MarketingIntro } from "@/components/marketing/marketing-intro";
 import { MarketingSection } from "@/components/marketing/marketing-section";
 import { MarketingCta } from "@/components/marketing/marketing-cta";
 import {
+  ComparisonBrand,
   ComparisonCards,
   ComparisonCell,
   ComparisonMark,
@@ -73,7 +74,7 @@ export default async function ComparisonPage({ params }: Props) {
   return (
     <>
       <Navbar />
-      <main className="marketing-page compare-page">
+      <main className="marketing-page compare-page compare-detail">
         <StructuredData
           data={{
             "@context": "https://schema.org",
@@ -96,7 +97,8 @@ export default async function ComparisonPage({ params }: Props) {
         />
         <MarketingIntro
           eyebrow={
-            <Link href="/compare" className="compare-back">
+            <Link href="/compare#platforms" className="compare-back">
+              <Icon name="arrow-left" size={16} aria-hidden="true" />
               {copy("All comparisons")}
             </Link>
           }
@@ -117,6 +119,59 @@ export default async function ComparisonPage({ params }: Props) {
           </div>
         </MarketingIntro>
         <div className="site-container marketing-content">
+          <section
+            className="marketing-section"
+            id="differences"
+            aria-labelledby="differences-title"
+          >
+            <h2 className="sr-only" id="differences-title">
+              {copy("The practical differences")}
+            </h2>
+            <table className="compare-table">
+              <caption className="sr-only">{heading}</caption>
+              <thead>
+                <tr>
+                  <th scope="col">{copy("What matters")}</th>
+                  <th scope="col">
+                    <ComparisonBrand />
+                  </th>
+                  <th scope="col">
+                    <ComparisonBrand provider={item} />
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((row) => (
+                  <tr key={row.label}>
+                    <th scope="row">{copy(row.label)}</th>
+                    <td>
+                      <span className="compare-mobile-label" aria-hidden="true">
+                        <bdi>OpenShip</bdi>
+                      </span>
+                      <ComparisonCell row={row} side="ours" />
+                    </td>
+                    <td>
+                      <span className="compare-mobile-label" aria-hidden="true">
+                        <bdi>{name}</bdi>
+                      </span>
+                      <ComparisonCell row={row} side="theirs" />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <p className="compare-note">
+              {copy(
+                "Compare total cost using your actual workload, including compute, storage, transfer and operations. Plan limits and provider pricing can change.",
+              )}{" "}
+              <Link href="/pricing">{copy("OpenShip pricing")}</Link>
+            </p>
+            {SELF_HOSTED_COMPARISON_LINKED_FROM.includes(item.slug) && (
+              <p className="compare-see-all">
+                <Link href={SELF_HOSTED_COMPARISON_PATH}>{copy(SELF_HOSTED_LABELS.linkLabel)}</Link>
+              </p>
+            )}
+          </section>
           {item.choose && (
             <MarketingSection id="choose" title={copy("Which should you choose?")}>
               <div className="compare-choose">
@@ -132,54 +187,6 @@ export default async function ComparisonPage({ params }: Props) {
             description={copy(item.reason)}
           >
             <ProductAdvantages items={item.advantages} />
-          </MarketingSection>
-          <MarketingSection id="differences" title={copy("The practical differences")}>
-            <div className="compare-table-wrap" tabIndex={0} role="region" aria-label={heading}>
-              <table className="compare-table">
-                <caption className="sr-only">{heading}</caption>
-                <thead>
-                  <tr>
-                    <th scope="col">{copy("What matters")}</th>
-                    <th scope="col">
-                      <bdi>OpenShip</bdi>
-                    </th>
-                    <th scope="col">
-                      <bdi>{name}</bdi>
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {rows.map((row) => (
-                    <tr key={row.label}>
-                      <th scope="row">{copy(row.label)}</th>
-                      <td>
-                        <span className="compare-mobile-label" aria-hidden="true">
-                          <bdi>OpenShip</bdi>
-                        </span>
-                        <ComparisonCell row={row} side="ours" />
-                      </td>
-                      <td>
-                        <span className="compare-mobile-label" aria-hidden="true">
-                          <bdi>{name}</bdi>
-                        </span>
-                        <ComparisonCell row={row} side="theirs" />
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            <p className="compare-note">
-              {copy(
-                "Compare total cost using your actual workload, including compute, storage, transfer and operations. Plan limits and provider pricing can change.",
-              )}{" "}
-              <Link href="/pricing">{copy("OpenShip pricing")}</Link>
-            </p>
-            {SELF_HOSTED_COMPARISON_LINKED_FROM.includes(item.slug) && (
-              <p className="compare-see-all">
-                <Link href={SELF_HOSTED_COMPARISON_PATH}>{copy(SELF_HOSTED_LABELS.linkLabel)}</Link>
-              </p>
-            )}
           </MarketingSection>
           <ControlPlaneModes />
           <MarketingSection id="provider-fit" title={copy("Where {name} fits", { name })}>
@@ -258,9 +265,7 @@ export default async function ComparisonPage({ params }: Props) {
               title={copy("Keep comparing")}
               description={copy("Explore other options for your stack.")}
             >
-              <div className="compare-related">
-                <ComparisonCards items={related} />
-              </div>
+              <ComparisonCards items={related} />
             </MarketingSection>
           )}
         </div>

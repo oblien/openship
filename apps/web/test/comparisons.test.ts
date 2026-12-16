@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { resolvePlan } from "@repo/core";
 import { APP_LOCALES } from "@repo/core/locale";
+import { resolveIcon } from "@repo/ui/icons";
 import { createTranslator } from "next-intl";
 import {
   COMPARISONS,
@@ -37,6 +38,20 @@ describe("comparison and policy publishing", () => {
       for (const point of points) {
         expect(descriptions.has(point.ours)).toBe(false);
         descriptions.add(point.ours);
+      }
+    }
+  });
+
+  test("comparison logos and highlight icons ship with the website", () => {
+    for (const { logo, highlights } of COMPARISONS) {
+      if (logo) {
+        const file = new URL(`../public/provider-logos/${logo}.svg`, import.meta.url);
+        expect(existsSync(file), file.pathname).toBe(true);
+      }
+      for (const { icon } of highlights ?? []) {
+        if (!icon) continue;
+        const file = new URL(`../public/icons/${resolveIcon(icon).asset.file}`, import.meta.url);
+        expect(existsSync(file), file.pathname).toBe(true);
       }
     }
   });

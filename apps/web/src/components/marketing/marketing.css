@@ -68,12 +68,11 @@
   margin-bottom: 0;
 }
 #openship-fit,
-#openship-advantages,
 #control-plane {
   grid-template-columns: minmax(0, 1fr);
   gap: 28px;
 }
-:is(#openship-fit, #openship-advantages, #control-plane) .marketing-section-heading p {
+:is(#openship-fit, #control-plane) .marketing-section-heading p {
   max-width: 78ch;
   font-size: 16px;
   line-height: 1.75;

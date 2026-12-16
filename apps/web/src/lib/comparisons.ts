@@ -1,6 +1,7 @@
 /** Editorial comparisons, reviewed against the linked first-party documentation.
  * Keep provider-specific claims here; presentation and translations are shared. */
 import { includedComputeMail } from "@repo/core";
+import type { IconName } from "@repo/ui/icons";
 import type { ProductAdvantage } from "./product";
 
 export const FEATURED_REVIEWED_AT = "2026-12-16";
@@ -29,6 +30,7 @@ export const COMPARISON_GROUPS = [
 
 export type ComparisonPoint = {
   label: string;
+  icon?: IconName;
   ours: string;
   oursValues?: Record<string, number>;
   theirs: string;
@@ -130,11 +132,13 @@ export const COMPARISONS: readonly Comparison[] = [
       },
       {
         label: "Postgres",
+        icon: "database",
         ours: "Run Next.js and Postgres together on one VPS.",
         theirs: "Connect an external database through the Vercel Marketplace.",
       },
       {
         label: "Email",
+        icon: "mail",
         ours: "Cloud Hobby includes {mailboxes, number} mailboxes and {sends, number} sends a month at no extra cost.",
         oursValues: { mailboxes: hobbyMail.mailboxes, sends: hobbyMail.recipients },
         theirs: "Connect a separate email provider to send and receive mail on your domain.",
@@ -191,11 +195,13 @@ export const COMPARISONS: readonly Comparison[] = [
       },
       {
         label: "Storage",
+        icon: "server",
         ours: "Hobby includes 50 GiB of disk space.",
         theirs: "Volume storage costs $0.15 per GB per month.",
       },
       {
         label: "Backups",
+        icon: "shield-check",
         ours: "Schedule database backups to your own S3 bucket or SFTP server.",
         theirs: "Schedule volume backups and restore them in Railway.",
       },
@@ -243,11 +249,13 @@ export const COMPARISONS: readonly Comparison[] = [
       },
       {
         label: "Cloud providers",
+        icon: "cloud",
         ours: "Publish directly to AWS Lambda or Cloudflare Workers.",
         theirs: "Connect a server over SSH and deploy containers to it.",
       },
       {
         label: "Private access",
+        icon: "key",
         ours: "Manage servers from Desktop. Apps keep running when you close it.",
         theirs: "Run the Coolify dashboard on your own server or use Coolify Cloud.",
       },
@@ -301,11 +309,13 @@ export const COMPARISONS: readonly Comparison[] = [
       },
       {
         label: "Clusters",
+        icon: "network",
         ours: "Manage Swarm and k3s clusters from Desktop or self-hosted OpenShip.",
         theirs: "Dokploy clusters use Docker Swarm.",
       },
       {
         label: "AI agents",
+        icon: "bot",
         ours: "Connect your agent to OpenShip’s built-in MCP server.",
         theirs: "Run the separate @dokploy/mcp package.",
       },
@@ -356,11 +366,13 @@ export const COMPARISONS: readonly Comparison[] = [
       },
       {
         label: "Team workflow",
+        icon: "users",
         ours: "Review logs and roll back releases from the dashboard or CLI.",
         theirs: "Push to a Git remote and manage apps with Dokku commands.",
       },
       {
         label: "Databases",
+        icon: "database",
         ours: "Deploy Postgres with your app and see both in the project topology.",
         theirs: "Install the Postgres plugin, create a database and link it to the app.",
       },
@@ -500,11 +512,13 @@ export const COMPARISONS: readonly Comparison[] = [
       },
       {
         label: "Postgres",
+        icon: "database",
         ours: "Use the fourth service slot for Postgres within the same plan.",
         theirs: "Managed Heroku Postgres starts at $5 a month.",
       },
       {
         label: "File uploads",
+        icon: "cloud",
         ours: "Keep uploads on a persistent volume within the included 50 GiB.",
         theirs: "Dynos lose local files on restart. Store uploads separately.",
       },
@@ -558,11 +572,13 @@ export const COMPARISONS: readonly Comparison[] = [
       },
       {
         label: "Traffic",
+        icon: "globe",
         ours: "Use the bandwidth in your server plan.",
         theirs: "20 credits per GB of outbound traffic on credit plans.",
       },
       {
         label: "Backend",
+        icon: "server",
         ours: "Deploy an API, database and persistent worker alongside your site.",
         theirs: "Deploy serverless functions with your site.",
       },
