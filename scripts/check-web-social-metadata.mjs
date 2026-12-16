@@ -72,6 +72,7 @@ for (const route of pageRoutes.filter((route) => route.includes("["))) {
   );
 }
 paths.add("/blog?category=engineering");
+paths.add("/blog?q=postgresql");
 paths.add("/deploy?repo=https%3A%2F%2Fgithub.com%2Foblien%2Fopenship-badge-demo");
 paths.add("/deploy?app=ghost");
 
@@ -336,6 +337,19 @@ async function verifyBlog(origin, path, locale, nodes, tags, schema) {
   assert.equal(post?.url, canonical, path);
   assert.equal(post.inLanguage, locale, path);
   assert.equal(post.image, tags.get("og:image"), path);
+  const screenshot = "/screenshots" + path.slice(prefix.length) + ".png";
+  const fullSize = nodes.find((node) => node.tagName === "a" && attr(node, "href") === screenshot);
+  assert(fullSize, `${path}: missing full-size screenshot`);
+  const image = [...elements(fullSize)].find((node) => node.tagName === "img");
+  assert(image && attr(image, "alt")?.trim(), `${path}: missing screenshot description`);
+  const src = new URL(attr(image, "src"), origin);
+  assert.equal(src.searchParams.get("url") ?? src.pathname, screenshot, path);
+  if (locale === "en") {
+    const response = await request(origin, screenshot);
+    assert.match(response.headers.get("content-type") ?? "", /image\/png/, screenshot);
+    const png = Buffer.from(await response.arrayBuffer());
+    assert(png.readUInt32BE(16) > 600, `${screenshot}: too small to inspect`);
+  }
   assert.equal(alternate("text/markdown"), canonical + ".md", path);
   const markdown = await request(origin, path + ".md");
   assert.equal(markdown.headers.get("content-language"), locale, path);
@@ -529,6 +543,31 @@ try {
       const app = schema.find((item) => item["@type"] === "SoftwareApplication");
       assert.equal(app?.url, `https://openship.io${path}`, path);
       assert.equal(app.inLanguage, locale, path);
+    }
+    if (localPath === "/support") {
+      const page = schema.find((item) => item["@type"] === "ContactPage");
+      assert.equal(page?.inLanguage, locale, path);
+      assert.equal(page.mainEntity.email, "support@openship.io", path);
+      assert.equal(new URL(page.mainEntity.url).pathname, "/support", path);
+      const links = nodes.filter((node) => node.tagName === "a").map((node) => attr(node, "href"));
+      assert(links.includes("mailto:" + page.mainEntity.email), path);
+      assert(links.includes(page.mainEntity.url), path);
+    }
+    if (localPath.startsWith("/blog?")) {
+      assert.match(tags.get("robots") ?? "", /noindex/, path);
+      assert(
+        nodes.some(
+          (node) =>
+            node.tagName === "link" &&
+            attr(node, "rel") === "canonical" &&
+            attr(node, "href") === "https://openship.io/blog",
+        ),
+        path,
+      );
+      assert(
+        nodes.some((node) => node.tagName === "a" && attr(node, "href")?.startsWith("/blog/")),
+        path,
+      );
     }
     if (localPath === "/blog" || localPath.startsWith("/blog/")) {
       await verifyBlog(origin, path, locale, nodes, tags, schema);

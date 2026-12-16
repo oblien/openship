@@ -1,0 +1,26 @@
+---
+title: "Kuyruğu eritmek için kaç işçi gerekir?"
+description: "Süreye ve yeni görevlerin hızına göre kapasite hesabı."
+date: "2026-12-16"
+category: "Cloud"
+imageAlt: "Ortak veritabanlarına bağlı üç uygulama kopyası"
+author: "OpenShip Team"
+---
+
+Bekleyen 18 bin iş var. Saniyede on iş geliyor ve her işçi dört iş tamamlıyor.
+
+## Deneyin
+
+Bir saatte bitirmek için saniyede beş ek iş gerekiyor. Hız sabit kalırsa dört işçi yeterli.
+
+```text
+3 × 4 − 10 = 2/s    18,000 ÷ 2 = 150 min
+4 × 4 − 10 = 6/s    18,000 ÷ 6 =  50 min
+5 × 4 − 10 = 10/s   18,000 ÷ 10 = 30 min
+```
+
+## Neyi kontrol etmeli?
+
+On dakika sonra 14.400 iş kalmalı. Daha fazlaysa tekrar denemeleri ve veritabanı sınırlarını inceleyin.
+
+[OpenShip rehberi](/docs/guides/mcp-clusters-and-scaling)

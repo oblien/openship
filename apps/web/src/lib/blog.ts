@@ -1,4 +1,3 @@
-import type { FeatureIllustrationName } from "@repo/ui/illustrations";
 import type { AppLocale } from "@repo/core/locale";
 import { localizedHref, withoutLocale } from "@/i18n/routing";
 import { shareImageFor } from "./share-cards";
@@ -7,10 +6,9 @@ import { blogSource } from "./source";
 
 export type BlogPost = ReturnType<typeof blogSource.getPages>[number];
 
-export const articleIllustrations: Record<string, FeatureIllustrationName | undefined> = {
-  "docker-build-service-skipped": "compose-multi-service",
-  "cloud-migration-rollback": "backups-restore",
-};
+export function blogScreenshot(post: BlogPost) {
+  return `/screenshots/blog/${post.slugs.join("/")}.png`;
+}
 
 export function blogDate(raw: string, locale: AppLocale, month: "short" | "long" = "short") {
   return new Date(raw).toLocaleDateString(locale, {

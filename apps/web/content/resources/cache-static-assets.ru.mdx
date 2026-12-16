@@ -1,0 +1,31 @@
+---
+title: "Почему после развёртывания загружается старый JavaScript"
+description: "Проверьте HTML и скрипты отдельно."
+date: "2026-12-16"
+category: "Cloud"
+imageAlt: "Повторная проверка HTML и неизменяемый JavaScript в curl"
+author: "OpenShip Team"
+---
+
+Страница может ссылаться на старый файл. Если он удалён, пользователь увидит пустой экран.
+
+## Проверка
+
+Проверяйте HTML перед повторным использованием. Меняйте имя скрипта при каждом изменении содержимого.
+
+```text
+/index.html
+Cache-Control: no-cache
+ETag: "release-42"
+
+/assets/app.91a2f7.js
+Cache-Control: public, max-age=31536000, immutable
+```
+
+## Что проверить
+
+Дважды загрузите страницу с кешем и сравните адреса в панели сети. Сначала публикуйте файлы, затем HTML. Оставьте прежние версии для открытых вкладок.
+
+[Руководство OpenShip](/docs/guides/the-edge)
+
+Источник · [HTTP caching](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Caching)

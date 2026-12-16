@@ -1,0 +1,31 @@
+---
+title: "Dağıtım sonrası neden eski JavaScript yükleniyor?"
+description: "HTML ve dosya önbelleğini ayrı denetleyin."
+date: "2026-12-16"
+category: "Cloud"
+imageAlt: "HTML doğrulaması ve değişmez JavaScript yanıtı"
+author: "OpenShip Team"
+---
+
+HTML önceki dosyayı gösterebilir. Dosya silindiyse sayfa boş kalabilir.
+
+## Deneyin
+
+HTML yeniden kullanılmadan önce doğrulansın. Betiğin içeriği değiştiğinde dosya adını da değiştirin.
+
+```text
+/index.html
+Cache-Control: no-cache
+ETag: "release-42"
+
+/assets/app.91a2f7.js
+Cache-Control: public, max-age=31536000, immutable
+```
+
+## Neyi kontrol etmeli?
+
+Önbellek açıkken iki yükleme yapıp Ağ sekmesinde adresleri karşılaştırın. Önce dosyaları, ardından HTML sayfasını yayınlayın. Açık sekmeler için eski dosyaları koruyun.
+
+[OpenShip rehberi](/docs/guides/the-edge)
+
+Kaynak · [HTTP caching](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Caching)

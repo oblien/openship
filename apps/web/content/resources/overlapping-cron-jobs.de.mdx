@@ -1,0 +1,41 @@
+---
+title: "Wenn ein Cronjob länger läuft als sein Intervall"
+description: "Parallele Läufe mit PostgreSQL verhindern."
+date: "2026-12-16"
+category: "Engineering"
+imageAlt: "OpenShip-Aufgabe zur Aktualisierung der Bestellsummen alle fünf Minuten"
+author: "OpenShip Team"
+---
+
+Ein Statistiklauf dauert sieben Minuten und startet alle fünf Minuten. Ein ausgelassener Lauf ist bei einer Neuberechnung oft vertretbar.
+
+## Ausprobieren
+
+Öffnen Sie zwei Sitzungen in derselben Datenbank und lassen Sie die erste Transaktion offen.
+
+```sql
+-- A
+BEGIN;
+SELECT pg_try_advisory_xact_lock(8241, 1);
+
+-- B
+BEGIN;
+SELECT pg_try_advisory_xact_lock(8241, 1);
+ROLLBACK;
+
+-- A
+COMMIT;
+
+-- B
+BEGIN;
+SELECT pg_try_advisory_xact_lock(8241, 1);
+COMMIT;
+```
+
+## Worauf es ankommt
+
+B liefert false. Nach Ende beider Transaktionen kann B den Schlüssel erhalten. Nur die erfolgreiche Verbindung darf die Aktualisierung ausführen.
+
+[OpenShip-Anleitung](/docs/guides/jobs)
+
+Quelle · [PostgreSQL · Advisory locks](https://www.postgresql.org/docs/current/explicit-locking.html#ADVISORY-LOCKS)

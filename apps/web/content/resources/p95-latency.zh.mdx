@@ -1,0 +1,29 @@
+---
+title: "平均延迟很低，为什么 p95 仍有两秒？"
+description: "用一百个请求计算第 95 百分位数。"
+date: "2026-12-16"
+category: "Cloud"
+imageAlt: "Python 输出 214 毫秒平均值和 2,000 毫秒 p95"
+author: "OpenShip Team"
+---
+
+94 个请求耗时 100 毫秒，另外 6 个耗时 2,000 毫秒，平均值看起来依然很快。
+
+## 动手验证
+
+将耗时从小到大排序，取第 95 个值。Python 的索引从零开始，因此要减一。
+
+```python
+from math import ceil
+from statistics import mean
+
+ms = [100] * 94 + [2000] * 6
+rank = ceil(0.95 * len(ms))
+print(mean(ms), sorted(ms)[rank - 1])
+```
+
+## 检查要点
+
+平均值为 214 毫秒，p95 为 2,000 毫秒。比较六个慢请求，检查缓存未命中和排队时间。计算整体 p95 时应合并原始样本。
+
+[OpenShip 指南](/docs/guides/logs-monitoring)

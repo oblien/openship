@@ -1,0 +1,40 @@
+---
+title: "Duas compras para um único assento"
+description: "Evite reservas duplicadas com várias réplicas da API."
+date: "2026-12-16"
+category: "Databases"
+imageAlt: "PostgreSQL registra uma única reserva para B12"
+author: "OpenShip Team"
+---
+
+Dois clientes veem B12 disponível. Use sessão e assento como chave composta no PostgreSQL.
+
+## Faça o teste
+
+Execute em uma sessão de teste. Só a primeira inserção retorna uma linha.
+
+```sql
+CREATE TEMP TABLE booking (
+  show_id integer,
+  seat text,
+  PRIMARY KEY (show_id, seat)
+);
+
+INSERT INTO booking VALUES (42, 'B12')
+ON CONFLICT (show_id, seat) DO NOTHING
+RETURNING *;
+
+INSERT INTO booking VALUES (42, 'B12')
+ON CONFLICT (show_id, seat) DO NOTHING
+RETURNING *;
+
+SELECT count(*) FROM booking;
+```
+
+## O que verificar
+
+Confirme a reserva após o commit. Na apresentação 43, B12 poderá ser reservado novamente.
+
+[Guia da OpenShip](/docs/guides/database-migrations)
+
+Referência · [PostgreSQL · INSERT](https://www.postgresql.org/docs/current/sql-insert.html)

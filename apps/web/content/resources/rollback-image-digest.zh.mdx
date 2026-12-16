@@ -1,0 +1,26 @@
+---
+title: "Docker 标签变更后还能回滚吗？"
+description: "记录实际部署的镜像，并验证它能否读取当前数据。"
+date: "2026-12-16"
+category: "Engineering"
+imageAlt: "Docker 显示 Node 镜像架构和仓库摘要"
+author: "OpenShip Team"
+---
+
+只要旧镜像仍然可用且兼容当前数据，就可以回滚。同一个标签明天可能指向新的版本。
+
+## 动手验证
+
+先用已下载的 Node 镜像试运行。检查生产应用时，使用部署当时记录的镜像 ID。
+
+```sh
+docker image inspect --format '{{.Os}}/{{.Architecture}} {{json .RepoDigests}}' node:22-alpine
+```
+
+## 检查要点
+
+保存完整引用、目标架构和配置版本。本地构建的镜像可能没有仓库摘要，这时应保留构建快照，并验证旧版本能否读取新数据。
+
+[OpenShip 指南](/docs/guides/rollback-redeploy)
+
+参考资料 · [Docker image digests](https://docs.docker.com/dhi/core-concepts/digests/)

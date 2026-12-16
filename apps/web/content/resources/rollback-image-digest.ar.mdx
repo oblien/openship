@@ -1,0 +1,26 @@
+---
+title: "هل يمكنك التراجع بعد تغيير وسم صورة Docker؟"
+description: "احفظ بصمة الصورة وتحقق من توافقها مع البيانات الحالية."
+date: "2026-12-16"
+category: "Engineering"
+imageAlt: "يعرض Docker معمارية صورة Node وبصمتها"
+author: "OpenShip Team"
+---
+
+يمكن الرجوع إذا بقيت الصورة القديمة متاحة ومتوافقة. قد يشير الوسم نفسه إلى إصدار مختلف غدًا.
+
+## جرّب المثال
+
+جرّب الأمر على صورة Node سبق تنزيلها. في الإنتاج استخدم معرّف صورة التطبيق المسجّل وقت النشر.
+
+```sh
+docker image inspect --format '{{.Os}}/{{.Architecture}} {{json .RepoDigests}}' node:22-alpine
+```
+
+## ما الذي يجب فحصه؟
+
+احفظ المرجع الكامل مع المعمارية وإصدار الإعدادات. قد لا تظهر بصمة سجل لصورة محلية، فاحتفظ بلقطة للبناء. اختبر قراءة البيانات الجديدة بالإصدار القديم.
+
+[دليل OpenShip](/docs/guides/rollback-redeploy)
+
+للمراجعة · [Docker image digests](https://docs.docker.com/dhi/core-concepts/digests/)

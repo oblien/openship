@@ -1,0 +1,26 @@
+---
+title: "Cómo migrar una cola sin duplicar los recibos"
+description: "Ensaya el cambio con tres pedidos en estados distintos."
+date: "2026-12-16"
+category: "Migrations"
+imageAlt: "Aplicación y PostgreSQL en un mismo proyecto"
+author: "OpenShip Team"
+---
+
+Una cola vacía puede ocultar un envío en curso. Guarda el número de pedido y el identificador del envío.
+
+## Haz la prueba
+
+Deja un trabajo pendiente, otro en ejecución y programa un reintento. Revisa las tareas programadas y los webhooks.
+
+```text
+order-41   ready       → worker B   → receipt-41
+order-42   worker A    → finish     → receipt-42
+order-43   retry 14:05 → worker B   → receipt-43
+```
+
+## Qué comprobar
+
+Si ambos servidores usan el mismo intermediario persistente, detén la recogida en el antiguo y espera a que terminen los trabajos activos. Arranca un solo proceso en el destino y comprueba los tres recibos antes de ampliarlo.
+
+[Guía de OpenShip](/docs/guides/server-to-server-migration)

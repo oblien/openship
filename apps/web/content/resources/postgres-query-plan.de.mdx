@@ -1,0 +1,48 @@
+---
+title: "Braucht diese PostgreSQL-Abfrage einen Index?"
+description: "Zwei Ausführungspläne für die letzten zehn Bestellungen."
+date: "2026-12-16"
+category: "Databases"
+imageAlt: "99.900 verworfene Zeilen vor dem Wechsel zum Index-Only-Scan"
+author: "OpenShip Team"
+---
+
+Auf einen Kunden entfallen 100 von 100.000 Bestellungen.
+
+## Ausprobieren
+
+Beide Pläne in derselben Testsitzung ausführen. Vergleichen Sie verworfene Zeilen, Sortierung und Puffer.
+
+```sql
+CREATE TEMP TABLE order_lab AS
+SELECT n AS id, n % 1000 AS customer
+FROM generate_series(1, 100000) AS g(n);
+ANALYZE order_lab;
+
+EXPLAIN (ANALYZE, BUFFERS)
+SELECT id FROM order_lab
+WHERE customer = 17 ORDER BY id DESC LIMIT 10;
+
+CREATE INDEX order_lookup ON order_lab (customer, id DESC);
+
+EXPLAIN (ANALYZE, BUFFERS)
+SELECT id FROM order_lab
+WHERE customer = 17 ORDER BY id DESC LIMIT 10;
+```
+
+```text
+PostgreSQL 17 · 100,000
+A    Seq Scan → Sort → Limit
+     Rows Removed by Filter: 99900
+     Buffers: local hit=448
+B    Index Only Scan using order_lookup → Limit
+     Buffers: local hit=10 read=2
+```
+
+## Worauf es ankommt
+
+Der Index findet den Kunden und liefert die passende Reihenfolge. Prüfen Sie, ob der Scan nach zehn Treffern endet.
+
+[OpenShip-Anleitung](/docs/cloud/postgres-connection-pools)
+
+Quelle · [PostgreSQL · EXPLAIN](https://www.postgresql.org/docs/current/using-explain.html)

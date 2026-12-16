@@ -1,0 +1,48 @@
+---
+title: "这条 PostgreSQL 查询需要索引吗？"
+description: "对比获取最近十笔订单的两份执行计划。"
+date: "2026-12-16"
+category: "Databases"
+imageAlt: "使用仅索引扫描前过滤了 99,900 行"
+author: "OpenShip Team"
+---
+
+十万笔订单中，目标客户有一百笔。
+
+## 动手验证
+
+在同一个开发会话运行示例，对比被过滤的行数、排序和缓冲区。
+
+```sql
+CREATE TEMP TABLE order_lab AS
+SELECT n AS id, n % 1000 AS customer
+FROM generate_series(1, 100000) AS g(n);
+ANALYZE order_lab;
+
+EXPLAIN (ANALYZE, BUFFERS)
+SELECT id FROM order_lab
+WHERE customer = 17 ORDER BY id DESC LIMIT 10;
+
+CREATE INDEX order_lookup ON order_lab (customer, id DESC);
+
+EXPLAIN (ANALYZE, BUFFERS)
+SELECT id FROM order_lab
+WHERE customer = 17 ORDER BY id DESC LIMIT 10;
+```
+
+```text
+PostgreSQL 17 · 100,000
+A    Seq Scan → Sort → Limit
+     Rows Removed by Filter: 99900
+     Buffers: local hit=448
+B    Index Only Scan using order_lookup → Limit
+     Buffers: local hit=10 read=2
+```
+
+## 检查要点
+
+复合索引先定位客户，再提供所需顺序。查看扫描是否能在十条记录后停止。
+
+[OpenShip 指南](/docs/cloud/postgres-connection-pools)
+
+参考资料 · [PostgreSQL · EXPLAIN](https://www.postgresql.org/docs/current/using-explain.html)

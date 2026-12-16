@@ -1,0 +1,36 @@
+---
+title: "Docker COPY im Monorepo scheitert. Wo liegt der Build-Kontext?"
+description: "Nutze gemeinsame Dateien mit einem tiefer liegenden Dockerfile."
+date: "2026-12-16"
+category: "Docker"
+imageAlt: "COPY scheitert in apps/api und gelingt im Projektstamm"
+author: "OpenShip Team"
+---
+
+Das letzte Pfadargument legt den Kontext fest. `-f` wählt das Dockerfile. Lokale COPY-Pfade beginnen am Kontextstamm.
+
+## Ausprobieren
+
+Starte das Beispiel in einer neuen Shell. Der Punkt schließt beide Verzeichnisse ein. Die Ausgabe lautet `shared-ok`.
+
+```sh
+work=$(mktemp -d)
+cd "$work" || exit 1
+mkdir -p apps/api packages
+echo shared-ok > packages/message.txt
+cat > apps/api/Dockerfile <<'EOF'
+FROM alpine:3.21
+COPY packages/message.txt /message.txt
+CMD ["cat", "/message.txt"]
+EOF
+image=$(docker build -q -f apps/api/Dockerfile .) &&
+  docker run --rm "$image"
+```
+
+## Worauf es ankommt
+
+Ersetze den Punkt im Build-Befehl durch `apps/api`. Die gemeinsame Datei fehlt dann. Prüfe die `.dockerignore` im Kontext und schließe Geheimnisse aus.
+
+[OpenShip-Anleitung](/docs/guides/compose-multi-service)
+
+Quelle · [Docker build context](https://docs.docker.com/build/concepts/context/)

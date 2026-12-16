@@ -1,0 +1,34 @@
+---
+title: "Почему браузер показывает 900 мс, а приложение — 120?"
+description: "Проследите один запрос в нескольких журналах."
+date: "2026-12-16"
+category: "Engineering"
+imageAlt: "История ресурсов с пропуском в измерениях"
+author: "OpenShip Team"
+---
+
+Браузер учитывает время до и после обработки.
+
+## Проверка
+
+Найдите один идентификатор запроса в журналах прокси и приложения. Время указано в миллисекундах.
+
+```http
+X-Request-ID: r41
+Server-Timing: app;dur=120, db;dur=36
+```
+
+```text
+r41  browser   900 ms
+r41    edge    810 ms
+r41      app   120 ms
+r41        db   36 ms
+```
+
+## Что проверить
+
+Из 810 мс на прокси приложение заняло 120. Проверьте очереди, подключения и передачу ответа за оставшиеся 690 мс. Запрос к базе уже учтён.
+
+[Руководство OpenShip](/docs/guides/logs-monitoring)
+
+Источник · [MDN · Server-Timing](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Server-Timing)

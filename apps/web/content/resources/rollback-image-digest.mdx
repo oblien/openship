@@ -1,0 +1,32 @@
+---
+title: "Can you roll back a Docker image after its tag changes?"
+description: "Record the exact artifact behind a tag and check whether it can still run with today’s data."
+date: "2026-12-16"
+category: "Engineering"
+imageAlt: "Docker displays the Node image architecture and registry digest"
+author: "OpenShip Team"
+---
+
+Yes, if the old artifact is still available and compatible with your application state. A tag like `stable` can point at a new build every day. A registry digest identifies specific content. The difference matters when a redeploy succeeds but brings back the bug.
+
+## Identify the release you actually ran
+
+Inspect a pulled image in your local cache. The example uses Node so you can try the command without a private registry. For a real release use the application image ID recorded at deployment time. Looking up today’s tag cannot recover yesterday’s mapping.
+
+```sh
+docker image inspect --format '{{.Os}}/{{.Architecture}} {{json .RepoDigests}}' node:22-alpine
+```
+
+## Read the result before relying on it
+
+A result such as `node@sha256:…` identifies content in a repository. Save the full reference alongside the commit, target architecture and configuration version. An empty result can mean you have a local build with no registry digest. Keep a tested build snapshot or publish that artifact to a registry with a suitable retention policy.
+
+## Rehearse a rollback after a schema change
+
+Suppose version 43 writes `status=refunded` and version 42 rejects unfamiliar states. Start 42 against an isolated copy containing one refunded order. Load it, edit an unrelated field and read it again in 43. If 42 rejects or silently rewrites the state, a fast image rollback still puts orders at risk.
+
+In OpenShip, check **Deployments** for a snapshotted release and pin the known good build before your change. Record a separate plan for the database. Restoring an old database snapshot could discard orders that arrived after the release.
+
+[Find and pin a deployment in OpenShip](/docs/guides/rollback-redeploy)
+
+Reference · [Docker image digests](https://docs.docker.com/dhi/core-concepts/digests/)

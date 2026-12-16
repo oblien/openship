@@ -1,0 +1,31 @@
+---
+title: "为什么部署后浏览器仍加载旧 JavaScript？"
+description: "分别检查 HTML 和静态资源的缓存策略。"
+date: "2026-12-16"
+category: "Cloud"
+imageAlt: "curl 显示需重新验证的 HTML 和不可变的 JavaScript"
+author: "OpenShip Team"
+---
+
+HTML 可能还在引用旧脚本。若旧文件已删除，访客可能看到空白页面。
+
+## 动手验证
+
+要求浏览器在复用 HTML 前重新验证。脚本内容变化时使用新的文件名，允许长期缓存。
+
+```text
+/index.html
+Cache-Control: no-cache
+ETag: "release-42"
+
+/assets/app.91a2f7.js
+Cache-Control: public, max-age=31536000, immutable
+```
+
+## 检查要点
+
+启用缓存并加载两次，在网络面板比较 URL。先发布资源再发布 HTML。保留旧文件供已打开的标签页使用。
+
+[OpenShip 指南](/docs/guides/the-edge)
+
+参考资料 · [HTTP caching](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Caching)

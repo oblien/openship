@@ -34,12 +34,10 @@ export function GET() {
     "",
     "## Cloud hosting and deployment guides",
     `- [Cloud hosting guides](${SITE_URL}/docs/cloud.md): plan capacity, deploy a stack, check migrations and rehearse recovery.`,
-    ...blogPosts("en")
-      .filter(({ data }) => data.category === "Guide")
-      .map(
-        ({ url, data }) =>
-          `- [${data.title}](${mdUrlFor(localizedHref(url, "en"))}) (${data.date}): ${data.description ?? ""}`,
-      ),
+    ...blogPosts("en").map(
+      ({ url, data }) =>
+        `- [${data.title}](${mdUrlFor(localizedHref(url, "en"))}) (${data.date}): ${data.description ?? ""}`,
+    ),
     "",
     "## Technical documentation",
     `- [Documentation index](${SITE_URL}/docs/llms.txt): every documentation page with a Markdown link.`,

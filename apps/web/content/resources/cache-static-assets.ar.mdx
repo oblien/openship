@@ -1,0 +1,31 @@
+---
+title: "لماذا يظهر JavaScript القديم بعد النشر؟"
+description: "افحص الصفحة وملفاتها كلًا على حدة."
+date: "2026-12-16"
+category: "Cloud"
+imageAlt: "إعادة التحقق من HTML وتخزين ملف JavaScript ثابت"
+author: "OpenShip Team"
+---
+
+قد يشير ملف HTML إلى حزمة الأمس. وإذا اختفت الحزمة فقد يرى الزائر صفحة فارغة.
+
+## جرّب المثال
+
+اطلب إعادة التحقق من HTML عند استخدامه. امنح ملفات JavaScript أسماء تتغير بتغير المحتوى وخزّنها فترة طويلة.
+
+```text
+/index.html
+Cache-Control: no-cache
+ETag: "release-42"
+
+/assets/app.91a2f7.js
+Cache-Control: public, max-age=31536000, immutable
+```
+
+## ما الذي يجب فحصه؟
+
+افتح تبويب الشبكة مرتين مع تفعيل التخزين المؤقت وقارن عناوين الملفات. انشر الأصول أولًا ثم الصفحة، واحتفظ بالحزم القديمة للتبويبات المفتوحة.
+
+[دليل OpenShip](/docs/guides/the-edge)
+
+للمراجعة · [HTTP caching](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Caching)

@@ -1,0 +1,31 @@
+---
+title: "ルートドメインは開くのに www が失敗する理由"
+description: "両方の証明書と最終 URL を確認します。"
+date: "2026-12-16"
+category: "Migrations"
+imageAlt: "メインドメイン、宛先ポート、SSL の状態"
+author: "OpenShip Team"
+---
+
+ブラウザーは転送前に www へ接続します。DNS や証明書のエラーがあれば転送されません。
+
+## 試してみる
+
+自分の公開ページに置き換えます。最初の要求でヘッダーを表示し、次に最大5回の転送をたどります。
+
+```sh
+for host in example.com www.example.com; do
+  url="https://$host/docs/start?ref=check"
+  curl -sS -o /dev/null -D - "$url"
+  curl -sSL --max-redirs 5 -o /dev/null \
+    -w '%{http_code} %{num_redirects} %{url_effective}\n' "$url"
+done
+```
+
+## 確認のポイント
+
+DNS と証明書を確認し、404 ならドメインの割り当てを調べます。ループがなくパスとパラメーターが残ることを確認します。
+
+[OpenShip ガイド](/docs/cloud/dns-cutover)
+
+参考 · [curl](https://curl.se/docs/manpage.html#--location)

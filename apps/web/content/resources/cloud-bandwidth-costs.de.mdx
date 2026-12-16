@@ -1,0 +1,32 @@
+---
+title: "Woher kommen 720 GB ausgehender Traffic?"
+description: "So viel überträgt ein einzelner Besuch."
+date: "2026-12-16"
+category: "Cloud"
+imageAlt: "OpenShip-Karte mit Beispielbesuchen nach Land"
+featured: true
+author: "OpenShip Team"
+---
+
+720 GB bei 300.000 Besuchen entsprechen 2,4 MB pro Besuch.
+
+## Ausprobieren
+
+Das Bild macht drei Viertel aus. Bei einem Download pro Besuch sinkt der Transfer mit einem 0,4-MB-Bild auf 300 GB.
+
+```text
+               MB × 300,000      GB
+photo         1.8               540
+JS + CSS      0.4               120
+HTML + API    0.2                60
+                               ────
+                                720
+
+(0.4 + 0.4 + 0.2) × 300,000 = 300 GB
+```
+
+## Worauf es ankommt
+
+Prüfen Sie, ob der Anbieter den Transfer vom Ursprungsserver oder die CDN-Auslieferung berechnet. Auch Cache-Treffer können Kosten verursachen.
+
+[OpenShip-Anleitung](/docs/cloud/hosting-options)

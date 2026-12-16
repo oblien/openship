@@ -1,0 +1,35 @@
+---
+title: "How much data can you lose with hourly backups?"
+description: "A successful backup at 09:00 can still leave more than an hour of orders at risk. Read the recovery timeline before changing the schedule."
+date: "2026-12-16"
+category: "Databases"
+imageAlt: "Backup policy for the orders database with a custom schedule and 14 days of retention"
+author: "OpenShip Team"
+---
+
+Your backup starts every hour and takes 12 minutes. At 10:11 the database becomes unavailable. The archive started at 10:00 is incomplete. The last usable copy contains data as of 09:00. That leaves 71 minutes of writes to recover from another source.
+
+## Two clocks for the same incident
+
+The recovery point objective (RPO) limits how much recent data you can afford to lose. The recovery time objective (RTO) sets a target for how long the service can stay unavailable. Measure both in one exercise.
+
+```text
+09:00 ── 09:12   ✓
+10:00 ── 10:11   ×
+         10:11 ── 10:45   ✓
+
+10:11 − 09:00 = 71 min
+10:45 − 10:11 = 34 min
+```
+
+Record when the data snapshot was taken, when the copy became available and when a user could read and write again. A restore that finishes at 10:35 still leaves ten minutes for application checks in this timeline.
+
+## What happens with a 30-minute target?
+
+With a snapshot at the start of each job, a 15-minute interval and a 12-minute completion time can keep the latest point under 27 minutes old if every run succeeds and starts on time. A single missed job can break the target. Check the age of the last usable point directly.
+
+Failed backups and unnoticed corruption can make the gap arbitrarily larger. For a strict target, test how far you can replay a separately archived transaction log and check what happens if its latest segment is missing. Keep the drill away from production. A timestamp alone cannot prove an archive opens.
+
+[Run a PostgreSQL restore drill](/docs/cloud/postgres-restore-drill)
+
+Reference · [AWS · Recovery objectives](https://docs.aws.amazon.com/wellarchitected/latest/framework/rel13-bp01.html)

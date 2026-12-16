@@ -10,10 +10,19 @@ Two public checks ran during a change to the live site. The first found 1,890 ge
 | --- | ---: | ---: | --- |
 | General pages | 1,930 | 1,930 | No change in count |
 | Documentation | 241 | 252 | Cloud hub and ten English guides |
-| Blog posts | 40 | 60 | Two articles in ten languages |
-| Total URLs | 2,211 | 2,242 | 31 new URLs |
+| Blog posts | 40 | 300 | 26 additional articles in ten languages |
+| Total URLs | 2,211 | 2,482 | 271 new URLs |
 
 These counts describe URLs offered for discovery. Search engines decide which pages to index and cite. The audit used public responses and a local build. No private impressions, conversions or rankings were available.
+
+## Blog publishing checklist
+
+The library has 30 distinct articles. Each has one English page and nine localized editions. The localized tutorials condense the explanations while retaining the commands and reference links. Dates reflect the publication batch. Category and search views point to the main blog canonical and request no indexing.
+
+1. Run the example with sample data. Keep the exact command and enough output to check the conclusion. Label hypothetical prices, volumes and traffic as examples.
+2. Capture the relevant interface in the isolated dashboard previews in `scripts/screenshots` or use terminal output from the exercise. This batch uses sample accounts and local test output. Check the crop at phone width and inspect it at full size for private details.
+3. Save an optimized PNG in `apps/web/public/screenshots/blog` named for the article slug. Give every language a descriptive `imageAlt`. A post marked `featured` leads the blog. Keep that choice consistent across languages.
+4. Link to a specific next step and verify the rendered post, Markdown, RSS, screenshot and social preview. Keep examples in selectable text as well as screenshots.
 
 ## What to measure
 
@@ -39,11 +48,11 @@ bun run --cwd apps/web test:metadata
 
 The last command starts the production build locally. It reads HTML, canonical links, structured data, feeds, sitemaps, Markdown and social images. It also checks the language of breadcrumb destinations and app pages, follows internal HTML links from the homepage and validates fragment targets on sitemap pages.
 
-The first crawl from the English homepage reached 451 of the 2,242 URLs. Rendering the existing language menu links in the initial HTML made all 2,242 reachable. The cloud hub is one link from home and all ten guides are two links away. These distances describe the local build.
+The first crawl from the English homepage reached 451 of the 2,242 URLs. Rendering the language menu links in the initial HTML made all 2,242 reachable. After the blog expansion the same check covers 2,482 URLs. The cloud hub is one link from home and all ten guides are two links away. These distances describe the local build.
 
-For content changes, run the examples in a disposable environment. This review built and served the Next.js standalone image, checked its static assets, ran the PostgreSQL 17 and Redis 7 Compose example and exercised the PostgreSQL restore and connection queries. The order in the rollback article is illustrative. Recheck the provider import screens and domain instructions whenever those workflows change.
+For content changes, run the examples in a disposable environment. This review built and served the Next.js standalone image, checked its static assets, ran the PostgreSQL 17 and Redis 7 Compose example and exercised the PostgreSQL restore and connection queries. The extended checks used a disposable Docker host and PostgreSQL 17 on a private socket. They covered Node layer reuse, missing context files, Redis service discovery and evictions, a volume after container replacement, two stop deadlines, conflicting bookings, lock contention, duplicate delivery, tied timestamps and a query plan on 100,000 rows. The order in the rollback article is illustrative. Recheck the provider import screens and domain instructions whenever those workflows change.
 
-On release day, check the [live sitemap index](https://openship.io/sitemap.xml), [robots policy](https://openship.io/robots.txt), `/docs/cloud`, one migration guide, both articles, one non-English version and their Markdown links. Confirm a 200 response, the expected language and canonical URL, readable HTML without JavaScript and usable links on a phone. Use [URL Inspection](https://support.google.com/webmasters/answer/9012289?hl=en) to compare the live response and Google’s selected canonical. Submit the sitemap index once if the property has no current submission.
+On release day, check the [live sitemap index](https://openship.io/sitemap.xml), [robots policy](https://openship.io/robots.txt), `/docs/cloud`, one migration guide, a post in each category, one non-English version and their Markdown links. Confirm a 200 response, the expected language and canonical URL, readable HTML without JavaScript and usable links on a phone. Use [URL Inspection](https://support.google.com/webmasters/answer/9012289?hl=en) to compare the live response and Google’s selected canonical. Submit the sitemap index once if the property has no current submission.
 
 Check CDN rules as well as robots.txt. Keep private paths protected. [OpenAI documents separate controls](https://developers.openai.com/api/docs/bots) for search and training crawlers. Text exports help tools read the material. Keep the full answer on the public HTML page in line with [Google’s guidance on AI search](https://developers.google.com/search/docs/fundamentals/ai-optimization-guide).
 
@@ -56,6 +65,6 @@ Check CDN rules as well as robots.txt. Keep private paths protected. [OpenAI doc
 
 ## What to publish next
 
-Prioritize reproducible work. Candidates include measuring downtime for a volume copy at two transfer speeds, comparing peak memory during a build and a rolling release, and diagnosing a missing static asset after a Next.js deployment. Publish the method, versions, assumptions and observed result. Review pricing and provider limits at each relevant release. Update dates only after substantive revisions.
+Prioritize reproducible work. Candidates include measuring real transfer rates for a large volume with many small files, comparing peak memory during a build and a rolling release, and measuring the impact of database connection reuse on tail latency. Publish the method, versions, assumptions and observed result. Review pricing and provider limits at each relevant release. Update dates only after substantive revisions.
 
 Keep translated posts linked to their equivalents with [language alternates](https://developers.google.com/search/docs/specialty/international/localized-versions). Match [article metadata](https://developers.google.com/search/docs/appearance/structured-data/article) to visible titles, dates and authors. Share individual guides where they answer an actual question and collect corrections from readers. Avoid pages made by swapping provider names into a template.

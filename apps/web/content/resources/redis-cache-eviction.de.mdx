@@ -1,0 +1,27 @@
+---
+title: "Warum verschwindet ein Redis-Schlüssel vor Ablauf der TTL?"
+description: "Unterscheide Speicherverdrängung und Ablauf."
+date: "2026-12-16"
+category: "Databases"
+imageAlt: "Redis meldet 1.476 Verdrängungen und keine abgelaufenen Schlüssel"
+author: "OpenShip Team"
+---
+
+Redis kann Schlüssel bei Speicherdruck vorzeitig entfernen. Vergleiche die Zähler eines Knotens im Minutenabstand ohne Neustart.
+
+## Ausprobieren
+
+Bei 2 MB Speicherlimit und `allkeys-lru` sahen wir im Test 1.476 Verdrängungen und keinen Ablauf.
+
+```sh
+redis-cli INFO stats | grep -E '^(evicted_keys|expired_keys|keyspace_hits|keyspace_misses):'
+redis-cli INFO memory | grep -E '^(used_memory|maxmemory|maxmemory_policy):'
+```
+
+## Worauf es ankommt
+
+900 Treffer und 100 Fehlschläge ergeben 90 %. Bei 98 % wären es nur 20 Fehlschläge. Trenne entbehrliche Cache-Daten von Sitzungen und Aufträgen, die erhalten bleiben müssen.
+
+[OpenShip-Anleitung](/docs/guides/logs-monitoring)
+
+Quelle · [Redis eviction policies](https://redis.io/docs/latest/develop/reference/eviction/)

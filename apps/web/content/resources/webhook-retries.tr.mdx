@@ -1,0 +1,35 @@
+---
+title: "Webhook yeniden geldiğinde çift işlem nasıl önlenir?"
+description: "PostgreSQL ile yinelenen teslimatı deneyin."
+date: "2026-12-16"
+category: "Engineering"
+imageAlt: "PostgreSQL evt_17 olayını bir kez kaydetti"
+author: "OpenShip Team"
+---
+
+Kayıt sonrası yanıt kaybolabilir. İmzayı doğrulayın ve kalıcı kayıt tamamlandıktan sonra teslimatı onaylayın.
+
+## Deneyin
+
+Geçici tablo iki eş teslimat alır. Anahtar sağlayıcı, hesap ve olay kimliğinden oluşur.
+
+```sql
+CREATE TEMP TABLE inbox (
+  provider text, account text, event_id text,
+  PRIMARY KEY (provider, account, event_id)
+);
+INSERT INTO inbox VALUES
+  ('demo', 'shop-a', 'evt_17'),
+  ('demo', 'shop-a', 'evt_17')
+ON CONFLICT DO NOTHING
+RETURNING account, event_id;
+SELECT count(*) FROM inbox;
+```
+
+## Neyi kontrol etmeli?
+
+Tek satır kalır. Kayıt başarısız olursa hata döndürün. Gerekli verileri saklayıp son işlemi de tekrardan koruyun.
+
+[OpenShip rehberi](/docs/guides/logs-monitoring)
+
+Kaynak · [Stripe webhooks](https://docs.stripe.com/webhooks) · [GitHub webhook deliveries](https://docs.github.com/en/webhooks/using-webhooks/best-practices-for-using-webhooks)

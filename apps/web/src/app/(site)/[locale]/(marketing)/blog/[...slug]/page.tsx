@@ -13,12 +13,16 @@ import { Link } from "@/i18n/Link";
 import type { Metadata, ResolvingMetadata } from "next";
 import { inheritSocialImages } from "@/lib/social-metadata";
 import ResourceShareSidebar from "@/components/resources/share-sidebar";
-import ResourceWriterSidebar from "@/components/resources/writer-sidebar";
+import { Icon } from "@repo/ui/icons";
+import { PostScreenshot, PostCard } from "../post-card";
 
 type Params = Promise<{ slug: string[] }>;
 
-function calculateReadingTime(content: string): number {
-  return Math.max(1, Math.ceil(content.split(/\s+/).length / 200));
+function calculateReadingTime(content: string, locale: string) {
+  const words = new Intl.Segmenter(locale, { granularity: "word" }).segment(content);
+  let count = 0;
+  for (const segment of words) if (segment.isWordLike) count++;
+  return Math.max(1, Math.ceil(count / 200));
 }
 
 export async function generateMetadata(
@@ -69,7 +73,8 @@ export default async function BlogPostPage({ params }: { params: Params }) {
     reportCaughtError(error, "web/app/(site)/blog/[...slug]/page");
     return page.data.title;
   });
-  const readingTime = calculateReadingTime(content);
+  const readingTime = calculateReadingTime(content, locale);
+  const headings = page.data.toc.filter(({ depth }) => depth === 2);
 
   const related = blogPosts(locale)
     .filter(
@@ -84,7 +89,7 @@ export default async function BlogPostPage({ params }: { params: Params }) {
   };
 
   return (
-    <main className="res-post">
+    <main className="site-container blog-post">
       <StructuredData data={articleStructuredData} />
       <BreadcrumbData
         locale={locale}
@@ -95,96 +100,65 @@ export default async function BlogPostPage({ params }: { params: Params }) {
         ]}
       />
 
-      <div className="res-post-inner">
-        <div className="rp-body-wrap">
-          <div className="rp-left-col">
-            <ResourceShareSidebar />
-          </div>
-
-          <div className="rp-center-col">
-            <Link href="/blog" className="rp-back">
-              <svg fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  strokeWidth={1.5}
-                  d="M15 19l-7-7 7-7"
-                />
-              </svg>
-              {copy("All posts")}
+      <Link href="/blog" className="post-back">
+        <Icon name="arrow-left" size={16} aria-hidden="true" />
+        {copy("All posts")}
+      </Link>
+      <header className="article-header">
+        <div>
+          {page.data.category && (
+            <Link href={`/blog?category=${encodeURIComponent(page.data.category.toLowerCase())}`}>
+              {copy(page.data.category)}
             </Link>
-
-            <header>
-              {page.data.category && (
-                <span className="rp-category">{copy(page.data.category)}</span>
-              )}
-              <h1 className="rp-title">{copy(page.data.title)}</h1>
-              {page.data.description && <p className="rp-desc">{copy(page.data.description)}</p>}
-              <div className="rp-meta">
-                <div className="rp-meta-avatar" aria-hidden="true">
-                  {(page.data.author || "O")[0].toUpperCase()}
-                </div>
-                <div className="rp-meta-text">
-                  <span className="rp-author-name">{page.data.author || "OpenShip Team"}</span>
-                  <span className="rp-meta-row">
-                    {page.data.date && (
-                      <time dateTime={page.data.date}>
-                        {blogDate(page.data.date, locale, "long")}
-                      </time>
-                    )}
-                    <span className="rp-dot" aria-hidden="true" />
-                    <span>
-                      {copy(readingTime)} {copy(" min read")}
-                    </span>
-                  </span>
-                </div>
-              </div>
-            </header>
-
-            <article className="rp-body">
-              <MDXContent
-                components={{
-                  a: ({ href, ...props }) =>
-                    href ? <Link href={href} {...props} /> : <a {...props} />,
-                }}
-              />
-            </article>
-          </div>
-
-          <div className="rp-right-col">
-            <ResourceWriterSidebar authorName={page.data.author} />
+          )}
+          <h1>{page.data.title}</h1>
+          {page.data.description && <p>{page.data.description}</p>}
+          <div className="post-byline">
+            <span>{page.data.author || "OpenShip Team"}</span>
+            {page.data.date && (
+              <time dateTime={page.data.date}>{blogDate(page.data.date, locale, "long")}</time>
+            )}
+            <span>
+              {readingTime}
+              {copy(" min read")}
+            </span>
           </div>
         </div>
-
-        {related.length > 0 && (
-          <section className="rp-related">
-            <span className="rp-related-label">{copy("Related articles")}</span>
-            <div className="rp-related-grid">
-              {related.map((post) => (
-                <Link key={post.url} href={post.url} className="rp-related-card">
-                  <span className="rp-related-cat">{copy(post.data.category || "Post")}</span>
-                  <h2 className="rp-related-title">{copy(post.data.title)}</h2>
-                  {post.data.description && (
-                    <p className="rp-related-desc">{copy(post.data.description)}</p>
-                  )}
-                  <div className="rp-related-foot">
-                    <div className="rp-related-foot-avatar" aria-hidden="true">
-                      {(post.data.author || "O")[0].toUpperCase()}
-                    </div>
-                    <span>{post.data.author || "OpenShip Team"}</span>
-                    {post.data.date && (
-                      <>
-                        <span className="rp-related-dot" aria-hidden="true" />
-                        <time dateTime={post.data.date}>{blogDate(post.data.date, locale)}</time>
-                      </>
-                    )}
-                  </div>
-                </Link>
+        <PostScreenshot post={page} article />
+      </header>
+      <div className="article-layout">
+        <aside>
+          {headings.length > 1 && (
+            <nav aria-label={copy("On this page")}>
+              <h2>{copy("On this page")}</h2>
+              {headings.map(({ url, title }) => (
+                <a key={url} href={url}>
+                  {title}
+                </a>
               ))}
-            </div>
-          </section>
-        )}
+            </nav>
+          )}
+          <ResourceShareSidebar />
+        </aside>
+        <article className="rp-body">
+          <MDXContent
+            components={{
+              a: ({ href, ...props }) =>
+                href ? <Link href={href} {...props} /> : <a {...props} />,
+            }}
+          />
+        </article>
       </div>
+      {related.length > 0 && (
+        <section className="post-related">
+          <h2>{copy("Related articles")}</h2>
+          <div className="post-grid">
+            {related.map((post) => (
+              <PostCard key={post.url} post={post} locale={locale} />
+            ))}
+          </div>
+        </section>
+      )}
     </main>
   );
 }

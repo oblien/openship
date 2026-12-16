@@ -21,6 +21,8 @@ export const resources = defineDocs({
       date: z.string().optional(),
       category: z.string().optional(),
       author: z.string().optional(),
+      imageAlt: z.string().min(1),
+      featured: z.boolean().optional(),
     }),
   },
 });

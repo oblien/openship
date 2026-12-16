@@ -4,6 +4,14 @@
     "description": "Deploy apps and databases to AWS, Azure, Google Cloud, Cloudflare, Oblien, OpenShip Cloud or your own servers with one open-source platform."
   },
   "Copy": {
+    "mfdlkaw": "Search articles",
+    "m6rc5gp": "No articles found. Try another search.",
+    "m1s56aq7": "Read article",
+    "mcvepmw": "Guides",
+    "m6o2a2u": "Email OpenShip or sign in to get help with your deployments, account or billing.",
+    "m865vlm": "No sign-in needed. Tell us what happened and include your project name if you have one.",
+    "mz59b57": "Sign in to open a request, track its progress or reply to an existing conversation.",
+    "m17tlwio": "Ask the community",
     "m1hll2zf": "Cloud guides",
     "m1v8k8ht": "Cloud hosting and deployment guides",
     "m8k2ma6": "Choose a hosting model, plan a migration and run your apps in production. Practical guides and engineering notes from OpenShip.",

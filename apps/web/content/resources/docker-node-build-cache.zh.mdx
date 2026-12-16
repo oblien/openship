@@ -1,0 +1,35 @@
+---
+title: "改一行 CSS，为什么 Docker 重新安装了依赖？"
+description: "用两次构建检查 npm 安装层的缓存。"
+date: "2026-12-16"
+category: "Docker"
+imageAlt: "Docker 复用 npm ci 层并重新构建应用"
+author: "OpenShip Team"
+---
+
+在 `npm ci` 前复制整个项目，改个按钮颜色也会导致安装缓存失效。
+
+## 动手验证
+
+先复制清单和锁文件，前提是安装脚本不依赖源码。构建一次，修改 CSS 后再次构建。
+
+```dockerfile
+FROM node:22-alpine AS build
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci
+COPY . .
+RUN npm run build
+```
+
+```sh
+docker build --progress=plain --target build -t cache-lab .
+```
+
+## 检查要点
+
+同一构建器上，安装步骤应显示 `CACHED`。修改锁文件后则应重新执行安装。
+
+[OpenShip 指南](/docs/guides/deploy-from-github)
+
+参考资料 · [Docker · Build cache](https://docs.docker.com/build/cache/optimize/)
