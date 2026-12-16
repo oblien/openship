@@ -16,6 +16,7 @@ const footerLinks = {
     { label: "Changelog", href: "/changelog" },
   ],
   Developers: [
+    { label: "Cloud guides", href: "/docs/cloud" },
     { label: "CLI Reference", href: "/docs/cli" },
     { label: "API Reference", href: "/docs/api" },
     { label: "Architecture", href: "/docs/architecture/overview" },

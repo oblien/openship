@@ -1,0 +1,33 @@
+---
+title: "Docker derlemeyi bitirdi. API neden başlamadı?"
+description: "PostgreSQL ve Redis ile bir imajın hazır olması, konteynerin çalışması ve bağımlılığın hazır olması arasındaki farkı deneyin."
+date: "2026-12-16"
+category: "Guide"
+imageAlt: "Compose Redis hizmetini sağlıklı, istemciyi başarılı gösteriyor"
+author: "OpenShip Team"
+---
+
+Derleme günlüğündeki son yeşil satır başka bir hizmete ait olabilir. Sonraki satır Redis için sağlık kontrolü eksik olduğundan API’nin atlandığını söylüyorsa API’yi tekrar derlemek aynı sorunla yeni bir imaj üretir.
+
+## Tek günlükte üç olay
+
+Docker bir imajdan konteyner oluşturabildiğinde imaj hazırdır. Süreç başladığında konteyner çalışır. Bir bağımlılığın `service_healthy` koşulunu karşılaması için tanımlı kontrolü geçmesi gerekir. Redis’i indirirken API’yi derlemek yalnızca imajların hazır olma zamanını değiştirir.
+
+## Tekrarlanabilir bir deney
+
+[Compose örneğini](/docs/cloud/compose-healthchecks) PostgreSQL 17, Redis 7 ve ikisine de bağımlı kısa ömürlü bir SQL istemcisiyle çalıştırdık. Ana makinede hiçbir bağlantı noktası yayımlamadık.
+
+```text
+redis   healthy
+db      healthy
+probe   SELECT 1 → 1
+probe   exit 0
+```
+
+Gözlediğimiz sıranın özeti bu. Redis ve PostgreSQL farklı sırada hazır olabilir. İstemci ikisini de bekledi ve tek sorgusunu tamamladığı için sıfır koduyla çıktı. API bu aşamada kapansaydı nedenini araştırmak gerekirdi.
+
+## Neyi doğruladık?
+
+İstemci özel ağdan PostgreSQL’e ulaşıp kimlik doğrulayabildi. Gerçek kullanıcının izinleri, tabloların varlığı ve arka plan işçisinin Redis’ten iş alabilmesi ayrıca sınanmalı.
+
+**Hatada adı geçen ilk bağımlılığı** kaydedin. Konteynerin etkin kontrolünü [OpenShip’in içe aktardığı Compose yapılandırmasıyla](/docs/guides/compose-multi-service) karşılaştırın. API başladıktan sonra salt okunur bir istek deneyin. Genel adres hâlâ çalışmıyorsa [isteği vekil sunucu üzerinden izleyin](/docs/cloud/diagnose-502).

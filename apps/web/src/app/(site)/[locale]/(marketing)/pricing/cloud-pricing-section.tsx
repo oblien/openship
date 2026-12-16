@@ -2,7 +2,7 @@ import { useCopy } from "@/i18n/use-copy";
 import { getLocale } from "next-intl/server";
 import { getCopy } from "@/i18n/copy-server";
 import { Icon } from "@repo/ui/icons";
-import { formatMemoryMb, PRICING, resolveStandard, sendingAllowanceCents } from "@repo/core";
+import { PRICING, resolveStandard, sendingAllowanceCents } from "@repo/core";
 import { Link } from "@/i18n/Link";
 import { IllustratedLink } from "@/components/marketing/illustrated-link";
 import { CLOUD_SLA, cloudSlaPlanSummary, cloudSlaUptimePercent } from "@/lib/cloud-service";
@@ -13,6 +13,8 @@ import {
   getCloudPricing,
   money,
   cloudPlanSummary,
+  cloudPlanCapacity,
+  formatPlanCount,
   annualSavingsBadge,
   type PricedPlan,
   type CloudPricing,
@@ -21,7 +23,7 @@ import { CLOUD_CTA_HREF } from "./_data";
 import { CloudBilling } from "./CloudBilling";
 import { cloudPlanHref } from "@/lib/cloud-links";
 
-import { PlanCard, PlanFacts, formatPlanCount } from "./plan-card";
+import { PlanCard, PlanFacts } from "./plan-card";
 import { SavingsTooltip } from "./SavingsTooltip";
 
 const supportLabels: Record<string, string> = {
@@ -62,24 +64,18 @@ function PriceComparison({ plan, pricing, interval }: {
 function PlanResources({ plan }: { plan: PricedPlan }) {
   const copy = useCopy();
 
-  const pool = plan.resourceLimits;
+  const { vcpu, ram, disk, projects } = cloudPlanCapacity(plan);
   const capacity = [
-    { label: "vCPU", value: pool?.max_total_vcpus != null ? formatPlanCount(pool.max_total_vcpus) : "—" },
-    {
-      label: "RAM",
-      value: pool?.max_total_ram_mb != null ? formatMemoryMb(pool.max_total_ram_mb) : "—",
-    },
-    {
-      label: copy("Storage"),
-      value: pool?.max_total_disk_gb != null ? `${formatPlanCount(pool.max_total_disk_gb)} GB` : "—",
-    },
+    { label: "vCPU", value: vcpu },
+    { label: "RAM", value: ram },
+    { label: "Storage", value: disk },
   ];
   const facts = [
     {
       label: copy("Free {suffix} subdomains", { suffix: PRICING.freeDomainSuffix }),
       value: formatPlanCount(plan.limits.freeSubdomains),
     },
-    { label: copy("Projects"), value: formatPlanCount(plan.limits.maxProjects) },
+    { label: copy("Projects"), value: projects },
     { label: copy("Running services"), value: formatPlanCount(plan.limits.runningServices) },
     { label: copy("Concurrent builds"), value: formatPlanCount(plan.limits.concurrentBuilds) },
     ...(plan.limits.buildMinutesPerMonth !== null
@@ -102,7 +98,7 @@ function PlanResources({ plan }: { plan: PricedPlan }) {
   ];
   return (
     <>
-      <dl className="pp-plan-capacity" aria-label={copy("Shared resource pool")}>
+      <dl className="pp-plan-capacity" aria-label={copy("Resources shared across projects and builds")}>
         {capacity.map(({ label, value }) => (
           <div key={label}>
             <dt>{copy(label)}</dt>
@@ -162,7 +158,7 @@ async function CloudPlans({
           <PlanCard
             key={plan.id}
             name={plan.name}
-            description={plan.description || cloudPlanSummary(plan, copy)}
+            description={cloudPlanSummary(plan, copy)}
             amount={price.amount}
             per={copy(price.per)}
             comparison={<PriceComparison plan={plan} pricing={pricing} interval={interval} />}

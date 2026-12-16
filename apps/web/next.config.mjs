@@ -67,6 +67,8 @@ const nextConfig = {
         },
         { source: "/pricing.md", destination: "/pricing-raw" },
         { source: "/email.md", destination: "/email-raw" },
+        { source: "/blog/:slug+.md", destination: "/blog-raw/en/:slug+" },
+        { source: "/:locale/blog/:slug+.md", destination: "/blog-raw/:locale/:slug+" },
         { source: "/docs.md", destination: "/docs-raw" },
         { source: "/docs/:slug*.md", destination: "/docs-raw/:slug*" },
         { source: "/", destination: "/en" },

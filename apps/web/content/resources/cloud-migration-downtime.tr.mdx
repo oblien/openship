@@ -1,0 +1,33 @@
+---
+title: "Buluta geçiş ne kadar sürer?"
+description: "80 GiB veritabanını 45 dakikalık bakım aralığına sığdırmak."
+date: "2026-12-16"
+category: "Migrations"
+imageAlt: "Railway geçişinde web servisi, PostgreSQL ve Redis"
+author: "OpenShip Team"
+---
+
+Mağaza için kesinti son yazma işlemi durduğunda başlar ve hedefte deneme siparişi başarıyla tamamlandığında biter.
+
+## Her aşamayı ölçün
+
+Provada kopyalama hızı 64 MiB/s. Geri yükleme ancak kopyalama bitince başlıyor. Yazmayı durdurma ve doğrulama sürelerini de ekleyin.
+
+```text
+80 GiB = 81,920 MiB
+81,920 MiB ÷ 64 MiB/s = 1,280 s
+
+00:00  pause writes
+00:40  start copy        +21:20
+22:00  restore           +09:00
+31:00  verify            +04:00
+35:00  reopen
+```
+
+## Ne zaman vazgeçmeli?
+
+İlk 8 GiB aktarımı 4 dakika 16 saniye sürerse hız 32 MiB/s olur. Kopyalama 42 dakika 40 saniye, toplam süre ise 56 dakika 20 saniye tutar. Hedef hâlâ salt okunursa kaynak mağazayı yeniden açıp geçişi erteleyin.
+
+[DNS geçişini planlayın](/docs/cloud/dns-cutover)
+
+[Geri dönüşte yeni siparişlere ne olur?](/blog/cloud-migration-rollback)

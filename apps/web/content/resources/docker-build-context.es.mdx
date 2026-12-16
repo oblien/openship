@@ -1,0 +1,36 @@
+---
+title: "Por qué falla COPY en un monorepo de Docker"
+description: "Incluye archivos compartidos aunque el Dockerfile esté en otra carpeta."
+date: "2026-12-16"
+category: "Docker"
+imageAlt: "COPY falla en apps/api y funciona desde la raíz"
+author: "OpenShip Team"
+---
+
+El último argumento de ruta define el contexto. `-f` elige el Dockerfile. COPY parte de la raíz del contexto.
+
+## Haz la prueba
+
+Abre una sesión nueva. El punto final incluye ambas carpetas y el contenedor imprime `shared-ok`.
+
+```sh
+work=$(mktemp -d)
+cd "$work" || exit 1
+mkdir -p apps/api packages
+echo shared-ok > packages/message.txt
+cat > apps/api/Dockerfile <<'EOF'
+FROM alpine:3.21
+COPY packages/message.txt /message.txt
+CMD ["cat", "/message.txt"]
+EOF
+image=$(docker build -q -f apps/api/Dockerfile .) &&
+  docker run --rm "$image"
+```
+
+## Qué comprobar
+
+Sustituye el punto del comando de compilación por `apps/api`. La copia fallará. Revisa `.dockerignore` en la raíz y excluye los secretos del proyecto.
+
+[Guía de OpenShip](/docs/guides/compose-multi-service)
+
+Referencia · [Docker build context](https://docs.docker.com/build/concepts/context/)

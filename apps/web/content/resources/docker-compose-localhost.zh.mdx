@@ -1,0 +1,39 @@
+---
+title: "为什么 localhost 在 Docker Compose 里连不上？"
+description: "对比宿主机和另一个容器连接 Redis 的方式。"
+date: "2026-12-16"
+category: "Docker"
+imageAlt: "客户端从 cache 的 6379 端口收到 PONG"
+author: "OpenShip Team"
+---
+
+API 容器里的 localhost 指向自身。要连接 Redis，请使用服务名和容器内部端口。
+
+## 动手验证
+
+将示例保存为空目录中的 `compose.yaml`，等 Redis 启动后执行测试。
+
+```yaml
+services:
+  cache:
+    image: redis:7-alpine
+    ports:
+      - "127.0.0.1:16379:6379"
+  client:
+    image: redis:7-alpine
+    command: ["redis-cli", "-h", "cache", "-p", "6379", "ping"]
+```
+
+```sh
+docker compose up -d cache
+docker compose run --rm client
+docker compose down
+```
+
+## 检查要点
+
+预期返回 `PONG`。内部网络用 `redis://cache:6379`，宿主机用 16379 端口。
+
+[OpenShip 指南](/docs/guides/compose-multi-service)
+
+参考资料 · [Docker · Compose networking](https://docs.docker.com/compose/how-tos/networking/)

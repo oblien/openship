@@ -83,35 +83,34 @@ export function LanguageSwitcher({ dark = false }: { dark?: boolean }) {
           <path d="m3 4.5 3 3 3-3" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
         </svg>
       </button>
-      {open && (
-        <div
-          id={id}
-          className="absolute end-0 top-[calc(100%+10px)] z-50 w-44 rounded-2xl border border-[var(--th-bd-default)] bg-[var(--th-bg-page)] p-1.5 text-[var(--th-text-title)] shadow-xl"
-        >
-          {APP_LOCALES.map((target) => (
-            <a
-              key={target}
-              href={localizedHref(isLocalizedPath(pathname) ? pathname : "/", target)}
-              hrefLang={target}
-              lang={target}
-              dir={target === "ar" ? "rtl" : "ltr"}
-              aria-current={locale === target ? "true" : undefined}
-              className="flex items-center justify-between rounded-xl px-3 py-2 text-sm hover:bg-[var(--th-sf-04)] focus-visible:bg-[var(--th-sf-04)] focus-visible:outline-none"
-              onClick={(event) => {
-                const current = withoutLocale(window.location.pathname);
-                event.currentTarget.href =
-                  localizedHref(isLocalizedPath(current) ? current : "/", target) +
-                  window.location.search +
-                  window.location.hash;
-                setOpen(false);
-              }}
-            >
-              {languageNames[target].name}
-              {locale === target && <span aria-hidden="true">✓</span>}
-            </a>
-          ))}
-        </div>
-      )}
+      <div
+        hidden={!open}
+        id={id}
+        className="absolute end-0 top-[calc(100%+10px)] z-50 w-44 rounded-2xl border border-[var(--th-bd-default)] bg-[var(--th-bg-page)] p-1.5 text-[var(--th-text-title)] shadow-xl"
+      >
+        {APP_LOCALES.map((target) => (
+          <a
+            key={target}
+            href={localizedHref(isLocalizedPath(pathname) ? pathname : "/", target)}
+            hrefLang={target}
+            lang={target}
+            dir={target === "ar" ? "rtl" : "ltr"}
+            aria-current={locale === target ? "true" : undefined}
+            className="flex items-center justify-between rounded-xl px-3 py-2 text-sm hover:bg-[var(--th-sf-04)] focus-visible:bg-[var(--th-sf-04)] focus-visible:outline-none"
+            onClick={(event) => {
+              const current = withoutLocale(window.location.pathname);
+              event.currentTarget.href =
+                localizedHref(isLocalizedPath(current) ? current : "/", target) +
+                window.location.search +
+                window.location.hash;
+              setOpen(false);
+            }}
+          >
+            {languageNames[target].name}
+            {locale === target && <span aria-hidden="true">✓</span>}
+          </a>
+        ))}
+      </div>
     </div>
   );
 }

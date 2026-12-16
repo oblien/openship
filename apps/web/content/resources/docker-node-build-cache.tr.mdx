@@ -1,0 +1,35 @@
+---
+title: "CSS değişince Docker neden paketleri yeniden kuruyor?"
+description: "İki derlemeyle bağımlılık önbelleğini sınayın."
+date: "2026-12-16"
+category: "Docker"
+imageAlt: "Docker npm ci katmanını kullanıp uygulamayı yeniden derliyor"
+author: "OpenShip Team"
+---
+
+Her şeyi `npm ci` öncesinde kopyalarsanız renk değişikliği bile kurulumu yeniler.
+
+## Deneyin
+
+Önce paket ve kilit dosyalarını kopyalayın. Kurulum kaynak kod olmadan çalışabilmeli. İki derleme arasında CSS’i değiştirin.
+
+```dockerfile
+FROM node:22-alpine AS build
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci
+COPY . .
+RUN npm run build
+```
+
+```sh
+docker build --progress=plain --target build -t cache-lab .
+```
+
+## Neyi kontrol etmeli?
+
+Aynı derleyicide kurulum için `CACHED` bekleyin. Kilit dosyası değiştiğinde kurulum tekrarlanmalıdır.
+
+[OpenShip rehberi](/docs/guides/deploy-from-github)
+
+Kaynak · [Docker · Build cache](https://docs.docker.com/build/cache/optimize/)

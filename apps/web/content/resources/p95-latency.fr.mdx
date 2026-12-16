@@ -1,0 +1,29 @@
+---
+title: "Comment une moyenne rapide masque un p95 de deux secondes"
+description: "Calculez le 95e centile sur cent requêtes."
+date: "2026-12-16"
+category: "Cloud"
+imageAlt: "Python affiche une moyenne de 214 ms et un p95 de 2 000 ms"
+author: "OpenShip Team"
+---
+
+94 requêtes prennent 100 ms et six prennent 2 000 ms. La moyenne semble pourtant rapide.
+
+## Faire le test
+
+Triez les mesures et prenez le rang 95. L’indexation Python commence à zéro, retirez donc un.
+
+```python
+from math import ceil
+from statistics import mean
+
+ms = [100] * 94 + [2000] * 6
+rank = ceil(0.95 * len(ms))
+print(mean(ms), sorted(ms)[rank - 1])
+```
+
+## Points à vérifier
+
+La moyenne vaut 214 ms et le p95 2 000 ms. Comparez les six requêtes lentes aux autres et cherchez une attente ou un défaut de cache. Recalculez le centile sur toutes les mesures.
+
+[Guide OpenShip](/docs/guides/logs-monitoring)

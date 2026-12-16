@@ -1,0 +1,35 @@
+---
+title: "Por que os uploads desaparecem após um novo deploy?"
+description: "Teste o caminho persistente com dois contêineres."
+date: "2026-12-16"
+category: "Docker"
+imageAlt: "O arquivo de /data permanece e o de /tmp desaparece"
+author: "OpenShip Team"
+---
+
+O volume em `/data` não preserva arquivos gravados fora desse caminho.
+
+## Faça o teste
+
+Execute na mesma sessão de desenvolvimento. O teste cria e remove o próprio volume.
+
+```sh
+vol=$(docker volume create) &&
+docker run --rm -v "$vol:/data" alpine:3.21 sh -c '
+  echo saved > /data/photo
+  echo transient > /tmp/photo
+' &&
+docker run --rm -v "$vol:/data:ro" alpine:3.21 sh -c '
+  cat /data/photo
+  test -f /tmp/photo || echo missing
+' &&
+docker volume rm "$vol"
+```
+
+## O que verificar
+
+Espere `saved` e `missing`. Confira o caminho dos uploads e copie os arquivos existentes antes de mudar a montagem.
+
+[Guia da OpenShip](/docs/guides/persistent-storage)
+
+Referência · [Docker · Volumes](https://docs.docker.com/engine/storage/volumes/)

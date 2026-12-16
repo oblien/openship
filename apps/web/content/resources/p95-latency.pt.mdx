@@ -1,0 +1,29 @@
+---
+title: "Como uma média rápida esconde um p95 de dois segundos"
+description: "Calcule o percentil 95 de cem requisições."
+date: "2026-12-16"
+category: "Cloud"
+imageAlt: "Python mostra média de 214 ms e p95 de 2.000 ms"
+author: "OpenShip Team"
+---
+
+94 requisições levam 100 ms e seis levam 2.000 ms. A média parece boa.
+
+## Faça o teste
+
+Ordene as durações e selecione a posição 95. Subtraia um porque o índice do Python começa em zero.
+
+```python
+from math import ceil
+from statistics import mean
+
+ms = [100] * 94 + [2000] * 6
+rank = ceil(0.95 * len(ms))
+print(mean(ms), sorted(ms)[rank - 1])
+```
+
+## O que verificar
+
+A média é 214 ms e o p95 chega a 2.000 ms. Compare as seis requisições lentas e procure espera na fila ou falhas de cache. Calcule o percentil com as amostras reunidas.
+
+[Guia da OpenShip](/docs/guides/logs-monitoring)

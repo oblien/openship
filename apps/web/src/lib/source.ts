@@ -17,17 +17,6 @@ export const blogSource = loader({
   source: resources.toFumadocsSource(),
 });
 
-export interface BlogFrontmatter {
-  title: string;
-  description?: string;
-  date?: string;
-  category?: string;
-  author?: string;
-  body: React.ComponentType<{ components?: MDXComponents }>;
-  getText: (type: "raw" | "processed") => Promise<string>;
-  _exports?: { raw?: string };
-}
-
 export interface DocFrontmatter {
   title: string;
   description?: string;

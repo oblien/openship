@@ -1,11 +1,9 @@
+import { BreadcrumbData, StructuredData } from "@/components/marketing/structured-data";
 import { localizedMetadata } from "@/i18n/metadata";
 
 import { getCopy } from "@/i18n/copy-server";
 import { getLocale } from "next-intl/server";
 import type { AppLocale } from "@repo/core/locale";
-import { localizedHref } from "@/i18n/routing";
-import { SITE_URL } from "@/lib/sitemap-builder";
-import { StructuredData } from "@/components/marketing/structured-data";
 import type { Metadata, ResolvingMetadata } from "next";
 import { inheritSocialImages } from "@/lib/social-metadata";
 import { Link } from "@/i18n/Link";
@@ -66,25 +64,12 @@ export default async function FeatureDetailPage({ params }: { params: Params }) 
     <>
       <Navbar />
       <main className="marketing-page">
-        <StructuredData
-          data={{
-            "@context": "https://schema.org",
-            "@type": "BreadcrumbList",
-            itemListElement: [
-              {
-                "@type": "ListItem",
-                position: 1,
-                name: copy("Features"),
-                item: SITE_URL + localizedHref("/features", locale),
-              },
-              {
-                "@type": "ListItem",
-                position: 2,
-                name: copy(feature.title),
-                item: SITE_URL + localizedHref(`/features/${feature.slug}`, locale),
-              },
-            ],
-          }}
+        <BreadcrumbData
+          locale={locale}
+          items={[
+            [copy("Features"), "/features"],
+            [copy(feature.title), `/features/${feature.slug}`],
+          ]}
         />
         <section className="site-container ft-detail-intro">
           <Link href="/features" className="ft-back">

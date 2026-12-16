@@ -1,19 +1,20 @@
 ---
 title: Billing (Openship Cloud)
-description: Hosted management for your servers, managed Cloud Spaces, plan changes and payment history.
+description: Compare managed Cloud hosting with management for your own servers, review prorated upgrades and find your uptime SLA.
 ---
 
-<Callout title="Self-hosted has no software subscription">
-Running the Openship control plane yourself remains free. **Openship Manage** pays
-for our hosted control plane while your apps run on your own servers.
-**Openship Cloud** includes the compute and its management.
-</Callout>
+A paid **OpenShip Cloud** plan includes one managed server. Your projects and builds
+share its capacity. Monthly and yearly plans cover compute for the full paid period
+without credit top-ups. [Compare current prices and limits](/pricing).
+
+Already have a server? **OpenShip Manage** lets you use our hosted dashboard with
+your own infrastructure. You can also [self-host OpenShip](/docs/getting-started/installation#run-openship) for free.
 
 For charges from AWS, Azure, Cloudflare and DigitalOcean, open [Billing → Connected providers](/docs/guides/cloud-account-destinations#connected-provider-billing). You can review connected accounts on a self-hosted installation without a Cloud plan.
 
 ## Your infrastructure: Openship Manage
 
-Manage costs **$5/month per workspace (organization)** and includes two connected
+Manage Basic costs **$5/month per workspace (organization)** and includes two connected
 servers. Each additional server is **$3/month**. Connect a server using direct SSH
 with a password or an uploaded private key. Your apps, builds, volumes and edge
 routes run on that server; this plan provides no Cloud compute or storage.
@@ -41,9 +42,8 @@ region and support terms must be confirmed before purchase.
 ## Monthly Cloud Spaces
 
 Each [managed Cloud server](/docs/guides/cloud-workspaces) has its own subscription.
-A monthly plan covers the purchased CPU, RAM and disk for the full paid period.
-There is **no second compute-credit allowance** and no compute top-up to keep a
-paid monthly server running. CPU is shared capacity, not exclusive physical cores.
+The table shows monthly prices. With yearly billing, you pay the full annual price
+up front. Select **Yearly** on the [pricing page](/pricing) to compare annual totals.
 
 | Plan | Per month | vCPU | RAM | Disk |
 | --- | --- | --- | --- | --- |
@@ -52,8 +52,9 @@ paid monthly server running. CPU is shared capacity, not exclusive physical core
 | Pro | $47 | 4 | 16 GiB | 250 GiB |
 | Scale | $119 | 8 | 32 GiB | 600 GiB |
 
-Existing $5 Hobby subscriptions keep their saved renewal price and capacity.
-That offer is closed to new purchases; new monthly Cloud plans start at $12.
+If your dashboard shows an older $5 Hobby subscription, you keep its saved
+renewal price and capacity. New Cloud hosting subscriptions start at $12 per
+month. The $5 Manage Basic plan covers servers you supply.
 
 The [pricing page](/pricing) and `GET /api/billing/plans` publish the current offers.
 Choose **Custom** to set CPU, RAM and disk and review a monthly quote before
@@ -68,11 +69,11 @@ converted automatically and continue to show their saved allowance in Billing.
 
 ## Sharing your server
 
-Apps and source builds share the server's CPU, RAM and disk. A project can use the
-full available capacity; the operating system, builds and other projects also
-need room. Container limits do not reserve another VM or disk. Image-only installs
+Apps and source builds share your server's vCPUs, RAM and disk. The physical CPU
+cores are shared. A project can use all available capacity. Leave room for the operating system,
+builds and other projects. Container limits do not reserve another VM or disk. Image-only installs
 do not create a source builder, and undeployed drafts do not use service slots.
-There is no monthly build-time cap on these monthly offers.
+These plans have no monthly build-time cap.
 
 The server page separates purchased capacity from measured CPU, memory and disk
 usage, including a project disk breakdown. An unknown measurement stays unknown.
@@ -80,6 +81,13 @@ A provisioned disk size is not the amount of data stored on it. Add another
 subscribed server when you need a separate resource pool.
 
 Every server plan includes unlimited team members without a per-seat charge.
+
+## What uptime does the SLA cover?
+
+The [Cloud SLA](/sla) covers OpenShip-managed infrastructure for each paid Cloud
+Space on monthly and yearly plans. It defines monthly uptime by plan, exclusions
+and how to claim a service credit. A service credit compensates for eligible
+downtime. It is separate from the compute credits used by older metered plans.
 
 ## Coverage and separate services
 
@@ -94,28 +102,18 @@ covers Git clones, package downloads and other managed internet traffic; public
 app-route traffic and backups are separate. Exhausting transfer cannot end a
 confirmed paid month of CPU and RAM.
 
-New Cloud space purchases use monthly or yearly subscriptions. Choose a preset plan
-or configure Custom resources; both use the same checkout and paid coverage checks.
-
 ## Managing your plan
 
-| Tab | What it does |
-| --- | --- |
-| **Overview** | Current plan, resource coverage, billing period and renewal controls. |
-| **Usage** | Recorded usage over the selected period. |
-| **Plans** | Compare upgrades, review other plans, or customize resources. |
-| **Top-ups** | Available only for eligible saved metered subscriptions. |
-| **Payments** | Unfinished checkouts, plus invoices and payment methods through the selected server's Stripe portal. |
+Open **Plans & billing** and select your Cloud Space. Its
+[plan details](/docs/dashboard/billing) show usage, payments and activity.
+**Add plan** starts a separate subscription for another Cloud Space.
 
-Choose the managed server to inspect its own billing. **Get server** starts a
-separate subscription; it does not replace the selected server's plan. New
-customers see plan selection without empty usage or payment-history tabs.
+### Does upgrading restart billing at full price?
 
-Choose **Review change** to see Oblien's amount due now, prorated adjustment,
-effective date and the projects that may restart. Upgrades apply after confirmed
-payment. Resource reductions and billing-mode changes wait for renewal, even
-when their retail price is higher. The returned preview is authoritative.
-Usage and already purchased top-ups remain attached to their existing terms.
+No. To resize your current Cloud Space, choose **Change plan** and then **Review change**.
+The quote shows the prorated amount due, the effective date and which projects
+may restart. A capacity upgrade applies after payment. Resource reductions and
+billing-mode changes wait for renewal, even if the new plan costs more.
 
 Pending changes stay visible in the subscription card. Complete payment there,
 or cancel a pending change when allowed. Cancel a pending change before stopping

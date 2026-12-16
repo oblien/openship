@@ -1,0 +1,35 @@
+---
+title: "Warum Uploads nach dem Docker-Deployment verschwinden"
+description: "Mit zwei Containern den Speicherpfad testen."
+date: "2026-12-16"
+category: "Docker"
+imageAlt: "Nur die Datei in /data bleibt nach dem Containerwechsel erhalten"
+author: "OpenShip Team"
+---
+
+Ein Volume unter `/data` sichert keine Dateien außerhalb dieses Pfads.
+
+## Ausprobieren
+
+In einer Entwicklungsshell ausführen. Das Beispiel erstellt ein eigenes Volume und entfernt es danach.
+
+```sh
+vol=$(docker volume create) &&
+docker run --rm -v "$vol:/data" alpine:3.21 sh -c '
+  echo saved > /data/photo
+  echo transient > /tmp/photo
+' &&
+docker run --rm -v "$vol:/data:ro" alpine:3.21 sh -c '
+  cat /data/photo
+  test -f /tmp/photo || echo missing
+' &&
+docker volume rm "$vol"
+```
+
+## Worauf es ankommt
+
+Erwartet werden `saved` und `missing`. Vor Änderungen den Upload-Pfad prüfen und vorhandene Dateien sichern.
+
+[OpenShip-Anleitung](/docs/guides/persistent-storage)
+
+Quelle · [Docker · Volumes](https://docs.docker.com/engine/storage/volumes/)

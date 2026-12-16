@@ -72,6 +72,7 @@ for (const route of pageRoutes.filter((route) => route.includes("["))) {
   );
 }
 paths.add("/blog?category=engineering");
+paths.add("/blog?q=postgresql");
 paths.add("/deploy?repo=https%3A%2F%2Fgithub.com%2Foblien%2Fopenship-badge-demo");
 paths.add("/deploy?app=ghost");
 
@@ -130,9 +131,50 @@ function* elements(root) {
 
 const attr = (node, key) => node.attrs.find(({ name }) => name === key)?.value;
 
+function pageNavigation(nodes, path) {
+  const page = new URL(path, "https://openship.io");
+  const ids = new Set();
+  const links = new Set();
+  for (const node of nodes) {
+    const id = attr(node, "id");
+    if (id) ids.add(id);
+    if (node.tagName !== "a") continue;
+    const href = attr(node, "href");
+    if (!href) continue;
+    const url = new URL(href, page);
+    if (url.origin === page.origin) links.add(url.pathname + url.hash);
+  }
+  return { ids, links };
+}
+
+// Follow links in the initial HTML, without using the sitemap as a source of links.
+function verifyNavigation(navigation, listed) {
+  const reached = new Set(["/"]);
+  for (const path of reached) {
+    const page = navigation.get(path);
+    assert(page, `${path}: missing HTML`);
+    for (const href of page.links) {
+      const [target, hash] = href.split("#", 2);
+      if (!listed.has(target)) continue;
+      if (hash) {
+        assert(
+          navigation.get(target)?.ids.has(decodeURIComponent(hash)),
+          `${path}: missing ${href}`,
+        );
+      }
+      reached.add(target);
+    }
+  }
+  const missing = [...listed].filter((path) => !reached.has(path));
+  assert.equal(
+    missing.length,
+    0,
+    `Unreachable from the home page: ${missing.slice(0, 10).join(", ")}`,
+  );
+}
+
 function verifyLandingPanels(nodes, path, home) {
   const byId = new Map(nodes.map((node) => [attr(node, "id"), node]));
-  assert.equal(nodes.filter((node) => node.tagName === "h1").length, 1, `${path}: main heading`);
   const groups = home
     ? ["deploy-branch", "cloud-provider", "app-template", "mail-view", "compare"]
     : [];
@@ -236,8 +278,96 @@ function verifyLandingPanels(nodes, path, home) {
   }
 }
 
+function structuredData(html) {
+  return Array.from(
+    html.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g),
+    ([, json]) => JSON.parse(json),
+  );
+}
+
+// A visitor or crawler should be able to find other languages from the original HTML.
+function verifyLanguageLinks(nodes, localPath) {
+  const links = nodes.filter((node) => node.tagName === "a" && attr(node, "hreflang"));
+  for (const language of locales) {
+    const target =
+      language === "en" ? localPath : `/${language}${localPath === "/" ? "" : localPath}`;
+    assert(
+      links.some((node) => attr(node, "hreflang") === language && attr(node, "href") === target),
+      `${localPath}: missing language link to ${target}`,
+    );
+  }
+}
+
+async function verifyBlog(origin, path, locale, nodes, tags, schema) {
+  const prefix = locale === "en" ? "" : `/${locale}`;
+  const index = `${prefix}/blog`;
+  verifyLanguageLinks(nodes, path.slice(prefix.length));
+  const canonical = `https://openship.io${path}`;
+  const links = nodes.filter(
+    (node) => node.tagName === "link" && attr(node, "rel") === "alternate",
+  );
+  const alternate = (type) =>
+    attr(links.find((node) => attr(node, "type") === type) ?? { attrs: [] }, "href");
+  assert.equal(alternate("application/rss+xml"), `https://openship.io${index}/rss.xml`, path);
+  if (path === index) {
+    const blog = schema.find((item) => item["@type"] === "Blog");
+    assert.equal(blog?.url, canonical, path);
+    const anchors = new Set(
+      nodes.filter((node) => node.tagName === "a").map((node) => attr(node, "href")),
+    );
+    const feed = await (await request(origin, `${index}/rss.xml`)).text();
+    const articles = [...paths].filter((url) => url.startsWith(index + "/"));
+    assert(articles.length > 0, path);
+    assert.deepEqual(
+      new Set(blog.blogPost.map((item) => new URL(item.url).pathname)),
+      new Set(articles),
+      path,
+    );
+    for (const article of articles) {
+      assert(anchors.has(article), `${path}: missing article link to ${article}`);
+      assert(
+        feed.includes(`<link>https://openship.io${article}</link>`),
+        `${article}: missing from RSS`,
+      );
+    }
+    return;
+  }
+
+  const post = schema.find((item) => item["@type"] === "BlogPosting");
+  assert.equal(post?.url, canonical, path);
+  assert.equal(post.inLanguage, locale, path);
+  assert.equal(post.image, tags.get("og:image"), path);
+  const screenshot = "/screenshots" + path.slice(prefix.length) + ".png";
+  const fullSize = nodes.find((node) => node.tagName === "a" && attr(node, "href") === screenshot);
+  assert(fullSize, `${path}: missing full-size screenshot`);
+  const image = [...elements(fullSize)].find((node) => node.tagName === "img");
+  assert(image && attr(image, "alt")?.trim(), `${path}: missing screenshot description`);
+  const src = new URL(attr(image, "src"), origin);
+  assert.equal(src.searchParams.get("url") ?? src.pathname, screenshot, path);
+  if (locale === "en") {
+    const response = await request(origin, screenshot);
+    assert.match(response.headers.get("content-type") ?? "", /image\/png/, screenshot);
+    const png = Buffer.from(await response.arrayBuffer());
+    assert(png.readUInt32BE(16) > 600, `${screenshot}: too small to inspect`);
+  }
+  assert.equal(alternate("text/markdown"), canonical + ".md", path);
+  const markdown = await request(origin, path + ".md");
+  assert.equal(markdown.headers.get("content-language"), locale, path);
+  assert.match(markdown.headers.get("content-type") ?? "", /text\/markdown/);
+  assert(markdown.headers.get("link")?.includes(`<${canonical}>; rel="canonical"`), path);
+  const body = await markdown.text();
+  assert(body.startsWith(`# ${post.headline}\nURL: ${canonical}\n`), path);
+  assert(
+    nodes.some(
+      (node) =>
+        node.tagName === "article" && [...elements(node)].some((child) => child.tagName === "p"),
+    ),
+    `${path}: missing rendered article`,
+  );
+}
+
 // Verify the published URLs and rendered copy, independently of the source catalogs.
-async function verifyProductOverview(origin, path, locale, home, html, nodes) {
+async function verifyProductOverview(origin, path, locale, home, schema, nodes) {
   const prefix = locale === "en" ? "" : `/${locale}`;
   const markdownPath = prefix + (home ? "/index.md" : "/cloud-providers.md");
   const canonical = `https://openship.io${path}`;
@@ -265,10 +395,6 @@ async function verifyProductOverview(origin, path, locale, home, html, nodes) {
     );
   }
 
-  const schema = Array.from(
-    html.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g),
-    ([, json]) => JSON.parse(json),
-  );
   const entity = schema.find(
     (item) => item["@type"] === (home ? "SoftwareApplication" : "CollectionPage"),
   );
@@ -284,7 +410,6 @@ async function verifyProductOverview(origin, path, locale, home, html, nodes) {
     );
     return;
   }
-  assert.equal(nodes.filter((node) => node.tagName === "h1").length, 1, path);
   const providers = nodes.filter(
     (node) => node.tagName === "article" && attr(node, "data-provider"),
   );
@@ -345,6 +470,7 @@ try {
   const images = new Set();
   const pages = new Map();
   const indexable = new Set();
+  const navigation = new Map();
   const docs = new Set();
   const missing = await fetch(new URL("/not-an-openship-locale", origin), {
     redirect: "manual",
@@ -360,6 +486,8 @@ try {
     assert.match(response.headers.get("content-type") ?? "", /text\/html/);
     const html = await response.text();
     const tags = metaTags(html);
+    const nodes = [...elements(parseFragment(html))];
+    const schema = structuredData(html);
     if (!tags.get("robots")?.includes("noindex")) {
       const canonicalTag = html.match(/<link\b(?=[^>]*\brel="canonical")[^>]*>/i)?.[0];
       const canonical = canonicalTag?.match(/\bhref="([^"]+)"/)?.[1];
@@ -367,6 +495,12 @@ try {
       assert.equal(new URL(canonical).origin, "https://openship.io", `${path}: canonical origin`);
       assert(tags.get("description")?.trim(), `${path}: meta description`);
       indexable.add(new URL(canonical).pathname);
+      assert.equal(
+        nodes.filter((node) => node.tagName === "h1").length,
+        1,
+        `${path}: main heading`,
+      );
+      navigation.set(path, pageNavigation(nodes, path));
       if (path === "/docs" || path.startsWith("/docs/")) {
         docs.add(path);
         assert.equal(new URL(canonical).pathname, path, `${path}: docs canonical`);
@@ -377,12 +511,14 @@ try {
         }
         for (const key of ["og:image", "twitter:image"])
           assert.equal(new URL(tags.get(key)).pathname, imagePath, `${path}: wrong ${key}`);
-        const ids = new Set([...html.matchAll(/\sid="([^"]+)"/g)].map((match) => match[1]));
-        for (const [, hash] of html.matchAll(/<a\s[^>]*?\bhref="#([^"]+)"/g))
-          assert(ids.has(decodeURIComponent(hash)), `${path}: missing heading target #${hash}`);
         const markdown = await request(origin, `${path}.md`);
         assert.match(markdown.headers.get("content-type") ?? "", /text\/markdown/);
-        const heading = /^# (.+)$/m.exec(await markdown.text())?.[1];
+        const body = await markdown.text();
+        assert.doesNotMatch(body, /\u0000|src="__img\d+"|<MemoryBudget|<DocsScreenshot/, path);
+        const heading = /^# (.+)$/m.exec(body)?.[1];
+        const document = schema.find((item) => ["TechArticle", "WebPage"].includes(item["@type"]));
+        assert.equal(document?.url, canonical, path);
+        assert.equal(document.headline, heading, path);
         assert(heading, `${path}: Markdown heading`);
         for (const key of ["og:title", "twitter:title"])
           assert.equal(tags.get(key), `${heading} – OpenShip Docs`, `${path}: incorrect ${key}`);
@@ -391,12 +527,57 @@ try {
     const first = path.split("/")[1];
     const locale = locales.includes(first) ? first : "en";
     const localPath = locales.includes(first) ? path.slice(first.length + 1) || "/" : path;
+    const trail = schema.find((item) => item["@type"] === "BreadcrumbList")?.itemListElement;
+    if (trail) {
+      for (const [index, { item, position }] of trail.entries()) {
+        const url = new URL(item);
+        assert.equal(url.origin, "https://openship.io", path);
+        assert(paths.has(url.pathname), `${path}: missing breadcrumb target ${item}`);
+        const lang = url.pathname.split("/")[1];
+        assert.equal(locales.includes(lang) ? lang : "en", locale, path);
+        assert.equal(position, index + 1, path);
+      }
+      assert.equal(new URL(trail.at(-1).item).pathname, path, path);
+    }
+    if (localPath.startsWith("/apps/") || localPath === "/download") {
+      const app = schema.find((item) => item["@type"] === "SoftwareApplication");
+      assert.equal(app?.url, `https://openship.io${path}`, path);
+      assert.equal(app.inLanguage, locale, path);
+    }
+    if (localPath === "/support") {
+      const page = schema.find((item) => item["@type"] === "ContactPage");
+      assert.equal(page?.inLanguage, locale, path);
+      assert.equal(page.mainEntity.email, "support@openship.io", path);
+      assert.equal(new URL(page.mainEntity.url).pathname, "/support", path);
+      const links = nodes.filter((node) => node.tagName === "a").map((node) => attr(node, "href"));
+      assert(links.includes("mailto:" + page.mainEntity.email), path);
+      assert(links.includes(page.mainEntity.url), path);
+    }
+    if (localPath.startsWith("/blog?")) {
+      assert.match(tags.get("robots") ?? "", /noindex/, path);
+      assert(
+        nodes.some(
+          (node) =>
+            node.tagName === "link" &&
+            attr(node, "rel") === "canonical" &&
+            attr(node, "href") === "https://openship.io/blog",
+        ),
+        path,
+      );
+      assert(
+        nodes.some((node) => node.tagName === "a" && attr(node, "href")?.startsWith("/blog/")),
+        path,
+      );
+    }
+    if (localPath === "/blog" || localPath.startsWith("/blog/")) {
+      await verifyBlog(origin, path, locale, nodes, tags, schema);
+    }
     if (["/", "/email", "/pricing", "/cloud-providers"].includes(localPath)) {
-      const nodes = [...elements(parseFragment(html))];
       const home = localPath === "/";
+      if (home) verifyLanguageLinks(nodes, localPath);
       if (localPath !== "/cloud-providers") verifyLandingPanels(nodes, path, home);
       if (home || localPath === "/cloud-providers") {
-        await verifyProductOverview(origin, path, locale, home, html, nodes);
+        await verifyProductOverview(origin, path, locale, home, schema, nodes);
       }
     }
     assert.match(html, new RegExp(`<html[^>]*lang="${locale}"`), `${path}: document language`);
@@ -447,7 +628,10 @@ try {
   console.log(
     `Docs coverage verified: ${docs.size} prerendered pages with Markdown, heading links and matching previews.`,
   );
-  console.log(`Sitemap coverage verified: ${indexable.size} indexable public pages.`);
+  verifyNavigation(navigation, listed);
+  console.log(
+    `Sitemap coverage verified: ${indexable.size} indexable public pages reachable from home.`,
+  );
   for (const [page, tags] of pages) {
     const segments = new URL(page, origin).pathname.split("/").filter(Boolean);
     if (locales.includes(segments[0])) segments.shift();

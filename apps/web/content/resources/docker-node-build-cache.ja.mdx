@@ -1,0 +1,35 @@
+---
+title: "CSS の変更で Docker が依存関係を再インストールする理由"
+description: "2 回のビルドでキャッシュの効き方を調べます。"
+date: "2026-12-16"
+category: "Docker"
+imageAlt: "npm ci を再利用してアプリをビルドする Docker"
+author: "OpenShip Team"
+---
+
+`npm ci` より先にすべてをコピーすると、色の変更でもインストールがやり直されます。
+
+## 試してみる
+
+先にマニフェストとロックファイルをコピーします。ソースなしでインストールできる構成が前提です。CSS を変更して再ビルドします。
+
+```dockerfile
+FROM node:22-alpine AS build
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci
+COPY . .
+RUN npm run build
+```
+
+```sh
+docker build --progress=plain --target build -t cache-lab .
+```
+
+## 確認のポイント
+
+同じビルダーでインストールに `CACHED` と表示されることを確認します。ロックファイルが変われば再実行が必要です。
+
+[OpenShip ガイド](/docs/guides/deploy-from-github)
+
+参考 · [Docker · Build cache](https://docs.docker.com/build/cache/optimize/)

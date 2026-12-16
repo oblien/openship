@@ -1,0 +1,39 @@
+---
+title: "لماذا يفشل localhost داخل Docker Compose؟"
+description: "تتبّع اتصال Redis من جهازك ومن حاوية أخرى."
+date: "2026-12-16"
+category: "Docker"
+imageAlt: "يستقبل العميل PONG من cache على المنفذ 6379"
+author: "OpenShip Team"
+---
+
+يشير localhost داخل حاوية التطبيق إلى التطبيق نفسه. استخدم اسم خدمة Redis ومنفذها الداخلي.
+
+## جرّب المثال
+
+احفظ المثال باسم `compose.yaml` في مجلد فارغ وشغّل الأوامر. انتظر جاهزية Redis.
+
+```yaml
+services:
+  cache:
+    image: redis:7-alpine
+    ports:
+      - "127.0.0.1:16379:6379"
+  client:
+    image: redis:7-alpine
+    command: ["redis-cli", "-h", "cache", "-p", "6379", "ping"]
+```
+
+```sh
+docker compose up -d cache
+docker compose run --rm client
+docker compose down
+```
+
+## ما الذي يجب فحصه؟
+
+توقّع `PONG`. استخدم `redis://cache:6379` داخل الشبكة. المنفذ 16379 مخصّص للجهاز المضيف فقط.
+
+[دليل OpenShip](/docs/guides/compose-multi-service)
+
+للمراجعة · [Docker · Compose networking](https://docs.docker.com/compose/how-tos/networking/)

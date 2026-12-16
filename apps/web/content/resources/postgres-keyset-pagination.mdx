@@ -1,0 +1,47 @@
+---
+title: "How to paginate PostgreSQL results with matching timestamps"
+description: "Test a two-column cursor that keeps every order when several rows share a timestamp."
+date: "2026-12-16"
+category: "Databases"
+imageAlt: "Two result pages return orders 14, 13, 12 and 11 without gaps"
+author: "OpenShip Team"
+---
+
+If a page ends halfway through a group of orders placed in the same second, a timestamp alone cannot mark where to continue. A strict comparison skips the remaining orders in that second. An inclusive comparison repeats some. Pair the timestamp with a unique ID and sort by both.
+
+## Put the page boundary inside a tie
+
+The temporary table below contains four orders. The first three share a timestamp. With two rows per page, the first query returns 14 and 13. Use the last row’s exact timestamp and ID as the next cursor.
+
+```sql
+CREATE TEMP TABLE orders_demo (
+  id integer PRIMARY KEY,
+  placed_at timestamptz NOT NULL
+);
+INSERT INTO orders_demo VALUES
+  (14, '2026-01-05 09:00:00+00'),
+  (13, '2026-01-05 09:00:00+00'),
+  (12, '2026-01-05 09:00:00+00'),
+  (11, '2026-01-05 08:59:59+00');
+
+SELECT id, placed_at FROM orders_demo
+ORDER BY placed_at DESC, id DESC LIMIT 2;
+
+SELECT id, placed_at FROM orders_demo
+WHERE (placed_at, id) < ('2026-01-05 09:00:00+00', 13)
+ORDER BY placed_at DESC, id DESC LIMIT 2;
+```
+
+## Check both pages
+
+The second query returns 12 and 11. The row with ID 12 shares the cursor’s time but has a smaller ID. Removing the ID from the comparison drops it. This example uses two descending columns with non-null values. Mixed sort directions or nullable columns need an explicit ordering rule.
+
+## Keep the cursor tied to the query
+
+Use bound parameters for the real cursor. Preserve timestamp precision and reapply the account and permission filters on every request. For a busy account-scoped list, test an index on `(account_id, placed_at DESC, id DESC)` against the real distribution of rows.
+
+Insert a newer order between pages and try again. It appears above your cursor when you refresh the first page. This is useful for browsing. A complete export may need a consistent database snapshot because updates, deletes and changes to the sort keys can still change what later queries see.
+
+[Plan a database migration](/docs/guides/database-migrations)
+
+Reference · [PostgreSQL LIMIT](https://www.postgresql.org/docs/current/queries-limit.html) · [Row comparisons](https://www.postgresql.org/docs/current/functions-comparisons.html)

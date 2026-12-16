@@ -1,0 +1,42 @@
+---
+title: "Stoppt Docker den Worker zu früh?"
+description: "Teste die Frist mit einem kurzlebigen Node.js-Container."
+date: "2026-12-16"
+category: "Docker"
+imageAlt: "Vollständiger Stopp mit Code 0 und Abbruch mit 137"
+author: "OpenShip Team"
+---
+
+Ein Worker kann das Stoppsignal empfangen und trotzdem die letzte Änderung verlieren. Nach der Frist beendet Docker den Prozess zwangsweise.
+
+## Ausprobieren
+
+Der Abschluss dauert hier 1,2 Sekunden. Warte vor dem Stopp auf `ready`.
+
+```sh
+(
+cid=$(docker run -d node:22-alpine node -e '
+  const tick = setInterval(() => {}, 1000)
+  process.once("SIGTERM", () => {
+    console.log("draining")
+    clearInterval(tick)
+    setTimeout(() => console.log("finished"), 1200)
+  })
+  console.log("ready")
+') || exit 1
+sleep 1
+docker logs "$cid" | grep ready || exit 1
+docker stop -t 5 "$cid"
+docker logs "$cid"
+docker inspect -f '{{.State.ExitCode}}' "$cid"
+docker rm "$cid"
+)
+```
+
+## Worauf es ankommt
+
+Mit fünf Sekunden erschien `finished` und der Exitcode 0. Mit `-t 1` fehlte die Meldung und wir sahen 137. Prüfe das Protokoll, denn der Code hat mehrere mögliche Ursachen.
+
+[OpenShip-Anleitung](/docs/guides/compose-multi-service)
+
+Quelle · [Docker stop](https://docs.docker.com/reference/cli/docker/container/stop/) · [Compose stop_grace_period](https://docs.docker.com/reference/compose-file/services/#stop_grace_period)

@@ -1,0 +1,27 @@
+---
+title: "Vercel 移行後の Next.js プレビューが本番 API を呼ぶ理由"
+description: "ブラウザ用コードに組み込まれた URL を確認します。"
+date: "2026-12-16"
+category: "Migrations"
+imageAlt: "ビルド時と実行時の変数を設定する画面"
+author: "OpenShip Team"
+---
+
+Next.js は `NEXT_PUBLIC_API_URL` への直接参照をビルド時に置換します。
+
+## 試してみる
+
+異なる URL でビルドと起動を行い、ブラウザで読み取りリクエストを確認します。
+
+```sh
+NEXT_PUBLIC_API_URL=https://api.example.com npm run build
+NEXT_PUBLIC_API_URL=https://preview-api.example.com npm run start
+```
+
+## 確認のポイント
+
+最初の URL が使われます。プレビュー用の値で再ビルドしてください。公開変数に秘密情報は入れません。
+
+[OpenShip ガイド](/docs/cloud/vercel-postgres)
+
+参考 · [Vercel · Environments](https://vercel.com/docs/environment-variables) · [Next.js · Environment variables](https://nextjs.org/docs/app/guides/environment-variables)

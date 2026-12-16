@@ -1,0 +1,31 @@
+---
+title: "每小时备份一次，最多会丢多少数据？"
+description: "备份成功也可能有超过一小时的订单面临风险。"
+date: "2026-12-16"
+category: "Databases"
+imageAlt: "订单备份的自定义计划和 14 天保留期"
+author: "OpenShip Team"
+---
+
+10:11 发生故障，10:00 的备份尚未完成。最新可恢复的数据停留在 09:00。
+
+## 动手验证
+
+数据缺口为 71 分钟，故障到服务恢复耗时 34 分钟。
+
+```text
+09:00 ── 09:12   ✓
+10:00 ── 10:11   ×
+         10:11 ── 10:45   ✓
+
+10:11 − 09:00 = 71 min
+10:45 − 10:11 = 34 min
+```
+
+## 检查要点
+
+若目标是 30 分钟，每隔 15 分钟启动一次、每次耗时 12 分钟，余量只有 3 分钟。应监控最后可用恢复点的时间。
+
+[OpenShip 指南](/docs/cloud/postgres-restore-drill)
+
+参考资料 · [AWS · Recovery objectives](https://docs.aws.amazon.com/wellarchitected/latest/framework/rel13-bp01.html)

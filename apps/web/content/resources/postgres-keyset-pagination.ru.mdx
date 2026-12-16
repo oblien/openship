@@ -1,0 +1,41 @@
+---
+title: "Постраничная выборка PostgreSQL при одинаковом времени"
+description: "Попробуйте курсор из времени и номера заказа."
+date: "2026-12-16"
+category: "Databases"
+imageAlt: "Заказы с 14 по 11 на двух страницах без пропусков"
+author: "OpenShip Team"
+---
+
+По одному времени легко пропустить заказы одной секунды. Добавьте уникальный номер в сортировку.
+
+## Проверка
+
+У первых трёх заказов время совпадает. На первой странице 14 и 13. Передайте время и номер последней строки.
+
+```sql
+CREATE TEMP TABLE orders_demo (
+  id integer PRIMARY KEY,
+  placed_at timestamptz NOT NULL
+);
+INSERT INTO orders_demo VALUES
+  (14, '2026-01-05 09:00:00+00'),
+  (13, '2026-01-05 09:00:00+00'),
+  (12, '2026-01-05 09:00:00+00'),
+  (11, '2026-01-05 08:59:59+00');
+
+SELECT id, placed_at FROM orders_demo
+ORDER BY placed_at DESC, id DESC LIMIT 2;
+
+SELECT id, placed_at FROM orders_demo
+WHERE (placed_at, id) < ('2026-01-05 09:00:00+00', 13)
+ORDER BY placed_at DESC, id DESC LIMIT 2;
+```
+
+## Что проверить
+
+Далее идут 12 и 11. Без сравнения номера теряется 12. Сохраняйте точность времени и проверяйте права при каждом запросе.
+
+[Руководство OpenShip](/docs/guides/database-migrations)
+
+Источник · [PostgreSQL LIMIT](https://www.postgresql.org/docs/current/queries-limit.html) · [Row comparisons](https://www.postgresql.org/docs/current/functions-comparisons.html)

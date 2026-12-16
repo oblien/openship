@@ -1,0 +1,31 @@
+---
+title: "デプロイ後も古い JavaScript が読み込まれる理由"
+description: "HTML とスクリプトのキャッシュを分けて確認します。"
+date: "2026-12-16"
+category: "Cloud"
+imageAlt: "HTML の再検証と変更されない JavaScript の応答"
+author: "OpenShip Team"
+---
+
+HTML が古いファイルを参照したままだと、削除後に白い画面になる場合があります。
+
+## 試してみる
+
+HTML は再利用前に検証し、スクリプトは内容が変わるたびにファイル名を変更します。
+
+```text
+/index.html
+Cache-Control: no-cache
+ETag: "release-42"
+
+/assets/app.91a2f7.js
+Cache-Control: public, max-age=31536000, immutable
+```
+
+## 確認のポイント
+
+キャッシュを有効にして2回読み込み、ネットワークで URL を比べます。先にファイルを公開し、次に HTML を更新します。開いたタブのため旧版を残します。
+
+[OpenShip ガイド](/docs/guides/the-edge)
+
+参考 · [HTTP caching](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Caching)

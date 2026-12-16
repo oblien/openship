@@ -1,12 +1,13 @@
 ---
 title: Billing
-description: Read plans and manage subscriptions, credits, and usage.
+description: Read current Cloud prices, preview plan changes and manage subscriptions, usage and payments.
 ---
 
 import { TypeTable } from 'fumadocs-ui/components/type-table';
 
-Billing covers plans, subscriptions, credits, and usage. Plan listing is public on every installation.
-Openship defines its prices, namespace credits, limits and checkout copy. Oblien
+`GET /api/billing/plans` lists public prices and limits on every installation.
+New monthly and annual Cloud plans include server capacity for the paid period.
+Only older metered subscriptions use compute credits. Oblien
 collects the payment and applies the saved offer on payment and renewal. Each
 Cloud compute subscription owns a managed server and maps to an immutable provider namespace.
 Manage subscriptions have a separate organization-owned billing namespace and grant no compute.
@@ -282,8 +283,8 @@ Custom changes accept the same `custom: { resources, quoteReference }` selection
 as checkout. They preserve the existing interval; Custom is monthly only.
 Amounts are USD cents, as for other billing prices.
 
-Higher prices are prorated and activate after confirmed payment. Lower or equal
-prices are scheduled for the next paid renewal. `queued`, `payment_pending`,
+Capacity upgrades are prorated and activate after confirmed payment. Resource
+reductions and billing-mode changes wait for renewal even if the price increases. `queued`, `payment_pending`,
 `scheduled` and other pending states do not grant the new plan. A validated
 `paymentUrl` may be shown while payment is pending. Only `applied` confirms the
 new terms; `serverUpdate` distinguishes pending/queued capacity work from a
@@ -392,8 +393,9 @@ namespace; callers do not supply a namespace or another customer's account.
 The REST response wraps the resource snapshot in `{ data }`.
 
 `compute` reports vCPU-hours, memory GB-hours, disk I/O GB, and network GB across
-builds and running apps in the billing period. These measurements consume the
-shared Cloud allowance; they are not separate included runtime-hour quotas.
+builds and running apps in the billing period. On prepaid server plans these
+measurements show usage within the purchased capacity. Only metered plans
+deduct compute credits.
 `edge` reports request counts, inbound and outbound bandwidth, total bandwidth,
 and the monthly bandwidth limit in `limits.bandwidthGb`. Each group includes
 its own `period`, since edge allowances reset monthly even on annual plans.
@@ -414,7 +416,8 @@ the provider allocation before reporting completion.
 
 ## Top-ups and the portal
 
-`GET /topup-packs` lists the one-shot credit packs from the same catalog;
+Prepaid server plans reject compute top-ups with `409 BILLING_TOPUPS_NOT_APPLICABLE`.
+For eligible metered plans, `GET /topup-packs` lists one-time credit packs.
 `POST /topup` opens Checkout for one. Credits bought this way sit on top of the
 plan's allowance; only the unused purchased remainder survives renewal.
 Top-up eligibility in checkout and billing state requires an active or trialing

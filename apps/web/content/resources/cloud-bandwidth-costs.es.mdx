@@ -1,0 +1,32 @@
+---
+title: "¿De dónde salen 720 GB de tráfico en la nube?"
+description: "Calcula el peso de una visita antes de cambiar de plan."
+date: "2026-12-16"
+category: "Cloud"
+imageAlt: "Mapa de tráfico de ejemplo por país en OpenShip"
+featured: true
+author: "OpenShip Team"
+---
+
+Con 300 000 visitas, 720 GB equivalen a 2,4 MB por visita.
+
+## Haz la prueba
+
+Una imagen supone el 75 % del tráfico. Reducirla a 0,4 MB deja el total en 300 GB si se descarga una vez por visita.
+
+```text
+               MB × 300,000      GB
+photo         1.8               540
+JS + CSS      0.4               120
+HTML + API    0.2                60
+                               ────
+                                720
+
+(0.4 + 0.4 + 0.2) × 300,000 = 300 GB
+```
+
+## Qué comprobar
+
+Distingue entre la salida del origen y la entrega de la CDN. Una respuesta en caché aún puede contar como tráfico facturable.
+
+[Guía de OpenShip](/docs/cloud/hosting-options)

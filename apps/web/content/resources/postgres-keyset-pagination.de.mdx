@@ -1,0 +1,41 @@
+---
+title: "PostgreSQL-Seiten bei gleichen Zeitstempeln"
+description: "Teste einen Cursor aus Zeit und ID."
+date: "2026-12-16"
+category: "Databases"
+imageAlt: "Beide Seiten zeigen die Bestellungen 14 bis 11 lückenlos"
+author: "OpenShip Team"
+---
+
+Ein Zeitstempel allein überspringt Bestellungen derselben Sekunde. Ergänze eine eindeutige ID in der Sortierung.
+
+## Ausprobieren
+
+Die ersten drei Einträge haben dieselbe Zeit. Seite eins liefert 14 und 13. Übernimm Zeit und ID der letzten Zeile.
+
+```sql
+CREATE TEMP TABLE orders_demo (
+  id integer PRIMARY KEY,
+  placed_at timestamptz NOT NULL
+);
+INSERT INTO orders_demo VALUES
+  (14, '2026-01-05 09:00:00+00'),
+  (13, '2026-01-05 09:00:00+00'),
+  (12, '2026-01-05 09:00:00+00'),
+  (11, '2026-01-05 08:59:59+00');
+
+SELECT id, placed_at FROM orders_demo
+ORDER BY placed_at DESC, id DESC LIMIT 2;
+
+SELECT id, placed_at FROM orders_demo
+WHERE (placed_at, id) < ('2026-01-05 09:00:00+00', 13)
+ORDER BY placed_at DESC, id DESC LIMIT 2;
+```
+
+## Worauf es ankommt
+
+Seite zwei liefert 12 und 11. Ohne ID im Vergleich fehlt 12. Bewahre die Zeitauflösung und prüfe die Zugriffsrechte bei jeder Abfrage.
+
+[OpenShip-Anleitung](/docs/guides/database-migrations)
+
+Quelle · [PostgreSQL LIMIT](https://www.postgresql.org/docs/current/queries-limit.html) · [Row comparisons](https://www.postgresql.org/docs/current/functions-comparisons.html)

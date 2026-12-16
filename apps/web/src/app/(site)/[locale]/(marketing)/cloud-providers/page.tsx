@@ -81,6 +81,9 @@ export default async function CloudProvidersPage() {
               <Link href={CLOUD_SETUP_GUIDE} className="th-btn rounded-full px-6 py-3 text-[14px]">
                 {copy("Connect an account")} <Icon name="arrow-right" size={16} />
               </Link>
+              <Link href="/docs/cloud/hosting-options" className="marketing-text-link">
+                {copy("Cloud guides")} <Icon name="book" size={16} />
+              </Link>
               <Link href="/features/cloud-imports" className="marketing-text-link">
                 {copy("Explore imports")} <Icon name="arrow-right" size={16} />
               </Link>

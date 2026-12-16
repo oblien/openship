@@ -1,0 +1,42 @@
+---
+title: "Docker COPY failed in a monorepo. Which directory is the build context?"
+description: "Build a service below the repository root while keeping a shared file available to Docker."
+date: "2026-12-16"
+category: "Docker"
+imageAlt: "Docker COPY fails in apps/api and succeeds from the repository root"
+author: "OpenShip Team"
+---
+
+For a local Docker build, the final path argument selects the build context. The `-f` flag selects the Dockerfile. Local `COPY` sources are resolved from the context root. Changing the Dockerfile location alone cannot bring a sibling package into scope.
+
+## Reproduce the layout in a temporary directory
+
+This example puts the Dockerfile in `apps/api` and a shared file in `packages`. Use a fresh shell. The final dot in the build command gives Docker access to both directories. The container prints `shared-ok` when the file is present.
+
+```sh
+work=$(mktemp -d)
+cd "$work" || exit 1
+mkdir -p apps/api packages
+echo shared-ok > packages/message.txt
+cat > apps/api/Dockerfile <<'EOF'
+FROM alpine:3.21
+COPY packages/message.txt /message.txt
+CMD ["cat", "/message.txt"]
+EOF
+image=$(docker build -q -f apps/api/Dockerfile .) &&
+  docker run --rm "$image"
+```
+
+## Change just the final argument
+
+From the same temporary directory, try `docker build -f apps/api/Dockerfile apps/api`. Docker looks for `packages/message.txt` inside `apps/api`, where it does not exist. Adding `../` to the source path cannot make a file outside the context available.
+
+## Apply the fix in Compose
+
+For a `compose.yaml` at the repository root, set the service’s `build.context` to `.` and its `build.dockerfile` to `apps/api/Dockerfile`. If the Compose file lives elsewhere, resolve its context from the Compose project directory first. Then resolve the Dockerfile from that context.
+
+Widening the context makes more files available to the builder. Review `.dockerignore` at the context root and any Dockerfile-specific ignore file, which takes precedence. Exclude local environment files, credentials, dependencies and unrelated build output. Copy the files the service needs explicitly. Check that the shared package still makes it through.
+
+[Configure a Compose project in OpenShip](/docs/guides/compose-multi-service)
+
+Reference · [Docker build context](https://docs.docker.com/build/concepts/context/)

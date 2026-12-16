@@ -1,0 +1,40 @@
+---
+title: "حجزان لمقعد واحد في PostgreSQL"
+description: "امنع الحجز المزدوج عند تشغيل أكثر من نسخة من التطبيق."
+date: "2026-12-16"
+category: "Databases"
+imageAlt: "يحجز PostgreSQL المقعد B12 مرة واحدة ويتجاهل التكرار"
+author: "OpenShip Team"
+---
+
+قد يرى مستخدمان المقعد B12 متاحًا في الوقت نفسه. اجعل رقم العرض والمقعد مفتاحًا مركبًا.
+
+## جرّب المثال
+
+نفّذ المثال في جلسة تجريبية واحدة. يعيد الإدراج الأول المقعد ولا يعيد الثاني أي صف.
+
+```sql
+CREATE TEMP TABLE booking (
+  show_id integer,
+  seat text,
+  PRIMARY KEY (show_id, seat)
+);
+
+INSERT INTO booking VALUES (42, 'B12')
+ON CONFLICT (show_id, seat) DO NOTHING
+RETURNING *;
+
+INSERT INTO booking VALUES (42, 'B12')
+ON CONFLICT (show_id, seat) DO NOTHING
+RETURNING *;
+
+SELECT count(*) FROM booking;
+```
+
+## ما الذي يجب فحصه؟
+
+أكّد الحجز بعد تثبيت المعاملة فقط. جرّب تغيير العرض إلى 43 للسماح بحجز المقعد نفسه مجددًا.
+
+[دليل OpenShip](/docs/guides/database-migrations)
+
+للمراجعة · [PostgreSQL · INSERT](https://www.postgresql.org/docs/current/sql-insert.html)

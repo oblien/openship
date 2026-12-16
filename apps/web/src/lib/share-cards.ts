@@ -90,7 +90,7 @@ export const sectionCards = {
   },
   support: {
     title: "Customer support.",
-    subtitle: "Get help with deployments, your account or billing.",
+    subtitle: "Email support or sign in to open a request from your dashboard.",
     art: { object: "support" },
   },
   trust: {
@@ -109,8 +109,8 @@ export const sectionCards = {
   terms: { title: "Terms of service.", art: { object: "terms" } },
   blog: {
     title: "The OpenShip blog.",
-    subtitle: "Stories and guides from the team.",
-    art: { object: "journal" },
+    subtitle: "Cloud hosting, Docker, databases and migration guides.",
+    art: { screenshot: "/screenshots/blog/cloud-bandwidth-costs.png" },
     layout: "reverse",
   },
   changelog: {

@@ -1,0 +1,32 @@
+---
+title: "720 GB bulut trafiği nereden geliyor?"
+description: "Plan değiştirmeden önce ziyaret başına veri miktarını hesaplayın."
+date: "2026-12-16"
+category: "Cloud"
+imageAlt: "OpenShip üzerinde ülkelere göre örnek ziyaret haritası"
+featured: true
+author: "OpenShip Team"
+---
+
+300 bin ziyaret için 720 GB, ziyaret başına 2,4 MB demektir.
+
+## Deneyin
+
+Fotoğraf toplamın %75’ini oluşturuyor. Her ziyarette bir kez indirilirse boyutunu 0,4 MB’a düşürmek toplamı 300 GB’a indirir.
+
+```text
+               MB × 300,000      GB
+photo         1.8               540
+JS + CSS      0.4               120
+HTML + API    0.2                60
+                               ────
+                                720
+
+(0.4 + 0.4 + 0.2) × 300,000 = 300 GB
+```
+
+## Neyi kontrol etmeli?
+
+Faturanın kaynak sunucu çıkışını mı yoksa CDN teslimini mi ölçtüğüne bakın. Önbellekten gelen yanıt da ücretli olabilir.
+
+[OpenShip rehberi](/docs/cloud/hosting-options)

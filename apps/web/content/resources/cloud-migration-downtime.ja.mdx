@@ -1,0 +1,33 @@
+---
+title: "クラウド移行にかかる時間の見積もり方"
+description: "80 GiB のデータベースを 45 分のメンテナンス枠で移せるか計算します。"
+date: "2026-12-16"
+category: "Migrations"
+imageAlt: "Web サービス、PostgreSQL、Redis の Railway 移行確認"
+author: "OpenShip Team"
+---
+
+通販サイトでは、最後の書き込みを止めてから移行先でテスト注文が成功するまでが停止時間です。
+
+## 工程ごとに計測する
+
+リハーサルでは実効速度が 64 MiB/s でした。コピー完了後に復元する場合、書き込みの停止と動作確認も含めて合計します。
+
+```text
+80 GiB = 81,920 MiB
+81,920 MiB ÷ 64 MiB/s = 1,280 s
+
+00:00  pause writes
+00:40  start copy        +21:20
+22:00  restore           +09:00
+31:00  verify            +04:00
+35:00  reopen
+```
+
+## 中止の判断
+
+最初の 8 GiB に 4 分 16 秒かかると、速度は 32 MiB/s です。コピーだけで 42 分 40 秒、合計 56 分 20 秒になるため、移行先がまだ読み取り専用なら元の店舗を再開し、移行を延期します。
+
+[DNS 切り替えと動作確認の手順](/docs/cloud/dns-cutover)
+
+[ロールバックで新しい注文はどうなる？](/blog/cloud-migration-rollback)

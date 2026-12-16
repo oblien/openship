@@ -1,0 +1,30 @@
+---
+title: "When is it safe to roll back a cloud migration?"
+description: "Follow one order through a database move to see why switching DNS back can lose a sale, and what to record before you move traffic."
+date: "2026-12-16"
+category: "Guide"
+imageAlt: "OpenShip import review for a Vercel project and its PostgreSQL database"
+author: "OpenShip Team"
+---
+
+A rollback is simplest while the destination is read-only. Once it accepts its first write, moving traffic back to an older database can hide a real transaction.
+
+## The order that appears to vanish
+
+Imagine a shop that pauses checkout at 10:00 and copies its database. Both sides show order 814 as the latest sale. At 10:20 the new site accepts order 815. At 10:23 customers report broken sign-in.
+
+If you immediately restore the old DNS record, some visitors reach a database that has never seen order 815. The card may already be charged. Retrying the order or the receipt worker can duplicate an external action.
+
+## What to record before the switch
+
+- The last processed order and the payment provider’s event ID.
+- Which app and worker can still write, including scheduled tasks.
+- Who can pause checkout and how to compare both databases.
+
+A high order ID alone cannot reveal edits to older orders. Check refunds, status changes and queued jobs too.
+
+## Make the recovery decision
+
+With a [Railway volume copy](/docs/cloud/railway-volumes), keep the source stopped. If the destination accepted writes, pause them and reconcile the difference before reopening the old site. Repairing sign-in on the new host may be quicker.
+
+If a [Vercel migration keeps the same PostgreSQL database](/docs/cloud/vercel-postgres), verify the old code can still read the current schema. Allow only one set of workers to handle payments. Then [verify the traffic change](/docs/cloud/dns-cutover) from more than one network.

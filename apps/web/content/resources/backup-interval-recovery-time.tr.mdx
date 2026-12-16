@@ -1,0 +1,31 @@
+---
+title: "Saatlik yedeklemede ne kadar veri kaybolabilir?"
+description: "Başarılı bir yedek bile bir saatten fazla siparişi riske atabilir."
+date: "2026-12-16"
+category: "Databases"
+imageAlt: "Sipariş yedekleri için özel zamanlama ve 14 gün saklama"
+author: "OpenShip Team"
+---
+
+10:11’deki kesintide 10:00 yedeği tamamlanmamıştı. Kullanılabilir son kayıt 09:00’a ait.
+
+## Deneyin
+
+Veri boşluğu 71 dakika. Arızadan sonra hizmetin dönmesi 34 dakika sürüyor.
+
+```text
+09:00 ── 09:12   ✓
+10:00 ── 10:11   ×
+         10:11 ── 10:45   ✓
+
+10:11 − 09:00 = 71 min
+10:45 − 10:11 = 34 min
+```
+
+## Neyi kontrol etmeli?
+
+Hedef 30 dakikaysa 15 dakikalık aralık ve 12 dakikalık işlem sadece üç dakika pay bırakır. Son kullanılabilir yedeği izleyin.
+
+[OpenShip rehberi](/docs/cloud/postgres-restore-drill)
+
+Kaynak · [AWS · Recovery objectives](https://docs.aws.amazon.com/wellarchitected/latest/framework/rel13-bp01.html)
