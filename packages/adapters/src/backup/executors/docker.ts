@@ -28,7 +28,7 @@ import { ensureScopedVolumeName } from "../../runtime/volume-namespace";
 import { resolveCloudProjectVolumeName } from "../../runtime/cloud/docker-volume";
 import { safeDumpCommand, safePipelineFragment, safeRestoreCommand, type DumpCodec } from "../common/dump-pipeline";
 import { DEFAULT_CONTAINER_LOG_CONFIG } from "../../container-logging";
-import { matchBackupSource } from "../common/source-match";
+import { matchBackupSource, requireCaptureSource } from "../common/source-match";
 import { registerExecutor } from "../registry";
 import type {
   BackupExecutor,
@@ -545,15 +545,7 @@ export class DockerBackupExecutor implements BackupExecutor {
     sourceId: string,
     opts?: StreamPathOpts,
   ): Promise<{ stdout: Readable; awaitExit: Promise<ExecExitInfo> }> {
-    const sources = await this.listSources(service);
-    const source = matchBackupSource(sources, sourceId);
-    const expected = opts?.expectedSource;
-    if (expected && (source?.source !== expected.source || source?.type !== expected.type)) {
-      throw new Error(`Backup source "${sourceId}" changed before capture on service ${service.name}`);
-    }
-    if (!source) {
-      throw new Error(`Backup source "${sourceId}" not found on service ${service.name}`);
-    }
+    const source = requireCaptureSource(await this.listSources(service), sourceId, service.name, opts?.expectedSource);
     if (source.type === "tmpfs") {
       throw new Error(`Backup source "${sourceId}" is tmpfs — not backupable`);
     }

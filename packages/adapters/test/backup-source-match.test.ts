@@ -30,6 +30,12 @@ describe("matchBackupSource", () => {
     expect(matchBackupSource([fallback], "db", {})).toBe(fallback);
   });
 
+  it("honors the recorded type even on a legacy archive without a physical name", () => {
+    const current = src("db", "db");
+    expect(matchBackupSource([current], "db", { volumeType: "bind" })).toBeNull();
+    expect(matchBackupSource([current], "db", { volumeType: "volume" })).toBe(current);
+  });
+
   it("prefers an exact id match", () => {
     const sources = [src("proj_data", "proj_data"), src("proj_data-0", "other")];
     expect(matchBackupSource(sources, "proj_data")?.source).toBe("proj_data");

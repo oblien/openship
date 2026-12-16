@@ -1,4 +1,38 @@
-import type { BackupSource } from "../types";
+import type { BackupSource, StreamPathOpts } from "../types";
+
+// Docker's stored mount list appends a positional index. The same spelling
+// can be the literal name of another volume.
+function isIndexedAlias({ id, source }: BackupSource): boolean {
+  return id.startsWith(source) && /^-\d+$/.test(id.slice(source.length));
+}
+
+/** Policies name physical stores. Multiple mounts are fine if they name the same one. */
+export function matchPolicySource(sources: BackupSource[], id: string): BackupSource | null {
+  const wanted = id.trim();
+  if (!wanted) return null;
+  let selected: BackupSource | null = null;
+  for (const source of sources) {
+    if (source.source !== wanted && (source.id !== wanted || isIndexedAlias(source))) continue;
+    if (selected && (selected.source !== source.source || selected.type !== source.type)) return null;
+    selected ??= source;
+  }
+  return selected;
+}
+
+/** Recheck the selected store against the executor's fresh mount list before reading. */
+export function requireCaptureSource(
+  sources: BackupSource[],
+  sourceId: string,
+  serviceName: string,
+  expected: StreamPathOpts["expectedSource"],
+): BackupSource {
+  const source = matchBackupSource(sources, sourceId);
+  if (expected && (!source || source.source !== expected.source || source.type !== expected.type)) {
+    throw new Error(`Backup source "${sourceId}" changed before capture on service ${serviceName}`);
+  }
+  if (!source) throw new Error(`Backup source "${sourceId}" not found on service ${serviceName}`);
+  return source;
+}
 
 /**
  * Resolve a recorded artifact's source id against the sources visible NOW.
@@ -41,8 +75,8 @@ export function matchBackupSource(
     const matches = sources.filter((s) => s.source === wanted || s.id === wanted);
     if (matches.length !== 1) return null;
     const match = matches[0]!;
-    if (match.source !== wanted && /^-\d+$/.test(wanted.slice(match.source.length)) &&
-        wanted.startsWith(match.source)) return null;
+    if (match.source !== wanted && isIndexedAlias(match)) return null;
+    if (recorded.volumeType !== undefined && match.type !== recorded.volumeType) return null;
     return match;
   }
 
