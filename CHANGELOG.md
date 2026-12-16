@@ -74,6 +74,9 @@ Runtime security notices use the signed feed published from `security-advisories
   comparisons. Website analytics now use BytesMap. Backend reporting
   requires explicit enablement on OpenShip Cloud and stays off on Desktop
   and self-hosted installations.
+- Compare platforms side by side and explore ten Cloud guides and 30
+  illustrated blog posts. Pricing shows project limits and uptime guarantees
+  for each plan. The support page offers email and dashboard requests.
 - The API reference removes the retired `POST /api/cloud/telemetry` route.
 
 ## 2.1.1
