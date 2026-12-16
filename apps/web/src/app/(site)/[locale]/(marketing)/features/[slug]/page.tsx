@@ -10,7 +10,7 @@ import type { Metadata, ResolvingMetadata } from "next";
 import { inheritSocialImages } from "@/lib/social-metadata";
 import { Link } from "@/i18n/Link";
 import { notFound } from "next/navigation";
-import { ArrowLeft, ArrowRight, Check } from "lucide-react";
+import { Icon } from "@repo/ui/icons";
 import { Navbar, Footer } from "@/components/landing";
 import { FEATURES, getFeature, relatedFeatures } from "../_data";
 import { FeatureIllustration } from "@repo/ui/illustrations";
@@ -88,7 +88,7 @@ export default async function FeatureDetailPage({ params }: { params: Params }) 
         />
         <section className="site-container ft-detail-intro">
           <Link href="/features" className="ft-back">
-            <ArrowLeft className="size-4" aria-hidden="true" />
+            <Icon name="arrow-left" className="size-4" aria-hidden="true" />
             {copy("All features")}
           </Link>
           <div
@@ -115,8 +115,13 @@ export default async function FeatureDetailPage({ params }: { params: Params }) 
                   : feature.guide === "/download"
                     ? copy("Choose your download")
                     : copy("Open the guide")}
-                <ArrowRight className="size-4" aria-hidden="true" />
+                <Icon name="arrow-right" className="size-4" aria-hidden="true" />
               </Link>
+              {feature.slug === "cloud-accounts" && (
+                <Link href="/cloud-providers" className="ft-guide-link">
+                  {copy("Explore cloud providers")} <Icon name="arrow-right" size={16} />
+                </Link>
+              )}
             </div>
             {feature.screenshot && (
               <FeatureShot
@@ -141,7 +146,7 @@ export default async function FeatureDetailPage({ params }: { params: Params }) 
               <ul>
                 {feature.highlights.map((highlight) => (
                   <li key={highlight.title}>
-                    <Check className="ft-check" aria-hidden="true" />
+                    <Icon name="check" className="ft-check" aria-hidden="true" />
                     <div>
                       <h3>{copy(highlight.title)}</h3>
                       <p>{copy(highlight.desc)}</p>
@@ -183,7 +188,7 @@ export default async function FeatureDetailPage({ params }: { params: Params }) 
             <h2>{copy("Keep exploring")}</h2>
             <Link href="/features">
               {copy("All features")}
-              <ArrowRight className="size-4" aria-hidden="true" />
+              <Icon name="arrow-right" className="size-4" aria-hidden="true" />
             </Link>
           </header>
           <div className="marketing-grid">

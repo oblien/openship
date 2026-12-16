@@ -10,13 +10,12 @@ import { localizedMetadata } from "@/i18n/metadata";
 
 import type { Metadata, ResolvingMetadata } from "next";
 import { inheritSocialImages } from "@/lib/social-metadata";
-import { Link } from "@/i18n/Link";
+import { FeatureCatalog } from "./_components/FeatureCatalog";
 import { Navbar, Footer } from "@/components/landing";
 import { FEATURES, CATEGORY_ORDER, CATEGORY_BLURB, categoryId } from "./_data";
 import { FeatureLink } from "./_components/FeatureLink";
 import { MarketingCta } from "@/components/marketing/marketing-cta";
 import { MarketingIntro } from "@/components/marketing/marketing-intro";
-import { MarketingSection } from "@/components/marketing/marketing-section";
 import "./features.css";
 
 const PAGE_TITLE = "Features";
@@ -51,6 +50,28 @@ export default async function FeaturesPage() {
   const copy = await getCopy();
   const locale = (await getLocale()) as AppLocale;
 
+  const categories = CATEGORY_ORDER.map((category) => ({
+    id: categoryId(category),
+    title: copy(category),
+    description: copy(CATEGORY_BLURB[category]),
+    items: FEATURES.filter((feature) => feature.category === category).map((feature) => ({
+      slug: feature.slug,
+      title: copy(feature.title),
+      search: [
+        feature.slug,
+        copy(category),
+        copy(feature.title),
+        copy(feature.tagline),
+        copy(feature.summary),
+        ...feature.body.map((paragraph) => copy(paragraph)),
+        ...feature.highlights.flatMap(({ title, desc }) => [copy(title), copy(desc)]),
+      ]
+        .join(" ")
+        .toLowerCase(),
+      card: <FeatureLink feature={feature} />,
+    })),
+  }));
+
   return (
     <>
       <Navbar />
@@ -74,14 +95,14 @@ export default async function FeaturesPage() {
             "@context": "https://schema.org",
             "@type": "ItemList",
             name: copy("Platform features"),
-            itemListElement: CATEGORY_ORDER.flatMap((category) =>
-              FEATURES.filter((feature) => feature.category === category),
-            ).map((feature, index) => ({
-              "@type": "ListItem",
-              position: index + 1,
-              name: copy(feature.title),
-              url: SITE_URL + localizedHref(`/features/${feature.slug}`, locale),
-            })),
+            itemListElement: categories
+              .flatMap(({ items }) => items)
+              .map((feature, index) => ({
+                "@type": "ListItem",
+                position: index + 1,
+                name: feature.title,
+                url: SITE_URL + localizedHref(`/features/${feature.slug}`, locale),
+              })),
           }}
         />
         <MarketingIntro
@@ -103,34 +124,9 @@ export default async function FeaturesPage() {
           </span>
         </MarketingIntro>
 
+        <FeatureCatalog categories={categories} />
         <div className="site-container marketing-content">
           <ControlPlaneModes />
-        </div>
-        <div className="site-container ft-catalog">
-          <nav className="ft-category-nav" aria-label={copy("Feature categories")}>
-            {CATEGORY_ORDER.map((category) => (
-              <Link key={category} href={`#${categoryId(category)}`}>
-                {copy(category)}
-                <span>{FEATURES.filter((feature) => feature.category === category).length}</span>
-              </Link>
-            ))}
-          </nav>
-          {CATEGORY_ORDER.map((category) => (
-            <MarketingSection
-              key={category}
-              id={categoryId(category)}
-              title={copy(category)}
-              description={copy(CATEGORY_BLURB[category])}
-            >
-              <div className="marketing-grid">
-                {FEATURES.filter((feature) => feature.category === category).map((feature) => (
-                  <FeatureLink key={feature.slug} feature={feature} />
-                ))}
-              </div>
-            </MarketingSection>
-          ))}
-        </div>
-        <div className="site-container marketing-content">
           <ProductQuestions />
         </div>
         <MarketingCta />

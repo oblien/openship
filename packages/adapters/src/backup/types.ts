@@ -129,6 +129,8 @@ export interface ExecuteCommandOpts {
 }
 
 export interface StreamPathOpts {
+  /** Physical store selected before the executor refreshes its mount list. */
+  expectedSource?: Pick<BackupSource, "source" | "type">;
   compression?: PayloadCompression;
   /** Glob-ish patterns to exclude (passed to tar `--exclude`). */
   exclude?: string[];
@@ -168,6 +170,8 @@ export interface StreamPathOpts {
 }
 
 export interface ReceiveStreamOpts {
+  /** Recheck capture identity against the mounts visible at write time. */
+  recordedVolume?: Record<string, unknown>;
   compression?: PayloadCompression;
   /** Incoming archive contains one file at the canonical `file` entry. */
   sourceIsFile?: boolean;

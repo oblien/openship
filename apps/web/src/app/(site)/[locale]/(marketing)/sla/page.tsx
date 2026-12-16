@@ -1,5 +1,5 @@
 import type { Metadata, ResolvingMetadata } from "next";
-import { ArrowRight } from "lucide-react";
+import { Icon } from "@repo/ui/icons";
 import { Navbar, Footer } from "@/components/landing";
 import { MarketingIntro } from "@/components/marketing/marketing-intro";
 import { getSlaSections } from "@/components/marketing/sla-terms";
@@ -51,7 +51,7 @@ export default async function SlaPage() {
         >
           <Link href="/support" className="marketing-text-link mt-6">
             {copy("Submit a claim")}
-            <ArrowRight size={16} aria-hidden="true" />
+            <Icon name="arrow-right" size={16} aria-hidden="true" />
           </Link>
         </MarketingIntro>
         <div className="site-container pb-14">

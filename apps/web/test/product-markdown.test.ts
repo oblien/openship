@@ -2,10 +2,15 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { createTranslator } from "next-intl";
 import { APP_LOCALES } from "@repo/core/locale";
+import { CLOUD_ACCOUNT_PROVIDER_IDS, includedComputeMail } from "@repo/core";
+import { CLOUD_PROVIDERS, CLOUD_TITLE } from "../src/lib/cloud-providers";
 import { createCopy, messageKey } from "../src/i18n/copy";
 import { FEATURES } from "../src/lib/features";
 import { COMPARISONS, comparisonRows, comparisonName } from "../src/lib/comparisons";
 import {
+  CLOUD_DESCRIPTION,
+  CLOUD_QUESTIONS,
+  HOME_QUESTIONS,
   PRODUCT_ADVANTAGES,
   PRODUCT_SUMMARY,
   PRODUCT_QUESTIONS,
@@ -16,6 +21,19 @@ import { GET } from "../src/app/product-raw/[locale]/[...slug]/route";
 import robots from "../src/app/robots";
 
 describe("public product content", () => {
+  test("the cloud directory covers every account with a guide, a feature and local artwork", () => {
+    expect(CLOUD_PROVIDERS.map(({ id }) => id)).toEqual([...CLOUD_ACCOUNT_PROVIDER_IDS]);
+    for (const provider of CLOUD_PROVIDERS) {
+      const guide = provider.guide.split("#")[0];
+      expect(existsSync(new URL(`../content${guide}.mdx`, import.meta.url))).toBe(true);
+      expect(FEATURES.some(({ slug }) => slug === provider.feature)).toBe(true);
+      const services = [provider.runtime, ...provider.resources];
+      for (const asset of [provider.logo, ...services.map(({ icon }) => icon)]) {
+        expect(existsSync(new URL(`../public${asset}`, import.meta.url))).toBe(true);
+      }
+    }
+  });
+
   test("capabilities link to real feature pages and documented guides", () => {
     const slugs = new Set(FEATURES.map(({ slug }) => slug));
     expect(slugs.size).toBe(FEATURES.length);
@@ -40,13 +58,25 @@ describe("public product content", () => {
       const copy = createCopy(createTranslator({ locale, messages, namespace: "Copy" }));
       const sources = [
         PRODUCT_SUMMARY,
+        CLOUD_TITLE,
+        CLOUD_DESCRIPTION,
+        ...CLOUD_PROVIDERS.flatMap(({ summary, setup, title, options, description }) => [
+          summary,
+          setup,
+          title,
+          options,
+          description,
+        ]),
         "Platform features",
         "About OpenShip",
         "Move to OpenShip",
         "Customer support",
         ...CONTROL_PLANE_MODES.flatMap((item) => [item.title, item.description]),
         ...Object.values(PRODUCT_ADVANTAGES).flatMap((item) => [item.title, item.description]),
-        ...PRODUCT_QUESTIONS.flatMap((item) => [item.question, item.answer]),
+        ...[...PRODUCT_QUESTIONS, ...CLOUD_QUESTIONS, ...HOME_QUESTIONS].flatMap((item) => [
+          item.question,
+          item.answer,
+        ]),
         ...FEATURES.flatMap((item) => [
           item.title,
           item.tagline,
@@ -69,9 +99,26 @@ describe("public product content", () => {
         expect(text).not.toContain("{name}");
       }
       expect(productMarkdown("/features", copy, locale)).toContain(copy(PRODUCT_SUMMARY));
+      const directory = productMarkdown("/cloud-providers", copy, locale)!;
+      for (const provider of CLOUD_PROVIDERS) {
+        expect(directory).toContain(copy(provider.summary));
+        expect(directory).toContain(copy(provider.setup));
+        expect(directory).toContain(provider.guide);
+      }
+      for (const { answer } of HOME_QUESTIONS) {
+        expect(productMarkdown("/", copy, locale)).toContain(copy(answer));
+      }
       for (const item of COMPARISONS) {
         const text = productMarkdown(`/compare/${item.slug}`, copy, locale)!;
         expect(text).toContain(copy(item.reason));
+        if (item.slug === "vercel") {
+          const mail = includedComputeMail("hobby")!;
+          const number = new Intl.NumberFormat(locale);
+          expect(text).toContain(number.format(mail.mailboxes));
+          expect(text).toContain(number.format(mail.recipients));
+          expect(text).not.toMatch(/\{(?:mailboxes|sends)\b/);
+          expect(text).toContain("https://openship.io/docs/api/mail#sending-limits");
+        }
         expect(text.indexOf(copy("Why choose OpenShip"))).toBeLessThan(
           text.indexOf(copy("Where {name} fits", { name: comparisonName(item, copy) })),
         );

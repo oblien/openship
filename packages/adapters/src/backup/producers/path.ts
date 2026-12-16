@@ -82,6 +82,8 @@ import { sourceArchiveName } from "../common/source-names";
 import { yieldArtifact } from "../common/artifact-stream";
 import {
   codecSuffix,
+  decompressor,
+  safePipelineFragment,
   detectDumpCodec,
   recordedCodec,
   safeDumpCommand,
@@ -126,42 +128,61 @@ function guardSourcePath(path: string, serviceName: string): string {
   ].join("\n");
 }
 
-/**
- * Prove the decompressor exists, create the target if needed, and only THEN clear it.
- *
- * The ordering is the whole point, and it is not theoretical: the volume executor
- * carries the same guard because without it a missing `zstd` produced `find -delete`
- * followed by `tar -x` reading EOF and exiting 0 — the target emptied, nothing
- * extracted, and a green restore. `safeRestoreCommand` now surfaces the decompressor's
- * status, but that happens AFTER a prelude has already run, so the prelude has to prove
- * the tool itself before it destroys anything.
- *
- * `mkdir -p` rather than a refusal: restoring a folder into a service that does not yet
- * have it is the ordinary case for a rebuilt container, and it is the one thing that
- * makes a path artifact useful after the service was recreated from its image.
- */
-function guardRestorePath(path: string, codec: DumpCodec, clear: boolean): string {
+/** Validate the actual apply stream before clearing. The object may have
+ * changed since prepare. Keep one encoded copy on the target and use it
+ * for both the validation pass and extraction, without a second download. */
+function replacementCommand(path: string, codec: DumpCodec, artifact: ArtifactRef): string[] {
   const q = shellQuote(path);
-  const tool = codec === "zstd" ? "zstd" : codec === "gzip" ? "gzip" : null;
+  const tool = codec === "none" ? null : codec;
+  const digest = artifact.sha256?.trim().replace(/^sha256:/i, "").toLowerCase();
+  if (digest && !/^[a-f0-9]{64}$/.test(digest)) throw new Error("Invalid folder archive digest");
+  if (!Number.isSafeInteger(artifact.sizeBytes) || artifact.sizeBytes <= 0) {
+    throw new Error("Invalid folder archive size");
+  }
+
   const lines: string[] = [];
-  if (tool && clear) {
+  if (tool) {
     lines.push(
       `command -v ${tool} >/dev/null 2>&1 || { echo "openship: ${tool} is not available inside ` +
-        `this service, so the archive cannot be decompressed. Refusing to clear ${path}: nothing ` +
-        `was written and your data is untouched." >&2; exit 90; }`,
+        `this service. Refusing to clear the folder; your data is untouched." >&2; exit 90; }`,
     );
   }
-  lines.push(`mkdir -p ${q} || exit 91`);
-  if (clear) {
+  lines.push(
+    'stage=$(mktemp -d /tmp/openship-restore.XXXXXXXX) || exit 91',
+    `trap 'rm -f "$stage/archive" "$stage/entries"; rmdir "$stage"' EXIT`,
+    "trap 'exit 1' HUP INT TERM",
+    'cat > "$stage/archive" || exit 91',
+    `[ "$(wc -c < "$stage/archive")" -eq ${artifact.sizeBytes} ] || { echo "Folder archive size mismatch" >&2; exit 91; }`,
+  );
+  if (digest) {
+    lines.push(
+      'if command -v sha256sum >/dev/null 2>&1; then',
+      '  hash=$(sha256sum < "$stage/archive") || exit 91',
+      'else',
+      '  hash=$(shasum -a 256 < "$stage/archive") || exit 91',
+      'fi',
+      `[ "\${hash%% *}" = "${digest}" ] || { echo "Folder archive checksum mismatch" >&2; exit 91; }`,
+    );
+  }
+
+  // Listing through a pipe prevents tar seeking past truncated members.
+  // Drain padding so both the reader and decompressor must finish cleanly.
+  lines.push(
+    safePipelineFragment(
+      `${decompressor(codec) ?? "cat"} < "$stage/archive"`,
+      'tar -tf - > "$stage/entries" && cat >/dev/null',
+      { left: "folder archive read", right: "folder archive validation" },
+    ),
+    'test -s "$stage/entries" || { echo "Empty folder archive" >&2; exit 91; }',
+    `mkdir -p ${q} || exit 91`,
     // Check the directory itself too: find can succeed even when a child
     // removal fails. Extracting over leftovers would silently merge two states.
-    lines.push(
-      `find ${q} -mindepth 1 -maxdepth 1 -exec rm -rf {} + &&`,
-      `remaining=$(find ${q}/. -mindepth 1 -maxdepth 1 -print -quit) &&`,
-      '[ -z "$remaining" ] || { echo "Could not clear the restore folder. Extraction stopped." >&2; exit 91; }',
-    );
-  }
-  return lines.join("\n");
+    `find ${q} -mindepth 1 -maxdepth 1 -exec rm -rf {} + &&`,
+    `remaining=$(find ${q}/. -mindepth 1 -maxdepth 1 -print -quit) &&`,
+    '[ -z "$remaining" ] || { echo "Could not clear the restore folder. Extraction stopped." >&2; exit 91; }',
+    `( ${safeRestoreCommand(codec, `tar -x -C ${q}`)[2]} ) < "$stage/archive"`,
+  );
+  return ["sh", "-c", lines.join("\n")];
 }
 
 class PathArchiveProducerImpl implements BackupProducer {
@@ -283,14 +304,13 @@ class PathArchiveProducerImpl implements BackupProducer {
       if (unsafe) throw new Error(unsafe);
     }
 
+    const command = wantsClear
+      ? replacementCommand(path, codec, artifact)
+      : safeRestoreCommand(codec, `tar -x -C ${shellQuote(path)}`, `mkdir -p ${shellQuote(path)} || exit 91`);
     const body = await artifact.open();
     const exit = await executor.pipeIntoCommand(
       service,
-      safeRestoreCommand(
-        codec,
-        `tar -x -C ${shellQuote(path)}`,
-        guardRestorePath(path, codec, wantsClear),
-      ),
+      command,
       body,
       { timeoutMs: payloadSpec("path").restoreTimeoutMs },
     );

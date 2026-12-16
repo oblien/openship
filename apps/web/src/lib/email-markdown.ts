@@ -127,6 +127,12 @@ export function emailMarkdown(pricing: CloudPricing): string {
       `[Connect Claude or Codex to your mailbox](${SITE_URL}/docs/guides/email-webmail/ai-agents.md)`,
     ].join("\n"),
     [
+      "## New mail alerts",
+      "",
+      `- [Webmail alerts](${SITE_URL}/docs/guides/email-webmail.md#get-new-mail-alerts-in-webmail) send counts to Slack, Telegram or Discord. Dedicated Mail and standalone Webmail also support HTTPS webhooks.`,
+      `- [Mail server rules](${SITE_URL}/docs/dashboard/emails.md#notifications) can route matches to verified Slack, Telegram, Discord, Microsoft Teams, email or webhook channels. X posts are public.`,
+    ].join("\n"),
+    [
       "## More",
       "",
       `- [Email & webmail guide](${SITE_URL}/docs/guides/email-webmail.md): run your own mail server, DNS and webmail.`,

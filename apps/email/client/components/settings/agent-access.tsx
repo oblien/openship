@@ -5,23 +5,30 @@ import { ChevronDown } from "@/components/icons/icons";
 import { MailIcon } from "@/components/icons/mail-icons";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
-import { permissions, type Scope } from "@/lib/agent-setup";
+import { hasFullMailboxAccess, permissions, type Scope } from "@/lib/agent-setup";
 import { Link } from "react-router";
 
 export function AccessFields({
   scopes,
   setScopes,
-  allowed,
+  requested,
+  granted,
   days,
   setDays,
 }: {
   scopes: Scope[];
   setScopes: (value: Scope[]) => void;
-  allowed?: string[];
+  requested?: string[];
+  granted?: string[];
   days?: number;
   setDays?: (value: number) => void;
 }) {
-  const choices = permissions.filter((p) => !allowed || allowed.includes(p.scope));
+  // OAuth consent is limited to the client's request. In Manage, keep the
+  // other actions visible so owners know which ones require a new sign-in.
+  const choices = permissions.filter((p) => !requested || requested.includes(p.scope));
+  const canSelectAll =
+    choices.length === permissions.length && (!granted || hasFullMailboxAccess(granted));
+  const full = hasFullMailboxAccess(scopes);
   const groups = [...new Set(choices.map((p) => p.group))];
   function toggle(scope: Scope, checked: boolean) {
     setScopes(
@@ -34,7 +41,20 @@ export function AccessFields({
   }
   return (
     <fieldset className="min-w-0">
-      <legend className="text-sm font-medium">Mailbox permissions</legend>
+      <legend className="w-full text-sm font-medium">
+        <span className="flex flex-wrap items-center justify-between gap-2">
+          Mailbox permissions
+          {canSelectAll && (
+            <button
+              type="button"
+              className="cursor-pointer rounded-full bg-[#e4ecff] px-3 py-1.5 text-xs text-[#274382] hover:bg-[#d8e3ff] dark:bg-[#353e59] dark:text-[#c0d1ff] dark:hover:bg-[#414c6b]"
+              onClick={() => setScopes(full ? [] : choices.map((p) => p.scope))}
+            >
+              {full ? "Clear all" : "Full access"}
+            </button>
+          )}
+        </span>
+      </legend>
       <div className="mt-2.5 space-y-2">
         {groups.map((group) => {
           const items = choices.filter((p) => p.group === group);
@@ -45,13 +65,15 @@ export function AccessFields({
               open={choices.length <= 5 || group === "Sending"}
               className="group rounded-[20px] bg-[#f4f6fb] px-4 dark:bg-[#242529]"
             >
-              <summary className="flex cursor-pointer list-none items-center gap-3 py-3.5 [&::-webkit-details-marker]:hidden">
+              <summary className="flex cursor-pointer list-none items-center gap-3 py-3 [&::-webkit-details-marker]:hidden">
                 <MailIcon name={items[0].icon} className="text-muted-foreground" />
                 <span className="min-w-0 flex-1 text-[13px] font-medium">
                   {group}
-                  <span className="mt-0.5 block text-xs font-normal leading-relaxed text-muted-foreground group-open:hidden">
-                    {(selected.length ? selected : items).map((p) => p.name).join(" · ")}
-                  </span>
+                  {!full && selected.length > 0 && (
+                    <span className="mt-0.5 block text-xs font-normal leading-relaxed text-muted-foreground group-open:hidden">
+                      {selected.map((p) => p.name).join(" · ")}
+                    </span>
+                  )}
                 </span>
                 <span className="text-xs tabular-nums text-muted-foreground">
                   {selected.length} / {items.length}
@@ -60,13 +82,20 @@ export function AccessFields({
               </summary>
               <div className="space-y-4 pb-4">
                 {items.map(({ scope, name, detail }) => {
-                  const disabled = scope === "mail:attachments" && !scopes.includes("mail:read");
+                  const reconnect = granted && !granted.includes(scope);
+                  const disabled =
+                    reconnect || (scope === "mail:attachments" && !scopes.includes("mail:read"));
                   return (
-                    <label key={scope} className="flex cursor-pointer items-center gap-3">
+                    <label
+                      key={scope}
+                      className="flex cursor-pointer items-center gap-3 has-[:disabled]:cursor-default"
+                    >
                       <span className="min-w-0 flex-1 text-[13px] font-medium">
                         {name}
                         <span className="mt-0.5 block text-xs font-normal leading-relaxed text-muted-foreground">
-                          {detail}
+                          {reconnect && scope === "mail:send-direct"
+                            ? "Sign in again from your agent and request mail:send-direct."
+                            : detail}
                         </span>
                       </span>
                       <Switch
@@ -89,8 +118,11 @@ export function AccessFields({
           role="status"
           className="mt-3 rounded-2xl bg-amber-500/10 px-4 py-3 text-xs leading-relaxed text-amber-900 dark:text-amber-200"
         >
-          This agent can send mail as you without review, even if proposals are also enabled. Sends
-          count toward your mailbox’s sending allowance.
+          {full
+            ? "Full access lets this agent read mail and attachments, send without approval, permanently delete mail and change mailbox settings."
+            : "This agent can send as you without review."}
+          {" "}Sends count toward your allowance.
+          {!full && scopes.includes("mail:send") && " Proposals won’t prevent direct sends."}
         </p>
       )}
       {setDays && (
@@ -169,12 +201,18 @@ export function ReviewAgent({ query }: { query: string }) {
         {details.redirect}
       </p>
       <AccessFields
-        allowed={details.scopes}
+        requested={details.scopes}
         scopes={scopes}
         setScopes={setSelected}
         days={days}
         setDays={setDays}
       />
+      {!details.scopes.includes("mail:send-direct") && (
+        <p className="rounded-2xl bg-muted/60 p-3 text-xs leading-relaxed text-muted-foreground">
+          This app didn’t request direct sending. To send without approval, request{" "}
+          <code>mail:send-direct</code> in your client and reconnect.
+        </p>
+      )}
       <p className="text-xs leading-relaxed text-muted-foreground">
         Access continues after sign-out. Revoke it anytime in AI & agents.
       </p>

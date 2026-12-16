@@ -1,9 +1,48 @@
 import "./comparison-cards.css";
-import { ArrowUpRight, Server } from "lucide-react";
+import { Icon } from "@repo/ui/icons";
 import { AppLogo } from "@repo/ui/app-logo";
 import { Link } from "@/i18n/Link";
 import { useCopy } from "@/i18n/use-copy";
-import { comparisonName, type Comparison } from "@/lib/comparisons";
+import { getCopy } from "@/i18n/copy-server";
+import { getLocale } from "next-intl/server";
+import { getCloudPricing, money } from "@/lib/pricing";
+import { comparisonName, type Comparison, type ComparisonPoint } from "@/lib/comparisons";
+
+export async function ComparisonCell({
+  row,
+  side,
+}: {
+  row: ComparisonPoint;
+  side: "ours" | "theirs";
+}) {
+  const copy = await getCopy();
+  let value = row.figures?.[side];
+  if (side === "ours" && row.figures?.cloudPlan) {
+    const { tiers } = await getCloudPricing(await getLocale());
+    const plan = tiers.find((tier) => tier.id === row.figures?.cloudPlan);
+    // Only quote the live price while it still covers the workload in the example.
+    if (
+      plan?.billingMode === "monthly" &&
+      plan.resourceLimits?.max_total_vcpus === 1 &&
+      plan.resourceLimits.max_total_ram_mb === 4096 &&
+      plan.resourceLimits.max_total_disk_gb === 50 &&
+      (plan.limits.runningServices === null ||
+        plan.limits.runningServices >= (row.figures.services ?? 1))
+    ) {
+      value = money(plan.price.monthly);
+    }
+  }
+  return (
+    <>
+      {value && (
+        <strong className="compare-figure">
+          <bdi>{copy(value)}</bdi>
+        </strong>
+      )}
+      {side === "ours" ? copy(row.ours, row.oursValues) : copy(row.theirs)}
+    </>
+  );
+}
 
 export function ComparisonMark({ comparison }: { comparison: Comparison }) {
   return (
@@ -19,7 +58,7 @@ export function ComparisonMark({ comparison }: { comparison: Comparison }) {
           invertOnDark={false}
         />
       ) : comparison.group === "vps" ? (
-        <Server size={22} />
+        <Icon name="server" size={22} />
       ) : (
         <span>{comparison.name.slice(0, 2)}</span>
       )}
@@ -35,7 +74,7 @@ export function ComparisonCards({ items }: { items: readonly Comparison[] }) {
         <Link key={item.slug} href={`/compare/${item.slug}`} className="compare-card">
           <div className="compare-card-top">
             <ComparisonMark comparison={item} />
-            <ArrowUpRight size={18} aria-hidden="true" />
+            <Icon name="arrow-up-right" size={18} aria-hidden="true" />
           </div>
           <h3>
             <bdi>{comparisonName(item, copy)}</bdi>

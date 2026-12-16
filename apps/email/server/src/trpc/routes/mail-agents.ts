@@ -4,7 +4,7 @@ import { router, protectedProcedure } from "../trpc";
 import { TRPCError } from "@trpc/server";
 import { createRateLimiter } from "../../lib/rate-limit";
 import {
-  agentName,
+  agentTokenInput,
   agentScopes,
   grantDays,
   createGrant,
@@ -35,15 +35,11 @@ export const mailAgentsRouter = router({
     issuer: ctx.hono ? (mailIssuer(ctx.hono) ?? null) : null,
     connections: listGrants(ctx.session),
   })),
-  create: selectedMailbox
-    .input(z.object({ name: agentName, scopes: agentScopes, expiresInDays: grantDays }))
-    .mutation(({ ctx, input }) => {
-      if (!issuance.hit(mailboxId(ctx.session)).ok)
-        throw new TRPCError({ code: "TOO_MANY_REQUESTS", message: "Try again in a minute." });
-      const { name, scopes, expiresInDays } = input;
-      const { token, id } = createGrant(ctx.session, { name, scopes, expiresInDays });
-      return { token, id };
-    }),
+  create: selectedMailbox.input(agentTokenInput).mutation(({ ctx, input }) => {
+    if (!issuance.hit(mailboxId(ctx.session)).ok)
+      throw new TRPCError({ code: "TOO_MANY_REQUESTS", message: "Try again in a minute." });
+    return createGrant(ctx.session, input);
+  }),
   review: privateMailbox.input(z.object({ query })).query(({ ctx, input }) => {
     if (!ctx.hono) throw new TRPCError({ code: "BAD_REQUEST" });
     return {

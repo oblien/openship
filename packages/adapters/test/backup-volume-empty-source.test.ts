@@ -133,6 +133,36 @@ describe("service-wide volume capture", () => {
     return { executor: executor as BackupExecutor, events };
   }
 
+  it.each([
+    ["data-16", "data"],
+    ["data-0", "data-0"],
+  ])("does not substitute a shorter volume for missing %s (current id %s)", async (wanted, id) => {
+    const { executor, events } = harness();
+    executor.listSources = async () => [{ id, source: "data", target: "/data", type: "volume" }];
+    await expect(produce(svc, executor, { quiesce: true, sourceIds: [wanted] })).rejects.toThrow(/missing/);
+    expect(events).toEqual([]);
+  });
+
+  it("selects the named store when another mount has the same generated id", async () => {
+    const { executor, events } = harness();
+    executor.listSources = async () => [
+      { id: "data-0", source: "data", target: "/one", type: "volume" },
+      { id: "data-0-1", source: "data-0", target: "/two", type: "volume" },
+    ];
+    const artifacts = await produce(svc, executor, { sourceIds: ["data-0"] });
+    expect(artifacts.map(a => a.metadata.volumeSource)).toEqual(["data-0"]);
+    expect(events).toEqual(["data-0-1"]);
+  });
+
+  it("captures a selected physical store once when mounted at two paths", async () => {
+    const { executor, events } = harness();
+    executor.listSources = async () => ["/one", "/two"].map(target => ({
+      id: "data", source: "data", type: "volume" as const, target,
+    }));
+    await produce(svc, executor, { sourceIds: ["data"] });
+    expect(events).toEqual(["data"]);
+  });
+
   const opts = { quiesce: true, sourceIds: ["data", "logs", "data"] };
 
   it("pauses once across the selected stores, with live capture still the default", async () => {

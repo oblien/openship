@@ -5,8 +5,8 @@
  *          `cat /data/dump.rdb` (compressed with whatever codec the
  *          container has, probed) as the artifact stream.
  *
- * restore: refuse if AOF is on → disable save points → stream artifact into
- *          /data/dump.rdb, all against the RUNNING container. Redis reads that
+ * restore: refuse if AOF is on → disable save points → stage the artifact
+ *          beside dump.rdb and replace it after a successful transfer. Redis reads that
  *          file only at STARTUP, so the orchestrator BOUNCES the service
  *          afterwards (`NEEDS_BOUNCE_AFTER_WRITE`) and that bounce is what
  *          applies the restore.
@@ -27,6 +27,7 @@
  */
 
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
+import { randomUUID } from "node:crypto";
 import type { Readable } from "node:stream";
 import { isDbImage, payloadSpec, safeErrorMessage, shellQuote, withTimeout } from "@repo/core";
 import { registerProducer } from "../registry";
@@ -91,6 +92,20 @@ async function probeOutput(res: {
   }
 }
 
+// BGSAVE and startup use the configured location. A leftover dump.rdb can
+// still be readable after the server switched to a different file.
+function requireSnapshotLocation(cli: string): string {
+  return [
+    `rdb_dir=$(${cli} --raw CONFIG GET dir 2>/dev/null) &&`,
+    `rdb_file=$(${cli} --raw CONFIG GET dbfilename 2>/dev/null) &&`,
+    `[ "$rdb_dir" = "$(printf 'dir\\n/data')" ] &&`,
+    `[ "$rdb_file" = "$(printf 'dbfilename\\ndump.rdb')" ] || {`,
+    `  echo "Could not confirm Redis/Valkey snapshot location /data/dump.rdb. Check dir, dbfilename and CONFIG GET permissions." >&2`,
+    `  exit 95`,
+    `}`,
+  ].join("\n");
+}
+
 const PROBE_TIMEOUT_MS = 30_000;
 
 /**
@@ -150,6 +165,7 @@ class RedisRdbProducerImpl implements BackupProducer {
         ` proven fresh — refusing to archive a possibly stale one. redis-cli said: $RAW" >&2`,
       `  exit 91`,
       `}`,
+      requireSnapshotLocation(cli),
       `LAST=$TS`,
       // Require a known acknowledgement, not just the absence of "ERR": older
       // redis-cli versions exit zero on error replies, including NOPERM. An active
@@ -265,13 +281,13 @@ class RedisRdbProducerImpl implements BackupProducer {
     // A failed or cancelled artifact open must not leave snapshots disabled.
     const saveConfig = await probeOutput(
       await executor.execStream(service, [
-        "sh", "-c", `${this.cli(service)} --raw CONFIG GET save 2>/dev/null`,
+        "sh", "-c", `${requireSnapshotLocation(this.cli(service))}\n${this.cli(service)} --raw CONFIG GET save 2>/dev/null`,
       ]),
     );
     const previousSave = saveConfig.match(/^save\r?\n([^\r\n]*)\r?\n?$/)?.[1];
     if (previousSave === undefined || !/^(?:\d+ \d+(?: \d+ \d+)*)?$/.test(previousSave)) {
       throw new Error(
-        "Could not read Redis/Valkey snapshot settings before restore. " +
+        "Could not read Redis/Valkey snapshot settings or confirm /data/dump.rdb before restore. " +
           "Check CONFIG permissions; no snapshot was written.",
       );
     }
@@ -282,11 +298,12 @@ class RedisRdbProducerImpl implements BackupProducer {
       ]),
     );
 
-    // Pipe artifact bytes into /data/dump.rdb, decompressing only if the capture
-    // recorded a codec. Redis is RUNNING for this write (the file is not read again
-    // until startup), which is why redis_rdb is in NEEDS_LIVE_CONTAINER.
-    const cmd = safeRestoreCommand(codec, "cat > /data/dump.rdb && chmod 644 /data/dump.rdb");
-    let body: Readable;
+    // A failed transfer (including decompression) must not truncate the active
+    // snapshot. Only a separate, acknowledged rename can publish the staged file.
+    const staged = `/data/.openship-restore-${randomUUID()}.rdb`;
+    const cmd = safeRestoreCommand(codec, `umask 077 && cat > ${staged}`);
+    let staging = false;
+    let replacing = false;
     try {
       // The server must acknowledge this: otherwise shutdown can overwrite the
       // restored file with the current dataset and report a successful no-op.
@@ -297,10 +314,36 @@ class RedisRdbProducerImpl implements BackupProducer {
             "Check CONFIG permissions; no snapshot was written.",
         );
       }
-      body = await artifact.open();
+      const body = await artifact.open();
+      staging = true;
+      const exit = await executor.pipeIntoCommand(service, cmd, body, {
+        timeoutMs: payloadSpec("redis_rdb").restoreTimeoutMs,
+      });
+      if (exit.code !== 0) {
+        throw new Error(`redis restore exited ${exit.code}: ${exit.stderr.slice(0, 500)}`);
+      }
+
+      replacing = true;
+      const result = await probeOutput(
+        await executor.execStream(service, [
+          "sh", "-c",
+          `if [ -s ${staged} ] && [ ! -d /data/dump.rdb ] && chmod 644 ${staged} && ` +
+            `mv -f ${staged} /data/dump.rdb; then echo OK; else echo FAILED; fi`,
+        ]),
+      );
+      if (result.trim() === "OK") return;
+      if (result.trim() === "FAILED") replacing = false;
+      throw new Error("Could not replace the Redis/Valkey snapshot.");
     } catch (error) {
-      // A lost CONFIG SET reply can still mean the setting changed. Until the
-      // writer starts, any failure must restore the previous persistence policy.
+      // If the rename may have succeeded, restoring save points could overwrite
+      // the new snapshot with the data still in memory before the restart.
+      if (replacing) {
+        throw new Error(
+          "Could not confirm Redis/Valkey snapshot replacement. Automatic saves remain disabled. Verify dump.rdb and the save schedule before restarting.",
+          { cause: error },
+        );
+      }
+      // Even a lost CONFIG SET reply may mean persistence changed.
       if (previousSave) {
         try {
           if ((await setSave(previousSave)).trim() !== "OK") {
@@ -316,13 +359,15 @@ class RedisRdbProducerImpl implements BackupProducer {
         }
       }
       throw error;
-    }
-    const exit = await executor.pipeIntoCommand(service, cmd, body, {
-      // Ceiling from the catalog, so the number is not a per-producer literal.
-      timeoutMs: payloadSpec("redis_rdb").restoreTimeoutMs,
-    });
-    if (exit.code !== 0) {
-      throw new Error(`redis restore exited ${exit.code}: ${exit.stderr.slice(0, 500)}`);
+    } finally {
+      if (staging && !replacing) {
+        try {
+          const cleanup = await executor.execStream(service, ["sh", "-c", `rm -f ${staged}`]);
+          await probeOutput(cleanup);
+        } catch (cleanupError) {
+          observeCaughtError(cleanupError, "adapters/backup/producers/redis");
+        }
+      }
     }
   }
 }

@@ -76,40 +76,6 @@
 .marketplace-toolbar > p {
   flex-shrink: 0;
 }
-.marketplace-search {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  max-width: 360px;
-  width: 100%;
-  min-width: 0;
-  padding: 12px 16px;
-  border-radius: 999px;
-  background: var(--th-bg-subtle);
-  color: var(--th-text-muted);
-}
-.marketplace-search input {
-  min-width: 0;
-  flex: 1;
-  background: transparent;
-  outline: none;
-  font-size: 13px;
-  color: var(--th-text-heading);
-}
-.marketplace-search input::placeholder {
-  color: var(--th-text-muted);
-}
-.marketplace-search input::-webkit-search-cancel-button {
-  display: none;
-}
-.marketplace-search:focus-within {
-  outline: 2px solid var(--th-text-heading);
-  outline-offset: 2px;
-}
-.marketplace-search button {
-  display: flex;
-  padding: 2px;
-}
 .marketplace-grid {
   gap: 12px 24px;
 }
@@ -414,7 +380,7 @@
   .marketplace-toolbar {
     flex-wrap: wrap;
   }
-  .marketplace-search {
+  .marketplace-toolbar .catalog-search {
     max-width: none;
   }
 }
