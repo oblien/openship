@@ -10,7 +10,10 @@ export const dynamic = "force-static";
 
 export function generateStaticParams() {
   return APP_LOCALES.flatMap((locale) =>
-    PRODUCT_MARKDOWN_PATHS.map((path) => ({ locale, slug: path.slice(1).split("/") })),
+    PRODUCT_MARKDOWN_PATHS.map((path) => ({
+      locale,
+      slug: path === "/" ? ["index"] : path.slice(1).split("/"),
+    })),
   );
 }
 
@@ -19,7 +22,7 @@ export async function GET(
   { params }: { params: Promise<{ locale: string; slug: string[] }> },
 ) {
   const { locale, slug } = await params;
-  const path = `/${slug.join("/")}`;
+  const path = slug.length === 1 && slug[0] === "index" ? "/" : `/${slug.join("/")}`;
   if (!APP_LOCALES.includes(locale as AppLocale) || !PRODUCT_MARKDOWN_PATHS.includes(path)) {
     return new Response("Not found", { status: 404, headers: { "X-Robots-Tag": "noindex" } });
   }

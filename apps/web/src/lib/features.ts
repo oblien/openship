@@ -1,4 +1,5 @@
 import type { FeatureIllustrationName } from "@repo/ui/illustrations";
+import { DEPLOYMENT_FLOW } from "./product";
 
 /**
  * Features catalog — one source of truth for the `/features` grid and each
@@ -52,6 +53,93 @@ export interface Feature {
 }
 
 export const FEATURES: Feature[] = [
+  {
+    slug: "cloud-accounts",
+    illustration: "deploy-anywhere",
+    title: "Cloud providers",
+    category: "Deploy",
+    tagline: "Deploy to AWS, Azure, Google Cloud, Cloudflare and Oblien from one dashboard.",
+    summary:
+      "Connect your account, choose where to run each project and keep billing with your provider.",
+    body: [
+      "Create a server on AWS, Azure, Google Cloud or Oblien. Choose the region and size, then deploy to it just like any other connected server.",
+      "For managed workloads, select an AWS or Cloudflare destination. The setup wizard shows which resources the project needs before you deploy.",
+    ],
+    highlights: [
+      {
+        title: "Server inventory",
+        desc: "Connect an existing machine or provision a new one.",
+      },
+      {
+        title: "Domains & SSL",
+        desc: "Use a connected DNS zone or review the records to add manually.",
+      },
+      {
+        title: "Usage reports",
+        desc: "Review available cost estimates, usage and invoices with the right account permissions.",
+      },
+    ],
+    guide: "/docs/guides/cloud-account-destinations",
+    screenshot: null,
+  },
+  {
+    slug: "managed-cloud-deployments",
+    illustration: "compose-multi-service",
+    title: "Managed cloud deployments",
+    category: "Deploy",
+    tagline: "Run containers, functions and static sites on AWS and Cloudflare.",
+    summary:
+      "Choose a runtime for your project. Follow builds, logs, domains and releases from OpenShip.",
+    body: [
+      "Turn a Docker Compose file into ECS services, workers and scheduled jobs. Review resources and monthly cost estimates before you deploy.",
+      "Pair Fargate with RDS or Aurora, ElastiCache and EFS. Change public paths and ports without rebuilding images.",
+    ],
+    highlights: [
+      {
+        title: "AWS Lambda & CloudFront",
+        desc: "Run supported apps on Lambda or publish static sites through S3 and CloudFront.",
+      },
+      {
+        title: "Cloudflare Workers",
+        desc: "Serve a Next.js storefront with Workers and Static Assets. Use D1 for orders, Workers KV for sessions and R2 for product photos.",
+      },
+      {
+        title: "Wrangler",
+        desc: "Deploy from Git with self-hosted OpenShip. Review Wrangler bindings, queues and schedules before publishing.",
+      },
+    ],
+    guide: "/docs/guides/cloud-account-destinations#amazon-web-services",
+    screenshot: null,
+  },
+  {
+    slug: "cloud-imports",
+    illustration: "migration-import",
+    title: "Cloud imports",
+    category: "Deploy",
+    tagline: "Import an existing app without redeploying it or changing DNS.",
+    summary:
+      "Link an AWS deployment, Cloudflare Worker or Pages site. Code, secrets and live traffic stay in your account.",
+    body: [
+      "Scan AWS regions, choose an application and review its dependencies. Select just the services you need from a shared ECS cluster.",
+      "Review changes separately after import. Available actions depend on the workload and your permissions.",
+    ],
+    highlights: [
+      {
+        title: "Project topology",
+        desc: "Check how services connect to databases, caches, storage and load balancers.",
+      },
+      {
+        title: "AWS",
+        desc: "Scale ECS services, switch Lambda aliases or invalidate CloudFront caches.",
+      },
+      {
+        title: "Cloudflare",
+        desc: "Switch Worker versions or roll back a Pages deployment.",
+      },
+    ],
+    guide: "/docs/api/migration#link-a-deployment-in-place",
+    screenshot: null,
+  },
   {
     slug: "build-performance",
     illustration: "runner-destinations",
@@ -422,7 +510,7 @@ export const FEATURES: Feature[] = [
     highlights: [
       {
         title: "One project view",
-        desc: "Understand services, public routes and shared connections together.",
+        desc: "Inspect services, routes and connections. Export the diagram as a PNG.",
       },
       {
         title: "Contextual operations",
@@ -521,10 +609,9 @@ export const FEATURES: Feature[] = [
     guide: "/docs/getting-started/first-deployment",
     title: "Deploy anywhere",
     category: "Deploy",
-    tagline: "OpenShip Cloud, your own VPS, or a homelab — one workflow.",
+    tagline: "Your servers, connected cloud accounts or OpenShip Cloud.",
     screenshot: null,
-    summary:
-      "Choose where your application lives: managed Cloud, a connected server, or your homelab. Keep source, builds, deployments, domains, and logs together.",
+    summary: DEPLOYMENT_FLOW,
     body: [
       "Connect an SSH-accessible server or choose managed Cloud compute, then select it when creating a project. Inspect its capabilities and configure the build and runtime your application needs.",
       "Self-host the controller, manage remote servers through the desktop app, or use OpenShip Cloud. Infrastructure operations and runtimes depend on the destination; setup shows the supported choices.",
@@ -870,6 +957,10 @@ export const FEATURES: Feature[] = [
         title: "Webmail included",
         desc: "Webmail plus IMAP access for desktop and mobile mail apps.",
       },
+      {
+        title: "Mail API",
+        desc: "Send attachments and threaded replies. Review proposed sends from connected MCP clients in webmail.",
+      },
     ],
   },
   // ── Manage ──────────────────────────────────────────────────────────────
@@ -1144,7 +1235,10 @@ export const FEATURES: Feature[] = [
       "Restore takes two steps. Prepare downloads and verifies the archive without touching your data; Apply stops the service, replaces its data and restarts it. Protect a copy to keep it from retention, and test a restore regularly: a restore overwrites current data and has no one-click undo.",
     ],
     highlights: [
-      { title: "Your destinations", desc: "Use supported bucket, SFTP, server, or local storage." },
+      {
+        title: "Your destinations",
+        desc: "Create a private S3 or R2 bucket with a cost estimate, or use SFTP, server or local storage.",
+      },
       {
         title: "Schedule and retention",
         desc: "Control when recovery points are created and kept.",
@@ -1411,7 +1505,10 @@ export const FEATURES: Feature[] = [
         title: "Artifact provenance",
         desc: "Distinguish registry updates from local and retained artifacts.",
       },
-      { title: "Health feedback", desc: "Inspect readiness and deployment failure details." },
+      {
+        title: "Health feedback",
+        desc: "Check for restart loops before marking a Docker deployment ready on a local or remote server.",
+      },
     ],
     guide: "/docs/guides/rollback-redeploy",
     screenshot: null,

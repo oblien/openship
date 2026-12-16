@@ -35,9 +35,15 @@ export async function localizedMetadata(metadata: Metadata): Promise<Metadata> {
       ...result.alternates,
       canonical: localizedHref(pathname, locale),
       languages: languageAlternates(pathname),
-      ...(/^\/(features|compare)(\/|$)/.test(pathname)
+      ...(pathname === "/" || /^\/(features|compare|cloud-providers)(\/|$)/.test(pathname)
         ? {
-            types: { "text/markdown": localizedHref(pathname, locale) + ".md" },
+            types: {
+              ...result.alternates?.types,
+              "text/markdown":
+                pathname === "/"
+                  ? localizedHref("/", locale).replace(/\/$/, "") + "/index.md"
+                  : localizedHref(pathname, locale) + ".md",
+            },
           }
         : {}),
     };

@@ -11,12 +11,12 @@ import { useCopy } from "@/i18n/use-copy";
  */
 
 import { Link } from "@/i18n/Link";
-import { ArrowLeft } from "lucide-react";
-import { Navbar } from "@/components/landing";
+import { Icon, type IconName } from "@repo/ui/icons";
+import { Navbar } from "@/components/landing/navbar";
 import { cn } from "../../_components/lib/cn";
 
 interface GuideLayoutProps {
-  icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
+  icon: IconName;
   title: string;
   subtitle: string;
   children: React.ReactNode;
@@ -29,7 +29,7 @@ const OTHER_GUIDES = [
   { slug: "nodemailer", label: "Send via code" },
 ];
 
-export function GuideLayout({ icon: Icon, title, subtitle, children }: GuideLayoutProps) {
+export function GuideLayout({ icon, title, subtitle, children }: GuideLayoutProps) {
   const copy = useCopy();
 
   return (
@@ -41,13 +41,13 @@ export function GuideLayout({ icon: Icon, title, subtitle, children }: GuideLayo
             href="/email"
             className="mb-8 inline-flex items-center gap-1.5 text-sm text-white/60 transition-colors hover:text-white"
           >
-            <ArrowLeft className="size-3.5" />
+            <Icon name="arrow-left" className="size-3.5" />
             {copy("Back to Mail")}
           </Link>
 
           <header className="flex items-start gap-4">
             <div className="flex size-14 shrink-0 items-center justify-center rounded-2xl border border-white/10 bg-[#1A1A1A]">
-              <Icon className="size-7 text-white" strokeWidth={1.75} />
+              <Icon name={icon} className="size-7 text-white" />
             </div>
             <div className="min-w-0 flex-1">
               <h1

@@ -19,6 +19,7 @@ const NAV: NavEntry[] = [
     label: "Product",
     items: [
       { label: "Features", href: "/features", hint: "Everything the platform does" },
+      { label: "Cloud providers", href: "/cloud-providers", hint: "AWS · Azure · GCP · Cloudflare · Oblien" },
       { label: "Apps", href: "/apps", hint: "Ready-to-deploy templates" },
       { label: "Email", href: "/email", hint: "Your own mail server, any domain" },
       { label: "Desktop app", href: "/download", hint: "Mac, Windows and Linux" },
@@ -187,14 +188,18 @@ export function Navbar() {
 
   useEffect(() => {
     window.addEventListener("scroll", handleScroll, { passive: true });
+    window.addEventListener("resize", handleScroll);
     handleScroll();
-    return () => window.removeEventListener("scroll", handleScroll);
+    return () => {
+      window.removeEventListener("scroll", handleScroll);
+      window.removeEventListener("resize", handleScroll);
+    };
   }, [handleScroll]);
 
   const linkColor = dark ? "rgba(255,255,255,.55)" : "var(--th-text-secondary)";
 
   const header = (
-    <header className="fixed top-0 z-50 w-full">
+    <header className="site-header fixed top-0 z-50 w-full" data-dark={dark}>
       <div className="site-container site-nav-bar">
         {/* ── Logo ────────────────────────────────────────────── */}
         <Link href="/" className="relative z-10 flex items-center gap-2.5">

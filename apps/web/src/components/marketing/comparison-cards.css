@@ -70,3 +70,11 @@
     transition: none;
   }
 }
+.compare-figure {
+  display: block;
+  margin-bottom: 6px;
+  font-size: 1.3em;
+  font-weight: 500;
+  letter-spacing: -.025em;
+  line-height: 1.15;
+}

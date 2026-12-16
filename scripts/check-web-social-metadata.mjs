@@ -117,6 +117,193 @@ function metaTags(html) {
   return result;
 }
 
+// Walk the actual response DOM. Text serialized inside React scripts or inert
+// templates cannot satisfy the checks for pre-rendered panels and links.
+function* elements(root) {
+  for (const node of root.childNodes ?? []) {
+    if (!node.tagName || ["script", "style", "template", "noscript"].includes(node.tagName))
+      continue;
+    yield node;
+    yield* elements(node);
+  }
+}
+
+const attr = (node, key) => node.attrs.find(({ name }) => name === key)?.value;
+
+function verifyLandingPanels(nodes, path, home) {
+  const byId = new Map(nodes.map((node) => [attr(node, "id"), node]));
+  assert.equal(nodes.filter((node) => node.tagName === "h1").length, 1, `${path}: main heading`);
+  const groups = home
+    ? ["deploy-branch", "cloud-provider", "app-template", "mail-view", "compare"]
+    : [];
+  if (home) {
+    const repo = nodes.find((node) => attr(node, "class")?.split(" ").includes("cp-repo"));
+    assert(repo, `${path}: missing deployment preview`);
+    for (const provider of ["github", "gitlab"]) {
+      assert(
+        [...elements(repo)].some((node) => attr(node, "data-provider") === provider),
+        `${path}: missing ${provider} logo in deployment preview`,
+      );
+    }
+  } else {
+    const pricing = path.endsWith("/pricing");
+    if (!pricing) {
+      groups.push("mail-assistant-example", "mail-alert-mode");
+      const agents = byId.get("mail-mcp");
+      assert(agents, `${path}: missing mail MCP section`);
+      assert(
+        [...elements(agents)].some((node) =>
+          attr(node, "href")?.endsWith("/docs/guides/email-webmail/ai-agents"),
+        ),
+        `${path}: missing agent setup guide`,
+      );
+    }
+    const section = byId.get(pricing ? "email-plans" : "mail-pricing");
+    assert(section, `${path}: missing mail pricing section`);
+    // The pricing service can be offline at build time. That state must still
+    // have a usable route to plans without publishing stale prices.
+    const fallback = [...elements(section)].find((node) => attr(node, "role") === "status");
+    if (fallback) {
+      assert(
+        [...elements(fallback)].some((node) => attr(node, "href")?.includes("/billing/plans")),
+      );
+    } else {
+      groups.push("mail-product");
+    }
+  }
+  for (const group of groups) {
+    const choices = nodes.filter(
+      (node) => node.tagName === "input" && attr(node, "name") === group,
+    );
+    assert(choices.length > 1, `${path}: missing ${group} choices`);
+    assert.equal(
+      choices.filter((node) => attr(node, "checked") != null).length,
+      1,
+      `${path}: ${group} default`,
+    );
+    for (const choice of choices) {
+      const value = attr(choice, "value");
+      const label = `${path}: ${group} ${value}`;
+      const panelId = attr(choice, "aria-controls");
+      const panel = panelId && byId.get(panelId);
+      assert(panel, `${label}: missing panel`);
+      const content = [...elements(panel)];
+      const links = content
+        .filter((node) => node.tagName === "a")
+        .map((node) => attr(node, "href"));
+      if (group === "mail-assistant-example") {
+        assert.equal(
+          content.filter((node) => node.tagName === "p").length,
+          2,
+          `${label}: prompt and reply`,
+        );
+      } else if (group === "mail-view" && value !== "api") {
+        assert(
+          content.some((node) => node.tagName === "img" && attr(node, "alt")),
+          label,
+        );
+      } else {
+        assert(links.length && links.every(Boolean), `${label}: missing links`);
+      }
+      if (group === "compare") {
+        assert(
+          links.some((href) => href.endsWith(`/compare/${value}#sources`)),
+          label,
+        );
+      }
+      if (group === "app-template") {
+        assert(
+          links.some((href) => href.endsWith(`/apps/${value}`)),
+          label,
+        );
+      }
+      if (group === "mail-alert-mode") {
+        assert.equal(
+          content.filter((node) => node.tagName === "li").length,
+          value === "server" ? 7 : 4,
+          label,
+        );
+      }
+      if (group === "mail-product") {
+        for (const href of links) {
+          const query = new URL(href).searchParams;
+          assert.equal(query.get("mailProduct"), value, label);
+          assert(query.has("mailPlan"), label);
+          assert.equal(query.has("storageGB"), value === "dedicated", label);
+        }
+      }
+    }
+  }
+}
+
+// Verify the published URLs and rendered copy, independently of the source catalogs.
+async function verifyProductOverview(origin, path, locale, home, html, nodes) {
+  const prefix = locale === "en" ? "" : `/${locale}`;
+  const markdownPath = prefix + (home ? "/index.md" : "/cloud-providers.md");
+  const canonical = `https://openship.io${path}`;
+  const links = nodes.filter((node) => node.tagName === "link");
+  const alternate = links.find(
+    (node) => attr(node, "rel") === "alternate" && attr(node, "type") === "text/markdown",
+  );
+  assert(alternate, `${path}: Markdown alternate`);
+  assert.equal(attr(alternate, "href"), `https://openship.io${markdownPath}`);
+  const response = await request(origin, markdownPath);
+  assert.match(response.headers.get("content-type") ?? "", /text\/markdown/);
+  assert.equal(response.headers.get("content-language"), locale);
+  assert(response.headers.get("link")?.includes(`<${canonical}>; rel="canonical"`), markdownPath);
+  const markdown = await response.text();
+  const text = (node) => node.value ?? (node.childNodes ?? []).map(text).join("");
+  const questions = nodes.find((node) => attr(node, "id") === "platform-questions");
+  assert(questions, `${path}: missing common questions`);
+  const answers = [...elements(questions)].filter((node) => node.tagName === "details");
+  assert(answers.length > 0, path);
+  for (const answer of answers) {
+    const body = [...elements(answer)].find((node) => node.tagName === "p");
+    assert(
+      body && text(body).trim() && markdown.includes(text(body)),
+      `${path}: missing Markdown answer`,
+    );
+  }
+
+  const schema = Array.from(
+    html.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g),
+    ([, json]) => JSON.parse(json),
+  );
+  const entity = schema.find(
+    (item) => item["@type"] === (home ? "SoftwareApplication" : "CollectionPage"),
+  );
+  assert(entity, `${path}: missing structured data`);
+  assert.equal(entity.url, canonical);
+  assert.equal(entity.inLanguage, locale);
+  if (home) {
+    assert(
+      nodes.some(
+        (node) => node.tagName === "a" && attr(node, "href") === `${prefix}/cloud-providers`,
+      ),
+      path,
+    );
+    return;
+  }
+  assert.equal(nodes.filter((node) => node.tagName === "h1").length, 1, path);
+  const providers = nodes.filter(
+    (node) => node.tagName === "article" && attr(node, "data-provider"),
+  );
+  const entries = entity.mainEntity.itemListElement;
+  assert(providers.length > 0, `${path}: missing providers`);
+  assert.equal(providers.length, entries.length);
+  providers.forEach((node, index) => {
+    const entry = entries[index];
+    const hash = "#" + attr(node, "id");
+    assert.equal(entry.url, canonical + hash);
+    assert(
+      nodes.some((node) => node.tagName === "a" && attr(node, "href") === hash),
+      entry.url,
+    );
+    assert(text(node).includes(entry.name) && text(node).includes(entry.description), entry.url);
+    assert(markdown.includes(entry.description), markdownPath);
+  });
+}
+
 async function each(items, work) {
   const queue = [...items];
   const failures = [];
@@ -159,6 +346,15 @@ try {
   const pages = new Map();
   const indexable = new Set();
   const docs = new Set();
+  const missing = await fetch(new URL("/not-an-openship-locale", origin), {
+    redirect: "manual",
+    signal: AbortSignal.timeout(30_000),
+  });
+  assert.equal(missing.status, 404, "Unknown homepage locale");
+  assert(
+    [...elements(parseFragment(await missing.text()))].some((node) => node.tagName === "h1"),
+    "The 404 page must be readable before JavaScript runs",
+  );
   await each([...paths].sort(), async (path) => {
     const response = await request(origin, path);
     assert.match(response.headers.get("content-type") ?? "", /text\/html/);
@@ -194,6 +390,15 @@ try {
     }
     const first = path.split("/")[1];
     const locale = locales.includes(first) ? first : "en";
+    const localPath = locales.includes(first) ? path.slice(first.length + 1) || "/" : path;
+    if (["/", "/email", "/pricing", "/cloud-providers"].includes(localPath)) {
+      const nodes = [...elements(parseFragment(html))];
+      const home = localPath === "/";
+      if (localPath !== "/cloud-providers") verifyLandingPanels(nodes, path, home);
+      if (home || localPath === "/cloud-providers") {
+        await verifyProductOverview(origin, path, locale, home, html, nodes);
+      }
+    }
     assert.match(html, new RegExp(`<html[^>]*lang="${locale}"`), `${path}: document language`);
     if (locale === "ar") assert.match(html, /<html[^>]*dir="rtl"/, `${path}: Arabic direction`);
     // The sign-in page sends visitors to the dashboard and has its own canonical there.
@@ -254,6 +459,7 @@ try {
         "apps",
         "blog",
         "changelog",
+        "cloud-providers",
         "contact",
         "features",
         "email",

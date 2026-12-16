@@ -1,7 +1,7 @@
 import { useCopy } from "@/i18n/use-copy";
 import { getLocale } from "next-intl/server";
 import { getCopy } from "@/i18n/copy-server";
-import { ArrowRight, Check, ChevronDown, Mail } from "lucide-react";
+import { Icon } from "@repo/ui/icons";
 import { formatMemoryMb, PRICING, resolveStandard, sendingAllowanceCents } from "@repo/core";
 import { Link } from "@/i18n/Link";
 import { IllustratedLink } from "@/components/marketing/illustrated-link";
@@ -113,7 +113,7 @@ function PlanResources({ plan }: { plan: PricedPlan }) {
       {plan.includedMail && (
         <Link className="pp-compute-mail" href="/docs/api/mail#sending-limits">
           <span className="pp-compute-mail-heading">
-            <strong className="pp-compute-mail-title"><Mail size={15} aria-hidden="true" />{copy("Free email")}</strong>
+            <strong className="pp-compute-mail-title"><Icon name="mail" size={15} aria-hidden="true" />{copy("Free email")}</strong>
             <span aria-hidden="true">·</span>
             <span className="pp-compute-mail-quota">{copy("{count, number} sends/mo", { count: plan.includedMail.recipients })}</span>
           </span>
@@ -143,7 +143,7 @@ async function CloudPlans({
         <p>{copy("View the latest prices in OpenShip Cloud.")}</p>
         <a href={CLOUD_CTA_HREF} className="pp-solid-cta">
           {copy("Open Cloud ")}
-          <ArrowRight className="size-4" aria-hidden="true" />
+          <Icon name="arrow-right" className="size-4" aria-hidden="true" />
         </a>
       </div>
     );
@@ -211,7 +211,7 @@ async function CloudPlanDetails({ pricing, plans }: { pricing: CloudPricing; pla
     <details id="cloud-plan-details" className="pp-included scroll-mt-24">
       <summary>
         {copy("Cloud plan details")}
-        <ChevronDown className="size-4" aria-hidden="true" />
+        <Icon name="chevron-down" className="size-4" aria-hidden="true" />
       </summary>
       <p className="pp-compute-mail-note">
         {plans.some(plan => plan.includedMail) && <>{copy("Your mailboxes share one sending allowance. Connect a domain you own.")} {copy("Each recipient uses 1 send plus 10 extra sends per MB of attachments, rounded up.")}</>}
@@ -234,14 +234,14 @@ async function CloudPlanDetails({ pricing, plans }: { pricing: CloudPricing; pla
         </p>
         <a href="/docs/guides/billing">
           {copy("Billing details ")}
-          <ArrowRight className="size-3.5" aria-hidden="true" />
+          <Icon name="arrow-right" className="size-3.5" aria-hidden="true" />
         </a>
       </div>
       <h3>{standard.title}</h3>
       <ul>
         {standard.features.map((feature) => (
           <li key={feature}>
-            <Check className="size-4" aria-hidden="true" />
+            <Icon name="check" className="size-4" aria-hidden="true" />
             {copy(feature)}
           </li>
         ))}
@@ -253,7 +253,7 @@ async function CloudPlanDetails({ pricing, plans }: { pricing: CloudPricing; pla
             <span>{copy(plan.description)}</span>
           </p>
           <a href={plan.contactSales ?? CLOUD_CTA_HREF} className="pp-text-link">
-            {copy(UI.ctaContact)} <ArrowRight className="size-4" aria-hidden="true" />
+            {copy(UI.ctaContact)} <Icon name="arrow-right" className="size-4" aria-hidden="true" />
           </a>
         </div>
       ))}

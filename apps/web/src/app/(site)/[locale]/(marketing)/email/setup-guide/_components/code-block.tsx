@@ -3,7 +3,7 @@ import { reportCaughtError } from "@repo/core/diagnostics";
 
 import { useCopy } from "@/i18n/use-copy";
 import { useState } from "react";
-import { Check, Copy } from "lucide-react";
+import { Icon } from "@repo/ui/icons";
 
 interface CodeBlockProps {
   language: string;
@@ -38,12 +38,12 @@ export function CodeBlock({ language, filename, children }: CodeBlockProps) {
         >
           {copied ? (
             <>
-              <Check className="size-3 text-emerald-400" />
+              <Icon name="check" className="size-3 text-emerald-400" />
               {copy(" Copied ")}
             </>
           ) : (
             <>
-              <Copy className="size-3" />
+              <Icon name="copy" className="size-3" />
               {copy(" Copy ")}
             </>
           )}

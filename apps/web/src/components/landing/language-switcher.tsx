@@ -64,14 +64,14 @@ export function LanguageSwitcher({ dark = false }: { dark?: boolean }) {
       <button
         ref={trigger}
         type="button"
-        aria-label={copy("Language")}
         aria-expanded={open}
         aria-controls={id}
         onClick={() => setOpen((value) => !value)}
         className="flex h-9 min-w-11 items-center justify-center gap-1.5 rounded-full px-2 text-xs font-medium transition-colors hover:bg-[var(--th-sf-04)] focus-visible:outline-2 focus-visible:outline-offset-2"
         style={{ color: dark ? "rgba(255,255,255,.75)" : "var(--th-text-secondary)" }}
       >
-        <Icon name="languages" size={16} className="shrink-0" />
+        <Icon name="languages" size={16} className="shrink-0" aria-hidden="true" />
+        <span className="sr-only">{copy("Language")}</span>
         <span lang={locale}>{languageNames[locale].short}</span>
         <svg
           className="size-3"
