@@ -829,6 +829,10 @@ export class DockerBackupExecutor implements BackupExecutor {
           );
         };
         try {
+          // The producer can fail while we resolve the target or create the helper.
+          if (body.errored) throw body.errored;
+          if (body.destroyed && !body.readableEnded)
+            throw new Error("Restore source closed before completing the archive");
           // Hand-rolled upgrade instead of dockerode's `attach({hijack:true})`: this
           // attach exists to WRITE the archive to the helper's stdin, and dockerode has
           // no other stdin-capable path. Under Bun its hijack resolves through modem's
