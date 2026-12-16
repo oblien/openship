@@ -1,3 +1,9 @@
+import {
+  mailPermissions as permissions,
+  mailToolLabels,
+  type MailScope as Scope,
+} from "../../server/src/lib/mail-permissions";
+
 export const clients = [
   { id: "claude", name: "Claude Code", icon: "claude" },
   { id: "codex", name: "Codex", icon: "openai" },
@@ -9,11 +15,18 @@ export const clients = [
   { id: "other", name: "Other", icon: "mcp" },
 ] as const;
 export type Client = (typeof clients)[number]["id"];
-export {
-  mailPermissions as permissions,
-  mailToolLabels,
-  type MailScope as Scope,
-} from "../../server/src/lib/mail-permissions";
+export { permissions, mailToolLabels, type Scope };
+
+export function hasFullMailboxAccess(scopes: readonly string[]) {
+  return permissions.every(({ scope }) => scopes.includes(scope));
+}
+
+export function sendingSummary(scopes: readonly string[]) {
+  if (hasFullMailboxAccess(scopes)) return "Full mailbox access · Can send without approval";
+  if (scopes.includes("mail:send-direct")) return "Can send without approval";
+  if (scopes.includes("mail:send")) return "You approve each send in Scheduled";
+  return "Sending is off";
+}
 
 export function secureEndpoint(origin: string) {
   if (!URL.canParse(origin)) return false;

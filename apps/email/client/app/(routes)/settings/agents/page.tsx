@@ -13,7 +13,7 @@ import { ConnectAiDialog } from "@/components/settings/connect-ai-dialog";
 import { useActiveConnection } from "@/hooks/use-connections";
 import { SettingsCard } from "@/components/settings/settings-card";
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog";
-import type { Scope } from "@/lib/agent-setup";
+import { sendingSummary, type Scope } from "@/lib/agent-setup";
 import { AccessFields, ReviewAgent } from "@/components/settings/agent-access";
 import { AgentConnections } from "@/components/settings/agent-connections";
 
@@ -107,7 +107,7 @@ function AssistantSettings() {
                   ? enabled
                     ? "Ready to chat and write with AI."
                     : "Paused. Your AI connection is saved."
-                  : "Catch up on your inbox, find a message, or draft a reply."}
+                  : "Search your inbox, draft replies or send mail with your permission."}
               </p>
               {connected?.model && (
                 <p className="text-muted-foreground max-w-xs truncate text-xs">
@@ -145,11 +145,7 @@ function AssistantSettings() {
               <div className="space-y-1">
                 <p className="text-[13px] font-medium">Mailbox permissions</p>
                 <p className="text-muted-foreground text-xs">
-                  {scopes.includes("mail:send-direct")
-                    ? "Can send without approval"
-                    : scopes.includes("mail:send")
-                      ? "You approve each send in Scheduled"
-                      : "Sending is off"}
+                  {sendingSummary(scopes)}
                 </p>
               </div>
               <Button
@@ -190,7 +186,7 @@ function AssistantSettings() {
             className="mail-settings max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] overflow-y-auto rounded-[28px] border-0 p-5 sm:p-6 [&_button]:rounded-full"
           >
             <DialogTitle>Assistant access</DialogTitle>
-            <DialogDescription className="break-words text-[13px]">
+            <DialogDescription className="mb-4 mt-1 break-words text-[13px]">
               Choose what Assistant can do in {assistant.data.email}.
               {enabled &&
                 " Saving replaces its access and cancels its pending sends and proposals."}
@@ -199,7 +195,7 @@ function AssistantSettings() {
               scopes={editing.scopes}
               setScopes={(scopes) => setEditing({ ...editing, scopes })}
             />
-            <div className="flex justify-end gap-2">
+            <div className="mt-4 flex justify-end gap-2">
               <Button variant="ghost" onClick={() => setEditing(undefined)}>
                 Cancel
               </Button>

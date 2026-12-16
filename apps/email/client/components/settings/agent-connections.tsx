@@ -3,13 +3,13 @@ import { useLocation } from "react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { inferRouterOutputs } from "@trpc/server";
 import type { AppRouter } from "@zero/server/trpc";
-import { useTRPC } from "@/providers/query-provider";
+import { useTRPC, useTRPCClient } from "@/providers/query-provider";
 import { MailIcon } from "@/components/icons/mail-icons";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { getBackendUrl } from "@/lib/backend-url";
-import { permissions, secureEndpoint, type Scope } from "@/lib/agent-setup";
+import { permissions, secureEndpoint, sendingSummary, type Scope } from "@/lib/agent-setup";
 import { AccessFields } from "./agent-access";
 import { BrowserSetup, ConnectMailAgentDialog, ServerUrl } from "./connect-mail-agent-dialog";
 
@@ -21,25 +21,46 @@ function ManageConnection({
   mailboxId,
   close,
   refresh,
+  onReplaced,
+  createToken,
 }: {
   connection: Connection;
   mailboxId: string;
   close: () => void;
   refresh: () => void;
+  onReplaced: (token: string) => void;
+  createToken: () => void;
 }) {
   const trpc = useTRPC();
+  const client = useTRPCClient();
   const [revoking, setRevoking] = useState(false);
-  const [scopes, setScopes] = useState<Scope[]>(() =>
-    permissions.map((p) => p.scope).filter((scope) => connection.scopes.includes(scope)),
-  );
+  const previousScopes = permissions
+    .map((p) => p.scope)
+    .filter((scope) => connection.scopes.includes(scope));
+  const [scopes, setScopes] = useState<Scope[]>(previousScopes);
+  const addsAccess = scopes.some((scope) => !previousScopes.includes(scope));
+  const removesAccess = previousScopes.some((scope) => !scopes.includes(scope));
+  const secure = secureEndpoint(getBackendUrl());
   const onSuccess = () => {
     refresh();
     close();
   };
   const revoke = useMutation(trpc.mailAgents.revoke.mutationOptions({ onSuccess }));
   const restrict = useMutation(trpc.mailAgents.restrict.mutationOptions({ onSuccess }));
-  const busy = revoke.isPending || restrict.isPending;
   const target = { id: connection.id, mailboxId };
+  const replace = useMutation({
+    // Keep the one-time secret out of the React Query mutation cache.
+    mutationFn: async () => {
+      const { token } = await client.mailAgents.create.mutate({
+        mailboxId,
+        replace: { id: connection.id, previousScopes },
+        scopes,
+      });
+      onReplaced(token);
+    },
+    retry: false,
+  });
+  const busy = revoke.isPending || restrict.isPending || replace.isPending;
   return (
     <Dialog
       open
@@ -49,18 +70,44 @@ function ManageConnection({
     >
       <DialogContent
         showOverlay
-        className="max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] space-y-5 overflow-y-auto rounded-3xl border-0 [&_button]:rounded-full"
+        className="mail-settings max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] space-y-4 overflow-y-auto rounded-3xl border-0 p-5 sm:p-6 [&_button]:rounded-full"
       >
-        <DialogTitle className="break-words text-lg font-medium">
+        <DialogTitle className="mb-1 break-words text-lg font-medium">
           {revoking ? "Revoke access for " + connection.name + "?" : connection.name}
         </DialogTitle>
         <DialogDescription className="text-[13px] leading-relaxed">
           {revoking
             ? "This immediately disconnects the agent and cancels its pending sends. You’ll need to reconnect to restore access."
-            : "You can remove permissions here. For more access, connect the agent again."}
+            : connection.browser
+              ? "To add permissions, sign in again from your MCP client."
+              : "Adding permissions replaces your token. The old one stops working immediately."}
+          {!revoking && connection.browser && secure && (
+            <>
+              {" "}
+              If your client supports tokens, you can{" "}
+              <button
+                type="button"
+                disabled={busy}
+                className="cursor-pointer text-foreground underline underline-offset-2"
+                onClick={createToken}
+              >
+                create a separate token
+              </button>
+              .
+            </>
+          )}
         </DialogDescription>
         {!revoking && (
-          <AccessFields allowed={connection.scopes} scopes={scopes} setScopes={setScopes} />
+          <AccessFields
+            granted={connection.browser ? connection.scopes : undefined}
+            scopes={scopes}
+            setScopes={setScopes}
+          />
+        )}
+        {!revoking && addsAccess && !secure && (
+          <p role="alert" className="text-[13px] leading-relaxed text-destructive">
+            Open webmail over HTTPS to replace your token.
+          </p>
         )}
         {!revoking &&
           (["mail:send", "mail:send-direct"] as const).some(
@@ -70,7 +117,7 @@ function ManageConnection({
               Pending sends that rely on a removed permission will be cancelled.
             </p>
           )}
-        {(revoke.error || restrict.error) && (
+        {(revoke.error || restrict.error || replace.error) && (
           <p role="alert" className="text-sm text-destructive">
             Could not update access. Refresh the page and try again.
           </p>
@@ -95,10 +142,12 @@ function ManageConnection({
             </Button>
           ) : (
             <Button
-              disabled={busy || !scopes.length || scopes.length === connection.scopes.length}
-              onClick={() => restrict.mutate({ ...target, scopes })}
+              disabled={busy || !scopes.length || (addsAccess ? !secure : !removesAccess)}
+              onClick={() =>
+                addsAccess ? replace.mutate() : restrict.mutate({ ...target, scopes })
+              }
             >
-              Save changes
+              {addsAccess ? "Replace token" : "Save changes"}
             </Button>
           )}
         </div>
@@ -117,7 +166,7 @@ function Connections({ data }: { data: ConnectionList }) {
   const location = useLocation();
   const active = data.connections.filter((c) => !c.revokedAt && c.expiresAt > Date.now());
   const [expanded, setExpanded] = useState(false);
-  const [tokenOpen, setTokenOpen] = useState(false);
+  const [tokenDialog, setTokenDialog] = useState<"create" | { token: string; expiresAt: number }>();
   const [editing, setEditing] = useState<string>();
   const selected = active.find((c) => c.id === editing);
   const origin = getBackendUrl();
@@ -185,7 +234,7 @@ function Connections({ data }: { data: ConnectionList }) {
                   : "Browser sign-in requires a trusted webmail URL. Use a token for clients that support Bearer authentication."}
               </p>
               {secureEndpoint(origin) ? (
-                <Button className="rounded-full px-5" onClick={() => setTokenOpen(true)}>
+                <Button className="rounded-full px-5" onClick={() => setTokenDialog("create")}>
                   <MailIcon name="key" />
                   Create token
                 </Button>
@@ -211,10 +260,12 @@ function Connections({ data }: { data: ConnectionList }) {
                   </span>
                 </p>
                 <p className="text-[13px]">
-                  {permissions
-                    .filter((p) => item.scopes.includes(p.scope))
-                    .map((p) => p.name)
-                    .join(" · ")}
+                  {sendingSummary(item.scopes)}
+                  {item.scopes.length < permissions.length && (
+                    <span className="text-muted-foreground">
+                      {" · "}{item.scopes.length} of {permissions.length} permissions
+                    </span>
+                  )}
                 </p>
                 <p className="text-xs leading-relaxed text-muted-foreground">
                   {item.lastUsedAt
@@ -235,11 +286,12 @@ function Connections({ data }: { data: ConnectionList }) {
           ))}
         </div>
       )}
-      {tokenOpen && (
+      {tokenDialog && (
         <ConnectMailAgentDialog
           mailboxId={data.mailboxId}
           email={data.email}
-          onClose={() => setTokenOpen(false)}
+          replacement={tokenDialog === "create" ? undefined : tokenDialog}
+          onClose={() => setTokenDialog(undefined)}
           onConnected={() => {
             setExpanded(false);
             refresh();
@@ -253,6 +305,15 @@ function Connections({ data }: { data: ConnectionList }) {
           mailboxId={data.mailboxId}
           close={() => setEditing(undefined)}
           refresh={refresh}
+          createToken={() => {
+            setEditing(undefined);
+            setTokenDialog("create");
+          }}
+          onReplaced={(token) => {
+            setEditing(undefined);
+            setTokenDialog({ token, expiresAt: selected.expiresAt });
+            refresh();
+          }}
         />
       )}
     </section>
