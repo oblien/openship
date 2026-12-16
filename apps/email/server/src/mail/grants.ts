@@ -16,15 +16,6 @@ export type MailScope = z.infer<typeof mailScope>;
 export const tokenHash = (token: string) => createHash("sha256").update(token).digest("hex");
 const grantContext = (id: string, mailbox: string) => `mail-grant:${mailbox}:${id}`;
 
-type GrantInput = {
-  name: string;
-  scopes: MailScope[];
-  expiresInDays: number;
-  internal?: boolean;
-  parentId?: string;
-  browserGrant?: { id: string; binding: NonNullable<typeof schema.mailGrant.$inferSelect.oauth> };
-};
-
 export const agentScopes = z
   .array(mailScope)
   .min(1)
@@ -39,11 +30,43 @@ export const agentName = z
   .max(80)
   .regex(/^[^\p{C}]+$/u);
 
+const newAgent = z.object({
+  name: agentName,
+  scopes: agentScopes,
+  expiresInDays: grantDays,
+  // A malformed replacement must never fall back to creating a second grant.
+  replace: z.never().optional(),
+});
+const replacement = z.object({
+  replace: z.object({ id: z.uuid(), previousScopes: agentScopes }),
+  scopes: agentScopes,
+});
+export const agentTokenInput = z.union([newAgent, replacement]);
+
+// Only Webmail itself can create Assistant or browser-bound grants.
+type GrantInput = z.infer<typeof newAgent> & {
+  internal?: boolean;
+  parentId?: string;
+  browserGrant?: { id: string; binding: NonNullable<typeof schema.mailGrant.$inferSelect.oauth> };
+};
+
 export function newMailToken() {
   return "osm_" + randomBytes(32).toString("base64url");
 }
 
-export function createGrant(mailbox: MailboxCredentials, input: GrantInput) {
+export function createGrant(
+  mailbox: MailboxCredentials,
+  input: GrantInput | z.infer<typeof replacement>,
+) {
+  if (input.replace) {
+    const { id, previousScopes } = input.replace;
+    const token = newMailToken();
+    updateAgentScopes(mailboxId(mailbox), id, input.scopes, {
+      previousScopes,
+      hash: tokenHash(token),
+    });
+    return { id, token };
+  }
   return db.transaction(() => issueGrant(mailbox, input), { behavior: "immediate" });
 }
 
@@ -213,17 +236,6 @@ export function listGrants(mailbox: MailboxCredentials) {
 export function manageAgent(mailbox: MailboxCredentials, id: string, scopes?: MailScope[]) {
   if (!scopes) return endGrant(mailboxId(mailbox), id, { externalOnly: true });
   return updateAgentScopes(mailboxId(mailbox), id, scopes);
-}
-
-export function replaceAgentToken(
-  mailbox: MailboxCredentials,
-  id: string,
-  previousScopes: MailScope[],
-  scopes: MailScope[],
-) {
-  const token = newMailToken();
-  updateAgentScopes(mailboxId(mailbox), id, scopes, { previousScopes, hash: tokenHash(token) });
-  return { token };
 }
 
 function updateAgentScopes(

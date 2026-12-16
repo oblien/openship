@@ -13,7 +13,7 @@ import { ConnectAiDialog } from "@/components/settings/connect-ai-dialog";
 import { useActiveConnection } from "@/hooks/use-connections";
 import { SettingsCard } from "@/components/settings/settings-card";
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog";
-import type { Scope } from "@/lib/agent-setup";
+import { sendingSummary, type Scope } from "@/lib/agent-setup";
 import { AccessFields, ReviewAgent } from "@/components/settings/agent-access";
 import { AgentConnections } from "@/components/settings/agent-connections";
 
@@ -145,11 +145,7 @@ function AssistantSettings() {
               <div className="space-y-1">
                 <p className="text-[13px] font-medium">Mailbox permissions</p>
                 <p className="text-muted-foreground text-xs">
-                  {scopes.includes("mail:send-direct")
-                    ? "Can send without approval"
-                    : scopes.includes("mail:send")
-                      ? "You approve each send in Scheduled"
-                      : "Sending is off"}
+                  {sendingSummary(scopes)}
                 </p>
               </div>
               <Button

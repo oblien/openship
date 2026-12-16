@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { getBackendUrl } from "@/lib/backend-url";
-import { permissions, secureEndpoint, type Scope } from "@/lib/agent-setup";
+import { permissions, secureEndpoint, sendingSummary, type Scope } from "@/lib/agent-setup";
 import { AccessFields } from "./agent-access";
 import { BrowserSetup, ConnectMailAgentDialog, ServerUrl } from "./connect-mail-agent-dialog";
 
@@ -51,9 +51,9 @@ function ManageConnection({
   const replace = useMutation({
     // Keep the one-time secret out of the React Query mutation cache.
     mutationFn: async () => {
-      const { token } = await client.mailAgents.replaceToken.mutate({
-        ...target,
-        previousScopes,
+      const { token } = await client.mailAgents.create.mutate({
+        mailboxId,
+        replace: { id: connection.id, previousScopes },
         scopes,
       });
       onReplaced(token);
@@ -260,14 +260,12 @@ function Connections({ data }: { data: ConnectionList }) {
                   </span>
                 </p>
                 <p className="text-[13px]">
-                  {!item.scopes.includes("mail:send-direct") &&
-                    !item.scopes.includes("mail:send") && (
-                      <span className="text-muted-foreground">Sending off · </span>
-                    )}
-                  {permissions
-                    .filter((p) => item.scopes.includes(p.scope))
-                    .map((p) => p.name)
-                    .join(" · ")}
+                  {sendingSummary(item.scopes)}
+                  {item.scopes.length < permissions.length && (
+                    <span className="text-muted-foreground">
+                      {" · "}{item.scopes.length} of {permissions.length} permissions
+                    </span>
+                  )}
                 </p>
                 <p className="text-xs leading-relaxed text-muted-foreground">
                   {item.lastUsedAt

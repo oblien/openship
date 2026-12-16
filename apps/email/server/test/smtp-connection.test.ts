@@ -13,7 +13,7 @@ import * as imap from '../src/lib/imap';
 import { runOutboxPass, readJob } from '../src/mail/outbox';
 import { db, schema } from '../src/db';
 import { mailboxAuth } from '../src/mail/identity';
-import { createGrant, replaceAgentToken, revokeGrant } from '../src/mail/grants';
+import { createGrant, revokeGrant } from '../src/mail/grants';
 import { mailMcpRoutes } from '../src/mail/mcp';
 import { mailRouter } from '../src/trpc/routes/mail';
 import { simpleParser } from 'mailparser';
@@ -214,7 +214,10 @@ describe('webmail submission over real local SMTP sockets', () => {
     );
     try {
       routeTo(server.port);
-      const { token } = replaceAgentToken(mailbox, grant.id, ['mail:draft'], ['mail:draft', 'mail:send-direct']);
+      const { token } = createGrant(mailbox, {
+        replace: { id: grant.id, previousScopes: ['mail:draft'] },
+        scopes: ['mail:draft', 'mail:send-direct'],
+      });
       const requestId = crypto.randomUUID();
       const send = async () => {
         const response = await mailMcpRoutes.request('/', {

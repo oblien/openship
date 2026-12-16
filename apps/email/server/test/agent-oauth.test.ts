@@ -148,10 +148,9 @@ it("connects the MCP SDK via discovery, explicit consent and PKCE, then rotates 
   expect(result.scope).toBe("mail:read");
   const [connection] = (await caller().list()).connections;
   await expect(
-    caller().replaceToken({
+    caller().create({
       mailboxId: mailboxId(session),
-      id: connection!.id,
-      previousScopes: ["mail:read"],
+      replace: { id: connection!.id, previousScopes: ["mail:read"] },
       scopes: ["mail:read", "mail:send-direct"],
     }),
   ).rejects.toMatchObject({ code: "FORBIDDEN" });
@@ -294,6 +293,23 @@ it("limits manual tokens to one mailbox and permits only narrowing or revoking e
   expect(authenticateGrant(token)).toBeNull();
 });
 
+it("keeps privileged grant fields private and never creates a second grant for a malformed replacement", async () => {
+  const mailbox = { ...session, email: "manual@example.test" };
+  const api = caller(mailbox);
+  const input = {
+    mailboxId: mailboxId(mailbox),
+    name: "Desktop",
+    scopes: ["mail:draft" as const],
+    internal: true,
+    parentId: crypto.randomUUID(),
+  };
+  const { id, token } = await api.create(input);
+  expect(authenticateGrant(token)?.grant).toMatchObject({ id, internal: false, parentId: null });
+  const invalid = { ...input, replace: { id: "invalid", previousScopes: input.scopes } };
+  await expect(api.create(invalid)).rejects.toMatchObject({ code: "BAD_REQUEST" });
+  expect((await api.list()).connections).toHaveLength(1);
+});
+
 it("adds direct sending only to a fresh token and preserves the connection expiry", async () => {
   const mailbox = { ...session, email: "rotate@example.test" };
   const api = caller(mailbox);
@@ -307,17 +323,20 @@ it("adds direct sending only to a fresh token and preserves the connection expir
   const [before] = (await api.list()).connections;
   const change = {
     mailboxId: owner,
-    id: original.id,
-    previousScopes: ["mail:draft" as const],
+    replace: { id: original.id, previousScopes: ["mail:draft" as const] },
     scopes: ["mail:draft" as const, "mail:send-direct" as const],
   };
-  await expect(api.restrict(change)).rejects.toMatchObject({ code: "FORBIDDEN" });
+  const target = { mailboxId: owner, id: original.id };
+  await expect(api.restrict({ ...target, scopes: change.scopes })).rejects.toMatchObject({
+    code: "FORBIDDEN",
+  });
   expect(authenticateGrant(original.token, "mail:send-direct")).toBeNull();
-  const updated = await api.replaceToken(change);
+  const updated = await api.create(change);
+  expect(updated.id).toBe(original.id);
   expect(authenticateGrant(original.token)).toBeNull();
   expect(authenticateGrant(updated.token, "mail:send-direct")?.mailbox.email).toBe(mailbox.email);
   expect(authenticateGrant(updated.token, "mail:read")).toBeNull();
-  await expect(api.replaceToken(change)).rejects.toMatchObject({ code: "CONFLICT" });
+  await expect(api.create(change)).rejects.toMatchObject({ code: "CONFLICT" });
   const { connections } = await api.list();
   expect(connections).toHaveLength(1);
   expect(connections[0]).toMatchObject({
@@ -326,7 +345,7 @@ it("adds direct sending only to a fresh token and preserves the connection expir
     expiresAt: before!.expiresAt,
   });
   expect(JSON.stringify(connections)).not.toContain(updated.token);
-  await api.restrict({ ...change, scopes: ["mail:draft"] });
+  await api.restrict({ ...target, scopes: ["mail:draft"] });
   expect(authenticateGrant(updated.token, "mail:send-direct")).toBeNull();
   expect(authenticateGrant(updated.token, "mail:draft")).toBeTruthy();
 });
@@ -338,24 +357,23 @@ it("rejects stale, foreign, revoked and internal connections during token replac
   const original = createGrant(mailbox, input);
   const target = {
     mailboxId: mailboxId(mailbox),
-    id: original.id,
-    previousScopes: input.scopes,
+    replace: { id: original.id, previousScopes: input.scopes },
     scopes: ["mail:send-direct" as const],
   };
-  await expect(caller().replaceToken(target)).rejects.toMatchObject({ code: "FORBIDDEN" });
+  await expect(caller().create(target)).rejects.toMatchObject({ code: "FORBIDDEN" });
   await expect(
-    caller().replaceToken({ ...target, mailboxId: mailboxId(session) }),
+    caller().create({ ...target, mailboxId: mailboxId(session) }),
   ).rejects.toMatchObject({ code: "NOT_FOUND" });
   await expect(
-    api.replaceToken({ ...target, previousScopes: ["mail:draft"] }),
+    api.create({ ...target, replace: { id: original.id, previousScopes: ["mail:draft"] } }),
   ).rejects.toMatchObject({ code: "CONFLICT" });
   const hidden = createGrant(mailbox, { ...input, internal: true });
-  await expect(api.replaceToken({ ...target, id: hidden.id })).rejects.toMatchObject({
-    code: "NOT_FOUND",
-  });
+  await expect(
+    api.create({ ...target, replace: { ...target.replace, id: hidden.id } }),
+  ).rejects.toMatchObject({ code: "NOT_FOUND" });
   expect(authenticateGrant(original.token, "mail:read")).toBeTruthy();
-  await api.revoke(target);
-  await expect(api.replaceToken(target)).rejects.toMatchObject({ code: "NOT_FOUND" });
+  await api.revoke({ mailboxId: target.mailboxId, id: original.id });
+  await expect(api.create(target)).rejects.toMatchObject({ code: "NOT_FOUND" });
 });
 
 it("only issues direct send access when requested and explicitly selected", async () => {

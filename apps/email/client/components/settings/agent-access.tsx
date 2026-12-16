@@ -5,7 +5,7 @@ import { ChevronDown } from "@/components/icons/icons";
 import { MailIcon } from "@/components/icons/mail-icons";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
-import { permissions, type Scope } from "@/lib/agent-setup";
+import { hasFullMailboxAccess, permissions, type Scope } from "@/lib/agent-setup";
 import { Link } from "react-router";
 
 export function AccessFields({
@@ -26,6 +26,9 @@ export function AccessFields({
   // OAuth consent is limited to the client's request. In Manage, keep the
   // other actions visible so owners know which ones require a new sign-in.
   const choices = permissions.filter((p) => !requested || requested.includes(p.scope));
+  const canSelectAll =
+    choices.length === permissions.length && (!granted || hasFullMailboxAccess(granted));
+  const full = hasFullMailboxAccess(scopes);
   const groups = [...new Set(choices.map((p) => p.group))];
   function toggle(scope: Scope, checked: boolean) {
     setScopes(
@@ -38,7 +41,20 @@ export function AccessFields({
   }
   return (
     <fieldset className="min-w-0">
-      <legend className="text-sm font-medium">Mailbox permissions</legend>
+      <legend className="w-full text-sm font-medium">
+        <span className="flex flex-wrap items-center justify-between gap-2">
+          Mailbox permissions
+          {canSelectAll && (
+            <button
+              type="button"
+              className="cursor-pointer rounded-full bg-[#e4ecff] px-3 py-1.5 text-xs text-[#274382] hover:bg-[#d8e3ff] dark:bg-[#353e59] dark:text-[#c0d1ff] dark:hover:bg-[#414c6b]"
+              onClick={() => setScopes(full ? [] : choices.map((p) => p.scope))}
+            >
+              {full ? "Clear all" : "Full access"}
+            </button>
+          )}
+        </span>
+      </legend>
       <div className="mt-2.5 space-y-2">
         {groups.map((group) => {
           const items = choices.filter((p) => p.group === group);
@@ -53,7 +69,7 @@ export function AccessFields({
                 <MailIcon name={items[0].icon} className="text-muted-foreground" />
                 <span className="min-w-0 flex-1 text-[13px] font-medium">
                   {group}
-                  {selected.length > 0 && (
+                  {!full && selected.length > 0 && (
                     <span className="mt-0.5 block text-xs font-normal leading-relaxed text-muted-foreground group-open:hidden">
                       {selected.map((p) => p.name).join(" · ")}
                     </span>
@@ -102,8 +118,11 @@ export function AccessFields({
           role="status"
           className="mt-3 rounded-2xl bg-amber-500/10 px-4 py-3 text-xs leading-relaxed text-amber-900 dark:text-amber-200"
         >
-          This agent can send as you without review. Sends count toward your allowance.
-          {scopes.includes("mail:send") && " Proposals won’t prevent direct sends."}
+          {full
+            ? "Full access lets this agent read mail and attachments, send without approval, permanently delete mail and change mailbox settings."
+            : "This agent can send as you without review."}
+          {" "}Sends count toward your allowance.
+          {!full && scopes.includes("mail:send") && " Proposals won’t prevent direct sends."}
         </p>
       )}
       {setDays && (
