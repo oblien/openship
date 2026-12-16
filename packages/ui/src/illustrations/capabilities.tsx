@@ -60,6 +60,36 @@ const lock = (x: number, y: number) => (
   </>
 );
 
+// Compact project marks use wider cutouts so the shapes stay legible at 16–24 px.
+export const projectArtwork = {
+  services: (id) =>
+    cut(
+      id,
+      <>
+        {r(31, 25, 20, 6, 3, "black")}
+        {r(31, 39, 10, 15, 3, "black")}
+        {r(45, 39, 10, 15, 3, "black")}
+        {r(59, 39, 10, 15, 3, "black")}
+      </>,
+      <>
+        {r(3, 1, 54, 46, 12, INK, 0.22)}
+        {r(13, 9, 54, 46, 12, INK, 0.46)}
+        {r(23, 17, 54, 46, 12)}
+      </>,
+    ),
+  app: (id) =>
+    cut(
+      id,
+      <>
+        {c(17, 13, 3.5, "black")}
+        {c(28, 13, 3.5, "black")}
+        {r(4, 22, 72, 5, 0, "black")}
+        {l("m33 35-10 8 10 8m14-16 10 8-10 8", 1, 6, "black")}
+      </>,
+      r(4, 2, 72, 60, 12),
+    ),
+} satisfies Record<string, IllustrationArtwork>;
+
 export const capabilityArtwork = {
   "local-folder-deploys": (id) => (
     <>

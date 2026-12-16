@@ -8,7 +8,6 @@ import { ProjectStackIcon } from "./ProjectStackIcon";
 export function ProjectIcon({
   project,
   appTemplateId,
-  fallbackSeed,
   className = "size-6",
 }: {
   project: {
@@ -17,7 +16,6 @@ export function ProjectIcon({
     serviceDeploymentMode?: "single" | "services";
   };
   appTemplateId?: string | null;
-  fallbackSeed?: string;
   className?: string;
 }) {
   const src = project.iconUrl;
@@ -33,14 +31,16 @@ export function ProjectIcon({
         className={`${className} object-contain`}
       />
     );
-  if (appTemplateId)
-    return <AppLogo appId={appTemplateId} className={`${className} object-contain`} />;
-  return (
+
+  const fallback = (
     <ProjectStackIcon
-      fallbackSeed={fallbackSeed}
       framework={project.framework}
       serviceDeploymentMode={project.serviceDeploymentMode}
       className={className}
     />
+  );
+  if (!appTemplateId) return fallback;
+  return (
+    <AppLogo appId={appTemplateId} className={`${className} object-contain`} fallback={fallback} />
   );
 }

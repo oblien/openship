@@ -31,12 +31,20 @@ const project = (over: Partial<Project> & { primaryDomain?: string | null }) =>
     ...over,
   }) as Project & { primaryDomain?: string | null };
 
-function render(p: Project & { primaryDomain?: string | null }, iconTone?: "neutral" | "tinted") {
+function render(p: Project & { primaryDomain?: string | null }) {
   return renderToStaticMarkup(
     <I18nProvider>
       <ModalProvider>
-        <ProjectCard project={p} iconTone={iconTone} />
+        <ProjectCard project={p} />
       </ModalProvider>
+    </I18nProvider>,
+  );
+}
+
+function renderGrid(p: Project) {
+  return renderToStaticMarkup(
+    <I18nProvider>
+      <ProjectGridCard project={p} />
     </I18nProvider>,
   );
 }
@@ -52,11 +60,16 @@ function text(html: string) {
     .trim();
 }
 
-it("keeps the home overview neutral while project lists tint generic icons", () => {
-  const stack = project({ framework: "docker-compose" });
-  expect(render(stack, "neutral")).toContain('data-icon="layers"');
-  expect(render(stack, "neutral")).not.toContain("project-icon-tile");
-  expect(render(stack)).toContain("project-icon-tile");
+it.each([
+  ["docker-compose", "services"],
+  ["unknown", "app"],
+])("uses the same neutral %s artwork in grid and list", (framework, kind) => {
+  const row = project({ framework });
+  for (const html of [render(row), renderGrid(row)]) {
+    expect(html).toContain(`data-illustration="project-${kind}"`);
+    expect(html).not.toContain("--project-hue");
+    expect(html).not.toContain("project-icon-tile");
+  }
 });
 
 describe("ProjectCard — hostname", () => {
@@ -140,7 +153,7 @@ describe("Project destination branding", () => {
     ["server", "aws", "Production", "aws"],
   ] as const)("shows the %s destination with the matching logo (%s) in both views", (deployTarget, serverProvider, label, logo) => {
     const p = project({ deployTarget, serverProvider, serverName: "Production", iconUrl: "/custom.svg" });
-    for (const html of [render(p), renderToStaticMarkup(<I18nProvider><ProjectGridCard project={p} /></I18nProvider>)]) {
+    for (const html of [render(p), renderGrid(p)]) {
       expect(html).toContain('src="/custom.svg"');
       expect(html).toContain(`src="/provider-logos/${logo}.svg"`);
       expect(text(html)).toContain(label);
@@ -157,9 +170,7 @@ describe("Project destination branding", () => {
 
 describe("ProjectGridCard — management shortcuts", () => {
   function grid(over: Partial<Project>) {
-    return renderToStaticMarkup(
-      <I18nProvider><ProjectGridCard project={project(over)} /></I18nProvider>,
-    );
+    return renderGrid(project(over));
   }
 
   it("links to project services, deployments and logs with persisted counts", () => {
