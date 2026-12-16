@@ -1,4 +1,3 @@
-import { posix } from "node:path";
 import {
   ensureCloudProjectVolume, resolveExecutor, scopedVolumeName, transferVolume,
   type BackupExecutor, type BackupSource, type DockerRuntime, type ServiceHandle,
@@ -7,7 +6,7 @@ import {
 import { repos } from "@repo/db";
 import { AppError } from "@repo/core";
 import type { DirectLink } from "./direct-transfer";
-import { isMovableBind } from "./migration-preflight";
+import { canonicalMigrationPath, isMovableBind } from "./migration-preflight";
 import { migrationTargetPath, migrationTargetVolume } from "./migration-storage";
 import { probeOneVolume } from "./volume-conflict";
 
@@ -66,14 +65,6 @@ export async function resolveMigrationDataItem(input: {
     serviceName: input.serviceName,
     src: { exec: input.sourceExecutor, handle: sourceHandle, sourceId: source.id, isFile: source.isDirectory === false },
     dst: { exec: input.targetExecutor, handle: targetHandle, sourceId: destination.id } };
-}
-
-/** Directory identity for equality and ancestor checks. posix.normalize keeps a
- * trailing slash, so `/out/` must match `/out` here. The transfer still writes
- * the destination string the caller reviewed. */
-function canonicalDestination(dest: string): string {
-  const path = posix.normalize(dest);
-  return path.length > 1 && path.endsWith("/") ? path.slice(0, -1) : path;
 }
 
 /** Both transports use this plan: live mounts, one physical writer, explicit
@@ -144,7 +135,7 @@ export async function planMigrationData(input: {
   const unique = new Map<string, typeof candidates[number]>();
   for (const candidate of candidates) {
     const { item } = candidate;
-    const identity = item.kind === "volume" ? item.dest : canonicalDestination(item.dest);
+    const identity = item.kind === "volume" ? item.dest : canonicalMigrationPath(item.dest);
     const key = `${item.kind === "volume" ? "volume" : "path"}:${identity}`;
     const previous = unique.get(key);
     if (previous && (previous.item.source !== item.source || previous.action !== candidate.action))
@@ -155,7 +146,7 @@ export async function planMigrationData(input: {
   // canonical directories before any later probe, stop, or copy.
   const paths = [...unique.values()].filter(({ item }) => item.kind !== "volume");
   for (const [index, { item }] of paths.entries()) for (const { item: other } of paths.slice(index + 1)) {
-    const a = canonicalDestination(item.dest), b = canonicalDestination(other.dest);
+    const a = canonicalMigrationPath(item.dest), b = canonicalMigrationPath(other.dest);
     if (a.startsWith(`${b}/`) || b.startsWith(`${a}/`))
       throw new Error(`Overlapping destinations ${a} and ${b}; import each directory only once`);
   }

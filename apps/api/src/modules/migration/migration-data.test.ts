@@ -172,6 +172,15 @@ describe("shared migration data planning", () => {
       { source: "/srv/b", dest: "/copy/subdir" }] })).rejects.toThrow(/Overlapping destinations/);
   });
 
+  it.each(["/var/lib/docker/", "/etc/hosts/", "/srv/app.sock/"])(
+    "applies the same bind policy to a directory spelling of %s",
+    async dest => {
+      await expect(plan({ managedTarget: false, customPaths: [
+        { source: "/srv/a", dest },
+      ] })).rejects.toThrow(/absolute application data path/);
+    },
+  );
+
   it.each([
     ["/out/", "/out/sub"],
     ["/out/sub", "/out/"],
