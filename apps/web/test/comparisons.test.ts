@@ -6,7 +6,9 @@ import { createTranslator } from "next-intl";
 import {
   COMPARISONS,
   COMPARISON_GROUPS,
+  FEATURED_COMPARISONS,
   comparisonName,
+  comparisonRows,
   getComparison,
 } from "../src/lib/comparisons";
 import { MIGRATION_SOURCES } from "../src/lib/migration-sources";
@@ -15,6 +17,30 @@ import { isLocalizedPath, languageAlternates, localizedHref } from "../src/i18n/
 import { CLOUD_SLA, cloudSlaPlanSummary, cloudSlaUptimePercent } from "../src/lib/cloud-service";
 
 describe("comparison and policy publishing", () => {
+  test("each featured platform leads with its own trade-offs on both pages", () => {
+    const descriptions = new Set<string>();
+    expect(FEATURED_COMPARISONS.map((item) => item.slug)).toEqual([
+      "vercel",
+      "railway",
+      "coolify",
+      "dokploy",
+      "heroku",
+      "netlify",
+    ]);
+    expect(getComparison("dokku")?.highlights).toHaveLength(3);
+    for (const item of FEATURED_COMPARISONS) {
+      const points = item.highlights ?? [];
+      expect(points).toHaveLength(3);
+      expect(points[0].figures?.ours).toBeTruthy();
+      expect(points[0].figures?.theirs).toBeTruthy();
+      expect(comparisonRows(item).slice(0, points.length)).toEqual([...points]);
+      for (const point of points) {
+        expect(descriptions.has(point.ours)).toBe(false);
+        descriptions.add(point.ours);
+      }
+    }
+  });
+
   test("comparison URLs are unique, explicit and reject unknown providers", () => {
     const slugs = COMPARISONS.map((item) => item.slug);
     expect(new Set(slugs).size).toBe(slugs.length);
@@ -80,6 +106,7 @@ describe("comparison and policy publishing", () => {
           item.runtime,
           item.migration.method,
           item.migration.preparation,
+          ...(item.highlights?.flatMap(({ ours, theirs }) => [ours, theirs]) ?? []),
           ...(item.choose ? [item.choose.provider, item.choose.openship, item.choose.both] : []),
         ];
         for (const source of texts) {

@@ -1,7 +1,7 @@
 import { useCopy } from "@/i18n/use-copy";
 
 import { Link } from "@/i18n/Link";
-import { ArrowUpRight } from "lucide-react";
+import { Icon } from "@repo/ui/icons";
 import { APP_CATEGORY_LABELS, type MarketplaceApp } from "@/lib/app-marketplace";
 import { MarketplaceLogo } from "./marketplace-logo";
 
@@ -44,7 +44,7 @@ export function MarketplaceAppLink({
         </span>
         <AppHostingNote app={app} />
       </div>
-      <ArrowUpRight className="marketing-link-arrow" aria-hidden="true" />
+      <Icon name="arrow-up-right" className="marketing-link-arrow" aria-hidden="true" />
     </Link>
   );
 }

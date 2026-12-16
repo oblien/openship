@@ -2,12 +2,16 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { getLocale } from "next-intl/server";
 import type { AppLocale } from "@repo/core/locale";
-import { ArrowRight, ArrowUpRight } from "lucide-react";
+import { Icon } from "@repo/ui/icons";
 import { Navbar, Footer } from "@/components/landing";
 import { MarketingIntro } from "@/components/marketing/marketing-intro";
 import { MarketingSection } from "@/components/marketing/marketing-section";
 import { MarketingCta } from "@/components/marketing/marketing-cta";
-import { ComparisonCards, ComparisonMark } from "@/components/marketing/comparison-cards";
+import {
+  ComparisonCards,
+  ComparisonCell,
+  ComparisonMark,
+} from "@/components/marketing/comparison-cards";
 import { StructuredData } from "@/components/marketing/structured-data";
 import { getCopy } from "@/i18n/copy-server";
 import { Link } from "@/i18n/Link";
@@ -15,7 +19,7 @@ import { localizedMetadata } from "@/i18n/metadata";
 import { localizedHref } from "@/i18n/routing";
 import {
   COMPARISONS,
-  COMPARISONS_REVIEWED_AT,
+  comparisonReviewedAt,
   getComparison,
   comparisonName,
   comparisonRows,
@@ -105,7 +109,7 @@ export default async function ComparisonPage({ params }: Props) {
           <div className="compare-actions">
             <Link href={item.migration.href} className="th-btn compare-button">
               {copy("Migrate to OpenShip")}
-              <ArrowRight size={16} aria-hidden="true" />
+              <Icon name="arrow-right" size={16} aria-hidden="true" />
             </Link>
             <Link href="/pricing" className="marketing-text-link">
               {copy("View pricing")}
@@ -129,11 +133,7 @@ export default async function ComparisonPage({ params }: Props) {
           >
             <ProductAdvantages items={item.advantages} />
           </MarketingSection>
-          <MarketingSection
-            id="differences"
-            title={copy("The practical differences")}
-            description={copy("Compare the operating model, not just a checklist.")}
-          >
+          <MarketingSection id="differences" title={copy("The practical differences")}>
             <div className="compare-table-wrap" tabIndex={0} role="region" aria-label={heading}>
               <table className="compare-table">
                 <caption className="sr-only">{heading}</caption>
@@ -156,13 +156,13 @@ export default async function ComparisonPage({ params }: Props) {
                         <span className="compare-mobile-label" aria-hidden="true">
                           <bdi>OpenShip</bdi>
                         </span>
-                        {copy(row.ours)}
+                        <ComparisonCell row={row} side="ours" />
                       </td>
                       <td>
                         <span className="compare-mobile-label" aria-hidden="true">
                           <bdi>{name}</bdi>
                         </span>
-                        {copy(row.theirs)}
+                        <ComparisonCell row={row} side="theirs" />
                       </td>
                     </tr>
                   ))}
@@ -177,9 +177,7 @@ export default async function ComparisonPage({ params }: Props) {
             </p>
             {SELF_HOSTED_COMPARISON_LINKED_FROM.includes(item.slug) && (
               <p className="compare-see-all">
-                <Link href={SELF_HOSTED_COMPARISON_PATH}>
-                  {copy(SELF_HOSTED_LABELS.linkLabel)}
-                </Link>
+                <Link href={SELF_HOSTED_COMPARISON_PATH}>{copy(SELF_HOSTED_LABELS.linkLabel)}</Link>
               </p>
             )}
           </MarketingSection>
@@ -207,7 +205,7 @@ export default async function ComparisonPage({ params }: Props) {
               </ol>
               <Link href={item.migration.href} className="th-btn compare-button">
                 {copy("Open migration guide")}
-                <ArrowRight size={16} aria-hidden="true" />
+                <Icon name="arrow-right" size={16} aria-hidden="true" />
               </Link>
             </div>
           </MarketingSection>
@@ -227,7 +225,7 @@ export default async function ComparisonPage({ params }: Props) {
                   date: new Intl.DateTimeFormat(locale, {
                     dateStyle: "long",
                     timeZone: "UTC",
-                  }).format(new Date(COMPARISONS_REVIEWED_AT)),
+                  }).format(new Date(comparisonReviewedAt(item))),
                 })}
               </p>
               <ul>
@@ -235,20 +233,20 @@ export default async function ComparisonPage({ params }: Props) {
                   <li key={source.href}>
                     <a href={source.href} target="_blank" rel="noopener noreferrer">
                       <bdi>{copy(source.title)}</bdi>
-                      <ArrowUpRight size={14} aria-hidden="true" />
+                      <Icon name="arrow-up-right" size={14} aria-hidden="true" />
                     </a>
                   </li>
                 ))}
                 <li>
                   <Link href="/docs">
                     {copy("OpenShip documentation")}
-                    <ArrowRight size={14} aria-hidden="true" />
+                    <Icon name="arrow-right" size={14} aria-hidden="true" />
                   </Link>
                 </li>
                 <li>
                   <Link href="/sla">
                     {copy("Cloud SLA")}
-                    <ArrowRight size={14} aria-hidden="true" />
+                    <Icon name="arrow-right" size={14} aria-hidden="true" />
                   </Link>
                 </li>
               </ul>

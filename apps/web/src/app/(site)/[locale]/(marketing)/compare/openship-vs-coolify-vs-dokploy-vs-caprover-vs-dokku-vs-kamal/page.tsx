@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { getLocale } from "next-intl/server";
 import type { AppLocale } from "@repo/core/locale";
-import { ArrowUpRight } from "lucide-react";
+import { Icon } from "@repo/ui/icons";
 import { Navbar, Footer } from "@/components/landing";
 import { MarketingIntro } from "@/components/marketing/marketing-intro";
 import { MarketingSection } from "@/components/marketing/marketing-section";
@@ -288,7 +288,7 @@ export default async function SelfHostedComparisonPage() {
                       <li key={href}>
                         <a href={href} target="_blank" rel="noopener noreferrer" dir="ltr">
                           {href.replace(/^https:\/\//, "")}
-                          <ArrowUpRight size={14} aria-hidden="true" />
+                          <Icon name="arrow-up-right" size={14} aria-hidden="true" />
                         </a>
                       </li>
                     ))}

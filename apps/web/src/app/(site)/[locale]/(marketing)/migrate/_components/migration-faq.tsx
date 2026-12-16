@@ -1,6 +1,6 @@
 import { useCopy } from "@/i18n/use-copy";
 
-import { Plus } from "lucide-react";
+import { Icon } from "@repo/ui/icons";
 
 /** Render only the questions shown on this page in its structured data. */
 export function MigrationFaq({ items }: { items: { q: string; a: string }[] }) {
@@ -25,7 +25,7 @@ export function MigrationFaq({ items }: { items: { q: string; a: string }[] }) {
         <details key={item.q}>
           <summary>
             {copy(item.q)}
-            <Plus size={16} aria-hidden="true" />
+            <Icon name="plus" size={16} aria-hidden="true" />
           </summary>
           <p>{copy(item.a)}</p>
         </details>

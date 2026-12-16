@@ -1,8 +1,13 @@
 /** Editorial comparisons, reviewed against the linked first-party documentation.
  * Keep provider-specific claims here; presentation and translations are shared. */
+import { includedComputeMail } from "@repo/core";
 import type { ProductAdvantage } from "./product";
 
-export const COMPARISONS_REVIEWED_AT = "2026-11-16";
+export const FEATURED_REVIEWED_AT = "2026-12-16";
+
+export function comparisonReviewedAt(item: Comparison) {
+  return item.highlights ? FEATURED_REVIEWED_AT : "2026-11-16";
+}
 
 export const COMPARISON_GROUPS = [
   {
@@ -22,12 +27,23 @@ export const COMPARISON_GROUPS = [
   },
 ] as const;
 
+export type ComparisonPoint = {
+  label: string;
+  ours: string;
+  oursValues?: Record<string, number>;
+  theirs: string;
+  figures?: { ours: string; theirs: string; cloudPlan?: "hobby"; services?: number };
+};
+
 export type Comparison = {
   slug: string;
   name: string;
   group: (typeof COMPARISON_GROUPS)[number]["id"];
   logo?: string;
   summary: string;
+  /** Detailed comparisons can keep their highlights even when rotated off the homepage. */
+  featured?: boolean;
+  highlights?: readonly ComparisonPoint[];
   /** Optional answer-first guidance: when to pick the provider, when to pick OpenShip, and what both share. */
   choose?: { provider: string; openship: string; both: string };
   strength: string;
@@ -39,17 +55,19 @@ export type Comparison = {
 };
 
 const manualMigration = { href: "/migrate/from-git", method: "Repository and data migration" };
+const hobbyMail = includedComputeMail("hobby")!;
 const serverMigration = {
   href: "/migrate/from-coolify-dokploy",
   method: "Review a Docker server import",
 };
 
 /** The same rows feed the comparison page and its Markdown representation. */
-export function comparisonRows(item: Comparison) {
+export function comparisonRows(item: Comparison): ComparisonPoint[] {
   return [
+    ...(item.highlights ?? []),
     {
       label: "Where your apps run",
-      ours: "Managed OpenShip Cloud, or your own servers.",
+      ours: "Your servers, connected cloud accounts or OpenShip Cloud.",
       theirs:
         item.group === "cloud"
           ? "Provider-managed infrastructure."
@@ -57,7 +75,7 @@ export function comparisonRows(item: Comparison) {
     },
     {
       label: "Deployment model",
-      ours: "Git, images, native Compose, static sites and workers; connected Swarm and k3s from self-hosted or desktop controllers.",
+      ours: "Git, container images, Compose, static sites, workers and serverless functions.",
       theirs: item.runtime,
     },
     {
@@ -101,7 +119,27 @@ export const COMPARISONS: readonly Comparison[] = [
     name: "Vercel",
     group: "cloud",
     logo: "vercel",
-    summary: "Bring your frontend, backend and data onto infrastructure you control.",
+    featured: true,
+    summary: "Give everyone on your team deploy access without seat fees.",
+    highlights: [
+      {
+        label: "5 developers per month",
+        figures: { ours: "$0", theirs: "$100" },
+        ours: "No seat fees. You pay for hosting.",
+        theirs: "Vercel Pro includes one seat and $20 in usage. Four extra seats cost $80.",
+      },
+      {
+        label: "Postgres",
+        ours: "Run Next.js and Postgres together on one VPS.",
+        theirs: "Connect an external database through the Vercel Marketplace.",
+      },
+      {
+        label: "Email",
+        ours: "Cloud Hobby includes {mailboxes, number} mailboxes and {sends, number} sends a month at no extra cost.",
+        oursValues: { mailboxes: hobbyMail.mailboxes, sends: hobbyMail.recipients },
+        theirs: "Connect a separate email provider to send and receive mail on your domain.",
+      },
+    ],
     choose: {
       provider:
         "Choose Vercel if you want an established, fully managed frontend platform with first-class framework support, automatic preview deployments for every branch and pull request, and a global CDN with 126 points of presence in 51 countries.",
@@ -122,7 +160,12 @@ export const COMPARISONS: readonly Comparison[] = [
         "Import supported GitHub projects and exportable settings. Re-enter unavailable secrets and review Vercel-specific APIs, storage and functions before switching domains.",
     },
     sources: [
+      { title: "Vercel Pro", href: "https://vercel.com/docs/plans/pro-plan" },
+      { title: "OpenShip Mail", href: "https://openship.io/docs/api/mail#sending-limits" },
+      { title: "Vercel domains", href: "https://vercel.com/docs/domains/working-with-domains" },
+      { title: "Postgres", href: "https://vercel.com/docs/postgres" },
       { title: "Vercel", href: "https://vercel.com/docs" },
+      { title: "Vercel pricing", href: "https://vercel.com/docs/pricing" },
       { title: "Vercel Functions", href: "https://vercel.com/docs/functions" },
       { title: "Vercel Functions limits", href: "https://vercel.com/docs/functions/limitations" },
       { title: "Vercel CDN", href: "https://vercel.com/docs/cdn" },
@@ -137,7 +180,26 @@ export const COMPARISONS: readonly Comparison[] = [
     name: "Railway",
     group: "cloud",
     logo: "railway",
-    summary: "Keep the service workflow. Gain the freedom to run it on your servers.",
+    featured: true,
+    summary: "Know the monthly cost of an always-on app.",
+    highlights: [
+      {
+        label: "Monthly compute",
+        figures: { ours: "Fixed price", theirs: "$60", cloudPlan: "hobby" },
+        ours: "OpenShip Cloud Hobby includes 1 shared vCPU and 4 GiB of RAM.",
+        theirs: "Continuous use of 1 vCPU and 4 GB RAM, before credits. Idle apps cost less.",
+      },
+      {
+        label: "Storage",
+        ours: "Hobby includes 50 GiB of disk space.",
+        theirs: "Volume storage costs $0.15 per GB per month.",
+      },
+      {
+        label: "Backups",
+        ours: "Schedule database backups to your own S3 bucket or SFTP server.",
+        theirs: "Schedule volume backups and restore them in Railway.",
+      },
+    ],
     choose: {
       provider:
         "Choose Railway if you want an established managed cloud with per-second usage billing, one-click Postgres, MySQL, Redis and MongoDB, thousands of templates, and a temporary environment for every pull request.",
@@ -159,7 +221,8 @@ export const COMPARISONS: readonly Comparison[] = [
     },
     sources: [
       { title: "Railway", href: "https://docs.railway.com/services" },
-      { title: "Railway pricing", href: "https://docs.railway.com/pricing/plans" },
+      { title: "Railway backups", href: "https://docs.railway.com/volumes/backups" },
+      { title: "Railway pricing", href: "https://docs.railway.com/pricing" },
       { title: "Railway environments", href: "https://docs.railway.com/guides/environments" },
       { title: "Railway templates", href: "https://railway.com/templates" },
     ],
@@ -169,7 +232,26 @@ export const COMPARISONS: readonly Comparison[] = [
     name: "Coolify",
     group: "self-hosted",
     logo: "coolify",
-    summary: "Go from a deployment panel to a platform for infrastructure, data and automation.",
+    featured: true,
+    summary: "Deploy without renting or managing a server.",
+    highlights: [
+      {
+        label: "Managed hosting",
+        figures: { ours: "Compute included", theirs: "Bring a server" },
+        ours: "OpenShip Cloud runs both the dashboard and your apps.",
+        theirs: "Coolify Cloud hosts the dashboard. You supply the servers.",
+      },
+      {
+        label: "Cloud providers",
+        ours: "Publish directly to AWS Lambda or Cloudflare Workers.",
+        theirs: "Connect a server over SSH and deploy containers to it.",
+      },
+      {
+        label: "Private access",
+        ours: "Manage servers from Desktop. Apps keep running when you close it.",
+        theirs: "Run the Coolify dashboard on your own server or use Coolify Cloud.",
+      },
+    ],
     choose: {
       provider:
         "Choose Coolify if you want a long-established open-source panel with a large community, 360+ one-click services and an optional hosted control plane for servers you provide.",
@@ -189,6 +271,7 @@ export const COMPARISONS: readonly Comparison[] = [
         "Discover the source Docker server, then review services, volumes and domains. This is a server import, not a Coolify API sync. Plan proxy ownership before moving traffic.",
     },
     sources: [
+      { title: "Coolify Cloud", href: "https://coolify.io/pricing" },
       { title: "Coolify", href: "https://coolify.io/docs/core/what-is-coolify" },
       {
         title: "Build servers",
@@ -207,8 +290,26 @@ export const COMPARISONS: readonly Comparison[] = [
     name: "Dokploy",
     group: "self-hosted",
     logo: "dokploy",
-    summary:
-      "Keep Compose and Swarm. Add Kubernetes, integrated mail and a choice of control plane.",
+    featured: true,
+    summary: "Deploy your Compose file to AWS without managing EC2.",
+    highlights: [
+      {
+        label: "Compose on AWS",
+        figures: { ours: "AWS Fargate", theirs: "Docker server" },
+        ours: "Review the monthly estimate, then launch services and jobs on Fargate.",
+        theirs: "Connect an EC2 server and run Docker Compose on it.",
+      },
+      {
+        label: "Clusters",
+        ours: "Manage Swarm and k3s clusters from Desktop or self-hosted OpenShip.",
+        theirs: "Dokploy clusters use Docker Swarm.",
+      },
+      {
+        label: "AI agents",
+        ours: "Connect your agent to OpenShip’s built-in MCP server.",
+        theirs: "Run the separate @dokploy/mcp package.",
+      },
+    ],
     choose: {
       provider:
         "Choose Dokploy if you want a popular self-hosted panel with a large community, Docker Swarm multi-node clusters, 700+ templates, scheduled backups to S3-compatible storage, and a Dokploy Cloud plan that can include the server.",
@@ -229,6 +330,7 @@ export const COMPARISONS: readonly Comparison[] = [
     },
     sources: [
       { title: "Dokploy", href: "https://docs.dokploy.com/docs/core" },
+      { title: "Remote servers", href: "https://docs.dokploy.com/docs/core/remote-servers" },
       {
         title: "Build servers",
         href: "https://docs.dokploy.com/docs/core/remote-servers/build-server",
@@ -244,7 +346,25 @@ export const COMPARISONS: readonly Comparison[] = [
     name: "Dokku",
     group: "self-hosted",
     logo: "dokku",
-    summary: "Give your Git-push workflow a complete operations workspace.",
+    summary: "Get a web dashboard with every self-hosted install.",
+    highlights: [
+      {
+        label: "Web dashboard",
+        figures: { ours: "$0", theirs: "$849" },
+        ours: "Included with the open-source edition on your own servers.",
+        theirs: "Dokku Pro lifetime license for one production server. The CLI is free.",
+      },
+      {
+        label: "Team workflow",
+        ours: "Review logs and roll back releases from the dashboard or CLI.",
+        theirs: "Push to a Git remote and manage apps with Dokku commands.",
+      },
+      {
+        label: "Databases",
+        ours: "Deploy Postgres with your app and see both in the project topology.",
+        theirs: "Install the Postgres plugin, create a database and link it to the app.",
+      },
+    ],
     choose: {
       provider:
         "Choose Dokku if you want a long-established, minimal Git-push PaaS with a large community, buildpacks, Dockerfile builds and a plugin ecosystem for backing services, operated from the command line.",
@@ -265,6 +385,7 @@ export const COMPARISONS: readonly Comparison[] = [
         "Inventory Dokku apps, plugin-managed databases and mounted storage. Review each service and data export separately, and avoid having two platforms manage the same live container.",
     },
     sources: [
+      { title: "Dokku Pro", href: "https://pro.dokku.com/" },
       { title: "Dokku", href: "https://dokku.com/docs/deployment/application-deployment/" },
       { title: "Dokku on GitHub", href: "https://github.com/dokku/dokku" },
     ],
@@ -368,7 +489,26 @@ export const COMPARISONS: readonly Comparison[] = [
     name: "Heroku",
     group: "cloud",
     logo: "heroku",
-    summary: "Bring your processes and data together, with ownership built in.",
+    featured: true,
+    summary: "Run your web app, API and worker on one Cloud plan.",
+    highlights: [
+      {
+        label: "Monthly compute",
+        figures: { ours: "Fixed price", theirs: "$21", cloudPlan: "hobby", services: 4 },
+        ours: "All three share 1 vCPU and 4 GiB of RAM on Cloud Hobby.",
+        theirs: "Three Basic dynos running all month at $7 each.",
+      },
+      {
+        label: "Postgres",
+        ours: "Use the fourth service slot for Postgres within the same plan.",
+        theirs: "Managed Heroku Postgres starts at $5 a month.",
+      },
+      {
+        label: "File uploads",
+        ours: "Keep uploads on a persistent volume within the included 50 GiB.",
+        theirs: "Dynos lose local files on restart. Store uploads separately.",
+      },
+    ],
     choose: {
       provider:
         "Choose Heroku if you want a long-established managed platform from Salesforce, with dynos, Heroku Postgres, an established add-on ecosystem, pipelines, and review apps for every GitHub pull request.",
@@ -389,8 +529,17 @@ export const COMPARISONS: readonly Comparison[] = [
     },
     sources: [
       { title: "Heroku dynos", href: "https://devcenter.heroku.com/articles/dynos" },
-      { title: "Heroku pricing", href: "https://www.heroku.com/pricing" },
-      { title: "Heroku review apps", href: "https://devcenter.heroku.com/articles/github-integration-review-apps" },
+      { title: "Heroku pricing", href: "https://www.heroku.com/pricing/" },
+      { title: "Heroku dyno sizes", href: "https://devcenter.heroku.com/articles/dyno-sizes" },
+      {
+        title: "Heroku storage",
+        href: "https://devcenter.heroku.com/articles/dyno-isolation#ephemeral-filesystem",
+      },
+      { title: "OpenShip Cloud", href: "https://openship.io/pricing" },
+      {
+        title: "Heroku review apps",
+        href: "https://devcenter.heroku.com/articles/github-integration-review-apps",
+      },
     ],
   },
   {
@@ -398,7 +547,26 @@ export const COMPARISONS: readonly Comparison[] = [
     name: "Netlify",
     group: "cloud",
     logo: "netlify",
-    summary: "Give your site and its supporting services the same home.",
+    featured: true,
+    summary: "Publish as often as you like without buying deploy credits.",
+    highlights: [
+      {
+        label: "100 production releases",
+        figures: { ours: "$0", theirs: "1,500 credits" },
+        ours: "No per-deploy charge on your server. You cover hosting.",
+        theirs: "15 credits per successful release on credit plans. Previews are free.",
+      },
+      {
+        label: "Traffic",
+        ours: "Use the bandwidth in your server plan.",
+        theirs: "20 credits per GB of outbound traffic on credit plans.",
+      },
+      {
+        label: "Backend",
+        ours: "Deploy an API, database and persistent worker alongside your site.",
+        theirs: "Deploy serverless functions with your site.",
+      },
+    ],
     choose: {
       provider:
         "Choose Netlify if you want an established, fully managed platform for sites and frontends, with a global CDN, automatic deploy previews, built-in forms and functions, and a free plan.",
@@ -418,9 +586,17 @@ export const COMPARISONS: readonly Comparison[] = [
         "Bring the repository and environment variables. Review netlify.toml, redirects, functions, forms and stored data; platform-specific behavior needs an explicit replacement or external service.",
     },
     sources: [
+      {
+        title: "Netlify credits",
+        href: "https://docs.netlify.com/manage/billing/billing-for-credit-based-plans/how-credits-work/",
+      },
+      { title: "Netlify Forms", href: "https://docs.netlify.com/manage/forms/notifications/" },
       { title: "Netlify Functions", href: "https://docs.netlify.com/build/functions/overview/" },
       { title: "Netlify pricing", href: "https://www.netlify.com/pricing/" },
-      { title: "Netlify deploy previews", href: "https://docs.netlify.com/site-deploys/deploy-previews/" },
+      {
+        title: "Netlify deploy previews",
+        href: "https://docs.netlify.com/site-deploys/deploy-previews/",
+      },
     ],
   },
   {
@@ -490,6 +666,8 @@ export const COMPARISONS: readonly Comparison[] = [
     ],
   },
 ];
+
+export const FEATURED_COMPARISONS = COMPARISONS.filter((item) => item.featured);
 
 export function getComparison(slug: string) {
   return COMPARISONS.find((comparison) => comparison.slug === slug);

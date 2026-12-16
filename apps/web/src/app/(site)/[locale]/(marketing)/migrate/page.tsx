@@ -4,7 +4,7 @@ import { localizedMetadata } from "@/i18n/metadata";
 import { getCopy } from "@/i18n/copy-server";
 import type { Metadata } from "next";
 import { Link } from "@/i18n/Link";
-import { ArrowRight } from "lucide-react";
+import { Icon } from "@repo/ui/icons";
 import { AppLogo } from "@repo/ui/app-logo";
 import { FeatureIllustration } from "@repo/ui/illustrations";
 import { Navbar, Footer, Comparison } from "@/components/landing";
@@ -65,7 +65,7 @@ export default async function MigratePage() {
         >
           <Link href="/support" className="marketing-text-link mg-intro-link">
             {copy("Talk through your migration ")}
-            <ArrowRight size={16} aria-hidden="true" />
+            <Icon name="arrow-right" size={16} aria-hidden="true" />
           </Link>
         </MarketingIntro>
         <div className="site-container marketing-content">
@@ -99,7 +99,7 @@ export default async function MigratePage() {
                     </h3>
                     <p>{copy(source.summary)}</p>
                   </div>
-                  <ArrowRight size={16} aria-hidden="true" />
+                  <Icon name="arrow-right" size={16} aria-hidden="true" />
                 </Link>
               ))}
             </div>
@@ -145,7 +145,7 @@ export default async function MigratePage() {
                 </span>
                 <a href={cloudPlanHref()} className="th-btn mg-destination-action">
                   {copy("Start on Cloud ")}
-                  <ArrowRight size={16} aria-hidden="true" />
+                  <Icon name="arrow-right" size={16} aria-hidden="true" />
                 </a>
               </div>
               <div className="mg-destination">
@@ -162,7 +162,7 @@ export default async function MigratePage() {
                   className="marketing-text-link mg-destination-action"
                 >
                   {copy("Set up OpenShip ")}
-                  <ArrowRight size={16} aria-hidden="true" />
+                  <Icon name="arrow-right" size={16} aria-hidden="true" />
                 </Link>
               </div>
             </div>

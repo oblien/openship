@@ -43,6 +43,12 @@ export const sectionCards = {
     art: { feature: "project-environments" },
     layout: "masthead",
   },
+  "cloud-providers": {
+    title: "Deploy to your cloud.",
+    subtitle: "AWS, Google Cloud, Azure, Cloudflare and Oblien in one dashboard.",
+    art: { object: "cloud-accounts" },
+    layout: "reverse",
+  },
   compare: {
     title: "Compare platforms.",
     subtitle: "See how OpenShip compares with other ways to run your apps.",

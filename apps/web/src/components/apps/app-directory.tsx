@@ -3,36 +3,25 @@ import { useCopy } from "@/i18n/use-copy";
 
 import { useEffect, useRef, useState } from "react";
 import { Link } from "@/i18n/Link";
-import {
-  ArrowUpRight,
-  Search,
-  X,
-  Layers,
-  Database,
-  PenLine,
-  Mail,
-  ChartNoAxesColumn,
-  Workflow,
-  Blocks,
-  Cpu,
-} from "lucide-react";
+import { Icon } from "@repo/ui/icons";
 import {
   APP_CATEGORY_LABELS,
   filterMarketplaceApps,
   type MarketplaceApp,
 } from "@/lib/app-marketplace";
+import { CatalogSearch } from "@/components/marketing/catalog-search";
 import { MarketplaceAppLink } from "./marketplace-app-link";
 
 const categoryIcons = {
-  backend: Layers,
-  database: Database,
-  cms: PenLine,
-  mail: Mail,
-  analytics: ChartNoAxesColumn,
-  automation: Workflow,
-  ai: Cpu,
-  other: Blocks,
-};
+  backend: "layers",
+  database: "database",
+  cms: "edit",
+  mail: "mail",
+  analytics: "chart-bar",
+  automation: "workflow",
+  ai: "cpu",
+  other: "grid",
+} as const;
 const categories = Object.keys(APP_CATEGORY_LABELS) as Array<keyof typeof APP_CATEGORY_LABELS>;
 const categoryValue = (value: string | null) =>
   value && categories.includes(value as (typeof categories)[number]) ? value : "all";
@@ -105,14 +94,13 @@ export function AppDirectory({
             aria-pressed={category === "all"}
             onClick={() => chooseCategory("all")}
           >
-            <Blocks size={16} aria-hidden="true" />
+            <Icon name="grid" size={16} aria-hidden="true" />
             <span>{copy("All apps")}</span>
             <span className="marketplace-count">{apps.length}</span>
           </button>
           {categories.map((value) => {
             const count = apps.filter((app) => app.category === value).length;
             if (!count) return null;
-            const Icon = categoryIcons[value];
             return (
               <button
                 key={value}
@@ -121,7 +109,7 @@ export function AppDirectory({
                 aria-pressed={category === value}
                 onClick={() => chooseCategory(value)}
               >
-                <Icon size={16} aria-hidden="true" />
+                <Icon name={categoryIcons[value]} size={16} aria-hidden="true" />
                 <span>{copy(APP_CATEGORY_LABELS[value])}</span>
                 <span className="marketplace-count">{count}</span>
               </button>
@@ -138,7 +126,7 @@ export function AppDirectory({
             className="mt-3 inline-flex items-center gap-1 text-sm th-text-strong"
           >
             {copy("Add a template ")}
-            <ArrowUpRight size={15} />
+            <Icon name="arrow-up-right" size={15} />
           </Link>
         </div>
       </aside>
@@ -159,22 +147,12 @@ export function AppDirectory({
                   count: visible.length,
                 })}
           </p>
-          <div className="marketplace-search">
-            <Search size={17} aria-hidden="true" />
-            <input
-              aria-label={copy("Search apps")}
-              type="search"
-              maxLength={200}
-              value={query}
-              onChange={(event) => search(event.target.value)}
-              placeholder={copy("Search apps, features, or tools…")}
-            />
-            {query && (
-              <button type="button" onClick={() => search("")} aria-label={copy("Clear search")}>
-                <X size={15} />
-              </button>
-            )}
-          </div>
+          <CatalogSearch
+            label={copy("Search apps")}
+            placeholder={copy("Search apps, features, or tools…")}
+            value={query}
+            onChange={search}
+          />
         </div>
         {visible.length ? (
           <div className="marketing-grid marketplace-grid">
@@ -184,7 +162,7 @@ export function AppDirectory({
           </div>
         ) : (
           <div className="marketplace-empty">
-            <Search size={26} className="th-text-muted" aria-hidden="true" />
+            <Icon name="search" size={26} className="th-text-muted" aria-hidden="true" />
             <h2 className="mt-4 text-lg font-medium th-text-heading">{copy("No apps found")}</h2>
             <p className="mt-2 text-sm th-text-secondary">
               {copy("Try another name or category.")}
