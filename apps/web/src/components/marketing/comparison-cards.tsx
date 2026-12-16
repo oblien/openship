@@ -66,23 +66,68 @@ export function ComparisonMark({ comparison }: { comparison: Comparison }) {
   );
 }
 
+export function ComparisonBrand({ provider }: { provider?: Comparison }) {
+  const copy = useCopy();
+  return (
+    <span className="compare-brand">
+      {provider ? (
+        <ComparisonMark comparison={provider} />
+      ) : (
+        <span className="compare-ring" aria-hidden="true" />
+      )}
+      <bdi>{provider ? comparisonName(provider, copy) : "OpenShip"}</bdi>
+    </span>
+  );
+}
+
+/** Keep the picker keyboard accessible and usable before hydration on both pages. */
+export function ComparisonOption({
+  item,
+  selected,
+  className,
+  showChevron = false,
+}: {
+  item: Comparison;
+  selected: boolean;
+  className: string;
+  showChevron?: boolean;
+}) {
+  const copy = useCopy();
+  return (
+    <label className={className}>
+      <input
+        className="sr-only"
+        type="radio"
+        name="compare"
+        value={item.slug}
+        defaultChecked={selected}
+        aria-controls={`compare-${item.slug}`}
+      />
+      <ComparisonMark comparison={item} />
+      <bdi>{comparisonName(item, copy)}</bdi>
+      {showChevron && <Icon name="chevron-right" size={16} aria-hidden="true" />}
+    </label>
+  );
+}
+
 export function ComparisonCards({ items }: { items: readonly Comparison[] }) {
   const copy = useCopy();
   return (
-    <div className="compare-grid">
+    <ul className="compare-list">
       {items.map((item) => (
-        <Link key={item.slug} href={`/compare/${item.slug}`} className="compare-card">
-          <div className="compare-card-top">
+        <li key={item.slug}>
+          <Link href={`/compare/${item.slug}`} className="compare-card">
             <ComparisonMark comparison={item} />
+            <div>
+              <strong>
+                <bdi>{comparisonName(item, copy)}</bdi>
+              </strong>
+              <p>{copy(item.summary)}</p>
+            </div>
             <Icon name="arrow-up-right" size={18} aria-hidden="true" />
-          </div>
-          <h3>
-            <bdi>{comparisonName(item, copy)}</bdi>
-          </h3>
-          <p>{copy(item.summary)}</p>
-          <span className="compare-card-link">{copy("Compare with OpenShip")}</span>
-        </Link>
+          </Link>
+        </li>
       ))}
-    </div>
+    </ul>
   );
 }

@@ -1,6 +1,10 @@
 import { Fragment } from "react";
 import { Icon } from "@repo/ui/icons";
-import { ComparisonCell, ComparisonMark } from "@/components/marketing/comparison-cards";
+import {
+  ComparisonCell,
+  ComparisonMark,
+  ComparisonOption,
+} from "@/components/marketing/comparison-cards";
 import { getCopy } from "@/i18n/copy-server";
 import { Link } from "@/i18n/Link";
 import { FEATURED_COMPARISONS, comparisonName } from "@/lib/comparisons";
@@ -28,18 +32,12 @@ export async function Comparison() {
             const title = copy("OpenShip vs {name}", { name });
             return (
               <Fragment key={item.slug}>
-                <label className="cmp-choice">
-                  <input
-                    className="sr-only"
-                    type="radio"
-                    name="compare"
-                    value={item.slug}
-                    defaultChecked={index === 0}
-                    aria-controls={`compare-${item.slug}`}
-                  />
-                  <ComparisonMark comparison={item} /> <bdi>{name}</bdi>
-                  <Icon name="chevron-right" size={16} aria-hidden="true" />
-                </label>
+                <ComparisonOption
+                  item={item}
+                  selected={index === 0}
+                  className="cmp-choice"
+                  showChevron
+                />
                 <div id={`compare-${item.slug}`} className="cmp-match">
                   <h3>{copy(item.summary)}</h3>
                   <table aria-label={title}>
