@@ -30,6 +30,7 @@
  * adapters tests and the real-daemon E2E.
  */
 
+import { createHash } from "node:crypto";
 import { Readable } from "node:stream";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -66,10 +67,14 @@ const h = vi.hoisted(() => ({
   receiveOpenError: null as string | null,
   applyReadError: null as string | null,
   applyBody: null as Readable | null,
+  applyBytes: null as Buffer | null,
   /** What `redis-cli CONFIG GET appendonly` reports. "yes" means the RDB would
    *  be ignored at startup, so the restore must refuse rather than no-op. */
   appendonly: "no",
   artifacts: [] as unknown[],
+  runOrganization: "org_1",
+  policyProject: "prj_1",
+  policyReads: 0,
   pathPolicy: null as { paths: string[]; clearPath: boolean } | null,
   /** Ordered log of everything that touches the target. */
   calls: [] as string[],
@@ -86,7 +91,7 @@ vi.mock("@repo/db", () => ({
         id: "bkr_1",
         status: "succeeded",
         destinationId: "dst_1",
-        organizationId: "org_1",
+        organizationId: h.runOrganization,
         projectId: "prj_1",
         serviceId: "svc_1",
         sourceKind: "service",
@@ -96,7 +101,12 @@ vi.mock("@repo/db", () => ({
         artifacts: h.artifacts,
       }),
     },
-    backupPolicy: { findById: async () => h.pathPolicy ? { payloadConfig: h.pathPolicy } : undefined },
+    backupPolicy: {
+      findById: async () => {
+        h.policyReads++;
+        return h.pathPolicy ? { projectId: h.policyProject, payloadConfig: h.pathPolicy } : undefined;
+      },
+    },
     backupDestination: {
       findById: async () => ({ id: "dst_1", organizationId: "org_1", name: "local" }),
     },
@@ -226,6 +236,8 @@ class TestExecutor extends DockerBackupExecutor {
   ): Promise<{ stdout: Readable; awaitExit: Promise<{ code: number; stderr: string }> }> {
     const joined = cmd.join(" ");
     h.calls.push(`probe:${joined.includes("appendonly") ? "appendonly" : "config"}`);
+    if (joined.includes("mv -f")) h.calls.push("replace");
+    if (joined.includes("CONFIG SET save '3600 1'")) h.calls.push("restore-save");
     const out = joined.includes("appendonly") ? `appendonly\n${h.appendonly}\n`
       : joined.includes("CONFIG GET save") ? "save\n3600 1\n" : "OK\n";
     return {
@@ -271,7 +283,7 @@ vi.mock("@repo/adapters", async (importOriginal) => {
           ? new Readable({ read() { this.destroy(new Error(h.applyReadError!)); } })
           : h.receiveOpenError
             ? new Readable({ read() { this.push(ARCHIVE); } })
-            : Readable.from([ARCHIVE]);
+            : Readable.from([h.applyBytes ?? ARCHIVE]);
         return h.applyBody;
       },
     }),
@@ -377,9 +389,13 @@ beforeEach(() => {
   h.receiveOpenError = null;
   h.applyReadError = null;
   h.applyBody = null;
+  h.applyBytes = null;
   h.appendonly = "no";
   h.artifacts = [];
   h.pathPolicy = null;
+  h.runOrganization = "org_1";
+  h.policyProject = "prj_1";
+  h.policyReads = 0;
   h.calls.length = 0;
   h.transitions.length = 0;
   h.row = null;
@@ -764,12 +780,7 @@ describe("a payload restored THROUGH the container must not have it stopped firs
     expect(h.calls).not.toContain("start");
   });
 
-  it("BOUNCES a running redis after writing dump.rdb, so the write takes effect", async () => {
-    // redis_rdb is in NEEDS_LIVE_CONTAINER because the write needs a live container
-    // (`cat > /data/dump.rdb` through pipeIntoCommand). That made `stoppedByUs` false
-    // and no restart site fired — so the file landed under a running Redis that reads
-    // it only at STARTUP. The restore reported success, the dataset was unchanged,
-    // and the next ordinary restart snapshotted over the artifact.
+  function runningRedis(sha256: string | null) {
     h.containers.set("ctr_redis", { Running: true, Mounts: [] });
     h.liveContainerId = "ctr_redis";
     h.activeDeploymentId = "dep_1";
@@ -777,16 +788,39 @@ describe("a payload restored THROUGH the container must not have it stopped firs
       {
         name: "redis-dump.rdb",
         key: "org_1/bkr_1/redis-dump.rdb",
-        sha256: null,
+        sha256,
         sizeBytes: ARCHIVE.byteLength,
         payloadKind: "redis_rdb",
         metadata: { rdbPath: "/data/dump.rdb", compression: "none" },
       },
     ];
+  }
+
+  it.each([
+    ["changed", Buffer.alloc(ARCHIVE.length), createHash("sha256").update(ARCHIVE).digest("hex")],
+    ["truncated legacy", ARCHIVE.subarray(1), null],
+  ] as const)("keeps the previous snapshot and save schedule for a %s download after prepare", async (_, bytes, digest) => {
+    runningRedis(digest);
+    h.applyBytes = bytes;
 
     const terminal = await restore();
 
+    expect(terminal.status, JSON.stringify(terminal.patch)).toBe("failed");
+    expect(terminal.patch?.errorMessage).toMatch(/checksum|size mismatch/i);
+    expect(h.calls).toContain("exec:running");
+    expect(h.calls).toContain("restore-save");
+    expect(h.calls).not.toContain("replace");
+    expect(h.calls).not.toContain("stop");
+    expect(terminal.patch?.meta).not.toHaveProperty("partialWrite", true);
+    expect(terminal.patch?.meta).not.toHaveProperty("destructive", true);
+  });
+
+  it("replaces a verified snapshot and restarts Redis to load it", async () => {
+    runningRedis(createHash("sha256").update(ARCHIVE).digest("hex"));
+    const terminal = await restore();
+
     expect(terminal.status, JSON.stringify(terminal.patch)).toBe("succeeded");
+    expect(h.calls).toContain("replace");
     // Written against a LIVE container...
     expect(h.calls).toContain("exec:running");
     // ...and then power-cycled, in that order, so startup loads what we wrote.
@@ -893,6 +927,26 @@ describe("folder replacement scope", () => {
       metadata: { path: "/app/" + name, compression: "none" },
     }));
     h.pathPolicy = { paths: ["/app//cache/"], clearPath: true };
+  });
+
+  it("reads the policy once for verification and replacement during prepare", async () => {
+    expect((await prepare()).status).toBe("prepared");
+    expect(h.policyReads).toBe(1);
+  });
+
+  it("checks the source organization again before claiming a prepared restore", async () => {
+    expect((await prepare()).status).toBe("prepared");
+    h.runOrganization = "other";
+    await expect(new RestoreOrchestrator().apply(CTX, h.row!.id as string, TOKEN)).rejects.toThrow(/not found/i);
+    expect(h.row?.status).toBe("prepared");
+    expect(h.calls).toEqual([]);
+  });
+
+  it("refuses a replacement policy from another project before writing", async () => {
+    h.policyProject = "other";
+    const result = await restore();
+    expect(result.status).toBe("failed");
+    expect(h.calls).toEqual([]);
   });
 
   it("only clears the archived directory named by the replacement policy", async () => {
