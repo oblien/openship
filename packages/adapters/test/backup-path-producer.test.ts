@@ -430,6 +430,25 @@ describe("the generated restore script behaves as claimed under /bin/sh", () => 
     },
   );
 
+  it("does not merge the backup into a folder it could not clear", async () => {
+    const root = mkdtempSync("/tmp/openship-path-clear-");
+    try {
+      const target = join(root, "target");
+      mkdirSync(target);
+      writeFileSync(join(target, "old"), "old");
+      // A folder on a read-only mount can pass the archive checks but refuse removal.
+      writeFileSync(join(root, "find"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+      const { run } = await runRestore(target, tarWithRestoredFile(), { clear: true });
+      const result = run({ ...process.env, PATH: root + ":" + process.env.PATH });
+      expect(result.status).not.toBe(0);
+      expect(result.stderr.toString()).toContain("Could not clear");
+      expect(existsSync(join(target, "old"))).toBe(true);
+      expect(existsSync(join(target, "restored.txt"))).toBe(false);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("extracts a verified gzip replacement and removes the old files", async () => {
     const target = mkdtempSync("/tmp/openship-path-gzip-");
     try {

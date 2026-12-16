@@ -175,7 +175,7 @@ function replacementCommand(path: string, codec: DumpCodec, artifact: ArtifactRe
     ),
     'test -s "$stage/entries" || { echo "Empty folder archive" >&2; exit 91; }',
     `mkdir -p ${q} || exit 91`,
-    `find ${q} -mindepth 1 -maxdepth 1 -exec rm -rf {} + 2>/dev/null || true`,
+    `find ${q} -mindepth 1 -maxdepth 1 -exec rm -rf {} + || { echo "Could not clear the folder before extraction" >&2; exit 92; }`,
     `( ${safeRestoreCommand(codec, `tar -x -C ${q}`)[2]} ) < "$stage/archive"`,
   );
   return ["sh", "-c", lines.join("\n")];

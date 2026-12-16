@@ -378,8 +378,7 @@ export class RestoreOrchestrator {
     // longer proves the target project is still available. Claim the destructive
     // phase through the same project-row lock as deletion before scheduling work.
     // Admission also excludes another applying restore on that project/mail target.
-    const sourceRun = await repos.backupRun.findById(restore.runId);
-    if (!sourceRun) throw new Error("Source backup run disappeared");
+    const sourceRun = await this.sourceForRestore(restore);
     const projectId = sourceRun.sourceKind === "mail_server" ? null : restore.projectId;
     if (sourceRun.sourceKind !== "mail_server" && !projectId) {
       throw new Error("Cannot apply restore: target project no longer exists");
@@ -579,6 +578,12 @@ export class RestoreOrchestrator {
     }
   }
 
+  private async sourceForRestore(restore: BackupRestore): Promise<BackupRun> {
+    const run = await repos.backupRun.findById(restore.runId);
+    assertResourceInOrg(run, "Backup run", restore.organizationId, restore.runId);
+    return run;
+  }
+
   private async runPrepare(restoreId: string): Promise<void> {
     try {
       const restore = await repos.backupRestore.findById(restoreId);
@@ -586,8 +591,7 @@ export class RestoreOrchestrator {
 
       await this.transition(restoreId, "preparing");
 
-      const sourceRun = await repos.backupRun.findById(restore.runId);
-      if (!sourceRun) throw new Error("Source backup run disappeared");
+      const sourceRun = await this.sourceForRestore(restore);
 
       const destinationRow = await repos.backupDestination.findById(restore.destinationId);
       if (!destinationRow) throw new Error("Destination disappeared");
@@ -601,13 +605,14 @@ export class RestoreOrchestrator {
       // openship-restore-<id> plus a Cloud workspace path; it's a follow-up.
       const artifacts = recordedArtifacts(sourceRun);
 
-      const replacePaths = await this.replacementPaths(sourceRun, artifacts);
+      const config = await this.restorePolicyConfig(sourceRun);
+      const replacePaths = this.replacementPaths(config, artifacts);
       const manifest = await this.checkManifest(destination, sourceRun, artifacts);
       const target = await this.preflightTarget(restore, sourceRun, destinationRow, artifacts);
       const verification = await this.verifyArtifacts(
         destination,
         artifacts,
-        await this.shouldVerifyOnPrepare(sourceRun),
+        config?.verifyOnPrepare !== false,
         restoreId,
       );
 
@@ -757,12 +762,23 @@ export class RestoreOrchestrator {
     }
   }
 
+  /** Read one policy snapshot per phase. Only the source's own policy can
+   * authorize clearing a directory or skipping prepare-time verification.
+   * A deleted policy grants neither. Project-wide policies cover child runs. */
+  private async restorePolicyConfig(run: BackupRun) {
+    if (!run.policyId) return null;
+    const policy = await repos.backupPolicy.findById(run.policyId);
+    if (!policy) return null;
+    const sameSource = run.sourceKind === "mail_server"
+      ? run.mailServerId && policy.mailServerId === run.mailServerId
+      : run.projectId && policy.projectId === run.projectId && (!policy.serviceId || policy.serviceId === run.serviceId);
+    if (!sameSource) throw new Error("The backup policy does not match this backup source.");
+    return policy.payloadConfig;
+  }
+
   /** A policy edit may have replaced the entire list of folders since capture.
    * Only its current, explicit selections can opt an archived path into clearing. */
-  private async replacementPaths(run: BackupRun, artifacts: RecordedArtifact[]): Promise<string[]> {
-    if (!run.policyId || !artifacts.some(a => a.payloadKind === "path")) return [];
-    const policy = await repos.backupPolicy.findById(run.policyId);
-    const config = policy?.payloadConfig;
+  private replacementPaths(config: Record<string, unknown> | null, artifacts: RecordedArtifact[]): string[] {
     if (!config || !clearsTarget("path", config) || !Array.isArray(config.paths)) return [];
     const selected = new Set(
       config.paths.filter((p): p is string => typeof p === "string").map(normalizeBackupPath),
@@ -772,22 +788,6 @@ export class RestoreOrchestrator {
       const path = normalizeBackupPath(metadata.path);
       return selected.has(path) ? [path] : [];
     });
-  }
-
-  /**
-   * Policy-level opt-out of prepare-time verification.
-   *
-   * Deliberately policy-level and not per-request: a per-request "skip
-   * verification" checkbox is the one an operator clicks past at 3am on the
-   * restore that matters. Default ON, and a run whose policy is gone still
-   * verifies — absence of a policy is not consent to skip the check.
-   */
-  private async shouldVerifyOnPrepare(run: BackupRun): Promise<boolean> {
-    if (!run.policyId) return true;
-    const policy = await repos.backupPolicy.findById(run.policyId).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/backups/restore.orchestrator"); return undefined; });
-    const configured = (policy?.payloadConfig as Record<string, unknown> | null | undefined)
-      ?.verifyOnPrepare;
-    return configured === false ? false : true;
   }
 
   /**
@@ -1022,12 +1022,14 @@ export class RestoreOrchestrator {
       // not resolve a target, stop a service, or write bytes.
       if (!restore || restore.status !== "applying") return;
 
-      const sourceRun = await repos.backupRun.findById(restore.runId);
-      if (!sourceRun) throw new Error("Source backup run disappeared");
+      const sourceRun = await this.sourceForRestore(restore);
 
       // Confirm the full plan before stopping anything. A legacy prepared row
       // has no recorded permission to clear folders. Never reread policy mid-write.
-      const replacePaths = await this.replacementPaths(sourceRun, recordedArtifacts(sourceRun));
+      const artifacts = recordedArtifacts(sourceRun);
+      const replacePaths = artifacts.some(a => a.payloadKind === "path")
+        ? this.replacementPaths(await this.restorePolicyConfig(sourceRun), artifacts)
+        : [];
       const preparedPaths = this.metaValue(restore, "replacePaths") ?? [];
       if (
         !Array.isArray(preparedPaths) ||
@@ -1071,7 +1073,6 @@ export class RestoreOrchestrator {
       //
       // A volume restore is the opposite: it wants the writer stopped, and it does not need
       // the container at all because the volume is mounted into a separate helper.
-      const artifacts = recordedArtifacts(sourceRun);
       const artifactKinds = artifacts.map((a) => a.payloadKind);
       this.assertOfflineVolumeRestore(executor, artifactKinds.includes("volume"));
       // Mounts may have changed while waiting for confirmation. Check the
@@ -1162,14 +1163,25 @@ export class RestoreOrchestrator {
 
           const producer = resolveProducer(recorded.payloadKind);
           const expected = normalizeDigest(recorded.sha256);
-          // Backstop, and it's free: these bytes are flowing to the target
-          // anyway, so hashing them costs nothing and catches bit-rot between
-          // prepare and apply. Unlike prepare's check this one lands AFTER the
-          // target was cleared, so a mismatch here is reported as partial data
-          // rather than as "not safe to restore".
+          // Reuse the download hash for both staged and streaming restores.
+          // The object may have changed since prepare.
           const hasher = new HashingPassthrough();
           let download: Promise<void> | undefined;
           const targetLabel = this.artifactTargetLabel(recorded, serviceHandle);
+          const beginWrite = async () => {
+            await this.markDestructive(restoreId, targetLabel);
+            wroteInto = targetLabel;
+            if (!failureLeavesTargetIntact(recorded.payloadKind)) unfinishedTarget = targetLabel;
+          };
+          const beforeReplace = async () => {
+            if (!download || !hasher.readableEnded) throw new Error("The staged restore did not consume the full archive.");
+            await download;
+            const { sha256, bytesWritten } = hasher.summary();
+            if (bytesWritten !== recorded.sizeBytes) throw new Error(`Artifact ${recorded.key} size mismatch during restore.`);
+            if (recorded.sha256 && sha256 !== expected) throw new Error(`Artifact ${recorded.key} checksum mismatch during restore.`);
+            await this.throwIfCancelRequested(restoreId, wroteInto);
+            await beginWrite();
+          };
           try {
             await producer.restore(
               serviceHandle,
@@ -1195,15 +1207,13 @@ export class RestoreOrchestrator {
                   void download.catch((diagnosticFailure) => {
                     observeCaughtError(diagnosticFailure, "platform/engine/modules/backups/restore.orchestrator");
                   });
-                  await this.markDestructive(restoreId, targetLabel);
-                  wroteInto = targetLabel;
-                  // Mark before handing bytes to the producer: a volume helper
-                  // may clear its target before it reads the first byte.
-                  if (!failureLeavesTargetIntact(recorded.payloadKind)) unfinishedTarget = targetLabel;
+                  // A streaming helper may clear its target before reading the first byte.
+                  if (!producer.stagesRestore) await beginWrite();
                   return hasher;
                 },
               },
               {
+                beforeReplace: producer.stagesRestore ? beforeReplace : undefined,
                 clearTarget: recorded.payloadKind === "path"
                   ? typeof recorded.metadata.path === "string" && replacePaths.includes(normalizeBackupPath(recorded.metadata.path))
                   : clearsTarget(recorded.payloadKind, null),
@@ -1230,7 +1240,7 @@ export class RestoreOrchestrator {
           }
           // Null when the producer didn't drain the stream (a pg_restore that
           // stops early, say) — unverifiable, not a mismatch.
-          const actual = digestIfComplete(hasher);
+          const actual = producer.stagesRestore ? null : digestIfComplete(hasher);
           if (expected && actual && actual !== expected) {
             throw new PartialWriteError(
               `Artifact ${recorded.key} was corrupt in transit during apply: expected ` +

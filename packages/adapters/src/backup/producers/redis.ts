@@ -119,6 +119,7 @@ const BGSAVE_WAIT_SECONDS = 300;
 
 class RedisRdbProducerImpl implements BackupProducer {
   readonly kind = "redis_rdb" as const;
+  readonly stagesRestore = true;
 
   detects(service: ServiceHandle): boolean {
     if (!isDbImage(service.image, "redis_rdb")) return false;
@@ -238,7 +239,7 @@ class RedisRdbProducerImpl implements BackupProducer {
     service: ServiceHandle,
     executor: BackupExecutor,
     artifact: ArtifactRef,
-    _opts: RestoreOpts,
+    opts: RestoreOpts,
   ): Promise<void> {
     // Two things have to be true for these bytes to become the live dataset, and
     // neither was checked. Redis reads dump.rdb only at STARTUP, so the write alone
@@ -318,11 +319,14 @@ class RedisRdbProducerImpl implements BackupProducer {
       staging = true;
       const exit = await executor.pipeIntoCommand(service, cmd, body, {
         timeoutMs: payloadSpec("redis_rdb").restoreTimeoutMs,
+        signal: opts.signal,
       });
       if (exit.code !== 0) {
         throw new Error(`redis restore exited ${exit.code}: ${exit.stderr.slice(0, 500)}`);
       }
 
+      await opts.beforeReplace?.();
+      opts.signal?.throwIfAborted();
       replacing = true;
       const result = await probeOutput(
         await executor.execStream(service, [
