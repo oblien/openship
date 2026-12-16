@@ -4,9 +4,6 @@ import { Link } from "@/i18n/Link";
 import { useCopy } from "@/i18n/use-copy";
 import { UI } from "@/lib/pricing";
 
-export const formatPlanCount = (value: number | null | undefined) =>
-  value === undefined ? "Not listed" : value === null ? "No set limit" : value.toLocaleString("en");
-
 type Fact = { label: string; value: string; href?: string };
 
 export function PlanFacts({ facts }: { facts: Fact[] }) {

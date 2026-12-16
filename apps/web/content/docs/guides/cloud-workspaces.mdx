@@ -1,15 +1,15 @@
 ---
-title: Managed Cloud servers
-description: Share one subscribed Docker host across projects, with measured usage and independent billing.
+title: Using an OpenShip Cloud plan
+description: Deploy to a Cloud Space, check how your projects share capacity and review what happens during a plan change.
 ---
 
-Choose a plan and deploy. Openship Cloud creates and manages a server for your
-projects automatically, including Docker and routing through Oblien. You do not
-need to connect SSH credentials or install an edge proxy.
+Choose a plan and deploy. OpenShip provisions a managed server for your Cloud
+Space and handles the host image, Docker and edge routing. You manage your
+projects without setting up SSH or installing a proxy.
 
 ## Deploy to your managed server
 
-New Cloud accounts start with **Production**, a shared Docker server. Complete
+New Cloud accounts start with **Production**, a managed server for your projects. Complete
 checkout in Billing and setup starts after the provider confirms payment. The
 server is selected automatically when it is your only destination. Install a
 catalog app, deploy a repository or upload source files using the normal flow.
@@ -18,16 +18,12 @@ Cloud uses the same Docker engine as self-hosted deployments. Services,
 environments, logs, volumes, backups and rollback artifacts belong to their
 projects. Execution runs inside your managed server; edge routing uses Oblien.
 
-Open **Servers** when you want usage, component health, listening ports, terminal access,
-network settings or operation logs. This is optional administration, not a setup checklist. Cloud
-shows supported capabilities, without SSH setup, edge installation or host
-component maintenance.
+Open **Plans & billing** and select your plan to see its projects, usage and
+activity. See [Cloud controls and server access](/docs/dashboard/servers#can-i-control-the-underlying-server)
+for the difference between a Cloud plan and a connected machine.
 
-You can add another managed server with an independent subscription. Projects
-select it through the same `serverId` used for connected servers. Changing a
-server name does not move its workloads; moving projects requires an explicit
-migration. Provider workspace IDs remain internal provisioning and billing
-identities.
+**Add plan** gives you another destination with its own subscription. Existing
+projects stay where they are until you [migrate them](/docs/guides/server-to-server-migration).
 
 Choose **Docker** for isolated services, catalog apps and Compose stacks.
 Compatible source applications can choose **Direct** to run as a supervised
@@ -58,7 +54,7 @@ use explicitly granted links, but do not inherit the owner's Cloud inventory.
 
 ## Understand capacity and usage
 
-The server page separates **provisioned capacity** from **live usage**. A
+The plan overview separates **provisioned capacity** from **live usage**. A
 100 GB disk is a capacity ceiling, not a claim that your application stores
 100 GB. The disk breakdown measures project containers, named volumes and
 managed bind data, with a separate shared total for images, build cache and
@@ -68,9 +64,9 @@ unknown value instead of substituting reserved capacity.
 CPU and memory settings limit individual containers. They do not reserve
 another machine. New offers let one service use the full purchased CPU and
 memory pool, while all services still compete for the actual host resources.
-The operating system and Docker also use some memory and disk. New managed-server
-offers do not cap project or service counts; their workloads share the server's
-resources. Saved subscription terms remain unchanged. See current offers on the [pricing page](/pricing).
+The operating system and Docker also use memory and disk. Each plan specifies
+how many projects, running services and concurrent builds it supports. Compare
+[current plans](/pricing) or check your saved limits under **Plans & billing**.
 
 Source builds run on the server using measured available CPU and memory.
 An optional build size is an upper limit; automatic sizing uses current
@@ -91,15 +87,15 @@ serial worker setup. Container startup still follows dependency and health check
 Image-only deployments do not reserve a source-build slot, and time spent only
 waiting for downloads after compilation is excluded from source-build duration.
 
-New monthly plans cover the server's CPU, RAM and storage for the full paid
+New monthly and yearly plans cover the server's CPU, RAM and storage for the full paid
 period. Applications and builds share that capacity without a second compute-credit
 allowance. Older metered subscriptions keep their saved terms until you explicitly
 change plans. Optional managed proxy transfer and backups are separate from
-monthly compute. See [Cloud billing](/docs/guides/billing).
+the compute subscription. See [Cloud billing](/docs/guides/billing).
 
 ## Upgrade and recover
 
-1. Open Billing for the server and choose **Change plan**.
+1. Select the plan in **Plans & billing** and choose **Change plan**.
 2. Review the provider's amount due now, effective date, resource changes and
    affected projects, then confirm the restart.
 3. Complete any payment. Pure capacity upgrades apply after payment; resource
@@ -110,7 +106,7 @@ monthly compute. See [Cloud billing](/docs/guides/billing).
 
 Allow for downtime during a host resize. Intentionally stopped services stay
 stopped. A failed operation retains its logs, reason and recovery checkpoint;
-retry it from the server page. Disk capacity cannot be shrunk in place.
+retry it from **Activity**. Disk capacity cannot be shrunk in place.
 Moving to a smaller disk requires a separate data migration.
 
 Provisioning and resize operations survive an API restart. Transient failures
@@ -127,17 +123,14 @@ automatically to clear the lock.
 
 ## Terminal and networking
 
-Docker servers expose a host terminal through the same authenticated terminal
-interface as connected servers. Oblien allows one host terminal socket per
-server; a second session is refused until the existing session closes. Service
-terminals use Docker and remain independent. Terminal activity has idle and
-maximum-lifetime limits.
+Use a service terminal for work inside a running container. Configure public
+ports and domains in the project’s routing settings. These actions target that
+application.
 
-The **Networking** tab controls outbound internet access through Oblien. The
-confirmation explains that disabling it affects downloads, builds and external
-integrations for all projects. Published ports and domains stay in each project's
-routing settings, so a server setting cannot overwrite their rules. Provider
-private-link and edge configuration is managed automatically.
+For host-wide work, check the capabilities and permissions described in the
+[server API](/docs/api/servers#managed-cloud-servers) and [terminal API](/docs/api/terminal).
+For example, disabling outbound internet can interrupt builds and external
+integrations for every project sharing the plan.
 
 ## Delete safely
 
@@ -146,11 +139,9 @@ preserves the server and its other projects. The normal project deletion
 choice still controls whether persistent volumes are removed. An application
 rollback reuses project artifacts; it never restores or deletes the whole host.
 
-Removing projects does not cancel a server's subscription. Open the server's
-**Manage subscription** link (also available in its deletion confirmation), then
-choose **Cancel subscription → Stop renewal** in Billing. The confirmed end date
-shows when the paid period finishes; no server or project data is deleted by
-stopping renewal.
+Removing projects leaves the subscription active. To stop renewal, open
+**Plans & billing**, choose your plan, then open **Payments & invoices**.
+Review the paid-through date before confirming cancellation.
 
 To delete a server, first remove or migrate its projects and wait for its
 subscription to end. Deletion is blocked while a paid period or unresolved checkout
