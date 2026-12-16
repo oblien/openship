@@ -203,7 +203,7 @@
     "mgoivbq": "ローカルまたはリモートのサーバーで Docker デプロイを準備完了とする前に、再起動の繰り返しを検出します。",
     "m1fyr72v": "Git、コンテナイメージ、Compose、静的サイト、ワーカー、サーバーレス関数。",
     "myx22o1": "OpenShip Cloud や自社サーバーでアプリとデータベースを運用。",
-    "m1mifi9c": "AWS、Cloudflare、Azure、Google Cloud、Oblien と連携。",
+    "mbb30f3": "AWS、Cloudflare、Azure、Google Cloud と連携。",
     "mjol3k6": "ファイルひとつで AWS に公開。",
     "mvs551n": "Docker Compose ファイルから ECS サービス、ワーカー、定期ジョブを作成。デプロイ前にリソースと月額費用の見積もりを確認できます。",
     "mwajpn6": "Lambda や EC2 でアプリを実行したり、S3 と CloudFront で静的サイトを公開したりできます。",

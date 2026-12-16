@@ -203,7 +203,7 @@
     "mgoivbq": "Détectez les redémarrages en boucle avant de déclarer prêt un déploiement Docker sur un serveur local ou distant.",
     "m1fyr72v": "Git, images de conteneurs, Compose, sites statiques, workers et fonctions sans serveur.",
     "myx22o1": "Exécutez vos applications et bases de données sur OpenShip Cloud ou vos serveurs.",
-    "m1mifi9c": "Connectez AWS, Cloudflare, Azure, Google Cloud ou Oblien.",
+    "mbb30f3": "Connectez AWS, Cloudflare, Azure ou Google Cloud.",
     "mjol3k6": "Un seul fichier pour déployer sur AWS.",
     "mvs551n": "Transformez un fichier Docker Compose en services ECS, workers et tâches planifiées. Vérifiez les ressources et le coût mensuel estimé avant le déploiement.",
     "mwajpn6": "Exécutez vos applications sur Lambda ou EC2, ou publiez des sites statiques avec S3 et CloudFront.",

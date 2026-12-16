@@ -20,7 +20,7 @@ function DeploymentPreview() {
   const copy = useCopy();
   const branches = [
     { name: "main", label: copy("Production"), url: "storefront.example.com" },
-    { name: "new-cart", label: copy("Preview"), url: "new-cart.storefront.example.com" },
+    { name: "dev", label: copy("Preview"), url: "dev.storefront.example.com" },
   ];
   const steps = [
     {

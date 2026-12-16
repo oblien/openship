@@ -203,7 +203,7 @@
     "mgoivbq": "在将本地或远程服务器上的 Docker 部署标记为就绪之前，检查是否出现循环重启。",
     "m1fyr72v": "Git、容器镜像、Compose、静态网站、后台任务和无服务器函数。",
     "myx22o1": "在 OpenShip Cloud 或自己的服务器上运行应用和数据库。",
-    "m1mifi9c": "连接 AWS、Cloudflare、Azure、Google Cloud 或 Oblien。",
+    "mbb30f3": "连接 AWS、Cloudflare、Azure 或 Google Cloud。",
     "mjol3k6": "一个文件，部署到 AWS。",
     "mvs551n": "用 Docker Compose 文件创建 ECS 服务、后台进程和定时任务。部署前即可查看资源清单和预估月费。",
     "mwajpn6": "在 Lambda 或 EC2 上运行应用，或用 S3 和 CloudFront 发布静态网站。",

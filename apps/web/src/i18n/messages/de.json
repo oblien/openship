@@ -203,7 +203,7 @@
     "mgoivbq": "Erkenne Neustartschleifen, bevor ein Docker-Deployment auf einem lokalen oder entfernten Server als bereit gilt.",
     "m1fyr72v": "Git, Container-Images, Compose, statische Websites, Worker und serverlose Funktionen.",
     "myx22o1": "Betreibe Apps und Datenbanken in der OpenShip Cloud oder auf eigenen Servern.",
-    "m1mifi9c": "Verbinde AWS, Cloudflare, Azure, Google Cloud oder Oblien.",
+    "mbb30f3": "Verbinde AWS, Cloudflare, Azure oder Google Cloud.",
     "mjol3k6": "Mit einer Datei auf AWS starten.",
     "mvs551n": "Erstelle aus einer Docker-Compose-Datei ECS-Dienste, Worker und geplante Jobs. Prüfe vor dem Deployment die Ressourcen und die geschätzten monatlichen Kosten.",
     "mwajpn6": "Betreibe Apps auf Lambda oder EC2 oder veröffentliche statische Websites mit S3 und CloudFront.",
