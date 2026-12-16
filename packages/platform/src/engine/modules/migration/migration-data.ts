@@ -68,6 +68,14 @@ export async function resolveMigrationDataItem(input: {
     dst: { exec: input.targetExecutor, handle: targetHandle, sourceId: destination.id } };
 }
 
+/** Directory identity for equality and ancestor checks. posix.normalize keeps a
+ * trailing slash, so `/out/` must match `/out` here. The transfer still writes
+ * the destination string the caller reviewed. */
+function canonicalDestination(dest: string): string {
+  const path = posix.normalize(dest);
+  return path.length > 1 && path.endsWith("/") ? path.slice(0, -1) : path;
+}
+
 /** Both transports use this plan: live mounts, one physical writer, explicit
  * conflict decisions, and the same paths that the target deployment mounts. */
 export async function planMigrationData(input: {
@@ -136,16 +144,18 @@ export async function planMigrationData(input: {
   const unique = new Map<string, typeof candidates[number]>();
   for (const candidate of candidates) {
     const { item } = candidate;
-    const key = `${item.kind === "volume" ? "volume" : "path"}:${posix.normalize(item.dest)}`;
+    const identity = item.kind === "volume" ? item.dest : canonicalDestination(item.dest);
+    const key = `${item.kind === "volume" ? "volume" : "path"}:${identity}`;
     const previous = unique.get(key);
     if (previous && (previous.item.source !== item.source || previous.action !== candidate.action))
       throw new Error(`Two different transfers write to ${item.dest}; choose separate destinations`);
     if (!previous) unique.set(key, candidate);
   }
-  // Overlapping directory destinations are concurrent writers too.
+  // Overlapping directory destinations are concurrent writers too. Compare
+  // canonical directories before any later probe, stop, or copy.
   const paths = [...unique.values()].filter(({ item }) => item.kind !== "volume");
   for (const [index, { item }] of paths.entries()) for (const { item: other } of paths.slice(index + 1)) {
-    const a = posix.normalize(item.dest), b = posix.normalize(other.dest);
+    const a = canonicalDestination(item.dest), b = canonicalDestination(other.dest);
     if (a.startsWith(`${b}/`) || b.startsWith(`${a}/`))
       throw new Error(`Overlapping destinations ${a} and ${b}; import each directory only once`);
   }
