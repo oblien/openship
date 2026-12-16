@@ -176,7 +176,7 @@ async function pruneCurrentPolicy(policy: BackupPolicy): Promise<PruneOutcome> {
   // single group, so their behavior is unchanged.
   const groups = new Map<string, BackupRun[]>();
   for (const run of candidates) {
-    const key = `${run.sourceKind}:${run.serviceId ?? run.mailServerId ?? "__project__"}`;
+    const key = retentionGroupKey(run);
     const arr = groups.get(key);
     if (arr) arr.push(run);
     else groups.set(key, [run]);
@@ -290,4 +290,29 @@ async function pruneCurrentPolicy(policy: BackupPolicy): Promise<PruneOutcome> {
     }
   }
   return { dropped, deferred, skipped: dropped === 0 ? unavailable : null };
+}
+
+/**
+ * The retainCount bucket a run competes in — one per source identity.
+ *
+ * Live rows group by their service or mail-server id, as before. An orphaned
+ * service run has no id left — deleting the service row sets `service_id` NULL
+ * (`ON DELETE set null`) — and the old fallback dropped it into the shared
+ * "__project__" bucket, where every dead service's history pooled together and
+ * evicted each other's backups, including a service's only restore point.
+ *
+ * The per-service identity that survives the row's deletion is the service name
+ * recorded in the run's own `objectKeyPrefix`: the layout is
+ * `…/<serviceName>/<runId>` at any prefix depth (older runs still carry a
+ * duplicated destination prefix), so the name is always the segment before the
+ * last. A run with no usable prefix gets a group of its own — a shared fallback
+ * would recreate the pooling bug for exactly the runs we know least about.
+ */
+function retentionGroupKey(run: BackupRun): string {
+  if (run.sourceKind === "service" && !run.serviceId) {
+    const segments = (run.objectKeyPrefix ?? "").split("/").filter(Boolean);
+    const serviceName = segments.length >= 2 ? segments[segments.length - 2] : null;
+    return serviceName ? `service:name:${serviceName}` : `service:run:${run.id}`;
+  }
+  return `${run.sourceKind}:${run.serviceId ?? run.mailServerId ?? "__project__"}`;
 }
