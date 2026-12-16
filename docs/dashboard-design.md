@@ -880,9 +880,11 @@ check retryable before starting the move.
   and age. Grid, list and filters share the same destination labels and provider logos.
   Keep the server name for a provider-backed VM and use the generic server icon when
   the provider is unknown.
-  For the main project icon, preserve explicit artwork and framework marks. Give
-  generic glyphs a soft tint seeded from the project ID so the grid and list agree.
-  Keep generic project icons neutral in the home overview.
+  Preserve uploaded icons, catalog logos and recognized framework marks. Use the
+  shared `ProjectIllustration` SVGs for the remaining projects across grid, list,
+  home and deployment history. Stacked panels represent services and a single
+  code window represents an app. Keep the original neutral tile and let the
+  illustration inherit the theme's foreground color.
   Below the project name and domain, group Services, Deployments and Logs as text links.
   Show counts and versions inline. Keep shortcut labels visible at all card widths.
   Drafts link to their saved setup and topology. Show deployment history and logs once

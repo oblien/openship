@@ -20,7 +20,6 @@ import { getHostingLabel } from "./project-hosting";
 
 interface Props {
   project: Project;
-  iconTone?: "neutral" | "tinted";
   /** Show an "update available" badge from the update scan. */
   updateAvailable?: boolean;
   /** Called after a draft app is deleted from its card menu, so the list can
@@ -28,7 +27,7 @@ interface Props {
   onChanged?: () => void;
 }
 
-const ProjectCard: React.FC<Props> = ({ project, iconTone = "tinted", updateAvailable, onChanged }) => {
+const ProjectCard: React.FC<Props> = ({ project, updateAvailable, onChanged }) => {
   const { t } = useI18n();
   const { showModal, hideModal } = useModal();
   const { showToast } = useToast();
@@ -85,7 +84,7 @@ const ProjectCard: React.FC<Props> = ({ project, iconTone = "tinted", updateAvai
 
       <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 px-4 py-3.5 @xl/project-row:flex @xl/project-row:gap-4 @xl/project-row:px-5">
         <div className="w-10 h-10 rounded-xl bg-muted/60 flex items-center justify-center shrink-0 group-hover:bg-muted transition-colors overflow-hidden">
-          <ProjectIcon project={project} appTemplateId={appTemplateId} fallbackSeed={iconTone === "tinted" ? project.id : undefined} />
+          <ProjectIcon project={project} appTemplateId={appTemplateId} />
         </div>
 
         {/* Name + domain */}
