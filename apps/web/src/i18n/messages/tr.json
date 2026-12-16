@@ -4,6 +4,9 @@
     "description": "Tek bir açık kaynak platformuyla uygulama ve veritabanlarını AWS, Azure, Google Cloud, Cloudflare, Oblien, OpenShip Cloud veya kendi sunucularınıza dağıtın."
   },
   "Copy": {
+    "m1hll2zf": "Bulut rehberleri",
+    "m1v8k8ht": "Bulut barındırma ve dağıtım rehberleri",
+    "m8k2ma6": "Barındırma modelinizi seçin, geçişi planlayın ve uygulamalarınızı üretimde çalıştırın. OpenShip ekibinden uygulamalı rehberler ve mühendislik yazıları.",
     "mjdtbc6": "Cloud Hobby, ek ücret olmadan {mailboxes, number} posta kutusu ve ayda {sends, number} gönderim içerir.",
     "m1apo8pm": "Alan adınızla e-posta gönderip almak için ayrı bir e-posta sağlayıcısı bağlayın.",
     "mgwmb24": "Web uygulamanızı, API’nizi ve arka plan işleminizi tek bir Cloud planında çalıştırın.",

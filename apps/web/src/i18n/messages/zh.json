@@ -4,6 +4,9 @@
     "description": "用一个开源平台将应用和数据库部署到 AWS、Azure、Google Cloud、Cloudflare、Oblien、OpenShip Cloud 或自己的服务器。"
   },
   "Copy": {
+    "m1hll2zf": "云服务指南",
+    "m1v8k8ht": "云托管与部署指南",
+    "m8k2ma6": "选择托管方式，规划迁移，在生产环境中运行应用。阅读 OpenShip 团队的实用指南和工程笔记。",
     "mjdtbc6": "Cloud Hobby 包含 {mailboxes, number} 个邮箱和每月 {sends, number} 次发送额度，无需额外付费。",
     "m1apo8pm": "如需使用自己的域名收发邮件，请另外接入邮件服务商。",
     "mgwmb24": "一个 Cloud 套餐即可运行 Web 应用、API 和后台任务。",

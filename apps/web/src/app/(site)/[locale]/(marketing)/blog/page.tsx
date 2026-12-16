@@ -2,27 +2,30 @@ import { getLocale } from "next-intl/server";
 import { localizedMetadata } from "@/i18n/metadata";
 
 import { getCopy } from "@/i18n/copy-server";
-import { reportCaughtError } from "@repo/core/diagnostics";
+import { FeatureIllustration } from "@repo/ui/illustrations";
 import { Link } from "@/i18n/Link";
-import { blogSource, type BlogFrontmatter } from "@/lib/source";
+import {
+  articleIllustrations,
+  blogDate,
+  blogAlternates,
+  blogPosting,
+  blogPosts,
+  type BlogPost,
+} from "@/lib/blog";
+import { SITE_URL } from "@/lib/sitemap-builder";
+import { localizedHref } from "@/i18n/routing";
+import { StructuredData } from "@/components/marketing/structured-data";
+import { Icon } from "@repo/ui/icons";
 import type { Metadata, ResolvingMetadata } from "next";
 import { inheritSocialImages } from "@/lib/social-metadata";
 
-const SITE_URL = "https://openship.io";
-
-type RPage = { url: string; data: BlogFrontmatter };
 type SearchParams = Promise<{ category?: string | string[] }>;
 
 function selectedCategory(value: string | string[] | undefined): string {
   return (Array.isArray(value) ? value[0] : value)?.toLowerCase() || "all";
 }
 
-function getPages(locale: string): RPage[] {
-  return blogSource.getPages(locale) as unknown as RPage[];
-}
-
-function getCategories(locale: string) {
-  const pages = getPages(locale);
+function getCategories(pages: BlogPost[]) {
   const set = new Set<string>();
   pages.forEach((p) => {
     if (p.data?.category) set.add(p.data.category);
@@ -33,59 +36,38 @@ function getCategories(locale: string) {
   ];
 }
 
-function formatDate(raw: string, locale: string): string {
-  try {
-    return new Date(raw).toLocaleDateString(locale, {
-      month: "short",
-      day: "numeric",
-      year: "numeric",
-    });
-  } catch (error) {
-    reportCaughtError(error, "web/app/(site)/blog/page");
-    return raw;
-  }
-}
+const title = "Cloud hosting and deployment guides";
+const description =
+  "Choose a hosting model, plan a migration and run your apps in production. Practical guides and engineering notes from OpenShip.";
+const guides = [
+  { label: "Self-hosting", href: "/docs/cloud/hosting-options", icon: "server" },
+  { label: "Docker Compose deployments", href: "/docs/cloud/compose-healthchecks", icon: "layers" },
+  { label: "Migrations", href: "/docs/cloud/dns-cutover", icon: "migration" },
+] as const;
 
 export async function generateMetadata(
-  {
-    searchParams,
-  }: {
-    searchParams: SearchParams;
-  },
+  _props: unknown,
   parent: ResolvingMetadata,
 ): Promise<Metadata> {
-  const search = await searchParams;
-  const category = selectedCategory(search.category);
-
-  const pageTitle =
-    category && category !== "all"
-      ? `${category.charAt(0).toUpperCase() + category.slice(1)} Blog`
-      : "Blog";
-  const socialTitle = `${pageTitle} - OpenShip`;
-
-  const pageDescription =
-    category && category !== "all"
-      ? `Browse ${category} articles, guides, and updates from the OpenShip team`
-      : "Engineering deep-dives, product updates, and guides from the OpenShip team.";
+  const locale = await getLocale();
+  const socialTitle = `${title} - OpenShip`;
 
   const metadata: Metadata = {
-    title: pageTitle,
-    description: pageDescription,
+    title,
+    description,
     openGraph: {
       title: socialTitle,
-      description: pageDescription,
-      url: `${SITE_URL}/blog${category && category !== "all" ? `?category=${encodeURIComponent(category)}` : ""}`,
+      description,
+      url: localizedHref("/blog", locale),
       siteName: "OpenShip",
       type: "website",
     },
     twitter: {
       card: "summary_large_image",
       title: socialTitle,
-      description: pageDescription,
+      description,
     },
-    alternates: {
-      canonical: `${SITE_URL}/blog`,
-    },
+    alternates: blogAlternates("/blog", locale),
   };
   return localizedMetadata(await inheritSocialImages(metadata, parent));
 }
@@ -94,65 +76,54 @@ export default async function BlogPage({ searchParams }: { searchParams: SearchP
   const copy = await getCopy();
   const locale = await getLocale();
 
-  const search = await searchParams;
-  const category = selectedCategory(search.category);
-
-  let pages = getPages(locale);
-  const categories = getCategories(locale);
-
-  if (category !== "all") {
-    pages = pages.filter((p) => (p.data?.category?.toLowerCase() || "") === category.toLowerCase());
-  }
-
-  pages.sort((a, b) => {
-    const da = a.data.date ?? "";
-    const db = b.data.date ?? "";
-    return db.localeCompare(da);
-  });
+  const all = blogPosts(locale);
+  const categories = getCategories(all);
+  const requested = selectedCategory((await searchParams).category);
+  const category = categories.find(({ slug }) => slug === requested)?.slug ?? "all";
+  const pages =
+    category === "all" ? all : all.filter((post) => post.data.category?.toLowerCase() === category);
 
   const featured = pages[0] || null;
   const rest = pages.slice(1);
+  const illustration = featured && articleIllustrations[featured.slugs[0]];
 
   const blogStructuredData = {
     "@context": "https://schema.org",
     "@type": "Blog",
     name: copy("OpenShip Blog"),
-    description: copy("Engineering deep-dives, product updates, and guides from the OpenShip team"),
-    url: `${SITE_URL}/blog`,
-    publisher: {
-      "@type": "Organization",
-      name: "OpenShip",
-    },
-    blogPost: pages.slice(0, 10).map((page) => ({
-      "@type": "BlogPosting",
-      headline: page.data.title,
-      description: page.data.description,
-      url: `${SITE_URL}${page.url}`,
-      datePublished: page.data.date,
-      author: { "@type": "Person", name: page.data.author || "OpenShip Team" },
-    })),
+    description: copy(description),
+    url: SITE_URL + localizedHref("/blog", locale),
+    inLanguage: locale,
+    publisher: { "@id": SITE_URL + "/#organization" },
+    blogPost: pages.map((page) => blogPosting(page, locale)),
   };
 
   return (
     <>
-      <script
-        type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(blogStructuredData) }}
-      />
+      <StructuredData data={blogStructuredData} />
 
       <main className="res-main">
         <section className="res-hero">
-          <span className="res-eyebrow">{copy("The OpenShip blog")}</span>
-          <h1 className="res-title">{copy("Notes from the build.")}</h1>
-          <p className="res-sub">
-            {copy(
-              "Engineering deep-dives, product updates, and guides from the OpenShip team - straight from the source.",
-            )}
-          </p>
-          <Link href="/blog/rss.xml" className="res-feed">
-            {copy("Follow via RSS ")}
-            <span aria-hidden="true">↗</span>
-          </Link>
+          <div>
+            <span className="res-eyebrow">{copy("The OpenShip blog")}</span>
+            <h1 className="res-title">{copy(title)}</h1>
+            <p className="res-sub">{copy(description)}</p>
+            <Link href="/blog/rss.xml" prefetch={false} className="res-feed">
+              {copy("Follow via RSS ")}
+              <Icon name="arrow-up-right" size={16} />
+            </Link>
+          </div>
+          <nav className="res-guides" aria-label={copy("Cloud guides")}>
+            <Link href="/docs/cloud">
+              {copy("Cloud guides")} <Icon name="arrow-up-right" size={17} />
+            </Link>
+            {guides.map((guide) => (
+              <Link key={guide.href} href={guide.href}>
+                <Icon name={guide.icon} size={17} />
+                {copy(guide.label)}
+              </Link>
+            ))}
+          </nav>
         </section>
 
         <nav className="res-tabs" aria-label={copy("Categories")}>
@@ -176,26 +147,33 @@ export default async function BlogPage({ searchParams }: { searchParams: SearchP
 
         {featured && (
           <Link href={featured.url} className="res-featured">
-            <div className="res-featured-flag">{copy("Featured")}</div>
-            <span className="res-featured-tag">{featured.data.category || "Post"}</span>
-            <h2 className="res-featured-title">{copy(featured.data.title)}</h2>
-            {featured.data.description && (
-              <p className="res-featured-desc">{copy(featured.data.description)}</p>
-            )}
-            <div className="res-featured-meta">
-              <div className="res-avatar" aria-hidden="true">
-                {(featured.data.author || "O")[0].toUpperCase()}
+            <div>
+              <div className="res-featured-row">
+                <div className="res-featured-flag">{copy("Featured")}</div>
+                <span className="res-featured-tag">{copy(featured.data.category || "Post")}</span>
               </div>
-              <span className="res-meta-name">{featured.data.author || "OpenShip Team"}</span>
-              {featured.data.date && (
-                <>
-                  <span className="res-meta-dot" aria-hidden="true" />
-                  <time dateTime={featured.data.date}>
-                    {formatDate(featured.data.date, locale)}
-                  </time>
-                </>
+              <h2 className="res-featured-title">{copy(featured.data.title)}</h2>
+              {featured.data.description && (
+                <p className="res-featured-desc">{copy(featured.data.description)}</p>
               )}
+              <div className="res-featured-meta">
+                <div className="res-avatar" aria-hidden="true">
+                  {(featured.data.author || "O")[0].toUpperCase()}
+                </div>
+                <span className="res-meta-name">{featured.data.author || "OpenShip Team"}</span>
+                {featured.data.date && (
+                  <>
+                    <span className="res-meta-dot" aria-hidden="true" />
+                    <time dateTime={featured.data.date}>
+                      {blogDate(featured.data.date, locale)}
+                    </time>
+                  </>
+                )}
+              </div>
             </div>
+            {illustration && (
+              <FeatureIllustration name={illustration} className="res-featured-art" />
+            )}
           </Link>
         )}
 
@@ -204,14 +182,14 @@ export default async function BlogPage({ searchParams }: { searchParams: SearchP
             {rest.map((post) => (
               <Link key={post.url} href={post.url} className="res-card">
                 <div className="res-card-top">
-                  <span className="res-card-tag">{post.data.category || "Post"}</span>
+                  <span className="res-card-tag">{copy(post.data.category || "Post")}</span>
                   {post.data.date && (
                     <time className="res-card-date" dateTime={post.data.date}>
-                      {formatDate(post.data.date, locale)}
+                      {blogDate(post.data.date, locale)}
                     </time>
                   )}
                 </div>
-                <h3 className="res-card-title">{copy(post.data.title)}</h3>
+                <h2 className="res-card-title">{copy(post.data.title)}</h2>
                 {post.data.description && (
                   <p className="res-card-desc">{copy(post.data.description)}</p>
                 )}

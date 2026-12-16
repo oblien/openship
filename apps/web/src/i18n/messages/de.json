@@ -4,6 +4,9 @@
     "description": "Apps und Datenbanken auf AWS, Azure, Google Cloud, Cloudflare, Oblien, OpenShip Cloud oder eigenen Servern bereitstellen – mit einer Open-Source-Plattform."
   },
   "Copy": {
+    "m1hll2zf": "Cloud-Leitfäden",
+    "m1v8k8ht": "Cloud-Hosting und Deployment in der Praxis",
+    "m8k2ma6": "Ein Hosting-Modell auswählen, einen Umzug planen und Anwendungen im Produktivbetrieb betreuen. Anleitungen und technische Beiträge von OpenShip.",
     "mjdtbc6": "Cloud Hobby umfasst {mailboxes, number} Postfächer und {sends, number} E-Mail-Sendungen pro Monat ohne Aufpreis.",
     "m1apo8pm": "Verbinde einen separaten E-Mail-Anbieter, um über deine Domain E-Mails zu senden und zu empfangen.",
     "mgwmb24": "Betreibe Web-App, API und Worker mit einem einzigen Cloud-Tarif.",

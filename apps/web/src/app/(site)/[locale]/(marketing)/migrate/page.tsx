@@ -1,3 +1,4 @@
+import { BreadcrumbData } from "@/components/marketing/structured-data";
 import { getLocale } from "next-intl/server";
 import { localizedMetadata } from "@/i18n/metadata";
 
@@ -43,9 +44,8 @@ const pageMetadata: Metadata = {
 };
 
 export default async function MigratePage() {
-  const copy = await getCopy();
-
-  const from = cloudFrom(await getCloudPricing(await getLocale()));
+  const [locale, copy] = await Promise.all([getLocale(), getCopy()]);
+  const from = cloudFrom(await getCloudPricing(locale));
   return (
     <>
       <Navbar />
@@ -188,23 +188,12 @@ export default async function MigratePage() {
         </div>
         <Comparison />
       </main>
-      <script
-        type="application/ld+json"
-        dangerouslySetInnerHTML={{
-          __html: JSON.stringify({
-            "@context": "https://schema.org",
-            "@type": "BreadcrumbList",
-            itemListElement: [
-              { "@type": "ListItem", position: 1, name: "Home", item: "https://openship.io" },
-              {
-                "@type": "ListItem",
-                position: 2,
-                name: "Migrate",
-                item: "https://openship.io/migrate",
-              },
-            ],
-          }),
-        }}
+      <BreadcrumbData
+        locale={locale}
+        items={[
+          [copy("Home"), "/"],
+          [copy("Migrate"), "/migrate"],
+        ]}
       />
       <Footer />
     </>

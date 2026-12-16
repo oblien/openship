@@ -1,3 +1,7 @@
+import { BreadcrumbData, StructuredData } from "@/components/marketing/structured-data";
+import { getLocale } from "next-intl/server";
+import { localizedHref } from "@/i18n/routing";
+import { SITE_URL } from "@/lib/sitemap-builder";
 import { localizedMetadata } from "@/i18n/metadata";
 
 import { getCopy } from "@/i18n/copy-server";
@@ -62,21 +66,28 @@ export default async function AppPage({ params }: { params: Promise<{ id: string
   const cloud = app.kind === "template" && app.supportsCloud;
   const installUrl = deployLinkHref({ kind: "app", appId: app.id });
   const article = app.article ? renderAppArticle(app.article) : null;
+  const locale = await getLocale();
+  const href = `/apps/${app.id}`;
   const schema = {
     "@context": "https://schema.org",
     "@type": "SoftwareApplication",
     name: app.name,
     description: app.description,
-    url: `https://openship.io/apps/${app.id}`,
+    url: SITE_URL + localizedHref(href, locale),
+    inLanguage: locale,
     applicationCategory: APP_CATEGORY_LABELS[app.category],
     operatingSystem: "Linux",
   };
 
   return (
     <main className="site-container marketing-page marketplace-main marketplace-detail">
-      <script
-        type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(schema).replace(/</g, "\\u003c") }}
+      <StructuredData data={schema} />
+      <BreadcrumbData
+        locale={locale}
+        items={[
+          [copy("Apps"), "/apps"],
+          [app.name, href],
+        ]}
       />
       <Link href="/apps" className="marketplace-back">
         <Icon name="arrow-left" size={16} /> {copy(" All apps")}

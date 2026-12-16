@@ -1,0 +1,47 @@
+---
+title: Fix a 502 Bad Gateway after a Docker deployment
+description: Find the failing hop between a custom domain, the edge proxy and a Docker service. Check the route, listener and logs before rebuilding.
+---
+
+A 502 means a gateway could not get a usable response from its upstream. First identify which gateway answered. A CDN, an external proxy and the OpenShip edge can each be in the request path. Rebuilding the same image rarely explains which hop failed.
+
+## Trace one request
+
+Use a known, read-only path. Replace the hostname below with one you operate. Record the UTC time, response code and any request ID. Keep cookies and authentication headers out of shared logs.
+
+```sh
+date -u
+curl --silent --show-error --max-time 10 --output /dev/null \
+  --write-out 'status=%{http_code} remote=%{remote_ip} time=%{time_total}\n' \
+  https://app.example.com/health
+```
+
+Open the project's [request and runtime logs](/docs/guides/logs-monitoring) for that minute. Find the deployment currently serving traffic. A successful build in the history can belong to a revision that never took traffic.
+
+<DocsScreenshot name="route" alt="Custom domain shop.example.com with exposed port 3000 and an A record in OpenShip" caption="Check the hostname and its target service together, especially when one project runs several services." />
+
+## Match the evidence to the next check
+
+| Evidence | Check |
+| --- | --- |
+| The client fails DNS lookup or TLS negotiation | [Verify DNS and the certificate](/docs/troubleshooting/domains-ssl) before debugging the app. |
+| A CDN reports 502 and the origin sees no request | Check the CDN's origin hostname, port and protocol. Verify whether request logs are enabled. |
+| The proxy reports connection refused | Confirm the target service is running, its listener is reachable and the route uses the right port. |
+| The connection resets mid-request | Compare the timestamp with process exits, restarts and [memory pressure](/docs/cloud/size-a-server). |
+| One URL fails while another works | Compare route prefixes, path handling and the application logs for that handler. |
+
+## Check the port from inside the service
+
+For a Node.js service with a known health endpoint, open its terminal and test its **container** port. Replace 3000 and the path as needed. This example requires Node.js 18 or later.
+
+```sh
+node -e "fetch('http://127.0.0.1:3000/health', {signal: AbortSignal.timeout(5000)}).then(r => console.log(r.status)).catch(e => { console.error(e.message); process.exitCode = 1 })"
+```
+
+A response proves the process is reachable over loopback. Other containers still need a listener reachable on the container network. Check the startup log for a bind address such as `0.0.0.0:3000`. In **Domains & Routes**, map the domain to the intended service and its container port. A Docker host mapping such as `20012:3000` still uses 3000 inside the container.
+
+## Recover and verify
+
+If the service never started, inspect [dependency readiness](/docs/cloud/compose-healthchecks) and missing variables. If the app works and a deployment reported a route warning, correct the mapping and retry routing. On external ingress, check the proxy you operate as well.
+
+Repeat the original request through the public hostname. Check the response body matches the intended version and test one real read path that uses the database. If a new revision keeps failing, check [rollback compatibility](/docs/guides/rollback-redeploy) before switching versions. A schema change can make the old code unsafe to run.

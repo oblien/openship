@@ -1,0 +1,32 @@
+---
+title: "O Docker concluiu o build. Por que minha API não iniciou?"
+description: "Um teste com PostgreSQL e Redis mostra a diferença entre uma imagem pronta, um contêiner em execução e uma dependência disponível."
+date: "2026-12-16"
+category: "Guide"
+author: "OpenShip Team"
+---
+
+A última linha verde do log pode pertencer a outro serviço. Se a próxima linha diz que a API foi ignorada porque falta uma verificação de integridade no Redis, refazer o build da API gera outra imagem com o mesmo problema.
+
+## Três eventos em um log
+
+A imagem fica pronta quando o Docker consegue criar um contêiner a partir dela. O contêiner entra em execução quando seu processo começa. A condição `service_healthy` exige que a verificação configurada tenha sucesso. Baixar o Redis e compilar a API em paralelo só altera o momento em que as imagens ficam disponíveis.
+
+## Um teste que você pode repetir
+
+Executamos o [exemplo do Compose](/docs/cloud/compose-healthchecks) com PostgreSQL 17, Redis 7 e um cliente SQL temporário que dependia dos dois serviços. Nenhuma porta foi publicada no host.
+
+```text
+redis   healthy
+db      healthy
+probe   SELECT 1 → 1
+probe   exit 0
+```
+
+Essa foi a sequência resumida. O Redis e o PostgreSQL podem terminar em qualquer ordem. O cliente esperou pelos dois e saiu com código zero após sua única consulta. Se a API encerrasse nesse ponto, seria preciso investigar.
+
+## O que o teste mostrou?
+
+O cliente conseguiu acessar o PostgreSQL pela rede privada e se autenticar. Ainda precisamos verificar as permissões do usuário real, a existência das tabelas e o processamento de uma tarefa do Redis pelo worker.
+
+Anote a **primeira dependência citada no erro**. Compare a verificação ativa no contêiner com a [configuração do Compose importada pelo OpenShip](/docs/guides/compose-multi-service). Quando a API iniciar, teste uma rota de leitura. Se a URL pública continuar falhando, [acompanhe a requisição pelo proxy](/docs/cloud/diagnose-502).

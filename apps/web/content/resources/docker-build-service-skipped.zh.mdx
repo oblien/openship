@@ -1,0 +1,32 @@
+---
+title: "Docker 已经构建成功，为什么 API 还没启动？"
+description: "用 PostgreSQL 和 Redis 做一次实验，区分镜像构建完成、容器运行和依赖服务就绪这三个阶段。"
+date: "2026-12-16"
+category: "Guide"
+author: "OpenShip Team"
+---
+
+构建日志中最后一条绿色提示可能来自另一个服务。如果下一行显示 Redis 缺少健康检查，导致 API 被跳过，那么重新构建 API 只会得到一个新镜像，问题依然存在。
+
+## 一份日志，三个阶段
+
+Docker 可以用镜像创建容器时，镜像就准备好了。容器中的进程启动后，容器进入运行状态。依赖服务还必须通过配置好的健康检查，才能满足 `service_healthy`。并行拉取 Redis 和构建 API 只会改变镜像准备好的时间。
+
+## 亲自做一次实验
+
+我们使用 PostgreSQL 17、Redis 7 和一个同时依赖两者的临时 SQL 客户端运行了 [Compose 示例](/docs/cloud/compose-healthchecks)，没有向宿主机发布任何端口。
+
+```text
+redis   healthy
+db      healthy
+probe   SELECT 1 → 1
+probe   exit 0
+```
+
+以上是实测过程的摘要。Redis 和 PostgreSQL 谁先就绪都可以，关键是客户端等到了两个服务都通过检查。它只需执行一次查询，所以正常退出，退出码为零。如果 API 此时退出，就需要进一步排查。
+
+## 实验能说明什么？
+
+查询结果说明客户端能通过私有网络连接 PostgreSQL 并通过身份验证。实际用户的权限、数据表是否存在，以及工作进程能否处理 Redis 任务，都需要单独验证。
+
+记下错误中**最先提到的依赖服务**，将容器实际执行的检查与 [OpenShip 导入的 Compose 配置](/docs/guides/compose-multi-service)对照。API 启动后，请求一个只读接口。如果公网地址仍然报错，可以[沿代理链路追踪请求](/docs/cloud/diagnose-502)。

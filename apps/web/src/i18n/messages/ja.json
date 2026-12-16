@@ -4,6 +4,9 @@
     "description": "AWS、Azure、Google Cloud、Cloudflare、Oblien、OpenShip Cloud、自社サーバーへ、ひとつのオープンソース基盤からアプリとデータベースをデプロイ。"
   },
   "Copy": {
+    "m1hll2zf": "クラウドガイド",
+    "m1v8k8ht": "クラウドホスティングとデプロイの手引き",
+    "m8k2ma6": "ホスティングの選び方から移行計画、本番環境での運用まで、OpenShip のエンジニアが実践的な手順を紹介します。",
     "mjdtbc6": "Cloud Hobby には、追加料金なしでメールボックス {mailboxes, number} 個と月 {sends, number} 件の送信枠が含まれます。",
     "m1apo8pm": "独自ドメインでメールを送受信するには、別のメールサービスを接続します。",
     "mgwmb24": "1 つの Cloud プランで Web アプリ、API、ワーカーを実行できます。",

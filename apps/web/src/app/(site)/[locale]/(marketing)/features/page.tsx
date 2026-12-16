@@ -81,7 +81,7 @@ export default async function FeaturesPage() {
             "@context": "https://schema.org",
             "@type": "SoftwareApplication",
             name: "OpenShip",
-            url: SITE_URL,
+            url: SITE_URL + localizedHref("/", locale),
             description: copy(PRODUCT_SUMMARY),
             applicationCategory: "DeveloperApplication",
             operatingSystem: "Linux, macOS, Windows",

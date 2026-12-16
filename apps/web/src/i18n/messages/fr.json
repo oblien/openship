@@ -4,6 +4,9 @@
     "description": "Déployez applications et bases de données sur AWS, Azure, Google Cloud, Cloudflare, Oblien, OpenShip Cloud ou vos serveurs avec une plateforme open source."
   },
   "Copy": {
+    "m1hll2zf": "Guides cloud",
+    "m1v8k8ht": "Guides d’hébergement cloud et de déploiement",
+    "m8k2ma6": "Choisissez votre hébergement, préparez une migration et exploitez vos applications en production. Guides pratiques et articles techniques d’OpenShip.",
     "mjdtbc6": "Cloud Hobby inclut {mailboxes, number} boîtes mail et {sends, number} envois par mois sans frais supplémentaires.",
     "m1apo8pm": "Connectez un fournisseur de messagerie externe pour envoyer et recevoir des e-mails avec votre domaine.",
     "mgwmb24": "Hébergez votre application web, votre API et votre worker sur une seule offre Cloud.",

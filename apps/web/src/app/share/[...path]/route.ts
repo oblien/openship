@@ -6,6 +6,7 @@ import { getChangelog } from "@/lib/changelog";
 import { getFeature } from "@/lib/features";
 import { renderOgImage, type ShareCard } from "@/lib/og-image";
 import { sectionCard, sectionCards } from "@/lib/share-cards";
+import { articleIllustrations } from "@/lib/blog";
 import { blogSource } from "@/lib/source";
 
 const articleSubjects: Record<string, CoverObject | undefined> = {
@@ -30,9 +31,12 @@ async function resolveCard(path: string[]): Promise<ShareCard | undefined> {
     const post = blogSource.getPage(path.slice(1), "en");
     if (post) {
       const object = articleSubjects[slug];
-      const art: ShareCard["art"] = object
-        ? { object }
-        : { outline: post.data.toc.map((h) => h.url.slice(1).replace(/-/g, " ")) };
+      const feature = articleIllustrations[slug];
+      const art: ShareCard["art"] = feature
+        ? { feature }
+        : object
+          ? { object }
+          : { outline: post.data.toc.map((h) => h.url.slice(1).replace(/-/g, " ")) };
       return {
         eyebrow: ["Blog", post.data.category].filter(Boolean).join(" · "),
         title: post.data.title,

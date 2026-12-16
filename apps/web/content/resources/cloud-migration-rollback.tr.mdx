@@ -1,0 +1,29 @@
+---
+title: "Bulut geçişini geri almak ne zaman güvenlidir?"
+description: "Veritabanı taşınırken bir siparişi takip ederek eski DNS kaydına dönmenin risklerini ve geçişten önce neleri kaydetmeniz gerektiğini görün."
+date: "2026-12-16"
+category: "Guide"
+author: "OpenShip Team"
+---
+
+Hedef yalnızca okumaya açıkken geri dönmek daha kolaydır. İlk yazma işleminden sonra trafiği eski veritabanına yönlendirmek gerçek bir işlemi görünmez kılabilir.
+
+## Kaybolan sipariş
+
+Bir mağaza saat 10.00’da ödemeleri duraklatıp veritabanını kopyalıyor. Her iki tarafta da son sipariş 814. Saat 10.20’de yeni site 815 numaralı siparişi alıyor. Üç dakika sonra müşteriler oturum açamadıklarını bildiriyor.
+
+Eski DNS kaydını hemen geri yüklerseniz bazı müşteriler 815 numaralı siparişi hiç almamış bir veritabanına ulaşır. Karttan para çekilmiş olabilir. Tekrar denemek ikinci bir tahsilata veya makbuzun iki kez gönderilmesine yol açabilir.
+
+## Geçişten önce kaydedilecekler
+
+- Son işlenen sipariş ve ödeme sağlayıcısındaki olay kimliği.
+- Hâlâ yazabilen uygulamalar, arka plan süreçleri ve zamanlanmış işler.
+- Ödemeleri kimin duraklatabileceği ve veritabanlarının nasıl karşılaştırılacağı.
+
+En büyük sipariş numarası eski siparişlerdeki değişiklikleri göstermez. İadeleri, durum değişikliklerini ve kuyruktaki işleri de kontrol edin.
+
+## Kurtarma kararı
+
+[Railway disk birimlerini kopyaladıktan](/docs/cloud/railway-volumes) sonra kaynağı kapalı tutun. Hedef yeni veri aldıysa yazma işlemlerini duraklatın ve eski mağazayı açmadan önce farkları giderin. Yeni sitede oturum açma sorununu çözmek daha hızlı olabilir.
+
+[Vercel’den taşınırken aynı PostgreSQL veritabanını kullanıyorsanız](/docs/cloud/vercel-postgres) eski kodun mevcut şemayı okuyabildiğini doğrulayın. Ödemeleri tek bir işlem grubuna bırakın ve [trafik geçişini](/docs/cloud/dns-cutover) birden fazla ağdan denetleyin.

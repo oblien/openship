@@ -2,6 +2,7 @@ import { docsSource } from "@/lib/source";
 import { SITE_URL } from "@/lib/sitemap-builder";
 import { getMDXComponents } from "@/mdx-components";
 import { DocsPage, DocsBody, DocsTitle, DocsDescription } from "fumadocs-ui/layouts/notebook/page";
+import { StructuredData } from "@/components/marketing/structured-data";
 import { CopyPage } from "@/components/docs/copy-page";
 import { Icon } from "@repo/ui/icons";
 import Link from "next/link";
@@ -33,6 +34,13 @@ export default async function Page({ params }: PageProps) {
   const sourceUrl = `https://github.com/oblien/openship/edit/main/apps/web/content/docs/${page.path}`;
   const isHome = !slug?.length;
 
+  const url = SITE_URL + page.url;
+  // Only link to ancestors with a real index page, e.g. /docs and /docs/cloud.
+  const ancestors = page.slugs.flatMap((_, depth) => {
+    const parent = docsSource.getPage(page.slugs.slice(0, depth));
+    return parent ? [parent] : [];
+  });
+
   return (
     <DocsPage
       toc={data.toc}
@@ -43,6 +51,33 @@ export default async function Page({ params }: PageProps) {
       footer={{ enabled: !data.full, className: "docs-pagination" }}
       tableOfContent={{ style: "clerk" }}
     >
+      <StructuredData
+        data={{
+          "@context": "https://schema.org",
+          "@type": data.full || isHome ? "WebPage" : "TechArticle",
+          url,
+          headline: data.title,
+          description: data.description,
+          inLanguage: "en",
+          image: docsImageUrl(page.url),
+          publisher: { "@type": "Organization", name: "OpenShip", url: SITE_URL },
+          mainEntityOfPage: url,
+        }}
+      />
+      {ancestors.length > 0 && (
+        <StructuredData
+          data={{
+            "@context": "https://schema.org",
+            "@type": "BreadcrumbList",
+            itemListElement: [...ancestors, page].map((item, index) => ({
+              "@type": "ListItem",
+              position: index + 1,
+              name: item.data.title,
+              item: SITE_URL + item.url,
+            })),
+          }}
+        />
+      )}
       <header className="docs-article-header">
         <div className="docs-heading-copy">
           <DocsTitle>{data.title}</DocsTitle>
@@ -91,6 +126,10 @@ export default async function Page({ params }: PageProps) {
   );
 }
 
+function docsImageUrl(url: string) {
+  return SITE_URL + url.replace(/^\/docs(?=\/|$)/, "/docs-og");
+}
+
 export function generateStaticParams() {
   return docsSource.generateParams();
 }
@@ -107,7 +146,7 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
   // Per-page social card. Served by /docs-og (a route handler, since an image
   // segment can't nest under this optional catch-all) and pre-rendered at build.
   const ogImage = {
-    url: `${SITE_URL}/docs-og${slug?.length ? `/${slug.join("/")}` : ""}`,
+    url: docsImageUrl(page.url),
     width: 1200,
     height: 630,
     alt: title,

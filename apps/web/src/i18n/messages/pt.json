@@ -4,6 +4,9 @@
     "description": "Implante apps e bancos de dados na AWS, Azure, Google Cloud, Cloudflare, Oblien, OpenShip Cloud ou nos seus servidores com uma plataforma de código aberto."
   },
   "Copy": {
+    "m1hll2zf": "Guias de nuvem",
+    "m1v8k8ht": "Guias de hospedagem em nuvem e implantação",
+    "m8k2ma6": "Escolha onde hospedar, planeje uma migração e opere seus aplicativos em produção. Guias práticos e artigos de engenharia da OpenShip.",
     "mjdtbc6": "O Cloud Hobby inclui {mailboxes, number} caixas de e-mail e {sends, number} envios por mês sem custo adicional.",
     "m1apo8pm": "Conecte um provedor de e-mail separado para enviar e receber mensagens no seu domínio.",
     "mgwmb24": "Execute seu aplicativo web, sua API e seu worker em um único plano Cloud.",

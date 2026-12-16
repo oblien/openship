@@ -1,0 +1,29 @@
+---
+title: "¿Cuándo es seguro revertir una migración a la nube?"
+description: "Sigue un pedido durante el traslado de una base de datos para entender qué puede perderse al revertir el DNS y qué conviene anotar antes del cambio."
+date: "2026-12-16"
+category: "Guide"
+author: "OpenShip Team"
+---
+
+Volver atrás es más sencillo mientras el destino sea de solo lectura. Desde la primera escritura, devolver el tráfico a la base anterior puede ocultar una transacción real.
+
+## El pedido que desaparece
+
+Una tienda pausa los pagos a las 10:00 y copia su base de datos. En ambos lados el último pedido es el 814. A las 10:20 el sitio nuevo recibe el pedido 815. Tres minutos después los clientes avisan de que no pueden iniciar sesión.
+
+Si restauras el registro DNS anterior de inmediato, algunos clientes llegarán a una base que nunca recibió el pedido 815. Quizás ya se haya cobrado. Reintentar el pago o el envío del recibo puede duplicar la operación.
+
+## Qué anotar antes del cambio
+
+- El último pedido procesado y el identificador del evento de pago.
+- Las aplicaciones, los procesos y las tareas programadas que aún pueden escribir.
+- Quién puede suspender los pagos y cómo comparar las bases.
+
+El último identificador no revela las modificaciones de pedidos anteriores. Comprueba también los reembolsos, los cambios de estado y las tareas en cola.
+
+## Cómo decidir
+
+Tras [copiar los volúmenes de Railway](/docs/cloud/railway-volumes), mantén detenido el origen. Si el destino aceptó escrituras, páusalas y concilia los datos antes de reabrir la tienda anterior. Quizás sea más rápido arreglar el inicio de sesión en el destino.
+
+Si [conservas PostgreSQL al migrar desde Vercel](/docs/cloud/vercel-postgres), confirma que el código anterior admite el esquema actual. Deja un solo grupo de procesos a cargo de los pagos y [verifica el tráfico](/docs/cloud/dns-cutover) desde varias redes.

@@ -1,3 +1,4 @@
+import { BreadcrumbData } from "@/components/marketing/structured-data";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { getLocale } from "next-intl/server";
@@ -13,11 +14,9 @@ import {
   ComparisonCell,
   ComparisonMark,
 } from "@/components/marketing/comparison-cards";
-import { StructuredData } from "@/components/marketing/structured-data";
 import { getCopy } from "@/i18n/copy-server";
 import { Link } from "@/i18n/Link";
 import { localizedMetadata } from "@/i18n/metadata";
-import { localizedHref } from "@/i18n/routing";
 import {
   COMPARISONS,
   comparisonReviewedAt,
@@ -26,7 +25,6 @@ import {
   comparisonRows,
 } from "@/lib/comparisons";
 import { ControlPlaneModes, ProductAdvantages } from "@/components/marketing/product-overview";
-import { SITE_URL } from "@/lib/sitemap-builder";
 import {
   SELF_HOSTED_COMPARISON_LINKED_FROM,
   SELF_HOSTED_COMPARISON_PATH,
@@ -75,25 +73,12 @@ export default async function ComparisonPage({ params }: Props) {
     <>
       <Navbar />
       <main className="marketing-page compare-page compare-detail">
-        <StructuredData
-          data={{
-            "@context": "https://schema.org",
-            "@type": "BreadcrumbList",
-            itemListElement: [
-              {
-                "@type": "ListItem",
-                position: 1,
-                name: copy("Compare"),
-                item: SITE_URL + localizedHref("/compare", locale),
-              },
-              {
-                "@type": "ListItem",
-                position: 2,
-                name: heading,
-                item: SITE_URL + localizedHref(`/compare/${item.slug}`, locale),
-              },
-            ],
-          }}
+        <BreadcrumbData
+          locale={locale}
+          items={[
+            [copy("Compare"), "/compare"],
+            [heading, `/compare/${item.slug}`],
+          ]}
         />
         <MarketingIntro
           eyebrow={

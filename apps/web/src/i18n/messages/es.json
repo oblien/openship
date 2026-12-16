@@ -4,6 +4,9 @@
     "description": "Despliega apps y bases de datos en AWS, Azure, Google Cloud, Cloudflare, Oblien, OpenShip Cloud o tus servidores con una plataforma de código abierto."
   },
   "Copy": {
+    "m1hll2zf": "Guías de la nube",
+    "m1v8k8ht": "Guías de alojamiento en la nube y despliegue",
+    "m8k2ma6": "Elige cómo alojar tus aplicaciones, planifica una migración y gestiona tus aplicaciones en producción. Guías prácticas y notas de ingeniería de OpenShip.",
     "mjdtbc6": "Cloud Hobby incluye {mailboxes, number} buzones y {sends, number} envíos al mes sin coste adicional.",
     "m1apo8pm": "Conecta un proveedor de correo externo para enviar y recibir mensajes con tu dominio.",
     "mgwmb24": "Ejecuta tu aplicación web, tu API y tu worker en un solo plan de Cloud.",

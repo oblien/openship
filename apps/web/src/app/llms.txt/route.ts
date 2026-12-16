@@ -1,4 +1,7 @@
 import { PRODUCT_SUMMARY, CONTROL_PLANE_MODES, PRODUCT_ADVANTAGES } from "@/lib/product";
+import { localizedHref } from "@/i18n/routing";
+import { blogPosts } from "@/lib/blog";
+import { mdUrlFor } from "@/lib/llms";
 import { SITE_URL } from "@/lib/sitemap-builder";
 import { SELF_HOSTED_COMPARISON_PATH, SELF_HOSTED_TITLE } from "@/lib/self-hosted-comparison";
 
@@ -28,6 +31,15 @@ export function GET() {
     `- [Pricing](${SITE_URL}/pricing.md): current self-hosted, OpenShip Cloud and server-management prices.`,
     `- [OpenShip Mail](${SITE_URL}/email.md): Sending API, shared and dedicated mailboxes, mail included with Cloud plans, prices and AI agent access.`,
     `- [Cloud SLA](${SITE_URL}/sla): coverage, service credits and claim requirements.`,
+    "",
+    "## Cloud hosting and deployment guides",
+    `- [Cloud hosting guides](${SITE_URL}/docs/cloud.md): plan capacity, deploy a stack, check migrations and rehearse recovery.`,
+    ...blogPosts("en")
+      .filter(({ data }) => data.category === "Guide")
+      .map(
+        ({ url, data }) =>
+          `- [${data.title}](${mdUrlFor(localizedHref(url, "en"))}) (${data.date}): ${data.description ?? ""}`,
+      ),
     "",
     "## Technical documentation",
     `- [Documentation index](${SITE_URL}/docs/llms.txt): every documentation page with a Markdown link.`,

@@ -1,0 +1,32 @@
+---
+title: "Docker a terminé la compilation. Pourquoi mon API ne démarre-t-elle pas ?"
+description: "Une expérience avec PostgreSQL et Redis pour distinguer une image prête, un conteneur en cours d’exécution et une dépendance disponible."
+date: "2026-12-16"
+category: "Guide"
+author: "OpenShip Team"
+---
+
+La dernière ligne verte du journal concerne parfois un autre service. Si la suivante indique que le lancement de l’API a été ignoré faute de contrôle de santé sur Redis, recompiler l’API vous donnera une nouvelle image avec le même problème.
+
+## Trois événements dans un journal
+
+L’image est prête quand Docker peut en tirer un conteneur. Le conteneur tourne quand son processus démarre. La condition `service_healthy` exige que le contrôle configuré réussisse. Télécharger Redis et compiler l’API en parallèle joue seulement sur l’heure de disponibilité des images.
+
+## Une expérience à reproduire
+
+Nous avons exécuté [cet exemple Compose](/docs/cloud/compose-healthchecks) avec PostgreSQL 17, Redis 7 et un client SQL éphémère qui dépend des deux services. Aucun port n’était publié sur l’hôte.
+
+```text
+redis   healthy
+db      healthy
+probe   SELECT 1 → 1
+probe   exit 0
+```
+
+Voici la séquence observée, en bref. Redis et PostgreSQL peuvent finir dans l’ordre inverse. Le client a attendu les deux. Il s’est arrêté avec le code zéro après son unique requête. Si l’API s’arrêtait à ce stade, il faudrait en chercher la cause.
+
+## Que prouve ce test ?
+
+Le client a pu joindre PostgreSQL sur le réseau privé et s’authentifier. Il reste à vérifier les droits de l’utilisateur réel, la présence des tables et le traitement des tâches Redis par le processus en arrière-plan.
+
+Relevez **la première dépendance citée dans l’erreur**. Comparez le contrôle actif du conteneur à la [configuration Compose importée par OpenShip](/docs/guides/compose-multi-service). Une fois l’API lancée, testez une requête en lecture seule. Si l’adresse publique échoue encore, [suivez la requête à travers le proxy](/docs/cloud/diagnose-502).

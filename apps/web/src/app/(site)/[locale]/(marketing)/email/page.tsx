@@ -1,10 +1,10 @@
+import { BreadcrumbData, StructuredData } from "@/components/marketing/structured-data";
 import { localizedMetadata } from "@/i18n/metadata";
 import type { Metadata, ResolvingMetadata } from "next";
 import { getLocale } from "next-intl/server";
 import { getCopy } from "@/i18n/copy-server";
 import { localizedHref } from "@/i18n/routing";
 import { SITE_URL } from "@/lib/sitemap-builder";
-import { StructuredData } from "@/components/marketing/structured-data";
 import { inheritSocialImages } from "@/lib/social-metadata";
 import { Navbar } from "@/components/landing";
 import HomeContent from "./_components/home/HomeContent";
@@ -70,23 +70,16 @@ const serviceLd = {
 export default async function MailLandingPage() {
   const [locale, copy] = await Promise.all([getLocale(), getCopy()]);
   const url = SITE_URL + localizedHref("/email", locale);
-  const breadcrumbLd = {
-    "@context": "https://schema.org",
-    "@type": "BreadcrumbList",
-    itemListElement: [
-      {
-        "@type": "ListItem",
-        position: 1,
-        name: copy("Home"),
-        item: SITE_URL + localizedHref("/", locale),
-      },
-      { "@type": "ListItem", position: 2, name: copy("Mail"), item: url },
-    ],
-  };
   return (
     <>
       <StructuredData data={{ ...serviceLd, url, description: copy(DESCRIPTION) }} />
-      <StructuredData data={breadcrumbLd} />
+      <BreadcrumbData
+        locale={locale}
+        items={[
+          [copy("Home"), "/"],
+          [copy("Mail"), "/email"],
+        ]}
+      />
       <Navbar />
       <HomeContent />
     </>
