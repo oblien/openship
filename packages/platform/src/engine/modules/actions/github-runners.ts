@@ -19,17 +19,13 @@ import { authorizeActionWorkflow } from "./access";
 import { GitHubActionsApi } from "./github-api";
 import { openActionWorker, removeActionWorker } from "./worker-execution";
 import { refreshActionRunAdmission } from "./run-access";
+import { requestsOpenshipRunner } from "./github-runner-labels";
 import { synchronizeGitHubRun } from "./github-sync";
+
+export { requestsOpenshipRunner } from "./github-runner-labels";
 
 const owner = `github-runners-${randomUUID()}`;
 const idleMs = 10 * 60_000;
-
-export function requestsOpenshipRunner(labels: string[]) {
-  const normalized = labels.map((label) => label.toLowerCase());
-  // Plain ubuntu-latest/macOS labels belong to GitHub-hosted runners. Only an
-  // explicit routing choice may allocate customer infrastructure or spend funds.
-  return normalized.includes("self-hosted") && normalized.includes("openship");
-}
 
 async function reserveDemand(signal?: AbortSignal) {
   for (const { job, run, workflow } of await repos.actions.queuedGitHubJobs()) {
