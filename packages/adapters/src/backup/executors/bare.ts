@@ -74,6 +74,10 @@ export class BareBackupExecutor implements BackupExecutor {
     }
     const compression = opts?.compression ?? "zstd";
     const source = matchBackupSource(await this.listSources(service), sourceId);
+    const expected = opts?.expectedSource;
+    if (expected && (source?.source !== expected.source || source?.type !== expected.type)) {
+      throw new Error(`Backup source "${sourceId}" changed before capture on service ${service.name}`);
+    }
     if (!source) throw new Error(`Backup source does not belong to service ${service.name}`);
     await this.assertSource(service, source.source);
     const excludeArgs = (opts?.exclude ?? []).map((p) => `--exclude=${shellQuote(p)}`).join(" ");
