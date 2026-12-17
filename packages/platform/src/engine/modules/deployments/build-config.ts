@@ -49,6 +49,9 @@ export interface BuildConfigSnapshotLike {
   refreshServiceIds?: string[];
   /** Treat targetServiceIds as an exact exclusion boundary. */
   strictServiceScope?: boolean;
+  /** Targets came from changed-path routing; unchanged image-only targets
+   *  keep running instead of being recreated (#2115). */
+  keepUnchangedTargets?: boolean;
 }
 
 export interface BuildConfigFactoryOptions {

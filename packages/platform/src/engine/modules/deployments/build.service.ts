@@ -518,6 +518,15 @@ export interface DeploymentConfigSnapshot {
    */
   strictServiceScope?: boolean;
   /**
+   * `targetServiceIds` came from changed-path routing (a push webhook or the
+   * manual smart redeploy), not from an explicit service selection. A routed
+   * target is only "probably affected" — an image-only service with an empty
+   * rootDirectory matches every push — so the deploy still runs the
+   * unchanged-external carry check for targets instead of recreating them
+   * outright (#2115). Explicit selections leave this unset and recreate.
+   */
+  keepUnchangedTargets?: boolean;
+  /**
    * Subset of `targetServiceIds` to REFRESH — recreate the container with
    * fresh env but WITHOUT rebuilding the image (env-only change, code
    * unchanged). They deploy from their previous image ref. Empty/absent =
@@ -1569,6 +1578,9 @@ async function createQueuedDeploymentUnlocked(opts: {
    * whether a previous release exists.
    */
   strictServiceScope?: boolean;
+  /** Targets were picked by changed-path routing; keep unchanged image-only
+   *  targets running instead of recreating them (#2115). */
+  keepUnchangedTargets?: boolean;
   /** Changed-file paths traced for this version (file/root tracing). */
   changedPaths?: string[] | null;
   changedPathsTruncated?: boolean;
@@ -1588,6 +1600,9 @@ async function createQueuedDeploymentUnlocked(opts: {
     hostingHostname: _oldHostname,
     hostingDnsCredentialId: _oldDns,
     hostingDnsReplacement: _oldReview,
+    // Routing provenance describes one deployment's target subset; a reused
+    // or forwarded snapshot must not inherit it (#2115).
+    keepUnchangedTargets: _oldKeepUnchangedTargets,
     ...requestedMeta
   } = opts.meta;
   let meta: DeploymentConfigSnapshot = { ...requestedMeta, buildPhaseStartedAt: null };
@@ -1637,6 +1652,10 @@ async function createQueuedDeploymentUnlocked(opts: {
   // Only meaningful WITH a scope — on its own it would describe an exclusion of nothing.
   if (opts.strictServiceScope && opts.serviceIds && opts.serviceIds.length > 0) {
     meta = { ...meta, strictServiceScope: true };
+  }
+  // Same scoping rule: routing provenance only describes a target subset.
+  if (opts.keepUnchangedTargets && opts.serviceIds && opts.serviceIds.length > 0) {
+    meta = { ...meta, keepUnchangedTargets: true };
   }
 
   // Plan entitlements, checked BEFORE the row exists so an out-of-allowance org
@@ -3025,6 +3044,10 @@ export interface DeploymentTriggerInput {
      * explicit serviceIds set are never started as a fallback when there is no
      * prior deployment to carry forward. */
     strictServiceScope?: boolean;
+    /** Internal: `serviceIds` were picked by changed-path routing (push
+     *  webhook), so unchanged image-only targets keep running (#2115).
+     *  Never accepted from a public deployment body. */
+    keepUnchangedTargets?: boolean;
     /**
      * How the rollback artifact for THIS deployment is preserved.
      * `'snapshot'` (default) → archive image + workspace.
@@ -3592,6 +3615,18 @@ async function triggerDeploymentNow(ctx: RequestContext, data: DeploymentTrigger
     serviceIds: finalServiceIds,
     refreshServiceIds,
     strictServiceScope: data.strictServiceScope,
+    // Path-routed targets (webhook routing, or the smart redeploy resolving
+    // its own subset) are "probably affected", not an explicit pick: an
+    // unchanged image-only target keeps running. An explicit selection or a
+    // refresh recreates, as before.
+    keepUnchangedTargets:
+      !data.refresh &&
+      !reuse &&
+      (data.keepUnchangedTargets ||
+        (data.smartRoute && !data.serviceIds?.length)) &&
+      !!finalServiceIds?.length
+        ? true
+        : undefined,
     resourceChanges: data.resourceChanges,
     changedPaths: resolvedChangedPaths ?? null,
   });
