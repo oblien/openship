@@ -28,6 +28,9 @@ const h = vi.hoisted(() => ({
   audits: [] as string[],
   destroyed: [] as string[],
   deployResult: null as unknown,
+  deployOptions: undefined as
+    | import("@repo/platform/engine/modules/deployments/compose/deploy.service").ComposeDeployOptions
+    | undefined,
   previous: null as Record<string, unknown> | null,
   savedLogs: [] as LogEntry[],
 }));
@@ -62,6 +65,10 @@ vi.mock("@repo/db", () => ({
       update: async () => {},
     },
     service: {
+      listByProject: async () => [
+        { id: "db", name: "db", enabled: true },
+        { id: "app", name: "app", enabled: true },
+      ],
       listByDeployment: async () => [],
       finishStartedServiceDeploymentTimings: async () => {},
     },
@@ -108,12 +115,24 @@ vi.mock("@repo/platform/engine/modules/deployments/compose/build.service", () =>
   }),
 }));
 
-vi.mock("@repo/platform/engine/modules/deployments/compose/deploy.service", async (importOriginal) => ({
-  ...(await importOriginal<
-    typeof import("@repo/platform/engine/modules/deployments/compose/deploy.service")
-  >()),
-  deployComposeServices: async () => h.deployResult,
-}));
+vi.mock(
+  "@repo/platform/engine/modules/deployments/compose/deploy.service",
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import("@repo/platform/engine/modules/deployments/compose/deploy.service")
+    >()),
+    deployComposeServices: async (
+      _project: unknown,
+      _dep: unknown,
+      _runtime: unknown,
+      _logger: unknown,
+      options?: import("@repo/platform/engine/modules/deployments/compose/deploy.service").ComposeDeployOptions,
+    ) => {
+      h.deployOptions = options;
+      return h.deployResult;
+    },
+  }),
+);
 
 const { executeComposePipeline } = await import("@repo/platform/engine/modules/deployments/compose/pipeline");
 const { reportPipelineError } = await import("@repo/platform/engine/modules/deployments/deployment-lifecycle");
@@ -170,6 +189,7 @@ beforeEach(() => {
   h.audits = [];
   h.destroyed = [];
   h.deployResult = null;
+  h.deployOptions = undefined;
   h.previous = null;
   h.savedLogs = [];
 });
@@ -386,6 +406,79 @@ describe("Compose role retirement reaches the first completion and saved result"
         h.savedLogs.some((entry) => entry.level === "warn" && entry.message.includes(warning)),
       ).toBe(true);
       expect(h.destroyed).toEqual(["old-worker-123456"]);
+    },
+  );
+});
+
+describe("executeComposePipeline — push-routed targets stay carriable (#2115)", () => {
+  const allCarried = () => ({
+    status: "ready",
+    summary: {
+      total: 2,
+      successful: 2,
+      deployed: 0,
+      failed: 0,
+      indeterminate: 0,
+      mutated: false,
+      failedServices: [],
+    },
+    services,
+    primaryContainerId: undefined,
+    portChecks: [],
+  });
+
+  it("lets a push webhook's changed-path subset reach the carry-forward check", async () => {
+    h.deployResult = allCarried();
+    const opts = optsFor();
+    opts.dep = { ...opts.dep, trigger: "webhook" };
+    opts.snapshot = { ...opts.snapshot, targetServiceIds: ["db", "app"] };
+
+    await executeComposePipeline(opts);
+
+    // The routed subset is still scoped…
+    expect(h.deployOptions?.targetServiceIds).toEqual(new Set(["db", "app"]));
+    // …but an unchanged image-only target must reach isExternalUnchanged's
+    // carry-forward check instead of being force-recreated on every
+    // code-only push (#2115).
+    expect(h.deployOptions?.keepUnchanged).toBe(true);
+  });
+
+  it.each([
+    {
+      name: "manual",
+      dep: { trigger: "manual" },
+      snapshot: { targetServiceIds: ["db", "app"] },
+    },
+    {
+      name: "exact-scope webhook",
+      dep: { trigger: "webhook" },
+      snapshot: { targetServiceIds: ["db", "app"], strictServiceScope: true },
+    },
+    {
+      name: "refresh-subset webhook",
+      dep: { trigger: "webhook" },
+      snapshot: { targetServiceIds: ["db", "app"], refreshServiceIds: ["app"] },
+    },
+    {
+      name: "full-deploy webhook",
+      dep: { trigger: "webhook" },
+      snapshot: {},
+    },
+  ])(
+    "does not set keepUnchanged for a $name target set",
+    async ({ dep, snapshot }) => {
+      h.deployResult = allCarried();
+      const opts = optsFor();
+      opts.dep = { ...opts.dep, ...dep };
+      opts.snapshot = { ...opts.snapshot, ...snapshot };
+
+      await executeComposePipeline(opts);
+
+      expect(
+        h.deployOptions,
+        "deployComposeServices should have been called",
+      ).toBeTruthy();
+      expect(h.deployOptions?.keepUnchanged).toBeFalsy();
     },
   );
 });

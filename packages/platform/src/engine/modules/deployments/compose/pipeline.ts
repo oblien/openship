@@ -456,6 +456,16 @@ export async function executeComposePipeline(opts: ComposePipelineOpts): Promise
       serverId: snapshot.serverId,
       targetServiceIds,
       strictScope,
+      // A push webhook's target set comes from changed-path routing, not an
+      // operator's explicit service selection — an untouched compose service
+      // has no rootDirectory, so it matches every push. Let unchanged
+      // image-only targets reach isExternalUnchanged's carry-forward check
+      // instead of force-recreating them (and their databases) per push.
+      keepUnchanged:
+        !!targetServiceIds &&
+        dep.trigger === "webhook" &&
+        !strictScope &&
+        !refreshServiceIds?.size,
       retainedImages: strictRefreshImages(snapshot),
       forcePullImages: snapshot.forcePullImages,
       onArtifactActivationStart: () => {
