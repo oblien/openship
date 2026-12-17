@@ -1,5 +1,5 @@
 import { db, schema } from "@repo/db";
-import { createEncryption, DEFAULT_ENCRYPTION_SECRET } from "@repo/db/encryption";
+import { createEncryption } from "@repo/db/encryption";
 import { instanceEnvironment, INSTANCE_ENVIRONMENT_KEYS } from "@repo/core";
 
 /** Do not import the engine's env module here: its validation and derived OAuth
@@ -11,7 +11,7 @@ export async function loadInstanceEnvironment(): Promise<void> {
     .from(schema.instanceController)
     .limit(1);
   if (!state?.environment) return;
-  const cipher = createEncryption(process.env.BETTER_AUTH_SECRET ?? DEFAULT_ENCRYPTION_SECRET);
+  const cipher = createEncryption(process.env.BETTER_AUTH_SECRET);
   try {
     const saved = instanceEnvironment(JSON.parse(cipher.decrypt(state.environment)));
     for (const key of INSTANCE_ENVIRONMENT_KEYS) {

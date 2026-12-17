@@ -20,6 +20,9 @@ describe("installation encryption secret", () => {
   it.each([
     ["production", "false", "change-me-in-production"],
     ["development", "true", "change-me-in-production"],
+    ["development", "false", "change-me-in-production"],
+    ["development", "false", undefined],
+    ["test", "false", " change-me-in-production "],
     ["production", "false", "   "],
   ])("rejects insecure keys even on the local target (%s, cloud %s)", async (mode, cloud, secret) => {
     vi.stubEnv("NODE_ENV", mode);
@@ -28,10 +31,10 @@ describe("installation encryption secret", () => {
     await expect(import("@repo/platform/engine/config/env")).rejects.toThrow(/BETTER_AUTH_SECRET/);
   });
 
-  it("preserves local development startup", async () => {
+  it("allows local development with an explicit key", async () => {
     vi.stubEnv("NODE_ENV", "development");
-    vi.stubEnv("BETTER_AUTH_SECRET", "change-me-in-production");
-    await expect(import("@repo/platform/engine/config/env")).resolves.toHaveProperty("env");
+    const { env } = await import("@repo/platform/engine/config/env");
+    expect(env.BETTER_AUTH_SECRET).toBe(process.env.BETTER_AUTH_SECRET);
   });
 });
 
