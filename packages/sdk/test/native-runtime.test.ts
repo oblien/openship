@@ -35,15 +35,14 @@ const execute = promisify(execFile);
 const key = "native-integration-test-persistent-key-32-bytes";
 beforeAll(async () => {
   // Use the shared presenter so this fixture cannot drift into a second catalog.
-  // Only the generator uses this test credential; owned workers supply their own.
-  const previousToken = process.env.INTERNAL_TOKEN;
-  process.env.INTERNAL_TOKEN = key;
+  // Only the presenter needs these process settings. Each worker gets its own key.
+  vi.stubEnv("INTERNAL_TOKEN", crypto.randomUUID());
+  vi.stubEnv("BETTER_AUTH_SECRET", crypto.randomUUID());
   try {
     const { presentCloudPlans } = await import("@repo/platform/engine/modules/billing/billing-catalog");
     providerFixture.cloudPlans = presentCloudPlans("ar");
   } finally {
-    if (previousToken === undefined) delete process.env.INTERNAL_TOKEN;
-    else process.env.INTERNAL_TOKEN = previousToken;
+    vi.unstubAllEnvs();
   }
   // Exercise the same Node worker shipped in the npm artifact, with real PGlite.
   await execute("bun", ["run", "build:native"], { cwd: resolve(import.meta.dirname, "../../platform"), maxBuffer: 2 * 1024 * 1024 });

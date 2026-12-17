@@ -1,0 +1,33 @@
+---
+title: "¿Cuánto dura una migración a la nube?"
+description: "Una base de 80 GiB y una ventana de mantenimiento de 45 minutos."
+date: "2026-12-16"
+category: "Migrations"
+imageAlt: "Revisión de la migración de una web, PostgreSQL y Redis desde Railway"
+author: "OpenShip Team"
+---
+
+Mide desde que se detiene la última escritura hasta que se completa un pedido de prueba en el destino.
+
+## Cronometra cada fase
+
+En el ensayo, la copia alcanza 64 MiB/s. La restauración empieza al terminar la transferencia. Incluye el tiempo para detener las escrituras y comprobar el resultado.
+
+```text
+80 GiB = 81,920 MiB
+81,920 MiB ÷ 64 MiB/s = 1,280 s
+
+00:00  pause writes
+00:40  start copy        +21:20
+22:00  restore           +09:00
+31:00  verify            +04:00
+35:00  reopen
+```
+
+## Cuándo dar marcha atrás
+
+Si los primeros 8 GiB tardan 4 minutos y 16 segundos, la velocidad es de 32 MiB/s. La copia durará 42 minutos y 40 segundos y el total será de 56 minutos y 20 segundos. Si el destino aún no acepta escrituras, vuelve a abrir la tienda original y reprograma el traslado.
+
+[Preparar el cambio de DNS](/docs/cloud/dns-cutover)
+
+[¿Qué pasa con los pedidos nuevos al volver atrás?](/blog/cloud-migration-rollback)

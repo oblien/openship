@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
+import { type ReactNode, useEffect, useEffectEvent, useId, useRef, useState } from "react";
 import type { DnsRouteReview, DnsZoneSummary } from "@repo/contracts";
 import { Icon } from "@repo/ui/icons";
 import {
@@ -95,6 +95,16 @@ function useRouteInspection(
   return result?.key === key ? result : undefined;
 }
 
+/** A fixed record set already has a hostname. Its server-side plan resolves
+ * the zone on the selected account without a second route or zone lookup. */
+type FixedRecords = (connection: Credential, revision: number, reconnect: () => void) => ReactNode;
+
+type RouteSelection = {
+  renderRecords?: never;
+  onChoose: (hostname: string, credentialId: string, replacement?: string) => void;
+  onClear: () => void;
+};
+
 export function DnsZonePicker({
   providerId,
   hosted = false,
@@ -104,6 +114,7 @@ export function DnsZonePicker({
   recordType = hosted ? "CNAME" : "A",
   autoConfigure = true,
   hostname,
+  renderRecords,
   onChoose,
   initialConnectionId,
   lockConnection = false,
@@ -119,14 +130,13 @@ export function DnsZonePicker({
   projectId?: string;
   recordType?: "A" | "CNAME";
   autoConfigure?: boolean;
-  onChoose: (hostname: string, credentialId: string, replacement?: string) => void;
   initialConnectionId?: string;
   /** Worker custom domains can only belong to the publishing account. */
   lockConnection?: boolean;
-  onClear: () => void;
   onUseManual?: (hostname: string) => void;
   disabled?: boolean;
-}) {
+} & (RouteSelection | { renderRecords: FixedRecords; onChoose?: never; onClear?: never })) {
+  const fixed = !!renderRecords;
   const { t } = useI18n();
   const copy = t.autoDns.zonePicker;
   const id = useId();
@@ -134,7 +144,7 @@ export function DnsZonePicker({
   const initialHostname = useRef(hostname);
   const fixedId = lockConnection ? initialConnectionId : undefined;
   const savedConnectionId = useEffectEvent(() => initialConnectionId);
-  const clearUnavailableSelection = useEffectEvent(onClear);
+  const clearUnavailableSelection = useEffectEvent(() => onClear?.());
   const [listAccessError, setListAccessError] = useState<{ denial?: DnsReadDenial }>();
   const reconnect = !!listAccessError;
   const [provider, setProvider] = useState<CredentialProvider>();
@@ -197,7 +207,7 @@ export function DnsZonePicker({
         }
         setConnectionId(selected?.id ?? "");
         setRejectedId(held.find((row) => row.id === savedId && row.status === "invalid")?.id);
-        setLoading(!!selected);
+        setLoading(!fixed && !!selected);
       })
       .catch((failure) => {
         if (current) {
@@ -208,10 +218,10 @@ export function DnsZonePicker({
     return () => {
       current = false;
     };
-  }, [t.autoDns.connection.loadFailed, catalogRetry, providerId, autoConfigure, lockConnection, fixedId]);
+  }, [fixed, t.autoDns.connection.loadFailed, catalogRetry, providerId, autoConfigure, lockConnection, fixedId]);
 
   useEffect(() => {
-    if (!connectionId || needsDnsGrant || needsVerification) return;
+    if (fixed || !connectionId || needsDnsGrant || needsVerification) return;
     let current = true;
     setLoading(true);
     setError("");
@@ -272,7 +282,7 @@ export function DnsZonePicker({
     return () => {
       current = false;
     };
-  }, [autoConfigure, connectionId, needsDnsGrant, needsVerification, t.autoDns.connection.loadFailed, zoneRetry, publishingAccount]);
+  }, [fixed, autoConfigure, connectionId, needsDnsGrant, needsVerification, t.autoDns.connection.loadFailed, zoneRetry, publishingAccount]);
 
   const zone = zones.find((item) => item.id === zoneId);
   const needsLabel = hosted && !routingDnsSupportsApexCname[providerId];
@@ -285,7 +295,7 @@ export function DnsZonePicker({
         : undefined;
   const invalid =
     !!chosen && (!isValidCustomHostname(chosen) || (hosted && isWildcardHostname(chosen)));
-  const checking = canConnect && autoConfigure && !addingAccount && !error && !loading;
+  const checking = !fixed && canConnect && autoConfigure && !addingAccount && !error && !loading;
   const zoneCheck = useRouteInspection(
     connectionId,
     checking ? zone?.name : undefined,
@@ -320,7 +330,7 @@ export function DnsZonePicker({
 
   function editHostname() {
     edited.current = true;
-    if (autoConfigure) onClear();
+    if (autoConfigure) onClear?.();
   }
   function chooseKind(next: HostKind) {
     editHostname();
@@ -341,7 +351,7 @@ export function DnsZonePicker({
 
   const clearFailedReview = useEffectEvent(() => {
     if (initialConnectionId === connectionId && hostname) edited.current = true;
-    onClear();
+    onClear?.();
   });
   const acceptReview = useEffectEvent((review: DnsRouteReview, host: string) => {
     if (review.records.length && !review.inPlace) {
@@ -350,12 +360,12 @@ export function DnsZonePicker({
         hostname === host &&
         (!replacement || replacement !== review.replacement)
       )
-        onClear();
+        onClear?.();
     } else if (
       edited.current &&
       (hostname !== host || initialConnectionId !== connectionId || replacement)
     ) {
-      onChoose(host, connectionId);
+      onChoose?.(host, connectionId);
     }
   });
   useEffect(() => {
@@ -373,12 +383,12 @@ export function DnsZonePicker({
       if (connectionId) initialHostname.current = "";
     }
     setListAccessError(undefined);
-    setLoading(Boolean(id));
+    setLoading(!fixed && Boolean(id));
     setZones([]);
     setKind(undefined);
     setZoneId("");
     setLabel("");
-    if (autoConfigure) onClear();
+    if (autoConfigure) onClear?.();
     setConnectionId(id);
     setError("");
   };
@@ -388,7 +398,7 @@ export function DnsZonePicker({
     setAccounts((previous) => [...previous.filter((row) => row.id !== connection.id), connection]);
     if (zone && issue?.needsAccess) resume.current = { zone: zone.name, kind, label };
     if (connection.id === connectionId) {
-      setLoading(true);
+      setLoading(!fixed);
       setRetryReview((n) => n + 1);
       setZoneRetry((n) => n + 1);
     } else selectConnection(connection.id, !!resume.current);
@@ -421,7 +431,7 @@ export function DnsZonePicker({
   );
 
   const showConnection = !lockConnection && (connections.length > 0 || loading);
-  const showDomain = !addingAccount && !needsVerification && !needsDnsGrant && !error &&
+  const showDomain = !fixed && !addingAccount && !needsVerification && !needsDnsGrant && !error &&
     (loading || zones.length > 0 || (!connectionId && connections.length > 0));
 
   return (
@@ -504,7 +514,7 @@ export function DnsZonePicker({
       ) : (needsVerification || needsDnsGrant) && account ? (
         <div className="space-y-3 rounded-xl bg-muted/40 p-3.5">
           <p className="text-sm">{needsVerification ? account.lastError || t.settings.credentials.toast.verifyFailed : interpolate(copy.enableDnsHint, { name: account.name })}</p>
-          {canConnect && (needsVerification || account.publicFields.authorization !== "oauth") ? (
+          {canConnect && (needsVerification || account.publicFields?.authorization !== "oauth") ? (
             <Button type="button" size="sm" disabled={checkingAccount} aria-busy={checkingAccount} onClick={async () => {
               setCheckingAccount(true);
               setError("");
@@ -522,7 +532,7 @@ export function DnsZonePicker({
           ) : canConnect ? connectionActions : <p className="text-sm text-muted-foreground">{t.autoDns.connection.adminRequired}</p>}
           {error && <div className="flex flex-wrap items-center justify-between gap-2">
             <p role="alert" className="text-sm text-danger">{error}</p>
-            {canConnect && account.publicFields.authorization !== "oauth" ? (
+            {canConnect && account.publicFields?.authorization !== "oauth" ? (
               <Button type="button" size="sm" variant="secondary" onClick={() => setConnectionRequest({ rejectedId: account.id })}>
                 {t.actions.completion.manageConnection}
               </Button>
@@ -565,6 +575,12 @@ export function DnsZonePicker({
         <p className="text-sm text-muted-foreground">{t.autoDns.connection.adminRequired}</p>
       ) : !connections.length ? (
         connectionActions
+      ) : renderRecords && account ? (
+        canConnect
+          ? renderRecords(account, zoneRetry, () => account.publicFields?.authorization === "oauth"
+              ? setAddingAccount(true)
+              : setConnectionRequest({ rejectedId: account.id }))
+          : <p className="text-sm text-muted-foreground">{t.autoDns.connection.adminRequired}</p>
       ) : zones.length > 0 ? (
         <>
           {zoneReady && !needsLabel && (
@@ -770,7 +786,7 @@ export function DnsZonePicker({
                     type="button"
                     variant="ghost"
                     size="sm"
-                    onClick={() => onChoose(chosen, connectionId, current.review!.replacement)}
+                    onClick={() => onChoose?.(chosen, connectionId, current.review!.replacement)}
                   >
                     {replacementLabel ?? copy.replace}
                   </Button>
@@ -808,7 +824,7 @@ export function DnsZonePicker({
                 disabled={
                   (autoConfigure && !canConnect) || !chosen || invalid || (needsLabel && !label)
                 }
-                onClick={() => chosen && onChoose(chosen, connectionId)}
+                onClick={() => chosen && onChoose?.(chosen, connectionId)}
               >
                 {copy.use}
               </Button>

@@ -6,6 +6,7 @@ const footerLinks = {
   Product: [
     { label: "App deployments", href: "/deployments" },
     { label: "Features", href: "/features" },
+    { label: "Cloud providers", href: "/cloud-providers" },
     { label: "Apps", href: "/apps" },
     { label: "Install", href: "/download" },
     { label: "Pricing", href: "/pricing" },
@@ -15,6 +16,7 @@ const footerLinks = {
     { label: "Changelog", href: "/changelog" },
   ],
   Developers: [
+    { label: "Cloud guides", href: "/docs/cloud" },
     { label: "CLI Reference", href: "/docs/cli" },
     { label: "API Reference", href: "/docs/api" },
     { label: "Architecture", href: "/docs/architecture/overview" },
@@ -54,7 +56,7 @@ export function Footer() {
                 OpenShip
               </span>
             </Link>
-            <p className="th-text-muted mt-4 max-w-xs text-sm leading-relaxed">
+            <p className="th-text-body mt-4 max-w-xs text-sm leading-relaxed">
               {copy(
                 "Open-source deployment platform. CLI, web dashboard, or desktop app. Install, connect, deploy.",
               )}
@@ -64,13 +66,13 @@ export function Footer() {
           {/* Link columns */}
           {Object.entries(footerLinks).map(([heading, links]) => (
             <div key={heading}>
-              <h4 className="th-text-strong text-sm font-semibold">{copy(heading)}</h4>
+              <h2 className="th-text-strong text-sm font-semibold">{copy(heading)}</h2>
               <ul className="mt-4 space-y-3">
                 {links.map((link) => (
                   <li key={link.label}>
                     <Link
                       href={link.href}
-                      className="th-text-secondary text-sm transition-colors hover:text-[var(--th-text-strong)]"
+                      className="th-text-body text-sm transition-colors hover:text-[var(--th-text-strong)]"
                     >
                       {copy(link.label)}
                     </Link>
@@ -84,7 +86,7 @@ export function Footer() {
         {/* Bottom bar */}
         <div className="section-divider mt-12" />
         <div className="mt-8 flex flex-col items-center justify-between gap-6 sm:flex-row">
-          <p className="th-text-muted text-sm">
+          <p className="th-text-body text-sm">
             {copy("© {year} Oblien LLC. All rights reserved.", { year: new Date().getFullYear() })}
           </p>
 
@@ -93,7 +95,7 @@ export function Footer() {
             href="https://oblien.com"
             target="_blank"
             rel="noopener noreferrer"
-            className="flex items-center gap-2 th-text-muted transition-colors hover:text-[var(--th-text-strong)]"
+            className="flex items-center gap-2 th-text-body transition-colors hover:text-[var(--th-text-strong)]"
           >
             {copy.rich("An <brand>Oblien</brand> project.", {
               brand: () => (

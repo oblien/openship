@@ -13,7 +13,7 @@ import { useScopedMutation } from "@/hooks/use-scoped-resource";
 import { useDialogFocus } from "@/hooks/useDialogFocus";
 import { referralRequest } from "@/lib/api/referral-program";
 import { randomUUID } from "@/lib/random-uuid";
-import { discountBasisPoints } from "./referral-presentation";
+import { discountBasisPoints, referralDate, referralErrorHandler } from "./referral-presentation";
 import { ReferralPlanPicker, referralPlanOptions } from "./ReferralPlanPicker";
 
 export function CreateReferralLink({
@@ -25,7 +25,7 @@ export function CreateReferralLink({
   onClose: () => void;
   onCreated: () => void;
 }) {
-  const { t } = useI18n(),
+  const { t, locale } = useI18n(),
     copy = t.referrals;
   const mutation = useScopedMutation(),
     catalog = useCloudPlans(),
@@ -35,7 +35,9 @@ export function CreateReferralLink({
   });
   const [step, setStep] = useState<1 | 2>(1);
   const [policyId, setPolicy] = useState(data.program.policies[0]?.id ?? "");
-  const [name, setName] = useState("");
+  const [name, setName] = useState(
+    () => `${copy.title} · ${referralDate(new Date().toISOString(), locale)}`,
+  );
   const [discount, setDiscount] = useState("0");
   const [selection, setSelection] = useState<ReferralPlanSelection[] | null>(null);
   const [expires, setExpires] = useState(false),
@@ -77,6 +79,7 @@ export function CreateReferralLink({
   );
   const edit = (action: () => void) => {
     action();
+    mutation.setError(null);
     setKey(randomUUID());
   };
   useEffect(() => {
@@ -122,7 +125,7 @@ export function CreateReferralLink({
                   eligiblePlans: selection,
                   ...(expires ? { expiresAt: new Date(expiry).toISOString() } : {}),
                   idempotencyKey: key,
-                }),
+                }).catch(referralErrorHandler(copy.createUnconfirmed)),
               )
             )
               onCreated();
@@ -201,7 +204,9 @@ export function CreateReferralLink({
                         size="sm"
                         variant={bps === value ? "secondary" : "ghost"}
                         aria-pressed={bps === value}
-                        onClick={() => edit(() => setDiscount(String(value / 100)))}
+                        onClick={() =>
+                          bps !== value && edit(() => setDiscount(String(value / 100)))
+                        }
                       >
                         {value === 0 ? copy.noDiscount : `${value / 100}%`}
                       </Button>

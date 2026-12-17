@@ -1,0 +1,33 @@
+---
+title: "Why did Redis delete a key before its TTL expired?"
+description: "Separate expiration from eviction and measure the extra load a shrinking cache sends to your database."
+date: "2026-12-16"
+category: "Databases"
+imageAlt: "Redis reports 1,476 evictions and no expired keys"
+author: "OpenShip Team"
+---
+
+A TTL sets when a key expires. Redis can evict it earlier to free memory under an eviction policy. A missing key alone cannot tell you why it disappeared. Check the counters on the instance serving that key and compare them over the slow period.
+
+## Compare two samples on the same node
+
+Run these read-only commands from a configured Redis client. Repeat after a minute of normal traffic. Confirm the server did not restart between samples. In a disposable Redis 7 cache with a 2 MB limit and `allkeys-lru`, we wrote 1,600 values of 4 KiB without a TTL. The counters recorded 1,476 evictions and zero expirations.
+
+```sh
+redis-cli INFO stats | grep -E '^(evicted_keys|expired_keys|keyspace_hits|keyspace_misses):'
+redis-cli INFO memory | grep -E '^(used_memory|maxmemory|maxmemory_policy):'
+```
+
+## Calculate the cost of the misses
+
+Suppose the minute adds 900 hits, 100 misses and 80 evictions. The hit rate is 900 ÷ 1,000, or 90%. At 98% with the same traffic, only 20 lookups missed. If every miss loads one database row, that is 80 extra reads per minute. Compare that window with database latency before buying memory.
+
+## Check what else lives in this Redis instance
+
+Losing a cached product description costs a query. Losing a queued invoice can cost a sale. Keep disposable values separate from jobs or sessions that need different durability guarantees. Changing the policy to `noeviction` can cause writes to fail at the limit. Confirm the writer handles those errors and plan persistence and recovery separately.
+
+These counters describe the whole node. To investigate one key, also trace explicit deletes, overwrites and the TTL the application actually set.
+
+[Check logs and resource usage](/docs/guides/logs-monitoring)
+
+Reference · [Redis eviction policies](https://redis.io/docs/latest/develop/reference/eviction/)

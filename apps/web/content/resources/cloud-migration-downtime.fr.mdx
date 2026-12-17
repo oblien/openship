@@ -1,0 +1,33 @@
+---
+title: "Combien de temps dure une migration cloud ?"
+description: "Une base de 80 Gio à déplacer en 45 minutes de maintenance."
+date: "2026-12-16"
+category: "Migrations"
+imageAlt: "Migration Railway avec service web, PostgreSQL et Redis"
+author: "OpenShip Team"
+---
+
+Pour une boutique, le délai court de la dernière écriture sur la source à la première commande de test réussie sur la destination.
+
+## Chronométrer chaque étape
+
+Pendant la répétition, la copie atteint 64 Mio/s. La restauration débute une fois la copie terminée. Comptez également la suspension des écritures et les vérifications.
+
+```text
+80 GiB = 81,920 MiB
+81,920 MiB ÷ 64 MiB/s = 1,280 s
+
+00:00  pause writes
+00:40  start copy        +21:20
+22:00  restore           +09:00
+31:00  verify            +04:00
+35:00  reopen
+```
+
+## Quand renoncer au basculement ?
+
+Si les 8 premiers Gio prennent 4 minutes et 16 secondes, le débit tombe à 32 Mio/s. Le transfert prend alors 42 minutes et 40 secondes et le total atteint 56 minutes et 20 secondes. Si la destination reste en lecture seule, rouvrez la boutique initiale et reportez la migration.
+
+[Préparer le changement DNS](/docs/cloud/dns-cutover)
+
+[Que deviennent les commandes en cas de retour en arrière ?](/blog/cloud-migration-rollback)

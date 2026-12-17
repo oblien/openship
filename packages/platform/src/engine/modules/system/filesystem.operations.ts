@@ -4,11 +4,12 @@ import { readdir, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { AppError, OperationError } from "@repo/contracts";
+import { COMPOSE_FILES } from "@repo/core";
 import { MANIFEST_FILES } from "../../lib/stack-detector";
 import { assertNativeSourcePath, defaultNativeSourceRoot } from "../../native/source-policy";
 import { assertSelfHosted } from "./server-access";
 
-const PROJECT_MARKERS = new Set(["package.json", "docker-compose.yml", "docker-compose.yaml", ...MANIFEST_FILES]);
+const PROJECT_MARKERS = new Set(["package.json", ...COMPOSE_FILES, ...MANIFEST_FILES]);
 
 export async function browseDirectories(input: { path?: string } = {}) {
   assertSelfHosted();

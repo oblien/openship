@@ -21,12 +21,15 @@ export function normalizeComposeServices(
 import {
   commandToArgv,
   readComposeBuildOptions,
+  composeDependencyNames,
   composeMountIssues,
   composeMountToSpec,
   composePortToSpec,
   parseComposeNamespace,
   parseContainerHosts,
+  readComposeDependsOnConditions,
   readComposeGpuConfig,
+  readComposeHealthcheckConfig,
   readComposeShmConfig,
   type ComposeAdvanced,
 } from "@repo/core";
@@ -96,12 +99,6 @@ function mapEnv(env: unknown): Record<string, string> {
     return out;
   }
   return {};
-}
-
-function mapDependsOn(deps: unknown): string[] {
-  if (Array.isArray(deps)) return deps.filter((d): d is string => typeof d === "string");
-  if (deps && typeof deps === "object") return Object.keys(deps);
-  return [];
 }
 
 function mapBuildArgs(raw: unknown): Record<string, string | null> | undefined {
@@ -176,7 +173,7 @@ export function mapComposeService(
 
   const ports = mapPorts(d.ports);
   if (ports.length) svc.ports = ports;
-  const dependsOn = mapDependsOn(d.depends_on);
+  const dependsOn = composeDependencyNames(d.depends_on);
   if (dependsOn.length) svc.dependsOn = dependsOn;
   const environment = mapEnv(d.environment);
   if (Object.keys(environment).length) svc.environment = environment;
@@ -204,6 +201,15 @@ export function mapComposeService(
   Object.assign(advanced, gpu.config);
   const shm = readComposeShmConfig(d.shm_size);
   Object.assign(advanced, shm.config);
+  const healthcheck = readComposeHealthcheckConfig(d.healthcheck);
+  Object.assign(advanced, healthcheck.config);
+  const dependsOnConditions = readComposeDependsOnConditions(d.depends_on);
+  Object.assign(advanced, dependsOnConditions.config);
+  errors.push(
+    ...dependsOnConditions.issues
+      .filter((issue) => issue.blocking)
+      .map((issue) => `  ${name}: ${issue.reason}`),
+  );
   errors.push(...shm.issues.map((issue) => `  ${name}: ${issue.reason}`));
   errors.push(
     ...gpu.issues.filter((issue) => issue.blocking).map((issue) => `  ${name}: ${issue.reason}`),

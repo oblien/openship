@@ -1,0 +1,41 @@
+---
+title: "每五分钟执行一次的任务要跑七分钟怎么办？"
+description: "用 PostgreSQL 避免定时任务并发执行。"
+date: "2026-12-16"
+category: "Engineering"
+imageAlt: "每五分钟更新一次订单总额的计划任务"
+author: "OpenShip Team"
+---
+
+重新计算统计数据可以跳过一轮。每次处理不同账单的任务则要排队。
+
+## 动手验证
+
+对同一数据库开启两个会话，在 A 的事务保持打开时执行 B。
+
+```sql
+-- A
+BEGIN;
+SELECT pg_try_advisory_xact_lock(8241, 1);
+
+-- B
+BEGIN;
+SELECT pg_try_advisory_xact_lock(8241, 1);
+ROLLBACK;
+
+-- A
+COMMIT;
+
+-- B
+BEGIN;
+SELECT pg_try_advisory_xact_lock(8241, 1);
+COMMIT;
+```
+
+## 检查要点
+
+B 返回 false。结束两个事务后再试。只能在取得锁的连接中执行更新。
+
+[OpenShip 指南](/docs/guides/jobs)
+
+参考资料 · [PostgreSQL · Advisory locks](https://www.postgresql.org/docs/current/explicit-locking.html#ADVISORY-LOCKS)

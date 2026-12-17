@@ -5,6 +5,7 @@ import {
   describeCutoverRemainder,
   type PendingItem,
 } from "@repo/platform/engine/modules/migration/migration.orchestrator";
+import { clonedVolumeMountWrites } from "@repo/platform/engine/modules/migration/migration-storage";
 
 describe("resolveScannedContainerId", () => {
   it("returns the scanned container id for a service that was discovered", () => {
@@ -162,5 +163,62 @@ describe("describeCutoverRemainder", () => {
     ])!;
     expect(msg).toContain("in use by network");
     expect(msg).toContain("permission denied");
+  });
+});
+
+describe("cloned volume mounts", () => {
+  const app = {
+    id: "svc-app",
+    name: "app",
+    volumes: ["data:/var/lib/app", "logs:/var/log/app:ro", "database:/var/lib/database"],
+  };
+  const bothClones = {
+    id: "svc-app",
+    name: "app",
+    volumes: [
+      "openship-app-data:/var/lib/app",
+      "openship-app-logs:/var/log/app:ro",
+      "database:/var/lib/database",
+    ],
+    mappings: [
+      { from: "data", to: "openship-app-data" },
+      { from: "logs", to: "openship-app-logs" },
+    ],
+  };
+
+  it("rewrites every selected clone in one service write and keeps flags", () => {
+    const writes = clonedVolumeMountWrites([app], "app", { data: "clone", logs: "clone" });
+    expect(writes).toEqual([bothClones]);
+  });
+
+  it("keeps both clones when the conflict choices are reversed", () => {
+    expect(clonedVolumeMountWrites([app], "app", { logs: "clone", data: "clone" })).toEqual([bothClones]);
+  });
+
+  it("rewrites a shared volume once on every service that mounts it", () => {
+    const worker = { id: "svc-worker", name: "worker", volumes: ["data:/var/lib/app:ro", "tmp:/tmp"] };
+    const idle = { id: "svc-idle", name: "idle", volumes: ["cache:/var/cache"] };
+    const writes = clonedVolumeMountWrites([app, worker, idle], "app", { data: "clone" });
+    expect(writes.map((write) => write.id)).toEqual(["svc-app", "svc-worker"]);
+    expect(writes[0]?.volumes).toEqual([
+      "openship-app-data:/var/lib/app",
+      "logs:/var/log/app:ro",
+      "database:/var/lib/database",
+    ]);
+    expect(writes[1]?.volumes).toEqual(["openship-app-data:/var/lib/app:ro", "tmp:/tmp"]);
+  });
+
+  it("leaves kept, overwritten, and unrelated mounts unchanged", () => {
+    const writes = clonedVolumeMountWrites([app], "app", {
+      data: "clone",
+      logs: "keep",
+      database: "override",
+    });
+    expect(writes).toEqual([{
+      id: "svc-app",
+      name: "app",
+      volumes: ["openship-app-data:/var/lib/app", "logs:/var/log/app:ro", "database:/var/lib/database"],
+      mappings: [{ from: "data", to: "openship-app-data" }],
+    }]);
   });
 });

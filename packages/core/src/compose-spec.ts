@@ -28,6 +28,17 @@ import { isValidEnvKey } from "./utils";
 
 const asIs = (s: string) => s;
 
+/** Compose interpolates list values, never mapping keys. Docker's normalized JSON is already resolved. */
+export function composeDependencyNames(
+  deps: unknown,
+  interpolate: (value: string) => string = asIs,
+): string[] {
+  if (Array.isArray(deps)) {
+    return deps.filter((item): item is string => typeof item === "string").map(interpolate);
+  }
+  return deps && typeof deps === "object" ? Object.keys(deps) : [];
+}
+
 /** Dockerfile FROM ... AS stage names, which BuildKit matches case-insensitively. */
 export const DOCKER_BUILD_STAGE_NAME = /^[A-Za-z][A-Za-z0-9_.-]*$/;
 

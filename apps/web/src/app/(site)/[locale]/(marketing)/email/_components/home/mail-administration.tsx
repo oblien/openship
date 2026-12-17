@@ -1,5 +1,5 @@
 import Image from 'next/image';
-import { ArrowUpRight, ChevronDown, Expand } from 'lucide-react';
+import { Icon } from '@repo/ui/icons';
 import { useLocale } from 'next-intl';
 import { Link } from '@/i18n/Link';
 import { useCopy } from '@/i18n/use-copy';
@@ -43,11 +43,11 @@ export function MailAdministration() {
         <h2 id="control-panel-title" className="mail-heading mail-delivery-title">{copy("Your team’s mail, in one place.")}</h2>
         <p>{copy("Add an address, forward mail to a teammate, or back up your mail server.")}</p>
         <details className="mail-admin-guides">
-          <summary>{copy("Setup guides")} <ChevronDown size={15} aria-hidden="true" /></summary>
+          <summary>{copy("Setup guides")} <Icon name='chevron-down' size={15} aria-hidden="true" /></summary>
           <ul>
             {MAIL_FEATURES.map(({ id, title, href }) => (
               <li key={id}>
-                <Link href={href}>{copy(title)} <ArrowUpRight size={13} aria-hidden="true" /></Link>
+                <Link href={href}>{copy(title)} <Icon name='arrow-up-right' size={13} aria-hidden="true" /></Link>
               </li>
             ))}
           </ul>
@@ -61,7 +61,7 @@ export function MailAdministration() {
           height={1480}
           sizes="(max-width: 520px) 480px, (max-width: 760px) 91vw, (min-width: 1282px) 685px, 55vw"
         />
-        <span className="mail-admin-expand"><Expand size={16} aria-hidden="true" /></span>
+        <span className="mail-admin-expand"><Icon name='expand' size={16} aria-hidden="true" /></span>
       </a>
     </section>
   );

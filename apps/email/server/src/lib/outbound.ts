@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import addresses from 'email-addresses';
 import Oblien, { OblienError, type MailAttachment } from 'oblien';
 import { z } from 'zod';
-import { hostedSendingNamespace, permitsSendingNamespace, sendingSettings } from '../mail/sending-settings';
+import { hostedSendingNamespace, isPinnedImapHost, permitsSendingNamespace, sendingSettings } from '../mail/sending-settings';
 import { managedAttachmentUsage } from './schemas';
 import { env } from '../env';
 import { withImap, type ImapAuth } from './imap';
@@ -91,8 +91,7 @@ export async function deliverMailboxMessage(smtp: SmtpAuth, imap: ImapAuth, inpu
   if (fromName && (Array.from(fromName).length > 128 || /[\p{Cc}\u2028\u2029]/u.test(fromName)))
     throw new SendRejected('Sender name must be a single line of up to 128 characters.');
   if (
-    imap.host.toLowerCase() !== env.DEFAULT_IMAP_HOST?.toLowerCase() ||
-    imap.port !== env.DEFAULT_IMAP_PORT ||
+    !isPinnedImapHost(imap.host, imap.port) ||
     from !== imap.user.toLowerCase() ||
     from !== smtp.user.toLowerCase()
   ) {

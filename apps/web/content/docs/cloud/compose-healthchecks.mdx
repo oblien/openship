@@ -1,0 +1,72 @@
+---
+title: Fix Docker Compose startup order for PostgreSQL and Redis
+description: Make service_healthy work with real Docker health checks, test private database connectivity and diagnose a skipped API deployment in OpenShip.
+---
+
+If an API is skipped because a dependency is missing a Docker health check, inspect the **dependency** named in the message. A port on the API cannot establish whether PostgreSQL or Redis is ready. Define a working health check on each service that must satisfy `service_healthy`.
+
+## What happens during a deployment?
+
+Builds and image pulls can finish in any order. A ready image tells you Docker has the files. Starting the container launches the process. A health check then runs inside that container. Compose [waits for the declared condition](https://docs.docker.com/compose/how-tos/startup-order/) before starting its consumer.
+
+Try this disposable stack with Docker Compose. The `probe` is a small test client that connects to PostgreSQL after both checks pass. Nothing publishes a host port. Redis here is an isolated, temporary cache with no authentication. Use access controls and a persistence policy appropriate to your real service.
+
+```yaml
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: demo
+      POSTGRES_PASSWORD: ${DEMO_PASSWORD:?set DEMO_PASSWORD}
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "demo"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 10s
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+  probe:
+    image: postgres:17-alpine
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      PGPASSWORD: ${DEMO_PASSWORD:?set DEMO_PASSWORD}
+    command: ["psql", "-h", "db", "-U", "postgres", "-d", "demo", "-c", "SELECT 1"]
+```
+
+Save this as `compose.yaml` in a new, empty directory. Generate a temporary password and use a distinct Compose project so the cleanup applies only to the lab.
+
+```sh
+export DEMO_PASSWORD="$(openssl rand -hex 24)"
+docker compose -p readiness-lab config --quiet
+docker compose -p readiness-lab up --abort-on-container-exit --exit-code-from probe
+docker compose -p readiness-lab down --volumes
+unset DEMO_PASSWORD
+```
+
+Expect a single row containing `1` from the probe. The final Docker command removes the lab's disposable volumes. Only run it for this isolated example.
+
+## Apply the checks to an OpenShip project
+
+Keep your existing API image or build, users, credentials and volume mounts. Copy the relevant `healthcheck` blocks to your database services, adjusting them for their actual images and authentication. Put the probe's `depends_on` block on the API and omit the probe itself. Never replace your production database configuration with the lab settings.
+
+In [Compose service configuration](/docs/guides/compose-multi-service), verify that the selected Compose file, service names and deployed health checks agree. A command in a YAML file has no effect on an older running container until the updated service is deployed. Check for configuration overrides if repository changes appear to be ignored.
+
+## Distinguish three failures
+
+| Observation | Next check |
+| --- | --- |
+| Missing health check | Inspect the effective dependency configuration and whether its image supplies a check. |
+| Health stays unhealthy | Run the check inside the service. Verify the executable exists, authentication works and startup has enough time. |
+| Healthy but API cannot connect | Check the app's credentials, database name and [service hostname](https://docs.docker.com/compose/how-tos/networking/). Inside the API, use `db:5432` and `redis:6379` for this example. |
+
+A local readiness test can pass before migrations finish. Keep retry logic in the application for a later restart. Review [database migration order](/docs/guides/database-migrations) before releasing a version that needs a new table.

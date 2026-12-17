@@ -1,0 +1,35 @@
+---
+title: "如何避免 Webhook 重试导致重复处理？"
+description: "用 PostgreSQL 模拟两次相同的投递。"
+date: "2026-12-16"
+category: "Engineering"
+imageAlt: "PostgreSQL 仅保存一条 evt_17 事件"
+author: "OpenShip Team"
+---
+
+事件保存后，确认响应仍可能丢失。先验证签名，持久化提交后再确认接收。
+
+## 动手验证
+
+临时表接收两条相同的投递记录。唯一键包含服务商、账户和事件编号。
+
+```sql
+CREATE TEMP TABLE inbox (
+  provider text, account text, event_id text,
+  PRIMARY KEY (provider, account, event_id)
+);
+INSERT INTO inbox VALUES
+  ('demo', 'shop-a', 'evt_17'),
+  ('demo', 'shop-a', 'evt_17')
+ON CONFLICT DO NOTHING
+RETURNING account, event_id;
+SELECT count(*) FROM inbox;
+```
+
+## 检查要点
+
+结果只剩一行。写入失败时返回错误。保存处理所需的数据，并为后续业务操作单独防重。
+
+[OpenShip 指南](/docs/guides/logs-monitoring)
+
+参考资料 · [Stripe webhooks](https://docs.stripe.com/webhooks) · [GitHub webhook deliveries](https://docs.github.com/en/webhooks/using-webhooks/best-practices-for-using-webhooks)

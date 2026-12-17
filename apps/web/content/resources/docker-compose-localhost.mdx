@@ -1,0 +1,47 @@
+---
+title: "Why localhost works on your laptop and fails in Docker Compose"
+description: "Trace the same Redis connection from the host and from a second container."
+date: "2026-12-16"
+category: "Docker"
+imageAlt: "Compose client receives PONG from cache on port 6379"
+author: "OpenShip Team"
+---
+
+A Redis client runs on your laptop and connects to `127.0.0.1:16379`. Move that client into an API container and the address points back at the API itself. The Redis process is listening somewhere else.
+
+## Prove the route with two containers
+
+Save this as `compose.yaml` in an empty directory. Start Redis first, then use a disposable client. Both services join the project network. The service name `cache` identifies the destination and 6379 is the port inside it.
+
+```yaml
+services:
+  cache:
+    image: redis:7-alpine
+    ports:
+      - "127.0.0.1:16379:6379"
+  client:
+    image: redis:7-alpine
+    command: ["redis-cli", "-h", "cache", "-p", "6379", "ping"]
+```
+
+```sh
+docker compose up -d cache
+docker compose run --rm client
+docker compose down
+```
+
+Wait for Redis to accept connections before running the client. This short example uses an empty, local test service. If you already use port 16379, change only the middle number in the mapping.
+
+## Which address belongs in the app?
+
+For an API on that network, use `redis://cache:6379`. A client on the Docker host can use the loopback mapping instead. If no host tool needs it, remove the ports entry and repeat the internal check. It should still return `PONG`.
+
+## A name can resolve before a service is ready
+
+A lookup failure suggests the services do not share a network or the name is wrong. A refused connection means the client found an address but nothing accepted that port at that moment. Check the container logs and the service’s readiness check.
+
+When you recreate the cache container, its IP can change. Keep the name in your configuration and make sure long-lived clients reconnect after an interruption.
+
+[Configure a Compose project](/docs/guides/compose-multi-service)
+
+Reference · [Docker · Compose networking](https://docs.docker.com/compose/how-tos/networking/)

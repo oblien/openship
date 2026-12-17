@@ -20,7 +20,7 @@ import type {
   StreamPathOpts,
 } from "../types";
 import { captureCommandOutput } from "../common/command-stream";
-import { matchBackupSource } from "../common/source-match";
+import { matchBackupSource, requireCaptureSource } from "../common/source-match";
 
 export class BareBackupExecutor implements BackupExecutor {
   readonly runtimeName = "bare" as const;
@@ -73,8 +73,7 @@ export class BareBackupExecutor implements BackupExecutor {
       );
     }
     const compression = opts?.compression ?? "zstd";
-    const source = matchBackupSource(await this.listSources(service), sourceId);
-    if (!source) throw new Error(`Backup source does not belong to service ${service.name}`);
+    const source = requireCaptureSource(await this.listSources(service), sourceId, service.name, opts?.expectedSource);
     await this.assertSource(service, source.source);
     const excludeArgs = (opts?.exclude ?? []).map((p) => `--exclude=${shellQuote(p)}`).join(" ");
     const tarCmd = `tar ${compression === "gzip" ? "-cz" : "-c"} -C ${shellQuote(source.source)} ${excludeArgs} .`;
@@ -94,7 +93,7 @@ export class BareBackupExecutor implements BackupExecutor {
     body: Readable,
     opts?: ReceiveStreamOpts,
   ): Promise<{ bytesWritten: number }> {
-    const source = matchBackupSource(await this.listSources(service), targetSourceId);
+    const source = matchBackupSource(await this.listSources(service), targetSourceId, opts?.recordedVolume);
     if (!source) throw new Error(`Restore target does not belong to service ${service.name}`);
     await this.assertSource(service, source.source);
     return receiveCommandArchive(

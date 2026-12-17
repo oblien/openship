@@ -129,6 +129,8 @@ export interface ExecuteCommandOpts {
 }
 
 export interface StreamPathOpts {
+  /** Physical store selected before the executor refreshes its mount list. */
+  expectedSource?: Pick<BackupSource, "source" | "type">;
   compression?: PayloadCompression;
   /** Glob-ish patterns to exclude (passed to tar `--exclude`). */
   exclude?: string[];
@@ -168,6 +170,8 @@ export interface StreamPathOpts {
 }
 
 export interface ReceiveStreamOpts {
+  /** Recheck capture identity against the mounts visible at write time. */
+  recordedVolume?: Record<string, unknown>;
   compression?: PayloadCompression;
   /** Incoming archive contains one file at the canonical `file` entry. */
   sourceIsFile?: boolean;
@@ -401,6 +405,8 @@ export interface ProducerOpts {
  * belongs with `OpenshipReadiness`, not a field that quietly implies one exists.
  */
 export interface RestoreOpts {
+  /** Staged producers call this after consuming the archive, before publishing it. */
+  beforeReplace?: () => Promise<void>;
   /** Pass clearTarget through. */
   clearTarget?: boolean;
   /** Abort in-flight restore work. The payload's failure semantics determine
@@ -434,8 +440,8 @@ export interface ArtifactRef {
   sha256: string;
   sizeBytes: number;
   /** Lazily-resolved stream from the destination. Finish validation
-   *  before opening, and open before clearing or writing target data: the
-   *  orchestrator records that writes may begin when it hands out this stream. */
+   *  before opening. Streaming restores mark the target at risk here.
+   *  Staged restores defer that mark until beforeReplace. */
   open: () => Promise<Readable>;
 }
 
@@ -443,6 +449,8 @@ export interface ArtifactRef {
  *  `service.image` or selected explicitly in the policy. */
 export interface BackupProducer {
   readonly kind: PayloadKind;
+  /** The producer writes to a temporary file until beforeReplace authorizes publication. */
+  readonly stagesRestore?: boolean;
 
   /** Read-only native readiness gate for database exports and restore targets. */
   waitUntilReady?(

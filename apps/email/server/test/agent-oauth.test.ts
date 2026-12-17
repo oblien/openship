@@ -146,6 +146,14 @@ it("connects the MCP SDK via discovery, explicit consent and PKCE, then rotates 
   }
   const result = await exchange(code);
   expect(result.scope).toBe("mail:read");
+  const [connection] = (await caller().list()).connections;
+  await expect(
+    caller().create({
+      mailboxId: mailboxId(session),
+      replace: { id: connection!.id, previousScopes: ["mail:read"] },
+      scopes: ["mail:read", "mail:send-direct"],
+    }),
+  ).rejects.toMatchObject({ code: "FORBIDDEN" });
   expect((await token(request)).status).toBe(400);
   expect(authenticateGrant(result.access_token, "mail:read", resource)?.mailbox.email).toBe(
     session.email,
@@ -285,6 +293,101 @@ it("limits manual tokens to one mailbox and permits only narrowing or revoking e
   expect(authenticateGrant(token)).toBeNull();
 });
 
+it("keeps privileged grant fields private and never creates a second grant for a malformed replacement", async () => {
+  const mailbox = { ...session, email: "manual@example.test" };
+  const api = caller(mailbox);
+  const input = {
+    mailboxId: mailboxId(mailbox),
+    name: "Desktop",
+    scopes: ["mail:draft" as const],
+    internal: true,
+    parentId: crypto.randomUUID(),
+  };
+  const { id, token } = await api.create(input);
+  expect(authenticateGrant(token)?.grant).toMatchObject({ id, internal: false, parentId: null });
+  const invalid = { ...input, replace: { id: "invalid", previousScopes: input.scopes } };
+  await expect(api.create(invalid)).rejects.toMatchObject({ code: "BAD_REQUEST" });
+  expect((await api.list()).connections).toHaveLength(1);
+});
+
+it("adds direct sending only to a fresh token and preserves the connection expiry", async () => {
+  const mailbox = { ...session, email: "rotate@example.test" };
+  const api = caller(mailbox);
+  const owner = mailboxId(mailbox);
+  const original = await api.create({
+    mailboxId: owner,
+    name: "Laptop",
+    scopes: ["mail:draft"],
+    expiresInDays: 7,
+  });
+  const [before] = (await api.list()).connections;
+  const change = {
+    mailboxId: owner,
+    replace: { id: original.id, previousScopes: ["mail:draft" as const] },
+    scopes: ["mail:draft" as const, "mail:send-direct" as const],
+  };
+  const target = { mailboxId: owner, id: original.id };
+  await expect(api.restrict({ ...target, scopes: change.scopes })).rejects.toMatchObject({
+    code: "FORBIDDEN",
+  });
+  expect(authenticateGrant(original.token, "mail:send-direct")).toBeNull();
+  const updated = await api.create(change);
+  expect(updated.id).toBe(original.id);
+  expect(authenticateGrant(original.token)).toBeNull();
+  expect(authenticateGrant(updated.token, "mail:send-direct")?.mailbox.email).toBe(mailbox.email);
+  expect(authenticateGrant(updated.token, "mail:read")).toBeNull();
+  await expect(api.create(change)).rejects.toMatchObject({ code: "CONFLICT" });
+  const { connections } = await api.list();
+  expect(connections).toHaveLength(1);
+  expect(connections[0]).toMatchObject({
+    id: original.id,
+    scopes: change.scopes,
+    expiresAt: before!.expiresAt,
+  });
+  expect(JSON.stringify(connections)).not.toContain(updated.token);
+  await api.restrict({ ...target, scopes: ["mail:draft"] });
+  expect(authenticateGrant(updated.token, "mail:send-direct")).toBeNull();
+  expect(authenticateGrant(updated.token, "mail:draft")).toBeTruthy();
+});
+
+it("rejects stale, foreign, revoked and internal connections during token replacement", async () => {
+  const mailbox = { ...session, email: "other@example.test" };
+  const api = caller(mailbox);
+  const input = { name: "Local", scopes: ["mail:read" as const], expiresInDays: 1 };
+  const original = createGrant(mailbox, input);
+  const target = {
+    mailboxId: mailboxId(mailbox),
+    replace: { id: original.id, previousScopes: input.scopes },
+    scopes: ["mail:send-direct" as const],
+  };
+  await expect(caller().create(target)).rejects.toMatchObject({ code: "FORBIDDEN" });
+  await expect(
+    caller().create({ ...target, mailboxId: mailboxId(session) }),
+  ).rejects.toMatchObject({ code: "NOT_FOUND" });
+  await expect(
+    api.create({ ...target, replace: { id: original.id, previousScopes: ["mail:draft"] } }),
+  ).rejects.toMatchObject({ code: "CONFLICT" });
+  const hidden = createGrant(mailbox, { ...input, internal: true });
+  await expect(
+    api.create({ ...target, replace: { ...target.replace, id: hidden.id } }),
+  ).rejects.toMatchObject({ code: "NOT_FOUND" });
+  expect(authenticateGrant(original.token, "mail:read")).toBeTruthy();
+  await api.revoke({ mailboxId: target.mailboxId, id: original.id });
+  await expect(api.create(target)).rejects.toMatchObject({ code: "NOT_FOUND" });
+});
+
+it("only issues direct send access when requested and explicitly selected", async () => {
+  const legacy = await begin("mail:send");
+  await expect(caller().authorize({ ...legacy.approval, scopes: ["mail:send-direct"] })).rejects.toThrow();
+  const requested = await begin("mail:send mail:send-direct mail:delete-drafts");
+  const back = new URL(await caller().authorize({ ...requested.approval, scopes: ["mail:send-direct"] }));
+  const result = await requested.exchange(back.searchParams.get("code")!);
+  expect(result.scope).toBe("mail:send-direct");
+  expect(authenticateGrant(result.access_token, "mail:send-direct", resource)?.mailbox.email).toBe(session.email);
+  expect(authenticateGrant(result.access_token, "mail:send", resource)).toBeNull();
+  expect(authenticateGrant(result.access_token, "mail:delete-drafts", resource)).toBeNull();
+});
+
 it("limits access tokens to an hour and never refreshes past mailbox consent", async () => {
   const { approval, client_id, exchange } = await begin();
   const back = new URL(
@@ -323,8 +426,11 @@ it("upgrades existing SQLite grants without reissuing credentials", () => {
       "CREATE TABLE mail_grant (id TEXT PRIMARY KEY, mailbox_id TEXT, token_hash TEXT, expires_at INTEGER)",
     );
     old.exec("INSERT INTO mail_grant VALUES ('existing','owner','digest',42)");
+    old.exec("CREATE TABLE mail_job (mailbox_id TEXT, state TEXT, due_at INTEGER, updated_at INTEGER)");
+    old.exec("INSERT INTO mail_job VALUES ('owner', 'approval', 100, 10)");
     bootstrapSchema(old);
     bootstrapSchema(old);
+    expect(old.query("SELECT state, direct_send FROM mail_job").get()).toEqual({ state: "approval", direct_send: 0 });
     expect(old.query("SELECT token_hash, last_used_at, oauth FROM mail_grant").get()).toEqual({
       token_hash: "digest",
       last_used_at: null,

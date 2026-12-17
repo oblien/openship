@@ -1,21 +1,6 @@
-/**
- * MysqlDumpProducer — app-consistent MySQL/MariaDB backups.
- *
- * produce: `mysqldump --single-transaction --routines --triggers`,
- *          compressed with whichever codec the container actually has
- *          (zstd > gzip > none, probed). Single-transaction = consistent
- *          read across all InnoDB tables without locking. Routines +
- *          triggers = full schema.
- *
- * restore: `<decompressor> | mysql` via pipeIntoCommand, using the codec
- *          the artifact recorded. mysqldump output is SQL, so the plain
- *          mysql client replays it.
- *
- * Detection: image matches ^(mysql|mariadb|percona):.* with
- * MYSQL_ROOT_PASSWORD + (MYSQL_DATABASE OR explicit db) in env.
- */
+/** Logical MySQL and MariaDB backups share the mysql_dump SQL artifact format. */
 
-import { isDbImage, payloadSpec, shellQuote } from "@repo/core";
+import { isDbImage, normalizeImageRef, payloadSpec, shellQuote } from "@repo/core";
 import { registerProducer } from "../registry";
 import { yieldArtifact } from "../common/artifact-stream";
 import {
@@ -35,6 +20,38 @@ import type {
   ServiceHandle,
 } from "../types";
 import { canExecInService } from "../common/exec-target";
+
+function isMariaDb(service: ServiceHandle): boolean {
+  return /^mariadb(?::|$)/i.test(normalizeImageRef(service.image ?? ""));
+}
+
+// Match the MariaDB image entrypoint: native settings take precedence per
+// field, with the older MYSQL_* names still accepted.
+function mysqlEnvironment(service: ServiceHandle): Record<string, string> {
+  const { env } = service;
+  if (!isMariaDb(service)) return env;
+  return {
+    MYSQL_ROOT_PASSWORD: env.MARIADB_ROOT_PASSWORD || env.MYSQL_ROOT_PASSWORD,
+    MYSQL_USER: env.MARIADB_USER || env.MYSQL_USER,
+    MYSQL_PASSWORD: env.MARIADB_PASSWORD || env.MYSQL_PASSWORD,
+    MYSQL_DATABASE: env.MARIADB_DATABASE || env.MYSQL_DATABASE,
+  };
+}
+
+// Resolve the tool on the machine doing the work. Only fall back when a
+// binary is absent. A failed import may already have applied some SQL.
+function clientSetup(service: ServiceHandle, password: string, operation: "dump" | "restore"): string {
+  const mysql = operation === "dump" ? "mysqldump" : "mysql";
+  const maria = operation === "dump" ? "mariadb-dump" : "mariadb";
+  const [preferred, fallback] = isMariaDb(service) ? [maria, mysql] : [mysql, maria];
+  return [
+    `client=$(command -v ${preferred} || command -v ${fallback}) || {`,
+    `  echo "Neither ${preferred} nor ${fallback} is installed" >&2; exit 127`,
+    "}",
+    `export MYSQL_PWD=${shellQuote(password)}`,
+  ].join("\n");
+}
+
 export function mysqlCredentials(env: Record<string, string>): { user: string; password: string } {
   if (env.MYSQL_ROOT_PASSWORD) {
     return { user: "root", password: env.MYSQL_ROOT_PASSWORD };
@@ -47,11 +64,7 @@ class MysqlDumpProducerImpl implements BackupProducer {
 
   detects(service: ServiceHandle): boolean {
     if (!isDbImage(service.image, "mysql_dump")) return false;
-    // Credentials were the only gate, so an undeployed MariaDB that merely had
-    // MYSQL_ROOT_PASSWORD in its env selected this producer over the volume fallback
-    // and the run failed at the exec. mysqldump needs BOTH. See canExecInService.
-    if (!canExecInService(service)) return false;
-    return !!(service.env.MYSQL_ROOT_PASSWORD ?? service.env.MYSQL_PASSWORD);
+    return canExecInService(service) && !!mysqlCredentials(mysqlEnvironment(service)).password;
   }
 
   async *produce(
@@ -59,9 +72,10 @@ class MysqlDumpProducerImpl implements BackupProducer {
     executor: BackupExecutor,
     _opts: ProducerOpts,
   ): AsyncIterable<Artifact> {
-    const { user, password } = mysqlCredentials(service.env);
+    const env = mysqlEnvironment(service);
+    const { user, password } = mysqlCredentials(env);
     // If a specific DB isn't named, dump all-databases.
-    const db = service.env.MYSQL_DATABASE ?? "";
+    const db = env.MYSQL_DATABASE ?? "";
     const dbArg = db ? `--databases ${shellQuote(db)}` : "--all-databases";
 
     // mysqldump emits plain SQL, so unlike pg_dump/mongodump it has no format of
@@ -76,12 +90,9 @@ class MysqlDumpProducerImpl implements BackupProducer {
     // mysqldump's. safeDumpCommand fixes the status; the probe fixes the assumption.
     const codec = await detectDumpCodec(service, executor);
     const cmd = safeDumpCommand(
-      `mysqldump --single-transaction --routines --triggers -u ${shellQuote(user)} ${dbArg}`,
+      `"$client" --single-transaction --routines --triggers -u ${shellQuote(user)} ${dbArg}`,
       codec,
-      // `export`, not the `VAR=x cmd` prefix: with a pipeline the prefix form sets
-      // the variable on mysqldump only, and the safe-pipeline wrapper puts the
-      // compressor in the same shell.
-      `export MYSQL_PWD=${shellQuote(password)}`,
+      clientSetup(service, password, "dump"),
     );
     const { stdout, awaitExit } = await executor.execStream(service, cmd);
 
@@ -94,7 +105,7 @@ class MysqlDumpProducerImpl implements BackupProducer {
         mysqlDatabase: db || "(all)",
         compression: codec,
       },
-    }, awaitExit, exit => `mysqldump exited ${exit.code}: ${exit.stderr.slice(0, 500)}`);
+    }, awaitExit, exit => `MySQL/MariaDB dump exited ${exit.code}: ${exit.stderr.slice(0, 500)}`);
   }
 
   async restore(
@@ -103,7 +114,7 @@ class MysqlDumpProducerImpl implements BackupProducer {
     artifact: ArtifactRef,
     _opts: RestoreOpts,
   ): Promise<void> {
-    const { user, password } = mysqlCredentials(service.env);
+    const { user, password } = mysqlCredentials(mysqlEnvironment(service));
 
     // One `sh -c` level, and the decompressor comes from what the capture recorded
     // rather than being hardcoded to zstd — a gzip-compressed dump fed to `zstd -d`
@@ -113,8 +124,8 @@ class MysqlDumpProducerImpl implements BackupProducer {
     const codec = recordedCodec(artifact.metadata.compression);
     const cmd = safeRestoreCommand(
       codec,
-      `mysql -u ${shellQuote(user)}`,
-      `export MYSQL_PWD=${shellQuote(password)}`,
+      `"$client" -u ${shellQuote(user)}`,
+      clientSetup(service, password, "restore"),
     );
 
     const body = await artifact.open();
@@ -123,7 +134,7 @@ class MysqlDumpProducerImpl implements BackupProducer {
       timeoutMs: payloadSpec("mysql_dump").restoreTimeoutMs,
     });
     if (exit.code !== 0) {
-      throw new Error(`mysql restore exited ${exit.code}: ${exit.stderr.slice(0, 500)}`);
+      throw new Error(`MySQL/MariaDB restore exited ${exit.code}: ${exit.stderr.slice(0, 500)}`);
     }
   }
 }

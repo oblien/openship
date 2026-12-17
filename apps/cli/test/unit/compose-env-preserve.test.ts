@@ -1229,6 +1229,14 @@ describe("composeUp — image tag preflight + override (#486)", () => {
     err.mockRestore();
   });
 
+  it("generates an installation key once and preserves it across upgrades", async () => {
+    expect((await composeUp({ version: "1.2.3" })).ok).toBe(true);
+    const key = writtenEnv().BETTER_AUTH_SECRET;
+    expect(key).toMatch(/^[a-f0-9]{64}$/);
+    expect((await composeUp({ version: "1.2.4" })).ok).toBe(true);
+    expect(writtenEnv().BETTER_AUTH_SECRET).toBe(key);
+  });
+
   it("pins --image-version into the written .env on a fresh install", async () => {
     const res = await composeUp({ version: "1.2.3" });
     expect(res.ok).toBe(true);

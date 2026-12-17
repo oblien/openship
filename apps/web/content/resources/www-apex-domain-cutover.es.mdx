@@ -1,0 +1,31 @@
+---
+title: "¿Por qué falla www si funciona el dominio raíz?"
+description: "Revisa el certificado y la URL final de ambos nombres."
+date: "2026-12-16"
+category: "Migrations"
+imageAlt: "Dominio principal, puerto de destino y estado SSL"
+author: "OpenShip Team"
+---
+
+El navegador debe conectar con www antes de seguir una redirección. Un error de DNS o certificado lo impide.
+
+## Haz la prueba
+
+Sustituye el ejemplo por tu página pública. La primera petición muestra las cabeceras y la segunda sigue hasta cinco saltos.
+
+```sh
+for host in example.com www.example.com; do
+  url="https://$host/docs/start?ref=check"
+  curl -sS -o /dev/null -D - "$url"
+  curl -sSL --max-redirs 5 -o /dev/null \
+    -w '%{http_code} %{num_redirects} %{url_effective}\n' "$url"
+done
+```
+
+## Qué comprobar
+
+Comprueba el DNS, el certificado y, ante un 404, la asignación del dominio. Busca bucles y verifica que se conserven la ruta y los parámetros.
+
+[Guía de OpenShip](/docs/cloud/dns-cutover)
+
+Referencia · [curl](https://curl.se/docs/manpage.html#--location)

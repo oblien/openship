@@ -122,6 +122,12 @@ export type StartDomainDnsChallenge = Static<typeof StartDomainDnsChallengeSchem
 export const DomainDnsChallengeAttemptSchema = Type.Object({
   attemptId: ResourceIdSchema,
 }, { additionalProperties: false });
+export const DnsPlanSelectionSchema = Type.Object({
+  credentialId: Type.Optional(ResourceIdSchema),
+}, { additionalProperties: false });
+export const DnsReviewInputSchema = Type.Object({
+  planId: ResourceIdSchema,
+}, { additionalProperties: false });
 export const DomainDnsPlanSchema = Type.Object({
   planId: Type.Optional(Type.String()),
   zoneId: Type.Optional(Type.String()),
@@ -134,7 +140,7 @@ export const DomainDnsPlanSchema = Type.Object({
   reason: Type.Optional(Type.String()),
   records: Type.Array(Type.Object({
     name: Type.String(), type: Type.String(), action: recordAction,
-    desired: Type.String(), current: Type.Optional(Type.String()),
+    desired: Type.String(), current: Type.Optional(Type.String()), priority: Type.Optional(Type.Integer()),
   })),
 });
 export const DomainDnsApplySchema = Type.Object({
@@ -172,7 +178,7 @@ export const DomainResourceSchemas = {
   dnsApply: {
     action: "write",
     input: Type.Object(
-      { planId: ResourceIdSchema, serverId: Type.Optional(ResourceIdSchema) },
+      { ...DnsReviewInputSchema.properties, serverId: Type.Optional(ResourceIdSchema) },
       { additionalProperties: false },
     ),
     output: DomainDnsApplySchema,

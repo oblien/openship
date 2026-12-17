@@ -1,0 +1,22 @@
+---
+title: "Cómo revisar un parche de Ubuntu en OpenShip"
+description: "Examina los cambios de paquetes, planifica la interrupción y verifica el núcleo activo tras el reinicio."
+date: "2026-12-17"
+category: "Security"
+imageAlt: "Un servidor Ubuntu con pasos separados para actualizar paquetes y reiniciar"
+author: "OpenShip Team"
+---
+
+Una aplicación puede responder correctamente aunque el servidor tenga un paquete afectado. Empieza por el servidor del aviso.
+
+## Revisa el plan
+
+Desde Seguridad en Monitorización, abre las ejecuciones del servidor. Repetir la comprobación actualiza la evidencia. Revisar el parche muestra las versiones exactas de APT y sus dependencias. El proceso requiere un servidor Ubuntu compatible que administres, Python 3, `python3-apt` y permisos suficientes.
+
+Comprueba las copias de seguridad y elige una ventana de mantenimiento. La aprobación corresponde a ese operador, servidor, aviso y plan. Caduca a los diez minutos. Si cambia el plan, revísalo de nuevo.
+
+## Comprueba el núcleo activo
+
+Tras instalar el paquete puede seguir ejecutándose el núcleo anterior. Aprueba el reinicio por separado. Cuando vuelva el servidor, comprueba la versión activa y haz una petición real a la aplicación.
+
+[Mantenimiento de servidores](https://github.com/oblien/openship/blob/main/docs/security-advisories.md#customer-operated-server-maintenance) · [Actualizaciones automáticas de Ubuntu](https://documentation.ubuntu.com/server/how-to/software/automatic-updates/)

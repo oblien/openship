@@ -2,6 +2,82 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { Oblien, cloudWorkspaceCreationFailure } from "./oblien";
 afterEach(() => vi.unstubAllGlobals());
 describe("Oblien SDK transport", () => {
+  it("retries one throttled mail send with exactly the same request and key", async () => {
+    const message = { from: "hello@example.org", to: ["user@example.org"], subject: "Test", text: "Message" };
+    const original = JSON.stringify(message);
+    const fetcher = vi.fn<typeof fetch>()
+      .mockImplementationOnce(async () => {
+        message.text = "Changed after the first attempt";
+        return Response.json({ error: "rate_limit" }, { status: 429, headers: { "Retry-After": "0" } });
+      })
+      .mockResolvedValueOnce(Response.json({ success: true, data: { id: "receipt1" } }));
+    vi.stubGlobal("fetch", fetcher);
+    const client = new Oblien({ clientId: "test", clientSecret: "fixture" });
+    await expect(client.mail.messages.send("tenant-a", message, { idempotencyKey: "same-message" }))
+      .resolves.toMatchObject({ id: "receipt1" });
+    expect(fetcher.mock.calls[1]![1]?.body).toBe(original);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(fetcher.mock.calls[1]).toEqual(fetcher.mock.calls[0]);
+    expect(new Headers(fetcher.mock.calls[1]![1]?.headers).get("Idempotency-Key")).toBe("same-message");
+  });
+  it.each([
+    ["GET", "rate_limit", "0", 2],
+    ["GET", "rate_limit", "3600", 1],
+    ["GET", "rate_limit", "bad", 1],
+    ["GET", "mail_quota_exhausted", "0", 1],
+    ["POST", "rate_limit", "0", 1],
+  ] as const)("bounds retries for %s %s after %s", async (method, code, retry, calls) => {
+    const fetcher = vi.fn(async () => Response.json({ code }, { status: 429, headers: { "Retry-After": retry } }));
+    vi.stubGlobal("fetch", fetcher);
+    const client = new Oblien({ token: "test" });
+    const result = method === "GET" ? client.vms.get("ws") : client.vms.create({ wait_ready: false });
+    await expect(result).rejects.toMatchObject({ status: 429, code });
+    expect(fetcher).toHaveBeenCalledTimes(calls);
+  });
+  it.each([
+    ["/mail/tenant-a/messages", ""],
+    ["/mail/tenant-a/messages", "invalid key"],
+    ["/mail/tenant-a/messages", "x".repeat(129)],
+    ["/mail/tenant-a/keys", "valid-key"],
+    ["/mail/../messages", "valid-key"],
+    ["/vms", "valid-key"],
+  ])("does not replay a write outside the keyed mail contract at %s (%s)", async (path, key) => {
+    const fetcher = vi.fn(async () =>
+      Response.json({ error: "rate_limit" }, { status: 429, headers: { "Retry-After": "0" } }));
+    vi.stubGlobal("fetch", fetcher);
+    const client = new Oblien({ token: "test" });
+    const headers = key ? { "Idempotency-Key": key } : undefined;
+    await expect(client._http.request({ method: "POST", path, headers }))
+      .rejects.toMatchObject({ status: 429 });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+  it.each([
+    ["transport loss", () => Promise.reject(new Error("connection lost"))],
+    ["provider failure", () => Response.json({ code: "rate_limit" }, { status: 503, headers: { "Retry-After": "0" } })],
+    ["quota refusal", () => Response.json({ code: "mail_quota_exhausted" }, { status: 429, headers: { "Retry-After": "0" } })],
+    ["missing delay", () => Response.json({ code: "rate_limit" }, { status: 429 })],
+    ["gateway HTML", () => new Response("<html>Unavailable</html>", { status: 429, headers: { "Retry-After": "0" } })],
+  ] as const)("does not replay a keyed mail submission on %s", async (_reason, respond) => {
+    const fetcher = vi.fn(async () => respond());
+    vi.stubGlobal("fetch", fetcher);
+    const client = new Oblien({ token: "test" });
+    await expect(client.mail.messages.send("tenant-a", {
+      from: "hello@example.org", to: ["user@example.org"], subject: "Test", text: "Message",
+    }, { idempotencyKey: "same-message" })).rejects.toThrow();
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+  it("stops during backoff when the caller aborts", async () => {
+    const controller = new AbortController();
+    const fetcher = vi.fn(async () => {
+      setTimeout(() => controller.abort(), 5);
+      return Response.json({ code: "rate_limit" }, { status: 429, headers: { "Retry-After": "2" } });
+    });
+    vi.stubGlobal("fetch", fetcher);
+    const client = new Oblien({ token: "test" });
+    await expect(client._http.request({ method: "GET", path: "/vms", signal: controller.signal }))
+      .rejects.toMatchObject({ name: "AbortError" });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
   it.each(["3", new Date(Date.now() + 30_000).toUTCString()])("preserves a gateway throttle and Retry-After %s without exposing its HTML", async (retryAfter) => {
     const fetcher = vi.fn(async () => new Response("<html>private gateway data</html>", {
       status: 429, headers: { "Retry-After": retryAfter },
@@ -15,7 +91,7 @@ describe("Oblien SDK transport", () => {
     expect(error.message).not.toContain("private");
     expect(fetcher).toHaveBeenCalledTimes(1);
   });
-  it.each(["invalid", "-1", "99999999999999999999999"])("ignores invalid Retry-After %s", async (retryAfter) => {
+  it.each(["invalid", "-1", "99999999999999999999999", new Date(Date.now() + 60_000).toUTCString().replace(" GMT", "")])("ignores invalid Retry-After %s", async (retryAfter) => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response("", { status: 503, headers: { "Retry-After": retryAfter } })));
     const error = await new Oblien({ token: "test" }).vms.get("ws").catch(error => error);
     expect(error.status).toBe(503);

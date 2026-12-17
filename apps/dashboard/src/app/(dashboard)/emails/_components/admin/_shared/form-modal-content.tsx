@@ -1,5 +1,6 @@
 "use client";
 
+import { DnsReviewHeader } from "./dns-review-header";
 import { getApiErrorCode, getApiErrorMessage } from "@/lib/api/client";
 import { Icon as UiIcon } from "@repo/ui/icons";
 
@@ -22,6 +23,7 @@ import { useI18n } from "@/components/i18n-provider";
 
 interface FormModalContentProps {
   title: string;
+  icon?: ReactNode;
   className?: string;
   description?: string;
   scrollBody?: boolean;
@@ -49,6 +51,7 @@ function useAdminFormSubmission({ onSubmit, disabled, initialError }: Pick<FormM
   const [error, setError] = useState<{ message: string; code: string | null } | null>(initialError ? { message: initialError, code: null } : null);
 
   const handle = async (e: FormEvent) => {
+    if (e.target !== e.currentTarget) return;
     e.preventDefault();
     if (inFlight.current || disabled) return;
     inFlight.current = true;
@@ -68,6 +71,8 @@ function useAdminFormSubmission({ onSubmit, disabled, initialError }: Pick<FormM
 }
 
 export function InlineAdminForm(props: FormModalContentProps & {
+  reviewDomain?: string;
+  verified?: boolean;
   status?: string;
   pendingMessage?(code: string): string | undefined;
   checkedAt?: string;
@@ -77,30 +82,42 @@ export function InlineAdminForm(props: FormModalContentProps & {
   const pending = code ? props.pendingMessage?.(code) : undefined;
   const failed = !!error && !pending;
   const message = pending ?? error ?? props.status;
+  const actions = <>
+    {props.onCancel && <Button type="button" variant="ghost" onClick={props.onCancel} disabled={submitting || props.cancelDisabled}>
+      {props.cancelLabel ?? t.emailsAdmin.shared.cancel}
+    </Button>}
+    <Button type="submit" disabled={submitting || props.disabled}>
+      {submitting && <UiIcon name="spinner" className="motion-safe:animate-spin" />}
+      {submitting ? props.submittingLabel ?? props.submitLabel : props.submitLabel}
+    </Button>
+  </>;
+  const feedback = message && !submitting && (
+    <div role={failed ? "alert" : "status"} className={cn(
+      "flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 break-words text-sm text-muted-foreground",
+      failed && "text-danger",
+    )}>
+      <UiIcon name={failed ? "warning" : "clock"} className="size-4 shrink-0" />
+      <span>{message}</span>
+      {!failed && props.checkedAt && <span className="text-xs">{props.checkedAt}</span>}
+    </div>
+  );
   return (
     <form onSubmit={handle} aria-label={props.title} aria-busy={submitting} className="min-w-0 space-y-5">
-      <header className="flex flex-wrap items-center justify-between gap-4">
-        <div className="min-w-0">
-          <h2 className="text-xl font-medium tracking-tight">{props.title}</h2>
-          {props.description && <p className="mt-1 break-words text-sm leading-relaxed text-muted-foreground">{props.description}</p>}
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          {props.onCancel && <Button type="button" variant="ghost" onClick={props.onCancel} disabled={submitting || props.cancelDisabled}>
-            {props.cancelLabel ?? t.emailsAdmin.shared.cancel}
-          </Button>}
-          <Button type="submit" disabled={submitting || props.disabled}>
-            {submitting && <UiIcon name="spinner" className="motion-safe:animate-spin" />}
-            {submitting ? props.submittingLabel ?? props.submitLabel : props.submitLabel}
-          </Button>
-        </div>
-      </header>
-      {message && !submitting && <div role={failed ? "alert" : "status"} className="flex items-start gap-2 text-sm text-muted-foreground">
-        <UiIcon name={failed ? "warning" : "clock"} className={cn("mt-0.5 size-4 shrink-0", failed && "text-danger")} />
-        <div className="min-w-0 break-words">
-          <p>{message}</p>
-          {!failed && props.checkedAt && <p className="mt-0.5 text-xs">{props.checkedAt}</p>}
-        </div>
-      </div>}
+      {props.reviewDomain ? (
+        <DnsReviewHeader title={props.title} verified={props.verified} actions={actions} status={feedback}
+          domain={<bdi className="min-w-0 break-all rounded-lg bg-muted/60 px-2.5 py-1.5 text-sm">{props.reviewDomain}</bdi>} />
+      ) : (
+        <>
+          <header className="flex flex-wrap items-center justify-between gap-4">
+            <div className="min-w-0">
+              <h2 className="text-xl font-medium tracking-tight">{props.title}</h2>
+              {props.description && <p className="mt-1 break-words text-sm leading-relaxed text-muted-foreground">{props.description}</p>}
+            </div>
+            <div className="flex flex-wrap items-center gap-2">{actions}</div>
+          </header>
+          {feedback}
+        </>
+      )}
       <fieldset disabled={submitting} className="min-w-0 space-y-4">
         {props.children}
       </fieldset>
@@ -110,6 +127,7 @@ export function InlineAdminForm(props: FormModalContentProps & {
 
 export function FormModalContent({
   title,
+  icon,
   className,
   description,
   scrollBody,
@@ -127,11 +145,6 @@ export function FormModalContent({
 }: FormModalContentProps) {
   const { t } = useI18n();
   const { submitting, error, handle } = useAdminFormSubmission({ onSubmit, disabled, initialError });
-  const submitClass =
-    submitVariant === "danger"
-      ? "bg-danger-solid text-white hover:bg-danger-solid/90"
-      : "bg-primary text-primary-foreground hover:bg-primary/90";
-
   return (
     <form onSubmit={handle} aria-busy={submitting} className={cn("p-6 space-y-5", className)}>
       <div className={onDismiss ? "relative pe-9" : undefined}>
@@ -139,12 +152,13 @@ export function FormModalContent({
           aria-label={t.chrome.window.close} className="absolute -top-1 end-0 grid size-8 place-items-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50">
           <UiIcon name="close" className="size-4" />
         </button>}
-        <h3 className="text-xl font-bold text-foreground mb-1">{title}</h3>
-        {description && (
-          <p className="text-sm text-muted-foreground leading-relaxed">
-            {description}
-          </p>
-        )}
+        <div className="flex min-w-0 items-center gap-3">
+          {icon}
+          <div className="min-w-0">
+            <h3 className="text-lg font-semibold tracking-tight">{title}</h3>
+            {description && <p className="mt-0.5 break-words text-sm leading-relaxed text-muted-foreground">{description}</p>}
+          </div>
+        </div>
       </div>
 
       <div className={cn("space-y-4", scrollBody && "min-h-0 overflow-y-auto overscroll-contain p-1 -m-1")}>{children}</div>
@@ -155,23 +169,14 @@ export function FormModalContent({
         </div>
       )}
 
-      <div className="flex items-center justify-end gap-3 pt-1">
-        {onCancel && <button
-          type="button"
-          onClick={onCancel}
-          disabled={submitting || cancelDisabled}
-          className="px-4 py-2.5 text-sm font-semibold rounded-xl bg-muted text-foreground hover:bg-muted/80 border border-border transition-colors disabled:opacity-50"
-        >
+      <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+        {onCancel && <Button type="button" variant="ghost" onClick={onCancel} disabled={submitting || cancelDisabled}>
           {cancelLabel ?? t.emailsAdmin.shared.cancel}
-        </button>}
-        <button
-          type="submit"
-          disabled={submitting || disabled}
-          className={`inline-flex items-center gap-1.5 px-4 py-2.5 text-sm font-semibold rounded-xl transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${submitClass}`}
-        >
-          {submitting && <UiIcon name="spinner" className="size-3.5 animate-spin" />}
-          {submitting ? (submittingLabel ?? submitLabel) : submitLabel}
-        </button>
+        </Button>}
+        <Button type="submit" variant={submitVariant === "danger" ? "destructive" : "default"} disabled={submitting || disabled}>
+          {submitting && <UiIcon name="spinner" className="motion-safe:animate-spin" />}
+          {submitting ? submittingLabel ?? submitLabel : submitLabel}
+        </Button>
       </div>
     </form>
   );

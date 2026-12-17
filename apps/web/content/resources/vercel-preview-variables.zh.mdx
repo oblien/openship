@@ -1,0 +1,27 @@
+---
+title: "离开 Vercel 后，Next.js 预览为何仍在访问生产环境？"
+description: "API 地址可能已经写进浏览器端代码。"
+date: "2026-12-16"
+category: "Migrations"
+imageAlt: "OpenShip 构建和运行时环境变量编辑器"
+author: "OpenShip Team"
+---
+
+Next.js 会在构建时替换对 `NEXT_PUBLIC_API_URL` 的直接引用。
+
+## 动手验证
+
+分别使用两个地址构建和启动应用，在浏览器中查看一次只读请求的目标。
+
+```sh
+NEXT_PUBLIC_API_URL=https://api.example.com npm run build
+NEXT_PUBLIC_API_URL=https://preview-api.example.com npm run start
+```
+
+## 检查要点
+
+请求仍会发往第一个地址。使用预览环境的值重新构建，并且切勿在公开变量中放入密钥。
+
+[OpenShip 指南](/docs/cloud/vercel-postgres)
+
+参考资料 · [Vercel · Environments](https://vercel.com/docs/environment-variables) · [Next.js · Environment variables](https://nextjs.org/docs/app/guides/environment-variables)

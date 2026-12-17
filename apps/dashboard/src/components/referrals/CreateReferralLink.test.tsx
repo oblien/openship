@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { ReferralOverview } from "@repo/contracts";
 import { resolvePlan } from "@repo/core";
 import { baseDictionary } from "@/i18n";
+import { ApiError } from "@/lib/api/client";
 import { CreateReferralLink } from "./CreateReferralLink";
 import { referralEstimate, discountBasisPoints } from "./referral-presentation";
 const h = vi.hoisted(() => ({ request: vi.fn(), catalog: vi.fn(), created: vi.fn() }));
@@ -99,6 +100,31 @@ afterEach(async () => {
   host.remove();
   vi.unstubAllGlobals();
 });
+it("starts with all eligible plans and an editable default link name", async () => {
+  await render();
+  await click("Next");
+  const name = document.querySelector<HTMLInputElement>('input[maxlength="100"]')!.value;
+  expect(name).toMatch(/^Referral · .+/);
+  expect(button("All eligible Cloud plans").getAttribute("aria-pressed")).toBe("true");
+  expect(button("Selected plans").getAttribute("aria-pressed")).toBe("false");
+  expect(button("Create link").disabled).toBe(false);
+  await submit();
+  expect(h.request.mock.calls[0][1]).toMatchObject({ name, eligiblePlans: null, planId: null });
+});
+
+it("restores future eligibility when switching back to all plans", async () => {
+  await render();
+  await next();
+  await chooseOnlyAnnualHobby();
+  expect(button("Selected plans").getAttribute("aria-pressed")).toBe("true");
+  await click("All eligible Cloud plans");
+  await submit();
+  expect(h.request.mock.calls[0][1]).toMatchObject({
+    name: "Newsletter readers",
+    eligiblePlans: null,
+  });
+});
+
 it("starts with discounts, then reviews earnings before creating through the existing operation", async () => {
   await render();
   expect(document.querySelector('input[maxlength="100"]')).toBeNull();
@@ -191,11 +217,15 @@ it("rechecks expiration on submission after time passes", async () => {
   expect(h.request).not.toHaveBeenCalled();
   now.mockRestore();
 });
-it("reuses an uncertain request key across steps until terms change", async () => {
-  h.request.mockRejectedValue(new Error("Connection interrupted"));
+it("keeps an unconfirmed creation safe to retry until terms change", async () => {
+  h.request.mockRejectedValue(new ApiError(502, "", { detail: "Gateway diagnostics" }));
   await render();
   await next();
   await submit();
+  expect(document.querySelector('[role="alert"]')?.textContent).toBe(
+    baseDictionary.referrals.createUnconfirmed,
+  );
+  await click("All eligible Cloud plans");
   await click("Previous");
   await click("Next");
   await submit();
@@ -206,6 +236,14 @@ it("reuses an uncertain request key across steps until terms change", async () =
     h.request.mock.calls[0][1].idempotencyKey,
   );
 });
+it("preserves an actionable refusal instead of suggesting the link might exist", async () => {
+  h.request.mockRejectedValue(new ApiError(400, "", { error: "Choose an eligible plan" }));
+  await render();
+  await next();
+  await submit();
+  expect(document.querySelector('[role="alert"]')?.textContent).toBe("Choose an eligible plan");
+});
+
 it("resets eligibility and discount on a program change without leaking old terms", async () => {
   const two = {
     ...data,

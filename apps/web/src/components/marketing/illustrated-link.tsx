@@ -2,7 +2,7 @@ import { useCopy } from "@/i18n/use-copy";
 
 import type { ReactNode } from "react";
 import { Link } from "@/i18n/Link";
-import { ArrowUpRight } from "lucide-react";
+import { Icon } from "@repo/ui/icons";
 import { FeatureIllustration, type FeatureIllustrationName } from "@repo/ui/illustrations";
 
 export type IllustratedLinkProps = {
@@ -37,7 +37,7 @@ export function IllustratedLink({
         <p>{copy(description)}</p>
         {note && <span>{copy(note)}</span>}
       </div>
-      <ArrowUpRight className="marketing-link-arrow" aria-hidden="true" />
+      <Icon name="arrow-up-right" className="marketing-link-arrow" aria-hidden="true" />
     </Link>
   );
 }

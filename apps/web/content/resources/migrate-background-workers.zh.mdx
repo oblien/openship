@@ -1,0 +1,26 @@
+---
+title: "迁移任务队列时如何避免重复发送收据"
+description: "用三个状态不同的订单演练切换。"
+date: "2026-12-16"
+category: "Migrations"
+imageAlt: "同一项目中的应用和 PostgreSQL 服务"
+author: "OpenShip Team"
+---
+
+队列为空时，后台进程可能仍在发信。先记下订单号和发送服务的投递编号。
+
+## 动手验证
+
+准备一个待处理订单、一个处理中订单和一个等待重试的订单。检查定时任务和 Webhook 是否也会写入队列。
+
+```text
+order-41   ready       → worker B   → receipt-41
+order-42   worker A    → finish     → receipt-42
+order-43   retry 14:05 → worker B   → receipt-43
+```
+
+## 检查要点
+
+如果两台服务器共用持久化队列，先让旧进程停止取新任务，等在途任务完成。然后在目标端启动一个进程，核对三个订单的投递记录后再扩容。
+
+[OpenShip 指南](/docs/guides/server-to-server-migration)

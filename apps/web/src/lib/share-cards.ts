@@ -1,4 +1,5 @@
 import type { ShareCard } from "./og-image";
+import { CLOUD_DESCRIPTION } from "./product";
 
 // Badge URLs can carry repository or catalog parameters. Both share this static cover.
 export const deployCard = {
@@ -43,6 +44,12 @@ export const sectionCards = {
     art: { feature: "project-environments" },
     layout: "masthead",
   },
+  "cloud-providers": {
+    title: "Deploy to your cloud.",
+    subtitle: CLOUD_DESCRIPTION,
+    art: { object: "cloud-accounts" },
+    layout: "reverse",
+  },
   compare: {
     title: "Compare platforms.",
     subtitle: "See how OpenShip compares with other ways to run your apps.",
@@ -84,7 +91,7 @@ export const sectionCards = {
   },
   support: {
     title: "Customer support.",
-    subtitle: "Get help with deployments, your account or billing.",
+    subtitle: "Email support or sign in to open a request from your dashboard.",
     art: { object: "support" },
   },
   trust: {
@@ -103,8 +110,8 @@ export const sectionCards = {
   terms: { title: "Terms of service.", art: { object: "terms" } },
   blog: {
     title: "The OpenShip blog.",
-    subtitle: "Stories and guides from the team.",
-    art: { object: "journal" },
+    subtitle: "Guides to cloud hosting, deployment, security and migrations.",
+    art: { screenshot: "/screenshots/blog/openship-deployment-security.png" },
     layout: "reverse",
   },
   changelog: {

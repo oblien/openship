@@ -10,6 +10,81 @@ Runtime security notices use the signed feed published from `security-advisories
   values and existing secrecy flags unless explicitly changed. A stale save
   can no longer undo a concurrent secret rotation or replace a new external link.
 
+## 2.1.2
+
+### Backups and restores
+
+- Volume restores check the physical store again before writing. If a mount
+  disappeared or its name is ambiguous, OpenShip stops and asks you to
+  review it. Backup policies also check that they still point to the selected
+  store before capture.
+- Folder replacement checks the downloaded archive before clearing files.
+  If you change which folders to replace after reviewing a restore, prepare
+  it again. A failed clear now stops extraction.
+- Redis and Valkey backups and restores check that the server uses
+  `/data/dump.rdb`. Restores verify the staged download before replacing
+  the snapshot and restore the previous save schedule if staging fails.
+- MariaDB backups recognize `MARIADB_*` settings. MySQL and MariaDB use the
+  available dump and restore tools without retrying a failed SQL import.
+- The CLI follows every run in a backup batch and reports failures. It also
+  rejects malformed `--retain-count` and `--retain-days` values.
+
+### Deployments and migrations
+
+- Compose builds resolve relative paths from the declared Compose file.
+  Service sync preserves health checks and startup conditions, and short
+  `depends_on` lists support environment variables. Strict deployments skip
+  image lookups for services outside the selection.
+- Rollbacks reuse available images. When a rebuild needs Git, OpenShip checks
+  repository access and requires the original commit. A missing commit now
+  stops the rollback before it can build a newer revision.
+- Docker stops allow time for the configured shutdown period. Cloud checks
+  ownership and stops the exact container it inspected. OpenShip retries
+  temporary inspection failures and tries to undo partial project starts
+  and stops.
+- Migrations preserve multiple cloned volumes on a service, reject
+  overlapping destinations and compare file contents during direct transfers.
+  Streamed Docker volume replacements wait for the source export to succeed.
+
+### Actions and CLI
+
+- GitHub runners can pick up jobs while workflow history syncs. The assignment
+  timeout starts when the worker starts. OpenShip checks the five-minute
+  minimum between scheduled runs across hours and dates.
+- Stored build logs honor `--tail`. Following a failed domain verification or
+  routing retry now returns a nonzero exit code.
+- Setup skips invalid API and dashboard ports. Bare-service dry runs show the
+  selected ports, and SSH checks honor a successful remote sudo check.
+  `openship.json` rejects fractions in integer fields and still allows
+  fractional CPU cores.
+
+### Mail and Webmail
+
+- In **Settings → AI & agents**, mailbox owners can grant Assistant and MCP
+  connections individual permissions, including sending without approval.
+  Existing permissions stay unchanged.
+- In **Settings → Notifications**, connect Telegram, Slack or Discord, or
+  sync mailbox activity to HubSpot. Dedicated and standalone Webmail also
+  support HTTPS webhooks with optional signing.
+- Mail setup uses the same DNS review as project domains. The Sending tab
+  groups settings by domain. New Webmail installs use the latest stable
+  image. Existing installs keep their configured image.
+
+### Cloud and website
+
+- Referral links default to all eligible plans. Retrying an unchanged
+  request reuses the original request ID.
+- Metered VM usage no longer triggers a subscription check on every debit.
+  OpenShip also reduces repeated access alerts.
+- The website adds a cloud provider guide, app templates and mail plan
+  comparisons. Website analytics now use BytesMap. Backend reporting
+  requires explicit enablement on OpenShip Cloud and stays off on Desktop
+  and self-hosted installations.
+- Compare platforms side by side and explore ten Cloud guides and 30
+  illustrated blog posts. Pricing shows project limits and uptime guarantees
+  for each plan. The support page offers email and dashboard requests.
+- The API reference removes the retired `POST /api/cloud/telemetry` route.
+
 ## 2.1.1
 
 ### Self-hosted updates

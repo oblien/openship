@@ -5,9 +5,10 @@ import { deployCard, referralCard, sectionCards } from "../src/lib/share-cards";
 
 test("marketing destinations have distinct subjects independent of their headlines", () => {
   const cards = [deployCard, referralCard, ...Object.values(sectionCards)];
-  const subjects = cards.map(({ art }) =>
-    "object" in art ? objectArtwork(art.object) : art.feature,
-  );
+  const subjects = cards.map(({ art }) => {
+    if ("screenshot" in art) return art.screenshot;
+    return "object" in art ? objectArtwork(art.object) : art.feature;
+  });
   expect(new Set(subjects).size).toBe(cards.length);
 });
 

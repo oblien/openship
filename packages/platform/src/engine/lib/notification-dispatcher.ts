@@ -42,6 +42,8 @@ export interface NotificationEmitInput {
   organizationId: string;
   /** Stable verified event identity for critical, transaction-bound delivery. */
   idempotencyKey?: string;
+  /** Collapse recurring access warnings in email only. */
+  emailIdempotencyKey?: string;
   /** The audit_event.event_type. Used for category mapping + the
    *  payload-snapshot subject line. */
   eventType: string;
@@ -59,6 +61,12 @@ export interface NotificationEmitInput {
 }
 
 type PendingDelivery = Omit<NotificationDelivery, "id" | "createdAt" | "nextAttemptAt" | "leaseUntil" | "sentAt" | "seenAt" | "lastError">;
+
+export async function enqueueNotification(data: PendingDelivery, emailIdempotencyKey?: string) {
+  if (data.channelKind === "email" && emailIdempotencyKey)
+    await repos.notificationDelivery.createOnce(emailIdempotencyKey, data);
+  else await repos.notificationDelivery.create(data);
+}
 
 async function dispatch(input: NotificationEmitInput, prepared?: PendingDelivery[]): Promise<void> {
   const category = categoryForEventType(input.eventType);
@@ -89,7 +97,7 @@ async function dispatch(input: NotificationEmitInput, prepared?: PendingDelivery
       category, channelId: channel.id, channelKind: channel.kind, status: "queued", attempts: 0, payload };
     if (prepared) prepared.push(data);
     else if (input.idempotencyKey) await source.notificationDelivery.createOnce(input.idempotencyKey, data);
-    else await source.notificationDelivery.create(data);
+    else await enqueueNotification(data, input.emailIdempotencyKey);
   };
   for (const channelId of new Set(input.destinations?.channelIds ?? [])) await tolerate(async () => {
     const channel = await source.notificationChannel.findById(channelId);

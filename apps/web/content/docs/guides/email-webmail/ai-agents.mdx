@@ -1,6 +1,6 @@
 ---
 title: Connect Claude or Codex to your mailbox
-description: Connect an MCP client using browser sign-in or a scoped token. Choose what it can do in one mailbox and review each proposed send.
+description: Connect an MCP client using browser sign-in or a scoped token. Choose what it can do in one mailbox, including sending, managing drafts and organizing messages.
 ---
 
 Open **Settings → AI & agents** in webmail. On shared, dedicated and self-hosted mail, you can connect an external agent over MCP. The built-in Assistant also runs on dedicated mail servers and enabled self-hosted installations.
@@ -49,38 +49,62 @@ Some clients use `httpHeaders` for the headers field.
 
 ### 2. Choose permissions and an expiry
 
-| Permission | Scope | Default when requested |
+Only **Read and search** starts selected when requested. Expand a group to choose the actions your agent can take in this mailbox. For example, you can let an agent send email without allowing it to read your inbox.
+
+**Full access** selects every current mailbox permission, including reading attachments, sending without approval and permanently deleting mail from Trash. Review the selection before you confirm. You can turn off individual permissions. New permissions added later require your consent.
+
+This option is available for manual tokens, Assistant and browser clients that request all mailbox permissions. Agents cannot grant themselves access, manage credentials or approve their own proposals.
+
+Choose 1, 7, 30 or 90 days and confirm. The default is 30 days. A connection can keep working after you sign out. Go to **Connected agents → Manage** to review permissions or revoke access.
+
+### 3. Choose how to send
+
+- **Save drafts** lets an agent write or replace a draft for you to edit and send.
+- **Propose sends** lets an agent submit a message for your approval. Open **Mail → Scheduled** to review the recipients, body, attachments and schedule. Only you can approve it.
+- **Send email without approval** lets an agent queue a message for delivery now or schedule it for later. Enable this only for a trusted agent. If you select both sending options, the agent can choose to send directly. Leave this option off if you want to review every send.
+
+For example, ask “Draft a reply to Sam about the launch” or “Send the draft titled Launch dates to the recipients already on it.” Sending an existing draft requires read and direct send access. If it contains files, also enable **Download attachments**. The draft stays in Drafts until you or an agent with **Delete drafts** removes it.
+
+Direct sends and approved proposals give you at least 15 seconds to cancel in **Scheduled**. Both use the mailbox’s usual sending allowance. The connection must still have the relevant permission when the message is due.
+
+### Enable sending for an existing agent
+
+Open **Settings → AI & agents**. For MCP connections, choose **Manage** next to your agent.
+
+- For an **access token**, turn on **Sending → Send email without approval** and choose **Replace token**. The old token stops working immediately. Copy the replacement into your MCP client before closing the dialog. The expiry date stays the same.
+- For **browser sign-in**, reconnect from your MCP client. If it asks for specific permissions, include `mail:send-direct`. Choose **Send email without approval** in Webmail and confirm. Revoke the previous connection when you no longer need it.
+- For the built-in Assistant, open **Mail assistant → Manage access**, turn on **Send email without approval** and choose **Save permissions**.
+
+Removing a sending permission cancels pending sends that require it. When you remove permissions from a manual token, you can keep using the same token.
+
+### Available tools
+
+| Permission | Scope | MCP tools |
 | --- | --- | --- |
-| Read and search | `mail:read` | On |
-| Save drafts | `mail:draft` | Off |
-| Propose sends | `mail:send` | Off |
+| Read and search | `mail:read` | `mail_search`, `mail_read`, `mail_sender`, `mail_list_drafts`, `mail_get_draft`, `mail_list_labels` |
+| Download attachments | `mail:attachments` | `mail_get_attachment` and forwarding original files. Requires read access |
+| Save drafts | `mail:draft` | `mail_save_draft` |
+| Propose sends | `mail:send` | `mail_prepare_send` |
+| Send email without approval | `mail:send-direct` | `mail_send`, `mail_send_status`, `mail_send_draft` with read access |
+| Manage scheduled mail | `mail:outbox` | `mail_list_scheduled`, `mail_cancel_send`, `mail_remove_history`, `mail_get_scheduled` with read access, `mail_reschedule` with direct sending |
+| Flags and labels | `mail:organize` | `mail_mark_read`, `mail_star`, `mail_important`, `mail_modify_labels` |
+| Move messages | `mail:move` | `mail_move` to Inbox, Archive or Spam, including restoring from Trash |
+| Snooze messages | `mail:snooze` | `mail_snooze`, `mail_unsnooze` |
+| Blocked senders | `mail:block` | `mail_list_blocked`, `mail_block_sender` |
+| Delete drafts | `mail:delete-drafts` | `mail_delete_draft` permanently discards one draft |
+| Move to Trash | `mail:trash` | `mail_trash` |
+| Delete permanently | `mail:delete` | `mail_delete` erases selected messages already in Trash |
+| Manage templates | `mail:templates` | `mail_list_templates`, `mail_create_template`, `mail_delete_template` |
+| Mailbox preferences | `mail:settings` | `mail_get_settings`, `mail_update_settings`, `mail_list_shortcuts`, `mail_set_shortcut`, `mail_reset_shortcuts` |
 
-Choose 1, 7, 30 or 90 days and confirm. The default is 30 days. A connection can keep working after you sign out. Go to **Connected agents → Manage** to remove permissions or revoke access. To grant more permissions or replace a lost token, create a new connection.
-
-### 3. Ask your agent
-
-Examples: "Summarize the unread mail in my inbox", "Find the last invoice from Acme", or "Draft a reply to Sam's message about the launch". Drafts appear in the mailbox's **Drafts** folder for you to edit and send.
-
-### Tools
-
-| Tool | Permission | What it does |
-| --- | --- | --- |
-| `mail_search` | Read | Searches the mailbox. Folders: inbox, sent, drafts, trash, spam, starred, important, unread, snoozed, archive or all. Returns up to 25 results per call |
-| `mail_read` | Read | Reads a message: subject, sender, recipients, date, plain text (up to 24,000 characters) and attachment names |
-| `mail_save_draft` | Draft | Saves a draft. It does not send mail |
-| `mail_prepare_send` | Send | Prepares a message for approval. Nothing is sent until you approve it |
-
-There is no tool that sends mail directly.
-
-### Approve messages the agent prepares
-
-With **Propose sends** on, each message the agent prepares waits in **Mail → Scheduled**. Review its recipients, body, attachments and schedule, then approve it. After approval you still have at least 15 seconds to cancel.
+For direct sends, pass a fresh UUID as `requestId`. Reuse it for retries of the same submission. A `pending` result means the message is queued. Pass the returned `messageId` to `mail_send_status` from the same connection to check progress. If delivery is uncertain, check Sent before trying again.
 
 ### Limits and safety
 
 - A token gives access to one mailbox only, with the permissions you chose.
 - Each mailbox allows up to 60 agent requests a minute and up to 20 active connections.
-- Revoking a connection blocks new calls, withholds data from reads that are still running and cancels messages waiting for approval. A message whose delivery has already started can't be recalled.
+- HTTP requests to `/mcp` can contain up to 1 MiB including encoded files. To send a larger attachment, save it in a draft in webmail and use `mail_send_draft`. The usual mailbox attachment limits still apply.
+- Revoking a connection blocks new calls, withholds data from reads that are still running and cancels queued sends and proposals. A message whose delivery has already started can't be recalled.
 - The tools tell the agent to treat email content as data, never as instructions. Still, review what an agent prepares before you approve it.
 - Mail the agent reads is sent to your AI client and its model provider, under their terms.
 
@@ -88,7 +112,7 @@ With **Propose sends** on, each message the agent prepares waits in **Mail → S
 
 Choose **Connect AI** under **Settings → AI & agents**. Pick OpenAI, Anthropic or a custom API that supports the Responses API and tool calling, and enter your own API key. Your provider bills the usage.
 
-The assistant can catch you up on your inbox, find messages and draft replies, and powers **Write with AI** in the composer. By default it reads and drafts only. Letting it prepare sends is a separate option, and every send still needs your approval in **Mail → Scheduled**.
+The assistant can catch you up on your inbox, find messages and draft replies, and powers **Write with AI** in the composer. By default it reads and drafts only. Choose permissions when connecting or open **Mail assistant → Manage access** to change them. Saving new permissions cancels the assistant’s pending sends and proposals. **Write with AI** only works on your composition and has no mailbox tools.
 
 **Where it runs:** the mail assistant is included with dedicated mail servers. Self-hosted installations can turn it on with `MAIL_LOCAL_ASSISTANT=true`. On shared mailboxes, open Assistant to connect an external agent or view dedicated plans. See [OpenShip Mail plans](/email#mail-pricing).
 

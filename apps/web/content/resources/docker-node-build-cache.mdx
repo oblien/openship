@@ -1,0 +1,43 @@
+---
+title: "Why does Docker reinstall npm packages after a CSS change?"
+description: "Two builds and a one-line edit can tell you whether your Dockerfile is wasting the dependency cache."
+date: "2026-12-16"
+category: "Docker"
+imageAlt: "Docker reuses npm ci and rebuilds the application"
+author: "OpenShip Team"
+---
+
+If a CSS change triggers `npm ci`, look at the instruction immediately before the install. A broad `COPY . .` makes the installation depend on every included file. Even a change to a button color can force another download.
+
+## Move the expensive step up
+
+For a single-package Node app, put the package manifest and lockfile in the image first. This example assumes a checked-in lockfile and install scripts that can run without the rest of the source.
+
+Exclude local `node_modules` and generated output with `.dockerignore`. Otherwise the second copy can overwrite packages installed for Linux. This is the build stage alone. Keep your existing runtime stage.
+
+```dockerfile
+FROM node:22-alpine AS build
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci
+COPY . .
+RUN npm run build
+```
+
+```sh
+docker build --progress=plain --target build -t cache-lab .
+```
+
+## Read the second build
+
+Change a CSS declaration and run the same build again. With an available cache, the first copy and the install should say `CACHED`. The second copy and the application build should run again. A change to the lockfile should invalidate the install.
+
+## If every build starts cold
+
+Look for a change of builder. Local Docker, a remote server and a fresh CI worker can have separate caches. Compare two consecutive builds on the same worker before rearranging the Dockerfile again.
+
+For a workspace, include the package manifests for all participating packages before the install. If a postinstall script reads a schema file, copy that file too. Try changing the schema once to make sure it still invalidates the right step. A fast build that ships yesterday’s generated client is a failed test.
+
+[Connect the repository and review the build](/docs/guides/deploy-from-github)
+
+Reference · [Docker · Build cache](https://docs.docker.com/build/cache/optimize/)

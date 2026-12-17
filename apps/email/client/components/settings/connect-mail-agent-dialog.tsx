@@ -112,7 +112,7 @@ export function BrowserSetup({ url }: { url: string }) {
         )}
         <p className="flex items-start gap-2 text-xs leading-relaxed text-muted-foreground">
           <MailIcon name="shield-check" className="mt-0.5" />
-          Sign in to webmail to review your agent’s permissions.
+          Choose permissions when you sign in. To send directly, enable Send email without approval.
         </p>
       </div>
     </div>
@@ -122,11 +122,13 @@ export function BrowserSetup({ url }: { url: string }) {
 export function ConnectMailAgentDialog({
   mailboxId,
   email,
+  replacement,
   onClose,
   onConnected,
 }: {
   mailboxId: string;
   email: string;
+  replacement?: { token: string; expiresAt: number };
   onClose: () => void;
   onConnected: () => void;
 }) {
@@ -134,7 +136,7 @@ export function ConnectMailAgentDialog({
   const [name, setName] = useState("");
   const [scopes, setScopes] = useState<Scope[]>(["mail:read"]);
   const [days, setDays] = useState(30);
-  const [token, setToken] = useState("");
+  const [token, setToken] = useState(replacement?.token ?? "");
   const [show, setShow] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
@@ -180,9 +182,11 @@ export function ConnectMailAgentDialog({
             {token ? "Save your token" : "Create an MCP token"}
           </DialogTitle>
           <DialogDescription className="break-words text-[13px] leading-relaxed">
-            {token
-              ? "Copy it now. You won’t see it again after closing."
-              : "Only for " + email + ". Access continues after you sign out."}
+            {replacement
+              ? "Update your MCP client with this token. The old token has stopped working. Copy the new one before closing."
+              : token
+                ? "Copy it now. You won’t see it again after closing."
+                : "Only for " + email + ". Access continues after you sign out."}
           </DialogDescription>
         </DialogHeader>
         <DialogClose asChild>
@@ -236,7 +240,9 @@ export function ConnectMailAgentDialog({
             </div>
             <p className="text-xs leading-relaxed text-muted-foreground">
               Both formats contain the secret. Keep it out of chats, URLs and source control.
-              Expires in {days} {days === 1 ? "day" : "days"}.
+              {replacement
+                ? " Expires " + new Date(replacement.expiresAt).toLocaleString() + "."
+                : " Expires in " + days + (days === 1 ? " day." : " days.")}
             </p>
             <Button className="w-full" onClick={onClose}>
               Done

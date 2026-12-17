@@ -1,0 +1,26 @@
+---
+title: "Wie OpenShip Desktop per SSH auf deinen VPS zugreift"
+description: "Verfolge ein Deployment vom Laptop zum Linux-Server und erfahre, wie du ein internes Dashboard privat aufrufst."
+date: "2026-12-17"
+category: "Security"
+imageAlt: "OpenShip Desktop und ein Linux-Server mit verschlüsselter SSH-Verbindung"
+author: "OpenShip Team"
+---
+
+Du möchtest deinen Shop auf einem VPS betreiben und die Logs am Laptop lesen. Dafür braucht dein Verwaltungsbereich keine öffentliche Adresse.
+
+## Was auf dem Laptop läuft
+
+Desktop startet Dashboard und API auf `127.0.0.1` und speichert die Datenbank lokal. Das Fenster läuft in einer Sandbox. Schütze dein Benutzerkonto, verschlüssele den Datenträger und halte die lokale API aus öffentlichen Reverse-Proxys heraus.
+
+## Was SSH schützt
+
+Wähle eine direkte SSH-Verbindung. Mit der Option Agent kann der SSH-Client deines Systems einen geladenen Schlüssel nutzen. Du musst den privaten Schlüssel dafür nicht in OpenShip einfügen. Prüfe vor dem ersten Verbindungsaufbau den Fingerabdruck des Servers über die Konsole deines Anbieters. Kläre spätere Änderungen ab.
+
+[SSH verschlüsselt die Verbindung](https://www.rfc-editor.org/rfc/rfc4251.html) zwischen Laptop und Server. Der Server liest die Befehle, die er ausführt. Die HTTPS-Anfragen deiner Kunden nutzen eine eigene Verbindung.
+
+## Ein internes Dashboard öffnen
+
+Leite unter **Ports** den Serverport `3000` auf einen freien lokalen Port weiter. Prüfe die Messwerte und beende die Weiterleitung anschließend.
+
+[Server verbinden](/docs/guides/custom-servers) · [Lokaler Zugriff in Desktop](/docs/security/auth#desktop--zero-auth-loopback-mode)

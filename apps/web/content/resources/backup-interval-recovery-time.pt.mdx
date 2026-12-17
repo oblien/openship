@@ -1,0 +1,31 @@
+---
+title: "Quanto se perde com backups de hora em hora?"
+description: "Um backup bem-sucedido pode deixar mais de uma hora de pedidos em risco."
+date: "2026-12-16"
+category: "Databases"
+imageAlt: "Agendamento de backup dos pedidos com retenção de 14 dias"
+author: "OpenShip Team"
+---
+
+Às 10:11 a cópia das 10:00 não terminou. O último ponto disponível é das 09:00.
+
+## Faça o teste
+
+Faltam 71 minutos de alterações. Restaurar o serviço leva mais 34 minutos após a falha.
+
+```text
+09:00 ── 09:12   ✓
+10:00 ── 10:11   ×
+         10:11 ── 10:45   ✓
+
+10:11 − 09:00 = 71 min
+10:45 − 10:11 = 34 min
+```
+
+## O que verificar
+
+Para uma meta de 30 minutos, um intervalo de 15 e duração de 12 deixam três de margem. Monitore o último ponto utilizável.
+
+[Guia da OpenShip](/docs/cloud/postgres-restore-drill)
+
+Referência · [AWS · Recovery objectives](https://docs.aws.amazon.com/wellarchitected/latest/framework/rel13-bp01.html)

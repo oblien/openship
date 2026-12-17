@@ -1,0 +1,36 @@
+---
+title: "How OpenShip security advisories work"
+description: "See what triggered a warning, which services match and how to verify that a new deployment actually fixed the problem."
+date: "2026-12-17"
+category: "Security"
+imageAlt: "A signed security notice matched to a running Node.js service"
+author: "OpenShip Team"
+---
+
+Two projects use `node:22-alpine`. One deployed this morning. The other has been running for six weeks. Their configuration looks identical, but they may be running different builds. Which one needs a patch?
+
+## Start with the running service
+
+Open **Monitoring → Security** and choose **Review affected apps**. Check the project, service and evidence next to the upstream report. A notice to update OpenShip itself is separate. Updating the dashboard does not rebuild your application.
+
+OpenShip verifies a signed feed of advisory rules and compares it with deployment records and observed runtime versions inside your installation. The feed contains no shell commands, and your deployment inventory stays in your installation.
+
+- **Confirmed** means a recorded image digest or observed runtime version matches an affected target.
+- **Possible** means the tag suggests a match. A tag can point to a new build over time.
+- **Unknown** means the evidence is incomplete. Check whether the service is running and request a fresh check.
+
+A confirmed version match tells you which build is present. Whether your code uses the affected feature is a separate question for the upstream report.
+
+## Choose a fix that changes the runtime
+
+By default, OpenShip alerts you and leaves the deployment running. You can choose which verified channels receive alerts in **Settings → Notifications**.
+
+For eligible generated Node.js and Bun builds, **Apply security patch** shows the proposed version on the current major release. Review the change before rebuilding. A custom Dockerfile or pinned image may need an edit in the repository. If the fix requires a new major version, test that upgrade separately.
+
+An optional per-project setting can refresh eligible image-only services automatically. It requires a confirmed affected digest and a signed replacement that the same tag now points to. An ordinary source build or a version warning alone still needs your review.
+
+## Verify the result
+
+Once the new deployment is live, check its recorded version or digest in Monitoring. A green build can still contain the old runtime. Dismissing a banner only hides the banner.
+
+This coverage is limited to published rules and available observations. Keep checking your application dependencies separately. [Read the advisory policy](https://github.com/oblien/openship/blob/main/docs/security-advisories.md) or [inspect findings through the Updates API](/docs/api/updates#security-advisories).

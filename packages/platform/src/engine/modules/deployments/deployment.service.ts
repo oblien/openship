@@ -500,6 +500,26 @@ function readInstanceLog(tail?: number): LogEntry[] {
   });
 }
 
+/** Tail by rendered lines. The CLI terminates each entry unless it already ends in LF. */
+function tailStoredLogSnapshot(logs: LogEntry[], tail?: number): LogEntry[] {
+  if (tail === undefined || !Number.isInteger(tail) || tail <= 0) return logs;
+
+  let remaining = tail;
+  for (let i = logs.length - 1; i >= 0; i--) {
+    const entry = logs[i]!;
+    const message = entry.message ?? "";
+    // Ignore one final terminator. Preserve blank lines, CRLF and entry metadata.
+    const end = message.endsWith("\n") ? message.length - 1 : message.length;
+    for (let j = end - 1; j >= 0; j--) {
+      if (message[j] === "\n" && --remaining === 0) {
+        return [{ ...entry, message: message.slice(j + 1) }, ...logs.slice(i + 1)];
+      }
+    }
+    if (--remaining === 0) return logs.slice(i);
+  }
+  return logs;
+}
+
 export async function getDeploymentLogs(
   deploymentId: string,
   organizationId: string,
@@ -517,7 +537,8 @@ export async function getDeploymentLogs(
   // would always miss here (returning [] then falling back to container logs).
   const buildSessions = await repos.deployment.findBuildSessionByDeploymentId(deploymentId);
   if (buildSessions?.logs) {
-    return buildSessions.logs as LogEntry[];
+    const logs = buildSessions.logs as LogEntry[];
+    return Array.isArray(logs) ? tailStoredLogSnapshot(logs, tail) : logs;
   }
 
   if (dep.containerId) {

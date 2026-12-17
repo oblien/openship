@@ -134,6 +134,7 @@ export const mailJob = sqliteTable(
     id: text('id').primaryKey(),
     mailboxId: text('mailbox_id').notNull(),
     grantId: text('grant_id'),
+    directSend: integer('direct_send', { mode: 'boolean' }).notNull().default(false),
     kind: text('kind', { enum: ['send', 'snooze'] }).notNull(),
     state: text('state', {
       enum: ['approval', 'pending', 'running', 'done', 'cancelled', 'failed', 'uncertain'],
@@ -185,3 +186,36 @@ export const sendingDomain = sqliteTable('sending_domain', {
   keyId: text('key_id').notNull(),
   secret: blob('secret', { mode: 'buffer' }).notNull(),
 });
+
+// Each browser session can have one pending setup per notification provider.
+export const notificationAuthorization = sqliteTable('mail_notification_authorization', {
+  sessionId: text('session_id').notNull().references(() => session.id, { onDelete: 'cascade' }),
+  provider: text('provider').notNull(),
+  stateHash: text('state_hash').notNull(),
+  phase: text('phase', { enum: ['authorize', 'exchange', 'review'] }).notNull(),
+  payload: blob('payload', { mode: 'buffer' }).notNull(),
+  expiresAt: integer('expires_at').notNull(),
+}, t => [
+  primaryKey({ columns: [t.sessionId, t.provider] }),
+  index('idx_mail_notification_authorization_expiry').on(t.expiresAt),
+]);
+
+// Each connection owns its cutoff, so a new destination never receives the
+// backlog of an existing one. Pausing drops the IMAP grant and pending alert.
+export const notificationChannel = sqliteTable('mail_notification_channel', {
+  id: text('id').primaryKey(),
+  mailboxId: text('mailbox_id').notNull(),
+  config: blob('config', { mode: 'buffer' }).notNull(),
+  credentials: blob('credentials', { mode: 'buffer' }),
+  uidValidity: text('uid_validity').notNull(),
+  nextUid: integer('next_uid').notNull(),
+  nextAt: integer('next_at'),
+  revision: integer('revision').notNull().default(1),
+  pending: text('pending', { mode: 'json' }).$type<{ count: number; through: number; at: number }>(),
+  failures: integer('failures').notNull().default(0),
+  issue: text('issue', { enum: ['connection', 'mailbox', 'delivery', 'unavailable', 'uncertain'] }),
+  lastSentAt: integer('last_sent_at'),
+}, t => [
+  index('idx_mail_notification_due').on(t.nextAt),
+  index('idx_mail_notification_owner').on(t.mailboxId),
+]);

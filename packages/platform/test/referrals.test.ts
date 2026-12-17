@@ -143,6 +143,19 @@ describe("provider boundary", () => {
     },
   );
 
+  it("rejects another participant's offers before projecting links", async () => {
+    const billing = {
+      referralRequest: async () => ({
+        success: true,
+        scope: { ...scope, participantKey: referralParticipantKey("bob") },
+        data: { total: 1, items: [providerOffer] },
+      }),
+    };
+    await expect(callReferralProvider(billing, scope, dashboardUrl, "offers")).rejects.toMatchObject({
+      code: "AFFILIATE_PROVIDER_SCOPE_MISMATCH",
+    });
+  });
+
   it("lists v2 offers and rejects other product IDs", async () => {
     const billing = {
       referralRequest: vi.fn(async () => envelope({ total: 1, items: [providerOffer] })),

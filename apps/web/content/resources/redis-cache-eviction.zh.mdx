@@ -1,0 +1,27 @@
+---
+title: "Redis 的键为何在 TTL 到期前消失？"
+description: "区分内存淘汰和自然过期，估算额外的数据库读取。"
+date: "2026-12-16"
+category: "Databases"
+imageAlt: "Redis 淘汰 1,476 个键，没有键过期"
+author: "OpenShip Team"
+---
+
+Redis 可以提前淘汰键来腾出内存。间隔一分钟，在同一个节点读取两次计数器，确认期间没有重启。
+
+## 动手验证
+
+在内存限制为 2 MB、使用 `allkeys-lru` 的测试中，我们观察到 1,476 次淘汰和零次过期。
+
+```sh
+redis-cli INFO stats | grep -E '^(evicted_keys|expired_keys|keyspace_hits|keyspace_misses):'
+redis-cli INFO memory | grep -E '^(used_memory|maxmemory|maxmemory_policy):'
+```
+
+## 检查要点
+
+900 次命中和 100 次未命中对应 90% 的命中率。若命中率为 98%，则只有 20 次未命中。将不能丢失的会话和任务与可丢弃的缓存分开。
+
+[OpenShip 指南](/docs/guides/logs-monitoring)
+
+参考资料 · [Redis eviction policies](https://redis.io/docs/latest/develop/reference/eviction/)

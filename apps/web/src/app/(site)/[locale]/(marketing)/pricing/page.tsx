@@ -1,18 +1,16 @@
 import { getLocale } from "next-intl/server";
-import { ArrowRight, ChevronDown } from "lucide-react";
-import { FeatureIllustration } from "@repo/ui/illustrations";
 import { Icon } from "@repo/ui/icons";
 import { Footer, Navbar } from "@/components/landing";
 import { getCopy } from "@/i18n/copy-server";
 import { Link } from "@/i18n/Link";
 import { useCopy } from "@/i18n/use-copy";
 import { PublicMailPlans } from "./public-mail-plans";
-import { cloudEmailPlanHref, managePlanHref } from "@/lib/cloud-links";
-import { getCloudPricing, money, type CloudPricing } from "@/lib/pricing";
+import { managePlanHref } from "@/lib/cloud-links";
+import { formatPlanCount, getCloudPricing, money, type CloudPricing } from "@/lib/pricing";
 import { SELF_HOST_CTA_HREF } from "@/lib/self-host-link";
 import { faq } from "./_data";
 import { CloudPricingSection } from "./cloud-pricing-section";
-import { PlanCard, PlanFacts, formatPlanCount } from "./plan-card";
+import { PlanCard, PlanFacts } from "./plan-card";
 
 export const revalidate = 60;
 
@@ -92,42 +90,6 @@ function ManagementPlans({ pricing }: { pricing: CloudPricing }) {
   );
 }
 
-function MailPlans({ pricing }: { pricing: CloudPricing }) {
-  const copy = useCopy();
-  const compareLink = (
-    <Link className="pp-text-link pp-mail-compare-link" href={pricing.mail ? "/email#compare-features" : "/email#mail-pricing"}>
-      {copy("Compare features")} <Icon name="arrow-right" size={16} className="rtl:rotate-180" />
-    </Link>
-  );
-  return (
-    <section
-      id="email-plans"
-      className="site-container pp-mail-offering scroll-mt-24"
-      aria-labelledby="email-plans-title"
-    >
-      <div className="pp-mail-panel">
-        <header className="pp-mail-header">
-          <FeatureIllustration name="mail" aria-hidden="true" className="pp-mail-mark" />
-          <h2 id="email-plans-title">{copy("OpenShip Mail plans")}</h2>
-        </header>
-        {pricing.mail ? (
-          <PublicMailPlans catalog={pricing.mail}>{compareLink}</PublicMailPlans>
-        ) : (
-          <>
-            <div className="pp-unavailable" role="status">
-              <p>{copy("Current plans are temporarily unavailable.")}</p>
-              <a href={cloudEmailPlanHref()} className="pp-solid-cta">
-                {copy("View dashboard plans")}
-              </a>
-            </div>
-            <div className="pp-mail-plan-footer">{compareLink}</div>
-          </>
-        )}
-      </div>
-    </section>
-  );
-}
-
 export default async function PricingPage() {
   const copy = await getCopy();
 
@@ -138,7 +100,7 @@ export default async function PricingPage() {
       <main className="pp-root">
         <div className="site-container-wide">
           <CloudPricingSection showHeadline />
-          <MailPlans pricing={pricing} />
+          <PublicMailPlans />
         </div>
         <section className="pp-offering-section" aria-labelledby="management-title">
           <div className="site-container">
@@ -151,10 +113,10 @@ export default async function PricingPage() {
             <ManagementPlans pricing={pricing} />
             <nav className="pp-infrastructure-links" aria-label={copy("Self-hosted or dedicated")}>
               <Link className="pp-text-link" href={SELF_HOST_CTA_HREF}>
-                {copy("Self-host for free")} <ArrowRight size={14} aria-hidden="true" />
+                {copy("Self-host for free")} <Icon name="arrow-right" size={14} aria-hidden="true" />
               </Link>
               <Link className="pp-text-link" href="/contact">
-                {copy("Get a dedicated server quote")} <ArrowRight size={14} aria-hidden="true" />
+                {copy("Get a dedicated server quote")} <Icon name="arrow-right" size={14} aria-hidden="true" />
               </Link>
             </nav>
           </div>
@@ -165,7 +127,7 @@ export default async function PricingPage() {
               <h2>{copy("Pricing questions")}</h2>
               <Link href="/support" className="pp-text-link">
                 {copy("Talk to our team ")}
-                <ArrowRight className="size-4" aria-hidden="true" />
+                <Icon name="arrow-right" className="size-4" aria-hidden="true" />
               </Link>
             </header>
             <div className="pp-faq-list">
@@ -173,7 +135,7 @@ export default async function PricingPage() {
                 <details key={item.q} className="pp-faq-item">
                   <summary>
                     <span>{copy(item.q)}</span>
-                    <ChevronDown className="pp-faq-icon" aria-hidden="true" />
+                    <Icon name="chevron-down" className="pp-faq-icon" aria-hidden="true" />
                   </summary>
                   <p>{copy(item.a)}</p>
                 </details>

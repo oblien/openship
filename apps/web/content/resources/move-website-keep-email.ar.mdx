@@ -1,0 +1,31 @@
+---
+title: "كيف تنقل موقعك دون تعطيل البريد الإلكتروني؟"
+description: "تتبّع وجهة MX قبل تغيير عنوان الموقع."
+date: "2026-12-16"
+category: "Guide"
+imageAlt: "صناديق بريد تجريبية في لوحة OpenShip Mail"
+author: "OpenShip Team"
+---
+
+قد ينتهي البريد إلى عنوان جديد حتى إن بقي سجل MX كما هو. تحقّق أولًا من ارتباطه باسم الموقع.
+
+## جرّب المثال
+
+استبدل النطاق بنطاقك واحفظ عناوين كل خوادم البريد في نتيجة MX. صدّر نسخة من سجلات DNS.
+
+```sh
+domain=example.com
+dig +short MX "$domain"
+dig +short A "$domain"
+dig +short AAAA "$domain"
+dig +short TXT "$domain"
+dig +short TXT "_dmarc.$domain"
+```
+
+## ما الذي يجب فحصه؟
+
+إذا كانت الوجهة هي النطاق الرئيسي، راجع مزوّد البريد قبل تعديل عنوانه. احتفظ بسجلات SPF وDKIM وDMARC واختبر استقبال رسالة خارجية والرد عليها.
+
+[دليل OpenShip](/docs/guides/custom-domains)
+
+للمراجعة · [Cloudflare email records](https://developers.cloudflare.com/dns/manage-dns-records/how-to/email-records/)

@@ -1,0 +1,31 @@
+---
+title: "Combien de données risque-t-on avec une sauvegarde par heure ?"
+description: "Une sauvegarde réussie peut laisser plus d’une heure de commandes sans protection."
+date: "2026-12-16"
+category: "Databases"
+imageAlt: "Calendrier de sauvegarde des commandes avec conservation de 14 jours"
+author: "OpenShip Team"
+---
+
+À 10 h 11, la sauvegarde de 10 h est incomplète. Le dernier état utilisable date de 9 h.
+
+## Faire le test
+
+Il manque 71 minutes de données. Le rétablissement du service prend 34 minutes après la panne.
+
+```text
+09:00 ── 09:12   ✓
+10:00 ── 10:11   ×
+         10:11 ── 10:45   ✓
+
+10:11 − 09:00 = 71 min
+10:45 − 10:11 = 34 min
+```
+
+## Points à vérifier
+
+Avec un objectif de 30 minutes, un intervalle de 15 minutes et une durée de 12 minutes laissent trois minutes de marge. Surveillez le dernier point utilisable.
+
+[Guide OpenShip](/docs/cloud/postgres-restore-drill)
+
+Référence · [AWS · Recovery objectives](https://docs.aws.amazon.com/wellarchitected/latest/framework/rel13-bp01.html)

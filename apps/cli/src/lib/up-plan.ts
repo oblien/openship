@@ -215,10 +215,12 @@ export async function planUp(opts: UpPlanOpts): Promise<UpPlan> {
   } else {
     plan.writes.push(PORTS_FILE, `${LOG_DIR}/`);
     if (mode === "service") {
+      // startService bakes the resolved pair, not the flags the operator typed.
+      // Repeating those flags (or omitting them) would preview a different unit.
       const svc = previewService({
-        port: opts.port,
+        port: String(plan.ports.api),
         dataDir: opts.dataDir,
-        dashboardPort: opts.dashboardPort,
+        dashboardPort: String(plan.ports.dashboard),
         ui: opts.ui,
         uiVersion: opts.uiVersion,
         publicUrl: opts.publicUrl,

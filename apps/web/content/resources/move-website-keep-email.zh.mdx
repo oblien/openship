@@ -1,0 +1,31 @@
+---
+title: "迁移网站时如何避免影响邮箱？"
+description: "更换网站 IP 前检查 MX 的最终指向。"
+date: "2026-12-16"
+category: "Guide"
+imageAlt: "OpenShip Mail 控制面板中的示例邮箱"
+author: "OpenShip Team"
+---
+
+即使 MX 记录保持不变，网站迁移也可能改变邮件服务器的实际地址。
+
+## 动手验证
+
+替换为自己的域名，记录 MX 返回的每台邮件服务器的地址，并导出完整 DNS 区域。
+
+```sh
+domain=example.com
+dig +short MX "$domain"
+dig +short A "$domain"
+dig +short AAAA "$domain"
+dig +short TXT "$domain"
+dig +short TXT "_dmarc.$domain"
+```
+
+## 检查要点
+
+若 MX 指向根域名，请先联系邮件服务商。保留 SPF、DKIM 和 DMARC，从外部邮箱发信并验证回复。
+
+[OpenShip 指南](/docs/guides/custom-domains)
+
+参考资料 · [Cloudflare email records](https://developers.cloudflare.com/dns/manage-dns-records/how-to/email-records/)

@@ -1,0 +1,36 @@
+---
+title: "单仓库中 Docker COPY 为什么找不到文件？"
+description: "让子目录的 Dockerfile 读取共享文件。"
+date: "2026-12-16"
+category: "Docker"
+imageAlt: "COPY 在 apps/api 下失败，在仓库根目录成功"
+author: "OpenShip Team"
+---
+
+最后一个路径参数定义构建上下文，`-f` 选择 Dockerfile。COPY 的源路径从上下文根目录开始。
+
+## 动手验证
+
+在新终端中试运行。最后的点包含两个目录，容器会输出 `shared-ok`。
+
+```sh
+work=$(mktemp -d)
+cd "$work" || exit 1
+mkdir -p apps/api packages
+echo shared-ok > packages/message.txt
+cat > apps/api/Dockerfile <<'EOF'
+FROM alpine:3.21
+COPY packages/message.txt /message.txt
+CMD ["cat", "/message.txt"]
+EOF
+image=$(docker build -q -f apps/api/Dockerfile .) &&
+  docker run --rm "$image"
+```
+
+## 检查要点
+
+把构建命令末尾的点换成 `apps/api`，复制就会失败。检查根目录的 `.dockerignore` 并排除密钥文件。
+
+[OpenShip 指南](/docs/guides/compose-multi-service)
+
+参考资料 · [Docker build context](https://docs.docker.com/build/concepts/context/)

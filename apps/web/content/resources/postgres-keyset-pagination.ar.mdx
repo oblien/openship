@@ -1,0 +1,41 @@
+---
+title: "كيف تقسّم نتائج PostgreSQL عند تساوي التوقيت؟"
+description: "جرّب مؤشّرًا يجمع الوقت والمعرّف."
+date: "2026-12-16"
+category: "Databases"
+imageAlt: "تظهر الطلبات من 14 إلى 11 على صفحتين دون نقص"
+author: "OpenShip Team"
+---
+
+قد يتخطى التصفح بالوقت وحده طلبات سُجلت في الثانية نفسها. استخدم ترتيبًا يتضمن معرّفًا فريدًا.
+
+## جرّب المثال
+
+يشارك أول ثلاثة طلبات التوقيت نفسه. تعرض الصفحة الأولى 14 و13. مرّر وقت آخر صف ومعرّفه إلى الاستعلام التالي.
+
+```sql
+CREATE TEMP TABLE orders_demo (
+  id integer PRIMARY KEY,
+  placed_at timestamptz NOT NULL
+);
+INSERT INTO orders_demo VALUES
+  (14, '2026-01-05 09:00:00+00'),
+  (13, '2026-01-05 09:00:00+00'),
+  (12, '2026-01-05 09:00:00+00'),
+  (11, '2026-01-05 08:59:59+00');
+
+SELECT id, placed_at FROM orders_demo
+ORDER BY placed_at DESC, id DESC LIMIT 2;
+
+SELECT id, placed_at FROM orders_demo
+WHERE (placed_at, id) < ('2026-01-05 09:00:00+00', 13)
+ORDER BY placed_at DESC, id DESC LIMIT 2;
+```
+
+## ما الذي يجب فحصه؟
+
+تظهر 12 و11. حذف المعرّف من المقارنة يفقد الطلب 12. احتفظ بدقة الوقت وتحقق من صلاحيات الحساب في كل صفحة.
+
+[دليل OpenShip](/docs/guides/database-migrations)
+
+للمراجعة · [PostgreSQL LIMIT](https://www.postgresql.org/docs/current/queries-limit.html) · [Row comparisons](https://www.postgresql.org/docs/current/functions-comparisons.html)

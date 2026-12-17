@@ -1,8 +1,8 @@
 import { useCopy } from "@/i18n/use-copy";
 import { getLocale } from "next-intl/server";
 import { getCopy } from "@/i18n/copy-server";
-import { ArrowRight, Check, ChevronDown, Mail } from "lucide-react";
-import { formatMemoryMb, PRICING, resolveStandard, sendingAllowanceCents } from "@repo/core";
+import { Icon } from "@repo/ui/icons";
+import { PRICING, resolveStandard, sendingAllowanceCents } from "@repo/core";
 import { Link } from "@/i18n/Link";
 import { IllustratedLink } from "@/components/marketing/illustrated-link";
 import { CLOUD_SLA, cloudSlaPlanSummary, cloudSlaUptimePercent } from "@/lib/cloud-service";
@@ -13,6 +13,8 @@ import {
   getCloudPricing,
   money,
   cloudPlanSummary,
+  cloudPlanCapacity,
+  formatPlanCount,
   annualSavingsBadge,
   type PricedPlan,
   type CloudPricing,
@@ -21,7 +23,7 @@ import { CLOUD_CTA_HREF } from "./_data";
 import { CloudBilling } from "./CloudBilling";
 import { cloudPlanHref } from "@/lib/cloud-links";
 
-import { PlanCard, PlanFacts, formatPlanCount } from "./plan-card";
+import { PlanCard, PlanFacts } from "./plan-card";
 import { SavingsTooltip } from "./SavingsTooltip";
 
 const supportLabels: Record<string, string> = {
@@ -62,24 +64,18 @@ function PriceComparison({ plan, pricing, interval }: {
 function PlanResources({ plan }: { plan: PricedPlan }) {
   const copy = useCopy();
 
-  const pool = plan.resourceLimits;
+  const { vcpu, ram, disk, projects } = cloudPlanCapacity(plan);
   const capacity = [
-    { label: "vCPU", value: pool?.max_total_vcpus != null ? formatPlanCount(pool.max_total_vcpus) : "—" },
-    {
-      label: "RAM",
-      value: pool?.max_total_ram_mb != null ? formatMemoryMb(pool.max_total_ram_mb) : "—",
-    },
-    {
-      label: copy("Storage"),
-      value: pool?.max_total_disk_gb != null ? `${formatPlanCount(pool.max_total_disk_gb)} GB` : "—",
-    },
+    { label: "vCPU", value: vcpu },
+    { label: "RAM", value: ram },
+    { label: "Storage", value: disk },
   ];
   const facts = [
     {
       label: copy("Free {suffix} subdomains", { suffix: PRICING.freeDomainSuffix }),
       value: formatPlanCount(plan.limits.freeSubdomains),
     },
-    { label: copy("Projects"), value: formatPlanCount(plan.limits.maxProjects) },
+    { label: copy("Projects"), value: projects },
     { label: copy("Running services"), value: formatPlanCount(plan.limits.runningServices) },
     { label: copy("Concurrent builds"), value: formatPlanCount(plan.limits.concurrentBuilds) },
     ...(plan.limits.buildMinutesPerMonth !== null
@@ -102,7 +98,7 @@ function PlanResources({ plan }: { plan: PricedPlan }) {
   ];
   return (
     <>
-      <dl className="pp-plan-capacity" aria-label={copy("Shared resource pool")}>
+      <dl className="pp-plan-capacity" aria-label={copy("Resources shared across projects and builds")}>
         {capacity.map(({ label, value }) => (
           <div key={label}>
             <dt>{copy(label)}</dt>
@@ -113,7 +109,7 @@ function PlanResources({ plan }: { plan: PricedPlan }) {
       {plan.includedMail && (
         <Link className="pp-compute-mail" href="/docs/api/mail#sending-limits">
           <span className="pp-compute-mail-heading">
-            <strong className="pp-compute-mail-title"><Mail size={15} aria-hidden="true" />{copy("Free email")}</strong>
+            <strong className="pp-compute-mail-title"><Icon name="mail" size={15} aria-hidden="true" />{copy("Free email")}</strong>
             <span aria-hidden="true">·</span>
             <span className="pp-compute-mail-quota">{copy("{count, number} sends/mo", { count: plan.includedMail.recipients })}</span>
           </span>
@@ -143,7 +139,7 @@ async function CloudPlans({
         <p>{copy("View the latest prices in OpenShip Cloud.")}</p>
         <a href={CLOUD_CTA_HREF} className="pp-solid-cta">
           {copy("Open Cloud ")}
-          <ArrowRight className="size-4" aria-hidden="true" />
+          <Icon name="arrow-right" className="size-4" aria-hidden="true" />
         </a>
       </div>
     );
@@ -162,7 +158,7 @@ async function CloudPlans({
           <PlanCard
             key={plan.id}
             name={plan.name}
-            description={plan.description || cloudPlanSummary(plan, copy)}
+            description={cloudPlanSummary(plan, copy)}
             amount={price.amount}
             per={copy(price.per)}
             comparison={<PriceComparison plan={plan} pricing={pricing} interval={interval} />}
@@ -211,7 +207,7 @@ async function CloudPlanDetails({ pricing, plans }: { pricing: CloudPricing; pla
     <details id="cloud-plan-details" className="pp-included scroll-mt-24">
       <summary>
         {copy("Cloud plan details")}
-        <ChevronDown className="size-4" aria-hidden="true" />
+        <Icon name="chevron-down" className="size-4" aria-hidden="true" />
       </summary>
       <p className="pp-compute-mail-note">
         {plans.some(plan => plan.includedMail) && <>{copy("Your mailboxes share one sending allowance. Connect a domain you own.")} {copy("Each recipient uses 1 send plus 10 extra sends per MB of attachments, rounded up.")}</>}
@@ -234,14 +230,14 @@ async function CloudPlanDetails({ pricing, plans }: { pricing: CloudPricing; pla
         </p>
         <a href="/docs/guides/billing">
           {copy("Billing details ")}
-          <ArrowRight className="size-3.5" aria-hidden="true" />
+          <Icon name="arrow-right" className="size-3.5" aria-hidden="true" />
         </a>
       </div>
       <h3>{standard.title}</h3>
       <ul>
         {standard.features.map((feature) => (
           <li key={feature}>
-            <Check className="size-4" aria-hidden="true" />
+            <Icon name="check" className="size-4" aria-hidden="true" />
             {copy(feature)}
           </li>
         ))}
@@ -253,7 +249,7 @@ async function CloudPlanDetails({ pricing, plans }: { pricing: CloudPricing; pla
             <span>{copy(plan.description)}</span>
           </p>
           <a href={plan.contactSales ?? CLOUD_CTA_HREF} className="pp-text-link">
-            {copy(UI.ctaContact)} <ArrowRight className="size-4" aria-hidden="true" />
+            {copy(UI.ctaContact)} <Icon name="arrow-right" className="size-4" aria-hidden="true" />
           </a>
         </div>
       ))}

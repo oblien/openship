@@ -82,7 +82,7 @@ export default function ProjectGridCard({ project, updateAvailable }: {
 
       <div className="mx-4 mt-4 flex min-h-11 min-w-0 items-center gap-1 @min-[22rem]/tile:gap-2">
         <div className="me-1 flex size-8 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-muted @min-[22rem]/tile:size-10">
-          <ProjectIcon project={project} appTemplateId={project.appTemplateId} fallbackSeed={project.id} />
+          <ProjectIcon project={project} appTemplateId={project.appTemplateId} />
         </div>
         <div className="min-w-0 flex-1">
           <p className="truncate text-base font-medium leading-snug text-foreground" title={project.name}>

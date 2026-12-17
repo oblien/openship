@@ -75,6 +75,9 @@ import { decryptEnvMap, encrypt } from "../../lib/encryption";
 import { projectRepository, hasProjectRepository, assertProjectRepositoryAccess } from "../git/provider";
 import { resolveSmartRoute } from "./smart-route";
 import type { SecurityUpdateApproval } from "../updates/security-refresh-guard";
+import { assertRestoreSource } from "./rollback/restore-plan";
+import { composeCouldHaveChanged } from "./compose/path";
+import { freezeResolvedServicePipeline } from "./compose/project-services";
 import { snapshotNeedsGitSource, snapshotNeedsProjectSource, withoutPinnedArtifacts, strictRefreshImages } from "./pinned-artifacts";
 import { deploymentWorkload, projectToClass, snapshotToClass } from "./deployment-class";
 import { needsRunningApplication } from "./build-execution-plan";
@@ -291,6 +294,8 @@ export interface DeploymentConfigSnapshot {
    *  what that deployment mounted, not what the project says today. */
   volumes: string[];
   rootDirectory: string;
+  /** The declared compose file or folder, repository-relative; see composeBuildDirectory. */
+  composePath?: string;
   port: number;
   startCommand: string;
   /**
@@ -588,6 +593,8 @@ export function buildConfigSnapshot(project: Project, branch?: string): Deployme
     productionPaths: parseProductionPaths(project.productionPaths, project.framework),
     volumes: resolveProjectVolumes(project.volumes as string[] | null, project.framework),
     rootDirectory: project.rootDirectory || "",
+    // Only when declared, so a snapshot without one stays byte-identical.
+    ...(project.composePath ? { composePath: project.composePath } : {}),
     port: project.port ?? 3000,
     startCommand: project.startCommand!,
     // Only carried when the project declared some: an absent key keeps the
@@ -933,37 +940,6 @@ function sameComposeSource(a: DeployableService[], b: DeployableService[]): bool
   });
 }
 
-/**
- * Re-parse the project's current docker-compose source and 3-way reconcile it against the
- * stored service rows (repos.service.reconcileFromCompose): source-owned fields
- * follow the repo while explicit service overrides are preserved. Declared or
- * previously imported Compose sources must remain valid before deployment.
- * Independently attached services do not require Compose in an app's repository.
- * GitHub and local-path sources converge on
- * resolveProjectInfo, so deploy has one parser and one 3-way merge policy.
- *
- * `changedPaths` (webhook only) is an optimization: when we have a definite,
- * non-empty changed-file list that does NOT include a compose file, skip drift
- * scans for an already-materialized project. Bootstrap always scans once: an
- * optimization must not leave a declared compose project with zero services.
- * When the list is absent (manual redeploy) or empty, reconcile runs to be safe.
- * Image-only Compose rows also always refresh: old rows cannot prove whether
- * their stored string was authored literally or produced by missing interpolation.
- */
-const COMPOSE_PATH_RE = /(^|\/)(docker-compose|compose)\.ya?ml$/i;
-function composeCouldHaveChanged(project: Project, changedPaths: string[]): boolean {
-  const declared = project.composePath?.trim().replace(/^\.\//, "").replace(/\/$/, "");
-  return changedPaths.some((rawPath) => {
-    const changed = rawPath.replace(/^\.\//, "");
-    // openship.json can itself declare the complete native service set and its
-    // buildArgs, so it is a Compose-source change even when no YAML changed.
-    if (/(^|\/)openship\.json$/i.test(changed)) return true;
-    if (COMPOSE_PATH_RE.test(changed)) return true;
-    if (!declared) return false;
-    return changed === declared || changed.startsWith(`${declared}/`);
-  });
-}
-
 /** A stored baseline written before a newly modeled compose field existed must
  * be normalized once even when the triggering push only changed application
  * code. `buildArgs` is the version marker here: every current `toComposeSpec`
@@ -988,6 +964,23 @@ function composeRowsNeedBaselineUpgrade(
   });
 }
 
+/**
+ * Re-parse the project's current docker-compose source and 3-way reconcile it against the
+ * stored service rows (repos.service.reconcileFromCompose): source-owned fields
+ * follow the repo while explicit service overrides are preserved. Declared or
+ * previously imported Compose sources must remain valid before deployment.
+ * Independently attached services do not require Compose in an app's repository.
+ * GitHub and local-path sources converge on
+ * resolveProjectInfo, so deploy has one parser and one 3-way merge policy.
+ *
+ * `changedPaths` (webhook only) is an optimization: when we have a definite,
+ * non-empty changed-file list that does NOT include a compose file, skip drift
+ * scans for an already-materialized project. Bootstrap always scans once: an
+ * optimization must not leave a declared compose project with zero services.
+ * When the list is absent (manual redeploy) or empty, reconcile runs to be safe.
+ * Image-only Compose rows also always refresh: old rows cannot prove whether
+ * their stored string was authored literally or produced by missing interpolation.
+ */
 async function reconcileComposeSource(
   ctx: RequestContext,
   project: Project,
@@ -1032,7 +1025,7 @@ async function reconcileComposeSource(
       options.changedPaths &&
       options.changedPaths.length > 0 &&
       !needsSourceRefresh &&
-      !composeCouldHaveChanged(project, options.changedPaths)
+      !composeCouldHaveChanged(project.composePath, options.changedPaths)
     ) {
       return; // this push didn't touch the compose file → no drift possible
     }
@@ -1187,22 +1180,6 @@ async function resolveLifecycleSourceEnv(
     }
     errorDiagnostics.warn("platform/engine/modules/deployments/build.service", `[source-env] refresh skipped for ${project.id}:`, err);
     return undefined;
-  }
-}
-
-/** Freeze an auto-discovered service shape into the release snapshot. This is
- * what makes a composePath bootstrap visible in deployment metadata and keeps a
- * later rollback self-contained. An explicit single-app choice never reaches
- * this helper because resolveServicePipelineMode returns false for it. */
-function freezeResolvedServicePipeline(
-  snapshot: DeploymentConfigSnapshot,
-  resolved: { useServicePipeline: boolean; servicePreflightServices: DeployableService[]; primaryApp?: { app: { name: string } } },
-): void {
-  snapshot.primaryAppServiceName = resolved.primaryApp?.app.name;
-  if (!resolved.useServicePipeline && !resolved.primaryApp) return;
-  snapshot.serviceDeploymentMode ??= "services";
-  if (!snapshot.composeServices?.length && resolved.servicePreflightServices.length > 0) {
-    snapshot.composeServices = resolved.servicePreflightServices;
   }
 }
 
@@ -3228,23 +3205,18 @@ async function triggerDeploymentNow(ctx: RequestContext, data: DeploymentTrigger
       throw new ForbiddenError("Project has no git repository or local path configured");
     }
   }
-  // GitHub access gate (default-deny; webhook ctx is the org owner and
-  // passes). A reused snapshot that needs no Git source is an exact artifact
-  // replay, so it must not be judged against a repository linked *after* the
-  // target deployment was created. That is particularly important for a
-  // release-image rollback after the project has since been relinked to Git.
-  // Any replay that still clones source remains gated as usual.
-  const needsGitRepositoryAccess =
-    !data.reuseSnapshot || snapshotNeedsGitSource(data.reuseSnapshot.meta);
-  if (needsGitRepositoryAccess) {
-    await assertProjectRepositoryAccess(ctx, project);
-  }
+  // Keep artifact replays independent of today's linked repository. Even a
+  // default branch or an abbreviated commit can otherwise trigger a provider call.
+  const artifactOnly = data.reuseSnapshot && !snapshotNeedsGitSource(data.reuseSnapshot.meta);
+  if (!artifactOnly) await assertProjectRepositoryAccess(ctx, project);
 
-  const branch = await resolveProjectBranch(ctx, project, data.branch);
-  // Before the dedupe below and before anything stores it: one canonical sha, so
-  // the row a webhook compares against and the row the drift check reads are
-  // written in the same alphabet. See canonicalizeCommitRef.
-  const requestedCommitSha = await canonicalizeCommitRef(ctx, project, data.commitSha);
+  const branch = artifactOnly
+    ? data.branch?.trim() || data.reuseSnapshot?.meta.branch?.trim() || "main"
+    : await resolveProjectBranch(ctx, project, data.branch);
+  // Webhook dedupe and drift detection both compare the canonical commit.
+  let requestedCommitSha = artifactOnly
+    ? data.commitSha?.trim()
+    : await canonicalizeCommitRef(ctx, project, data.commitSha);
 
   if (data.trigger === "webhook" && !data.actionRequestId) {
     const request = await (await import("../actions/deployment-gate")).queueActionDeployment(ctx, project, { ...data, branch, commitSha: requestedCommitSha });
@@ -3410,6 +3382,12 @@ async function triggerDeploymentNow(ctx: RequestContext, data: DeploymentTrigger
   const { useServicePipeline, servicePreflightServices } = serviceMode;
   await assertBuildRuntimeAccess(ctx, snapshot, useServicePipeline || !!serviceMode.primaryApp);
   freezeResolvedServicePipeline(snapshot, serviceMode);
+  // A legacy snapshot can look fully pinned until admission discovers a source
+  // service or reclassifies the primary. Authorize that repository before preflight.
+  if (artifactOnly && snapshotNeedsGitSource(snapshot)) {
+    await assertProjectRepositoryAccess(ctx, project);
+    requestedCommitSha = await canonicalizeCommitRef(ctx, project, requestedCommitSha);
+  }
   if (data.securityApproval) {
     const service = await repos.service.findById(data.securityApproval.serviceId);
     if (
@@ -3481,6 +3459,9 @@ async function triggerDeploymentNow(ctx: RequestContext, data: DeploymentTrigger
   // project — and reaching for GitHub there would fail a rollback that has
   // everything it needs on disk).
   if (!commitSha && !data.refresh && snapshotNeedsGitSource(snapshot)) {
+    // Legacy snapshots resolve saved services at admission. They may have
+    // changed since rollback planning, so never substitute today's branch.
+    assertRestoreSource(data.trigger, commitSha);
     const head = await resolveLatestCommitInfo(ctx, project, branch);
     commitSha = head.commitSha;
     commitMessage = commitMessage ?? head.commitMessage;

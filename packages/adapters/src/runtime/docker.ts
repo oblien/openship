@@ -31,7 +31,7 @@
 /// <reference path="./tar-fs.d.ts" />
 import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
 import { currentManagedCommandTracking } from "./cloud/command-tracking";
-import { gracefulStopBeforeRemoval, removeDockerContainer } from "./docker-container-removal";
+import { containerStopGraceSeconds, gracefulStopBeforeRemoval, removeDockerContainer } from "./docker-container-removal";
 export { gracefulStopBeforeRemoval } from "./docker-container-removal";
 import Dockerode from "dockerode";
 import { buildSecretValues } from "./build-log-redactor";
@@ -4817,10 +4817,25 @@ OPENSHIP_BASES_PY`, { timeout: 5_000 });
     }
   }
 
-  async stop(containerId: string): Promise<void> {
+  /** Cloud overrides this inspection to check ownership on the same result. */
+  protected async inspectStopTarget(containerId: string) {
     await this.assertContainerAccess(containerId);
-    const container = this.docker.getContainer(containerId);
-    await gracefulStopBeforeRemoval(container);
+    try {
+      return await this.docker.getContainer(containerId).inspect();
+    } catch (error) {
+      if (isDockerNotFoundError(error)) return null;
+      // Operator-owned Docker hosts can still attempt the stop without grace metadata.
+      observeCaughtError(error, "adapters/runtime/docker");
+      return undefined;
+    }
+  }
+
+  async stop(containerId: string): Promise<void> {
+    const inspected = await this.inspectStopTarget(containerId);
+    if (inspected === null) return;
+    // Pin the ID from inspection in case a name is reassigned during handover.
+    const container = this.docker.getContainer(inspected?.Id ?? containerId);
+    await gracefulStopBeforeRemoval(container, undefined, inspected && containerStopGraceSeconds(inspected));
   }
 
   async start(containerId: string): Promise<void> {

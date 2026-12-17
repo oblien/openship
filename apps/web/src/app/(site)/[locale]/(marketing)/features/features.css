@@ -1,12 +1,29 @@
 /* Feature pages share the homepage container, theme tokens and artwork family.
    Layout conventions and the SVG generation workflow live in docs/illustrations.md. */
+.ft-catalog, .ft-detail-title, .ft-related {
+  overflow-wrap: anywhere;
+  hyphens: auto;
+}
+.ft-toolbar {
+  display: flex;
+  flex-direction: row-reverse;
+  justify-content: space-between;
+  align-items: center;
+  gap: 20px;
+  padding-block: 16px;
+  border-block: 1px solid var(--th-divider);
+}
+.ft-toolbar .catalog-search { max-width: 280px; }
+.ft-empty { text-align: center; padding: 72px 16px; color: var(--th-text-body); }
 .ft-category-nav {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px 32px;
-  padding-block: 20px;
-  border-block: 1px solid var(--th-divider);
+  gap: 8px 24px;
+}
+@media (max-width: 1100px) {
+  .ft-toolbar { flex-direction: column; align-items: stretch; }
+  .ft-toolbar .catalog-search { max-width: none; }
 }
 .ft-category-nav a {
   display: inline-flex;
@@ -240,7 +257,6 @@
 @media (max-width: 560px) {
   .ft-category-nav {
     gap: 10px 22px;
-    padding-block: 16px;
   }
   .ft-related .marketing-grid {
     grid-template-columns: minmax(0, 1fr);
@@ -266,3 +282,5 @@
     padding-block: 24px;
   }
 }
+
+.ft-guide-link + .ft-guide-link { margin-inline-start: 24px; }

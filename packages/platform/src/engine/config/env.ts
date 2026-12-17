@@ -3,8 +3,8 @@ import { z } from "zod";
 import { createPrivateKey } from "crypto";
 import { assertCloudBillingEnvironment } from "./cloud-billing-env";
 import { oidcEndpointAllowed } from "../lib/oidc-endpoint";
-import { DEFAULT_ENCRYPTION_SECRET as DEFAULT_BETTER_AUTH_SECRET } from "@repo/db/encryption";
 import {
+  requireEncryptionSecret,
   runtimeTarget,
   runtimeTargetId,
   cloudRuntimeTarget,
@@ -229,7 +229,7 @@ const envSchema = z.object({
   OPENSHIP_PRODUCT: z.enum(["platform", "mail"]).default("platform"),
 
   /* ---------- Auth (Better Auth) ---------- */
-  BETTER_AUTH_SECRET: z.string().default(DEFAULT_BETTER_AUTH_SECRET),
+  BETTER_AUTH_SECRET: z.string().transform(requireEncryptionSecret),
   BETTER_AUTH_COOKIE_DOMAIN: z.string().optional(),
   /**
    * Gate that ENABLES the option to toggle `authMode → "none"` (zero-auth)
@@ -642,18 +642,6 @@ export const REDIS_REQUIRED =
     : requireRedisRaw === "false" || requireRedisRaw === "0"
       ? false
       : env.CLOUD_MODE;
-
-// A local target can still be a production self-host or run the cloud API.
-// Only local development and isolated tests may use the example key.
-if (
-  !env.BETTER_AUTH_SECRET.trim() ||
-  ((runtimeTargetId !== "local" || env.CLOUD_MODE || env.NODE_ENV === "production") &&
-    env.BETTER_AUTH_SECRET.trim() === DEFAULT_BETTER_AUTH_SECRET)
-) {
-  throw new Error(
-    `BETTER_AUTH_SECRET must be set to a secure value when OPENSHIP_TARGET="${runtimeTargetId}".`,
-  );
-}
 
 // ─── INTERNAL_TOKEN required outside desktop (CRITICAL #5) ─────────────────
 //

@@ -40,9 +40,7 @@ const port = env.PORT;
 // reaches the API — the API itself is never publicly exposed.
 const hostname = process.env.OPENSHIP_API_HOST?.trim() || undefined;
 
-// Hand the adapters' backup-credential decrypt the SAME resolved secret the API
-// encrypts with (env applies the BETTER_AUTH_SECRET default; process.env may
-// not). Single source, no process.env mutation — see backup/common/credentials.
+// Backup destinations must use the same installation secret as the API.
 setBackupCredentialSecret(env.BETTER_AUTH_SECRET);
 
 // Same pattern, same reason: adapters can't derive the pinned edge image (it comes

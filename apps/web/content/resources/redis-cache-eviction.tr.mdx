@@ -1,0 +1,27 @@
+---
+title: "Redis anahtarı TTL dolmadan neden kayboldu?"
+description: "Sürenin dolmasıyla bellek baskısını ayırt edin."
+date: "2026-12-16"
+category: "Databases"
+imageAlt: "Redis 1.476 anahtar çıkardı ve süresi dolan olmadı"
+author: "OpenShip Team"
+---
+
+Redis yer açmak için anahtarı erken silebilir. Aynı düğümün sayaçlarını yeniden başlatma olmadan bir dakika arayla karşılaştırın.
+
+## Deneyin
+
+2 MB sınırı ve `allkeys-lru` ile testte 1.476 anahtar bellek için çıkarıldı. Süresi dolan olmadı.
+
+```sh
+redis-cli INFO stats | grep -E '^(evicted_keys|expired_keys|keyspace_hits|keyspace_misses):'
+redis-cli INFO memory | grep -E '^(used_memory|maxmemory|maxmemory_policy):'
+```
+
+## Neyi kontrol etmeli?
+
+900 isabet ve 100 kaçırma %90 başarı demektir. %98 olsaydı yalnızca 20 istek kaçardı. Kaybetmemeniz gereken oturum ve işleri geçici önbellekten ayrı tutun.
+
+[OpenShip rehberi](/docs/guides/logs-monitoring)
+
+Kaynak · [Redis eviction policies](https://redis.io/docs/latest/develop/reference/eviction/)

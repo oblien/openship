@@ -1,0 +1,35 @@
+---
+title: "Docker 重新部署后，上传的文件为什么消失了？"
+description: "用两个容器验证持久化路径。"
+date: "2026-12-16"
+category: "Docker"
+imageAlt: "替换容器后只有 /data 下的文件得以保留"
+author: "OpenShip Team"
+---
+
+挂到 `/data` 的卷无法保存写在其他目录的文件。
+
+## 动手验证
+
+在开发机的同一个终端中运行。示例会创建测试卷并在结束时删除该卷。
+
+```sh
+vol=$(docker volume create) &&
+docker run --rm -v "$vol:/data" alpine:3.21 sh -c '
+  echo saved > /data/photo
+  echo transient > /tmp/photo
+' &&
+docker run --rm -v "$vol:/data:ro" alpine:3.21 sh -c '
+  cat /data/photo
+  test -f /tmp/photo || echo missing
+' &&
+docker volume rm "$vol"
+```
+
+## 检查要点
+
+应依次看到 `saved` 和 `missing`。更改挂载点前先核对真实上传路径，备份原有文件。
+
+[OpenShip 指南](/docs/guides/persistent-storage)
+
+参考资料 · [Docker · Volumes](https://docs.docker.com/engine/storage/volumes/)

@@ -1,0 +1,20 @@
+{
+  "title": "Cloud hosting",
+  "icon": "cloud",
+  "pages": [
+    "index",
+    "---Plan---",
+    "hosting-options",
+    "size-a-server",
+    "postgres-connection-pools",
+    "---Deploy---",
+    "nextjs-docker",
+    "compose-healthchecks",
+    "diagnose-502",
+    "---Move and recover---",
+    "railway-volumes",
+    "vercel-postgres",
+    "dns-cutover",
+    "postgres-restore-drill"
+  ]
+}

@@ -1,0 +1,48 @@
+---
+title: "How to check whether Docker stops your worker too soon"
+description: "Run a disposable Node.js worker twice and observe what happens when the shutdown deadline cuts through a job."
+date: "2026-12-16"
+category: "Docker"
+imageAlt: "Container logs show a complete shutdown with exit 0 and an interrupted one with exit 137"
+author: "OpenShip Team"
+---
+
+A worker can log that it received a stop signal and still lose the job it was processing. Docker waits for the main process to exit after its stop signal. If the grace period ends first, Docker forcibly stops the process. Test the last line of the job as well as the first line of shutdown.
+
+## Run a worker with 1.2 seconds of cleanup
+
+This test uses Node as the container’s main process. Its signal handler stops accepting work and simulates a final write. Wait for `ready` before stopping the container. If it takes longer than a second to start, run the logs check again before proceeding.
+
+```sh
+(
+cid=$(docker run -d node:22-alpine node -e '
+  const tick = setInterval(() => {}, 1000)
+  process.once("SIGTERM", () => {
+    console.log("draining")
+    clearInterval(tick)
+    setTimeout(() => console.log("finished"), 1200)
+  })
+  console.log("ready")
+') || exit 1
+sleep 1
+docker logs "$cid" | grep ready || exit 1
+docker stop -t 5 "$cid"
+docker logs "$cid"
+docker inspect -f '{{.State.ExitCode}}' "$cid"
+docker rm "$cid"
+)
+```
+
+## Shorten the grace period
+
+Run the example again with `-t 1` instead of `-t 5`. Our first run printed `draining`, then `finished` and exit code 0. The shorter run printed `draining` and exited with 137. Other causes can produce 137. Here we changed just the timeout and watched the final message disappear.
+
+## Choose a deadline from actual jobs
+
+Measure how long active jobs need after the worker stops taking new ones. Include the last database commit and queue acknowledgement. Configure `stop_grace_period` for the service in Compose and confirm the runtime uses the setting by repeating the test during a controlled restart.
+
+A longer deadline cannot fix a process that never receives the signal. Make sure the entrypoint forwards it. If jobs can run for hours, checkpoint progress and make the retry safe instead of holding every rollout open.
+
+[Set up a Compose deployment](/docs/guides/compose-multi-service)
+
+Reference · [Docker stop](https://docs.docker.com/reference/cli/docker/container/stop/) · [Compose stop_grace_period](https://docs.docker.com/reference/compose-file/services/#stop_grace_period)

@@ -23,6 +23,14 @@ import { PACKAGE_MANAGER_DEFAULTS } from "./package-manager-version";
 import { normalizeImageRef } from "./backup-image-detect";
 import { validateImageReference } from "./project-source";
 
+/** Standard Compose filenames in repository scan order. */
+export const COMPOSE_FILES = [
+  "docker-compose.yml",
+  "docker-compose.yaml",
+  "compose.yml",
+  "compose.yaml",
+] as const;
+
 // ─── Language definitions ────────────────────────────────────────────────────
 
 export type DockerBuildRecipe = "generic" | "php" | "ruby" | "static";
@@ -1143,7 +1151,7 @@ export const STACKS = {
     defaultBuildCommand: "",
     defaultStartCommand: "",
     detection: {
-      rootMarkers: ["docker-compose.yml", "docker-compose.yaml", "compose.yml", "compose.yaml"],
+      rootMarkers: COMPOSE_FILES,
     },
   },
   unknown: {

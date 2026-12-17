@@ -1,3 +1,9 @@
+import {
+  mailPermissions as permissions,
+  mailToolLabels,
+  type MailScope as Scope,
+} from "../../server/src/lib/mail-permissions";
+
 export const clients = [
   { id: "claude", name: "Claude Code", icon: "claude" },
   { id: "codex", name: "Codex", icon: "openai" },
@@ -9,27 +15,18 @@ export const clients = [
   { id: "other", name: "Other", icon: "mcp" },
 ] as const;
 export type Client = (typeof clients)[number]["id"];
-export const permissions = [
-  {
-    scope: "mail:read",
-    name: "Read and search",
-    detail: "Search folders and read messages.",
-    icon: "mail",
-  },
-  {
-    scope: "mail:draft",
-    name: "Save drafts",
-    detail: "Save new drafts in this mailbox.",
-    icon: "pen",
-  },
-  {
-    scope: "mail:send",
-    name: "Propose sends",
-    detail: "Approve each message in Scheduled before it can be sent.",
-    icon: "send",
-  },
-] as const;
-export type Scope = (typeof permissions)[number]["scope"];
+export { permissions, mailToolLabels, type Scope };
+
+export function hasFullMailboxAccess(scopes: readonly string[]) {
+  return permissions.every(({ scope }) => scopes.includes(scope));
+}
+
+export function sendingSummary(scopes: readonly string[]) {
+  if (hasFullMailboxAccess(scopes)) return "Full mailbox access · Can send without approval";
+  if (scopes.includes("mail:send-direct")) return "Can send without approval";
+  if (scopes.includes("mail:send")) return "You approve each send in Scheduled";
+  return "Sending is off";
+}
 
 export function secureEndpoint(origin: string) {
   if (!URL.canParse(origin)) return false;

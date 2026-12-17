@@ -28,7 +28,7 @@ import { ensureScopedVolumeName } from "../../runtime/volume-namespace";
 import { resolveCloudProjectVolumeName } from "../../runtime/cloud/docker-volume";
 import { safeDumpCommand, safePipelineFragment, safeRestoreCommand, type DumpCodec } from "../common/dump-pipeline";
 import { DEFAULT_CONTAINER_LOG_CONFIG } from "../../container-logging";
-import { matchBackupSource } from "../common/source-match";
+import { matchBackupSource, requireCaptureSource } from "../common/source-match";
 import { registerExecutor } from "../registry";
 import type {
   BackupExecutor,
@@ -545,11 +545,7 @@ export class DockerBackupExecutor implements BackupExecutor {
     sourceId: string,
     opts?: StreamPathOpts,
   ): Promise<{ stdout: Readable; awaitExit: Promise<ExecExitInfo> }> {
-    const sources = await this.listSources(service);
-    const source = matchBackupSource(sources, sourceId);
-    if (!source) {
-      throw new Error(`Backup source "${sourceId}" not found on service ${service.name}`);
-    }
+    const source = requireCaptureSource(await this.listSources(service), sourceId, service.name, opts?.expectedSource);
     if (source.type === "tmpfs") {
       throw new Error(`Backup source "${sourceId}" is tmpfs — not backupable`);
     }
@@ -678,7 +674,7 @@ export class DockerBackupExecutor implements BackupExecutor {
     // A broken stdin transport must never turn EOF into permission to clear data.
     opts?.signal?.throwIfAborted();
     const sources = await this.listSources(service);
-    const source = matchBackupSource(sources, targetSourceId);
+    const source = matchBackupSource(sources, targetSourceId, opts?.recordedVolume);
     if (!source) {
       throw new Error(`Restore target "${targetSourceId}" not found on service ${service.name}`);
     }
@@ -829,6 +825,10 @@ export class DockerBackupExecutor implements BackupExecutor {
           );
         };
         try {
+          // The producer can fail while we resolve the target or create the helper.
+          if (body.errored) throw body.errored;
+          if (body.destroyed && !body.readableEnded)
+            throw new Error("Restore source closed before completing the archive");
           // Hand-rolled upgrade instead of dockerode's `attach({hijack:true})`: this
           // attach exists to WRITE the archive to the helper's stdin, and dockerode has
           // no other stdin-capable path. Under Bun its hijack resolves through modem's

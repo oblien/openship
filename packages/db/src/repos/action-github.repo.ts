@@ -27,6 +27,24 @@ export function githubActionJobId(org: string, id: string) {
 }
 
 export function createActionGitHubRepo(db: Database) {
+  // Epoch zero is the initial import. Only explicit refreshes get priority.
+  const requestedAt = new Date(-1);
+  const eligible = () => or(
+    eq(actionWorkflow.enabled, true),
+    exists(
+      db
+        .select({ id: actionRun.id })
+        .from(actionRun)
+        .where(
+          and(
+            eq(actionRun.organizationId, actionWorkflow.organizationId),
+            eq(actionRun.workflowId, actionWorkflow.id),
+            eq(actionRun.controller, "github"),
+            isNull(actionRun.settledAt),
+          ),
+        ),
+    ),
+  );
   const workflowWhere = (org: string, id: string) =>
     and(
       eq(actionWorkflow.organizationId, org),
@@ -102,29 +120,15 @@ export function createActionGitHubRepo(db: Database) {
           .limit(1)
       )[0];
     },
-    async pendingGitHubWorkflows(now = new Date(), limit = 25) {
+    async pendingGitHubWorkflows(now = new Date(), limit = 25, requestedOnly = false) {
       return db
         .select()
         .from(actionWorkflow)
         .where(
           and(
             eq(actionWorkflow.controller, "github"),
-            or(
-              eq(actionWorkflow.enabled, true),
-              exists(
-                db
-                  .select({ id: actionRun.id })
-                  .from(actionRun)
-                  .where(
-                    and(
-                      eq(actionRun.organizationId, actionWorkflow.organizationId),
-                      eq(actionRun.workflowId, actionWorkflow.id),
-                      eq(actionRun.controller, "github"),
-                      isNull(actionRun.settledAt),
-                    ),
-                  ),
-              ),
-            ),
+            eligible(),
+            requestedOnly ? eq(actionWorkflow.syncAfter, requestedAt) : undefined,
             lt(actionWorkflow.syncAfter, now),
             or(isNull(actionWorkflow.syncLeaseUntil), lt(actionWorkflow.syncLeaseUntil, now)),
           ),
@@ -135,27 +139,37 @@ export function createActionGitHubRepo(db: Database) {
     async requestGitHubSync(org: string, id: string) {
       await db
         .update(actionWorkflow)
-        .set({ syncAfter: new Date(0) })
+        .set({ syncAfter: requestedAt })
         .where(workflowWhere(org, id));
     },
-    async claimGitHubSync(org: string, id: string, owner: string) {
+    async claimGitHubSync(org: string, id: string, owner: string, requestedOnly = false) {
       const now = new Date();
+      // Consume the request atomically. A webhook during this lease can mark it due again.
       return (
         await db
           .update(actionWorkflow)
-          .set({ syncLeaseOwner: owner, syncLeaseUntil: new Date(now.getTime() + 120_000) })
+          .set({ syncAfter: now, syncLeaseOwner: owner, syncLeaseUntil: new Date(now.getTime() + 120_000) })
           .where(
             and(
               workflowWhere(org, id),
-              or(
-                isNull(actionWorkflow.syncLeaseUntil),
-                lt(actionWorkflow.syncLeaseUntil, now),
-                eq(actionWorkflow.syncLeaseOwner, owner),
-              ),
+              eligible(),
+              requestedOnly ? eq(actionWorkflow.syncAfter, requestedAt) : lt(actionWorkflow.syncAfter, now),
+              or(isNull(actionWorkflow.syncLeaseUntil), lt(actionWorkflow.syncLeaseUntil, now)),
             ),
           )
           .returning()
       )[0];
+    },
+    async renewGitHubSync(org: string, id: string, owner: string) {
+      const now = new Date();
+      const [renewed] = await db
+        .update(actionWorkflow)
+        .set({ syncLeaseUntil: new Date(now.getTime() + 120_000) })
+        .where(
+          and(workflowWhere(org, id), eq(actionWorkflow.syncLeaseOwner, owner), gt(actionWorkflow.syncLeaseUntil, now)),
+        )
+        .returning();
+      return !!renewed;
     },
     async finishGitHubSync(
       org: string,
@@ -164,6 +178,7 @@ export function createActionGitHubRepo(db: Database) {
       error: string | null,
       delayMs = 30_000,
     ) {
+      const failedSync = error !== null;
       if (!error) {
         const [failed] = await db
           .select({ error: actionRunnerSession.error })
@@ -187,15 +202,20 @@ export function createActionGitHubRepo(db: Database) {
           .limit(1);
         error = failed?.error ?? null;
       }
+      const next = new Date(Date.now() + delayMs);
       await db
         .update(actionWorkflow)
         .set({
           syncLeaseOwner: null,
           syncLeaseUntil: null,
-          syncAfter: new Date(Date.now() + delayMs),
+          syncAfter: failedSync
+            ? next
+            : sql`case when ${eq(actionWorkflow.syncAfter, requestedAt)} then ${actionWorkflow.syncAfter} else ${next.toISOString()}::timestamp end`,
           lastError: error,
         })
-        .where(and(workflowWhere(org, id), eq(actionWorkflow.syncLeaseOwner, owner)));
+        .where(
+          and(workflowWhere(org, id), eq(actionWorkflow.syncLeaseOwner, owner), gt(actionWorkflow.syncLeaseUntil, new Date())),
+        );
     },
     async gitHubRunHasAllocations(org: string, runId: string) {
       const [active] = await db

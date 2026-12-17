@@ -1,0 +1,22 @@
+---
+title: "Da a un agente de IA acceso de lectura a un solo proyecto"
+description: "Investiga un despliegue fallido con MCP sin compartir claves SSH ni permitir cambios en producción."
+date: "2026-12-17"
+category: "Security"
+imageAlt: "Un cliente MCP con acceso de lectura únicamente al proyecto de pruebas"
+author: "OpenShip Team"
+---
+
+Para explicar por qué falló una compilación suele bastar con consultar su estado y los registros pertinentes.
+
+## Limita la autorización
+
+En **Ajustes → MCP**, sigue las instrucciones del cliente. En el navegador, comprueba el espacio de trabajo, elige solo lectura y selecciona el proyecto de pruebas. Deja fuera otros servidores y repositorios. Cada petición está limitada por tus permisos y por la autorización concedida.
+
+## Pide una prueba concreta
+
+Solicita el primer paso fallido, la línea de error y una corrección mínima que puedas probar localmente. Si falta una variable de entorno, basta con su nombre. Añade el valor tú mismo desde el panel.
+
+Incluso en modo de lectura, el cliente puede enviar datos al proveedor del modelo. Evita incluir secretos en los registros. Cuando termines, desconecta el cliente en la lista de conexiones MCP.
+
+[Conectar un cliente MCP](/docs/mcp) · [Limitar el alcance de los permisos](https://modelcontextprotocol.io/specification/2025-11-25/basic/security_best_practices)

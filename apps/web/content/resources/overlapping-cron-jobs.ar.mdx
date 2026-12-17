@@ -1,0 +1,41 @@
+---
+title: "ماذا لو استغرقت مهمة دورية سبع دقائق وتكررت كل خمس؟"
+description: "اختبر منع تداخل المهام بقفل PostgreSQL."
+date: "2026-12-16"
+category: "Engineering"
+imageAlt: "مهمة لتحديث إجمالي الطلبات كل خمس دقائق"
+author: "OpenShip Team"
+---
+
+يمكن تخطي تحديث الإحصاءات عند انشغال المهمة السابقة. معالجة فواتير مستقلة تحتاج إلى طابور.
+
+## جرّب المثال
+
+افتح جلستين على القاعدة نفسها. احتفظ بالمعاملة الأولى مفتوحة وجرّب المفتاح نفسه في الثانية.
+
+```sql
+-- A
+BEGIN;
+SELECT pg_try_advisory_xact_lock(8241, 1);
+
+-- B
+BEGIN;
+SELECT pg_try_advisory_xact_lock(8241, 1);
+ROLLBACK;
+
+-- A
+COMMIT;
+
+-- B
+BEGIN;
+SELECT pg_try_advisory_xact_lock(8241, 1);
+COMMIT;
+```
+
+## ما الذي يجب فحصه؟
+
+تُرجع الثانية false. بعد إنهاء المعاملتين أعد المحاولة. نفّذ التحديث على الاتصال الذي حصل على القفل فقط.
+
+[دليل OpenShip](/docs/guides/jobs)
+
+للمراجعة · [PostgreSQL · Advisory locks](https://www.postgresql.org/docs/current/explicit-locking.html#ADVISORY-LOCKS)

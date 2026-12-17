@@ -1,9 +1,10 @@
 import { z } from "zod";
+import { privateMailbox, selectedMailbox } from "../mailbox";
 import { router, protectedProcedure } from "../trpc";
 import { TRPCError } from "@trpc/server";
 import { createRateLimiter } from "../../lib/rate-limit";
 import {
-  agentName,
+  agentTokenInput,
   agentScopes,
   grantDays,
   createGrant,
@@ -26,38 +27,20 @@ import {
 const item = z.object({ id: z.string().min(1).max(100), revision: z.number().int().positive() });
 
 const issuance = createRateLimiter({ windowMs: 60_000, max: 10 });
-const agent = protectedProcedure.use(({ ctx, next }) => {
-  ctx.hono?.header("Cache-Control", "private, no-store");
-  return next();
-});
-const selected = agent
-  .input(z.object({ mailboxId: z.string().length(64) }))
-  .use(({ ctx, input, next }) => {
-    if (input.mailboxId !== mailboxId(ctx.session))
-      throw new TRPCError({
-        code: "FORBIDDEN",
-        message: "Your mailbox changed. Reopen agent settings.",
-      });
-    return next();
-  });
 const query = z.string().min(1).max(12000);
 export const mailAgentsRouter = router({
-  list: agent.query(({ ctx }) => ({
+  list: privateMailbox.query(({ ctx }) => ({
     mailboxId: mailboxId(ctx.session),
     email: ctx.session.email,
     issuer: ctx.hono ? (mailIssuer(ctx.hono) ?? null) : null,
     connections: listGrants(ctx.session),
   })),
-  create: selected
-    .input(z.object({ name: agentName, scopes: agentScopes, expiresInDays: grantDays }))
-    .mutation(({ ctx, input }) => {
-      if (!issuance.hit(mailboxId(ctx.session)).ok)
-        throw new TRPCError({ code: "TOO_MANY_REQUESTS", message: "Try again in a minute." });
-      const { name, scopes, expiresInDays } = input;
-      const { token, id } = createGrant(ctx.session, { name, scopes, expiresInDays });
-      return { token, id };
-    }),
-  review: agent.input(z.object({ query })).query(({ ctx, input }) => {
+  create: selectedMailbox.input(agentTokenInput).mutation(({ ctx, input }) => {
+    if (!issuance.hit(mailboxId(ctx.session)).ok)
+      throw new TRPCError({ code: "TOO_MANY_REQUESTS", message: "Try again in a minute." });
+    return createGrant(ctx.session, input);
+  }),
+  review: privateMailbox.input(z.object({ query })).query(({ ctx, input }) => {
     if (!ctx.hono) throw new TRPCError({ code: "BAD_REQUEST" });
     return {
       ...reviewAgent(ctx.hono, input.query),
@@ -65,16 +48,16 @@ export const mailAgentsRouter = router({
       email: ctx.session.email,
     };
   }),
-  authorize: selected
+  authorize: selectedMailbox
     .input(z.object({ query, scopes: agentScopes.nullable(), expiresInDays: grantDays }))
     .mutation(({ ctx, input }) => {
       if (!ctx.hono) throw new TRPCError({ code: "BAD_REQUEST" });
       return decideAgent(ctx.hono, ctx.session, input);
     }),
-  restrict: selected
+  restrict: selectedMailbox
     .input(z.object({ id: z.uuid(), scopes: agentScopes }))
     .mutation(({ ctx, input }) => manageAgent(ctx.session, input.id, input.scopes)),
-  revoke: selected
+  revoke: selectedMailbox
     .input(z.object({ id: z.uuid() }))
     .mutation(({ ctx, input }) => manageAgent(ctx.session, input.id)),
 });

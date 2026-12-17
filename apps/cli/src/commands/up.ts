@@ -359,6 +359,10 @@ export const upCommand = new Command("up")
           onLog: message => console.log(chalk.dim(`  ${message}`)),
         });
         for (const warning of result.warnings) reportCliMessage("warn", warning);
+        if (result.httpsError) {
+          reportCliMessage("error", chalk.red(`${result.httpsError}. Fix the cause and retry this command.`));
+          process.exit(1);
+        }
         if (!result.domainRegistered) {
           reportCliMessage("error", "Managed domain registration did not complete. If this is a new install, run `openship` and choose Create first admin, then retry this command.");
           process.exit(1);
@@ -419,6 +423,9 @@ export async function runHeadlessProvision(
     for (const w of result.warnings) reportCliMessage("warn", chalk.yellow(`  ⚠ ${w}`));
     if (opts.managedEdge && !result.domainRegistered)
       throw new Error("Managed domain registration did not complete. Retry after resolving the domain warning above.");
+    // A custom domain without its certificate is served with the edge's
+    // self-signed default — reporting it as provisioned would be false (#1019).
+    if (result.httpsError) throw new Error(`${result.httpsError}. Fix the cause and retry.`);
     console.log(chalk.green(`\n  ✓ Openship provisioned${result.liveUrl ? `: ${result.liveUrl}` : "."}`));
   } catch (err) {
     observeCaughtError(err, "cli/commands/up");

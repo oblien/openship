@@ -1,0 +1,29 @@
+---
+title: "Cómo un promedio rápido oculta un p95 de dos segundos"
+description: "Calcula el percentil 95 de cien solicitudes."
+date: "2026-12-16"
+category: "Cloud"
+imageAlt: "Python muestra 214 ms de media y 2.000 ms de p95"
+author: "OpenShip Team"
+---
+
+94 respuestas tardan 100 ms y seis tardan 2.000 ms. El promedio parece rápido.
+
+## Haz la prueba
+
+Ordena las muestras y elige la posición 95. Resta uno porque Python cuenta desde cero.
+
+```python
+from math import ceil
+from statistics import mean
+
+ms = [100] * 94 + [2000] * 6
+rank = ceil(0.95 * len(ms))
+print(mean(ms), sorted(ms)[rank - 1])
+```
+
+## Qué comprobar
+
+La media es de 214 ms y el p95 de 2.000 ms. Compara las seis peticiones lentas con las demás y busca esperas o fallos de caché. Calcula el percentil sobre el conjunto de muestras.
+
+[Guía de OpenShip](/docs/guides/logs-monitoring)

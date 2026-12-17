@@ -4,6 +4,8 @@
   "create": "Bağlantı oluştur",
   "refresh": "Yenile",
   "loading": "Yönlendirme bilgileri yükleniyor…",
+  "loadFailed": "Yönlendirme verileriniz yüklenemedi. Biraz sonra tekrar deneyin.",
+  "createUnconfirmed": "Bağlantınız zaten oluşturulmuş olabilir. Bilgileri değiştirmeden burada tekrar deneyin veya yeni bir bağlantı oluşturmadan önce bağlantılarınızı kontrol edin.",
   "retry": "Tekrar dene",
   "unavailable": "Yönlendirme programı henüz kullanılamıyor.",
   "joinTitle": "OpenShip’i önerin. Yenilemelerden kazanın.",

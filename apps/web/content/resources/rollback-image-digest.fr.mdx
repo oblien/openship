@@ -1,0 +1,26 @@
+---
+title: "Revenir à une image Docker après un changement de tag"
+description: "Retrouvez le contenu exact déployé et vérifiez sa compatibilité."
+date: "2026-12-16"
+category: "Engineering"
+imageAlt: "Architecture et empreinte de l’image Node dans Docker"
+author: "OpenShip Team"
+---
+
+Le retour est possible si l’image existe toujours et accepte les données actuelles. Un tag peut désigner une nouvelle version.
+
+## Faire le test
+
+Essayez avec une image Node déjà téléchargée. Pour votre application, utilisez l’identifiant relevé lors du déploiement.
+
+```sh
+docker image inspect --format '{{.Os}}/{{.Architecture}} {{json .RepoDigests}}' node:22-alpine
+```
+
+## Points à vérifier
+
+Conservez la référence complète avec l’architecture et la version de configuration. Une image locale peut ne pas avoir de digest de registre. Gardez alors un instantané et testez la lecture des données récentes.
+
+[Guide OpenShip](/docs/guides/rollback-redeploy)
+
+Référence · [Docker image digests](https://docs.docker.com/dhi/core-concepts/digests/)

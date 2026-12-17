@@ -1,18 +1,16 @@
+import { BreadcrumbData, StructuredData } from "@/components/marketing/structured-data";
 import type { Metadata } from "next";
 import { getLocale } from "next-intl/server";
 import type { AppLocale } from "@repo/core/locale";
-import { ArrowUpRight } from "lucide-react";
+import { Icon } from "@repo/ui/icons";
 import { Navbar, Footer } from "@/components/landing";
 import { MarketingIntro } from "@/components/marketing/marketing-intro";
 import { MarketingSection } from "@/components/marketing/marketing-section";
 import { MarketingCta } from "@/components/marketing/marketing-cta";
-import { StructuredData } from "@/components/marketing/structured-data";
 import { getCopy } from "@/i18n/copy-server";
 import type { Copy } from "@/i18n/copy";
 import { Link } from "@/i18n/Link";
 import { localizedMetadata } from "@/i18n/metadata";
-import { localizedHref } from "@/i18n/routing";
-import { SITE_URL } from "@/lib/sitemap-builder";
 import {
   MARK_LABELS,
   MARK_SYMBOLS,
@@ -80,25 +78,12 @@ export default async function SelfHostedComparisonPage() {
     <>
       <Navbar />
       <main className="marketing-page compare-page compare-multi">
-        <StructuredData
-          data={{
-            "@context": "https://schema.org",
-            "@type": "BreadcrumbList",
-            itemListElement: [
-              {
-                "@type": "ListItem",
-                position: 1,
-                name: copy("Compare"),
-                item: SITE_URL + localizedHref("/compare", locale),
-              },
-              {
-                "@type": "ListItem",
-                position: 2,
-                name: SELF_HOSTED_TITLE,
-                item: SITE_URL + localizedHref(SELF_HOSTED_COMPARISON_PATH, locale),
-              },
-            ],
-          }}
+        <BreadcrumbData
+          locale={locale}
+          items={[
+            [copy("Compare"), "/compare"],
+            [SELF_HOSTED_TITLE, SELF_HOSTED_COMPARISON_PATH],
+          ]}
         />
         <StructuredData
           data={{
@@ -288,7 +273,7 @@ export default async function SelfHostedComparisonPage() {
                       <li key={href}>
                         <a href={href} target="_blank" rel="noopener noreferrer" dir="ltr">
                           {href.replace(/^https:\/\//, "")}
-                          <ArrowUpRight size={14} aria-hidden="true" />
+                          <Icon name="arrow-up-right" size={14} aria-hidden="true" />
                         </a>
                       </li>
                     ))}

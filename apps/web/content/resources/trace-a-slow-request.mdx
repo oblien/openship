@@ -1,0 +1,40 @@
+---
+title: "Why a 900 ms request only shows 120 ms in your app logs"
+description: "Line up browser timing, the edge request and application work before blaming the database."
+date: "2026-12-16"
+category: "Engineering"
+imageAlt: "Resource history in OpenShip with a gap in the sample measurements"
+author: "OpenShip Team"
+---
+
+The browser measures 900 ms while the handler records 120 ms. Both measurements can be correct. One includes work before the application received the request and time after it returned a response.
+
+## Follow one request ID
+
+In this illustrative trace the application returns an identifier and a `Server-Timing` header. Find that identifier in the edge and application logs. Durations below are in milliseconds. Each line describes the same request from a different vantage point.
+
+```http
+X-Request-ID: r41
+Server-Timing: app;dur=120, db;dur=36
+```
+
+```text
+r41  browser   900 ms
+r41    edge    810 ms
+r41      app   120 ms
+r41        db   36 ms
+```
+
+The database span is inside the handler span. Adding 36 to 120 double-counts work. The remaining 90 ms outside the edge could include connection setup, transit or client scheduling. Only subtract intervals when they cover the same operation and one actually contains the other.
+
+## Find the biggest unexplained interval
+
+The edge observed 810 ms. The application accounts for 120 ms of that. Investigate the other 690 ms between accepting the request and finishing the response. Check upstream connection time, waiting for a free worker, retries and response transfer before tuning the 36 ms database call.
+
+## Make the next slow request easier to explain
+
+Emit the same opaque request ID at the start and end of each stage. Keep durations on a local monotonic clock. Two servers with different wall clocks can produce a misleading timeline. Include the release identifier so you can compare adjacent versions. Keep private hostnames, queries and account details out of public response headers.
+
+[Locate application and deployment logs](/docs/guides/logs-monitoring)
+
+Reference · [MDN · Server-Timing](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Server-Timing)

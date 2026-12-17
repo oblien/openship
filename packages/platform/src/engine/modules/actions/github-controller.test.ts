@@ -623,6 +623,61 @@ describe("GitHub-owned workflows", () => {
     ]);
     expect(results.filter(Boolean)).toHaveLength(1);
   });
+  it("keeps a refresh requested during a sync across renewal and consumes it once", async () => {
+    const { org, workflow: { id } } = await fixture();
+    await repo.requestGitHubSync(org, id);
+    expect(await repo.claimGitHubSync(org, id, "first")).toBeTruthy();
+    await repo.requestGitHubSync(org, id);
+    await repo.finishGitHubSync(org, id, "first", null);
+    expect(await repo.pendingGitHubWorkflows()).toContainEqual(expect.objectContaining({ id }));
+    expect(await repo.claimGitHubSync(org, id, "second")).toBeTruthy();
+    expect(await repo.renewGitHubSync(org, id, "first")).toBeFalsy();
+    await repo.requestGitHubSync(org, id);
+    expect(await repo.renewGitHubSync(org, id, "second")).toBeTruthy();
+    await repo.finishGitHubSync(org, id, "second", null);
+    expect(await repo.claimGitHubSync(org, id, "third", true)).toBeTruthy();
+    await repo.finishGitHubSync(org, id, "third", null);
+    expect(await repo.claimGitHubSync(org, id, "stale")).toBeFalsy();
+  });
+
+  it("keeps backfill out of requested refreshes and respects failure backoff", async () => {
+    const { org, workflow: { id } } = await fixture();
+    await connection.db.update(schema.actionWorkflow).set({ syncAfter: new Date(0) })
+      .where(eq(schema.actionWorkflow.id, id));
+    const requested = () => repo.pendingGitHubWorkflows(new Date(), 25, true);
+    expect(await requested()).not.toContainEqual(expect.objectContaining({ id }));
+    expect(await repo.claimGitHubSync(org, id, "urgent", true)).toBeFalsy();
+    await repo.requestGitHubSync(org, id);
+    expect(await requested()).toContainEqual(expect.objectContaining({ id }));
+    expect(await repo.claimGitHubSync(org, id, "urgent", true)).toBeTruthy();
+    await repo.requestGitHubSync(org, id);
+    await repo.finishGitHubSync(org, id, "urgent", "offline", 60_000);
+    expect(await repo.claimGitHubSync(org, id, "stale")).toBeFalsy();
+  });
+
+  it("grants just one concurrent claim and rejects renewal or completion after expiry", async () => {
+    const { org, workflow: { id } } = await fixture();
+    await repo.requestGitHubSync(org, id);
+    const claims = await Promise.all([
+      repo.claimGitHubSync(org, id, "periodic"),
+      repo.claimGitHubSync(org, id, "requested", true),
+    ]);
+    expect(claims.filter(Boolean)).toHaveLength(1);
+    const owner = claims.find(Boolean)!.syncLeaseOwner!;
+    await connection.db.update(schema.actionWorkflow).set({ syncLeaseUntil: new Date(0) })
+      .where(eq(schema.actionWorkflow.id, id));
+    expect(await repo.renewGitHubSync(org, id, owner)).toBe(false);
+    await repo.finishGitHubSync(org, id, owner, null);
+    expect(await repo.claimGitHubSync(org, id, "successor")).toBeTruthy();
+  });
+
+  it("skips a workflow disabled after the sync pass selected it", async () => {
+    const { org, workflow: { id } } = await fixture();
+    await repo.requestGitHubSync(org, id);
+    await repo.disableWorkflow(org, id);
+    expect(await repo.claimGitHubSync(org, id, "late")).toBeFalsy();
+  });
+
   it("keeps disabled workflows reconcilable until their existing runs settle", async () => {
     const f = await fixture();
     await repo.upsertGitHubRun(f.workflow, f.run, [f.job]);

@@ -52,13 +52,13 @@ const nextConfig = {
     const sections = marketingPaths.localized.join("|");
     return {
       beforeFiles: [
-        { source: "/:section(features|compare).md", destination: "/product-raw/en/:section" },
+        { source: "/:section(index|features|compare|cloud-providers).md", destination: "/product-raw/en/:section" },
         {
           source: "/:section(features|compare)/:slug.md",
           destination: "/product-raw/en/:section/:slug",
         },
         {
-          source: "/:locale/:section(features|compare).md",
+          source: "/:locale/:section(index|features|compare|cloud-providers).md",
           destination: "/product-raw/:locale/:section",
         },
         {
@@ -67,6 +67,8 @@ const nextConfig = {
         },
         { source: "/pricing.md", destination: "/pricing-raw" },
         { source: "/email.md", destination: "/email-raw" },
+        { source: "/blog/:slug+.md", destination: "/blog-raw/en/:slug+" },
+        { source: "/:locale/blog/:slug+.md", destination: "/blog-raw/:locale/:slug+" },
         { source: "/docs.md", destination: "/docs-raw" },
         { source: "/docs/:slug*.md", destination: "/docs-raw/:slug*" },
         { source: "/", destination: "/en" },

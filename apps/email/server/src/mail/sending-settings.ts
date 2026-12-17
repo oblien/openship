@@ -61,6 +61,11 @@ export function permitsSendingNamespace(hosted: string | undefined, namespace: s
   return !hosted || (!!namespace && (hosted === sharedHosting || namespace === hosted));
 }
 
+/** Hosted operations must use the IMAP authority configured by the server. */
+export function isPinnedImapHost(host: string, port: number) {
+  return host.toLowerCase() === env.DEFAULT_IMAP_HOST?.toLowerCase() && port === env.DEFAULT_IMAP_PORT;
+}
+
 export function mailHostingPlacement() {
   const records = db.select().from(schema.mailInstance)
     .where(inArray(schema.mailInstance.id, [hostingId, dedicatedId])).all();

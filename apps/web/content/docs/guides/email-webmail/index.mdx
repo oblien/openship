@@ -33,7 +33,53 @@ keeps the mailboxes and mail delivery; Openship hosts the browser client. Manage
 **Apps** or its project page, including domains, settings, logs and redeployment. This flow does not
 install a new mail server, change MX records or create a mailbox at your provider.
 
-The remaining steps in this guide apply to mail-server setup on Desktop and self-hosted instances.
+## Get new mail alerts in Webmail
+
+Open **Settings → Notifications** in the mailbox you want to watch. You can connect up to five
+channels per mailbox. Alerts keep working after you close Webmail or sign out.
+
+1. Pick **Telegram**, **Slack** or **Discord**. For Telegram, start a chat with your bot and enter
+   its token and chat ID. For Slack or Discord, paste the incoming webhook URL for the channel.
+   Dedicated Mail and standalone Webmail also support a custom public HTTPS webhook.
+2. Name the channel. Under **Message filters**, you can enter an exact From address, text to look
+   for in the subject, or both. A message must match every filter you set. Leave both blank to
+   get alerts for all new mail.
+3. Choose **Test & connect**. Webmail sends a test and enables the channel if the provider accepts it.
+
+Webmail checks the inbox about once a minute and groups matches into a count. Alerts can include
+a link to Webmail. Senders, subjects, message bodies and attachments stay out of the alert.
+Messages moved out of the inbox between checks may be missed.
+
+The server stores encrypted mailbox and channel credentials. Pause a channel to stop checking
+for it and discard its background mailbox credentials. Resuming starts with new mail.
+Use **Manage** to change filters, send a test or remove the channel. Reconnect after a mailbox
+password change. Server administrators manage their own rules separately under **Emails → Notifications**.
+
+## Sync your mailbox with HubSpot
+
+If your Webmail administrator has enabled HubSpot, open **Settings → Notifications → HubSpot**.
+Each mailbox can connect one HubSpot account. The connection counts toward the five-channel limit.
+
+1. Choose what to sync. By default, Webmail logs incoming mail and creates missing contacts.
+   Turn off **Create missing contacts** to log mail only for existing contacts.
+2. Optionally log replies saved in **Sent** or open a support ticket for each new incoming thread.
+   Use **Message filters** to match a contact email, text in the subject, or both.
+3. Choose **Continue to HubSpot** and authorize the app. Back in Webmail, review the account,
+   ticket stage and shared fields. Select **Enable sync** to start with new messages.
+
+HubSpot receives the mailbox address, the sender or first direct reply recipient, the time and
+the direction. Subject, plain text and files are off by default. Text includes quoted replies and
+is limited to 32,000 characters. Webmail uploads up to ten private attachments per message,
+up to 2 MiB each and 5 MiB combined. It skips inline files. For messages over 8 MiB including
+encoding, it skips both text and attachments.
+
+Sync continues after sign-out. Pause or remove the channel to stop future sync. Records already
+in HubSpot stay there. Use **Manage** to change filters. To change the data you share, remove
+the channel and connect again.
+
+## Set up your own mail server
+
+The remaining steps apply to Desktop and self-hosted instances.
 
 <Callout title="What you need first">
 - Openship running self-hosted, with at least one **connected server** (a clean Ubuntu or Debian machine is

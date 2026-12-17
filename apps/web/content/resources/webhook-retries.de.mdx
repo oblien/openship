@@ -1,0 +1,35 @@
+---
+title: "Webhook erneut zustellen und nur einmal verarbeiten"
+description: "Teste doppelte Zustellung mit PostgreSQL."
+date: "2026-12-16"
+category: "Engineering"
+imageAlt: "PostgreSQL speichert evt_17 nur einmal"
+author: "OpenShip Team"
+---
+
+Eine Antwort kann nach dem Speichern verloren gehen. Prüfe die Signatur und speichere das Ereignis dauerhaft vor der Bestätigung.
+
+## Ausprobieren
+
+Die temporäre Tabelle erhält zwei identische Lieferungen. Anbieter, Konto und Ereignis-ID bilden den Schlüssel.
+
+```sql
+CREATE TEMP TABLE inbox (
+  provider text, account text, event_id text,
+  PRIMARY KEY (provider, account, event_id)
+);
+INSERT INTO inbox VALUES
+  ('demo', 'shop-a', 'evt_17'),
+  ('demo', 'shop-a', 'evt_17')
+ON CONFLICT DO NOTHING
+RETURNING account, event_id;
+SELECT count(*) FROM inbox;
+```
+
+## Worauf es ankommt
+
+Nur eine Zeile bleibt. Melde einen fehlgeschlagenen Commit als Fehler. Speichere die benötigten Daten und sichere auch die nachgelagerte Aktion gegen Wiederholung ab.
+
+[OpenShip-Anleitung](/docs/guides/logs-monitoring)
+
+Quelle · [Stripe webhooks](https://docs.stripe.com/webhooks) · [GitHub webhook deliveries](https://docs.github.com/en/webhooks/using-webhooks/best-practices-for-using-webhooks)

@@ -1,0 +1,31 @@
+---
+title: "Die Website umziehen, ohne die E-Mail zu unterbrechen"
+description: "Folge dem MX-Eintrag vor dem IP-Wechsel."
+date: "2026-12-16"
+category: "Guide"
+imageAlt: "Beispielpostfächer in OpenShip Mail"
+author: "OpenShip Team"
+---
+
+Auch ein unveränderter MX-Eintrag kann nach dem Umzug auf eine andere IP führen.
+
+## Ausprobieren
+
+Setze deine Domain ein. Speichere die Adressen aller Mailserver aus der MX-Antwort und exportiere die DNS-Zone.
+
+```sh
+domain=example.com
+dig +short MX "$domain"
+dig +short A "$domain"
+dig +short AAAA "$domain"
+dig +short TXT "$domain"
+dig +short TXT "_dmarc.$domain"
+```
+
+## Worauf es ankommt
+
+Zeigt der MX auf die Hauptdomain, kläre den Wechsel mit dem Mailanbieter. Erhalte SPF, DKIM und DMARC. Sende eine externe Testmail und antworte darauf.
+
+[OpenShip-Anleitung](/docs/guides/custom-domains)
+
+Quelle · [Cloudflare email records](https://developers.cloudflare.com/dns/manage-dns-records/how-to/email-records/)

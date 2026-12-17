@@ -2,6 +2,7 @@ import { reportCaughtError } from "@repo/core/diagnostics";
 import { cache } from "react";
 import {
   CLOUD_API_URL,
+  formatMemoryMb,
   annualSavingsPercent,
   pricingUi,
   resolveStandard,
@@ -55,7 +56,11 @@ export const getCloudPricing = cache(async (locale: AppLocale = "en"): Promise<C
       annual: data.annual,
       management: data.management,
       mail: data.mail,
-      freeTier: data.plans.find((plan) => plan.id === "free"),
+      // The account baseline can include subdomains with zero deployable projects.
+      freeTier: data.plans.find(
+        (plan) =>
+          plan.id === "free" && plan.availableForPurchase !== false && plan.limits.maxProjects !== 0,
+      ),
       tiers,
       customTiers: data.plans.filter((plan) => plan.price.monthly === null),
     };
@@ -86,13 +91,26 @@ export function chooseLabel(name: string): string {
   return UI.ctaChoose.replace(/\{name\}/g, name);
 }
 
+export const formatPlanCount = (value: number | null | undefined) =>
+  value === undefined ? "Not listed" : value === null ? "No set limit" : value.toLocaleString("en");
+
+export function cloudPlanCapacity(plan: PricedPlan) {
+  const pool = plan.resourceLimits;
+  return {
+    vcpu: pool?.max_total_vcpus != null ? formatPlanCount(pool.max_total_vcpus) : "—",
+    ram: pool?.max_total_ram_mb != null ? formatMemoryMb(pool.max_total_ram_mb) : "—",
+    disk: pool?.max_total_disk_gb != null ? `${formatPlanCount(pool.max_total_disk_gb)} GB` : "—",
+    projects: formatPlanCount(plan.limits.maxProjects),
+  };
+}
+
 export function cloudPlanSummary(plan: CloudPlan, copy: Copy): string {
   const projects = plan.limits.maxProjects;
   return projects == null
-    ? copy("Shared CPU, RAM and storage for your projects.")
+    ? copy("Managed cloud hosting for your projects.")
     : projects === 1
-      ? copy("Shared CPU, RAM and storage for up to one project.")
-      : copy("Shared CPU, RAM and storage for up to {count} projects.", { count: projects });
+      ? copy("Managed cloud hosting for one project.")
+      : copy("Managed cloud hosting for up to {count} projects.", { count: projects });
 }
 
 export function priceParts(plan: CloudPlan, interval: "monthly" | "annual" = "monthly") {

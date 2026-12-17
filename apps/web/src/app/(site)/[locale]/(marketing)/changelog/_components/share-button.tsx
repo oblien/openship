@@ -6,7 +6,7 @@ import { useCopy } from "@/i18n/use-copy";
 import { reportCaughtError } from "@repo/core/diagnostics";
 
 import { useState } from "react";
-import { Link2, Check } from "lucide-react";
+import { Icon } from "@repo/ui/icons";
 
 /**
  * Copy a shareable link to a single changelog entry. Clicking copies
@@ -41,7 +41,7 @@ export function ShareButton({ slug, className = "" }: { slug: string; className?
       aria-label={copy("Copy link to this update")}
       className={`changelog-share ${className}`}
     >
-      {copied ? <Check className="size-3.5" /> : <Link2 className="size-3.5" />}
+      {copied ? <Icon name="check" className="size-3.5" /> : <Icon name="link" className="size-3.5" />}
       {copied ? copy("Copied") : copy("Copy link")}
     </a>
   );

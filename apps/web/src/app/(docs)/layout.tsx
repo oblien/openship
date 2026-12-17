@@ -26,7 +26,7 @@ export const metadata: Metadata = {
   // Docs pages set only relative OG/canonical URLs; this resolves them.
   metadataBase: new URL(SITE_URL),
   title: { default: "OpenShip Docs", template: "%s – OpenShip" },
-  robots: { index: true, follow: true },
+  robots: { index: true, follow: true, googleBot: { "max-image-preview": "large" } },
 };
 
 export const viewport: Viewport = {

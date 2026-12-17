@@ -15,7 +15,7 @@ import { and, eq } from 'drizzle-orm';
 import { nanoid } from 'nanoid';
 import { HTTPException } from 'hono/http-exception';
 import { probeImap } from './imap';
-import { hostedSendingNamespace } from '../mail/sending-settings';
+import { hostedSendingNamespace, isPinnedImapHost } from '../mail/sending-settings';
 import { db, schema } from '../db';
 import { encryptSecret, decryptSecret } from './crypto';
 import { env } from '../env';
@@ -82,10 +82,8 @@ export async function getSession(sessionId: string): Promise<SessionContext | nu
     // Local data such as templates and scheduled messages is served from SQLite.
     // An unexpired cookie alone cannot establish that Dovecot still accepts the
     // mailbox. A tRPC batch shares this context and performs one authority check.
-    const pinned = row.imapHost.toLowerCase() === env.DEFAULT_IMAP_HOST?.toLowerCase() &&
-      row.imapPort === env.DEFAULT_IMAP_PORT;
     let authorized = false;
-    if (pinned) {
+    if (isPinnedImapHost(row.imapHost, row.imapPort)) {
       try {
         authorized = await probeImap({ host: row.imapHost, port: row.imapPort, user: row.email, pass: password });
       } catch {

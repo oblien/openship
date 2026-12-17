@@ -76,6 +76,65 @@ export const PRODUCT_ADVANTAGES = {
 
 export type ProductAdvantage = keyof typeof PRODUCT_ADVANTAGES;
 
+export const DEPLOYMENT_FLOW =
+  "Connect a repository and choose a server or cloud account. OpenShip builds your app, checks its health and puts it online with HTTPS on every push.";
+
+export const CLOUD_DESCRIPTION =
+  "Deploy from Git to AWS, Google Cloud, Azure, Cloudflare or your own servers.";
+
+export type ProductQuestion = { question: string; answer: string };
+
+const liveImport = {
+  question: "Can I import a live project without changing DNS?",
+  answer:
+    "Yes. Link a supported AWS application, Cloudflare Worker or Pages site. Review the resources first. Import leaves traffic, code and secrets in your account.",
+};
+
+export const HOME_QUESTIONS: readonly ProductQuestion[] = [
+  {
+    question: "What is OpenShip?",
+    answer:
+      "OpenShip is an open-source deployment platform for apps and databases. Deploy from Git to your servers, a connected cloud account or OpenShip Cloud.",
+  },
+  { question: "What happens after I push to Git?", answer: DEPLOYMENT_FLOW },
+  { question: "Which cloud providers does OpenShip support?", answer: CLOUD_DESCRIPTION },
+  {
+    question: "Is OpenShip free to self-host?",
+    answer:
+      "Yes. OpenShip is licensed under Apache 2.0. You can run it on your own server for free and pay your infrastructure provider directly.",
+  },
+  liveImport,
+  {
+    question: "Can I deploy with an AI agent?",
+    answer:
+      "Yes. Connect your agent to the OpenShip MCP server to inspect projects, start deployments and check logs with the permissions you grant.",
+  },
+];
+
+export const CLOUD_QUESTIONS: readonly ProductQuestion[] = [
+  {
+    question: "Can I use more than one cloud provider?",
+    answer:
+      "Yes. Connect each account once and choose a provider for each project. You can deploy a website to Cloudflare and an API to AWS from the same OpenShip workspace.",
+  },
+  {
+    question: "How do I connect a cloud account?",
+    answer:
+      "In Settings, open Integrations and choose a cloud provider. Add and verify a named account, then select it as the destination for a project.",
+  },
+  {
+    question: "Who bills me for cloud resources?",
+    answer:
+      "Your provider bills your account for the resources you use. If you manage a VM through OpenShip Cloud, it also uses a server slot on your plan.",
+  },
+  liveImport,
+  {
+    question: "Can I use a server I already own?",
+    answer:
+      "Yes. Select a Linux VM from AWS, Azure or Google Cloud, or connect a reachable server over SSH. Deploy Git repositories, images and Compose stacks to it.",
+  },
+];
+
 export const PRODUCT_QUESTIONS = [
   {
     question: "Is OpenShip only a desktop app?",

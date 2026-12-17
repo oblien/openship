@@ -1215,19 +1215,52 @@ describe("single-app prebuilt release-image pipeline", () => {
     expect(mocks.reportPipelineError).not.toHaveBeenCalled();
   });
 
-  it("skips commands for an unpinned rollback rebuilt from source on Bare", async () => {
+  function bareRollback(commitSha: string | null) {
     resolvedRuntime.name = "bare";
+    return deployment({ trigger: "rollback", commitSha, meta: {
+      ...snapshot(), source: "git", build: "none", runtimeMode: "bare", releaseImageRef: undefined,
+      releaseCommands: ["migrate"],
+    } });
+  }
+
+  it("rebuilds the recorded rollback commit on Bare without running release commands", async () => {
+    const commitSha = "a".repeat(40);
     mocks.build.mockResolvedValueOnce({
       status: "deploying", imageRef: "/opt/openship/.builds/candidate", durationMs: 1,
     });
-    await run(deployment({ trigger: "rollback", meta: {
-      ...snapshot(), source: "git", build: "none", runtimeMode: "bare", releaseImageRef: undefined,
-      releaseCommands: ["migrate"],
-    } }));
-    await vi.waitFor(() => expect(mocks.onSuccess).toHaveBeenCalledOnce());
-    await waitForDeploymentQuiescence("deployment-1", "project-1");
+    await run(bareRollback(commitSha));
+    await drainDeploymentExecutions();
+    expect(mocks.onSuccess).toHaveBeenCalledOnce();
     expect(mocks.build).toHaveBeenCalledOnce();
+    expect(mocks.build.mock.calls[0]?.[0].commitSha).toBe(commitSha);
     expect(mocks.runReleaseCommand).not.toHaveBeenCalled();
+  });
+
+  it("refuses to rebuild branch HEAD on Bare without a recorded rollback commit", async () => {
+    await run(bareRollback(null));
+    await drainDeploymentExecutions();
+    expect(mocks.reportPipelineError.mock.calls[0]?.[1]).toMatch(/no commit/);
+    expect(mocks.resolveBuildGitToken).not.toHaveBeenCalled();
+    expect(mocks.build).not.toHaveBeenCalled();
+    expect(mocks.runReleaseCommand).not.toHaveBeenCalled();
+    expect(mocks.deploy).not.toHaveBeenCalled();
+  });
+
+  it("stops an artifact-only rollback if the worker discovers a service that needs Git", async () => {
+    vi.mocked(shouldUseProjectServicePipeline).mockResolvedValue(true);
+    vi.mocked(resolveProjectServicePreflightServices).mockResolvedValue([
+      { name: "worker", build: "./worker", kind: "compose", enabled: true },
+    ] as never);
+    await run(deployment({ trigger: "rollback", commitSha: "a".repeat(40), meta: {
+      ...snapshot(), source: "git", build: "dockerfile", releaseImageRef: undefined,
+      serviceDeploymentMode: "services", handoverAppImage: RESOLVED_IMAGE,
+    } }));
+    await drainDeploymentExecutions();
+    expect(mocks.reportPipelineError.mock.calls[0]?.[1]).toMatch(/requires repository access/);
+    expect(mocks.resolveBuildGitToken).not.toHaveBeenCalled();
+    expect(mocks.build).not.toHaveBeenCalled();
+    expect(executeComposePipeline).not.toHaveBeenCalled();
+    expect(mocks.deploy).not.toHaveBeenCalled();
   });
 
   it("does not mistake a pinned artifact on a normal deployment for rollback", async () => {

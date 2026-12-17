@@ -35,9 +35,9 @@ export function faq(pricing: CloudPricing, copy: Copy): FaqItem[] {
         .join(" "),
     },
     {
-      q: copy("What does a Cloud Space include?"),
+      q: copy("Do I need to buy compute credits?"),
       a: copy(
-        "A Cloud Space is a shared resource pool. Its subscription covers the purchased CPU, RAM and storage for the entire paid period. Your apps and builds share those resources, with no second compute-credit allowance. Managed proxy transfer and backups are separate. Existing subscriptions keep their saved terms, shown in Billing.",
+        "No. New monthly and yearly Cloud plans cover CPU, RAM and storage for the entire paid period. Managed proxy traffic and backups are billed separately. Older metered plans keep the terms shown in Billing.",
       ),
     },
     {
@@ -52,7 +52,7 @@ export function faq(pricing: CloudPricing, copy: Copy): FaqItem[] {
     {
       q: copy("How is capacity shared?"),
       a: copy(
-        "Your projects and builds share the Cloud Space’s CPU, RAM and disk. Container limits do not allocate another machine or disk. Your dashboard shows actual usage separately from purchased capacity; add another Cloud Space when you need a separate resource pool.",
+        "Each paid Cloud Space has its own managed server. Your apps and builds on that server share its RAM, storage and vCPUs. The underlying physical CPU cores are shared. Add a Cloud Space if you need a separate server.",
       ),
     },
     {

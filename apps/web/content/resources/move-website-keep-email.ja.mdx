@@ -1,0 +1,31 @@
+---
+title: "メールを止めずにサイトを移行する"
+description: "IP アドレスを変える前に MX の参照先を調べます。"
+date: "2026-12-16"
+category: "Guide"
+imageAlt: "OpenShip Mail のメールボックス一覧例"
+author: "OpenShip Team"
+---
+
+MX レコードを変更しなくても、移行後にメールの宛先 IP が変わる場合があります。
+
+## 試してみる
+
+自分のドメインに置き換え、MX が返す全メールサーバーのアドレスを記録し、DNS ゾーンを書き出します。
+
+```sh
+domain=example.com
+dig +short MX "$domain"
+dig +short A "$domain"
+dig +short AAAA "$domain"
+dig +short TXT "$domain"
+dig +short TXT "_dmarc.$domain"
+```
+
+## 確認のポイント
+
+ルートドメインが宛先なら、変更前にメール事業者へ相談します。SPF、DKIM、DMARC を残し、外部から送信して返信も確認します。
+
+[OpenShip ガイド](/docs/guides/custom-domains)
+
+参考 · [Cloudflare email records](https://developers.cloudflare.com/dns/manage-dns-records/how-to/email-records/)

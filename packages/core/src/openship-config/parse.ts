@@ -77,6 +77,8 @@ const TOP_LEVEL_KEYS = new Set([
   "monorepo",
 ]);
 
+const DECIMAL_RE = /^[+-]?(?:\d+\.?\d*|\.\d+)$/;
+
 class Ctx {
   errors: string[] = [];
   warnings: string[] = [];
@@ -103,17 +105,26 @@ class Ctx {
     return v;
   }
   int(v: unknown, path: string, min: number, max: number): number | undefined {
+    return this.num(v, path, min, max, true);
+  }
+  num(v: unknown, path: string, min: number, max: number, integer = false): number | undefined {
     if (v === undefined) return undefined;
-    const n = typeof v === "string" ? Number(v) : v;
-    if (typeof n !== "number" || !Number.isFinite(n)) {
-      this.err(path, "must be a number");
+    const text = typeof v === "string" ? v.trim() : undefined;
+    const n = text !== undefined && DECIMAL_RE.test(text) ? Number(text) : v;
+    // A fractional string can round to a whole number during conversion.
+    if (
+      typeof n !== "number" ||
+      !Number.isFinite(n) ||
+      (integer && (!Number.isSafeInteger(n) || (text !== undefined && /\.\d*[1-9]/.test(text))))
+    ) {
+      this.err(path, integer ? "must be an integer" : "must be a number");
       return undefined;
     }
     if (n < min || n > max) {
       this.err(path, `must be between ${min} and ${max}`);
       return undefined;
     }
-    return n;
+    return n === 0 ? 0 : n;
   }
   strArray(v: unknown, path: string): string[] | undefined {
     if (v === undefined) return undefined;
@@ -308,7 +319,7 @@ function parseResources(
   // a large self-hosted box impossible to describe.
   const r: OpenshipResources = {
     tier: ctx.enumOf(v.tier, `${path}.tier`, OPENSHIP_RESOURCE_TIERS),
-    cpuCores: ctx.int(v.cpuCores, `${path}.cpuCores`, 0, 1024),
+    cpuCores: ctx.num(v.cpuCores, `${path}.cpuCores`, 0, 1024),
     memoryMb: ctx.int(v.memoryMb, `${path}.memoryMb`, 0, 4194304),
     diskMb: ctx.int(v.diskMb, `${path}.diskMb`, 0, 204800),
   };

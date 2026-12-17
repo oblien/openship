@@ -1,3 +1,8 @@
+import { BreadcrumbData, StructuredData } from "@/components/marketing/structured-data";
+import { getLocale } from "next-intl/server";
+import { getCopy } from "@/i18n/copy-server";
+import { localizedHref } from "@/i18n/routing";
+import { SITE_URL } from "@/lib/sitemap-builder";
 import { localizedMetadata } from "@/i18n/metadata";
 
 import type { Metadata } from "next";
@@ -43,9 +48,6 @@ const softwareLd = {
   applicationCategory: "DeveloperApplication",
   applicationSubCategory: "Deployment Platform",
   operatingSystem: "macOS, Windows, Linux",
-  url: "https://openship.io/download",
-  downloadUrl: "https://openship.io/download",
-  softwareVersion: "latest",
   offers: {
     "@type": "Offer",
     price: "0",
@@ -54,31 +56,31 @@ const softwareLd = {
   publisher: {
     "@type": "Organization",
     name: "OpenShip",
-    url: "https://openship.io",
+    url: SITE_URL,
   },
-  description: DESCRIPTION,
   license: "https://www.apache.org/licenses/LICENSE-2.0",
 };
 
-const breadcrumbLd = {
-  "@context": "https://schema.org",
-  "@type": "BreadcrumbList",
-  itemListElement: [
-    { "@type": "ListItem", position: 1, name: "Home", item: "https://openship.io" },
-    { "@type": "ListItem", position: 2, name: "Download", item: "https://openship.io/download" },
-  ],
-};
-
-export default function DownloadLayout({ children }: { children: ReactNode }) {
+export default async function DownloadLayout({ children }: { children: ReactNode }) {
+  const [locale, copy] = await Promise.all([getLocale(), getCopy()]);
+  const url = SITE_URL + localizedHref("/download", locale);
   return (
     <>
-      <script
-        type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(softwareLd) }}
+      <StructuredData
+        data={{
+          ...softwareLd,
+          url,
+          downloadUrl: url,
+          description: copy(DESCRIPTION),
+          inLanguage: locale,
+        }}
       />
-      <script
-        type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbLd) }}
+      <BreadcrumbData
+        locale={locale}
+        items={[
+          [copy("Home"), "/"],
+          [copy("Download"), "/download"],
+        ]}
       />
       {children}
     </>

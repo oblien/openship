@@ -1,70 +1,24 @@
-"use client";
-
-import { useId, useState, type KeyboardEvent, type ReactNode } from "react";
-import { useFormatter } from "next-intl";
 import { Icon } from "@repo/ui/icons";
+import { useFormatter } from "next-intl";
+import { getLocale } from "next-intl/server";
+import { FeatureIllustration } from "@repo/ui/illustrations";
 import { mailTierRecipients, mailTierPrice, type MailProduct } from "@repo/core/managed-mail";
+import { getCopy } from "@/i18n/copy-server";
+import { Link } from "@/i18n/Link";
 import { useCopy } from "@/i18n/use-copy";
 import { cloudEmailPlanHref } from "@/lib/cloud-links";
-import type { MailPricing } from "@/lib/pricing";
+import { getCloudPricing, type MailPricing } from "@/lib/pricing";
 import { PlanCard, PlanFacts } from "./plan-card";
 import { MailFeatureComparison } from "./mail-pricing-picker";
 
-export function PublicMailPlans({
-  catalog,
-  compare = false,
-  children,
-}: {
-  catalog: MailPricing;
-  compare?: boolean;
-  children?: ReactNode;
-}) {
-  const [product, select] = useState<MailProduct>("mailboxes");
-  const tabsId = useId();
-  const panelId = `${tabsId}-plans`;
-  const storage = catalog.dedicatedStorage[0]!;
+const products = [
+  { id: "mailboxes", icon: "inbox" },
+  { id: "sending", icon: "send" },
+  { id: "dedicated", icon: "server" },
+] as const;
+
+function MailPlanOptions({ catalog, compare }: { catalog: MailPricing; compare: boolean }) {
   const copy = useCopy();
-  const choices = [
-    {
-      id: "mailboxes",
-      icon: "inbox",
-      name: copy("With an inbox"),
-      description: copy("Send from your app and receive mail in team inboxes hosted by OpenShip."),
-    },
-    {
-      id: "sending",
-      icon: "send",
-      name: copy("Without an inbox"),
-      description: copy("Send receipts and alerts from your domain through the Sending API."),
-    },
-    {
-      id: "dedicated",
-      icon: "server",
-      name: copy("Dedicated"),
-      description: copy("Get your own mail server. Your AI assistant summarizes threads and drafts replies."),
-    },
-  ] as const;
-  const choice = choices.find(({ id }) => id === product)!;
-  function navigateTabs(event: KeyboardEvent<HTMLDivElement>) {
-    const index = choices.indexOf(choice);
-    const last = choices.length - 1;
-    let next: number;
-    switch (event.key) {
-      case "Home": next = 0; break;
-      case "End": next = last; break;
-      case "ArrowLeft":
-      case "ArrowRight": {
-        const rtl = getComputedStyle(event.currentTarget).direction === "rtl";
-        const forward = (event.key === "ArrowRight") !== rtl;
-        next = (index + (forward ? 1 : -1) + choices.length) % choices.length;
-        break;
-      }
-      default: return;
-    }
-    event.preventDefault();
-    event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next].focus();
-    select(choices[next].id);
-  }
   const format = useFormatter();
   const usd = (cents: number) =>
     format.number(cents / 100, {
@@ -73,98 +27,179 @@ export function PublicMailPlans({
       minimumFractionDigits: 0,
       maximumFractionDigits: 2,
     });
+  const choices = products.map(({ id, icon }) => ({ id, icon, ...catalog.products[id] }));
+  const packs = catalog.recipientPacks;
+  return (
+    <>
+      <fieldset className="pp-mail-picker">
+        <legend className="sr-only">{copy("OpenShip Mail plans")}</legend>
+        <div className="pp-mail-tabs">
+          {choices.map(({ id, name, icon }, index) => (
+            <label key={id}>
+              <input
+                type="radio"
+                className="sr-only"
+                name="mail-product"
+                value={id}
+                id={`mail-product-${id}`}
+                aria-labelledby={`mail-label-${id}`}
+                aria-controls={`mail-plans-${id}`}
+                defaultChecked={index === 0}
+              />
+              <Icon name={icon} size={16} aria-hidden="true" />
+              <span id={`mail-label-${id}`}>{name}</span>
+            </label>
+          ))}
+        </div>
+        <div aria-live="polite">
+          {choices.map(({ id, description }) => (
+            <p key={id} data-product={id}>
+              {description}
+            </p>
+          ))}
+        </div>
+      </fieldset>
+      {choices.map(({ id }) => (
+        <MailPlanGrid key={id} catalog={catalog} product={id} usd={usd} />
+      ))}
+      <div className="pp-mail-plan-footer">
+        <p className="pp-mail-pack-note">
+          {copy(
+            "Each recipient uses 1 send plus 10 extra sends per MB of attachments, rounded up.",
+          )}
+          {!!packs?.thousands.length && (
+            <>
+              {" "}
+              {copy("Extra sends cost {rate} per 1,000. One-time packs start at {minimum}.", {
+                rate: format.number(packs.centsPerThousand / 100, {
+                  style: "currency",
+                  currency: "USD",
+                }),
+                minimum: usd(Math.min(...packs.thousands) * packs.centsPerThousand),
+              })}
+            </>
+          )}
+        </p>
+        <Link
+          className="pp-text-link pp-mail-compare-link"
+          href={compare ? "#compare-features" : "/email#compare-features"}
+        >
+          {copy("Compare features")}{" "}
+          <Icon name="arrow-right" size={16} aria-hidden="true" className="rtl:rotate-180" />
+        </Link>
+      </div>
+      {compare && <MailFeatureComparison choices={choices} includedFeatures={catalog.features} />}
+    </>
+  );
+}
+
+function MailPlanGrid({
+  catalog,
+  product,
+  usd,
+}: {
+  catalog: MailPricing;
+  product: MailProduct;
+  usd: (cents: number) => string;
+}) {
+  const copy = useCopy();
+  const format = useFormatter();
+  const storage = catalog.dedicatedStorage[0]!;
+  const dedicated = product === "dedicated";
   const sending = product === "sending";
   const benefits = sending ? ["Send-only keys per domain"] : ["Webmail and IMAP access"];
-  if (product === "dedicated" && catalog.features.dedicated.includes("mail-assistant")) {
+  if (dedicated && catalog.features.dedicated.includes("mail-assistant")) {
     benefits.push("AI summaries and reply drafts");
   }
   return (
-    <>
-      <div className="pp-mail-picker">
-        <div className="pp-mail-tabs" role="tablist" aria-label={copy("OpenShip Mail plans")} onKeyDown={navigateTabs}>
-          {choices.map(({ id, name, icon }) => (
-            <button
-              key={id}
-              type="button"
-              role="tab"
-              id={`${tabsId}-${id}`}
-              aria-selected={product === id}
-              aria-controls={panelId}
-              tabIndex={product === id ? 0 : -1}
-              onClick={() => select(id)}
-            >
-              <Icon name={icon} size={16} />
-              {name}
-            </button>
-          ))}
-        </div>
-        <p id={`${tabsId}-description`} aria-live="polite">{choice.description}</p>
+    <div
+      className="pp-plans"
+      data-product={product}
+      id={`mail-plans-${product}`}
+      role="group"
+      aria-labelledby={`mail-label-${product}`}
+    >
+      {catalog.tiers
+        .filter((tier) => tier.checkoutPlan)
+        .map((tier) => (
+          <PlanCard
+            key={tier.id}
+            name={tier.name}
+            description={tier.description}
+            popular={tier.popular}
+            amount={usd(mailTierPrice(tier, product, storage))}
+            per="/ month"
+            billingNote={
+              dedicated ? (
+                <>
+                  {usd(storage.vmMonthlyCents)} VM · {usd(tier.sendingMonthlyCents)}{" "}
+                  {catalog.products.sending.name}
+                </>
+              ) : (
+                "Billed monthly"
+              )
+            }
+            href={cloudEmailPlanHref(tier.id, product, storage.storageGB)}
+            cta={copy("Choose {name}", { name: tier.name })}
+            benefits={benefits}
+            support={sending ? "Track sending usage" : "Email API included"}
+          >
+            <PlanFacts
+              facts={[
+                { label: "Monthly sends", value: format.number(mailTierRecipients(tier, product)) },
+                {
+                  label: sending || dedicated ? "Sending domains" : "Mail domains",
+                  value: format.number(tier.domains),
+                },
+                ...(sending
+                  ? []
+                  : [
+                      {
+                        label: "Mailboxes",
+                        value: dedicated ? "VM capacity" : format.number(tier.mailboxes),
+                      },
+                      {
+                        label: "Storage",
+                        value: format.number(
+                          dedicated ? storage.storageGB : tier.storageMB / 1024,
+                          { style: "unit", unit: "gigabyte" },
+                        ),
+                      },
+                    ]),
+              ]}
+            />
+          </PlanCard>
+        ))}
+    </div>
+  );
+}
+
+export async function PublicMailPlans({ compare = false }: { compare?: boolean }) {
+  const copy = await getCopy();
+  const { mail } = await getCloudPricing(await getLocale());
+  const id = compare ? "mail-pricing" : "email-plans";
+  return (
+    <section
+      id={id}
+      className={compare ? "mail-wide-section" : "site-container pp-mail-offering scroll-mt-24"}
+      aria-labelledby={`${id}-title`}
+    >
+      <div className="pp-mail-panel">
+        <header className="pp-mail-header">
+          <FeatureIllustration name="mail" aria-hidden="true" className="pp-mail-mark" />
+          <h2 id={`${id}-title`}>{copy("OpenShip Mail plans")}</h2>
+        </header>
+        {mail?.tiers.some((tier) => tier.checkoutPlan) ? (
+          <MailPlanOptions catalog={mail} compare={compare} />
+        ) : (
+          <div className="pp-unavailable" role="status">
+            <p>{copy("Current plans are temporarily unavailable.")}</p>
+            <a href={cloudEmailPlanHref()} className="pp-solid-cta">
+              {copy("View dashboard plans")}
+            </a>
+          </div>
+        )}
       </div>
-      <div className="pp-plans" id={panelId} role="tabpanel" aria-labelledby={`${tabsId}-${product}`} aria-describedby={`${tabsId}-description`}>
-        {catalog.tiers
-          .filter((tier) => tier.checkoutPlan)
-          .map((tier) => (
-            <PlanCard
-              key={tier.id}
-              name={tier.name}
-              description={tier.description}
-              popular={tier.popular}
-              amount={usd(mailTierPrice(tier, product, storage))}
-              per="/ month"
-              billingNote={
-                product === "dedicated" ? (
-                  <>
-                    {usd(storage.vmMonthlyCents)} VM · {usd(tier.sendingMonthlyCents)}{" "}
-                    {catalog.products.sending.name}
-                  </>
-                ) : (
-                  "Billed monthly"
-                )
-              }
-              href={cloudEmailPlanHref(tier.id, product, storage.storageGB)}
-              cta={copy("Choose {name}", { name: tier.name })}
-              benefits={benefits}
-              support={sending ? "Track sending usage" : "Email API included"}
-            >
-              <PlanFacts
-                checked
-                facts={[
-                  { label: "Monthly sends", value: format.number(mailTierRecipients(tier, product)) },
-                  { label: sending || product === "dedicated" ? "Sending domains" : "Mail domains", value: format.number(tier.domains) },
-                  ...(sending
-                    ? []
-                    : [
-                        {
-                          label: "Mailboxes",
-                          value: product === "dedicated" ? "VM capacity" : format.number(tier.mailboxes),
-                        },
-                        {
-                          label: "Storage",
-                          value: format.number(
-                            product === "dedicated" ? storage.storageGB : tier.storageMB / 1024,
-                            {
-                              style: "unit",
-                              unit: "gigabyte",
-                            },
-                          ),
-                        },
-                      ]),
-                ]}
-              />
-            </PlanCard>
-          ))}
-      </div>
-      <div className="pp-mail-plan-footer">
-        <p className="pp-mail-pack-note">
-          {copy("Each recipient uses 1 send plus 10 extra sends per MB of attachments, rounded up.")}
-          {catalog.recipientPacks && <> {copy("Extra sends cost {rate} per 1,000. One-time packs start at {minimum}.", {
-            rate: format.number(catalog.recipientPacks.centsPerThousand / 100, { style: "currency", currency: "USD" }),
-            minimum: usd(Math.min(...catalog.recipientPacks.thousands) * catalog.recipientPacks.centsPerThousand),
-          })}</>}
-        </p>
-        {children}
-      </div>
-      {compare && <MailFeatureComparison mode={product} choices={choices} onSelect={select} includedFeatures={catalog.features} />}
-    </>
+    </section>
   );
 }

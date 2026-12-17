@@ -1,0 +1,22 @@
+---
+title: "OpenShip bir Docker dağıtımında neleri yalıtır?"
+description: "Mağazayı internete açarken veritabanını ve önbelleği proje ağında tutun."
+date: "2026-12-17"
+category: "Security"
+imageAlt: "Özel ağ üzerinden PostgreSQL ve Redis’e bağlanan web hizmeti"
+author: "OpenShip Team"
+---
+
+Müşterinin ödeme sayfasına ulaşması gerekir. Veritabanına ise web hizmeti bağlanır.
+
+## Alan adını web hizmetine yönlendirin
+
+Alan adını `web` hizmetine bağlayın. Buradan `db:5432` ve `cache:6379` adreslerini kullanın. Web kapsayıcısında `localhost` aynı kapsayıcıyı gösterir. Docker projeleri hizmet adlarını kendi ağlarında çözümler.
+
+## Diğer erişim yollarını denetleyin
+
+İçe aktarılan Compose dosyasında `5432:5432` kalmış olabilir. [Docker bu portu sunucunun tüm ağ arayüzlerinde yayınlayabilir](https://docs.docker.com/engine/network/port-publishing/). Gereksiz eşlemeleri kaldırın, güvenlik duvarını kontrol edin ve veritabanı kimlik doğrulamasını açık tutun.
+
+Yönetilen disk birimleri projeye aittir. Aynı sunucu dizinini iki projeye bağlamak dosyaları paylaşabilir. Kapsayıcılar çekirdeği de paylaşır. Güven düzeyleri farklı iş yükleri için gerekirse ayrı makineler kullanın.
+
+[Yalıtım kılavuzu](/docs/security/isolation) · [Çalışma alanı izinleri](/docs/security/permissions)
