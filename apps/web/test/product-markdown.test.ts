@@ -2,8 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { createTranslator } from "next-intl";
 import { APP_LOCALES } from "@repo/core/locale";
-import { CLOUD_ACCOUNT_PROVIDER_IDS, includedComputeMail } from "@repo/core";
-import { CLOUD_PROVIDERS, CLOUD_TITLE } from "../src/lib/cloud-providers";
+import { includedComputeMail } from "@repo/core";
+import { DEPLOYMENT_DESTINATIONS, CLOUD_TITLE } from "../src/lib/cloud-providers";
 import { createCopy, messageKey } from "../src/i18n/copy";
 import { FEATURES } from "../src/lib/features";
 import { COMPARISONS, comparisonRows, comparisonName } from "../src/lib/comparisons";
@@ -21,9 +21,21 @@ import { GET } from "../src/app/product-raw/[locale]/[...slug]/route";
 import robots from "../src/app/robots";
 
 describe("public product content", () => {
-  test("the cloud directory covers every account with a guide, a feature and local artwork", () => {
-    expect(CLOUD_PROVIDERS.map(({ id }) => id)).toEqual([...CLOUD_ACCOUNT_PROVIDER_IDS]);
-    for (const provider of CLOUD_PROVIDERS) {
+  test("the directory features the four public clouds and a direct SSH destination", () => {
+    expect(DEPLOYMENT_DESTINATIONS.map(({ id }) => id)).toEqual([
+      "aws",
+      "gcp",
+      "azure",
+      "cloudflare",
+      "servers",
+    ]);
+    expect(DEPLOYMENT_DESTINATIONS.find(({ id }) => id === "servers")).toMatchObject({
+      name: "Your servers",
+      shortName: "VPS",
+      guide: "/docs/guides/custom-servers",
+      feature: "server-management",
+    });
+    for (const provider of DEPLOYMENT_DESTINATIONS) {
       const guide = provider.guide.split("#")[0];
       expect(existsSync(new URL(`../content${guide}.mdx`, import.meta.url))).toBe(true);
       expect(FEATURES.some(({ slug }) => slug === provider.feature)).toBe(true);
@@ -59,8 +71,9 @@ describe("public product content", () => {
       const sources = [
         PRODUCT_SUMMARY,
         CLOUD_TITLE,
+        "Your servers",
         CLOUD_DESCRIPTION,
-        ...CLOUD_PROVIDERS.flatMap(({ summary, setup, title, options, description }) => [
+        ...DEPLOYMENT_DESTINATIONS.flatMap(({ summary, setup, title, options, description }) => [
           summary,
           setup,
           title,
@@ -100,7 +113,8 @@ describe("public product content", () => {
       }
       expect(productMarkdown("/features", copy, locale)).toContain(copy(PRODUCT_SUMMARY));
       const directory = productMarkdown("/cloud-providers", copy, locale)!;
-      for (const provider of CLOUD_PROVIDERS) {
+      expect(directory).toContain(`## ${copy("Your servers")}`);
+      for (const provider of DEPLOYMENT_DESTINATIONS) {
         expect(directory).toContain(copy(provider.summary));
         expect(directory).toContain(copy(provider.setup));
         expect(directory).toContain(provider.guide);

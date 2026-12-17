@@ -1,0 +1,30 @@
+---
+title: "How OpenShip Desktop connects to your VPS over SSH"
+description: "Follow a deployment from your laptop to a Linux server. See where credentials are used, what SSH encrypts and how to inspect a private service."
+date: "2026-12-17"
+category: "Security"
+imageAlt: "OpenShip Desktop and a remote Linux server connected over SSH"
+author: "OpenShip Team"
+---
+
+You have one VPS and a laptop. You want to deploy a site, check its logs and occasionally open an internal dashboard. How much of that administration needs a public URL? With OpenShip Desktop and a direct SSH connection, none of it.
+
+## The dashboard runs on your laptop
+
+The packaged app starts its dashboard and API on the loopback address `127.0.0.1`. The Desktop window talks to services on your own computer. A colleague on the same Wi-Fi network cannot reach those listeners through your laptop’s network address.
+
+Desktop uses a local workspace and an embedded database. The window runs in a sandbox with Node.js integration disabled. Your operating system account still holds real authority over the server. Lock the laptop when you leave it, encrypt its disk and keep the local API out of reverse proxies.
+
+## Which two ends does SSH protect?
+
+Choose **Servers → Add Server → Direct SSH**. With **Agent** authentication, OpenShip uses your system SSH client. If your key is already loaded in the agent, you can authenticate without pasting the private key into OpenShip.
+
+Before the first deployment, compare the SSH host fingerprint with one obtained independently through your VPS provider’s console. A new host key can be accepted on first use. If a known key changes, confirm whether the machine was rebuilt before trusting its replacement.
+
+[SSH encrypts the connection](https://www.rfc-editor.org/rfc/rfc4251.html) from your computer to the SSH server. Commands and output travel through that connection. The remote machine can read what it executes. A Git fetch, an image pull and a visitor’s HTTPS request each have their own connection.
+
+## Open a private dashboard for ten minutes
+
+Suppose a metrics service listens on the VPS at `127.0.0.1:3000`. In **Servers → Ports**, forward remote port `3000` to an available local port. Open the local address, inspect the graph and stop the forward. You can leave the server’s firewall closed to public traffic on that port.
+
+[Connect a server and set up port forwarding](/docs/guides/custom-servers) · [How Desktop handles local access](/docs/security/auth#desktop--zero-auth-loopback-mode)

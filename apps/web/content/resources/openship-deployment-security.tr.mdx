@@ -1,0 +1,23 @@
+---
+title: "OpenShip üretim ortamındaki uygulamanızı nasıl korur?"
+description: "İlk SSH bağlantısından sonraki güvenlik yamasına kadar mağazanızı açık, yönetim araçlarınızı özel tutun."
+date: "2026-12-17"
+category: "Security"
+imageAlt: "Bilgisayar, anahtar, sunucu ve veritabanıyla çevrili OpenShip kalkanı"
+featured: true
+author: "OpenShip Team"
+---
+
+Müşteriler sipariş verebilmeli. Ödeme hatasını araştıran kişinin tek bir projenin günlüklerini okuması yeterli. Veritabanını dışarı açmanız gerekmez.
+
+## Yönetim konumunu seçin
+
+[OpenShip Desktop SSH ile bağlanır](/blog/openship-desktop-ssh-security) ve paneli bilgisayarınızda çalıştırır. Uygulamayı kapattığınızda mağaza çalışır. Arka plan kontrolleri için Desktop açık kalmalıdır. Kesintisiz kontroller için sürekli çalışan bir kurulum seçin. Sunucu oluşturmadan önce [bulut izinlerini](/blog/cloud-deployment-permissions) inceleyin.
+
+## Her erişimi ayrı düzenleyin
+
+Mühendisi kısıtlı üye olarak davet edin ve projeye okuma izni verin. [Ekip yetkilerini](/docs/security/permissions) kontrol edin. Asistan için ayrı bir [salt okunur MCP bağlantısı](/blog/mcp-agent-permissions) kullanın. Alan adını web hizmetine yönlendirin ve PostgreSQL’i [projenin Docker ağında](/blog/docker-project-isolation) tutun.
+
+## Sonucu doğrulayın
+
+Hizmet uyarılarında [imajı ve çalışma zamanı sürümünü](/blog/security-advisories), Ubuntu paketlerinde [sunucu yamasını](/blog/ubuntu-security-patches) inceleyin. Kontrolü tekrarlayın ve deneme siparişi verin.

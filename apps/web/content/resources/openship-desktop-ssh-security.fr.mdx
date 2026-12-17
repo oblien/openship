@@ -1,0 +1,26 @@
+---
+title: "Comment OpenShip Desktop se connecte à votre VPS en SSH"
+description: "Suivez un déploiement depuis votre ordinateur et voyez comment consulter un service privé sans le publier sur Internet."
+date: "2026-12-17"
+category: "Security"
+imageAlt: "OpenShip Desktop relié à un serveur Linux par SSH"
+author: "OpenShip Team"
+---
+
+Pour déployer une boutique sur un VPS et consulter ses journaux, vous pouvez garder le tableau de bord sur votre ordinateur.
+
+## Ce qui reste sur votre poste
+
+Desktop lance le tableau de bord et l’API sur `127.0.0.1` et conserve sa base de données en local. La fenêtre s’exécute dans un bac à sable. Protégez votre session, chiffrez le disque et évitez de publier l’API locale derrière un proxy inverse.
+
+## Les deux extrémités du tunnel
+
+Choisissez la connexion SSH directe. Avec l’option Agent, le client SSH du système peut utiliser une clé déjà chargée sans que vous la copiiez dans OpenShip. Avant la première connexion, comparez l’empreinte du serveur à celle fournie par la console de l’hébergeur. Vérifiez tout changement ultérieur.
+
+[SSH chiffre les échanges](https://www.rfc-editor.org/rfc/rfc4251.html) entre votre poste et le serveur. Ce dernier lit les commandes qu’il exécute. Les visiteurs utilisent une connexion HTTPS distincte.
+
+## Consulter les métriques
+
+Dans **Ports**, redirigez le port distant `3000` vers un port local libre. Ouvrez le tableau de bord localement puis arrêtez la redirection.
+
+[Connecter un serveur](/docs/guides/custom-servers) · [Accès local dans Desktop](/docs/security/auth#desktop--zero-auth-loopback-mode)

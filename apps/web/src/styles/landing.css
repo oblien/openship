@@ -2495,7 +2495,7 @@
 /* Native radio choices keep the examples keyboard accessible before hydration. */
 .cloud-picker {
   display: grid;
-  grid-template-columns: 1.25fr repeat(3, 1fr) .8fr;
+  grid-template-columns: 1.25fr repeat(4, 1fr);
   margin-top: clamp(24px, 3vw, 42px);
 }
 .cloud-choice {
@@ -2548,7 +2548,7 @@
 .cloud-example[data-provider="cloudflare"] { --cloud-wash: #ffad70; --cloud-highlight: #ffde88; }
 .cloud-example[data-provider="azure"] { --cloud-wash: #9bceff; --cloud-highlight: #9fe8fa; }
 .cloud-example[data-provider="gcp"] { --cloud-wash: #a0e9cd; --cloud-highlight: #a4c7ff; }
-.cloud-example[data-provider="oblien"] { --cloud-wash: #cef49a; --cloud-highlight: #b7bcee; }
+.cloud-example[data-provider="servers"] { --cloud-wash: #cef49a; --cloud-highlight: #b7bcee; }
 .cloud-choice:has(:checked) + .cloud-example { visibility: visible; }
 .cloud-copy { max-width: 420px; }
 .cloud-copy h3 {

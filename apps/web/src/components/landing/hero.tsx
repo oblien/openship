@@ -69,7 +69,7 @@ export async function Hero() {
 
         <p className="hero-description mx-auto mt-6 max-w-[520px] text-[16px] leading-[1.65] th-text-body">
           {copy(
-            "Deploy applications across AWS, Google Cloud, Azure, Cloudflare or your own servers. Manage everything from one platform, without managing the infrastructure yourself.",
+            "One dashboard to deploy and manage apps on AWS, Google Cloud, Azure, Cloudflare and your own servers.",
           )}
         </p>
 

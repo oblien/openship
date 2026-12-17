@@ -1,5 +1,5 @@
 import type { FeatureIllustrationName } from "@repo/ui/illustrations";
-import { DEPLOYMENT_FLOW } from "./product";
+import { CLOUD_DESCRIPTION, DEPLOYMENT_FLOW } from "./product";
 
 /**
  * Features catalog — one source of truth for the `/features` grid and each
@@ -58,11 +58,11 @@ export const FEATURES: Feature[] = [
     illustration: "deploy-anywhere",
     title: "Cloud providers",
     category: "Deploy",
-    tagline: "Deploy to AWS, Azure, Google Cloud, Cloudflare and Oblien from one dashboard.",
+    tagline: CLOUD_DESCRIPTION,
     summary:
       "Connect your account, choose where to run each project and keep billing with your provider.",
     body: [
-      "Create a server on AWS, Azure, Google Cloud or Oblien. Choose the region and size, then deploy to it just like any other connected server.",
+      "Create a Linux VM on AWS, Azure or Google Cloud, or connect an existing server over SSH.",
       "For managed workloads, select an AWS or Cloudflare destination. The setup wizard shows which resources the project needs before you deploy.",
     ],
     highlights: [

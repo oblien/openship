@@ -12,7 +12,7 @@ import { Link } from "@/i18n/Link";
 import { getCopy } from "@/i18n/copy-server";
 import { localizedMetadata } from "@/i18n/metadata";
 import { localizedHref } from "@/i18n/routing";
-import { CLOUD_PROVIDERS, CLOUD_SETUP_GUIDE, CLOUD_TITLE } from "@/lib/cloud-providers";
+import { CLOUD_SETUP_GUIDE, CLOUD_TITLE, deploymentDestinations } from "@/lib/cloud-providers";
 import { getFeature } from "@/lib/features";
 import { CLOUD_DESCRIPTION, CLOUD_QUESTIONS } from "@/lib/product";
 import { SITE_URL } from "@/lib/sitemap-builder";
@@ -43,6 +43,7 @@ export async function generateMetadata(
 export default async function CloudProvidersPage() {
   const [locale, copy] = await Promise.all([getLocale(), getCopy()]);
   const url = SITE_URL + localizedHref(path, locale);
+  const destinations = deploymentDestinations(copy);
 
   return (
     <>
@@ -58,11 +59,11 @@ export default async function CloudProvidersPage() {
           mainEntity: {
             "@type": "ItemList",
             name: copy("Cloud providers"),
-            itemListElement: CLOUD_PROVIDERS.map(({ id, name, summary }, index) => ({
+            itemListElement: destinations.map(({ id, name, summary }, index) => ({
               "@type": "ListItem",
               position: index + 1,
               name,
-              description: copy(summary),
+              description: summary,
               url: `${url}#${id}`,
             })),
           },
@@ -92,9 +93,9 @@ export default async function CloudProvidersPage() {
 
           <nav className="provider-map" aria-label={copy("Cloud providers")}>
             <span className="provider-hub" aria-hidden="true" />
-            <ServiceBranches count={CLOUD_PROVIDERS.length} />
+            <ServiceBranches count={destinations.length} />
             <ul>
-              {CLOUD_PROVIDERS.map(({ id, shortName, logo }) => (
+              {destinations.map(({ id, shortName, logo }) => (
                 <li key={id}>
                   <a href={`#${id}`} data-provider={id}>
                     <span>
@@ -107,7 +108,7 @@ export default async function CloudProvidersPage() {
             </ul>
           </nav>
 
-          {CLOUD_PROVIDERS.map(
+          {destinations.map(
             ({ id, name, logo, summary, setup, guide, runtime, resources, feature }) => {
               const related = getFeature(feature);
               return (
@@ -123,8 +124,8 @@ export default async function CloudProvidersPage() {
                       <Image src={logo} width={46} height={46} alt="" unoptimized />
                       <bdi>{name}</bdi>
                     </h2>
-                    <p>{copy(summary)}</p>
-                    <p>{copy(setup)}</p>
+                    <p>{summary}</p>
+                    <p>{setup}</p>
                     <div className="providers-actions">
                       <Link href={guide} className="marketing-text-link">
                         {copy("Read the guide")} <Icon name="arrow-up-right" size={16} />

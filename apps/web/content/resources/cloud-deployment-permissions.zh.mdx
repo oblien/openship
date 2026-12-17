@@ -1,0 +1,22 @@
+---
+title: "部署应用究竟需要哪些云权限？"
+description: "判断何时只需 SSH，以及创建新资源时应授予哪些云平台权限。"
+date: "2026-12-17"
+category: "Security"
+imageAlt: "部署密钥连接 AWS、Google Cloud、Azure 和 Cloudflare"
+author: "OpenShip Team"
+---
+
+如果已有安装 Docker 的 Linux 主机，[直接通过 SSH 连接](/docs/guides/custom-servers)可能就够了。请妥善保护这个身份，能控制 Docker 的用户也可以对主机进行大范围改动。
+
+## 创建资源前检查权限
+
+在运行生成的命令前，查看[云账户连接设置](/docs/guides/cloud-account-destinations)。部分管理员权限可能已经预选。
+
+在 AWS 中，关闭管理员访问，选择所需服务并确认哪些连接共用该角色。在 Google Cloud 中，考虑为独立项目授予 Compute Admin。在 Azure 中，可将 Contributor 限制在专用资源组内。在 Cloudflare 中，读取资源清单时先使用只读权限，按需添加发布 Workers 或修改 DNS 的权限。
+
+## 测试完整流程
+
+在测试环境依次部署两个版本，再回滚到第一个版本。如遇权限不足，先确认受影响的操作和资源，再调整权限。
+
+[AWS 最小权限原则](https://docs.aws.amazon.com/IAM/latest/UserGuide/best-practices.html) · [Cloudflare 令牌范围](https://developers.cloudflare.com/fundamentals/api/get-started/create-token/)

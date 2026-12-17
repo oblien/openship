@@ -29,17 +29,13 @@ export function PostScreenshot({
   );
   if (article) {
     return (
-      <a className="post-art" href={src} data-topic={post.data.category}>
+      <a className="post-art" href={src}>
         {image}
         <Icon name="expand" size={16} aria-hidden="true" />
       </a>
     );
   }
-  return (
-    <div className="post-art" data-topic={post.data.category}>
-      {image}
-    </div>
-  );
+  return <div className="post-art">{image}</div>;
 }
 
 export function PostCard({

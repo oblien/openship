@@ -1,4 +1,5 @@
-import { CLOUD_ACCOUNT_PROVIDER_IDS, CLOUD_ACCOUNTS, type CloudAccountProvider } from "@repo/core";
+import { CLOUD_ACCOUNTS, type CloudAccountProvider } from "@repo/core";
+import type { Copy } from "@/i18n/copy";
 
 export const CLOUD_TITLE = "Cloud providers and deployment options";
 
@@ -17,7 +18,15 @@ type DeploymentExample = {
 
 export const CLOUD_SETUP_GUIDE = "/docs/guides/cloud-account-destinations";
 
-const profiles: Record<CloudAccountProvider, DeploymentExample> = {
+const featuredClouds = [
+  "aws",
+  "gcp",
+  "azure",
+  "cloudflare",
+] as const satisfies readonly CloudAccountProvider[];
+type FeaturedCloud = (typeof featuredClouds)[number];
+
+const profiles: Record<FeaturedCloud, DeploymentExample> = {
   aws: {
     summary:
       "Choose EC2 for a full server, ECS Fargate for a Compose stack, Lambda for a Node.js app, or S3 and CloudFront for a static site.",
@@ -108,35 +117,58 @@ const profiles: Record<CloudAccountProvider, DeploymentExample> = {
       { name: "BigQuery", detail: "sales", icon: "/provider-logos/gcp-bigquery.svg" },
     ],
   },
-  oblien: {
-    summary:
-      "Connect an Oblien VM and deploy your app, database and cache together from one Compose file.",
+};
+
+// A deployment destination can be a connected Linux server without a cloud account.
+export type DeploymentDestination = DeploymentExample & {
+  id: FeaturedCloud | "servers";
+  name: string;
+  shortName: string;
+  logo: string;
+};
+
+export const DEPLOYMENT_DESTINATIONS: DeploymentDestination[] = [
+  ...featuredClouds.map((id) => {
+    const account = CLOUD_ACCOUNTS[id];
+    return {
+      id,
+      name: account.label,
+      shortName: account.shortName,
+      logo: `/provider-logos/${id}.${id === "gcp" ? "png" : "svg"}`,
+      ...profiles[id],
+    };
+  }),
+  {
+    id: "servers",
+    name: "Your servers",
+    shortName: "VPS",
+    logo: "/provider-logos/servers.svg",
+    summary: "Connect a VPS, a dedicated server or a machine in your homelab over SSH.",
     setup:
-      "Give each service its own settings, follow its logs and route your domain to the public service. Roll back the app independently of database backups.",
-    feature: "compose-multi-service",
-    guide: "/docs/guides/compose-multi-service",
-    title: "Launch your app and database.",
+      "OpenShip checks what’s installed and sets up Docker if needed. Choose the server when you deploy from Git.",
+    feature: "server-management",
+    guide: "/docs/guides/custom-servers",
+    title: "Deploy to your own VPS.",
     description:
-      "Deploy your app, PostgreSQL and Redis together on Oblien from one Docker Compose file. Give each service its own settings.",
+      "Connect your server over SSH and deploy your app, PostgreSQL and Redis together with Docker Compose.",
     options: "Connect a domain, inspect logs by service and roll back to a previous release.",
-    runtime: { name: "Oblien", detail: "storefront-prod", icon: "/provider-logos/oblien.svg" },
+    runtime: { name: "Linux VPS", detail: "storefront-prod", icon: "/provider-logos/servers.svg" },
     resources: [
       { name: "Node.js", detail: "web", icon: "/app-logos/nodejs.svg" },
       { name: "PostgreSQL", detail: "db", icon: "/app-logos/postgresql.svg" },
       { name: "Redis", detail: "cache", icon: "/app-logos/redis.png" },
     ],
   },
-};
+];
 
-export const CLOUD_PROVIDERS = CLOUD_ACCOUNT_PROVIDER_IDS.map((id) => {
-  const account = CLOUD_ACCOUNTS[id];
-  return {
-    id,
-    name: account.label,
-    shortName: "shortName" in account ? account.shortName : account.label,
-    logo: `/provider-logos/${id}.${id === "gcp" ? "png" : "svg"}`,
-    ...profiles[id],
-  };
-});
-
-export type CloudProvider = (typeof CLOUD_PROVIDERS)[number];
+export function deploymentDestinations(copy: Copy) {
+  return DEPLOYMENT_DESTINATIONS.map((destination) => ({
+    ...destination,
+    name: destination.id === "servers" ? copy(destination.name) : destination.name,
+    title: copy(destination.title),
+    description: copy(destination.description),
+    options: copy(destination.options),
+    summary: copy(destination.summary),
+    setup: copy(destination.setup),
+  }));
+}

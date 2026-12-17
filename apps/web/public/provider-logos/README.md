@@ -29,8 +29,8 @@ The Cloudflare and Salesforce marks come from [Devicon v2.16.0](https://github.c
 The Google DeepMind mark is its [official GitHub organization avatar](https://github.com/google-deepmind). The SAP mark comes from [Simple Icons 16.38.0](https://github.com/simple-icons/simple-icons/blob/16.38.0/icons/sap.svg).
 
 The homepage shares the [dashboard](../../../dashboard/public/provider-logos/README.md)
-marks for AWS, Azure, Google Cloud and Oblien. AWS and Azure come from Devicon
-v2.16.0 under the bundled MIT license.
+marks for AWS, Azure and Google Cloud. AWS and Azure come from Devicon v2.16.0
+under the bundled MIT license. The server rack is an original OpenShip illustration.
 Google Cloud uses the [official gradient cloud icon](https://www.gstatic.com/cgc/super_cloud_gradient.png).
 
 The example storefronts use [AWS Architecture Icons](https://aws.amazon.com/architecture/icons/),

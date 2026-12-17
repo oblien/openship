@@ -1,0 +1,22 @@
+---
+title: "OpenShip 部署 Docker 应用时隔离了什么？"
+description: "让用户访问网店，同时将数据库和缓存留在项目内部网络。"
+date: "2026-12-17"
+category: "Security"
+imageAlt: "公开的网页服务通过私有网络连接 PostgreSQL 和 Redis"
+author: "OpenShip Team"
+---
+
+顾客需要打开结账页面，查询数据库则由网页服务负责。可以分别设置这两条访问路径。
+
+## 将域名指向网页服务
+
+把公开域名指向 `web`。在该服务中使用 `db:5432` 和 `cache:6379` 连接数据库与缓存。容器内的 `localhost` 指向容器自身。各 Docker 项目在自己的网络内解析服务名。
+
+## 排查其他访问路径
+
+从开发环境导入的 Compose 文件中可能还留有 `5432:5432`。[Docker 可能在主机的所有网络接口发布这个端口](https://docs.docker.com/engine/network/port-publishing/)。移除多余的映射，检查防火墙并保留数据库身份验证。
+
+OpenShip 按项目管理命名卷。如果两个项目挂载同一个主机目录，就可能共享文件。容器还共用主机内核。对于信任级别差异较大的工作负载，可使用独立主机。
+
+[隔离指南](/docs/security/isolation) · [工作区权限](/docs/security/permissions)
