@@ -22,7 +22,7 @@ export function GET() {
     "",
     "## Product and migration",
     `- [OpenShip overview](${SITE_URL}/index.md): deployment workflow, self-hosting, imports and MCP access.`,
-    `- [Cloud providers](${SITE_URL}/cloud-providers.md): deployment options, example stacks, connection guides and billing for AWS, Google Cloud, Azure, Cloudflare and Oblien.`,
+    `- [Cloud providers](${SITE_URL}/cloud-providers.md): deployment options, example stacks, connection guides and billing for AWS, Google Cloud, Azure, Cloudflare and your own servers.`,
     `- [Complete feature catalog](${SITE_URL}/features.md): feature details, availability, deployment modes and common questions.`,
     `- [Platform comparisons](${SITE_URL}/compare.md): OpenShip advantages, provider capabilities, official sources and migration paths.`,
     `- [${SELF_HOSTED_TITLE}](${SITE_URL}${SELF_HOSTED_COMPARISON_PATH}.md): one table comparing six self-hosted deployment platforms, with first-party sources for every cell.`,

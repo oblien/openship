@@ -80,7 +80,7 @@ export const DEPLOYMENT_FLOW =
   "Connect a repository and choose a server or cloud account. OpenShip builds your app, checks its health and puts it online with HTTPS on every push.";
 
 export const CLOUD_DESCRIPTION =
-  "Connect AWS, Cloudflare, Azure, Google Cloud and Oblien in one dashboard. Choose where each app runs and deploy straight from Git.";
+  "Deploy from Git to AWS, Google Cloud, Azure, Cloudflare or your own servers.";
 
 export type ProductQuestion = { question: string; answer: string };
 

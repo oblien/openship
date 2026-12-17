@@ -1,7 +1,7 @@
 import { Fragment } from "react";
 import Image from "next/image";
 import { Icon } from "@repo/ui/icons";
-import { CLOUD_PROVIDERS, type CloudProvider } from "@/lib/cloud-providers";
+import { deploymentDestinations, type DeploymentDestination } from "@/lib/cloud-providers";
 import { ServiceLabel } from "@/components/marketing/service-label";
 import { FeatureIllustration } from "@repo/ui/illustrations";
 import { getCopy } from "@/i18n/copy-server";
@@ -9,7 +9,7 @@ import { Link } from "@/i18n/Link";
 import { RepositoryLabel } from "./repository-label";
 import { ServiceBranches } from "./service-branches";
 
-function DeploymentDiagram({ destination }: { destination: CloudProvider }) {
+function DeploymentDiagram({ destination }: { destination: DeploymentDestination }) {
   return (
     <div className="cloud-graph" dir="ltr">
       <div className="cloud-source">
@@ -56,7 +56,7 @@ export async function HowItWorks() {
         <fieldset>
           <legend className="sr-only">{copy("Cloud providers")}</legend>
           <div className="cloud-picker">
-            {CLOUD_PROVIDERS.map((destination) => {
+            {deploymentDestinations(copy).map((destination) => {
               const { id, name, shortName, logo } = destination;
               return (
                 <Fragment key={id}>
@@ -80,14 +80,16 @@ export async function HowItWorks() {
                     aria-label={name}
                   >
                     <div className="cloud-copy">
-                      <h3>{copy(destination.title)}</h3>
-                      <p>{copy(destination.description)}</p>
-                      <p>{copy(destination.options)}</p>
+                      <h3>{destination.title}</h3>
+                      <p>{destination.description}</p>
+                      <p>{destination.options}</p>
                       <Link
                         href={`/cloud-providers#${id}`}
                         className="th-btn rounded-full px-6 py-3 text-[14px]"
                       >
-                        {copy("Explore {provider}", { provider: shortName })}{" "}
+                        {id === "servers"
+                          ? copy("Manage your own servers")
+                          : copy("Explore {provider}", { provider: shortName })}{" "}
                         <Icon name="arrow-right" size={16} aria-hidden="true" />
                       </Link>
                     </div>

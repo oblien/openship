@@ -2,7 +2,7 @@ import type { AppLocale } from "@repo/core/locale";
 import type { Copy } from "@/i18n/copy";
 import { localizedHref } from "@/i18n/routing";
 import { FEATURES, CATEGORY_ORDER, CATEGORY_BLURB, getFeature } from "./features";
-import { CLOUD_PROVIDERS, CLOUD_SETUP_GUIDE, CLOUD_TITLE } from "./cloud-providers";
+import { CLOUD_SETUP_GUIDE, CLOUD_TITLE, deploymentDestinations } from "./cloud-providers";
 import { COMPARISONS, comparisonReviewedAt, comparisonName, comparisonRows } from "./comparisons";
 import {
   CLOUD_DESCRIPTION,
@@ -70,15 +70,15 @@ export function productMarkdown(path: string, copy: Copy, locale: AppLocale): st
         copy(CLOUD_DESCRIPTION),
         link("Connect an account", CLOUD_SETUP_GUIDE),
         link("Explore imports", "/features/cloud-imports"),
-        ...CLOUD_PROVIDERS.map((provider) => {
+        ...deploymentDestinations(copy).map((provider) => {
           const related = getFeature(provider.feature);
           const stack = [provider.runtime, ...provider.resources]
             .map(({ name, detail }) => `- ${name} · ${copy(detail)}`)
             .join("\n");
           return [
             `## ${provider.name}`,
-            copy(provider.summary),
-            copy(provider.setup),
+            provider.summary,
+            provider.setup,
             `### ${copy("Example stack")}\n\n${stack}`,
             link("Read the guide", provider.guide),
             ...(related ? [link(related.title, `/features/${related.slug}`)] : []),
