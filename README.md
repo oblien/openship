@@ -156,7 +156,9 @@ The self-hosted stack lives in **`docker/docker-compose.yml`** and **pulls** pub
 
 ```bash
 git clone https://github.com/oblien/openship.git && cd openship
-cp .env.example .env          # then edit
+cp -n .env.example .env
+# For a new install, set BETTER_AUTH_SECRET and INTERNAL_TOKEN in .env.
+# Run openssl rand -hex 32 separately for each value.
 docker compose --env-file .env -f docker/docker-compose.yml up -d
 ```
 
