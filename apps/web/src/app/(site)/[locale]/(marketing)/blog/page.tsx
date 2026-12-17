@@ -12,9 +12,9 @@ import { inheritSocialImages } from "@/lib/social-metadata";
 import { PostCard } from "./post-card";
 
 type Props = { searchParams: Promise<{ category?: string | string[]; q?: string | string[] }> };
-const title = "Cloud hosting and deployment guides";
+const title = "Cloud hosting, deployment and security guides";
 const description =
-  "Choose a hosting model, plan a migration and run your apps in production. Practical guides and engineering notes from OpenShip.";
+  "Learn how to deploy apps, limit server access, review security advisories and plan migrations with OpenShip.";
 
 function first(value?: string | string[]) {
   return (Array.isArray(value) ? value[0] : value)?.trim() ?? "";

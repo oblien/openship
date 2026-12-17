@@ -1,0 +1,29 @@
+---
+title: "How much cloud access does a deployment need?"
+description: "Choose between direct SSH and a provider connection, then limit what OpenShip can manage in AWS, Google Cloud, Azure or Cloudflare."
+date: "2026-12-17"
+category: "Security"
+imageAlt: "A deployment key connected to AWS, Google Cloud, Azure and Cloudflare"
+author: "OpenShip Team"
+---
+
+The same app can run on a VM you already own or on infrastructure OpenShip creates for you. Those two deployments need different permissions. Start by writing down what you want OpenShip to change.
+
+## If the server already exists
+
+For a Linux VM with Docker, a [direct SSH connection](/docs/guides/custom-servers) may be enough. OpenShip can deploy to the machine without a credential that can create more VMs in your cloud account. Treat that SSH identity as sensitive. Someone who controls Docker on a server can have extensive control over the host.
+
+## If OpenShip needs to create resources
+
+Review the switches in the [cloud connection setup](/docs/guides/cloud-account-destinations) before running the generated command. Broad administrator or owner access can be preselected. Inspect the proposed role and the account, subscription or project it covers.
+
+- On **AWS**, turn off administrator access and choose the services the deployment needs. Check whether other OpenShip connections share that role before changing it.
+- On **Google Cloud**, use a separate project for the workload. For VM management, review the Compute Admin option before granting project Owner.
+- On **Azure**, put the deployment in its own resource group. Review Contributor on that group before granting subscription Owner.
+- On **Cloudflare**, start with read access for an inventory check. Grant Worker publishing or DNS changes only for the operations you plan to perform.
+
+## Test the next deployment too
+
+Try a staging release, a second deployment and a rollback. If a step lacks permission, identify the exact operation and resource before widening access. Review what the provider actually granted, especially after editing an existing connection.
+
+[Read AWS’s guidance on least privilege](https://docs.aws.amazon.com/IAM/latest/UserGuide/best-practices.html) · [Check how Cloudflare scopes API tokens](https://developers.cloudflare.com/fundamentals/api/get-started/create-token/)

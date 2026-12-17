@@ -114,30 +114,22 @@
 }
 
 .post-art {
-  --tone: #ddd4fa;
   display: block;
   position: relative;
   overflow: hidden;
   border-radius: 20px;
   aspect-ratio: 1.72;
   background:
-    radial-gradient(ellipse at 10% 0%, #ffffff91, transparent 62%),
-    linear-gradient(130deg, var(--tone), color-mix(in srgb, var(--tone), #8178ad 24%));
+    radial-gradient(ellipse at 0 100%, #dce9fb, transparent 68%),
+    radial-gradient(ellipse at 100% 0, #e6e5fb, transparent 65%),
+    #f4f6fa;
 }
-.post-art[data-topic="Docker"] {
-  --tone: #c3defe;
-}
-.post-art[data-topic="Databases"] {
-  --tone: #b5e1cf;
-}
-.post-art[data-topic="Engineering"] {
-  --tone: #ffd6b2;
-}
-.post-art[data-topic="Guide"] {
-  --tone: #f2c9da;
-}
-.post-art[data-topic="Cloud"] {
-  --tone: #dcebb2;
+.post-art::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(circle, rgb(49 66 106 / 14%) 0.7px, transparent 1px) center / 14px 14px;
+  mask-image: linear-gradient(140deg, black, transparent 48%, black);
 }
 .post-art img {
   position: absolute;
@@ -148,7 +140,7 @@
   max-width: 87%;
   max-height: 87%;
   border-radius: 10px;
-  filter: drop-shadow(0 8px 11px rgb(20 16 36 / 16%));
+  filter: drop-shadow(0 8px 12px rgb(36 48 82 / 12%));
   transition: transform 0.26s ease;
 }
 .article-header .post-art {

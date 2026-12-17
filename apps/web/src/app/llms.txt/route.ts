@@ -32,7 +32,7 @@ export function GET() {
     `- [OpenShip Mail](${SITE_URL}/email.md): Sending API, shared and dedicated mailboxes, mail included with Cloud plans, prices and AI agent access.`,
     `- [Cloud SLA](${SITE_URL}/sla): coverage, service credits and claim requirements.`,
     "",
-    "## Cloud hosting and deployment guides",
+    "## Cloud hosting, deployment and security guides",
     `- [Cloud hosting guides](${SITE_URL}/docs/cloud.md): plan capacity, deploy a stack, check migrations and rehearse recovery.`,
     ...blogPosts("en").map(
       ({ url, data }) =>

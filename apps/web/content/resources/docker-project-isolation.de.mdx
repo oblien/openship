@@ -1,0 +1,22 @@
+---
+title: "Was OpenShip bei Docker-Deployments isoliert"
+description: "Halte Datenbank und Cache im Projektnetz und mache nur den Shop öffentlich erreichbar."
+date: "2026-12-17"
+category: "Security"
+imageAlt: "Öffentlicher Webdienst mit PostgreSQL und Redis im privaten Projektnetz"
+author: "OpenShip Team"
+---
+
+Kunden brauchen Zugriff auf die Kasse. Die Verbindung zur Datenbank übernimmt der Webdienst.
+
+## Die Domain dem Webdienst zuweisen
+
+Richte die Domain für `web` ein. Verwende dort `db:5432` für PostgreSQL und `cache:6379` für Redis. Im Webcontainer verweist `localhost` auf den Container selbst. Jedes Docker-Projekt hat ein eigenes Netz für seine Dienste.
+
+## Weitere Zugänge prüfen
+
+Eine importierte Compose-Datei kann noch `5432:5432` enthalten. [Docker kann den Port auf allen Netzwerkschnittstellen des Hosts veröffentlichen](https://docs.docker.com/engine/network/port-publishing/). Entferne unnötige Freigaben, prüfe die Firewall und behalte die Datenbankanmeldung bei.
+
+Verwaltete Volumes gehören zum Projekt. Ein gemeinsam eingebundenes Hostverzeichnis kann Dateien dagegen über Projektgrenzen hinweg zugänglich machen. Container teilen sich den Kernel. Nutze für unterschiedlich vertrauenswürdige Anwendungen bei Bedarf getrennte Maschinen.
+
+[Leitfaden zur Isolation](/docs/security/isolation) · [Berechtigungen im Arbeitsbereich](/docs/security/permissions)

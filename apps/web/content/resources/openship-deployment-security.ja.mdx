@@ -1,0 +1,23 @@
+---
+title: "OpenShip で本番環境を保護する仕組み"
+description: "ネットショップを例に、最初の SSH 接続からセキュリティパッチの確認までをたどります。"
+date: "2026-12-17"
+category: "Security"
+imageAlt: "パソコン、鍵、サーバー、データベースに囲まれた OpenShip の盾"
+featured: true
+author: "OpenShip Team"
+---
+
+顧客には購入画面が必要です。決済エラーを調べる担当者には一つのプロジェクトのログが必要です。データベースは非公開のままにできます。
+
+## 管理する場所を選ぶ
+
+[OpenShip Desktop は SSH で接続](/blog/openship-desktop-ssh-security)し、手元で管理画面を動かします。終了後もショップは稼働しますが、バックグラウンドの確認にはアプリの起動が必要です。常時監視には常時稼働の環境を選びます。サーバーの作成前に[クラウド権限](/blog/cloud-deployment-permissions)を確認しましょう。
+
+## 利用者ごとに制限する
+
+担当者を制限付きメンバーとして招待し、プロジェクトの閲覧権限を付与します。[チームの権限](/docs/security/permissions)を確認し、アシスタントには別途[読み取り専用の MCP 接続](/blog/mcp-agent-permissions)を用意します。ドメインはウェブサービスに向け、PostgreSQL は[プロジェクトの Docker ネットワーク](/blog/docker-project-isolation)に置きます。
+
+## 結果を確認する
+
+サービスの警告では[イメージとランタイム](/blog/security-advisories)を、Ubuntu パッケージの警告では[サーバーのパッチ](/blog/ubuntu-security-patches)を確認します。再チェックし、テスト注文を行いましょう。

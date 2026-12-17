@@ -1,0 +1,23 @@
+---
+title: "Wie OpenShip ein Deployment in Produktion schützt"
+description: "Vom ersten SSH-Zugriff bis zum Sicherheitspatch bleibt der Shop öffentlich und die Verwaltung privat."
+date: "2026-12-17"
+category: "Security"
+imageAlt: "OpenShip-Schutzschild zwischen Laptop, Schlüssel, Server und Datenbank"
+featured: true
+author: "OpenShip Team"
+---
+
+Kunden sollen bestellen können. Wer einen Fehler an der Kasse untersucht, braucht die Logs eines Projekts. Die Datenbank kann privat bleiben.
+
+## Den Verwaltungsort wählen
+
+[OpenShip Desktop verbindet sich per SSH](/blog/openship-desktop-ssh-security). Das Dashboard läuft lokal. Der Shop bleibt beim Schließen von Desktop erreichbar. Hintergrundprüfungen brauchen die laufende App. Für durchgängige Prüfungen eignet sich eine ständig verfügbare Installation. Prüfe vor dem Anlegen von Servern die [Cloud-Berechtigungen](/blog/cloud-deployment-permissions).
+
+## Jeden Zugriff begrenzen
+
+Lade die zuständige Person mit einer eingeschränkten Rolle ein und gewähre Leserechte für den Shop. Prüfe die [Rollen und Freigaben](/docs/security/permissions) und nutze für den Assistenten eine separate [MCP-Verbindung mit Leserechten](/blog/mcp-agent-permissions). Route die Domain zum Webdienst und belasse PostgreSQL im [Docker-Projektnetz](/blog/docker-project-isolation).
+
+## Den Erfolg kontrollieren
+
+Bei einem Hinweis zum Webdienst prüfst du [Image und Laufzeitversion](/blog/security-advisories), bei einem Ubuntu-Paket den [Serverpatch](/blog/ubuntu-security-patches). Wiederhole die Prüfung und führe eine Testbestellung durch.

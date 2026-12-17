@@ -1,0 +1,30 @@
+---
+title: "What OpenShip isolates in a Docker deployment"
+description: "A storefront needs a public URL. Its database and cache usually don’t. Here’s how to check the network, storage and permissions of a three-service project."
+date: "2026-12-17"
+category: "Security"
+imageAlt: "A public web service connected to PostgreSQL and Redis over a private project network"
+author: "OpenShip Team"
+---
+
+A customer should be able to reach your checkout page. Only the checkout service needs to talk to PostgreSQL. OpenShip gives you separate controls for those two conversations.
+
+## Give the website a route
+
+Imagine a Docker project with three services named `web`, `db` and `cache`. Route the public domain to `web`. For the database connection, use `db:5432` from the web service. For Redis, use `cache:6379`. Inside the web container, `localhost` refers to the web container itself.
+
+OpenShip creates a project network for Docker services. Another project can also have a service called `db` without resolving that name to your checkout database by default.
+
+## Check the paths around the network
+
+An imported Compose file might still publish `5432:5432` so a developer could use a database client on a laptop. [Docker can publish that port on every host interface](https://docs.docker.com/engine/network/port-publishing/). Remove an unnecessary mapping before deploying. Check the effective firewall and network settings on the host too.
+
+For a private database, review the project topology and the service settings together. The database needs a connection from `web`. It usually needs neither a public domain nor a published host port. Keep database authentication enabled even on the internal network.
+
+## Check who can read the data
+
+OpenShip scopes managed named volumes to a project. Review any imported volume or host directory separately. Two services mounting the same host directory can share files even when their networks are separate.
+
+Finally, review who can edit the deployment. A teammate who can change the image, mounts or published ports can change what the service exposes. Containers also share a host kernel. For workloads you cannot trust with that shared host, use separate machines.
+
+[Read the isolation guide](/docs/security/isolation) · [Review workspace permissions](/docs/security/permissions)

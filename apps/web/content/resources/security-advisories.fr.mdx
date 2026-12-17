@@ -1,0 +1,26 @@
+---
+title: "Comment fonctionnent les avis de sécurité OpenShip"
+description: "Identifiez le service concerné et vérifiez que la nouvelle version corrige le problème."
+date: "2026-12-17"
+category: "Security"
+imageAlt: "Un avis signé correspond à un service Node.js en cours d’exécution"
+author: "OpenShip Team"
+---
+
+Deux projets déployés à plusieurs semaines d’intervalle avec `node:22-alpine` peuvent utiliser des images différentes.
+
+## Examiner les résultats
+
+Dans **Supervision → Sécurité**, consultez les applications concernées. OpenShip vérifie la signature des règles et compare localement les empreintes des images et les versions observées. L’inventaire reste dans votre installation.
+
+Une empreinte ou une version affectée confirme la correspondance. Une étiquette seule donne une piste. Un état inconnu indique des données manquantes. Relancez le contrôle dès que le service répond.
+
+## Vérifier le correctif
+
+Par défaut, l’avis laisse le déploiement intact. Examinez le correctif proposé pour les compilations Node.js ou Bun compatibles. Une version figée ou un Dockerfile personnalisé peut demander une modification manuelle.
+
+Dans **Paramètres → Notifications**, choisissez les canaux vérifiés qui recevront les avis. Vous pouvez activer par projet la mise à jour automatique des services éligibles déployés depuis une image. Elle exige une empreinte affectée confirmée et une nouvelle empreinte signée sous la même étiquette.
+
+Après le déploiement, vérifiez la version active. Fermer la bannière ou mettre OpenShip à jour ne remplace pas l’image de votre application. Contrôlez aussi vos dépendances.
+
+[Politique des avis](https://github.com/oblien/openship/blob/main/docs/security-advisories.md) · [API des mises à jour](/docs/api/updates#security-advisories)

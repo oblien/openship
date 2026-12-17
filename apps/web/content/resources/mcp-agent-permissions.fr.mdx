@@ -1,0 +1,22 @@
+---
+title: "Limiter un agent IA à la lecture d’un seul projet"
+description: "Analysez un échec avec MCP sans partager de clé SSH ni autoriser de déploiement en production."
+date: "2026-12-17"
+category: "Security"
+imageAlt: "Un client MCP peut lire uniquement le projet de test"
+author: "OpenShip Team"
+---
+
+Pour expliquer un échec de compilation, un agent a généralement besoin du statut et des journaux pertinents.
+
+## Autoriser l’enquête
+
+Dans **Paramètres → MCP**, suivez les instructions du client. Dans le navigateur, vérifiez l’espace de travail, choisissez la lecture seule et sélectionnez le projet de test. Écartez les autres serveurs et dépôts. Chaque requête est limitée par vos droits et le périmètre autorisé.
+
+## Demander une preuve
+
+Demandez la première étape en échec, la ligne pertinente et une correction à tester localement. Si une variable manque, son nom suffit. Saisissez sa valeur dans le tableau de bord.
+
+Même en lecture seule, le client peut transmettre des données au fournisseur du modèle. Évitez les secrets dans les journaux. Déconnectez le client dans les paramètres MCP après l’enquête.
+
+[Connecter un client MCP](/docs/mcp) · [Limiter les autorisations](https://modelcontextprotocol.io/specification/2025-11-25/basic/security_best_practices)

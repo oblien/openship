@@ -110,8 +110,8 @@ export const sectionCards = {
   terms: { title: "Terms of service.", art: { object: "terms" } },
   blog: {
     title: "The OpenShip blog.",
-    subtitle: "Cloud hosting, Docker, databases and migration guides.",
-    art: { screenshot: "/screenshots/blog/cloud-bandwidth-costs.png" },
+    subtitle: "Guides to cloud hosting, deployment, security and migrations.",
+    art: { screenshot: "/screenshots/blog/openship-deployment-security.png" },
     layout: "reverse",
   },
   changelog: {
