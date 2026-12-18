@@ -14,13 +14,25 @@ export function sendingAuthority(issuer: string) {
 }
 
 // Read the transport only. Composer metadata must never fetch or return the key.
-export function usesOpenShipRelay(email: string) {
+function relayAuthority(email: string) {
   const domain = email.toLowerCase().split('@')[1];
-  if (!domain) return false;
+  if (!domain) return;
   const saved = db.select({ namespace: schema.sendingDomain.namespace }).from(schema.sendingDomain)
     .where(eq(schema.sendingDomain.domain, domain)).get();
-  if (saved) return !!sendingAuthority(saved.namespace).apiOrigin;
-  return !hostedSendingNamespace() && !!env.managedSending && 'apiOrigin' in env.managedSending;
+  if (saved) return sendingAuthority(saved.namespace);
+  if (!hostedSendingNamespace() && env.managedSending && 'apiOrigin' in env.managedSending)
+    return { apiOrigin: env.managedSending.apiOrigin };
+}
+
+export function usesOpenShipRelay(email: string) {
+  return !!relayAuthority(email)?.apiOrigin;
+}
+
+// Only the installed authority can group hosted mailboxes. Never use the shared
+// host name, the API endpoint, or a caller-supplied workspace as a tenant key.
+export function relayWorkspace(email: string) {
+  const authority = relayAuthority(email);
+  return authority?.apiOrigin && 'namespace' in authority ? authority.namespace ?? null : null;
 }
 
 export function sendingSettings(domain: string) {
