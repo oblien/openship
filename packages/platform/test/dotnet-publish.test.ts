@@ -144,3 +144,40 @@ it.each(["rejected", "queued", "referenced", "unknown"])(
     }
   },
 );
+
+it("reclaims only the last expired reference, preserving unrelated directories and links", async () => {
+  const { reclaimPublishes, publishOwners } = await import("../src/publish-store");
+  const { symlink, access } = await import("node:fs/promises");
+  const info = await prepare(app());
+  const staging = join(dir, "context");
+  await writeFile(join(staging, "publish.zip"), await readFile(join(dir, "app.zip")));
+  const first = await retainPublish(dir, "project", staging, info);
+  const second = await retainPublish(dir, "project", staging, info);
+  const bucket = dirname(dirname(first));
+  const link = join(bucket, info.digest + "-123456");
+  await symlink(staging, link);
+  await mkdir(join(bucket, "unrelated"));
+  expect(await publishOwners(dir)).toEqual(["project"]);
+  const reference = { localPath: first, publishedApp: info };
+  expect(await reclaimPublishes(dir, "project", [reference, reference])).toBe(1);
+  await expect(access(second)).rejects.toMatchObject({ code: "ENOENT" });
+  expect(await reclaimPublishes(dir, "project", [reference])).toBe(0);
+  await access(first);
+  expect(await reclaimPublishes(dir, "project", [])).toBe(1);
+  await access(link);
+  await access(join(bucket, "unrelated"));
+});
+
+it("preserves an ambiguous bucket or incomplete snapshot", async () => {
+  const { reclaimPublishes, publishOwners } = await import("../src/publish-store");
+  const info = await prepare(app());
+  const staging = join(dir, "context");
+  await writeFile(join(staging, "publish.zip"), await readFile(join(dir, "app.zip")));
+  const path = await retainPublish(dir, "project", staging, info);
+  expect(await reclaimPublishes(dir, "project", [{ publishedApp: info }])).toBe(0);
+  expect(await reclaimPublishes(dir, "project", [{ publishedApp: info, localPath: staging }])).toBe(0);
+  await writeFile(join(dirname(dirname(path)), ".project"), "other");
+  expect(await publishOwners(dir)).toEqual([]);
+  expect(await reclaimPublishes(dir, "project", [])).toBe(0);
+  expect(await readFile(join(path, "Dockerfile"), "utf8")).toContain("aspnet:8.0");
+});

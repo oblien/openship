@@ -1,3 +1,4 @@
+import { publishBucket } from "./publish-store";
 import { reportCaughtError } from "@repo/core/diagnostics";
 import { createHash } from "node:crypto";
 import { createReadStream, createWriteStream } from "node:fs";
@@ -135,9 +136,7 @@ export async function preparePublish(archive: string, root: string, context: str
 // Sessions expire after an hour. Promote only admitted artifacts to a private
 // project cache, with the original ZIP outside the Docker build context.
 export async function retainPublish(root: string, projectId: string, staging: string, app: PublishedApp) {
-  const project = createHash("sha256").update(projectId).digest("hex");
-  const parent = join(root, "published-apps", project);
-  await mkdir(parent, { recursive: true, mode: 0o700 });
+  const parent = (await publishBucket(root, projectId, true))!;
   const directory = await mkdtemp(join(parent, app.digest + "-"));
   try {
     await copyFile(join(staging, "publish.zip"), join(directory, "publish.zip"));
