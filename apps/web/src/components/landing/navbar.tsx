@@ -19,6 +19,7 @@ const NAV: NavEntry[] = [
     label: "Product",
     items: [
       { label: "Features", href: "/features", hint: "Everything the platform does" },
+      { label: "AI agents & MCP", href: "/agents", hint: "Deploy, debug and automate" },
       { label: "Cloud providers", href: "/cloud-providers", hint: "AWS · Azure · GCP · Cloudflare · VPS" },
       { label: "Apps", href: "/apps", hint: "Ready-to-deploy templates" },
       { label: "Desktop app", href: "/download", hint: "Mac, Windows and Linux" },

@@ -47,6 +47,7 @@ export interface Feature {
   /** 3–4 concrete sub-capabilities. */
   highlights: { title: string; desc: string }[];
   guide: string;
+  overview?: { href: string; label: string };
   availability?: string;
   /** Questions in the words people search with, answered from documented behavior. */
   faq?: { q: string; a: string }[];
@@ -55,6 +56,7 @@ export interface Feature {
 export const FEATURES: Feature[] = [
   {
     slug: "cloud-accounts",
+    overview: { href: "/cloud-providers", label: "Explore cloud providers" },
     illustration: "deploy-anywhere",
     title: "Cloud providers",
     category: "Deploy",
@@ -260,6 +262,7 @@ export const FEATURES: Feature[] = [
   },
   {
     slug: "ai-agents",
+    overview: { href: "/agents", label: "Explore AI agents" },
     illustration: "ai-mcp",
     title: "AI agents & automations",
     category: "Manage",
@@ -989,6 +992,7 @@ export const FEATURES: Feature[] = [
   },
   {
     slug: "ai-mcp",
+    overview: { href: "/agents#mcp", label: "Connect via MCP" },
     illustration: "ai-mcp",
     guide: "/docs/mcp",
     title: "AI & MCP",

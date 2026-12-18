@@ -1,6 +1,4 @@
-import type { AssistantAgentArtwork } from "@repo/contracts";
-
-type CharacterId = Exclude<AssistantAgentArtwork, "crew">;
+type CharacterId = keyof typeof characters;
 type Expression = "open" | "round" | "happy" | "resting" | "wink";
 type CharacterDefinition = {
   color: string;
@@ -11,7 +9,7 @@ type CharacterDefinition = {
 
 // Original flat bot characters: a solid silhouette and a small, expressive face.
 // Shared proportions keep the family coherent; posture and gaze give each its identity.
-const characters: Record<CharacterId, CharacterDefinition> = {
+const characters = {
   mint: {
     color: "#70B5A5",
     body: "M31 4C46 3 58 16 59 31C60 47 48 60 33 60C18 60 5 49 5 34C5 19 16 5 31 4Z",
@@ -94,7 +92,7 @@ const characters: Record<CharacterId, CharacterDefinition> = {
     body: "M21 5H43C49 5 52 8 52 14V18C57 18 59 22 59 28V43C59 54 54 59 43 59H21C10 59 5 54 5 43V28C5 22 7 18 12 18V14C12 8 15 5 21 5Z",
     face: [21, 28, 0],
   },
-};
+} satisfies Record<string, CharacterDefinition>;
 
 function Face({ expression = "open" }: { expression?: Expression }) {
   if (expression === "happy") {
@@ -134,7 +132,7 @@ function Face({ expression = "open" }: { expression?: Expression }) {
 }
 
 function Character({ id }: { id: CharacterId }) {
-  const { body, color, face, expression } = characters[id];
+  const { body, color, face, expression }: CharacterDefinition = characters[id];
   return (
     <>
       <path d={body} fill={color} />
@@ -145,7 +143,7 @@ function Character({ id }: { id: CharacterId }) {
   );
 }
 
-export function BotAvatarArtwork({ id }: { id: AssistantAgentArtwork }) {
+export function BotAvatarArtwork({ id }: { id: CharacterId | "crew" }) {
   return (
     <svg
       viewBox="0 0 64 64"

@@ -20,10 +20,7 @@ export function CodeBlock({ language, filename, children }: CodeBlockProps) {
       setCopied(true);
       setTimeout(() => setCopied(false), 1500);
     } catch (error) {
-      reportCaughtError(
-        error,
-        "web/app/(site)/(marketing)/email/setup-guide/_components/code-block",
-      );
+      reportCaughtError(error, "web/components/marketing/code-block");
       /* clipboard unavailable on http */
     }
   };
@@ -32,6 +29,7 @@ export function CodeBlock({ language, filename, children }: CodeBlockProps) {
       <div className="flex items-center justify-between border-b border-white/10 bg-white/[0.03] px-4 py-2">
         <span className="font-mono text-[11px] text-white/60">{filename}</span>
         <button
+          type="button"
           onClick={copyCommand}
           className="inline-flex items-center gap-1 text-[11px] font-medium text-white/60 transition-colors hover:text-white"
           aria-label={copy("Copy {language} snippet", { language })}
