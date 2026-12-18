@@ -112,10 +112,10 @@ An application backup and a control-plane backup protect different data; plan fo
 
 ## Customize the Compose stack
 
-The CLI regenerates `docker-compose.yml` in `~/.openship/compose` (or `$OPENSHIP_HOME/compose`) on every run,
-so edits to it do not last. Put your changes in `docker-compose.override.yml` in the same directory.
-OpenShip never writes that file. When it exists, the CLI layers it last in the Compose commands that pull, start,
-stop, update and roll back the stack, so its values win.
+`openship up` and `openship update` regenerate `docker-compose.yml` in `~/.openship/compose`
+(or `$OPENSHIP_HOME/compose`), so edits to it do not last. Put your changes in `docker-compose.override.yml`
+in the same directory. OpenShip never writes that file. When it exists, the CLI layers it last in the Compose
+commands that pull, start, stop and update the stack, so its values win.
 
 For example, to run the dashboard from an image you built on the host:
 
@@ -128,6 +128,8 @@ services:
 
 Set `pull_policy: never` on every service that uses a local image. `openship up` and `openship update`
 run `docker compose pull` first, which otherwise fails with `pull access denied` and stops the command.
+A from-source install builds the API, dashboard and edge from its checkout instead and tags each build
+with the service's `image`, so it overwrites a local image named here.
 
 Save the override before you run `openship update`, which recreates the API, dashboard and edge with it
 applied. See [Updating](/docs/guides/updating) for how a failed update treats it.
