@@ -82,6 +82,11 @@ async function detect(root: string, files: Set<string>, selection: string) {
   if (!candidates.length) throw new ValidationError("Expected a published DLL with matching runtimeconfig.json and deps.json");
   if (!entry || !candidates.includes(entry))
     throw new ValidationError("Select a published DLL: " + candidates.slice(0, 20).join(", "));
+  const directory = dirname(entry);
+  if (directory !== "." && [...files].some(file => !file.startsWith(directory + "/")))
+    throw new ValidationError("Put the complete published app at the ZIP root or in one wrapper directory.");
+  if (!(await stat(join(root, entry))).size)
+    throw new ValidationError("The selected DLL is empty.");
   const stem = join(root, entry.slice(0, -4));
   const config = stem + ".runtimeconfig.json";
   if ((await stat(config)).size > 1024 ** 2 || (await stat(stem + ".deps.json")).size > 32 * 1024 ** 2)
@@ -154,6 +159,6 @@ export async function verifyPublish(context: string, app: PublishedApp) {
     readFile(join(context, "Dockerfile"), "utf8"),
   ]).then(([digest, payload, recipe]) =>
     digest === app.digest && payload === app.payloadDigest && recipe === runtimeDockerfile(app),
-    () => false);
+    () => { throw new ValidationError("Retained .NET publish artifact is unavailable. Upload the ZIP again."); });
   if (!valid) throw new ValidationError("Retained .NET publish artifact is missing or changed. Upload the ZIP again.");
 }

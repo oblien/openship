@@ -40,7 +40,10 @@ export async function stageRemoteSource(http: HttpClient, input: StageSourceInpu
     const stream = createReadStream(path);
     try {
       onStep?.("Uploading .NET publish ZIP");
-      await http.upload(result.upload, Readable.toWeb(stream) as ReadableStream<Uint8Array>,
+      // With a known length the relay can enforce its cap without buffering
+      // a chunked request in the HTTP body-limit middleware.
+      const target = { ...result.upload, headers: { ...result.upload.headers, "Content-Length": String(file.size) } };
+      await http.upload(target, Readable.toWeb(stream) as ReadableStream<Uint8Array>,
         { signal, duplex: "half", timeoutMs: 30 * 60_000 });
     } finally { stream.destroy(); }
     return { sessionId: result.sessionId, serverId: result.serverId, expiresAt: result.expiresAt };

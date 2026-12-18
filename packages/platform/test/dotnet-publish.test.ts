@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { zipSync, strToU8, type Zippable } from "fflate";
 import { extract } from "tar";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { preparePublish } from "../src/dotnet-publish";
 
 let dir: string;
@@ -11,7 +11,7 @@ beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), "publish-test-"));
   await mkdir(join(dir, "context"));
 });
-afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
+afterEach(async () => { vi.unstubAllEnvs(); await rm(dir, { recursive: true, force: true }); });
 
 function app(name = "Demo", version = "8.0") {
   return {
@@ -77,3 +77,34 @@ it("retains exact bytes beyond session expiry and refuses changed payloads", asy
   await writeFile(join(context, "publish.tar.gz"), "changed");
   await expect(verifyPublish(context, appInfo)).rejects.toThrow(/missing or changed/);
 });
+
+it("rejects incomplete and mixed-root publishes", async () => {
+  await expect(prepare({ ...app("wrapper/Api"), "other.txt": strToU8("outside") })).rejects.toThrow(/wrapper/);
+});
+
+it("keeps an interrupted session retryable and scans only the validated Docker input", async () => {
+  vi.stubEnv("INTERNAL_TOKEN", crypto.randomUUID());
+  const { acceptRelayUpload } = await import("../src/engine/modules/projects/folder/folder.service");
+  const { sourceDependencies } = await import("../src/engine/modules/projects/folder/folder.operations");
+  const { putFolderSession, deleteFolderSession } = await import("../src/engine/modules/projects/folder/session-store");
+  const session = {
+    id: "publish", orgId: "org", userId: "user", mode: "api-relay" as const, dotnetZip: {},
+    uploaded: false, stagingDir: join(dir, "context"), createdAt: Date.now(), expiresAt: Date.now() + 60_000,
+  };
+  const context = { organizationId: "org" } as Parameters<typeof sourceDependencies.scan>[0];
+  putFolderSession(session);
+  try {
+    await expect(acceptRelayUpload(session, new ReadableStream({
+      start(controller) { controller.error(new Error("interrupted")); },
+    }))).rejects.toThrow("interrupted");
+    expect(session.uploaded).toBe(false);
+    await expect(sourceDependencies.scan(context, session.id, {})).rejects.toThrow(/Finish uploading/);
+    await acceptRelayUpload(session, new Response(zipSync(app())).body!);
+    expect(await sourceDependencies.scan(context, session.id, {})).toMatchObject({
+      stack: "docker", projectType: "docker", port: 8080, runtimeMode: "docker",
+      buildCommand: "", installCommand: "", publishedApp: { entry: "Demo.dll", runtime: "8.0" },
+    });
+  } finally {
+    deleteFolderSession(session.id);
+  }
+}, 30_000);
