@@ -5,6 +5,7 @@ import {
   ExclamationCircle,
   Folder,
   Inbox,
+  MessageSquare,
   SettingsGear,
   Stars,
   Tabs,
@@ -220,17 +221,18 @@ export const navigationConfig: Record<string, NavConfig> = {
   },
 };
 
-export const bottomNavItems = [
+export const utilityNavItems: NavItem[] = [
   {
-    title: '',
-    items: [
-      {
-        id: 'settings',
-        title: m['navigation.sidebar.settings'](),
-        url: '/settings/general',
-        icon: SettingsGear,
-        isSettingsButton: true,
-      },
-    ],
+    title: m['navigation.sidebar.feedback'](),
+    url: 'https://github.com/oblien/openship/issues',
+    icon: MessageSquare,
+    target: '_blank',
+  },
+  {
+    id: 'settings',
+    title: m['navigation.sidebar.settings'](),
+    url: '/settings/general',
+    icon: SettingsGear,
+    isSettingsButton: true,
   },
 ];
