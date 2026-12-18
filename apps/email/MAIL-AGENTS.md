@@ -23,6 +23,8 @@ Shared, dedicated and self-hosted users can connect external agents in **Setting
 
 For browser sign-in, set `MAIL_PUBLIC_URL` to the public HTTPS webmail origin or include that origin in `TRUSTED_ORIGINS` when no public URL is set. Preserve the public Host header through the reverse proxy. Local loopback also supports HTTP. Route `/.well-known/oauth-*`, `/oauth/*`, `/settings/agents` and `/mcp` to this instance. The single webmail process keeps authorization codes for two minutes. Public clients use dynamic registration, PKCE S256 and an exact callback. Hourly access tokens and rotating refresh tokens are bound to this MCP resource. Reuse of a rotated refresh token revokes the connection.
 
+For ChatGPT, use the Webmail URL ending in `/mcp`. If you run a reverse proxy, forward both `/mcp` and `/mcp/` without redirects. Preserve Webmail’s `Cross-Origin-Opener-Policy` on `/login` and `/settings/agents` so the sign-in popup can report completion. Webmail keeps ordinary sign-ins and mailbox pages isolated.
+
 For clients with manual headers, choose **Access token → Create token**, name the connection and copy the secret once. A Streamable HTTP configuration looks like this.
 
 ```json
