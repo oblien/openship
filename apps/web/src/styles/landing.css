@@ -2527,9 +2527,11 @@
   height: 2px;
   background: currentColor;
 }
-.cloud-example {
+:is(.cloud-example, .provider-lead) {
   --cloud-wash: #ffce8d;
   --cloud-highlight: #d5c1ff;
+}
+.cloud-example {
   grid-column: 1 / -1;
   grid-row: 2;
   display: grid;
@@ -2545,10 +2547,10 @@
   margin-block-start: 24px;
   padding: clamp(40px, 4.2vw, 60px) clamp(40px, 5vw, 76px);
 }
-.cloud-example[data-provider="cloudflare"] { --cloud-wash: #ffad70; --cloud-highlight: #ffde88; }
-.cloud-example[data-provider="azure"] { --cloud-wash: #9bceff; --cloud-highlight: #9fe8fa; }
-.cloud-example[data-provider="gcp"] { --cloud-wash: #a0e9cd; --cloud-highlight: #a4c7ff; }
-.cloud-example[data-provider="servers"] { --cloud-wash: #cef49a; --cloud-highlight: #b7bcee; }
+:is(.cloud-example, .provider-lead)[data-provider="cloudflare"] { --cloud-wash: #ffad70; --cloud-highlight: #ffde88; }
+:is(.cloud-example, .provider-lead)[data-provider="azure"] { --cloud-wash: #9bceff; --cloud-highlight: #9fe8fa; }
+:is(.cloud-example, .provider-lead)[data-provider="gcp"] { --cloud-wash: #a0e9cd; --cloud-highlight: #a4c7ff; }
+:is(.cloud-example, .provider-lead)[data-provider="servers"] { --cloud-wash: #cef49a; --cloud-highlight: #b7bcee; }
 .cloud-choice:has(:checked) + .cloud-example { visibility: visible; }
 .cloud-copy { max-width: 420px; }
 .cloud-copy h3 {
@@ -2568,6 +2570,7 @@
 }
 .cloud-copy .th-btn { margin-top: 28px; }
 .cloud-graph {
+  --cloud-card-shadow: 0 12px 26px -12px #20234226, 0 2px 6px #17224909, 0 0 0 1px #191e3209;
   position: relative;
   width: 100%;
   max-width: 560px;
@@ -2594,7 +2597,7 @@
 }
 .cloud-source, .cloud-runtime, .cloud-resources li {
   background: #fff;
-  box-shadow: 0 12px 26px -12px #20234226, 0 2px 6px #17224909, 0 0 0 1px #191e3209;
+  box-shadow: var(--cloud-card-shadow);
 }
 .cloud-source, .cloud-source > span, .cloud-runtime {
   display: flex;
@@ -2650,7 +2653,8 @@
 }
 .cloud-resources {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
   width: 100%;
 }
 .cloud-resources li {
@@ -2751,4 +2755,17 @@
   .cloud-import { display: grid; grid-template-columns: auto 1fr; align-items: start; }
   .cloud-import-art { width: 44px; height: 36px; }
   .cloud-import > span { grid-column: 2; margin: 0; }
+}
+@media (max-width: 440px) {
+  .cloud-resources:has(> :nth-child(4)) {
+    background: #fff;
+    box-shadow: var(--cloud-card-shadow);
+    border-radius: 16px;
+  }
+  .cloud-resources:has(> :nth-child(4)) li {
+    width: 100%;
+    padding-inline: 0;
+    background: none;
+    box-shadow: none;
+  }
 }

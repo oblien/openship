@@ -1,6 +1,7 @@
 import { SITE_URL, buildUrlset, xmlResponse, type SitemapEntry } from "@/lib/sitemap-builder";
 import { getMarketplaceApps } from "@/lib/app-catalog";
 import { getChangelog } from "@/lib/changelog";
+import { DEPLOYMENT_DESTINATIONS, providerPath } from "@/lib/cloud-providers";
 import { FEATURES } from "@/lib/features";
 import { COMPARISONS, FEATURED_REVIEWED_AT, comparisonReviewedAt } from "@/lib/comparisons";
 import { MIGRATION_SOURCES } from "@/lib/migration-sources";
@@ -70,6 +71,11 @@ export async function GET() {
     ...MIGRATION_SOURCES.map((source) => ({
       loc: `${SITE_URL}/migrate/${source.slug}`,
       changefreq: "monthly" as const,
+      priority: 0.85,
+    })),
+    ...DEPLOYMENT_DESTINATIONS.map(({ id }) => ({
+      loc: SITE_URL + providerPath(id),
+      changefreq: "weekly" as const,
       priority: 0.85,
     })),
     ...FEATURES.map((feature) => ({

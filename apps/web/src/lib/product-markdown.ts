@@ -2,7 +2,15 @@ import type { AppLocale } from "@repo/core/locale";
 import type { Copy } from "@/i18n/copy";
 import { localizedHref } from "@/i18n/routing";
 import { FEATURES, CATEGORY_ORDER, CATEGORY_BLURB, getFeature } from "./features";
-import { CLOUD_SETUP_GUIDE, CLOUD_TITLE, deploymentDestinations } from "./cloud-providers";
+import {
+  CLOUD_INTRO,
+  CLOUD_TITLE,
+  DEPLOYMENT_DESTINATIONS,
+  exampleStack,
+  PROVIDER_DIRECTORY,
+  providerPath,
+  type Service,
+} from "./cloud-providers";
 import { COMPARISONS, comparisonReviewedAt, comparisonName, comparisonRows } from "./comparisons";
 import {
   CLOUD_DESCRIPTION,
@@ -11,6 +19,7 @@ import {
   HOME_QUESTIONS,
   PRODUCT_ADVANTAGES,
   PRODUCT_QUESTIONS,
+  PROVIDER_QUESTIONS,
   PRODUCT_SUMMARY,
   type ProductQuestion,
 } from "./product";
@@ -27,6 +36,7 @@ import { selfHostedComparisonMarkdown } from "./self-hosted-comparison-markdown"
 export const PRODUCT_MARKDOWN_PATHS = [
   "/",
   "/cloud-providers",
+  ...DEPLOYMENT_DESTINATIONS.map(({ id }) => providerPath(id)),
   "/features",
   ...FEATURES.map(({ slug }) => `/features/${slug}`),
   "/compare",
@@ -63,29 +73,52 @@ export function productMarkdown(path: string, copy: Copy, locale: AppLocale): st
     );
   }
 
+  const stack = (services: Service[]) =>
+    `### ${copy("Example stack")}\n\n` +
+    services.map(({ name, detail }) => `- ${name} · ${copy(detail)}`).join("\n");
+
   if (path === "/cloud-providers") {
     return (
       heading(copy(CLOUD_TITLE)) +
       [
         copy(CLOUD_DESCRIPTION),
-        link("Connect an account", CLOUD_SETUP_GUIDE),
+        copy(CLOUD_INTRO),
         link("Explore imports", "/features/cloud-imports"),
-        ...deploymentDestinations(copy).map((provider) => {
-          const related = getFeature(provider.feature);
-          const stack = [provider.runtime, ...provider.resources]
-            .map(({ name, detail }) => `- ${name} · ${copy(detail)}`)
-            .join("\n");
-          return [
-            `## ${provider.name}`,
-            provider.summary,
-            provider.setup,
-            `### ${copy("Example stack")}\n\n${stack}`,
+        ...PROVIDER_DIRECTORY.map((provider) =>
+          [
+            `## ${copy(provider.name)}`,
+            copy(provider.summary),
+            stack(provider.stack),
+            link(provider.name, provider.href),
             link("Read the guide", provider.guide),
-            ...(related ? [link(related.title, `/features/${related.slug}`)] : []),
+          ].join("\n\n"),
+        ),
+        `## ${copy("Common questions")}`,
+        questions(CLOUD_QUESTIONS),
+      ].join("\n\n") +
+      "\n"
+    );
+  }
+  const provider = DEPLOYMENT_DESTINATIONS.find(({ id }) => path === providerPath(id));
+  if (provider) {
+    return (
+      heading(copy(provider.headline)) +
+      [
+        copy(provider.summary),
+        copy(provider.setup),
+        stack(exampleStack(provider)),
+        ...provider.highlights.map(({ title, description, feature }) => {
+          const related = getFeature(feature);
+          return [
+            `## ${copy(title)}`,
+            copy(description),
+            ...(related ? [link(related.title, `/features/${feature}`)] : []),
           ].join("\n\n");
         }),
         `## ${copy("Common questions")}`,
-        questions(CLOUD_QUESTIONS),
+        questions(PROVIDER_QUESTIONS[provider.id]),
+        link("Read the guide", provider.guide),
+        link("Explore cloud providers", "/cloud-providers"),
       ].join("\n\n") +
       "\n"
     );

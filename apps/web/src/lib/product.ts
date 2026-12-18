@@ -80,7 +80,7 @@ export const DEPLOYMENT_FLOW =
   "Connect a repository and choose a server or cloud account. OpenShip builds your app, checks its health and puts it online with HTTPS on every push.";
 
 export const CLOUD_DESCRIPTION =
-  "Deploy from Git to AWS, Google Cloud, Azure, Cloudflare or your own servers.";
+  "Deploy from Git to AWS, Google Cloud, Azure, Cloudflare, your own servers or managed OpenShip Cloud.";
 
 export type ProductQuestion = { question: string; answer: string };
 
@@ -90,19 +90,47 @@ const liveImport = {
     "Yes. Link a supported AWS application, Cloudflare Worker or Pages site. Review the resources first. Import leaves traffic, code and secrets in your account.",
 };
 
+const selfHosting = {
+  question: "Is OpenShip free to self-host?",
+  answer:
+    "Yes. OpenShip is licensed under Apache 2.0. You can run it on your own server for free and pay your infrastructure provider directly.",
+};
+const gitPush = { question: "What happens after I push to Git?", answer: DEPLOYMENT_FLOW };
+const pushToDeploy = {
+  question: "Can I get a PaaS experience in my own cloud account?",
+  answer:
+    "Yes. Connect your account once, choose a GitHub branch and enable Auto Deploy. OpenShip builds and deploys changes from that branch. The resources stay in your account.",
+};
+const multipleClouds = {
+  question: "Can I use more than one cloud provider?",
+  answer:
+    "Yes. Run a Next.js app on your VPS, an API on AWS and a Worker on Cloudflare. Manage all three from the same OpenShip workspace.",
+};
+const connectAccount = {
+  question: "How do I connect a cloud account?",
+  answer:
+    "In Settings, open Integrations and choose a cloud provider. Add and verify a named account, then select it as the destination for a project.",
+};
+const billing = {
+  question: "Who bills me for cloud resources?",
+  answer:
+    "Your provider bills your account for the resources you use. If you manage a VM through OpenShip Cloud, it also uses a server slot on your plan.",
+};
+const existingServer = {
+  question: "Can I use a server I already own?",
+  answer:
+    "Yes. Select a Linux VM from AWS, Azure or Google Cloud, or connect a reachable server over SSH. Deploy Git repositories, images and Compose stacks to it.",
+};
+
 export const HOME_QUESTIONS: readonly ProductQuestion[] = [
   {
     question: "What is OpenShip?",
     answer:
       "OpenShip is an open-source deployment platform for apps and databases. Deploy from Git to your servers, a connected cloud account or OpenShip Cloud.",
   },
-  { question: "What happens after I push to Git?", answer: DEPLOYMENT_FLOW },
+  gitPush,
   { question: "Which cloud providers does OpenShip support?", answer: CLOUD_DESCRIPTION },
-  {
-    question: "Is OpenShip free to self-host?",
-    answer:
-      "Yes. OpenShip is licensed under Apache 2.0. You can run it on your own server for free and pay your infrastructure provider directly.",
-  },
+  selfHosting,
   liveImport,
   {
     question: "Can I deploy with an AI agent?",
@@ -112,28 +140,21 @@ export const HOME_QUESTIONS: readonly ProductQuestion[] = [
 ];
 
 export const CLOUD_QUESTIONS: readonly ProductQuestion[] = [
-  {
-    question: "Can I use more than one cloud provider?",
-    answer:
-      "Yes. Connect each account once and choose a provider for each project. You can deploy a website to Cloudflare and an API to AWS from the same OpenShip workspace.",
-  },
-  {
-    question: "How do I connect a cloud account?",
-    answer:
-      "In Settings, open Integrations and choose a cloud provider. Add and verify a named account, then select it as the destination for a project.",
-  },
-  {
-    question: "Who bills me for cloud resources?",
-    answer:
-      "Your provider bills your account for the resources you use. If you manage a VM through OpenShip Cloud, it also uses a server slot on your plan.",
-  },
+  pushToDeploy,
+  multipleClouds,
+  connectAccount,
+  billing,
   liveImport,
-  {
-    question: "Can I use a server I already own?",
-    answer:
-      "Yes. Select a Linux VM from AWS, Azure or Google Cloud, or connect a reachable server over SSH. Deploy Git repositories, images and Compose stacks to it.",
-  },
+  existingServer,
 ];
+
+export const PROVIDER_QUESTIONS = {
+  aws: [liveImport, existingServer, billing],
+  gcp: [pushToDeploy, existingServer, billing],
+  azure: [pushToDeploy, existingServer, billing],
+  cloudflare: [liveImport, selfHosting, multipleClouds],
+  servers: [selfHosting, existingServer, gitPush],
+} as const;
 
 export const PRODUCT_QUESTIONS = [
   {

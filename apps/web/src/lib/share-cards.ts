@@ -135,7 +135,8 @@ export function shareImageFor(path: string) {
     return { url: "/og/deploy.png", width: 1200, height: 630, alt: "Deploy with OpenShip" };
   }
   const card = sectionCard(key);
-  if (!card && !/^(apps|features|blog|changelog)\/[\w-]+(?:\/[\w-]+)*$/.test(key)) return;
+  if (!card && !/^(apps|features|blog|changelog|cloud-providers)\/[\w-]+(?:\/[\w-]+)*$/.test(key))
+    return;
   return {
     url: `/share/${key}`,
     width: 1200,
