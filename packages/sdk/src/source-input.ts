@@ -2,6 +2,7 @@ import { ValidationError } from "@repo/contracts";
 
 export interface DeploySourceInput {
   source:
+    | { type: "dotnet-zip"; path: string; entry?: string }
     | { type: "directory"; path: string }
     | { type: "files"; files: Readonly<Record<string, string | Uint8Array>> };
   name?: string;
@@ -14,6 +15,7 @@ export interface DeploySourceInput {
 }
 
 export interface SourceDeploymentResult {
+  publishedApp?: { entry: string; runtime: string; digest: string };
   deployment_id: string;
   project_id: string;
   configDiagnostics?: { errors: string[]; warnings: string[]; wholeFile?: true };
@@ -31,7 +33,9 @@ export function snapshotSourceInput(input: DeploySourceInput): DeploySourceInput
   if (input.serviceIds !== undefined && (!Array.isArray(input.serviceIds) || input.serviceIds.some((id) => typeof id !== "string" || !id)))
     throw new ValidationError("serviceIds must contain nonempty identifiers");
   let snapshot: DeploySourceInput["source"];
-  if (source?.type === "directory" && typeof source.path === "string" && source.path.trim()) {
+  if (source?.type === "dotnet-zip" && typeof source.path === "string" && source.path.trim()) {
+    snapshot = { type: "dotnet-zip", path: source.path, entry: source.entry };
+  } else if (source?.type === "directory" && typeof source.path === "string" && source.path.trim()) {
     snapshot = { type: "directory", path: source.path };
   } else if (source?.type === "files" && source.files && typeof source.files === "object" && !Array.isArray(source.files)) {
     const files = Object.fromEntries(Object.entries(source.files).map(([path, value]) => {
