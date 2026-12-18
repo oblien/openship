@@ -450,14 +450,28 @@ export function createNotificationDeliveryRepo(db: Database) {
       return db.transaction(async tx => {
         const rows = await tx.select().from(notificationDelivery).where(or(
           and(eq(notificationDelivery.status, "queued"), lte(notificationDelivery.nextAttemptAt, new Date())),
-          and(eq(notificationDelivery.status, "sending"), sql`${notificationDelivery.payload}->>'durable' = 'true'`,
+          and(eq(notificationDelivery.status, "sending"),
             sql`(${notificationDelivery.leaseUntil} IS NULL OR ${notificationDelivery.leaseUntil} <= NOW())`),
         ))
           .orderBy(notificationDelivery.createdAt).limit(limit).for("update", { skipLocked: true });
-        if (rows.length) await tx.update(notificationDelivery)
+        // The provider may have accepted an interrupted send. Only durable
+        // notices opt into replay. Surface uncertain outcomes without resending.
+        const interrupted = rows.filter(row => {
+          const durable = (row.payload as { durable?: unknown } | null)?.durable;
+          return row.status === "sending" && durable !== true && durable !== "true";
+        });
+        if (interrupted.length) await tx.update(notificationDelivery)
+          .set({
+            status: "failed",
+            leaseUntil: null,
+            lastError: "Delivery interrupted. Check whether it arrived before retrying.",
+          })
+          .where(inArray(notificationDelivery.id, interrupted.map(row => row.id)));
+        const claimed = rows.filter(row => !interrupted.includes(row));
+        if (claimed.length) await tx.update(notificationDelivery)
           .set({ status: "sending", attempts: sql`${notificationDelivery.attempts} + 1`, leaseUntil: sql`NOW() + INTERVAL '60 seconds'` })
-          .where(inArray(notificationDelivery.id, rows.map(row => row.id)));
-        return rows;
+          .where(inArray(notificationDelivery.id, claimed.map(row => row.id)));
+        return claimed;
       });
     },
 
