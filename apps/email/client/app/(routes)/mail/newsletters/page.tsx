@@ -17,7 +17,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { AudienceDialog, Subscribers } from "@/components/newsletters/audience";
 import { Editor } from "@/components/newsletters/editor";
 import { Details } from "@/components/newsletters/details";
-import { CampaignProgress, QueueRate } from "@/components/newsletters/progress";
+import { CampaignProgress, QueueRate, SubmissionPace } from "@/components/newsletters/progress";
 import {
   dateText,
   format,
@@ -108,11 +108,16 @@ function Campaigns({
       {queueOnly && (
         <section aria-label="Mailbox sending queue" className="mt-5 space-y-1.5">
           <div className="flex flex-wrap items-center justify-between gap-2 text-sm font-medium">
-            <span>
-              {data.queue.campaigns
-                ? format(data.queue.remaining) + " remaining"
-                : "Your queue is empty"}
-            </span>
+            <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+              <span className="tabular-nums">
+                {data.queue.campaigns
+                  ? format(data.queue.remaining) + " remaining"
+                  : "Your queue is empty"}
+              </span>
+              {data.queue.campaigns > 0 && !data.queue.retryAt && (
+                <SubmissionPace sample={data.queue} remaining={data.queue.remaining} />
+              )}
+            </div>
             <QueueRate queue={data.queue} />
           </div>
           <p className={muted}>

@@ -11,8 +11,9 @@ import {
 } from "../../lib/outbound";
 import { unsubscribeUrl } from "../../routes/newsletter-unsubscribe";
 import { mailboxAuth, mailboxId, type MailboxCredentials } from "../identity";
+import { relayWorkspace } from "../sending-settings";
 import { campaignContent, contactEmail } from "./service";
-import { activeCampaign, inQueue, sendInterval } from "./queue";
+import { activeCampaign, inQueue, retryTime, sendInterval } from "./queue";
 
 const {
   newsletterList: lists,
@@ -61,6 +62,10 @@ function claim(now: number) {
             inQueue(now),
             lte(campaigns.nextAt, now),
             or(isNull(pacing.nextAt), lte(pacing.nextAt, now)),
+            sql`not exists (
+              select 1 from newsletter_pacing hold
+              where hold.owner = ${campaigns.workspace} and hold.next_at > ${now}
+            )`,
             // Reserve at most one of the shared worker slots per mailbox.
             sql`not exists (
             select 1 from newsletter_campaign busy
@@ -145,7 +150,7 @@ export async function runNewsletterPass(now = Date.now()) {
   let receipt: string | null = null;
   let issue: string | null = null;
   let delay = sendInterval;
-  let cooldown: number | undefined;
+  let throttle: SendingThrottled | undefined;
   let refused = false;
   try {
     if (!campaign.credentials || !campaign.origin)
@@ -172,15 +177,23 @@ export async function runNewsletterPass(now = Date.now()) {
       },
       {
         campaignId: id,
+        workspace: campaign.workspace,
         listId: "list-" + list.id + "." + domain,
         unsubscribeUrl: url,
-        stillSubscribed: () =>
-          subscribed() &&
-          !!db
+        beforeSubmit: () => {
+          const active = db
             .select({ id: campaigns.id })
             .from(campaigns)
             .where(and(claimed, activeCampaign()))
-            .get(),
+            .get();
+          if (!active || !subscribed()) throw new SendRejected("Newsletter delivery stopped.");
+          if (relayWorkspace(mailbox.email) !== campaign.workspace)
+            throw new SendRejected("The sending workspace changed. Create a new campaign.");
+          // A sibling mailbox may have received a 429 during IMAP authentication.
+          const at = Math.max(now, Date.now());
+          const retryAt = retryTime(list.owner, at, campaign.workspace);
+          if (retryAt) throw new SendingThrottled("Sending is rate limited.", retryAt - at);
+        },
       },
     );
     if (!("receipt" in result) || !result.receipt) throw new Error("Missing submission receipt");
@@ -188,10 +201,10 @@ export async function runNewsletterPass(now = Date.now()) {
     receipt = result.receipt;
   } catch (error) {
     refused = error instanceof SendRejected && !delivery.attempts;
-    if (error instanceof SendingThrottled) cooldown = Math.max(sendInterval, error.retryAfterMs);
+    if (error instanceof SendingThrottled) throttle = error;
     if (!subscribed()) state = refused ? "skipped" : "unconfirmed";
     else if (error instanceof RecipientRejected) state = "rejected";
-    else if (error instanceof SendRejected) issue = cooldown ? null : error.message;
+    else if (error instanceof SendRejected) issue = throttle ? null : error.message;
     else if (delivery.attempts >= 2)
       issue = "Submission could not be confirmed. Check the connection before resuming.";
     else delay = 15_000 * (delivery.attempts + 1);
@@ -203,13 +216,25 @@ export async function runNewsletterPass(now = Date.now()) {
     // resumed after a 429. A transient individual retry only delays its own job.
     const end = Math.max(now, Date.now());
     const gate = {
-      nextAt: cooldown ? end + cooldown : now + sendInterval,
-      throttled: cooldown !== undefined,
+      nextAt: throttle ? end + Math.max(sendInterval, throttle.retryAfterMs) : now + sendInterval,
+      throttled: !!throttle,
     };
     tx.insert(pacing)
       .values({ owner: list.owner, ...gate })
       .onConflictDoUpdate({ target: pacing.owner, set: gate })
       .run();
+    if (throttle?.scope === "workspace" && campaign.workspace && throttle.retryAfterMs > 0) {
+      // Two mailboxes can already be in flight. A late response must never
+      // shorten the provider delay or turn a local mailbox limit into a tenant hold.
+      const nextAt = end + throttle.retryAfterMs;
+      tx.insert(pacing)
+        .values({ owner: campaign.workspace, nextAt, throttled: true })
+        .onConflictDoUpdate({
+          target: pacing.owner,
+          set: { nextAt: sql`max(${pacing.nextAt}, ${nextAt})`, throttled: true },
+        })
+        .run();
+    }
     const stopped = current.state === "paused" || current.state === "cancelled";
     if (current.state === "cancelled" && state === "pending" && !refused) state = "unconfirmed";
     // An explicit refusal has no uncertain handoff. Retrying a lost acknowledgement must reuse the original key.

@@ -1,5 +1,5 @@
 import { Analytics, type Result } from "./analytics";
-import { CampaignProgress, pendingCount, QueueRate } from "./progress";
+import { CampaignProgress, pendingCount, QueueRate, SubmissionPace } from "./progress";
 import { useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import {
@@ -245,7 +245,11 @@ export function Details({
             {(campaign.queued || state === "sending") && (
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground">
                 <span className="tabular-nums text-foreground">{format(left)} remaining</span>
-                <QueueRate queue={campaign.queue} />
+                {campaign.queue.retryAt ? (
+                  <QueueRate queue={campaign.queue} />
+                ) : (
+                  <SubmissionPace sample={campaign} remaining={left} />
+                )}
               </div>
             )}
           </div>

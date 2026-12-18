@@ -77,6 +77,25 @@ export function CampaignProgress({
   );
 }
 
+type Pace = Pick<Overview["queue"], "submittedLastMinute" | "fullMinute">;
+
+// Count the last full minute before extrapolating. Never present the configured
+// ceiling as a measured rate, or a countdown when the provider has stopped us.
+export function SubmissionPace({ sample, remaining }: { sample: Pace; remaining: number }) {
+  const n = sample.submittedLastMinute;
+  const minutes = sample.fullMinute && n && remaining ? Math.ceil(remaining / n) : 0;
+  const hours = Math.floor(minutes / 60);
+  const duration = [hours && format(hours) + "h", minutes % 60 && format(minutes % 60) + "m"]
+    .filter(Boolean)
+    .join(" ");
+  return (
+    <span className="tabular-nums text-muted-foreground">
+      {format(n)} submitted in the last minute
+      {minutes > 0 && <span> · About {duration} left</span>}
+    </span>
+  );
+}
+
 export function QueueRate({ queue }: { queue: Overview["queue"] }) {
   if (queue.retryAt && queue.campaigns) {
     const time = new Date(queue.retryAt);

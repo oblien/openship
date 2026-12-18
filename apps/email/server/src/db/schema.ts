@@ -47,6 +47,7 @@ export const newsletterMember = sqliteTable('newsletter_member', {
 export const newsletterCampaign = sqliteTable('newsletter_campaign', {
   id: text('id').primaryKey(),
   listId: text('list_id').notNull().references(() => newsletterList.id),
+  workspace: text('workspace'),
   content: blob('content', { mode: 'buffer' }).notNull(),
   state: text('state', { enum: ['draft', 'scheduled', 'sending', 'paused', 'completed', 'cancelled'] }).notNull(),
   revision: integer('revision').notNull().default(1),
@@ -61,6 +62,7 @@ export const newsletterCampaign = sqliteTable('newsletter_campaign', {
 }, t => [
   index('newsletter_history').on(t.listId, t.createdAt),
   index('newsletter_due').on(t.nextAt),
+  index('newsletter_workspace').on(t.workspace, t.state),
   index('newsletter_in_flight').on(t.listId, t.nextAt).where(sql`${t.lease} is not null`),
 ]);
 
@@ -82,6 +84,7 @@ export const newsletterDelivery = sqliteTable('newsletter_delivery', {
 }, t => [
   primaryKey({ columns: [t.campaignId, t.memberId] }),
   index('newsletter_pending').on(t.campaignId, t.state),
+  index('newsletter_recent').on(t.updatedAt, t.campaignId).where(sql`${t.state} = 'submitted'`),
 ]);
 
 export const session = sqliteTable(

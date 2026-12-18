@@ -45,6 +45,11 @@ const setup = () => {
   );
   return { auth, native, api };
 };
+const limits = {
+  NEWSLETTER_MAX_CONTACTS: env.NEWSLETTER_MAX_CONTACTS,
+  NEWSLETTER_MAX_CAMPAIGNS: env.NEWSLETTER_MAX_CAMPAIGNS,
+  NEWSLETTER_MAX_PENDING: env.NEWSLETTER_MAX_PENDING,
+};
 let mock: ReturnType<typeof setup>;
 beforeEach(() => {
   env.DEFAULT_IMAP_HOST = mailbox.imapHost;
@@ -54,6 +59,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   setSystemTime();
+  Object.assign(env, limits);
   for (const spy of Object.values(mock)) spy.mockRestore();
   env.DEFAULT_IMAP_HOST = previous.host;
   env.DEFAULT_IMAP_PORT = previous.port;
@@ -552,6 +558,220 @@ function audience(owner: typeof mailbox, n = 1) {
   return id;
 }
 
+function hostedDomain(domain: string, workspace: string) {
+  configureSending(
+    domain,
+    JSON.stringify({ apiOrigin: "https://api.openship.io", namespace: workspace }),
+    "opsh_pat_example",
+    "fixture",
+  );
+}
+
+test("a directory import rolls back at the limit while an existing contact can still join another group", () => {
+  env.NEWSLETTER_MAX_CONTACTS = 2;
+  const listId = audience(mailbox);
+  expect(() =>
+    addMembers(mailbox, {
+      listId,
+      emails: ["new@example.org", "extra@example.org"],
+      consent: true,
+    }),
+  ).toThrow(/subscriber limit/);
+  expect(overview(mailbox, { offset: 0 }).directory.active).toBe(1);
+  expect(overview(mailbox, { offset: 0 }).lists[0]!.active).toBe(1);
+  addMembers(mailbox, { listId, emails: ["new@example.org"], consent: true });
+  const second = createList(mailbox, { name: "Customers" }).id;
+  expect(
+    addMembers(mailbox, { listId: second, emails: ["new@example.org"], consent: true }).added,
+  ).toBe(1);
+  expect(overview(mailbox, { offset: 0 }).directory.active).toBe(2);
+  expect(audience(other, 2)).toBeTruthy();
+});
+
+test("scheduled and paused campaigns hold workspace capacity atomically, without exposing sibling queues", async () => {
+  env.NEWSLETTER_MAX_CAMPAIGNS = 2;
+  env.NEWSLETTER_MAX_PENDING = 2;
+  const sibling = { ...other, email: "other@daily.example" };
+  const separate = { ...other, email: "other@elsewhere.example" };
+  hostedDomain("paper.example", "paper");
+  hostedDomain("daily.example", "paper");
+  hostedDomain("elsewhere.example", "another");
+  const at = Date.now() + 60_000;
+  const first = schedule(mailbox, audience(mailbox, 2), at, 2);
+  const details = () => campaignDetails(mailbox, { id: first, offset: 0 });
+  const list = audience(sibling);
+  const saved = saveDraft(sibling, { listId: list, subject: "More", body: "News" });
+  const send = () =>
+    changeCampaign(
+      sibling,
+      {
+        ...saved,
+        action: "send",
+        expectedAudience: { active: 1, unsubscribed: 0 },
+        scheduledAt: new Date(at + 10_000).toISOString(),
+      },
+      origin,
+    );
+  expect(() => send()).toThrow(/queue capacity/);
+  expect(campaignDetails(sibling, { id: saved.id, offset: 0 })).toMatchObject({
+    state: "draft",
+    total: 0,
+  });
+  changeCampaign(mailbox, { id: first, revision: details().revision, action: "pause" }, origin);
+  expect(() => send()).toThrow(/queue capacity/);
+  schedule(separate, audience(separate, 2), at + 30_000, 2);
+  changeCampaign(
+    mailbox,
+    {
+      id: first,
+      revision: details().revision,
+      action: "resume",
+      scheduledAt: new Date(at).toISOString(),
+    },
+    origin,
+  );
+  setSystemTime(at);
+  expect(overview(sibling, { offset: 0 }).queue.remaining).toBe(0);
+  await runNewsletterPass();
+  send();
+  expect(() => schedule(sibling, list, at + 20_000)).toThrow(/Campaign limit/);
+  expect(details().queue).toMatchObject({ remaining: 1, submittedLastMinute: 1 });
+  expect(overview(sibling, { offset: 0 }).queue.submittedLastMinute).toBe(0);
+  changeCampaign(mailbox, { id: first, revision: details().revision, action: "cancel" }, origin);
+  expect(() => schedule(sibling, list, at + 20_000)).not.toThrow();
+});
+
+test("a throttle holds only the configured workspace and survives a second sender starting a campaign", async () => {
+  hostedDomain("paper.example", "paper");
+  hostedDomain("other.example", "another");
+  const separate = { ...other, email: "other@other.example" };
+  const at = Date.now() + 60_000;
+  schedule(mailbox, audience(mailbox), at);
+  setSystemTime(at);
+  mock.api.mockResolvedValueOnce(
+    Response.json(
+      { code: "mail_throttled" },
+      {
+        status: 429,
+        headers: { "Retry-After": "45" },
+      },
+    ),
+  );
+  await runNewsletterPass();
+  schedule(other, audience(other), at + 2_000);
+  schedule(separate, audience(separate), at + 3_000);
+  setSystemTime(at + 10_000);
+  await runNewsletterPass();
+  await runNewsletterPass();
+  expect(overview(other, { offset: 0 }).queue).toMatchObject({
+    remaining: 1,
+    retryAt: at + 45_000,
+  });
+  expect(overview(separate, { offset: 0 }).queue).toMatchObject({ remaining: 0, retryAt: null });
+  expect(mock.api).toHaveBeenCalledTimes(2);
+  setSystemTime(at + 45_000);
+  await runNewsletterPass();
+  expect(mock.api).toHaveBeenCalledTimes(3);
+});
+
+test("a sibling throttle during IMAP authentication prevents the second API submission", async () => {
+  hostedDomain("paper.example", "paper");
+  const at = Date.now() + 60_000;
+  schedule(mailbox, audience(mailbox), at);
+  schedule(other, audience(other), at);
+  setSystemTime(at);
+  mock.api.mockResolvedValueOnce(
+    Response.json(
+      { code: "mail_throttled" },
+      {
+        status: 429,
+        headers: { "Retry-After": "45" },
+      },
+    ),
+  );
+  mock.auth.mockImplementationOnce(async () => {
+    await runNewsletterPass();
+  });
+  await runNewsletterPass();
+  expect(mock.api).toHaveBeenCalledTimes(1);
+  for (const owner of [mailbox, other]) {
+    expect(overview(owner, { offset: 0 }).queue).toMatchObject({
+      remaining: 1,
+      retryAt: at + 45_000,
+      submittedLastMinute: 0,
+    });
+  }
+});
+
+test("quota exhaustion pauses for review and never becomes a throttle retry", async () => {
+  const { send, details } = draft();
+  send();
+  mock.api.mockResolvedValueOnce(
+    Response.json(
+      { code: "mail_quota_exhausted" },
+      {
+        status: 429,
+        headers: { "Retry-After": "3" },
+      },
+    ),
+  );
+  const at = details().scheduledAt!;
+  await runNewsletterPass(at);
+  await runNewsletterPass(at + 60_000);
+  expect(details()).toMatchObject({ state: "paused", submitted: 0, queue: { retryAt: null } });
+  expect(mock.api).toHaveBeenCalledTimes(1);
+});
+
+test("a changed sending workspace cannot inherit a scheduled campaign", async () => {
+  hostedDomain("paper.example", "first");
+  const { send, details, saved } = draft();
+  send();
+  hostedDomain("paper.example", "second");
+  await runNewsletterPass(details().scheduledAt!);
+  expect(details()).toMatchObject({ state: "paused", submitted: 0 });
+  expect(() =>
+    changeCampaign(
+      mailbox,
+      {
+        id: saved.id,
+        revision: details().revision,
+        action: "resume",
+      },
+      origin,
+    ),
+  ).toThrow(/workspace changed/);
+  expect(mock.api).not.toHaveBeenCalled();
+});
+
+test("rolling throughput counts confirmed handoffs once and expires exactly at the minute boundary", async () => {
+  const { send, details } = draft();
+  send();
+  const at = details().scheduledAt!;
+  mock.api.mockRejectedValueOnce(new Error("timeout"));
+  setSystemTime(at);
+  await runNewsletterPass();
+  expect(details().submittedLastMinute).toBe(0);
+  setSystemTime(at + 15_000);
+  await runNewsletterPass();
+  expect(details().submittedLastMinute).toBe(1);
+  mock.api.mockResolvedValueOnce(
+    Response.json({ id: "refused", state: "suppressed" }, { status: 202 }),
+  );
+  setSystemTime(at + 18_000);
+  await runNewsletterPass();
+  expect(details()).toMatchObject({
+    submitted: 1,
+    rejected: 1,
+    submittedLastMinute: 1,
+    fullMinute: false,
+  });
+  setSystemTime(at + 74_999);
+  expect(details().queue.submittedLastMinute).toBe(1);
+  setSystemTime(at + 75_000);
+  expect(details()).toMatchObject({ submittedLastMinute: 0, fullMinute: true });
+  expect(details().queue.submittedLastMinute).toBe(0);
+});
+
 test("three simultaneous campaigns rotate through one mailbox budget, including turns at the minute boundary", async () => {
   const owner = { ...mailbox, email: "rotate@paper.example" };
   const list = audience(owner, 10);
@@ -578,6 +798,9 @@ test("three simultaneous campaigns rotate through one mailbox budget, including 
     mailboxPerMinute: 30,
   });
   expect(queue().campaigns.map((c) => c.submitted)).toEqual([8, 8, 8]);
+  expect(queue().queue.submittedLastMinute).toBe(24);
+  for (const id of ids)
+    expect(campaignDetails(owner, { id, offset: 0 }).submittedLastMinute).toBe(8);
   const auth = mailboxAuth(owner);
   const regular = () =>
     deliverMailboxMessage(auth.smtp, auth.imap, {

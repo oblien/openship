@@ -1,8 +1,15 @@
-import { and, count, eq, inArray, lte, sql } from "drizzle-orm";
-import { db, schema } from "../../db";
+import { TRPCError } from "@trpc/server";
+import { and, count, eq, exists, gt, inArray, lte, max, min, sql, type SQL } from "drizzle-orm";
+import { db, schema, type DB } from "../../db";
+import { env } from "../../env";
 import { mailboxSendsPerMinute } from "../../lib/outbound";
 
-const { newsletterCampaign: campaigns, newsletterList: lists, newsletterPacing: pacing } = schema;
+const {
+  newsletterCampaign: campaigns,
+  newsletterList: lists,
+  newsletterDelivery: deliveries,
+  newsletterPacing: pacing,
+} = schema;
 
 // Keep a fifth of the managed mailbox rate available for regular mail.
 const perMinute = Math.floor(mailboxSendsPerMinute * 0.8);
@@ -12,12 +19,12 @@ export const activeCampaign = () => inArray(campaigns.state, ["scheduled", "send
 // A delayed retry stays in the queue. Future schedules join only at their send time.
 export const inQueue = (now: number) => and(activeCampaign(), lte(campaigns.scheduledAt, now));
 
-export function queueStatus(owner: string, now: number) {
-  const gate = db.select().from(pacing).where(eq(pacing.owner, owner)).get();
-  // Count the pending ranges in newsletter_pending, including campaigns off this page.
-  const summary = db
+function volume(reader: Pick<DB, "select">, filter: SQL | undefined) {
+  // Count indexed pending ranges across all pages without materializing audiences.
+  return reader
     .select({
       campaigns: count(),
+      oldest: min(campaigns.scheduledAt),
       remaining: sql<number>`coalesce(sum((
         select count(*) from newsletter_delivery
         where campaign_id = ${campaigns.id} and state = 'pending'
@@ -25,12 +32,85 @@ export function queueStatus(owner: string, now: number) {
     })
     .from(campaigns)
     .innerJoin(lists, eq(lists.id, campaigns.listId))
-    .where(and(eq(lists.owner, owner), inQueue(now)))
+    .where(filter)
     .get()!;
+}
+
+// Called under the same immediate transaction as the audience snapshot. Pausing
+// keeps the reservation. Resuming never reserves a second copy of the audience.
+export function checkQueueCapacity(
+  tx: Pick<DB, "select">,
+  owner: string,
+  workspace: string | null,
+  recipients: number,
+) {
+  const held = volume(
+    tx,
+    and(
+      workspace ? eq(campaigns.workspace, workspace) : eq(lists.owner, owner),
+      inArray(campaigns.state, ["scheduled", "sending", "paused"]),
+    ),
+  );
+  if (held.campaigns >= env.NEWSLETTER_MAX_CAMPAIGNS)
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: "Campaign limit reached. Finish or cancel a campaign before scheduling another.",
+    });
+  if (recipients > env.NEWSLETTER_MAX_PENDING - held.remaining)
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message:
+        "This audience exceeds the available queue capacity. Choose a smaller group or wait for other campaigns to finish.",
+    });
+}
+
+// The predicate matches the partial index. Skips, retries, and later opt-outs
+// never increase the measured rate.
+export const recentSubmission = (now: number) =>
+  and(
+    sql`${deliveries.state} = 'submitted'`,
+    gt(deliveries.updatedAt, now - 60_000),
+    lte(deliveries.updatedAt, now),
+  );
+
+function submittedLastMinute(owner: string, now: number) {
+  // Start with the last minute of handoffs. A normal join lets SQLite start
+  // with every historical delivery for this owner on each refresh.
+  const owned = db
+    .select({ id: campaigns.id })
+    .from(campaigns)
+    .innerJoin(lists, eq(lists.id, campaigns.listId))
+    .where(and(eq(campaigns.id, deliveries.campaignId), eq(lists.owner, owner)));
+  return db
+    .select({ n: count() })
+    .from(deliveries)
+    .where(and(recentSubmission(now), exists(owned)))
+    .get()!.n;
+}
+
+export function retryTime(owner: string, now: number, workspace: string | null) {
+  const { retryAt } = db
+    .select({ retryAt: max(pacing.nextAt) })
+    .from(pacing)
+    .where(
+      and(
+        inArray(pacing.owner, workspace ? [owner, workspace] : [owner]),
+        eq(pacing.throttled, true),
+        gt(pacing.nextAt, now),
+      ),
+    )
+    .get()!;
+  return retryAt;
+}
+
+export function queueStatus(owner: string, now: number, workspace: string | null) {
+  const { oldest, ...summary } = volume(db, and(eq(lists.owner, owner), inQueue(now)));
   return {
     ...summary,
     perMinute,
     mailboxPerMinute: mailboxSendsPerMinute,
-    retryAt: gate?.throttled && gate.nextAt > now ? gate.nextAt : null,
+    retryAt: retryTime(owner, now, workspace),
+    submittedLastMinute: submittedLastMinute(owner, now),
+    fullMinute: oldest !== null && oldest <= now - 60_000,
   };
 }

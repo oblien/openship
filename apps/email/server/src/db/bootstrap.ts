@@ -41,7 +41,7 @@ const STATEMENTS = [
     id TEXT PRIMARY KEY, list_id TEXT NOT NULL REFERENCES newsletter_list(id), content BLOB NOT NULL,
     state TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1, created_at INTEGER NOT NULL,
     scheduled_at INTEGER, finished_at INTEGER, next_at INTEGER, lease TEXT,
-    origin TEXT, credentials BLOB, issue TEXT
+    origin TEXT, credentials BLOB, issue TEXT, workspace TEXT
   )`,
   `CREATE INDEX IF NOT EXISTS newsletter_history ON newsletter_campaign(list_id, created_at)`,
   `CREATE INDEX IF NOT EXISTS newsletter_due ON newsletter_campaign(next_at)`,
@@ -56,6 +56,7 @@ const STATEMENTS = [
     PRIMARY KEY (campaign_id, member_id)
   )`,
   `CREATE INDEX IF NOT EXISTS newsletter_pending ON newsletter_delivery(campaign_id, state)`,
+  `CREATE INDEX IF NOT EXISTS newsletter_recent ON newsletter_delivery(updated_at, campaign_id) WHERE state='submitted'`,
   `CREATE TABLE IF NOT EXISTS mail_notification_authorization (
     session_id TEXT NOT NULL REFERENCES session(id) ON DELETE CASCADE,
     provider TEXT NOT NULL, state_hash TEXT NOT NULL, phase TEXT NOT NULL,
@@ -159,6 +160,9 @@ export function bootstrapSchema(sqlite: Database): void {
   for (const sql of STATEMENTS) {
     sqlite.exec(sql);
   }
+  const campaigns = sqlite.query<{ name: string }, []>('PRAGMA table_info(newsletter_campaign)').all();
+  if (!campaigns.some(f => f.name === 'workspace')) sqlite.exec('ALTER TABLE newsletter_campaign ADD COLUMN workspace TEXT');
+  sqlite.exec('CREATE INDEX IF NOT EXISTS newsletter_workspace ON newsletter_campaign(workspace, state)');
   const fields = sqlite.query<{ name: string }, []>('PRAGMA table_info(mail_grant)').all();
   if (!fields.some(f => f.name === 'last_used_at')) sqlite.exec('ALTER TABLE mail_grant ADD COLUMN last_used_at INTEGER');
   if (!fields.some(f => f.name === 'oauth')) sqlite.exec('ALTER TABLE mail_grant ADD COLUMN oauth TEXT');

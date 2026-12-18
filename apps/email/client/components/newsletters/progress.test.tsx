@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { CampaignProgress, QueueRate, pendingCount, percentage } from "./progress";
+import { CampaignProgress, QueueRate, SubmissionPace, pendingCount, percentage } from "./progress";
 
 const counts = {
   total: 100,
@@ -34,9 +34,24 @@ describe("newsletter progress", () => {
     expect(html).toContain("61 submitted");
   });
 
+  test("estimates from observed submissions only after a minute and hides a stalled estimate", () => {
+    const pace = (remaining: number, submittedLastMinute: number, fullMinute = true) =>
+      renderToStaticMarkup(
+        <SubmissionPace remaining={remaining} sample={{ submittedLastMinute, fullMinute }} />,
+      );
+    expect(pace(125, 18)).toContain("18 submitted in the last minute");
+    expect(pace(125, 18)).toContain("About 7m left");
+    expect(pace(600, 10)).toContain("About 1h left");
+    expect(pace(605, 10)).toContain("About 1h 1m left");
+    for (const result of [pace(5, 1, false), pace(0, 10), pace(15, 0)])
+      expect(result).not.toContain("About");
+  });
+
   test("shows the mailbox rate once across campaigns and the server retry time during a hold", () => {
     const queue = {
       campaigns: 2,
+      submittedLastMinute: 18,
+      fullMinute: true,
       remaining: 125,
       perMinute: 24,
       mailboxPerMinute: 30,
