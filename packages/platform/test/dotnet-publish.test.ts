@@ -1,10 +1,10 @@
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { zipSync, strToU8, type Zippable } from "fflate";
 import { extract } from "tar";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { preparePublish } from "../src/dotnet-publish";
+import { preparePublish, retainPublish } from "../src/dotnet-publish";
 
 let dir: string;
 beforeEach(async () => {
@@ -108,3 +108,39 @@ it("keeps an interrupted session retryable and scans only the validated Docker i
     deleteFolderSession(session.id);
   }
 }, 30_000);
+
+it.each(["rejected", "queued", "referenced", "unknown"])(
+  "only reclaims a fresh publish after confirmed rejection (%s)",
+  async outcome => {
+    const { admitPublish, verifyPublish } = await import("../src/dotnet-publish");
+    const { readdir } = await import("node:fs/promises");
+    const info = await prepare(app());
+    const staging = join(dir, "context");
+    await writeFile(join(staging, "publish.zip"), await readFile(join(dir, "app.zip")));
+    const prior = await retainPublish(dir, "project", staging, info);
+    const failure = new Error("queue failed");
+    let path = "";
+    const referenced = vi.fn(async () => {
+      if (outcome === "unknown") throw new Error("lookup failed");
+      return outcome === "referenced";
+    });
+    const admission = admitPublish({
+      root: dir, projectId: "project", staging, app: info, referenced,
+      queue: async context => {
+        path = context;
+        if (outcome !== "queued") throw failure;
+        return "queued";
+      },
+    });
+    if (outcome === "queued") await expect(admission).resolves.toBe("queued");
+    else await expect(admission).rejects.toBe(failure);
+    expect(referenced).toHaveBeenCalledTimes(outcome === "queued" ? 0 : 1);
+    expect(path).not.toBe(prior);
+    await verifyPublish(prior, info);
+    if (outcome === "rejected") {
+      await expect(readdir(dirname(path))).rejects.toMatchObject({ code: "ENOENT" });
+    } else {
+      await verifyPublish(path, info);
+    }
+  },
+);

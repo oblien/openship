@@ -17,7 +17,7 @@ import { assertProjectRoutingTarget } from "../projects/project-routing-capabili
  * pipeline owns the deploy↔rollback cycle (a deliberate dynamic import).
  */
 
-import { DEFAULT_GIT_PROVIDER, isHostedTarget, managedDestination, managedReleaseTarget, assertRuntimeVersionTarget, getRuntimeVersionPolicy, isManagedReleasePublishing, resolveRuntimeImages } from "@repo/core";
+import { generateId, DEFAULT_GIT_PROVIDER, isHostedTarget, managedDestination, managedReleaseTarget, assertRuntimeVersionTarget, getRuntimeVersionPolicy, isManagedReleasePublishing, resolveRuntimeImages } from "@repo/core";
 import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
 import { assertNotControlPlane } from "@repo/platform/engine/lib/resource-access";
 import { findActiveDeployment } from "@repo/platform/engine/lib/active-deployment";
@@ -94,7 +94,7 @@ import {
 import { ComposeConfigurationError } from "./compose-configuration-error";
 import { homedir } from "node:os";
 import { join as joinPath } from "node:path";
-import { retainPublish, verifyPublish, type PublishedApp } from "../../../dotnet-publish";
+import { admitPublish, verifyPublish, type PublishedApp } from "../../../dotnet-publish";
 import { getFolderSession } from "../projects/folder/session-store";
 import {
   hasMaskedValue,
@@ -1530,10 +1530,25 @@ export async function createQueuedDeployment(opts: Parameters<typeof createQueue
   // Once a queued row exists, apply refuses it via listInFlightByProject, so
   // neither ordering can replace the same container concurrently.
   // Submission only changes DB state; the worker owns shared host admission.
-  return withProjectStateLock(opts.projectId, () => createQueuedDeploymentUnlocked(opts));
+  return withProjectStateLock(opts.projectId, async () => {
+    if (!opts.newPublish) return createQueuedDeploymentUnlocked(opts);
+    const id = opts.routingDnsPlan?.deploymentId ?? generateId("dep");
+    return admitPublish({
+      root: process.env.OPENSHIP_DATA_DIR ?? joinPath(homedir(), ".openship"),
+      projectId: opts.projectId,
+      staging: opts.newPublish.staging,
+      app: opts.newPublish.app,
+      queue: localPath => createQueuedDeploymentUnlocked({
+        ...opts, meta: { ...opts.meta, localPath, publishedApp: opts.newPublish!.app },
+      }, id),
+      referenced: async () => !!(await repos.deployment.findById(id)),
+    });
+  });
 }
 
 async function createQueuedDeploymentUnlocked(opts: {
+  /** Only the initial upload owns a new directory. Replays borrow their original input. */
+  newPublish?: { staging: string; app: PublishedApp };
   /** Explicit domain attachment belongs only to this deployment request. */
   workerChange?: import("@repo/core").WorkerChange;
   hostingDomains?: DeploymentHostingDomain[];
@@ -1586,7 +1601,7 @@ async function createQueuedDeploymentUnlocked(opts: {
   /** Changed-file paths traced for this version (file/root tracing). */
   changedPaths?: string[] | null;
   changedPathsTruncated?: boolean;
-}) {
+}, deploymentId = opts.routingDnsPlan?.deploymentId) {
   // Persist the smart-deploy serviceIds onto the snapshot so the
   // executor can find them without re-resolving from request scope.
   // Historical snapshots are configuration inputs for NEW releases. A worker receipt
@@ -1734,7 +1749,7 @@ async function createQueuedDeploymentUnlocked(opts: {
     // or a queued/building one already exists). Surface the same conflict as the
     // early-rejection path, so automatic admissions can wait for the slot.
     const admission: Parameters<typeof repos.deployment.create> = [{
-      ...(opts.routingDnsPlan && { id: opts.routingDnsPlan.deploymentId }),
+      ...(deploymentId && { id: deploymentId }),
       projectId: opts.projectId,
       organizationId: opts.organizationId,
       branch: opts.branch,
@@ -2442,11 +2457,8 @@ export async function requestBuildAccess(
     if (uploadSession.publishedApp) {
       if (useServicePipeline || serviceMode.primaryApp)
         throw new ValidationError("Publish ZIPs require a single application.");
-      snapshot.publishedApp = uploadSession.publishedApp;
-      snapshot.localPath = await retainPublish(
-        process.env.OPENSHIP_DATA_DIR ?? joinPath(homedir(), ".openship"),
-        project.id, uploadSession.stagingDir!, uploadSession.publishedApp,
-      );
+      // Preflight only needs the staging path. Copy and verify the durable
+      // input under the project lock after all admission checks have passed.
       Object.assign(snapshot, {
         source: "upload", build: "dockerfile", workload: "web", hasServer: true, hasBuild: false,
         startCommand: "", installCommand: "", buildCommand: "", rootDirectory: ".", repoUrl: "",
@@ -2552,6 +2564,9 @@ export async function requestBuildAccess(
   }
 
   const dep = await createQueuedDeployment({
+    ...(uploadSession?.publishedApp && {
+      newPublish: { staging: uploadSession.stagingDir!, app: uploadSession.publishedApp },
+    }),
     hostingDomains,
     workerChange,
     routingDnsPlan,

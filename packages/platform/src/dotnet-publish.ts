@@ -1,3 +1,4 @@
+import { reportCaughtError } from "@repo/core/diagnostics";
 import { createHash } from "node:crypto";
 import { createReadStream, createWriteStream } from "node:fs";
 import { copyFile, mkdtemp, rm, mkdir, readFile, stat, writeFile } from "node:fs/promises";
@@ -161,4 +162,27 @@ export async function verifyPublish(context: string, app: PublishedApp) {
     digest === app.digest && payload === app.payloadDigest && recipe === runtimeDockerfile(app),
     () => { throw new ValidationError("Retained .NET publish artifact is unavailable. Upload the ZIP again."); });
   if (!valid) throw new ValidationError("Retained .NET publish artifact is missing or changed. Upload the ZIP again.");
+}
+
+/** An insert can commit before a later build-session write fails. Only
+ * reclaim our fresh directory when the deployment is known to be absent. */
+export async function admitPublish<T>(input: {
+  root: string;
+  projectId: string;
+  staging: string;
+  app: PublishedApp;
+  queue(context: string): Promise<T>;
+  referenced(): Promise<boolean>;
+}): Promise<T> {
+  const context = await retainPublish(input.root, input.projectId, input.staging, input.app);
+  try {
+    return await input.queue(context);
+  } catch (error) {
+    try {
+      if (!(await input.referenced())) await rm(dirname(context), { recursive: true, force: true });
+    } catch (cleanupError) {
+      reportCaughtError(cleanupError, "platform/dotnet-publish");
+    }
+    throw error;
+  }
 }
