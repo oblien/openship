@@ -33,6 +33,8 @@ Sending requires the configured IMAP host, mailbox sending through the OpenShip 
 
 Grant **View campaigns and subscribers** (`mail:newsletters`) for read-only MCP access. `mail_list_newsletters` lists campaigns and mailing lists, `mail_get_newsletter` includes recipient outcomes, and `mail_list_subscribers` accepts optional group ID (`listId`), status and exact email filters. Use offsets in steps of 25. The scope includes email addresses. Campaign editing and confirmation stay in webmail.
 
+Hosted webmail rechecks the mailbox with the configured IMAP server on every MCP newsletter read. Disabling the mailbox stops access through an existing grant. If you plan to give a deleted address to a different person, first retire the previous owner's webmail records, grants and scheduled jobs. Recreating the same address on the same backend can reconnect the new owner to the old data. See the [shared mail review](./SHARED-MAIL-REVIEW.md).
+
 ## Connecting an external agent
 
 Shared, dedicated and self-hosted users can connect external agents in **Settings → AI & agents**. The **Connect via MCP** action on shared mailboxes opens the same setup. Select a client for its setup instructions. Check the client callback and the mailbox before approving browser access. Read is the only permission selected by default when requested. Each additional permission requires explicit consent.
