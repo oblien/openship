@@ -3,7 +3,11 @@ import { Oblien, cloudWorkspaceCreationFailure } from "./oblien";
 afterEach(() => vi.unstubAllGlobals());
 describe("Oblien SDK transport", () => {
   it("retries one throttled mail send with exactly the same request and key", async () => {
-    const message = { from: "hello@example.org", to: ["user@example.org"], subject: "Test", text: "Message" };
+    const message = {
+      from: "hello@example.org", to: ["user@example.org"], subject: "Test", text: "Message",
+      category: "marketing" as const, unsubscribeUrl: "https://example.org/u?t=a%2Bb",
+      listId: "news.example.org", metadata: { campaign: "release-7" },
+    };
     const original = JSON.stringify(message);
     const fetcher = vi.fn<typeof fetch>()
       .mockImplementationOnce(async () => {
@@ -64,6 +68,21 @@ describe("Oblien SDK transport", () => {
     await expect(client.mail.messages.send("tenant-a", {
       from: "hello@example.org", to: ["user@example.org"], subject: "Test", text: "Message",
     }, { idempotencyKey: "same-message" })).rejects.toThrow();
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+  it.each([
+    [2, undefined, 2], [1, "7", 7], [-5, undefined, undefined], [2.5, undefined, undefined],
+    ["1", undefined, undefined], [86_401, undefined, undefined],
+  ] as const)("keeps only a valid mail retry delay (%s, %s)", async (retryAfter, header, expected) => {
+    const fetcher = vi.fn(async () => Response.json({
+      code: "mail_throttled", details: { retryAfter, scope: "private" },
+    }, { status: 429, headers: header ? { "Retry-After": header } : undefined }));
+    vi.stubGlobal("fetch", fetcher);
+    const error = await new Oblien({ token: "test" }).mail.messages.send("tenant-a", {
+      from: "news@example.org", to: ["user@example.org"], subject: "Test", text: "Message",
+    }, { idempotencyKey: "same-message" }).catch(error => error);
+    expect(error.code).toBe("mail_throttled");
+    expect(error.details).toEqual(expected ? { retryAfterSeconds: expected } : undefined);
     expect(fetcher).toHaveBeenCalledTimes(1);
   });
   it("stops during backoff when the caller aborts", async () => {

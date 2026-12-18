@@ -45,6 +45,10 @@ HTTP 202 returns a receipt such as `{"id":"msg_…","state":"queued","reason":nu
 | `to` | Yes | Array of email addresses |
 | `cc`, `bcc` | No | Arrays of email addresses |
 | `replyTo` | No | Array of up to 50 email addresses |
+| `category` | No | Defaults to `transactional`. Use `marketing` for mailing lists |
+| `unsubscribeUrl` | For marketing | Personal HTTPS endpoint, up to 868 printable ASCII characters. Supplying it implies `marketing` |
+| `listId` | No | Stable list identifier under the exact sending domain, such as `weekly.notify.example.com` for `news@notify.example.com` |
+| `metadata` | No | One to eight private string pairs for matching receipts to your records |
 | `attachments` | No | Up to 10 files, including inline images |
 | `inReplyTo` | No | Parent email’s Message-ID, including angle brackets |
 | `references` | No | Up to 32 Message-IDs in order, up to 986 characters joined with spaces |
@@ -52,7 +56,33 @@ HTTP 202 returns a receipt such as `{"id":"msg_…","state":"queued","reason":nu
 | `text`, `html` | At least one | Up to 250,000 characters each |
 | `idempotencyKey` | Yes | 1–128 characters: letters, digits, `_` and `-` |
 
-`to`, `cc` and `bcc` together hold 1 to 50 recipients. The API doesn't accept custom headers, tags or metadata, scheduled sending, templates, or several messages in one request.
+`to`, `cc` and `bcc` together hold 1 to 50 recipients for transactional mail and exactly one for marketing. The API doesn't accept arbitrary headers, scheduled sending, templates or several messages in one request.
+
+Receipts may include the message category and your metadata. Workspace billing admins can also see these fields through `GET /api/mail/sending/messages/:id`. Use opaque IDs. Keep personal data, secrets and unsubscribe tokens out of metadata. Keys start with a letter and accept up to 48 ASCII letters, digits, underscores or hyphens. The names `constructor` and `prototype` are reserved. Values accept 1–128 of those characters plus periods and colons.
+
+### One-click unsubscribe
+
+Contact OpenShip support to request marketing access for your workspace. Once approved, use the Sending API for subscribers who opted in. Webmail, SMTP and ordinary API sends remain transactional. Keep list fields out of password resets, receipts and other transactional messages.
+
+Create a signed, opaque token for one subscriber and one list. In this example, `token` is URL-safe and your app serves both the one-click endpoint and the visible unsubscribe page.
+
+```ts
+await client.mail.send({
+  from: "news@example.com",
+  to: ["alex@example.net"],
+  subject: "December release notes",
+  text: `Read the release notes at https://example.com/releases\nUnsubscribe at https://example.com/preferences/${token}`,
+  category: "marketing",
+  listId: "releases.example.com",
+  unsubscribeUrl: `https://example.com/unsubscribe/${token}`,
+  metadata: { campaign: "release-7", subscriber: "r_123" },
+  idempotencyKey: "release-7-r123",
+});
+```
+
+Use a distinct link for each subscriber and list. Omit credentials, custom ports and fragments. Reuse the exact URL and payload on retries. The mail service adds `List-Unsubscribe` and `List-Unsubscribe-Post` and, when supplied, `List-ID`. The recipient's email provider decides whether to display an unsubscribe button. Always include a visible unsubscribe link in the message.
+
+Your app manages subscriptions. Its [one-click endpoint](https://www.rfc-editor.org/rfc/rfc8058.html) must accept a form POST with `List-Unsubscribe=One-Click` without sign-in, cookies, redirects or confirmation. Accept URL-encoded and multipart forms. Validate the token, remove that subscriber from that list and return a success response even on repeat requests. Check this subscription state before sending again. Keep GET requests read-only because scanners can visit links.
 
 ### Attachments and replies
 
@@ -96,14 +126,17 @@ await client.mail.send({
 | --- | --- | --- |
 | 400 | `MAIL_BODY_REQUIRED` | Neither `text` nor `html` was sent |
 | 400 | `MAIL_RECIPIENT_LIMIT` | Fewer than 1 or more than 50 recipients |
+| 400 | `mail_invalid_list`, `mail_invalid_unsubscribe_url` | Check the category, single recipient, list domain and personal HTTPS link |
 | 400 | `mail_invalid_attachment`, `mail_invalid_thread` | Check file metadata, Base64 content and Message-IDs |
 | 401 | `MAIL_KEY_REQUIRED` | The token isn't a send key |
 | 403 | `MAIL_KEY_SCOPE` | The key can't send, or `from` isn't at the key's domain |
+| 403 | `mail_marketing_disabled`, `mail_marketing_paused` | Contact support about marketing access. Never retry a campaign as transactional mail |
 | 403 | `mail_domain_unverified`, `mail_sender_unauthorized`, `mail_tenant_paused`, `mail_not_found` | Sending is unavailable for this domain |
 | 409 | `mail_idempotency_conflict` | The idempotency key was used for a different message |
 | 409 | `mail_direct_keys_active` | Switch to the OpenShip API relay and revoke direct provider keys and SMTP passwords before using attachments |
 | 413 | Message too large | Reduce the file or request size |
-| 429 | `mail_quota_exhausted`, `mail_throttled` | A sending limit was reached. See [Sending limits](#sending-limits) |
+| 429 | `mail_throttled` | Wait for `Retry-After` seconds when present. Otherwise back off. Retry with the same idempotency key and payload. |
+| 429 | `mail_quota_exhausted` | Pause until allowance is available. See [Sending limits](#sending-limits). |
 | 503 | `MAIL_UNAVAILABLE` | Temporary failure. Retry with the same idempotency key and payload |
 ### When the dashboard test reaches the inbox but an API message goes to spam
 
@@ -605,7 +638,7 @@ Use `--schema` for JSON configuration commands. Mail is a remote, self-hosted fe
 
 | Operation | SDK | REST API |
 | --- | --- | --- |
-| Send text or HTML with optional attachments, inline images and reply headers using a domain-scoped OpenShip API key. The response confirms acceptance for delivery. | `mail.send(input, options?)`<br />Remote client | `POST /api/mail/send`<br />`mail_sender:write` |
+| Send transactional or approved list mail with a domain-scoped OpenShip API key. The response confirms acceptance for delivery. | `mail.send(input, options?)`<br />Remote client | `POST /api/mail/send`<br />`mail_sender:write` |
 | Check managed sending for a hosted mailbox domain. | HTTP only | `GET /api/mail/managed/:serverId/sending/:id`<br />`billing:admin` |
 | Connect the verified sender domain to the mail service. | HTTP only | `POST /api/mail/managed/:serverId/sending/:id`<br />`billing:admin` |
 | Disable API delivery for native submissions on a linked server. | HTTP only | `DELETE /api/mail/managed/:serverId/sending/:id/api-relay`<br />`billing:admin` |

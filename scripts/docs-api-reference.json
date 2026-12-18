@@ -3749,7 +3749,7 @@
     },
     "instance.exposeTunnel": {
       "page": "data-transfer",
-      "description": "Expose this instance via an edge tunnel.",
+      "description": "Hosted Edge Tunnels have been retired (HTTP 410).",
       "route": "POST /api/system/migration/start-tunnel"
     },
     "instance.switchBack": {
@@ -4328,7 +4328,7 @@
     "mail.send": {
       "page": "mail",
       "section": "Managed sending",
-      "description": "Send text or HTML with optional attachments, inline images and reply headers using a domain-scoped OpenShip API key. The response confirms acceptance for delivery.",
+      "description": "Send transactional or approved list mail with a domain-scoped OpenShip API key. The response confirms acceptance for delivery.",
       "route": "POST /api/mail/send"
     },
     "servers.getFirewall": {

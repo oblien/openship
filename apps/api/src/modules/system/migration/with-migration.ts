@@ -4,8 +4,7 @@
  *
  * ─── Why this exists ──────────────────────────────────────────────────
  *
- * Every migration service (migrate-instance, migrate-to-cloud,
- * migrate-to-tunnel, switch-back) has the same
+ * Every migration service has the same
  * surrounding ceremony:
  *
  *   1. acquire the migration lock (compare-and-swap quiesce)
@@ -25,8 +24,8 @@
  *
  * The audit's "invariants, not shape" principle:
  *
- *   The five services each have very different SHAPES — VPS SSH dance,
- *   SaaS HTTP ingest, tunnel provisioning, reverse data pull, raw db
+ *   The services have very different SHAPES — VPS SSH dance,
+ *   SaaS HTTP ingest, reverse data pull, raw db
  *   restore — and trying to abstract their internals into one
  *   "migration engine" would force every path into an awkward fit.
  *
@@ -69,9 +68,7 @@ import type { NewInstanceSettings } from "@repo/db/repos";
  *   forward → "instance.migrated"      (single_user → multi-user target)
  *   reverse → "instance.switched-back" (multi-user target → single_user)
  *
- * Forward includes all three forward paths (A self-hosted, B cloud,
- * C tunneled); reverse handles the corresponding switch-back regardless
- * of which forward path put the instance into its current mode.
+ * Reverse also handles existing records from retired hosted tunnels.
  */
 export type MigrationDirection = "forward" | "reverse";
 
@@ -139,9 +136,7 @@ export interface MigrationInvocation<TInput> {
    */
   direction: MigrationDirection;
   /**
-   * Which physical path this is. Goes into the audit payload — does
-   * NOT need to match the teamMode the body writes (tunneled forward
-   * and tunneled reverse both use "tunneled" here).
+   * The audit records the original migration variant on switch-back.
    */
   variant: MigrationVariant;
   /**

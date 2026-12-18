@@ -1465,6 +1465,42 @@ it("keeps sending records available to a previously configured organization", as
   expect(container.querySelector('input[aria-label="Sender domain"]')).toBeNull();
 });
 
+it("shows plan recipients and workspace rate ceilings separately from monthly send credits", async () => {
+  h.summary.mockResolvedValue({ plan: "solo", service: null, sendingConfigured: true });
+  h.sendingUsage.mockResolvedValue({
+    usedPeriod: 91, reservedPeriod: 22, used24h: 9, reserved24h: 2,
+    policy: { period: 500, daily: 100, burst: 10, marketing: { maxPerSecond: 10, reservedPercent: 20, paused: false } },
+  });
+  await renderView("mailView=sending");
+  const stats = container.querySelector('section[aria-label="Sending activity"]')!;
+  expect(stats.textContent).toContain("9 accepted · 2 pending");
+  expect(stats.textContent).toContain("89");
+  expect(stats.textContent).toContain("10 recipients/s");
+  expect(stats.textContent).toContain("8 recipients/s");
+  expect(container.textContent).toContain("91 accepted · 22 pending");
+  expect(h.sendingUsage).toHaveBeenCalledTimes(1);
+});
+
+it("refreshes pending sends independently and backs off when the plan is idle", async () => {
+  vi.useFakeTimers();
+  try {
+    h.summary.mockResolvedValue({ plan: "solo", service: null, sendingConfigured: true });
+    const policy = { period: 500, daily: 100, burst: 10, marketing: { maxPerSecond: 2, reservedPercent: 20, paused: true } };
+    h.sendingUsage
+      .mockResolvedValueOnce({ usedPeriod: 9, reservedPeriod: 1, used24h: 9, reserved24h: 1, policy })
+      .mockResolvedValue({ usedPeriod: 10, reservedPeriod: 0, used24h: 10, reserved24h: 0, policy });
+    await renderView("mailView=sending");
+    expect(container.textContent).toContain("Paused");
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+    expect(container.textContent).toContain("10 accepted · 0 pending");
+    await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+    expect(h.sendingUsage).toHaveBeenCalledTimes(2);
+    expect(h.sendingKeys).toHaveBeenCalledTimes(1);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it("recovers domain usage, edits its cap, and displays the shared allowance to a read-only user", async () => {
   h.summary.mockResolvedValue({ plan: "solo", service: null, sendingConfigured: true });
   h.sendingDomains.mockResolvedValue({ data: [{ id: "d1", domain: "example.test" }] });
