@@ -24,7 +24,7 @@ export function renderNewsletter(content: NewsletterContent, list: string, unsub
       <div>${escapeHtml(body).replaceAll("\n", "<br>")}</div>
       ${action ? `<a style="display:inline-block;margin-top:24px;border-radius:9px;background:#202123;color:#fff;text-decoration:none;padding:10px 18px;font-size:14px" href="${escapeHtml(action.url)}">${escapeHtml(action.label)}</a>` : ""}
       <p style="font-size:12px;color:#71717a;margin:32px 0 0;border-top:1px solid #e4e4e7;padding-top:18px">
-        You subscribed to ${escapeHtml(list)}. <a style="color:#52525b" href="${escapeHtml(unsubscribeUrl)}">Unsubscribe</a>
+        You subscribed to ${escapeHtml(list)}. <a ses:no-track style="color:#52525b" href="${escapeHtml(unsubscribeUrl)}">Unsubscribe</a>
       </p>
     </div></body></html>`;
   return { text, html };

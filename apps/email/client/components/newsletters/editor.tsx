@@ -1,3 +1,5 @@
+import { MailboxAvatar } from "@/components/ui/avatar";
+import { useActiveConnection } from "@/hooks/use-connections";
 import { useEffect, useState } from "react";
 import { useBeforeUnload, useBlocker } from "react-router";
 import { AudienceDialog } from "./audience";
@@ -92,6 +94,7 @@ export function Editor({
   const trpc = useTRPC();
   const refresh = useRefresh();
   const save = useMutation(trpc.newsletters.save.mutationOptions());
+  const { data: connection } = useActiveConnection();
   const [listId, setList] = useState(draft?.listId || initialList);
   const list = data.lists.find((l) => l.id === listId) ?? data.lists[0];
   const [subject, setSubject] = useState(draft?.subject ?? "");
@@ -130,6 +133,7 @@ export function Editor({
     setSaving(true);
     try {
       const result = await save.mutateAsync({
+        mailboxId: data.mailboxId,
         listId: list.id,
         subject,
         body,
@@ -146,9 +150,11 @@ export function Editor({
     <div className="grid min-w-0 gap-7 lg:grid-cols-[1fr_1fr] lg:gap-10">
       <div className="min-w-0 space-y-5">
         <div className="flex items-center gap-3">
-          <div className="grid size-10 shrink-0 place-content-center rounded-full bg-foreground/[0.06] font-medium uppercase">
-            {data.sender.email[0]}
-          </div>
+          <MailboxAvatar
+            account={data.sender}
+            image={connection?.email === data.sender.email ? connection.picture : undefined}
+            className="size-10 rounded-xl"
+          />
           <div className="min-w-0 text-[13px]">
             <p className="truncate font-medium">{data.sender.name || data.sender.email}</p>
             <p className="truncate text-muted-foreground">
@@ -158,13 +164,13 @@ export function Editor({
         </div>
         <div>
           <div className="mb-2 flex justify-between text-[13px]">
-            <span className="font-medium">Mailing list</span>
+            <span className="font-medium">Subscriber group</span>
             <div className="flex gap-3 text-muted-foreground">
               <button className="hover:text-foreground" onClick={() => setDialog("add")}>
                 Add subscribers
               </button>
               <button className="hover:text-foreground" onClick={() => setDialog("new")}>
-                New list
+                New group
               </button>
             </div>
           </div>
@@ -235,7 +241,7 @@ export function Editor({
           is included in every email.
         </p>
         {!list.active && (
-          <Notice>Add subscribers to this list before sending. You can save a draft now.</Notice>
+          <Notice>Add subscribers to this group before sending. You can save a draft now.</Notice>
         )}
         {data.issue && <Notice>{data.issue}</Notice>}
         {save.error && (
@@ -260,6 +266,7 @@ export function Editor({
       <Preview content={{ subject, body, button: link }} list={list.name} />
       {dialog && (
         <AudienceDialog
+          mailboxId={data.mailboxId}
           key={dialog}
           open={{ type: dialog }}
           list={list}

@@ -19,15 +19,19 @@ The server uses the same mailbox identity and IMAP/SMTP operations for the brows
 
 ## Newsletters
 
-Open **Mail → Newsletters → Subscribers** to create a list. Paste up to 1,000 opted-in addresses per import. Each subscription belongs to one mailbox and list. Importing the same address again skips duplicates and previous opt-outs. **New campaign** opens the newsletter editor with desktop and mobile previews. Choose **Save draft** or **Review send** to send now or schedule for a local time. Regular email stays in the normal composer.
+Open **Mail → Newsletters → Subscribers**. **All groups** lists each person once in this mailbox. A subscriber counts as active if they are in at least one active group. Choose a group to see status within it. Select a subscriber to view their groups, add them to another group with consent, or unsubscribe them from a specific group. Reimporting never reverses an opt-out.
 
-On confirmation, the server saves the audience and the sender. Each subscriber receives a separate marketing message through the OpenShip Mail API. A later import cannot expand the audience. Webmail checks membership again before each submission. **Pause** and **Cancel** stop future submissions. **Submitted** means the API accepted the message for processing. The recipient log shows the submission ID where available. Webmail does not track opens.
+Use **New group** and **Add subscribers** to import up to 1,000 opted-in addresses at a time. Each group is a separate mailing list. **New campaign** opens a separate newsletter editor with desktop and mobile previews. Choose **Save draft** or **Review send** to send now or schedule for a local time. The server stores the selected instant and sends even when the browser is closed.
+
+On confirmation, the server saves the audience and the sender. Each subscriber receives a separate marketing message through the OpenShip Mail API. A later import cannot expand the audience. Webmail checks membership again before each submission. **Pause** and **Cancel** stop future submissions. **Analytics** shows submission outcomes across the full campaign. Select a count to filter individual receipts. **Submitted** means the API accepted the message for processing. **Unsubscribes** counts the first opt-out via that campaign’s signed link. Manual removals, scanner visits and repeated requests do not increase the count. Webmail does not collect opens or clicks. The unsubscribe link opts out of SES link tracking.
+
+Webmail allows one in-flight newsletter request per mailbox and up to four across the installation. Within one minute, each mailbox can perform up to ten bulk operations, including multi-address imports and new campaign confirmations. Pausing and cancelling remain available.
 
 The operator must configure a trusted public HTTPS webmail origin as described below, preserve the Host header, and route public GET and POST requests to `/api/newsletters/unsubscribe/*` without login or a browser challenge. Redact that path in proxy logs. A GET displays confirmation. A signed one-click POST opts out of a single list. Keep the webmail database and `SESSION_ENCRYPTION_KEY` together across upgrades. The key protects stored content, subscriber addresses and job credentials, and authenticates unsubscribe links.
 
 Sending requires the configured IMAP host, mailbox sending through the OpenShip API and marketing access for the sending namespace. The same quotas apply to campaigns. If marketing access is paused, the campaign pauses and explains why. A mailbox owner can resume it after access is restored. Webmail never falls back to SMTP for newsletters.
 
-Grant **View campaigns and subscribers** (`mail:newsletters`) for read-only MCP access. `mail_list_newsletters` lists campaigns and mailing lists, `mail_get_newsletter` includes recipient outcomes, and `mail_list_subscribers` accepts a list ID with optional status and exact email filters. Use offsets in steps of 25. The scope includes email addresses. Campaign editing and confirmation stay in webmail.
+Grant **View campaigns and subscribers** (`mail:newsletters`) for read-only MCP access. `mail_list_newsletters` lists campaigns and mailing lists, `mail_get_newsletter` includes recipient outcomes, and `mail_list_subscribers` accepts optional group ID (`listId`), status and exact email filters. Use offsets in steps of 25. The scope includes email addresses. Campaign editing and confirmation stay in webmail.
 
 ## Connecting an external agent
 

@@ -1,7 +1,10 @@
+import { Analytics, pendingCount, type Result } from "./analytics";
 import { useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import {
   CalendarDays,
+  ChartNoAxesColumn,
+  Mail,
   CheckCircle2,
   Clock,
   PencilLine,
@@ -16,10 +19,10 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/compone
 import { useTRPC } from "@/providers/query-provider";
 import {
   field,
+  refreshIn,
   format,
   muted,
   Notice,
-  Paging,
   Status,
   useRefresh,
   when,
@@ -27,6 +30,10 @@ import {
   type Review,
 } from "./shared";
 import { Preview } from "./editor";
+
+function localDateTime(date: Date) {
+  return new Date(+date - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+}
 
 type Action = "send" | "resume" | "pause" | "cancel" | "discard";
 const titles: Record<Action, string> = {
@@ -51,6 +58,8 @@ export function Details({
   back: () => void;
 }) {
   const trpc = useTRPC();
+  const [result, setResult] = useState<Result>();
+  const [showMessage, setShowMessage] = useState(false);
   const [offset, setOffset] = useState(0);
   const [action, setAction] = useState<Action | undefined>(review ? "send" : undefined);
   const [snapshot, setSnapshot] = useState(review);
@@ -59,10 +68,14 @@ export function Details({
   const refresh = useRefresh();
   const query = useQuery(
     trpc.newsletters.campaign.queryOptions(
-      { id, offset },
+      { mailboxId: data.mailboxId, id, offset, result },
       {
-        refetchInterval: (q) =>
-          ["scheduled", "sending"].includes(q.state.data?.state ?? "") ? 8000 : false,
+        refetchOnWindowFocus: true,
+        refetchInterval: (q) => {
+          const c = q.state.data;
+          if (c?.state === "scheduled") return refreshIn(c.scheduledAt);
+          return c?.state === "sending" ? 8_000 : false;
+        },
       },
     ),
   );
@@ -70,12 +83,11 @@ export function Details({
   if (query.error) return <Notice>{query.error.message}</Notice>;
   if (!query.data) return <p className={muted}>Loading campaign…</p>;
   const campaign = query.data;
-  const { state, list, scheduledAt, finishedAt, total, submitted, rejected, skipped, unconfirmed } =
-    campaign;
+  const { state, list, scheduledAt, finishedAt, unconfirmed } = campaign;
   const audience = data.lists.find((l) => l.id === campaign.listId);
   const active = state === "scheduled" || state === "sending";
   const draft = state === "draft";
-  const left = total - submitted - rejected - skipped - unconfirmed;
+  const left = pendingCount(campaign);
   const confirmSend = action === "send" || action === "resume";
   const changed =
     action === "send" &&
@@ -84,18 +96,25 @@ export function Details({
       snapshot.audience.unsubscribed !== audience.unsubscribed);
   const recipients = action === "send" ? (snapshot?.audience.active ?? 0) : left;
   const scheduledFor = later && time ? new Date(time) : null;
-  const validTime = !later || (scheduledFor && +scheduledFor > Date.now() + 1000);
+  const validTime =
+    !later ||
+    (scheduledFor &&
+      +scheduledFor > Date.now() + 1000 &&
+      +scheduledFor < Date.now() + 366 * 86_400_000 &&
+      localDateTime(scheduledFor) === time);
   function open(next?: Action) {
     if (next === "send" && audience) setSnapshot({ revision: campaign.revision, audience });
     setAction(next);
-    setLater(false);
-    setTime("");
+    const future = next === "resume" && scheduledAt && scheduledAt > Date.now() + 1000;
+    setLater(!!future);
+    setTime(future ? localDateTime(new Date(scheduledAt)) : "");
     change.reset();
   }
   async function confirm() {
-    if (!action || changed) return;
+    if (!action || changed || (confirmSend && !validTime)) return;
     try {
       await change.mutateAsync({
+        mailboxId: data.mailboxId,
         id,
         revision: campaign.revision,
         action,
@@ -123,23 +142,31 @@ export function Details({
   }
   return (
     <>
-      <div className="grid min-w-0 gap-7 lg:grid-cols-2 lg:gap-10">
+      <div className={draft ? "grid min-w-0 gap-7 lg:grid-cols-2 lg:gap-10" : "mb-5"}>
         <section className="min-w-0 py-1">
           <Status state={state} />
           <h2 className="mt-4 break-words text-2xl font-semibold tracking-tight">
             {campaign.subject}
           </h2>
-          <dl className="mt-5 space-y-3 text-[13px]">
+          <dl
+            className={
+              draft
+                ? "mt-5 space-y-3 text-[13px]"
+                : "mt-3 flex flex-wrap gap-x-5 gap-y-1 text-[13px]"
+            }
+          >
             {[
               ["From", campaign.from ?? data.sender.email],
-              ["Mailing list", list],
+              ["Group", list],
               [
                 finishedAt ? "Finished" : scheduledAt ? "Scheduled" : "Created",
                 when(finishedAt ?? scheduledAt ?? campaign.createdAt),
               ],
             ].map(([label, value]) => (
-              <div key={label} className="flex gap-3">
-                <dt className="w-24 shrink-0 text-muted-foreground">{label}</dt>
+              <div key={label} className="flex gap-2">
+                <dt className={(draft ? "w-24 " : "") + "shrink-0 text-muted-foreground"}>
+                  {label}
+                </dt>
                 <dd className="break-all">{value}</dd>
               </div>
             ))}
@@ -152,34 +179,14 @@ export function Details({
               and a private unsubscribe link.
             </p>
           ) : (
-            <div className="my-7">
-              <div className="mb-2 flex items-center justify-between text-[13px]">
-                <strong className="font-medium">
-                  {format(submitted)} of {format(total)} submitted
-                </strong>
-                <span className="text-muted-foreground">
-                  {format(skipped)} skipped · {format(rejected)} rejected
-                </span>
-              </div>
-              <div className="h-1.5 overflow-hidden rounded-full bg-foreground/10">
-                <div
-                  className="h-full rounded-full bg-emerald-500"
-                  style={{ width: (total ? (submitted / total) * 100 : 0) + "%" }}
-                />
-              </div>
-              {unconfirmed > 0 && (
-                <Notice>
-                  {format(unconfirmed)} submissions could not be confirmed. Check the provider log
-                  before resending.
-                </Notice>
-              )}
-              <p className={muted + " mt-3"}>
-                Submitted means the mail provider accepted the message for processing. Inbox
-                delivery can happen later.
-              </p>
-            </div>
+            unconfirmed > 0 && (
+              <Notice>
+                {format(unconfirmed)} submissions could not be confirmed. Check the provider log
+                before resending.
+              </Notice>
+            )
           )}
-          <div className="flex flex-wrap gap-2">
+          <div className="mt-5 flex flex-wrap gap-2">
             {draft && (
               <>
                 <Button disabled={!audience?.active || !!data.issue} onClick={() => open("send")}>
@@ -214,33 +221,43 @@ export function Details({
             )}
           </div>
         </section>
-        <Preview content={campaign} list={list} />
+        {draft && <Preview content={campaign} list={list} />}
       </div>
       {!draft && (
-        <section className="mt-9">
-          <h3 className="mb-3 text-sm font-medium">Recipients · {format(total)}</h3>
-          {campaign.recipients.map((r) => (
-            <div
-              key={r.email}
-              className="flex flex-wrap items-center gap-3 border-t border-border/60 py-3 text-[13px]"
-            >
-              <span className="min-w-0 flex-1 truncate" title={r.email}>
-                {r.email}
-              </span>
-              <span
-                className="hidden max-w-[28%] truncate text-xs text-muted-foreground sm:block"
-                title={r.receipt ?? ""}
-              >
-                {r.receipt}
-              </span>
-              <span className="text-muted-foreground">{r.leftAt && "Unsubscribed"}</span>
-              <span className="capitalize">
-                {r.state === "pending" && state === "cancelled" ? "Cancelled" : r.state}
-              </span>
+        <>
+          <div className="mb-5 flex items-center gap-6 border-b border-border/60 text-sm">
+            {[false, true].map((preview) => {
+              const Icon = preview ? Mail : ChartNoAxesColumn;
+              return (
+                <button
+                  key={String(preview)}
+                  aria-pressed={showMessage === preview}
+                  onClick={() => setShowMessage(preview)}
+                  className="-mb-px flex items-center gap-2 border-b-2 border-transparent pb-3 font-medium text-muted-foreground hover:text-foreground aria-pressed:border-foreground aria-pressed:text-foreground"
+                >
+                  <Icon className="size-4" />
+                  {preview ? "Message" : "Analytics"}
+                </button>
+              );
+            })}
+          </div>
+          {showMessage ? (
+            <div className="mx-auto max-w-2xl">
+              <Preview content={campaign} list={list} />
             </div>
-          ))}
-          <Paging more={campaign.more} offset={offset} onChange={setOffset} />
-        </section>
+          ) : (
+            <Analytics
+              campaign={campaign}
+              offset={offset}
+              setOffset={setOffset}
+              result={result}
+              filter={(v) => {
+                setResult(v);
+                setOffset(0);
+              }}
+            />
+          )}
+        </>
       )}
       <Dialog open={!!action} onOpenChange={(v) => !v && !change.isPending && open()}>
         {action && (
@@ -288,23 +305,50 @@ export function Details({
                   })}
                 </div>
                 {later && (
-                  <label className={muted}>
-                    Local time · {Intl.DateTimeFormat().resolvedOptions().timeZone}
-                    <input
-                      aria-label="Send date and time"
-                      type="datetime-local"
-                      value={time}
-                      onChange={(e) => setTime(e.target.value)}
-                      className={field + " mt-1.5"}
-                    />
-                  </label>
+                  <div className="space-y-2.5">
+                    <label className={muted}>
+                      Local time · {Intl.DateTimeFormat().resolvedOptions().timeZone}
+                      <input
+                        aria-label="Send date and time"
+                        type="datetime-local"
+                        value={time}
+                        min={localDateTime(new Date())}
+                        onChange={(e) => setTime(e.target.value)}
+                        className={field + " mt-1.5 dark:[color-scheme:dark]"}
+                      />
+                    </label>
+                    <div className="flex flex-wrap gap-2">
+                      <Button
+                        size="xs"
+                        variant="secondary"
+                        onClick={() => setTime(localDateTime(new Date(Date.now() + 3_600_000)))}
+                      >
+                        In an hour
+                      </Button>
+                      <Button
+                        size="xs"
+                        variant="secondary"
+                        onClick={() => {
+                          const d = new Date();
+                          d.setDate(d.getDate() + 1);
+                          d.setHours(9, 0, 0, 0);
+                          setTime(localDateTime(d));
+                        }}
+                      >
+                        Tomorrow at 9 AM
+                      </Button>
+                    </div>
+                    {time && !validTime && (
+                      <Notice>Choose a valid future time within the next year.</Notice>
+                    )}
+                  </div>
                 )}
                 <p className={muted}>
                   Marketing approval is required. People who opt out before their turn will be
                   skipped.
                 </p>
                 {changed && (
-                  <Notice>The draft or mailing list changed. Go back and review it again.</Notice>
+                  <Notice>The draft or group changed. Go back and review it again.</Notice>
                 )}
                 {data.issue && <Notice>{data.issue}</Notice>}
               </>

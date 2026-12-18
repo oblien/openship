@@ -1,6 +1,16 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowLeft, ArrowUpRight, ChevronRight, FileText, Mail, Plus, Users } from "lucide-react";
+import {
+  ArrowLeft,
+  ArrowUpRight,
+  CalendarClock,
+  ChartNoAxesColumn,
+  ChevronRight,
+  FileText,
+  Mail,
+  Plus,
+  Users,
+} from "lucide-react";
 import { useTRPC } from "@/providers/query-provider";
 import { SidebarToggle } from "@/components/ui/sidebar-toggle";
 import { Button } from "@/components/ui/button";
@@ -11,9 +21,11 @@ import { Details } from "@/components/newsletters/details";
 import {
   dateText,
   format,
+  GroupDot,
   muted,
   Notice,
   Paging,
+  refreshIn,
   Status,
   type Overview,
   type Review,
@@ -29,7 +41,7 @@ function Postmark() {
     <svg
       viewBox="0 0 230 146"
       aria-hidden="true"
-      className="pointer-events-none absolute -right-2 top-1/2 hidden h-36 -translate-y-1/2 sm:block"
+      className="pointer-events-none absolute right-2 top-1/2 hidden h-32 -translate-y-1/2 lg:block"
     >
       <g transform="rotate(10 126 70)">
         <rect x="84" y="18" width="98" height="112" rx="4" fill="#191435" opacity=".1" />
@@ -94,53 +106,77 @@ function Campaigns({
     <>
       {data.campaigns.length > 0 ? (
         <>
-          <div className="hidden grid-cols-[minmax(0,1fr)_128px_110px_130px_18px] items-center gap-3 px-3 pb-3 pt-6 text-xs font-medium text-muted-foreground md:grid">
-            <span>Campaign</span>
-            <span>Status</span>
-            <span>Recipients</span>
-            <span>Date</span>
-          </div>
-          {data.campaigns.map((c) => {
-            const draft = c.state === "draft";
-            const Icon = draft ? FileText : Mail;
-            return (
-              <button
-                key={c.id}
-                onClick={() => onSelect(c.id)}
-                className="group grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-3 border-t border-border/60 px-1 py-4 text-left text-[13px] hover:bg-foreground/[0.03] md:grid-cols-[minmax(0,1fr)_128px_110px_130px_18px] md:px-3"
-              >
-                <span className="flex min-w-0 items-center gap-3">
-                  <span className="hidden size-10 shrink-0 place-items-center rounded-xl bg-foreground/[0.05] text-muted-foreground sm:grid">
-                    <Icon className="size-[18px]" />
-                  </span>
-                  <span className="min-w-0">
-                    <span className="block truncate text-sm font-medium">{c.subject}</span>
-                    <span className="mt-1 block truncate text-xs text-muted-foreground">
-                      {c.list}
-                      <span className="md:hidden">
-                        {" "}
-                        · {dateText(c.finishedAt ?? c.scheduledAt ?? c.createdAt)}
+          <div className="mt-6 overflow-hidden rounded-2xl border border-border/60">
+            <div className="hidden grid-cols-[minmax(0,1fr)_132px_132px_114px_22px] items-center gap-4 bg-foreground/[0.025] px-4 py-3 text-xs font-medium text-muted-foreground lg:grid">
+              <span>Campaign</span>
+              <span>Status</span>
+              <span>Submitted</span>
+              <span>Date</span>
+            </div>
+            {data.campaigns.map((c) => {
+              const draft = c.state === "draft";
+              const report = c.state === "completed" || c.state === "sending" || c.submitted > 0;
+              const Icon = draft ? FileText : report ? ChartNoAxesColumn : CalendarClock;
+              return (
+                <button
+                  key={c.id}
+                  onClick={() => onSelect(c.id)}
+                  className="group grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-3 border-t border-border/60 px-3 py-4 text-left text-[13px] hover:bg-foreground/[0.03] lg:grid-cols-[minmax(0,1fr)_132px_132px_114px_22px] lg:gap-4 lg:px-4"
+                >
+                  <span className="flex min-w-0 items-center gap-3">
+                    <span
+                      className={
+                        "hidden size-10 shrink-0 place-items-center rounded-xl sm:grid " +
+                        (report
+                          ? "bg-teal-500/10 text-teal-700 dark:text-teal-300"
+                          : draft
+                            ? "bg-foreground/5 text-muted-foreground"
+                            : "bg-blue-500/10 text-blue-600 dark:text-blue-300")
+                      }
+                    >
+                      <Icon className="size-[18px]" />
+                    </span>
+                    <span className="min-w-0">
+                      <span className="block truncate text-sm font-medium">{c.subject}</span>
+                      <span className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground">
+                        <span className="hidden lg:block [&>span]:size-2 [&>span]:bg-transparent">
+                          <GroupDot name={c.list} />
+                        </span>
+                        <span className="truncate">{c.list}</span>
+                        <span className="hidden sm:inline lg:hidden">
+                          {" "}
+                          · {dateText(c.finishedAt ?? c.scheduledAt ?? c.createdAt)}
+                        </span>
                       </span>
                     </span>
                   </span>
-                </span>
-                <span>
-                  <Status state={c.state} />
-                </span>
-                <span className="hidden tabular-nums text-muted-foreground md:block">
-                  {draft
-                    ? "—"
-                    : c.state === "sending" || c.state === "paused"
-                      ? format(c.submitted) + " / " + format(c.total)
-                      : format(c.total)}
-                </span>
-                <span className="hidden text-muted-foreground md:block">
-                  {dateText(c.finishedAt ?? c.scheduledAt ?? c.createdAt)}
-                </span>
-                <ChevronRight className="hidden size-4 text-muted-foreground/60 transition-transform group-hover:translate-x-0.5 md:block" />
-              </button>
-            );
-          })}
+                  <span>
+                    <Status state={c.state} />
+                  </span>
+                  <span className="hidden w-28 tabular-nums text-muted-foreground lg:block">
+                    {draft ? (
+                      "—"
+                    ) : (
+                      <>
+                        <span className="text-foreground">{format(c.submitted)}</span> /{" "}
+                        {format(c.total)}
+                        <span className="mt-1.5 block h-1 overflow-hidden rounded-full bg-foreground/[0.08]">
+                          <span
+                            className="block h-full rounded-full bg-emerald-500"
+                            style={{ width: (c.total ? (c.submitted * 100) / c.total : 0) + "%" }}
+                          />
+                        </span>
+                      </>
+                    )}
+                  </span>
+                  <span className="hidden text-muted-foreground lg:block">
+                    {dateText(c.finishedAt ?? c.scheduledAt ?? c.createdAt)}
+                  </span>
+                  <ChevronRight className="hidden size-4 text-muted-foreground/60 transition-transform group-hover:translate-x-0.5 lg:block" />
+                </button>
+              );
+            })}
+          </div>
         </>
       ) : (
         <div className="mx-auto flex max-w-sm flex-col items-center gap-3 py-16 text-center">
@@ -148,7 +184,7 @@ function Campaigns({
             <Mail className="size-7 text-muted-foreground" />
           </div>
           <h2 className="text-lg font-medium tracking-tight">
-            {data.lists.length ? "Write your first newsletter" : "Start with a mailing list"}
+            {data.lists.length ? "Write your first newsletter" : "Start with a group"}
           </h2>
           <p className={muted}>
             {data.lists.length
@@ -157,7 +193,7 @@ function Campaigns({
           </p>
           <Button className="mt-2" onClick={create}>
             <Plus />
-            {data.lists.length ? "New campaign" : "Create mailing list"}
+            {data.lists.length ? "New campaign" : "Create group"}
           </Button>
         </div>
       )}
@@ -177,26 +213,33 @@ export default function NewslettersPage() {
     trpc.newsletters.overview.queryOptions(
       { offset },
       {
-        refetchInterval: (q) =>
-          screen.view !== "editor" && (q.state.data?.stats.active || q.state.data?.stats.scheduled)
-            ? 15_000
-            : false,
+        refetchOnWindowFocus: screen.view === "campaigns" || screen.view === "subscribers",
+        refetchInterval: (q) => {
+          const stats = q.state.data?.stats;
+          if (screen.view !== "campaigns") return false;
+          return stats?.active ? 15_000 : refreshIn(stats?.nextScheduled);
+        },
       },
     ),
   );
   const { data } = overview;
   const editId = screen.view === "editor" ? screen.id : undefined;
   const draft = useQuery(
-    trpc.newsletters.campaign.queryOptions({ id: editId ?? "", offset: 0 }, { enabled: !!editId }),
+    trpc.newsletters.campaign.queryOptions(
+      { mailboxId: data?.mailboxId ?? "", id: editId ?? "", offset: 0 },
+      { enabled: !!editId && !!data },
+    ),
   );
   const home = screen.view === "campaigns" || screen.view === "subscribers";
-  const selected = data?.lists.find((l) => l.id === listId) ?? data?.lists[0];
-  const active = data?.lists.reduce((total, list) => total + list.active, 0) ?? 0;
+  const selected = data?.lists.find((l) => l.id === listId);
+  const hasGroups = !!data?.lists.length;
   const back = () => {
-    if (!dirty || window.confirm("Discard unsaved newsletter changes?"))
+    if (!dirty || window.confirm("Discard unsaved newsletter changes?")) {
       setScreen({ view: "campaigns" });
+      void overview.refetch();
+    }
   };
-  const create = () => (data?.lists.length ? setScreen({ view: "editor" }) : setNewList(true));
+  const create = () => (hasGroups ? setScreen({ view: "editor" }) : setNewList(true));
   return (
     <div className="h-dvh w-full md:p-1 md:pl-0">
       <section className="bg-panelLight dark:bg-panelDark flex h-full min-w-0 flex-col overflow-hidden shadow-sm md:rounded-2xl">
@@ -220,7 +263,7 @@ export default function NewslettersPage() {
                   ? "Edit draft"
                   : "New campaign"}
           </h1>
-          {home && selected && (screen.view === "subscribers" || !!data?.campaigns.length) && (
+          {home && hasGroups && (screen.view === "subscribers" || !!data?.campaigns.length) && (
             <Button className="ml-auto rounded-xl" size="sm" onClick={create}>
               <Plus />
               New campaign
@@ -231,7 +274,7 @@ export default function NewslettersPage() {
           <div
             className={
               "mx-auto w-full px-4 pb-12 pt-3 sm:px-8 lg:px-10 lg:pt-6 " +
-              (home ? "max-w-5xl" : "max-w-6xl")
+              (home ? "max-w-[1110px]" : "max-w-6xl")
             }
           >
             {(overview.isPending || (editId && draft.isPending)) && (
@@ -240,21 +283,25 @@ export default function NewslettersPage() {
             {overview.error && <Notice>{overview.error.message}</Notice>}
             {data && home && (
               <>
-                <div className="relative mb-7 flex min-h-36 items-center overflow-hidden rounded-2xl bg-gradient-to-br from-[#f6f5fc] to-[#ebe9f8] px-5 dark:from-[#23222b] dark:to-[#312e40] sm:px-8">
-                  <div className="relative z-10 flex w-full max-w-lg gap-6 sm:w-[calc(100%-200px)] sm:gap-12">
+                <div className="relative mb-6 overflow-hidden rounded-3xl bg-gradient-to-br from-[#f6f5fc] to-[#eeecfc] dark:from-[#222129] dark:to-[#2d2a3e]">
+                  <div className="grid grid-cols-3 px-2 py-6 sm:px-4 sm:py-8 lg:mr-56">
                     {(
                       [
-                        ["Active subscriptions", active],
-                        ["Mailing lists", data.lists.length],
-                        ["Scheduled", data.stats.scheduled],
+                        ["Subscribers", data.directory.active, Users],
+                        ["Campaigns", data.stats.total, Mail],
+                        ["Scheduled", data.stats.scheduled, CalendarClock],
                       ] as const
-                    ).map(([label, n]) => (
-                      <div key={label} className="min-w-0">
-                        <p className="mb-1.5 text-2xl font-medium tabular-nums tracking-tight sm:text-[30px]">
-                          {format(n)}
-                        </p>
-                        <p className="text-xs leading-4 text-[#68657d] dark:text-[#b6b2c7] sm:text-[13px]">
+                    ).map(([label, n, Icon]) => (
+                      <div
+                        key={label}
+                        className="min-w-0 border-[#897ec2]/15 px-2 even:border-x sm:px-7"
+                      >
+                        <div className="flex items-center gap-2 text-xs font-medium text-[#646079] dark:text-[#c8c4da] sm:text-[13px]">
+                          <Icon className="hidden size-4 opacity-80 sm:block" />
                           {label}
+                        </div>
+                        <p className="mt-2 text-2xl font-semibold tabular-nums tracking-tight sm:text-3xl">
+                          {format(n)}
                         </p>
                       </div>
                     ))}
@@ -288,17 +335,17 @@ export default function NewslettersPage() {
                     offset={offset}
                     setOffset={setOffset}
                   />
-                ) : selected ? (
+                ) : hasGroups ? (
                   <Subscribers
-                    key={selected.id}
-                    lists={data.lists}
+                    key={data.mailboxId + listId}
+                    data={data}
                     selected={selected}
                     select={setListId}
                     newList={() => setNewList(true)}
                   />
                 ) : (
                   <Button className="mt-6" onClick={create}>
-                    Create your first list <ArrowUpRight />
+                    Create your first group <ArrowUpRight />
                   </Button>
                 )}
               </>
@@ -316,11 +363,11 @@ export default function NewslettersPage() {
                 }}
               />
             )}
-            {data && screen.view === "editor" && selected && (!editId || draft.data) && (
+            {data && screen.view === "editor" && hasGroups && (!editId || draft.data) && (
               <Editor
                 data={data}
                 draft={editId ? draft.data : undefined}
-                initialList={selected.id}
+                initialList={selected?.id ?? data.lists[0].id}
                 onDirty={setDirty}
                 onSave={(id, review) => {
                   setOffset(0);
@@ -331,8 +378,10 @@ export default function NewslettersPage() {
             {editId && draft.error && <Notice>{draft.error.message}</Notice>}
           </div>
         </div>
-        {newList && (
+        {newList && data && (
           <AudienceDialog
+            key={data.mailboxId}
+            mailboxId={data.mailboxId}
             open={{ type: "new" }}
             close={() => setNewList(false)}
             created={(id) => {

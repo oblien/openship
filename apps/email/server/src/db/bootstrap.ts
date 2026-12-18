@@ -27,10 +27,15 @@ const STATEMENTS = [
     id TEXT PRIMARY KEY, owner TEXT NOT NULL, name TEXT NOT NULL, created_at INTEGER NOT NULL
   )`,
   `CREATE UNIQUE INDEX IF NOT EXISTS newsletter_list_owner ON newsletter_list(owner, name COLLATE NOCASE)`,
+  `CREATE TABLE IF NOT EXISTS newsletter_contact (
+    id TEXT PRIMARY KEY, owner TEXT NOT NULL, address BLOB NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS newsletter_contact_owner ON newsletter_contact(owner)`,
   `CREATE TABLE IF NOT EXISTS newsletter_member (
     id TEXT PRIMARY KEY, list_id TEXT NOT NULL REFERENCES newsletter_list(id),
-    address BLOB NOT NULL, joined_at INTEGER NOT NULL, left_at INTEGER
+    contact_id TEXT NOT NULL REFERENCES newsletter_contact(id), joined_at INTEGER NOT NULL, left_at INTEGER
   )`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS newsletter_membership ON newsletter_member(contact_id, list_id)`,
   `CREATE INDEX IF NOT EXISTS newsletter_audience ON newsletter_member(list_id, left_at, joined_at)`,
   `CREATE TABLE IF NOT EXISTS newsletter_campaign (
     id TEXT PRIMARY KEY, list_id TEXT NOT NULL REFERENCES newsletter_list(id), content BLOB NOT NULL,
@@ -43,7 +48,7 @@ const STATEMENTS = [
   `CREATE TABLE IF NOT EXISTS newsletter_delivery (
     campaign_id TEXT NOT NULL REFERENCES newsletter_campaign(id),
     member_id TEXT NOT NULL REFERENCES newsletter_member(id), state TEXT NOT NULL DEFAULT 'pending',
-    receipt TEXT, attempts INTEGER NOT NULL DEFAULT 0, updated_at INTEGER,
+    receipt TEXT, unsubscribed_at INTEGER, attempts INTEGER NOT NULL DEFAULT 0, updated_at INTEGER,
     PRIMARY KEY (campaign_id, member_id)
   )`,
   `CREATE INDEX IF NOT EXISTS newsletter_pending ON newsletter_delivery(campaign_id, state)`,

@@ -27,13 +27,22 @@ export const newsletterList = sqliteTable('newsletter_list', {
   createdAt: integer('created_at').notNull(),
 }, t => [uniqueIndex('newsletter_list_owner').on(t.owner, sql`${t.name} COLLATE NOCASE`)]);
 
+export const newsletterContact = sqliteTable('newsletter_contact', {
+  id: text('id').primaryKey(),
+  owner: text('owner').notNull(),
+  address: blob('address', { mode: 'buffer' }).notNull(),
+}, t => [index('newsletter_contact_owner').on(t.owner)]);
+
 export const newsletterMember = sqliteTable('newsletter_member', {
   id: text('id').primaryKey(),
   listId: text('list_id').notNull().references(() => newsletterList.id),
-  address: blob('address', { mode: 'buffer' }).notNull(),
+  contactId: text('contact_id').notNull().references(() => newsletterContact.id),
   joinedAt: integer('joined_at').notNull(),
   leftAt: integer('left_at'),
-}, t => [index('newsletter_audience').on(t.listId, t.leftAt, t.joinedAt)]);
+}, t => [
+  index('newsletter_audience').on(t.listId, t.leftAt, t.joinedAt),
+  uniqueIndex('newsletter_membership').on(t.contactId, t.listId),
+]);
 
 export const newsletterCampaign = sqliteTable('newsletter_campaign', {
   id: text('id').primaryKey(),
@@ -56,6 +65,7 @@ export const newsletterDelivery = sqliteTable('newsletter_delivery', {
   memberId: text('member_id').notNull().references(() => newsletterMember.id),
   state: text('state', { enum: ['pending', 'submitted', 'skipped', 'rejected', 'unconfirmed'] }).notNull().default('pending'),
   receipt: text('receipt'),
+  unsubscribedAt: integer('unsubscribed_at'),
   attempts: integer('attempts').notNull().default(0),
   updatedAt: integer('updated_at'),
 }, t => [

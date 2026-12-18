@@ -1,7 +1,18 @@
+import { useState } from "react";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import {
+  Command,
+  CommandInput,
+  CommandItem,
+  CommandList,
+  CommandEmpty,
+} from "@/components/ui/command";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   AlertCircle,
   Check,
+  ChevronsUpDown,
+  Users,
   ChevronLeft,
   ChevronRight,
   Clock,
@@ -17,6 +28,7 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
 type Routes = inferRouterOutputs<AppRouter>["newsletters"];
+export type Subscriber = Routes["subscribers"]["items"][number];
 export type Overview = Routes["overview"];
 export type Campaign = Routes["campaign"];
 export type Audience = Overview["lists"][number];
@@ -31,6 +43,11 @@ export const when = (n: number) =>
   dateText(n) +
   " · " +
   new Date(n).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+
+// Avoid refreshing the directory every few seconds for a send scheduled days ahead.
+export function refreshIn(nextAt?: number | null) {
+  return nextAt ? Math.max(8_000, Math.min(300_000, nextAt - Date.now() + 1_000)) : false;
+}
 
 export function useRefresh() {
   const trpc = useTRPC();
@@ -117,27 +134,100 @@ export function Paging({
   );
 }
 
+const colors = [
+  "bg-indigo-500/10 text-indigo-700 dark:text-indigo-300",
+  "bg-teal-500/10 text-teal-800 dark:text-teal-300",
+  "bg-orange-500/10 text-orange-800 dark:text-orange-300",
+  "bg-sky-500/10 text-sky-800 dark:text-sky-300",
+  "bg-rose-500/10 text-rose-700 dark:text-rose-300",
+  "bg-violet-500/10 text-violet-800 dark:text-violet-300",
+];
+export function tint(name: string) {
+  const hash = Array.from(name).reduce((n, c) => (n * 31 + c.charCodeAt(0)) >>> 0, 0);
+  return colors[hash % colors.length];
+}
+
+export function GroupDot({ name }: { name: string }) {
+  return (
+    <span className={cn("grid size-5 shrink-0 place-items-center rounded-md", tint(name))}>
+      <span className="size-2 rounded-full bg-current opacity-80" />
+    </span>
+  );
+}
+
 export function ListPicker({
   lists,
   value,
   onChange,
+  all,
 }: {
   lists: Audience[];
   value: string;
   onChange: (value: string) => void;
+  all?: number;
 }) {
+  const [open, setOpen] = useState(false);
+  const options =
+    all === undefined ? lists : [{ id: "", name: "All groups", active: all }, ...lists];
+  const selected = options.find((l) => l.id === value);
   return (
-    <select
-      aria-label="Mailing list"
-      value={value}
-      onChange={(e) => onChange(e.target.value)}
-      className={field}
-    >
-      {lists.map((l) => (
-        <option key={l.id} value={l.id} className="bg-background text-foreground">
-          {l.name} · {format(l.active)}
-        </option>
-      ))}
-    </select>
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          aria-label={"Subscriber group, " + (selected?.name ?? "Choose group")}
+          className={cn(
+            field,
+            "flex items-center gap-2.5 font-medium shadow-sm shadow-black/[0.02] hover:bg-foreground/[0.03] data-[state=open]:border-foreground/30",
+          )}
+        >
+          {selected?.id ? (
+            <GroupDot name={selected.name} />
+          ) : (
+            <Users className="size-4 shrink-0 text-muted-foreground" />
+          )}
+          <span className="truncate">{selected?.name ?? "Choose group"}</span>
+          {selected && (
+            <span className="rounded-md bg-foreground/5 px-1.5 py-0.5 text-[11px] tabular-nums text-muted-foreground">
+              {format(selected.active)}
+            </span>
+          )}
+          <ChevronsUpDown className="ml-auto size-4 shrink-0 text-muted-foreground" />
+        </button>
+      </PopoverTrigger>
+      <PopoverContent
+        align="start"
+        collisionPadding={12}
+        sideOffset={7}
+        className="z-[101] w-[max(20rem,var(--radix-popover-trigger-width))] max-w-[calc(100vw-1.5rem)] overflow-hidden rounded-2xl border-border/70 p-0 shadow-xl shadow-black/10 dark:shadow-black/40"
+      >
+        <Command label="Subscriber groups" className="rounded-none">
+          <CommandInput placeholder="Find a group…" className="h-11 text-[13px]" />
+          <CommandList className="max-h-[min(18rem,calc(var(--radix-popover-content-available-height)-3rem))] border-t border-border/60 p-1.5">
+            <CommandEmpty className="p-4 text-center text-sm text-muted-foreground">
+              No group found
+            </CommandEmpty>
+            {options.map((l) => (
+              <CommandItem
+                key={l.id}
+                value={(l.id ? "group " : "") + l.name}
+                className="gap-2.5 rounded-xl px-3 py-2.5 text-[13px] data-[selected=true]:bg-foreground/5"
+                onSelect={() => {
+                  onChange(l.id);
+                  setOpen(false);
+                }}
+              >
+                {l.id ? <GroupDot name={l.name} /> : <Users className="mx-0.5" />}
+                <span className="min-w-0 flex-1 break-words">{l.name}</span>
+                <span className="text-xs tabular-nums text-muted-foreground">
+                  {format(l.active)} active
+                </span>
+                <Check className={cn("size-4", value !== l.id && "invisible")} />
+              </CommandItem>
+            ))}
+          </CommandList>
+        </Command>
+      </PopoverContent>
+    </Popover>
   );
 }

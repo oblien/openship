@@ -7,8 +7,11 @@ import { escapeHtml } from "../lib/escape-html";
 import { newsletterDigest } from "../lib/crypto";
 
 export const unsubscribePrefix = "/api/newsletters/unsubscribe";
-export function unsubscribeUrl(origin: string, member: string) {
-  return origin + unsubscribePrefix + "/" + member + "." + newsletterDigest("unsubscribe", member);
+export function unsubscribeUrl(origin: string, memberId: string, campaignId: string) {
+  const payload = memberId + "." + campaignId;
+  return (
+    origin + unsubscribePrefix + "/" + payload + "." + newsletterDigest("unsubscribe", payload)
+  );
 }
 
 function page(listName: string, done: boolean) {
@@ -45,29 +48,35 @@ export const unsubscribeRoutes = new Hono()
       "Content-Security-Policy",
       "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
     );
-    const match = /^([0-9a-f]{64})\.([0-9a-f]{64})$/.exec(c.req.param("token"));
-    if (
-      !match ||
-      !timingSafeEqual(
-        Buffer.from(match[2]),
-        Buffer.from(newsletterDigest("unsubscribe", match[1])),
-      )
-    )
-      return c.body(null, 404);
-    const { newsletterMember: m, newsletterList: l } = schema;
+    const match = /^([0-9a-f-]{36})\.([0-9a-f-]{36})\.([0-9a-f]{64})$/.exec(c.req.param("token"));
+    if (!match) return c.body(null, 404);
+    const [, memberId, campaignId, signature] = match;
+    const expected = newsletterDigest("unsubscribe", memberId + "." + campaignId);
+    if (!timingSafeEqual(Buffer.from(signature), Buffer.from(expected))) return c.body(null, 404);
+    const { newsletterMember: m, newsletterList: l, newsletterDelivery: d } = schema;
+    const target = and(eq(d.memberId, memberId), eq(d.campaignId, campaignId));
     const list = db
       .select({ name: l.name, leftAt: m.leftAt })
-      .from(m)
+      .from(d)
+      .innerJoin(m, eq(m.id, d.memberId))
       .innerJoin(l, eq(m.listId, l.id))
-      .where(eq(m.id, match[1]))
+      .where(target)
       .get();
     if (!list) return c.body(null, 404);
     if (c.req.method === "GET") return c.html(page(list.name, list.leftAt !== null));
     const data = await c.req.formData().catch(() => null);
     if (data?.get("List-Unsubscribe") !== "One-Click") return c.body(null, 400);
-    db.update(m)
-      .set({ leftAt: Date.now() })
-      .where(and(eq(m.id, match[1]), isNull(m.leftAt)))
-      .run();
+    db.transaction((tx) => {
+      // Credit only the link that actually changed this membership. A second
+      // click (even in a different campaign) cannot move the attribution.
+      const at = Date.now();
+      const changed = tx
+        .update(m)
+        .set({ leftAt: at })
+        .where(and(eq(m.id, memberId), isNull(m.leftAt)))
+        .returning({ id: m.id })
+        .get();
+      if (changed) tx.update(d).set({ unsubscribedAt: at }).where(target).run();
+    });
     return c.html(page(list.name, true));
   });

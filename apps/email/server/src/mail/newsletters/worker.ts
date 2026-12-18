@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, eq, inArray, isNull, lte } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, lte, sql } from "drizzle-orm";
 import { db, schema } from "../../db";
 import { decryptSecret } from "../../lib/crypto";
 import { renderNewsletter } from "../../lib/newsletter-content";
@@ -11,17 +11,20 @@ import {
 } from "../../lib/outbound";
 import { unsubscribeUrl } from "../../routes/newsletter-unsubscribe";
 import { mailboxAuth, mailboxId, type MailboxCredentials } from "../identity";
-import { campaignContent, memberEmail } from "./service";
+import { campaignContent, contactEmail } from "./service";
 
 const {
   newsletterList: lists,
   newsletterCampaign: campaigns,
   newsletterMember: members,
+  newsletterContact: contacts,
   newsletterDelivery: deliveries,
 } = schema;
 const active = () => inArray(campaigns.state, ["scheduled", "sending"]);
 const retryWindow = 15 * 60_000;
 const handoffLease = 120_000;
+const sendInterval = 2_500;
+const throttleInterval = 60_000;
 
 // One message per claim. Slow or throttled senders leave other mailboxes free to progress.
 function claim(now: number) {
@@ -31,7 +34,18 @@ function claim(now: number) {
         .select({ campaign: campaigns, list: lists })
         .from(campaigns)
         .innerJoin(lists, eq(lists.id, campaigns.listId))
-        .where(and(active(), lte(campaigns.nextAt, now)))
+        .where(
+          and(
+            active(),
+            lte(campaigns.nextAt, now),
+            // Reserve at most one of the shared worker slots per mailbox.
+            sql`not exists (
+            select 1 from newsletter_campaign busy
+            join newsletter_list audience on audience.id = busy.list_id
+            where audience.owner = ${lists.owner} and busy.lease is not null and busy.next_at > ${now}
+          )`,
+          ),
+        )
         .orderBy(asc(campaigns.nextAt))
         .limit(1)
         .get();
@@ -40,10 +54,11 @@ function claim(now: number) {
       const id = campaign.id;
       const pending = and(eq(deliveries.campaignId, id), eq(deliveries.state, "pending"));
       const next = tx
-        .select({ member: members, delivery: deliveries })
+        .select({ member: members, contact: contacts, delivery: deliveries })
         .from(deliveries)
         .innerJoin(members, eq(deliveries.memberId, members.id))
-        .where(and(pending, eq(members.listId, list.id)))
+        .innerJoin(contacts, eq(contacts.id, members.contactId))
+        .where(and(pending, eq(members.listId, list.id), eq(contacts.owner, list.owner)))
         .limit(1)
         .get();
       if (!next) {
@@ -108,7 +123,7 @@ export async function runNewsletterPass(now = Date.now()) {
   let state: typeof delivery.state = "pending";
   let receipt: string | null = null;
   let issue: string | null = null;
-  let delay = 2_500;
+  let delay = sendInterval;
   let refused = false;
   try {
     if (!campaign.credentials || !campaign.origin)
@@ -120,7 +135,7 @@ export async function runNewsletterPass(now = Date.now()) {
       throw new SendRejected("The campaign mailbox has changed.");
     const auth = mailboxAuth(mailbox);
     const domain = mailbox.email.split("@")[1].toLowerCase();
-    const url = unsubscribeUrl(campaign.origin, member.id);
+    const url = unsubscribeUrl(campaign.origin, member.id, id);
     const content = campaignContent(campaign);
     if (!content.from) throw new SendRejected("This newsletter has no confirmed sender.");
     const result = await deliverMailboxMessage(
@@ -128,7 +143,7 @@ export async function runNewsletterPass(now = Date.now()) {
       auth.imap,
       {
         from: content.from,
-        to: [memberEmail(member)],
+        to: [contactEmail(job.contact)],
         subject: content.subject,
         ...renderNewsletter(content, list.name, url),
         messageId: `<newsletter-${id}-${member.id}@${domain}>`,
@@ -150,7 +165,7 @@ export async function runNewsletterPass(now = Date.now()) {
     if (!subscribed()) state = refused ? "skipped" : "unconfirmed";
     else if (error instanceof RecipientRejected) state = "rejected";
     else if (error instanceof SendingThrottled) {
-      delay = 60_000;
+      delay = throttleInterval;
     } else if (error instanceof SendRejected) issue = error.message;
     else if (delivery.attempts >= 2)
       issue = "Submission could not be confirmed. Check the connection before resuming.";
@@ -159,6 +174,22 @@ export async function runNewsletterPass(now = Date.now()) {
   db.transaction((tx) => {
     const current = tx.select({ state: campaigns.state }).from(campaigns).where(claimed).get();
     if (!current) return;
+    // Pace other campaigns on this mailbox too, leaving capacity for ordinary mail.
+    const nextSlot = now + (delay === throttleInterval ? delay : sendInterval);
+    tx.update(campaigns)
+      .set({ nextAt: nextSlot })
+      .where(
+        and(
+          active(),
+          isNull(campaigns.lease),
+          lte(campaigns.nextAt, nextSlot),
+          inArray(
+            campaigns.listId,
+            tx.select({ id: lists.id }).from(lists).where(eq(lists.owner, list.owner)),
+          ),
+        ),
+      )
+      .run();
     const stopped = current.state === "paused" || current.state === "cancelled";
     if (current.state === "cancelled" && state === "pending" && !refused) state = "unconfirmed";
     // An explicit refusal has no uncertain handoff. Retrying a lost acknowledgement must reuse the original key.

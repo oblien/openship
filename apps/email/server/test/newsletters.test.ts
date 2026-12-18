@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { Hono } from "hono";
+import { buildContext } from "../src/ctx";
+import { newslettersRouter } from "../src/trpc/routes/newsletters";
 import { db, schema } from "../src/db";
 import { env } from "../src/env";
 import * as imap from "../src/lib/imap";
@@ -56,6 +58,7 @@ afterEach(() => {
     schema.newsletterDelivery,
     schema.newsletterCampaign,
     schema.newsletterMember,
+    schema.newsletterContact,
     schema.newsletterList,
   ])
     db.delete(table).run();
@@ -134,7 +137,7 @@ test("newsletter permissions and active opt-ins are scoped to an exact mailbox a
 test("a swapped subscriber invalidates a review even if the count stays the same", () => {
   const { listId, send, details } = draft();
   const member = subscribers(mailbox, { listId, status: "active", offset: 0 }).items[0]!;
-  removeMember(mailbox, { listId, memberId: member.id });
+  removeMember(mailbox, { listId, memberId: member.memberships[0]!.id });
   addMembers(mailbox, { listId, emails: ["new@example.org"], consent: true });
   expect(send).toThrow("mailing list changed");
   expect(details()).toMatchObject({ state: "draft", total: 0 });
@@ -175,6 +178,7 @@ test("one personal message per opt-in, frozen recipients, safe GET and list-scop
     expect(m.listId).toEndWith(".paper.example");
     expect(m.to).toHaveLength(1);
     expect(m.html).toContain(m.unsubscribeUrl);
+    expect(m.html).toContain("<a ses:no-track ");
     expect(m.html).not.toContain("<script>");
     expect(m.unsubscribeUrl).not.toContain("@");
   }
@@ -215,7 +219,7 @@ test("checks for opt-outs during mailbox authentication and supports pause, resu
   const first = details();
   mock.auth.mockImplementationOnce(async () => {
     for (const member of subscribers(mailbox, { listId, status: "active", offset: 0 }).items)
-      removeMember(mailbox, { listId, memberId: member.id });
+      removeMember(mailbox, { listId, memberId: member.memberships[0]!.id });
   });
   await runNewsletterPass(first.scheduledAt!);
   expect(mock.api).not.toHaveBeenCalled();
@@ -294,5 +298,192 @@ test("uses the same sender, payload and idempotency key after a lost receipt and
   expect(mock.api).toHaveBeenCalledTimes(2);
   expect(mock.api.mock.calls[0][1]?.body).toEqual(mock.api.mock.calls[1][1]?.body);
   expect(details().submitted).toBe(1);
+  expect(mock.native).not.toHaveBeenCalled();
+});
+
+test("one directory entry across groups, independent opt-outs and mailbox-private lookups", () => {
+  const { listId, members } = draft();
+  const second = createList(mailbox, { name: "Early access" });
+  const foreign = createList(other, { name: "Early access" });
+  addMembers(mailbox, { ...members, listId: second.id });
+  addMembers(other, { ...members, listId: foreign.id });
+  const exact = membersInput.parse({ email: "Ada@EXAMPLE.ORG" });
+  const ada = subscribers(mailbox, exact).items[0]!;
+  expect(ada.memberships).toHaveLength(2);
+  expect(subscribers(other, exact).items[0]!.memberships.map((m) => m.listId)).toEqual([
+    foreign.id,
+  ]);
+  expect(subscribers({ ...mailbox, imapHost: "elsewhere.example" }, exact).items).toEqual([]);
+  expect(overview(mailbox, { offset: 0 }).directory).toEqual({ active: 2, unsubscribed: 0 });
+  const weekly = ada.memberships.find((m) => m.listId === listId)!;
+  const remove = { listId, memberId: weekly.id };
+  expect(() => removeMember(other, remove)).toThrow();
+  expect(() => addMembers(other, members)).toThrow();
+  removeMember(mailbox, { ...remove, listId: second.id });
+  expect(subscribers(mailbox, { ...exact, listId, status: "active" }).items).toHaveLength(1);
+  removeMember(mailbox, remove);
+  expect(addMembers(mailbox, members).added).toBe(0);
+  expect(subscribers(mailbox, { ...exact, status: "active" }).items).toHaveLength(1);
+  expect(subscribers(mailbox, { ...exact, listId, status: "active" }).items).toHaveLength(0);
+  expect(subscribers(mailbox, { ...exact, status: "unsubscribed" }).items).toHaveLength(0);
+  removeMember(mailbox, {
+    listId: second.id,
+    memberId: ada.memberships.find((m) => m.listId === second.id)!.id,
+  });
+  expect(overview(mailbox, { offset: 0 }).directory).toEqual({ active: 1, unsubscribed: 1 });
+  expect(subscribers(mailbox, { ...exact, status: "unsubscribed" }).items).toHaveLength(1);
+  expect(overview(other, { offset: 0 }).directory).toEqual({ active: 2, unsubscribed: 0 });
+  expect(db.select().from(schema.newsletterContact).all()).toHaveLength(4);
+});
+
+test("directory pagination counts people, even when every person joins multiple groups", () => {
+  const emails = Array.from({ length: 31 }, (_, i) => "contact" + i + "@example.org");
+  for (const name of ["Weekly", "Product"]) {
+    const listId = createList(mailbox, { name }).id;
+    addMembers(mailbox, { emails, listId, consent: true });
+  }
+  const first = subscribers(mailbox, membersInput.parse({}));
+  const next = subscribers(mailbox, membersInput.parse({ offset: 25 }));
+  expect(first.more).toBe(true);
+  expect(next.more).toBe(false);
+  expect(first.items).toHaveLength(25);
+  const all = [...first.items, ...next.items];
+  expect(all.every((m) => m.memberships.length === 2)).toBe(true);
+  expect(all.map((m) => m.email).sort()).toEqual(emails.sort());
+});
+
+function schedule(owner: typeof mailbox, listId: string, at: number) {
+  const draft = saveDraft(owner, { listId, subject: "Release", body: "Hello" });
+  changeCampaign(
+    owner,
+    {
+      ...draft,
+      action: "send",
+      expectedAudience: { active: 1, unsubscribed: 0 },
+      scheduledAt: new Date(at).toISOString(),
+    },
+    origin,
+  );
+  return draft.id;
+}
+
+test("opt-out reports credit only the signed campaign once and cannot be reassigned", async () => {
+  const listId = createList(mailbox, { name: "Updates" }).id;
+  addMembers(mailbox, { listId, emails: ["jill@example.org"], consent: true });
+  const at = Date.now() + 60_000;
+  const first = schedule(mailbox, listId, at);
+  const second = schedule(mailbox, listId, at + 30_000);
+  for (const n of [0, 3000, 30_000, 33_000]) await runNewsletterPass(at + n);
+  const [one, two] = mock.api.mock.calls.map(
+    ([, init]) => JSON.parse(String(init?.body)).unsubscribeUrl as string,
+  );
+  const app = new Hono().route(unsubscribePrefix, unsubscribeRoutes);
+  const post = (url: string) =>
+    app.request(url, {
+      method: "POST",
+      body: new URLSearchParams({ "List-Unsubscribe": "One-Click" }),
+    });
+  const report = (id: string) =>
+    campaignDetails(mailbox, { id, offset: 0, result: "unsubscribed" });
+  expect((await app.request(one!)).status).toBe(200);
+  expect((await post(one!.replace(first, second))).status).toBe(404);
+  expect(report(first).unsubscribed).toBe(0);
+  for (const url of [two!, two!, one!]) expect((await post(url)).status).toBe(200);
+  expect(report(first)).toMatchObject({ submitted: 1, total: 1, unsubscribed: 0, recipients: [] });
+  expect(report(second)).toMatchObject({ submitted: 1, total: 1, unsubscribed: 1 });
+  expect(report(second).recipients[0]!.email).toBe("jill@example.org");
+  expect(
+    overview(mailbox, { offset: 0 }).campaigns.find((c) => c.id === second)?.unsubscribed,
+  ).toBe(1);
+  expect(() => campaignDetails(other, { id: second, offset: 0, result: "unsubscribed" })).toThrow();
+});
+
+test("a second scheduled send on a busy mailbox leaves a worker available to other mailboxes", async () => {
+  const at = Date.now() + 120_000;
+  for (const [owner, dt] of [
+    [mailbox, 0],
+    [mailbox, 1],
+    [other, 2],
+  ] as const) {
+    const listId = createList(owner, { name: "List " + dt }).id;
+    addMembers(owner, { listId, emails: ["jill@example.org"], consent: true });
+    schedule(owner, listId, at + dt);
+  }
+  await runNewsletterPass(at - 1);
+  expect(mock.auth).not.toHaveBeenCalled();
+  mock.auth.mockImplementationOnce(async () => {
+    await runNewsletterPass(at + 3);
+    await runNewsletterPass(at + 4);
+  });
+  await runNewsletterPass(at);
+  expect(mock.api.mock.calls.map(([, init]) => JSON.parse(String(init?.body)).from)).toEqual([
+    other.email,
+    mailbox.email,
+  ]);
+  await runNewsletterPass(at + 1000);
+  expect(mock.api).toHaveBeenCalledTimes(2);
+  await runNewsletterPass(at + 3000);
+  await runNewsletterPass(at + 4000);
+  expect(mock.api).toHaveBeenCalledTimes(3);
+  expect(
+    new Set(mock.api.mock.calls.map(([, init]) => JSON.parse(String(init?.body)).idempotencyKey))
+      .size,
+  ).toBe(3);
+});
+
+test("the webmail router rejects signed-out sessions, stale tabs and another mailbox’s recipient data", async () => {
+  const signedOut = newslettersRouter.createCaller(buildContext(null));
+  await expect(signedOut.overview({})).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+  const asUser = (identity: typeof mailbox) =>
+    newslettersRouter.createCaller(
+      buildContext({
+        ...identity,
+        sessionId: crypto.randomUUID(),
+        expiresAt: new Date(Date.now() + 60_000),
+      }),
+    );
+  const first = asUser(mailbox);
+  const second = asUser(other);
+  const { mailboxId } = await first.overview({});
+  const { mailboxId: secondId } = await second.overview({});
+  expect(mailboxId).not.toBe(secondId);
+  await expect(second.createList({ mailboxId, name: "Changed account" })).rejects.toMatchObject({
+    code: "FORBIDDEN",
+  });
+  const { id: listId } = await first.createList({ mailboxId, name: "Releases" });
+  await first.addMembers({ mailboxId, listId, emails: ["jill@example.org"], consent: true });
+  const saved = await first.save({ mailboxId, listId, subject: "Read this", body: "Hello" });
+  await expect(second.subscribers({ mailboxId })).rejects.toMatchObject({ code: "FORBIDDEN" });
+  expect((await second.subscribers({ mailboxId: secondId })).items).toEqual([]);
+  await expect(
+    second.addMembers({
+      mailboxId: secondId,
+      listId,
+      consent: true,
+      emails: ["other@example.org"],
+    }),
+  ).rejects.toMatchObject({ code: "NOT_FOUND" });
+  await expect(second.campaign({ mailboxId: secondId, id: saved.id })).rejects.toMatchObject({
+    code: "NOT_FOUND",
+  });
+  await expect(second.change({ mailboxId, ...saved, action: "discard" })).rejects.toMatchObject({
+    code: "FORBIDDEN",
+  });
+  expect((await first.campaign({ mailboxId, id: saved.id })).state).toBe("draft");
+  expect(mock.api).not.toHaveBeenCalled();
+});
+
+test("a throttled newsletter cannot use a second campaign to bypass the mailbox cooldown", async () => {
+  const listId = createList(mailbox, { name: "Updates" }).id;
+  addMembers(mailbox, { listId, emails: ["jill@example.org"], consent: true });
+  const at = Date.now() + 60_000;
+  schedule(mailbox, listId, at);
+  schedule(mailbox, listId, at + 1_000);
+  mock.api.mockResolvedValueOnce(Response.json({}, { status: 429 }));
+  await runNewsletterPass(at);
+  await runNewsletterPass(at + 10_000);
+  expect(mock.api).toHaveBeenCalledTimes(1);
+  await runNewsletterPass(at + 60_000);
+  expect(mock.api).toHaveBeenCalledTimes(2);
   expect(mock.native).not.toHaveBeenCalled();
 });

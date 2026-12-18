@@ -1,6 +1,17 @@
 import { randomUUID } from "node:crypto";
 import { TRPCError } from "@trpc/server";
-import { and, count, desc, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
+import {
+  and,
+  count,
+  countDistinct,
+  desc,
+  eq,
+  inArray,
+  isNotNull,
+  isNull,
+  min,
+  sql,
+} from "drizzle-orm";
 import { z } from "zod";
 import { db, schema, type DB } from "../../db";
 import { decryptSecret, encryptSecret, newsletterDigest } from "../../lib/crypto";
@@ -14,6 +25,7 @@ const {
   newsletterList: lists,
   newsletterCampaign: campaigns,
   newsletterMember: members,
+  newsletterContact: contacts,
   newsletterDelivery: deliveries,
 } = schema;
 type Reader = Pick<DB, "select">;
@@ -30,10 +42,10 @@ const id = z.uuid();
 export const page = z.object({ offset: z.number().int().min(0).max(1_000_000).default(0) });
 export const listInput = z.object({ name: line(72) });
 const address = z.string().trim().toLowerCase().max(254).pipe(z.email());
-const memberIdFor = (listId: string, email: string) =>
-  newsletterDigest("address", listId + "/" + email);
+const contactIdFor = (owner: string, email: string) =>
+  newsletterDigest("contact", owner + "/" + email);
 export const membersInput = page.extend({
-  listId: id,
+  listId: id.optional(),
   email: address.optional(),
   status: z.enum(["all", "active", "unsubscribed"]).default("all"),
 });
@@ -42,8 +54,11 @@ export const importInput = z.object({
   consent: z.literal(true),
   emails: z.array(address).min(1).max(1000),
 });
-export const removeInput = z.object({ listId: id, memberId: z.string().regex(/^[a-f0-9]{64}$/) });
-export const campaignInput = page.extend({ id });
+export const removeInput = z.object({ listId: id, memberId: id });
+export const campaignInput = page.extend({
+  id,
+  result: z.enum([...deliveries.state.enumValues, "unsubscribed"]).optional(),
+});
 const version = z.object({ id, revision: z.number().int().positive() });
 export const saveInput = z.object({
   existing: version.optional(),
@@ -98,7 +113,7 @@ export function campaignContent(
 ): NewsletterContent & { from?: string } {
   return JSON.parse(decryptSecret(row.content, "newsletter/content/" + row.id));
 }
-export function memberEmail(row: Pick<typeof members.$inferSelect, "id" | "address">) {
+export function contactEmail(row: Pick<typeof contacts.$inferSelect, "id" | "address">) {
   return decryptSecret(row.address, "newsletter/address/" + row.id);
 }
 export function deliverySetup(mailbox: MailboxCredentials, origin?: string) {
@@ -139,16 +154,19 @@ export function addMembers(
     let added = 0;
     for (const email of new Set(emails)) {
       // A reimport cannot create a second membership or undo a previous unsubscribe.
-      const id = memberIdFor(listId, email);
+      const contactId = contactIdFor(owner, email);
+      tx.insert(contacts)
+        .values({
+          id: contactId,
+          owner,
+          address: encryptSecret(email, "newsletter/address/" + contactId),
+        })
+        .onConflictDoNothing()
+        .run();
       if (
         tx
           .insert(members)
-          .values({
-            id,
-            listId,
-            joinedAt,
-            address: encryptSecret(email, "newsletter/address/" + id),
-          })
+          .values({ id: randomUUID(), contactId, listId, joinedAt })
           .onConflictDoNothing()
           .returning({ id: members.id })
           .get()
@@ -175,38 +193,67 @@ export function subscribers(
   mailbox: MailboxCredentials,
   { listId, status, offset, email }: z.output<typeof membersInput>,
 ) {
-  ownedList(db, mailboxId(mailbox), listId);
+  const owner = mailboxId(mailbox);
+  if (listId) ownedList(db, owner, listId);
+  // Page distinct people first. Fetching memberships before pagination could
+  // split a contact across pages or hide their opt-out from a different group.
+  const active = sql<number>`count(*) filter (where ${members.leftAt} is null)`;
   const rows = db
-    .select()
-    .from(members)
+    .select({ contact: contacts, joinedAt: min(members.joinedAt) })
+    .from(contacts)
+    .innerJoin(members, eq(members.contactId, contacts.id))
+    .innerJoin(lists, eq(lists.id, members.listId))
     .where(
       and(
-        eq(members.listId, listId),
-        email ? eq(members.id, memberIdFor(listId, email)) : undefined,
-        status === "active"
-          ? isNull(members.leftAt)
-          : status === "unsubscribed"
-            ? isNotNull(members.leftAt)
-            : undefined,
+        eq(contacts.owner, owner),
+        eq(lists.owner, owner),
+        listId ? eq(lists.id, listId) : undefined,
+        email ? eq(contacts.id, contactIdFor(owner, email)) : undefined,
       ),
     )
-    .orderBy(desc(members.joinedAt), members.id)
+    .groupBy(contacts.id)
+    .having(status === "all" ? undefined : status === "active" ? sql`${active} > 0` : eq(active, 0))
+    .orderBy(desc(min(members.joinedAt)), contacts.id)
     .limit(perPage + 1)
     .offset(offset)
     .all();
+  const slice = rows.slice(0, perPage);
+  const memberships = db
+    .select({
+      id: members.id,
+      contactId: members.contactId,
+      listId: lists.id,
+      name: lists.name,
+      leftAt: members.leftAt,
+    })
+    .from(members)
+    .innerJoin(lists, eq(lists.id, members.listId))
+    .where(
+      and(
+        eq(lists.owner, owner),
+        inArray(
+          members.contactId,
+          slice.map((r) => r.contact.id),
+        ),
+      ),
+    )
+    .orderBy(lists.name)
+    .all();
   return {
     more: rows.length > perPage,
-    items: rows.slice(0, perPage).map((row) => ({
-      id: row.id,
-      email: memberEmail(row),
-      joinedAt: row.joinedAt,
-      leftAt: row.leftAt,
+    items: slice.map(({ contact, joinedAt }) => ({
+      email: contactEmail(contact),
+      joinedAt: joinedAt!,
+      memberships: memberships
+        .filter((m) => m.contactId === contact.id)
+        .map(({ id, listId, name, leftAt }) => ({ id, listId, name, leftAt })),
     })),
   };
 }
 
 const totals = {
   total: count(),
+  unsubscribed: count(deliveries.unsubscribedAt),
   submitted: sql<number>`count(*) filter (where ${deliveries.state} = 'submitted')`,
   rejected: sql<number>`count(*) filter (where ${deliveries.state} = 'rejected')`,
   unconfirmed: sql<number>`count(*) filter (where ${deliveries.state} = 'unconfirmed')`,
@@ -230,6 +277,15 @@ function summary(row: Campaign, name: string) {
 
 export function overview(mailbox: MailboxCredentials, { offset }: z.output<typeof page>) {
   const owner = mailboxId(mailbox);
+  const directory = db
+    .select({
+      total: countDistinct(members.contactId),
+      active: sql<number>`count(distinct ${members.contactId}) filter (where ${members.leftAt} is null)`,
+    })
+    .from(lists)
+    .innerJoin(members, eq(lists.id, members.listId))
+    .where(eq(lists.owner, owner))
+    .get()!;
   const audiences = db
     .select({
       id: lists.id,
@@ -262,6 +318,9 @@ export function overview(mailbox: MailboxCredentials, { offset }: z.output<typeo
   const stats = db
     .select({
       total: count(),
+      nextScheduled: sql<
+        number | null
+      >`min(${campaigns.scheduledAt}) filter (where ${campaigns.state} = 'scheduled')`,
       scheduled: sql<number>`count(*) filter (where ${campaigns.state} = 'scheduled')`,
       active: sql<number>`count(*) filter (where ${campaigns.state} = 'sending')`,
     })
@@ -271,6 +330,7 @@ export function overview(mailbox: MailboxCredentials, { offset }: z.output<typeo
     .get()!;
   return {
     stats,
+    directory: { active: directory.active, unsubscribed: directory.total - directory.active },
     lists: audiences,
     more: rows.length > perPage,
     campaigns: rows.slice(0, perPage).map(({ campaign, name }) => ({
@@ -280,6 +340,7 @@ export function overview(mailbox: MailboxCredentials, { offset }: z.output<typeo
       rejected: 0,
       skipped: 0,
       unconfirmed: 0,
+      unsubscribed: 0,
       ...counts.find((c) => c.id === campaign.id),
     })),
   };
@@ -287,20 +348,34 @@ export function overview(mailbox: MailboxCredentials, { offset }: z.output<typeo
 
 export function campaignDetails(
   mailbox: MailboxCredentials,
-  { id, offset }: z.output<typeof campaignInput>,
+  { id, offset, result }: z.output<typeof campaignInput>,
 ) {
-  const { campaign, name } = ownedCampaign(db, mailboxId(mailbox), id);
+  const owner = mailboxId(mailbox);
+  const { campaign, name } = ownedCampaign(db, owner, id);
   const rows = db
     .select({
-      member: members,
+      contact: contacts,
+      unsubscribedAt: deliveries.unsubscribedAt,
       state: deliveries.state,
       receipt: deliveries.receipt,
       at: deliveries.updatedAt,
     })
     .from(deliveries)
     .innerJoin(members, eq(deliveries.memberId, members.id))
-    .where(and(eq(deliveries.campaignId, id), eq(members.listId, campaign.listId)))
-    .orderBy(deliveries.memberId)
+    .innerJoin(contacts, eq(members.contactId, contacts.id))
+    .where(
+      and(
+        eq(deliveries.campaignId, id),
+        eq(members.listId, campaign.listId),
+        eq(contacts.owner, owner),
+        result === "unsubscribed"
+          ? isNotNull(deliveries.unsubscribedAt)
+          : result
+            ? eq(deliveries.state, result)
+            : undefined,
+      ),
+    )
+    .orderBy(desc(deliveries.updatedAt), deliveries.memberId)
     .limit(perPage + 1)
     .offset(offset)
     .all();
@@ -309,10 +384,9 @@ export function campaignDetails(
     ...campaignContent(campaign),
     ...db.select(totals).from(deliveries).where(eq(deliveries.campaignId, id)).get()!,
     more: rows.length > perPage,
-    recipients: rows.slice(0, perPage).map(({ member, ...item }) => ({
+    recipients: rows.slice(0, perPage).map(({ contact, ...item }) => ({
       ...item,
-      email: memberEmail(member),
-      leftAt: member.leftAt,
+      email: contactEmail(contact),
     })),
   };
 }
@@ -327,7 +401,7 @@ function checkVersion(campaign: Campaign, revision: number) {
 
 export function saveDraft(
   mailbox: MailboxCredentials,
-  { existing, listId, ...content }: z.output<typeof saveInput>,
+  { existing, listId, subject, body, button }: z.output<typeof saveInput>,
 ) {
   const owner = mailboxId(mailbox);
   return db.transaction((tx) => {
@@ -335,7 +409,7 @@ export function saveDraft(
     const id = existing?.id ?? randomUUID();
     const values = {
       listId,
-      content: encryptSecret(JSON.stringify(content), "newsletter/content/" + id),
+      content: encryptSecret(JSON.stringify({ subject, body, button }), "newsletter/content/" + id),
     };
     if (existing) {
       const { campaign } = ownedCampaign(tx, owner, id);
