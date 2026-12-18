@@ -211,9 +211,17 @@ the same project name or use `--project`. Redeploys check the retained ZIP and
 Docker input. Rollback uses the retained release image when available. Keep
 the controller's published-apps directory under the OpenShip data directory
 on persistent storage. Budget space for both archives per admitted upload.
-Image retention and project deletion do not remove these controller files.
-A rejected upload session expires after one hour. If the
-input is no longer available, upload the original ZIP again.
+OpenShip reclaims the ZIP and Docker context together when the last release
+that needs them expires. Active, pinned, in-progress, retryable and retained
+rollback releases keep their input. A failed build with a completed image can
+therefore keep its input until a newer attempt supersedes its retry.
+
+Project deletion clears the project's owned publish files after the database
+row is removed. The scheduled **Deployment artifact cleanup** job retries
+interrupted cleanup. Unrecognized directories, uncertain ownership and
+incomplete inventories defer removal. Temporary upload sessions expire
+separately after one hour. If a release's input has expired, upload its
+original ZIP again.
 
 ## MCP
 
