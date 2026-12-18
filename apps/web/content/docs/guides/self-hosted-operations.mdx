@@ -1,6 +1,6 @@
 ---
 title: Operate a self-hosted installation
-description: Manage the control-plane service, restrict host access, automate installation, and remove it safely.
+description: Manage the control-plane service, customize its Compose stack, restrict host access, automate installation, and remove it safely.
 ---
 
 This guide applies to the **self-hosted control plane**. Applications deployed to connected servers have
@@ -109,6 +109,28 @@ Do not regenerate them against an existing database.
 If startup refuses to regenerate secrets, follow the
 [recovery procedure](/docs/troubleshooting#symptom-openship-up-refuses-to-regenerate-secrets).
 An application backup and a control-plane backup protect different data; plan for both.
+
+## Customize the Compose stack
+
+The CLI regenerates `docker-compose.yml` in `~/.openship/compose` (or `$OPENSHIP_HOME/compose`) on every run,
+so edits to it do not last. Put your changes in `docker-compose.override.yml` in the same directory.
+OpenShip never writes that file. When it exists, the CLI layers it last in the Compose commands that pull, start,
+stop, update and roll back the stack, so its values win.
+
+For example, to run the dashboard from an image you built on the host:
+
+```yaml
+services:
+  dashboard:
+    image: my-dashboard:local
+    pull_policy: never
+```
+
+Set `pull_policy: never` on every service that uses a local image. `openship up` and `openship update`
+run `docker compose pull` first, which otherwise fails with `pull access denied` and stops the command.
+
+Save the override before you run `openship update`, which recreates the API, dashboard and edge with it
+applied. See [Updating](/docs/guides/updating) for how a failed update treats it.
 
 ## Removing Openship
 
