@@ -109,7 +109,11 @@ export function Details({
         scheduledAt: confirmSend && scheduledFor ? scheduledFor.toISOString() : undefined,
       });
       setAction(undefined);
-      if (action === "discard") back();
+      if (action === "discard") {
+        back();
+        await refresh({ discarded: id });
+        return;
+      }
       await refresh();
       if (confirmSend)
         toast.success(later ? "Newsletter scheduled" : "Newsletter queued. You can pause it here.");

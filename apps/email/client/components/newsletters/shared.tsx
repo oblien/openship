@@ -35,7 +35,16 @@ export const when = (n: number) =>
 export function useRefresh() {
   const trpc = useTRPC();
   const client = useQueryClient();
-  return () => client.invalidateQueries({ queryKey: trpc.newsletters.pathKey() });
+  return (options?: { discarded: string }) => {
+    if (options?.discarded) {
+      // The detail observer can still be mounted until navigation commits.
+      client.removeQueries({
+        queryKey: trpc.newsletters.campaign.queryKey({ id: options.discarded }),
+      });
+      return client.invalidateQueries({ queryKey: trpc.newsletters.overview.queryKey() });
+    }
+    return client.invalidateQueries({ queryKey: trpc.newsletters.pathKey() });
+  };
 }
 
 export function Notice({ children }: { children: React.ReactNode }) {

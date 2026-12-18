@@ -220,10 +220,10 @@ export default function NewslettersPage() {
                   ? "Edit draft"
                   : "New campaign"}
           </h1>
-          {home && data && (
+          {home && selected && (screen.view === "subscribers" || !!data?.campaigns.length) && (
             <Button className="ml-auto rounded-xl" size="sm" onClick={create}>
               <Plus />
-              {selected ? "New campaign" : "Create list"}
+              New campaign
             </Button>
           )}
         </header>
@@ -310,7 +310,10 @@ export default function NewslettersPage() {
                 id={screen.id}
                 review={screen.review}
                 edit={() => setScreen({ view: "editor", id: screen.id })}
-                back={back}
+                back={() => {
+                  if (offset && data.campaigns.length === 1) setOffset(offset - 25);
+                  back();
+                }}
               />
             )}
             {data && screen.view === "editor" && selected && (!editId || draft.data) && (
