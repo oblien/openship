@@ -3,7 +3,15 @@ import { existsSync, readFileSync } from "node:fs";
 import { createTranslator } from "next-intl";
 import { APP_LOCALES } from "@repo/core/locale";
 import { includedComputeMail } from "@repo/core";
-import { DEPLOYMENT_DESTINATIONS, CLOUD_TITLE } from "../src/lib/cloud-providers";
+import {
+  DEPLOYMENT_DESTINATIONS,
+  CLOUD_TITLE,
+  CLOUD_INTRO,
+  getProvider,
+  PROVIDER_DIRECTORY,
+  providerPath,
+  providerSlug,
+} from "../src/lib/cloud-providers";
 import { createCopy, messageKey } from "../src/i18n/copy";
 import { FEATURES } from "../src/lib/features";
 import { COMPARISONS, comparisonRows, comparisonName } from "../src/lib/comparisons";
@@ -14,6 +22,7 @@ import {
   PRODUCT_ADVANTAGES,
   PRODUCT_SUMMARY,
   PRODUCT_QUESTIONS,
+  PROVIDER_QUESTIONS,
   CONTROL_PLANE_MODES,
 } from "../src/lib/product";
 import { PRODUCT_MARKDOWN_PATHS, productMarkdown } from "../src/lib/product-markdown";
@@ -33,12 +42,16 @@ describe("public product content", () => {
       name: "Your servers",
       shortName: "VPS",
       guide: "/docs/guides/custom-servers",
-      feature: "server-management",
     });
+    expect(getProvider("unknown")).toBeUndefined();
     for (const provider of DEPLOYMENT_DESTINATIONS) {
       const guide = provider.guide.split("#")[0];
       expect(existsSync(new URL(`../content${guide}.mdx`, import.meta.url))).toBe(true);
-      expect(FEATURES.some(({ slug }) => slug === provider.feature)).toBe(true);
+      expect(getProvider(providerSlug(provider.id))).toBe(provider);
+      expect(PRODUCT_MARKDOWN_PATHS).toContain(providerPath(provider.id));
+      for (const { feature } of provider.highlights) {
+        expect(FEATURES.some(({ slug }) => slug === feature)).toBe(true);
+      }
       const services = [provider.runtime, ...provider.resources];
       for (const asset of [provider.logo, ...services.map(({ icon }) => icon)]) {
         expect(existsSync(new URL(`../public${asset}`, import.meta.url))).toBe(true);
@@ -73,13 +86,19 @@ describe("public product content", () => {
         CLOUD_TITLE,
         "Your servers",
         CLOUD_DESCRIPTION,
-        ...DEPLOYMENT_DESTINATIONS.flatMap(({ summary, setup, title, options, description }) => [
-          summary,
-          setup,
-          title,
-          options,
-          description,
-        ]),
+        CLOUD_INTRO,
+        ...PROVIDER_DIRECTORY.map((card) => card.summary),
+        ...DEPLOYMENT_DESTINATIONS.flatMap(
+          ({ headline, summary, setup, title, options, description, highlights }) => [
+            headline,
+            ...highlights.flatMap((item) => [item.title, item.description]),
+            summary,
+            setup,
+            title,
+            options,
+            description,
+          ],
+        ),
         "Platform features",
         "About OpenShip",
         "Move to OpenShip",
@@ -114,10 +133,36 @@ describe("public product content", () => {
       expect(productMarkdown("/features", copy, locale)).toContain(copy(PRODUCT_SUMMARY));
       const directory = productMarkdown("/cloud-providers", copy, locale)!;
       expect(directory).toContain(`## ${copy("Your servers")}`);
+      expect(directory).toContain(copy(CLOUD_INTRO));
+      expect(directory).not.toContain("Linux VPS");
+      const cards = PROVIDER_DIRECTORY;
+      expect(cards).toHaveLength(6);
+      expect(cards.find(({ id }) => id === "openship-cloud")?.href).toBe("/deployments");
+      expect(cards.find(({ id }) => id === "servers")?.stack.map(({ name }) => name)).toEqual([
+        "Next.js",
+        "Node.js",
+        "PostgreSQL",
+        "Redis",
+      ]);
+      for (const card of cards) {
+        expect(directory).toContain(copy(card.summary));
+        expect(directory).toContain(card.href);
+        expect(directory).toContain(card.guide);
+      }
       for (const provider of DEPLOYMENT_DESTINATIONS) {
-        expect(directory).toContain(copy(provider.summary));
-        expect(directory).toContain(copy(provider.setup));
-        expect(directory).toContain(provider.guide);
+        const page = productMarkdown(providerPath(provider.id), copy, locale)!;
+        expect(page).toContain(copy(provider.headline));
+        expect(page).toContain(copy(provider.summary));
+        expect(page).toContain(copy(provider.setup));
+        expect(page).toContain(provider.guide);
+        for (const { answer } of PROVIDER_QUESTIONS[provider.id]) {
+          expect(page).toContain(copy(answer));
+        }
+        for (const { title, description, feature } of provider.highlights) {
+          expect(page).toContain(copy(title));
+          expect(page).toContain(copy(description));
+          expect(page).toContain(`/features/${feature}`);
+        }
       }
       for (const { answer } of HOME_QUESTIONS) {
         expect(productMarkdown("/", copy, locale)).toContain(copy(answer));
@@ -151,6 +196,7 @@ describe("public product content", () => {
     for (const params of [
       { locale: "xx", slug: ["features"] },
       { locale: "en", slug: ["features", "unknown"] },
+      { locale: "en", slug: ["cloud-providers", "unknown"] },
       { locale: "en", slug: ["..", "..", ".env"] },
     ]) {
       const response = await GET(new Request("https://openship.io/features.md"), {

@@ -54,7 +54,7 @@ const nextConfig = {
       beforeFiles: [
         { source: "/:section(index|features|compare|cloud-providers).md", destination: "/product-raw/en/:section" },
         {
-          source: "/:section(features|compare)/:slug.md",
+          source: "/:section(features|compare|cloud-providers)/:slug.md",
           destination: "/product-raw/en/:section/:slug",
         },
         {
@@ -62,7 +62,7 @@ const nextConfig = {
           destination: "/product-raw/:locale/:section",
         },
         {
-          source: "/:locale/:section(features|compare)/:slug.md",
+          source: "/:locale/:section(features|compare|cloud-providers)/:slug.md",
           destination: "/product-raw/:locale/:section/:slug",
         },
         { source: "/pricing.md", destination: "/pricing-raw" },
