@@ -202,6 +202,13 @@ export interface ReceiveStreamOpts {
    * reaps the helper.
    */
   signal?: AbortSignal;
+  /**
+   * Runs after the archive is fully staged and before the destination is mounted
+   * or modified. Only a receiver that can keep the target untouched until this
+   * resolves may call it. A rejection leaves the destination unchanged.
+   * Receivers that write while reading do not call it.
+   */
+  beforeReplace?: () => Promise<void>;
 }
 
 /** Executor — the runtime-shaped axis. Speaks "run this command inside
@@ -213,6 +220,12 @@ export interface BackupExecutor {
   readonly runtimeName: "docker" | "bare";
   /** False when stopping the service also stops access to its filesystem. */
   readonly supportsOfflineVolumeRestore?: boolean;
+  /**
+   * True when receiveStream stages the archive and awaits beforeReplace before
+   * it mounts or changes the destination. Unset when the receiver writes as it
+   * reads, so those restores keep streaming verification.
+   */
+  readonly defersDestinationWrite?: boolean;
 
   /** Discover what's backupable inside a service. */
   listSources(service: ServiceHandle): Promise<BackupSource[]>;
