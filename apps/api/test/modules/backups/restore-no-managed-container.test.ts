@@ -61,6 +61,10 @@ const h = vi.hoisted(() => ({
   /** Force listSources to fail, standing in for an unreachable host. */
   probeError: null as string | null,
   offlineVolumeRestore: true,
+  /** The real Docker receiver stages. This double applies immediately unless set. */
+  deferVolumeReplace: false,
+  destinationWrites: 0,
+  cancelBeforeReplace: false,
   /** Force receiveStream to fail with a PLAIN Error, the way a tar failure,
    *  an ENOSPC or the idle watchdog does — after the target was cleared. */
   receiveError: null as string | null,
@@ -178,6 +182,7 @@ vi.mock("@repo/db", () => ({
  */
 class TestExecutor extends DockerBackupExecutor {
   get supportsOfflineVolumeRestore() { return h.offlineVolumeRestore; }
+  get defersDestinationWrite() { return h.deferVolumeReplace; }
   async listSources(service: ServiceHandle) {
     if (h.probeError) throw new Error(h.probeError);
     return super.listSources(service);
@@ -199,6 +204,11 @@ class TestExecutor extends DockerBackupExecutor {
     // Drain, so the apply-time hasher sees the whole archive as a real extract
     // would. A stub that ignored the body would silently disable that check.
     for await (const chunk of body) void chunk;
+    if (h.cancelBeforeReplace && h.row) h.row.cancelRequested = true;
+    // A staging receiver verifies the drained archive before the write below.
+    // The default double still models a helper that already cleared its target.
+    if (this.defersDestinationWrite) await opts?.beforeReplace?.();
+    h.destinationWrites += 1;
     // Thrown AFTER the call is logged, because that is the real ordering: the
     // helper clears the target in its prelude, so by the time an extract fails the
     // volume is already empty.
@@ -385,6 +395,9 @@ beforeEach(() => {
   h.liveContainerId = null;
   h.probeError = null;
   h.offlineVolumeRestore = true;
+  h.deferVolumeReplace = false;
+  h.destinationWrites = 0;
+  h.cancelBeforeReplace = false;
   h.receiveError = null;
   h.receiveOpenError = null;
   h.applyReadError = null;
@@ -914,6 +927,81 @@ describe("a payload restored THROUGH the container must not have it stopped firs
     // Started back, because WE stopped it.
     expect(h.calls).toContain("start");
     expect(h.containers.get("ctr_app")!.Running).toBe(true);
+  });
+});
+
+describe("docker volume restore checks the staged archive before replacing it", () => {
+  function runningVolume(sha256: string | null) {
+    h.deferVolumeReplace = true;
+    h.containers.set("ctr_app", { Running: true, Mounts: [{ Type: "volume", Name: "vol_a" }] });
+    h.liveContainerId = "ctr_app";
+    h.activeDeploymentId = "dep_1";
+    h.artifacts = [{
+      name: "volume-vol_a.tar.zst",
+      key: "org_1/bkr_1/volume-vol_a.tar.zst",
+      sha256,
+      sizeBytes: ARCHIVE.byteLength,
+      payloadKind: "volume",
+      metadata: { volumeId: "vol_a", compression: "zstd" },
+    }];
+  }
+
+  it.each([
+    ["same-size replacement", Buffer.alloc(ARCHIVE.length, 1), createHash("sha256").update(ARCHIVE).digest("hex"), /checksum mismatch/i, "sha256"],
+    ["shorter legacy archive", ARCHIVE.subarray(0, 3), null, /size mismatch/i, "size-only"],
+  ] as const)("keeps the live volume when apply receives a %s", async (_, bytes, digest, message, integrity) => {
+    runningVolume(digest);
+    h.applyBytes = bytes;
+
+    const terminal = await restore();
+
+    expect(preparedMeta().integrity).toBe(integrity);
+    expect(terminal.status, JSON.stringify(terminal.patch)).toBe("failed");
+    expect(terminal.patch?.errorMessage).toMatch(message);
+    expect(h.destinationWrites).toBe(0);
+    expect(h.calls).toContain("receive:vol_a");
+    expect(h.calls).toContain("start");
+    expect(h.containers.get("ctr_app")!.Running).toBe(true);
+    expect(terminal.patch?.meta).not.toMatchObject({ partialWrite: true });
+    expect(terminal.patch?.meta).not.toMatchObject({ destructive: true });
+  });
+
+  it("replaces the volume after the staged archive matches", async () => {
+    runningVolume(createHash("sha256").update(ARCHIVE).digest("hex"));
+
+    const terminal = await restore();
+
+    expect(terminal.status, JSON.stringify(terminal.patch)).toBe("succeeded");
+    expect(h.destinationWrites).toBe(1);
+    expect(h.calls).toEqual(["stop", "receive:vol_a", "start"]);
+    expect(h.containers.get("ctr_app")!.Running).toBe(true);
+  });
+
+  it("still reports a partial write when the receiver applies before verification", async () => {
+    runningVolume(createHash("sha256").update(ARCHIVE).digest("hex"));
+    h.deferVolumeReplace = false;
+    h.applyBytes = Buffer.alloc(ARCHIVE.length, 1);
+
+    const terminal = await restore();
+
+    expect(terminal.status).toBe("failed");
+    expect(terminal.patch?.errorMessage).toMatch(/corrupt in transit/i);
+    expect(h.destinationWrites).toBe(1);
+    expect(h.calls).not.toContain("start");
+    expect(terminal.patch?.meta).toMatchObject({ partialWrite: true, serviceLeftStopped: true });
+  });
+
+  it("cancels after staging without replacing the volume", async () => {
+    runningVolume(createHash("sha256").update(ARCHIVE).digest("hex"));
+    h.cancelBeforeReplace = true;
+
+    const terminal = await restore();
+
+    expect(terminal.status, JSON.stringify(terminal.patch)).toBe("cancelled");
+    expect(h.destinationWrites).toBe(0);
+    expect(h.calls).toContain("start");
+    expect(h.containers.get("ctr_app")!.Running).toBe(true);
+    expect(terminal.patch?.meta).not.toMatchObject({ partialWrite: true });
   });
 });
 

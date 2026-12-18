@@ -163,6 +163,9 @@ class VolumeCopyProducerImpl implements BackupProducer {
       recordedVolume: artifact.metadata,
       clearTarget: opts.clearTarget ?? true,
       signal: opts.signal,
+      // Only a receiver that stages can run this before the destination changes.
+      // Others write as they read, so they keep the streaming check instead.
+      beforeReplace: executor.defersDestinationWrite ? opts.beforeReplace : undefined,
     });
   }
 }

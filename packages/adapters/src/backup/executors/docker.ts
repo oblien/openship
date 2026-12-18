@@ -263,6 +263,10 @@ function isMissingBindSourceError(err: unknown): boolean {
 
 export class DockerBackupExecutor implements BackupExecutor {
   readonly runtimeName = "docker" as const;
+  /** The archive is staged in a disposable helper before any destination mount. */
+  get defersDestinationWrite() {
+    return true;
+  }
 
   constructor(private readonly runtime: DockerRuntime) {}
 
@@ -877,6 +881,10 @@ export class DockerBackupExecutor implements BackupExecutor {
           const received = /^openship-restore-bytes: (\d+)\s*$/m.exec(receipt.toString("utf8"));
           if (!received || Number(received[1]) !== bytesWritten)
             throw new Error("Restore transfer was incomplete; the target has not been changed");
+          opts?.signal?.throwIfAborted();
+          // Checksum, size and cancellation run against the staged bytes. Direct
+          // transfers omit the hook and continue straight to the destination.
+          await opts?.beforeReplace?.();
           opts?.signal?.throwIfAborted();
           if (isFile) {
             if (source.type !== "bind")
