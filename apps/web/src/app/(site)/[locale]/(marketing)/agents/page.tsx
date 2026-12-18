@@ -18,6 +18,7 @@ import { useCopy } from "@/i18n/use-copy";
 import {
   AGENTS_TITLE,
   AGENTS_SUMMARY,
+  AGENT_PERMISSIONS,
   AGENT_QUESTIONS,
   MCP_CLIENTS,
   MCP_INTRO,
@@ -85,6 +86,46 @@ function Specialists() {
   );
 }
 
+function ScopedPermissions() {
+  const copy = useCopy();
+  const permissions = AGENT_PERMISSIONS;
+  return (
+    <section className="agent-permissions" id="permissions" aria-labelledby="permissions-title">
+      <header>
+        <h2 id="permissions-title">{copy(permissions.title)}</h2>
+        <p>{copy(permissions.intro)}</p>
+        <p>{copy(permissions.review)}</p>
+        <Link href={permissions.guide} className="marketing-text-link">
+          {copy(permissions.link)} <Icon name="arrow-right" size={17} aria-hidden="true" />
+        </Link>
+      </header>
+      <figure>
+        <figcaption>
+          <Icon name="shield-check" size={30} aria-hidden="true" />
+          <div>
+            <strong>{copy(permissions.example)}</strong>
+            <bdi>{permissions.repository}</bdi>
+          </div>
+        </figcaption>
+        <dl>
+          {permissions.resources.map((resource) => {
+            const file = "file" in resource;
+            return (
+              <div key={file ? resource.file : resource.label}>
+                <dt>
+                  <Icon name={file ? "file-code" : "terminal"} size={19} aria-hidden="true" />
+                  {file ? <code dir="ltr">{resource.file}</code> : copy(resource.label)}
+                </dt>
+                <dd>{copy(resource.access)}</dd>
+              </div>
+            );
+          })}
+        </dl>
+      </figure>
+    </section>
+  );
+}
+
 function McpSetup() {
   const copy = useCopy();
   return (
@@ -99,7 +140,7 @@ function McpSetup() {
         />
         <h2 id="mcp-title">{copy(MCP_TITLE)}</h2>
         <p>{copy(MCP_INTRO)}</p>
-        <Link href="/docs/mcp" className="marketing-text-link">
+        <Link href="/docs/mcp" className="spotlight-cta">
           {copy("Read the MCP guide")} <Icon name="arrow-right" size={17} aria-hidden="true" />
         </Link>
       </div>
@@ -162,6 +203,7 @@ export default async function AgentsPage() {
           </header>
           <AutomationPreview />
           <Specialists />
+          <ScopedPermissions />
           <McpSetup />
           <div className="product-answers">
             <ProductQuestions title="Common questions" description="" questions={AGENT_QUESTIONS} />

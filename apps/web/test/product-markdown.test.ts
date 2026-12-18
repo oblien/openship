@@ -6,6 +6,7 @@ import { includedComputeMail } from "@repo/core";
 import {
   AGENTS_SUMMARY,
   AGENTS_TITLE,
+  AGENT_PERMISSIONS,
   AGENT_QUESTIONS,
   AUTOMATIONS_INTRO,
   INCIDENT_EXAMPLES,
@@ -107,6 +108,14 @@ describe("public product content", () => {
         PRODUCT_SUMMARY,
         AGENTS_TITLE,
         AGENTS_SUMMARY,
+        AGENT_PERMISSIONS.title,
+        AGENT_PERMISSIONS.intro,
+        AGENT_PERMISSIONS.review,
+        AGENT_PERMISSIONS.link,
+        AGENT_PERMISSIONS.example,
+        ...AGENT_PERMISSIONS.resources.flatMap((item) =>
+          "file" in item ? [item.access] : [item.label, item.access],
+        ),
         AUTOMATIONS_INTRO,
         MCP_TITLE,
         MCP_INTRO,
@@ -172,6 +181,12 @@ describe("public product content", () => {
       expect(productMarkdown("/features", copy, locale)).toContain(copy(PRODUCT_SUMMARY));
       const agents = productMarkdown("/agents", copy, locale)!;
       expect(agents).toContain(copy(AGENTS_SUMMARY));
+      expect(agents).toContain(copy(AGENT_PERMISSIONS.review));
+      expect(agents).toContain(AGENT_PERMISSIONS.guide);
+      for (const item of AGENT_PERMISSIONS.resources) {
+        const name = "file" in item ? `\`${item.file}\`` : copy(item.label);
+        expect(agents).toContain(`${name} — ${copy(item.access)}`);
+      }
       for (const client of MCP_CLIENTS) expect(agents).toContain(client.code);
       for (const incident of INCIDENT_EXAMPLES) expect(agents).toContain(copy(incident.finding));
       for (const specialist of SPECIALISTS) expect(agents).toContain(copy(specialist.prompt));

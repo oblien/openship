@@ -37,6 +37,23 @@ export const INCIDENT_EXAMPLES = [
   },
 ] as const;
 
+export const AGENT_PERMISSIONS = {
+  title: "Scoped permissions.",
+  intro:
+    "Specialists start with read-only access. Choose which actions to allow for each app, server and repository. Set separate rules for reading and editing files.",
+  review:
+    "OpenShip checks permissions on every MCP call. Agents need your approval to expand their access.",
+  guide: "/docs/dashboard/assistant#permissions-and-safety",
+  link: "How permissions work",
+  example: "Example permissions",
+  repository: "acme/storefront",
+  resources: [
+    { label: "Deployment logs", access: "Read-only" },
+    { file: "src/checkout.tsx", access: "Read and write" },
+    { file: "infra/main.tf", access: "No access" },
+  ],
+} as const;
+
 export const MCP_TITLE = "Deploy from your editor.";
 export const MCP_INTRO =
   "OpenShip’s built-in Model Context Protocol (MCP) server lets your coding agent deploy a repo, follow logs and roll back a release without your SSH keys.";
@@ -72,9 +89,9 @@ export const AGENT_QUESTIONS: readonly ProductQuestion[] = [
       "On OpenShip Cloud, choose a paid instance or a connected server. Self-hosted agents run on the OpenShip host or a connected server. Desktop runs them on your computer. Keep the host online for automations.",
   },
   {
-    question: "What can I give an agent access to?",
+    question: "How do I change or revoke access?",
     answer:
-      "Choose specific apps, servers and repositories. Start with read-only access, then grant the operations and repository paths each agent needs. You can revoke access at any time.",
+      "Edit a specialist’s assigned access in AI Agents. Changing its permissions stops active tasks and pauses linked automations for review. To revoke an MCP client’s access, disconnect it in Settings → MCP → Connected clients.",
   },
   {
     question: "Can an agent change production on its own?",
@@ -90,7 +107,7 @@ export const AGENT_QUESTIONS: readonly ProductQuestion[] = [
 
 export const SPECIALISTS_TITLE = "Give each agent a job.";
 export const SPECIALISTS_INTRO =
-  "Start with a specialist or create your own. Choose its model, instructions and the apps, servers and repositories it can use.";
+  "Start with a template or create your own specialist. Choose a model and give it instructions for the task.";
 
 const prompts = {
   logs: "Which change caused the API to start returning 500s?",

@@ -31,21 +31,6 @@
     radial-gradient(ellipse at 28% 59%, #bfb1ffb0, transparent 49%),
     radial-gradient(ellipse at 74% 57%, #a4dcffae, transparent 53%);
 }
-.agent-preview .preview-tabs {
-  background: #1616190f;
-  max-width: 100%;
-}
-.agent-preview .preview-tabs label {
-  color: #595963;
-}
-.agent-preview .preview-tabs label:hover {
-  color: #141418;
-}
-.agent-preview .preview-tabs label:has(:checked) {
-  background: white;
-  color: #141418;
-  box-shadow: 0 2px 6px #22224b12;
-}
 .agent-run {
   grid-area: 2 / 1;
   visibility: hidden;

@@ -4,6 +4,7 @@ import { localizedHref } from "@/i18n/routing";
 import {
   AGENTS_TITLE,
   AGENTS_SUMMARY,
+  AGENT_PERMISSIONS,
   AGENT_QUESTIONS,
   AUTOMATIONS_INTRO,
   INCIDENT_EXAMPLES,
@@ -90,6 +91,7 @@ export function productMarkdown(path: string, copy: Copy, locale: AppLocale): st
   }
 
   if (path === "/agents") {
+    const permissions = AGENT_PERMISSIONS;
     return (
       heading(copy(AGENTS_TITLE)) +
       [
@@ -105,6 +107,17 @@ export function productMarkdown(path: string, copy: Copy, locale: AppLocale): st
         copy(SPECIALISTS_INTRO),
         ...SPECIALISTS.map(({ name, prompt }) => `- **${copy(name)}** — ${copy(prompt)}`),
         link("Create a specialist", "/docs/dashboard/assistant#agents-for-scoped-work"),
+        `## ${copy(permissions.title)}`,
+        copy(permissions.intro),
+        copy(permissions.review),
+        `### ${copy(permissions.example)} · ${permissions.repository}`,
+        permissions.resources
+          .map((resource) => {
+            const name = "file" in resource ? `\`${resource.file}\`` : copy(resource.label);
+            return `- ${name} — ${copy(resource.access)}`;
+          })
+          .join("\n"),
+        link(permissions.link, permissions.guide),
         `## ${copy(MCP_TITLE)}`,
         copy(MCP_INTRO),
         copy(MCP_SETUP),

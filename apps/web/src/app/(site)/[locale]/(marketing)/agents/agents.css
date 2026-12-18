@@ -22,6 +22,7 @@
   justify-content: center;
 }
 .incident-section,
+.agent-permissions,
 .agent-connect {
   scroll-margin-top: 96px;
 }
@@ -223,12 +224,14 @@
   letter-spacing: -0.02em;
 }
 .incident-explainer p,
+.agent-permissions p,
 .agent-connect p {
   color: var(--th-text-body);
   line-height: 1.6;
   margin-block-start: 8px;
 }
 .agent-connect,
+.agent-permissions,
 .agent-specialists {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr);
@@ -237,6 +240,7 @@
   margin-block: clamp(65px, 8vw, 120px) 36px;
 }
 .agent-connect h2,
+.agent-permissions h2,
 .agent-specialists h2 {
   margin-block: 22px 16px;
   font-size: clamp(38px, 4.2vw, 56px);
@@ -245,7 +249,8 @@
   line-height: 1.08;
   text-wrap: balance;
 }
-.agent-connect .marketing-text-link,
+.agent-connect .spotlight-cta,
+.agent-permissions .marketing-text-link,
 .agent-specialists .marketing-text-link {
   margin-top: 24px;
 }
@@ -255,7 +260,8 @@
 .agent-specialists header {
   grid-area: 1 / 2;
 }
-.agent-specialists h2 {
+.agent-specialists h2,
+.agent-permissions h2 {
   margin-block-start: 0;
 }
 .agent-specialists p {
@@ -286,6 +292,65 @@
 .agent-specialists li p {
   font-size: 15px;
   margin-top: 4px;
+}
+.agent-permissions {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8%;
+  background: #f4f4f9;
+  border-radius: 36px;
+  padding: clamp(32px, 5vw, 68px);
+}
+.agent-permissions p {
+  color: #565662;
+  text-wrap: pretty;
+}
+.agent-permissions figure {
+  padding: clamp(20px, 2.5vw, 32px);
+  border-radius: 26px;
+  background: white;
+  box-shadow: 0 14px 36px -18px #2e2c571c;
+}
+.agent-permissions figcaption,
+.agent-permissions dl > div,
+.agent-permissions dt {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.agent-permissions figcaption {
+  margin-bottom: 22px;
+  gap: 16px;
+}
+.agent-permissions strong {
+  display: block;
+  font-size: 18px;
+  font-weight: 500;
+}
+.agent-permissions bdi {
+  font-size: 14px;
+  color: #62626c;
+}
+.agent-permissions dl > div {
+  border-top: 1px solid #efeff2;
+  justify-content: space-between;
+  padding-block: 15px;
+  font-size: 15px;
+}
+.agent-permissions dl > div:last-child {
+  padding-bottom: 0;
+}
+.agent-permissions code {
+  font-size: 0.9em;
+  white-space: nowrap;
+}
+.agent-permissions dd {
+  text-align: end;
+  text-wrap: balance;
+  color: #54545e;
+  font-size: 14px;
+}
+.agent-permissions svg {
+  flex: none;
 }
 .agent-setup {
   background: #151517;
@@ -331,6 +396,7 @@
     padding-inline: 8px;
   }
   .agent-connect,
+  .agent-permissions,
   .agent-specialists {
     gap: 26px;
     grid-template-columns: minmax(0, 1fr);
@@ -400,5 +466,29 @@
   }
   .agent-setup {
     padding: 20px 16px;
+  }
+  .agent-permissions {
+    padding: 28px 16px 16px;
+    border-radius: 26px;
+  }
+  .agent-permissions figure {
+    padding: 18px 14px;
+    border-radius: 18px;
+  }
+  .agent-permissions dl > div {
+    font-size: 14px;
+    gap: 8px;
+  }
+  .agent-permissions dd {
+    font-size: 13px;
+  }
+  .agent-permissions code {
+    font-size: 12px;
+  }
+  .agent-permissions strong {
+    font-size: 16px;
+  }
+  .agent-permissions dt svg {
+    display: none;
   }
 }

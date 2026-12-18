@@ -28,7 +28,25 @@
 .agent-canvas img[src$="/codex-dark.svg"] {
   filter: invert(1);
 }
+.agent-canvas .preview-tabs {
+  background: #1616190f;
+  max-width: 100%;
+}
 .agent-canvas .preview-tabs label {
+  color: #595963;
   overflow-wrap: normal;
   text-wrap: balance;
+}
+.agent-canvas .preview-tabs label:hover {
+  color: #141418;
+}
+.agent-canvas .preview-tabs label:has(:checked) {
+  background: white;
+  color: #141418;
+  box-shadow: 0 2px 6px #22224b12;
+}
+.agent-canvas .preview-tabs label:has(:focus-visible) {
+  outline: 2px solid #57566c;
+  outline-offset: 1px;
+  text-decoration: none;
 }
