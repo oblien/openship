@@ -40,8 +40,26 @@ AvatarFallback.displayName = AvatarPrimitive.Fallback.displayName;
 
 export { Avatar, AvatarImage, AvatarFallback };
 
-// Local artwork keeps mailbox addresses out of third-party avatar services.
-const avatarColors = ['#395dcf', '#087a84', '#8350c5', '#d16142', '#36705e', '#ba4671'];
+// Keep the same tint across the sidebar, account menu and composer, even
+// when the sender changes their display name. No external avatar service.
+const mailboxTints = [
+  'bg-[#afcec5] text-[#193c34]',
+  'bg-[#c8d9ab] text-[#283919]',
+  'bg-[#c9cdd6] text-[#222530]',
+  'bg-[#e2c4ac] text-[#4c3021]',
+  'bg-[#bccce6] text-[#223452]',
+  'bg-[#d6c5de] text-[#40274c]',
+];
+
+function initials(value: string) {
+  return value.normalize().split(/[\s._-]+/u).flatMap((word) => word.match(/[\p{L}\p{N}]\p{M}*/u) ?? []);
+}
+
+export function mailboxInitials(email: string, name?: string | null) {
+  const words = name && !name.includes('@') ? initials(name) : [];
+  const parts = words.length ? words : initials(email.split(/[+@]/, 1)[0]);
+  return (parts.length > 1 ? parts[0] + parts.at(-1) : parts[0] || '@').toUpperCase();
+}
 
 export function MailboxAvatar({
   account,
@@ -52,7 +70,8 @@ export function MailboxAvatar({
   className?: string;
   image?: string | null;
 }) {
-  const label = account.name || account.email;
+  const label = account.name?.trim() || account.email;
+  const letters = mailboxInitials(account.email, account.name);
   const src = account.picture || image;
   const color = Array.from(account.email.toLowerCase()).reduce((n, ch) => n + ch.charCodeAt(0), 0);
   return (
@@ -61,17 +80,21 @@ export function MailboxAvatar({
       <AvatarFallback
         role="img"
         aria-label={label}
-        className="rounded-[inherit]"
-        style={{
-          backgroundColor: avatarColors[color % avatarColors.length],
-          backgroundImage:
-            'radial-gradient(at 25% 0%, #ffffff88, transparent 75%), linear-gradient(145deg, transparent 60%, #17123233)',
-        }}
+        className={cn(
+          '@container select-none rounded-[inherit] bg-linear-to-br from-white/55 via-white/10 to-black/5 inset-ring inset-ring-black/5 dark:inset-ring-white/10',
+          mailboxTints[color % mailboxTints.length],
+        )}
       >
-        <svg viewBox="0 0 40 40" fill="white" className="size-full" aria-hidden="true">
-          <circle cx="20" cy="15.5" r="7.4" fillOpacity=".96" />
-          <path d="M4 41a16 15.5 0 0 1 32 0Z" fillOpacity=".88" />
-        </svg>
+        <span
+          aria-hidden="true"
+          dir="auto"
+          className={cn(
+            'font-semibold leading-none tracking-tight',
+            letters.length === 1 ? 'text-[length:50cqi]' : 'text-[length:max(9px,40cqi)]',
+          )}
+        >
+          {letters}
+        </span>
       </AvatarFallback>
     </Avatar>
   );

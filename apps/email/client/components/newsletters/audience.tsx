@@ -4,6 +4,7 @@ import { ArrowRight, Ellipsis, FolderPlus, Plus, Search, UserPlus, Users, X } fr
 import { toast } from "sonner";
 import { useTRPC } from "@/providers/query-provider";
 import { cn } from "@/lib/utils";
+import { mailboxInitials } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import {
@@ -25,19 +26,12 @@ type Open = { type: "new" } | { type: "add" } | { type: "manage"; person: Subscr
 type Membership = Subscriber["memberships"][number];
 
 function Initials({ email }: { email: string }) {
-  const parts = email
-    .split("@")[0]
-    .split(/[._+-]+/)
-    .filter(Boolean);
   return (
     <span
       aria-hidden="true"
-      className="grid size-9 shrink-0 place-items-center rounded-full bg-foreground/5 text-[12px] font-medium uppercase text-muted-foreground"
+      className="grid size-9 shrink-0 place-items-center rounded-full bg-foreground/5 text-[12px] font-medium text-muted-foreground"
     >
-      {parts
-        .slice(0, 2)
-        .map((p) => p[0])
-        .join("") || "@"}
+      {mailboxInitials(email)}
     </span>
   );
 }
