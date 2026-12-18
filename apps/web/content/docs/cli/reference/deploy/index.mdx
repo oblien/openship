@@ -29,6 +29,8 @@ openship deploy [options] [path]
 | `--smart-route` | Rebuild only services changed since the active deploy |
 | `--refresh` | Re-apply current env to the active deploy (no git pull, no rebuild) |
 | `--accept-compose-changes` | Accept the current Compose source as reviewed for this deploy |
+| `--dotnet-zip <file>` | Upload a framework-dependent ASP.NET Core publish ZIP to self-hosted Docker |
+| `--entry <dll>` | Select a DLL path inside --dotnet-zip when multiple apps are present |
 | `--folder` | Upload the current folder as source (also works inside a Git repository) |
 | `--name <name>` | Project name for a folder (non-git) deploy (defaults to the directory name) |
 | `--server <id>` | Registered server ID (see `openship server list`) |

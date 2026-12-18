@@ -174,6 +174,40 @@ openship deploy --folder # uploads this folder to the linked project
 belongs to. It links to a project that **already exists**, so create one first — with a folder deploy, or in
 the dashboard — then run `openship init` to pin future deploys to it.
 
+## Upload a published ASP.NET Core app
+
+On a self-hosted Linux Docker destination, you can deploy framework-dependent
+publish output without sending source or installing the SDK on the server.
+Run these commands on your build machine, with the CLI connected over HTTP:
+
+```bash
+dotnet publish -c Release --no-self-contained -p:UseAppHost=false -o publish
+zip -qr release.zip publish
+openship deploy --dotnet-zip release.zip --name reports --watch
+```
+
+In the browser, open **Library > Folder > Published ASP.NET Core ZIP**, choose
+the archive and press **Inspect ZIP**. Check the DLL and ASP.NET Core version
+before continuing to the deployment screen. If several applications match,
+enter the exact DLL path shown, including the wrapper directory, and inspect
+again. In the CLI, add `--entry publish/Reports.dll`.
+
+Keep the DLL, matching `.runtimeconfig.json` and `.deps.json` together at the
+archive root or one directory below it. The selected directory becomes the
+content root, including nested static files and templates. OpenShip selects
+the matching ASP.NET runtime image for .NET 6, 8, 9 or 10 and listens on the
+configured port (8080 by default). Use a supported runtime for production.
+Windows, self-contained, single-file and native AOT publishes are unsupported.
+
+The upload limit is 300 MB, with up to 100,000 entries and 1 GiB expanded.
+Allow the same request size and sufficient upload time on your reverse proxy.
+The CLI allows 30 minutes for the transfer. For another version, upload with
+the same project name or use `--project`. Redeploys check the retained ZIP and
+Docker input. Rollback uses the retained release image when available. Keep
+the controller's published-apps directory under the OpenShip data directory
+on persistent storage. Budget space for both archives per deployment. If the
+input is no longer available, upload the original ZIP again.
+
 ## MCP
 
 An assistant can submit source code directly through the authenticated MCP connection. No Git
