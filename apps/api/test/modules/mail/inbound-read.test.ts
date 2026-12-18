@@ -1,3 +1,7 @@
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { MailInboundRule } from "@repo/db";
 
@@ -24,8 +28,9 @@ const rule = (id: string, target = "inbox@example.test") => ({
   id, name: id, scope: "mailbox", target, enabled: true, pausedReason: null,
   channelIds: [id], maxSpamScore: null, fromPattern: null, subjectPattern: null,
 } as MailInboundRule);
+const marker = (command: string) => command.match(/__OPENSHIP_MSG_[a-f0-9-]+__/)?.[0];
 const message = (file: string, recipient = "inbox@example.test", extra = "") =>
-  `__OPENSHIP_MSG__ ${file}\nFrom: sender@elsewhere.test\nTo: ${recipient}\nSubject: Hello\n${extra}\n`;
+  `MARKER START ${file}\nFrom: sender@elsewhere.test\nTo: ${recipient}\nSubject: Hello\n${extra}\n\nMARKER OK\n`;
 const run = (dryRun = false) => runInboundForServer({ serverId: "server", organizationId: "org", dryRun });
 function removals() {
   return h.run.mock.calls.map(([, render]) => render("container")).filter((command: string) => command.startsWith("rm -f"));
@@ -38,10 +43,64 @@ beforeEach(() => {
   h.channel.mockImplementation(async (id: string) => ({ id, userId: "user", enabled: true, verified: true, kind: "in_app" }));
   h.members.mockResolvedValue([{ organizationId: "org" }]);
   h.enqueue.mockResolvedValue({ id: "delivery" });
-  h.run.mockImplementation(async (_server, render) => ({ output: render("container").startsWith("rm -f") ? "" : message("message-1") }));
+  h.run.mockImplementation(async (_server, render) => ({ output: render("container").startsWith("rm -f") ? "" : message("message-1").replaceAll("MARKER", marker(render("container"))!) }));
 });
 
 describe("inbound mail acknowledgement", () => {
+  it.each(["failed", "partial", "truncated"])("retains a %s read and retries it after recovery", async (failure) => {
+    const dir = mkdtempSync(join(tmpdir(), "inbound-read-"));
+    const folder = join(dir, "Maildir", ".token", "new");
+    let recovering = false;
+    try {
+      mkdirSync(folder, { recursive: true });
+      for (const file of ["healthy", "retry"]) {
+        writeFileSync(join(folder, file), "From: sender@elsewhere.test\nTo: inbox@example.test\nSubject: Private subject\n\nBody");
+      }
+      writeFileSync(join(dir, "head"), [
+        "#!/bin/sh",
+        'if [ "$1" = "-c" ] && [ "${3##*/}" = "retry" ]; then',
+        failure === "partial" ? '  printf "To: inbox@example.test\\nSubject: Private subject\\n"' : "",
+        "  exit 1",
+        "fi",
+        'exec /usr/bin/head "$@"',
+      ].join("\n"), { mode: 0o755 });
+      h.armed.mockResolvedValue({ token: "token", maildirPath: dir });
+      h.run.mockImplementation(async (_server, render) => {
+        const command = render("container");
+        const path = !recovering && failure !== "truncated" ? `${dir}:` : "";
+        let output = execFileSync("/bin/sh", ["-c", command], {
+          encoding: "utf8",
+          env: { PATH: `${path}/usr/bin:/bin` },
+        });
+        if (!recovering && failure === "truncated" && marker(command)) {
+          output = output.slice(0, output.lastIndexOf(`\n${marker(command)} OK`));
+        }
+        return { output };
+      });
+
+      expect(await run()).toMatchObject({
+        read: 1, matched: 1, emitted: 1, dropped: 0,
+        errors: ["example.test: Collector read failed for 1 message(s)"],
+      });
+      expect(readdirSync(folder)).toEqual(["retry"]);
+      recovering = true;
+      expect(await run()).toMatchObject({ read: 1, emitted: 1, errors: [] });
+      expect(readdirSync(folder)).toEqual([]);
+      expect(h.enqueue).toHaveBeenCalledTimes(2);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("reports command failure without exposing captured output", async () => {
+    h.run.mockRejectedValueOnce(new Error("Subject: Private subject"));
+    expect(await run()).toMatchObject({
+      read: 0, emitted: 0, errors: ["example.test: Collector read command failed"],
+    });
+    expect(h.enqueue).not.toHaveBeenCalled();
+    expect(removals()).toEqual([]);
+  });
+
   it("deletes only after a durable delivery is queued", async () => {
     h.enqueue.mockImplementation(async () => {
       expect(removals()).toEqual([]);
@@ -65,7 +124,7 @@ describe("inbound mail acknowledgement", () => {
   it("prunes unrelated successes and rejected mail while preserving a failed rule's messages", async () => {
     h.rules.mockResolvedValue([rule("failed", "first@example.test"), rule("ok", "second@example.test")]);
     h.run.mockImplementation(async (_server, render) => ({ output: render("container").startsWith("rm -f") ? "" :
-      message("retained", "first@example.test") + message("delivered", "second@example.test") + message("bounce", "none@example.test", "Return-Path: <>\n") }));
+      (message("retained", "first@example.test") + message("delivered", "second@example.test") + message("bounce", "none@example.test", "Return-Path: <>\n")).replaceAll("MARKER", marker(render("container"))!) }));
     h.enqueue.mockImplementation(async (input) => {
       if (input.channelId === "failed") throw new Error("Queue unavailable");
       return { id: "queued" };
