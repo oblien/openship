@@ -3,7 +3,23 @@ import { Icon } from "@repo/ui/icons";
 import { Link } from "@/i18n/Link";
 import { useCopy } from "@/i18n/use-copy";
 import { PreviewTabs } from "@/components/marketing/preview-tabs";
-import { AUTOMATIONS_INTRO, INCIDENT_EXAMPLES } from "@/lib/agents";
+import { AGENT_WORKFLOWS, AUTOMATIONS_INTRO, PROJECT_SETUP } from "@/lib/agents";
+
+function ProjectSettings() {
+  const copy = useCopy();
+  return (
+    <dl className="incident-settings">
+      {PROJECT_SETUP.settings.map(({ label, value }) => (
+        <div key={label}>
+          <dt>{copy(label)}</dt>
+          <dd>
+            <code dir="ltr">{value}</code>
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
 
 function ServiceRecovery() {
   const copy = useCopy();
@@ -48,85 +64,71 @@ function DraftFix() {
 export function AutomationPreview() {
   const copy = useCopy();
   return (
-    <section id="automations" className="incident-section" aria-labelledby="incident-title">
+    <section
+      id="automations"
+      className="incident-section"
+      aria-label={copy("Preview an agent task")}
+    >
       <div className="agent-canvas incident-studio">
         <PreviewTabs
           name="incident"
-          legend={copy("Choose an incident to preview")}
-          options={INCIDENT_EXAMPLES.map(({ id, title, icon }) => ({
+          legend={copy("Preview an agent task")}
+          options={AGENT_WORKFLOWS.map(({ id, title, icon }) => ({
             value: id,
             label: copy(title),
             icon,
             controls: `incident-${id}`,
           }))}
         />
-        {INCIDENT_EXAMPLES.map((item) => (
+        {AGENT_WORKFLOWS.map((item) => (
           <div className="incident-demo" key={item.id} id={`incident-${item.id}`}>
             <ol className="incident-flow">
-              <li>
-                <Image
-                  src={`/provider-logos/${item.logo}.svg`}
-                  alt=""
-                  width={34}
-                  height={34}
-                  unoptimized
-                />
-                <div>
-                  <small>{item.agent}</small>
-                  {copy(item.task)}
-                </div>
-              </li>
-              <li>
-                <Image
-                  src={`/provider-logos/${item.destinationLogo}.svg`}
-                  alt=""
-                  width={34}
-                  height={34}
-                  unoptimized
-                />
-                <div>
-                  <small>{item.destination}</small>
-                  {copy(item.action)}
-                </div>
-              </li>
-              <li>
-                <Image
-                  src="/provider-logos/slack-icon.svg"
-                  alt=""
-                  width={34}
-                  height={34}
-                  unoptimized
-                />
-                <div>
-                  <small>Slack</small>
-                  {copy.rich("Notify <channel>#deploys</channel>", {
-                    channel: (text) => <bdi dir="ltr">{text}</bdi>,
-                  })}
-                </div>
-              </li>
+              {item.steps.map(({ name, logo, task }) => (
+                <li key={name}>
+                  <Image
+                    src={`/provider-logos/${logo}.svg`}
+                    alt=""
+                    width={34}
+                    height={34}
+                    unoptimized
+                  />
+                  <div>
+                    <small>{name}</small>
+                    {copy.rich(task, { channel: (text) => <bdi dir="ltr">{text}</bdi> })}
+                  </div>
+                </li>
+              ))}
             </ol>
             <article className="incident-result">
               <div className="incident-meta">
-                <span dir="ltr">
-                  {item.id === "build" ? "storefront / web" : "storefront / api"}
-                </span>
-                <span>{item.id === "build" ? copy("Draft PR") : copy("Healthy")}</span>
+                <span dir="ltr">{item.project}</span>
+                <span>{copy(item.status)}</span>
               </div>
               <h3>{copy(item.result)}</h3>
               <p>{copy(item.finding)}</p>
-              {item.id === "build" ? <DraftFix /> : <ServiceRecovery />}
+              {item.id === "setup" && <ProjectSettings />}
+              {item.id === "build" && <DraftFix />}
+              {item.id === "health" && <ServiceRecovery />}
             </article>
           </div>
         ))}
       </div>
       <div className="incident-explainer">
-        <div>
-          <h2 id="incident-title">{copy("Choose what happens next.")}</h2>
+        <div className="incident-request">
+          <h2>{copy("Start with a prompt.")}</h2>
+          <p>
+            <q>{copy(PROJECT_SETUP.prompt)}</q>
+          </p>
+        </div>
+        <div className="incident-response">
+          <h2>{copy("Choose what happens next.")}</h2>
           <p>{copy(AUTOMATIONS_INTRO)}</p>
         </div>
-        <Link className="marketing-text-link" href="/docs/dashboard/assistant#automations">
-          {copy("Set up an automation")} <Icon name="arrow-right" size={17} aria-hidden="true" />
-        </Link>
+        {AGENT_WORKFLOWS.map(({ id, guide }) => (
+          <Link key={id} className="marketing-text-link" data-guide={id} href={guide.href}>
+            {copy(guide.label)} <Icon name="arrow-right" size={17} aria-hidden="true" />
+          </Link>
+        ))}
       </div>
     </section>
   );

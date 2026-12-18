@@ -69,6 +69,9 @@
   background: #24232e;
   color: #fff;
 }
+.agent-prompt {
+  text-wrap: balance;
+}
 .agent-prompt::after,
 .agent-receipt::before {
   content: "";

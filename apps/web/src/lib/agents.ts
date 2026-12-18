@@ -3,56 +3,74 @@ import type { ProductQuestion } from "./product";
 
 export const AGENTS_TITLE = "AI agents, MCP and cloud automation";
 export const AGENTS_SUMMARY =
-  "Deploy from Claude Code, Codex or Cursor with MCP. Set up an OpenShip agent to investigate failed builds and recover unhealthy services.";
+  "Give your agent a Git repo and a destination. It can configure the build, set environment variables, deploy your app and check that it’s live.";
+
+export const PROJECT_SETUP = {
+  id: "setup",
+  title: "Deploy",
+  icon: "rocket",
+  prompt: "Set up the storefront from main on staging with LOG_LEVEL=info.",
+  settings: [
+    { label: "Build", value: "npm run build" },
+    { label: "Start", value: "npm start" },
+    { label: "Port", value: "3000" },
+    { label: "Environment", value: "LOG_LEVEL=info" },
+  ],
+  steps: [
+    { name: "GitHub", logo: "github", task: "Connect the storefront repository" },
+    { name: "Claude Code", logo: "claude-icon", task: "Detect Next.js and configure the app" },
+    { name: "OpenShip", logo: "servers", task: "Deploy and verify the release" },
+  ],
+  project: "storefront / staging",
+  status: "Live",
+  result: "Next.js deployed to staging",
+  finding: "The app passed its health check on port 3000.",
+  guide: { label: "Deploy with an agent", href: "/blog/deploy-with-ai-agent" },
+} as const;
 
 export const AUTOMATIONS_INTRO =
   "Choose an app and a trigger. Your agent investigates with read-only access. You decide whether it reports back, asks before a fix or takes an action you’ve approved.";
 
+const notify = {
+  name: "Slack",
+  logo: "slack-icon",
+  task: "Notify <channel>#deploys</channel>",
+} as const;
+
 export const INCIDENT_EXAMPLES = [
   {
     id: "build",
-    title: "Deployment failed",
+    title: "Fix a build",
     icon: "git-branch",
-    agent: "Claude Code",
-    logo: "claude-icon",
-    task: "Inspect the build log and source",
-    finding: "The checkout component moved. The build still uses its old import path.",
-    action: "Open a draft pull request",
-    destination: "GitHub",
-    destinationLogo: "github",
+    steps: [
+      { name: "Claude Code", logo: "claude-icon", task: "Inspect the build log and source" },
+      { name: "GitHub", logo: "github", task: "Open a draft pull request" },
+      notify,
+    ],
+    finding: "The Cart component moved. Checkout still imports it from the old path.",
+    project: "storefront / web",
+    status: "Draft PR",
     result: "Fix the checkout import",
+    guide: { label: "Automate build fixes", href: "/blog/ai-agent-deployment-failures" },
   },
   {
     id: "health",
-    title: "Service unhealthy",
+    title: "Recover",
     icon: "activity",
-    agent: "Codex",
-    logo: "codex-dark",
-    task: "Check the service logs",
+    steps: [
+      { name: "Codex", logo: "codex-dark", task: "Check the service logs" },
+      { name: "OpenShip", logo: "servers", task: "Restart and verify health" },
+      notify,
+    ],
     finding: "The API stopped responding after a connection timeout. A restart restored service.",
-    action: "Restart and verify health",
-    destination: "OpenShip",
-    destinationLogo: "servers",
+    project: "storefront / api",
+    status: "Healthy",
     result: "API back online",
+    guide: { label: "Set up an automation", href: "/docs/dashboard/assistant#automations" },
   },
 ] as const;
 
-export const AGENT_PERMISSIONS = {
-  title: "Scoped permissions.",
-  intro:
-    "Specialists start with read-only access. Choose which actions to allow for each app, server and repository. Set separate rules for reading and editing files.",
-  review:
-    "OpenShip checks permissions on every MCP call. Agents need your approval to expand their access.",
-  guide: "/docs/dashboard/assistant#permissions-and-safety",
-  link: "How permissions work",
-  example: "Example permissions",
-  repository: "acme/storefront",
-  resources: [
-    { label: "Deployment logs", access: "Read-only" },
-    { file: "src/checkout.tsx", access: "Read and write" },
-    { file: "infra/main.tf", access: "No access" },
-  ],
-} as const;
+export const AGENT_WORKFLOWS = [PROJECT_SETUP, ...INCIDENT_EXAMPLES] as const;
 
 export const MCP_TITLE = "Deploy from your editor.";
 export const MCP_INTRO =
@@ -107,7 +125,7 @@ export const AGENT_QUESTIONS: readonly ProductQuestion[] = [
 
 export const SPECIALISTS_TITLE = "Give each agent a job.";
 export const SPECIALISTS_INTRO =
-  "Start with a template or create your own specialist. Choose a model and give it instructions for the task.";
+  "Choose a model, give it instructions and limit its access to the apps, servers and files it needs.";
 
 const prompts = {
   logs: "Which change caused the API to start returning 500s?",

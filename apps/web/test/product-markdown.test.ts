@@ -6,10 +6,10 @@ import { includedComputeMail } from "@repo/core";
 import {
   AGENTS_SUMMARY,
   AGENTS_TITLE,
-  AGENT_PERMISSIONS,
   AGENT_QUESTIONS,
   AUTOMATIONS_INTRO,
-  INCIDENT_EXAMPLES,
+  AGENT_WORKFLOWS,
+  PROJECT_SETUP,
   MCP_CLIENTS,
   MCP_INTRO,
   MCP_SETUP,
@@ -82,6 +82,23 @@ describe("public product content", () => {
     }
   });
 
+  test("agent workflows link to published guides and use local artwork", () => {
+    for (const { guide, steps } of AGENT_WORKFLOWS) {
+      const path = guide.href.split("#")[0];
+      const article = path.startsWith("/blog/");
+      const source = article ? path.replace("/blog/", "/resources/") : path;
+      expect(existsSync(new URL(`../content${source}.mdx`, import.meta.url))).toBe(true);
+      if (article) {
+        expect(existsSync(new URL(`../public/screenshots${path}.png`, import.meta.url))).toBe(true);
+      }
+      for (const { logo } of steps) {
+        expect(existsSync(new URL(`../public/provider-logos/${logo}.svg`, import.meta.url))).toBe(
+          true,
+        );
+      }
+    }
+  });
+
   test("capabilities link to real feature pages and documented guides", () => {
     const slugs = new Set(FEATURES.map(({ slug }) => slug));
     expect(slugs.size).toBe(FEATURES.length);
@@ -108,14 +125,6 @@ describe("public product content", () => {
         PRODUCT_SUMMARY,
         AGENTS_TITLE,
         AGENTS_SUMMARY,
-        AGENT_PERMISSIONS.title,
-        AGENT_PERMISSIONS.intro,
-        AGENT_PERMISSIONS.review,
-        AGENT_PERMISSIONS.link,
-        AGENT_PERMISSIONS.example,
-        ...AGENT_PERMISSIONS.resources.flatMap((item) =>
-          "file" in item ? [item.access] : [item.label, item.access],
-        ),
         AUTOMATIONS_INTRO,
         MCP_TITLE,
         MCP_INTRO,
@@ -123,10 +132,13 @@ describe("public product content", () => {
         SPECIALISTS_TITLE,
         SPECIALISTS_INTRO,
         ...SPECIALISTS.flatMap((role) => [role.name, role.prompt]),
-        ...INCIDENT_EXAMPLES.flatMap((item) => [
+        PROJECT_SETUP.prompt,
+        ...PROJECT_SETUP.settings.map(({ label }) => label),
+        ...AGENT_WORKFLOWS.flatMap((item) => [
           item.title,
-          item.action,
-          item.task,
+          item.guide.label,
+          item.status,
+          ...item.steps.map(({ task }) => task),
           item.finding,
           item.result,
         ]),
@@ -181,14 +193,13 @@ describe("public product content", () => {
       expect(productMarkdown("/features", copy, locale)).toContain(copy(PRODUCT_SUMMARY));
       const agents = productMarkdown("/agents", copy, locale)!;
       expect(agents).toContain(copy(AGENTS_SUMMARY));
-      expect(agents).toContain(copy(AGENT_PERMISSIONS.review));
-      expect(agents).toContain(AGENT_PERMISSIONS.guide);
-      for (const item of AGENT_PERMISSIONS.resources) {
-        const name = "file" in item ? `\`${item.file}\`` : copy(item.label);
-        expect(agents).toContain(`${name} — ${copy(item.access)}`);
-      }
       for (const client of MCP_CLIENTS) expect(agents).toContain(client.code);
-      for (const incident of INCIDENT_EXAMPLES) expect(agents).toContain(copy(incident.finding));
+      expect(agents).toContain(copy(PROJECT_SETUP.prompt));
+      for (const setting of PROJECT_SETUP.settings) expect(agents).toContain(setting.value);
+      for (const workflow of AGENT_WORKFLOWS) {
+        expect(agents).toContain(copy(workflow.finding));
+        expect(agents).toContain(workflow.guide.href);
+      }
       for (const specialist of SPECIALISTS) expect(agents).toContain(copy(specialist.prompt));
       expect(agents).toContain("https://openship.io/docs/mcp");
       const directory = productMarkdown("/cloud-providers", copy, locale)!;

@@ -8,6 +8,19 @@ import "./agents.css";
 
 const examples = [
   {
+    id: "deploy",
+    title: "Deploy",
+    icon: "rocket",
+    prompt: "Set up the storefront from main and deploy it to staging.",
+    agent: "Claude Code",
+    logo: "claude-icon",
+    reply:
+      "I detected Next.js, configured the build and deployed the app to staging. It’s ready to test.",
+    result: "Health check passed",
+    resultIcon: "globe",
+    detail: "GET /health · 200",
+  },
+  {
     id: "automate",
     title: "Automate",
     icon: "bolt",
@@ -18,18 +31,6 @@ const examples = [
     result: "Draft pull request",
     resultIcon: "git-branch",
     detail: "storefront · #48",
-  },
-  {
-    id: "deploy",
-    title: "Deploy",
-    icon: "rocket",
-    prompt: "Deploy the storefront from main.",
-    agent: "Claude Code",
-    logo: "claude-icon",
-    reply: "The new build passed its health check. Version 42 is live on your server.",
-    result: "Production",
-    resultIcon: "globe",
-    detail: "storefront · v42",
   },
   {
     id: "debug",
@@ -99,7 +100,7 @@ export function Agents() {
         </h2>
         <p>
           {copy(
-            "Deploy from Claude Code, Codex or Cursor with MCP. When a build fails, let an agent find the cause and open a draft pull request.",
+            "Connect Claude Code, Codex or Cursor via MCP. Your agent sets up the project from Git, configures the build and deploys it to your server.",
           )}
         </p>
         <div className="agent-links">
