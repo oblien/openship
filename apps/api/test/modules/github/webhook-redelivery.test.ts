@@ -439,6 +439,239 @@ describe("single-root workspace push decisions (#1339)", () => {
   );
 });
 
+describe("monorepo routing since the active release", () => {
+  async function monorepo(options?: {
+    active?: boolean;
+    root?: string;
+    shared?: string[] | null;
+    services?: boolean;
+  }) {
+    const f = await fixture();
+    const active = options?.active === false
+      ? null
+      : await seedDeployment(f.project, { commitSha: "1".repeat(40) });
+    await repos.project.update(f.project.id, {
+      framework: "monorepo",
+      rootDirectory: options?.root ?? ".",
+      activeDeploymentId: active?.id ?? null,
+      ...(options?.shared !== undefined ? { monorepoSharedPaths: options.shared } : {}),
+    });
+    const api = options?.services === false
+      ? null
+      : await seedService(f.project.id, {
+          name: "api",
+          kind: "monorepo",
+          enabled: true,
+          rootDirectory: "apps/api",
+        });
+    const web = options?.services === false
+      ? null
+      : await seedService(f.project.id, {
+          name: "web",
+          kind: "monorepo",
+          enabled: true,
+          rootDirectory: "apps/web",
+        });
+    impactIO.compare.mockReset();
+    impactIO.read.mockReset().mockRejectedValue(Object.assign(new Error("Not found"), { status: 404 }));
+    impactIO.tree.mockReset();
+    return { ...f, api, web };
+  }
+
+  function push(f: Awaited<ReturnType<typeof fixture>>, paths: string[], before = "3".repeat(40)) {
+    f.body.before = before;
+    f.body.commits[0]!.modified = paths;
+    f.body.head_commit.modified = paths;
+  }
+
+  function compared(files: string[] | null, truncated = false) {
+    impactIO.compare.mockResolvedValue(files === null ? null : { files, truncated });
+  }
+
+  function dispatched() {
+    return dispatch.mock.calls[0]?.[1] as {
+      serviceIds?: string[];
+      forceAll?: boolean;
+      changedPaths: string[] | null;
+    };
+  }
+
+  it("routes the latest push when it is the whole deployed diff", async () => {
+    const f = await monorepo();
+    const latest = ["apps/web/index.ts"];
+    push(f, latest, "1".repeat(40));
+    compared(latest);
+    expect((await f.send(f.deliveryId)).status).toBe(200);
+    expect(impactIO.compare).toHaveBeenCalledWith(
+      expect.anything(), "acme", f.fields.gitRepo, "1".repeat(40), "2".repeat(40),
+    );
+    expect(dispatched()).toMatchObject({
+      serviceIds: [f.web!.id],
+      forceAll: false,
+      changedPaths: latest,
+    });
+  });
+
+  it("includes an outstanding service the latest push does not list", async () => {
+    const f = await monorepo();
+    const outstanding = ["apps/api/index.ts", "apps/web/index.ts"];
+    push(f, ["apps/web/index.ts"]);
+    compared(outstanding);
+    expect((await f.send(f.deliveryId)).status).toBe(200);
+    expect(dispatched()).toMatchObject({
+      serviceIds: [f.api!.id, f.web!.id],
+      forceAll: false,
+      changedPaths: outstanding,
+    });
+  });
+
+  it("deploys an outstanding service when the latest push only touches docs", async () => {
+    const f = await monorepo();
+    const outstanding = ["apps/api/index.ts", "docs/readme.md"];
+    push(f, ["docs/readme.md"]);
+    compared(outstanding);
+    expect((await f.send(f.deliveryId)).status).toBe(200);
+    expect(dispatched()).toMatchObject({
+      serviceIds: [f.api!.id],
+      forceAll: false,
+      changedPaths: outstanding,
+    });
+  });
+
+  it("skips docs when they are the whole deployed diff", async () => {
+    const f = await monorepo();
+    push(f, ["docs/readme.md"]);
+    compared(["docs/readme.md"]);
+    expect((await f.send(f.deliveryId)).status).toBe(200);
+    expect(dispatch).not.toHaveBeenCalled();
+  });
+
+  it("skips an unconfigured package outside every service root", async () => {
+    const f = await monorepo();
+    push(f, ["packages/ui/index.ts"]);
+    compared(["packages/ui/index.ts"]);
+    expect((await f.send(f.deliveryId)).status).toBe(200);
+    expect(dispatch).not.toHaveBeenCalled();
+  });
+
+  it.each(["unavailable", "truncated"])("deploys every service when the deployed diff is %s", async (mode) => {
+    const f = await monorepo();
+    push(f, ["apps/web/index.ts"]);
+    compared(mode === "unavailable" ? null : ["apps/api/index.ts"], mode === "truncated");
+    expect((await f.send(f.deliveryId)).status).toBe(200);
+    expect(dispatched().serviceIds).toBeUndefined();
+    expect(dispatched()).toMatchObject({ forceAll: true, changedPaths: null });
+  });
+
+  it("routes the push itself on the first release", async () => {
+    const f = await monorepo({ active: false });
+    push(f, ["apps/web/index.ts"]);
+    compared(["apps/api/index.ts", "apps/web/index.ts"]);
+    expect((await f.send(f.deliveryId)).status).toBe(200);
+    expect(impactIO.compare).not.toHaveBeenCalled();
+    expect(dispatched()).toMatchObject({
+      serviceIds: [f.web!.id],
+      forceAll: false,
+      changedPaths: ["apps/web/index.ts"],
+    });
+  });
+
+  it.each([
+    { shared: undefined, files: ["package.json", "apps/web/index.ts"] },
+    { shared: ["packages/ui"], files: ["packages/ui/button.ts", "apps/web/index.ts"] },
+  ])("rebuilds every service when the deployed diff includes a global input %j", async ({ shared, files }) => {
+    const f = await monorepo({ shared });
+    push(f, ["apps/web/index.ts"]);
+    compared(files);
+    expect((await f.send(f.deliveryId)).status).toBe(200);
+    expect(dispatched().serviceIds).toBeUndefined();
+    expect(dispatched()).toMatchObject({ forceAll: true, changedPaths: files });
+  });
+
+  it("rebuilds every service when the deployed diff touches a Turbo global input", async () => {
+    const f = await monorepo({ root: "apps/storefront" });
+    const manifests: Record<string, unknown> = {
+      "package.json": { private: true, workspaces: ["apps/*", "packages/*"] },
+      "apps/storefront/package.json": { name: "storefront", dependencies: { ui: "workspace:*" } },
+      "apps/admin/package.json": { name: "admin" },
+      "packages/ui/package.json": { name: "ui" },
+      "turbo.json": { globalDependencies: ["config/**"] },
+    };
+    impactIO.read.mockReset().mockImplementation(async (_ctx, _owner, _repo, path) => {
+      if (!(path in manifests)) throw Object.assign(new Error("Not found"), { status: 404 });
+      const content = JSON.stringify(manifests[path]);
+      return { content, size: content.length };
+    });
+    impactIO.tree.mockReset().mockResolvedValue(Object.keys(manifests).map((path) => ({ path, type: "file" })));
+    const outstanding = ["config/app.json"];
+    push(f, ["docs/readme.md"]);
+    compared(outstanding);
+    expect((await f.send(f.deliveryId)).status).toBe(200);
+    expect(dispatched().serviceIds).toBeUndefined();
+    expect(dispatched()).toMatchObject({ forceAll: true, changedPaths: outstanding });
+  });
+
+  it("keeps a package change in changedPaths without forcing other services", async () => {
+    const f = await monorepo();
+    const outstanding = ["packages/ui/index.ts", "apps/web/index.ts"];
+    push(f, ["apps/web/index.ts"]);
+    compared(outstanding);
+    expect((await f.send(f.deliveryId)).status).toBe(200);
+    expect(dispatched()).toMatchObject({
+      serviceIds: [f.web!.id],
+      forceAll: false,
+      changedPaths: outstanding,
+    });
+  });
+
+  it("keeps a force deploy from narrowing to the latest push", async () => {
+    const f = await monorepo();
+    const outstanding = ["apps/api/index.ts", "apps/web/index.ts"];
+    push(f, ["apps/web/index.ts"]);
+    compared(outstanding);
+    await repos.project.update(f.project.id, { forceDeployNext: true });
+    expect((await f.send(f.deliveryId)).status).toBe(200);
+    expect(dispatched().serviceIds).toBeUndefined();
+    expect(dispatched()).toMatchObject({ forceAll: true, changedPaths: outstanding });
+  });
+
+  it("queues a redeploy with the outstanding services", async () => {
+    const f = await monorepo();
+    const outstanding = ["apps/api/index.ts", "apps/web/index.ts"];
+    push(f, ["apps/web/index.ts"]);
+    compared(outstanding);
+    dispatch.mockResolvedValue({
+      deployment: undefined,
+      skipped: true,
+      queuedPush: true,
+      awaitingActions: { id: "queued-request", projectId: f.project.id },
+    });
+    vi.mocked(notification.emit).mockClear();
+    const response = await f.send(f.deliveryId);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      success: true,
+      message: expect.stringContaining("1 queued behind a running deployment"),
+    });
+    expect(notification.emit).not.toHaveBeenCalled();
+    expect(dispatched()).toMatchObject({
+      serviceIds: [f.api!.id, f.web!.id],
+      forceAll: false,
+      changedPaths: outstanding,
+    });
+  });
+
+  it("keeps a single-root deploy unscoped and records the deployed diff", async () => {
+    const f = await monorepo({ services: false, root: "" });
+    const outstanding = ["apps/web/page.tsx", "docs/readme.md"];
+    push(f, ["docs/readme.md"]);
+    compared(outstanding);
+    expect((await f.send(f.deliveryId)).status).toBe(200);
+    expect(dispatched().serviceIds).toBeUndefined();
+    expect(dispatched()).toMatchObject({ forceAll: false, changedPaths: outstanding });
+  });
+});
+
 it("authenticates GitHub's repository ping with the saved project key and never deploys it", async () => {
   const f = await fixture();
   const ping = async (repository: unknown, secret: string) => {
