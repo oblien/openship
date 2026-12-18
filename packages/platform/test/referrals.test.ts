@@ -143,6 +143,30 @@ describe("provider boundary", () => {
     },
   );
 
+  it("keeps the deletion capability and validates the scoped deletion receipt", async () => {
+    const revoked = { ...providerOffer, status: "revoked", canDelete: true };
+    const request = vi.fn().mockResolvedValueOnce(envelope({ items: [revoked], total: 1 }));
+    const billing = { referralRequest: request };
+    const links = await callReferralProvider(billing, scope, dashboardUrl, "offers");
+    expect(links.items[0]).toMatchObject({ id, status: "revoked", canDelete: true });
+    const remove = () => callReferralProvider(billing, scope, dashboardUrl, "deleteOffer", { id });
+    request.mockResolvedValueOnce(envelope({ id, deleted: true, wallet: "private" }));
+    await expect(remove()).resolves.toEqual({ id, deleted: true });
+    expect(request).toHaveBeenLastCalledWith(
+      "POST",
+      `/billing/affiliates/reseller/offers/${id}/delete`,
+      { ...scope, input: {} },
+    );
+    for (const invalid of [
+      { ...envelope({ id, deleted: true }), scope: { ...scope, participantKey: "other" } },
+      envelope({ id: "df6cc8e5-78f5-42ea-be4d-32a4dffb7667", deleted: true }),
+      envelope({ id, deleted: false }),
+    ]) {
+      request.mockResolvedValueOnce(invalid);
+      await expect(remove()).rejects.toMatchObject({ statusCode: 502 });
+    }
+  });
+
   it("rejects another participant's offers before projecting links", async () => {
     const billing = {
       referralRequest: async () => ({
