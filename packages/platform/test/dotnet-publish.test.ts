@@ -101,7 +101,7 @@ it("keeps an interrupted session retryable and scans only the validated Docker i
     await expect(sourceDependencies.scan(context, session.id, {})).rejects.toThrow(/Finish uploading/);
     await acceptRelayUpload(session, new Response(zipSync(app())).body!);
     expect(await sourceDependencies.scan(context, session.id, {})).toMatchObject({
-      stack: "docker", projectType: "docker", port: 8080, runtimeMode: "docker",
+      stack: "docker", projectType: "docker", productionPaths: [], port: 8080, runtimeMode: "docker",
       buildCommand: "", installCommand: "", publishedApp: { entry: "Demo.dll", runtime: "8.0" },
     });
   } finally {

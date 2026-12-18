@@ -52,7 +52,7 @@ export const sourceDependencies: SourceDependencies = {
       return {
         name: session.name || "app", stack: "docker", projectType: "docker", category: "docker", packageManager: "dotnet",
         installCommand: "", buildCommand: "", startCommand: "", buildImage: "",
-        outputDirectory: ".", rootDirectory: ".", port: 8080, runtimeMode: "docker",
+        productionPaths: [], outputDirectory: ".", rootDirectory: ".", port: 8080, runtimeMode: "docker",
         productionMode: "standalone", workloadType: "web", publishedApp: { entry, runtime, digest },
         serverId: session.serverId,
       };
