@@ -65,3 +65,15 @@ it.each([
 ] as (Zippable | Uint8Array)[])("rejects invalid upload %#", async files => {
   await expect(prepare(files)).rejects.toThrow();
 });
+
+it("retains exact bytes beyond session expiry and refuses changed payloads", async () => {
+  const { retainPublish, verifyPublish } = await import("../src/dotnet-publish");
+  const appInfo = await prepare(app());
+  const staging = join(dir, "context");
+  await writeFile(join(staging, "publish.zip"), await readFile(join(dir, "app.zip")));
+  const context = await retainPublish(dir, "project", staging, appInfo);
+  await rm(staging, { recursive: true });
+  await verifyPublish(context, appInfo);
+  await writeFile(join(context, "publish.tar.gz"), "changed");
+  await expect(verifyPublish(context, appInfo)).rejects.toThrow(/missing or changed/);
+});

@@ -622,6 +622,9 @@ export const EnsureProjectBody = Type.Composite([
 /** POST /projects/folder/session — open a folder-upload deploy session. */
 export const FolderSessionBody = Type.Object(
   {
+    dotnetZip: Type.Optional(Type.Object({
+      entry: Type.Optional(Type.String({ minLength: 1, maxLength: 4096 })),
+    }, { additionalProperties: false })),
     serverId: Type.Optional(Type.String({ minLength: 1, maxLength: 128 })),
     projectId: Type.Optional(Type.String({ minLength: 1, maxLength: 512 })),
     stack: Type.Optional(

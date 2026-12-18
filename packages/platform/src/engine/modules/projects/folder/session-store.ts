@@ -27,6 +27,8 @@ export interface FolderSession {
   stagingDir?: string;
   uploadTicket?: string;
   /** True only after the upload has been extracted and validated. */
+  dotnetZip?: { entry?: string };
+  publishedApp?: import("../../../../dotnet-publish").PublishedApp;
   uploaded: boolean;
   uploading?: boolean;
   /** Detected/typed name hint for the project. */

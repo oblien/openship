@@ -92,6 +92,9 @@ import {
   resolveComposeReviewedRevision,
 } from "./compose-review";
 import { ComposeConfigurationError } from "./compose-configuration-error";
+import { homedir } from "node:os";
+import { join as joinPath } from "node:path";
+import { retainPublish, verifyPublish, type PublishedApp } from "../../../dotnet-publish";
 import { getFolderSession } from "../projects/folder/session-store";
 import {
   hasMaskedValue,
@@ -188,6 +191,12 @@ export async function metaWithPrevious(
   };
 }
 
+function assertPublishTarget(target: { deployTarget?: DeployTarget; runtimeMode?: string }) {
+  if (env.CLOUD_MODE || env.DEPLOY_MODE === "cloud" || target.runtimeMode === "bare" ||
+      (target.deployTarget && !["local", "server"].includes(target.deployTarget)))
+    throw new ValidationError("Published .NET ZIPs require a self-hosted Linux Docker target.");
+}
+
 /** Run preflight against a snapshot+route state and throw a structured failure on any check fail. */
 export async function runDeploymentPreflight(
   snapshot: DeploymentConfigSnapshot,
@@ -209,6 +218,10 @@ export async function runDeploymentPreflight(
     appTemplateId?: string | null;
   },
 ): Promise<void> {
+  if (snapshot.publishedApp) {
+    assertPublishTarget(snapshot);
+    if (!snapshot.handoverAppImage) await verifyPublish(snapshot.localPath!, snapshot.publishedApp);
+  }
   if (isHostedTarget(snapshot.deployTarget)) {
     const { validateManagedRelease, requireManagedReleaseAccount } = await import("./managed-release");
     if (routeState.publicEndpoints.length || routeState.primaryCustomDomain)
@@ -334,6 +347,7 @@ export interface DeploymentConfigSnapshot {
   localPath?: string;
   /** Validated upload capability; never accept a client-supplied control-plane path. */
   uploadSessionId?: string;
+  publishedApp?: PublishedApp;
   /**
    * Release source (gitProvider === "release"). Resolved by
    * `applyReleaseSourceToSnapshot` in the async entry points: the semver plus
@@ -1982,6 +1996,13 @@ export async function requestBuildAccess(
     if (env.CLOUD_MODE && (uploadSession.serverId !== project.serverId ||
         uploadSession.managedWorkspaceId !== project.workspaceId))
       throw new AppError("This source was uploaded for another server. Upload it again for this project.", 409, "CLOUD_WORKSPACE_TARGET_CONFLICT");
+    if (uploadSession.publishedApp) {
+      assertPublishTarget(resolvedTarget);
+      if (project.gitProvider !== "upload" || project.framework !== "docker" || project.gitUrl ||
+          (uploadSession.serverId && uploadSession.serverId !== resolvedTarget.serverId))
+        throw new ValidationError("Choose a Docker upload project on the selected server.");
+      resolvedTarget.runtimeMode = "docker";
+    }
     uploadSession.projectId = project.id;
   }
 
@@ -2418,7 +2439,21 @@ export async function requestBuildAccess(
   // only the session's source; a persisted path alone grants no filesystem access.
   if (uploadSession) {
     snapshot.localPath = uploadSession.stagingDir;
-    snapshot.uploadSessionId = uploadSession.id;
+    if (uploadSession.publishedApp) {
+      if (useServicePipeline || serviceMode.primaryApp)
+        throw new ValidationError("Publish ZIPs require a single application.");
+      snapshot.publishedApp = uploadSession.publishedApp;
+      snapshot.localPath = await retainPublish(
+        process.env.OPENSHIP_DATA_DIR ?? joinPath(homedir(), ".openship"),
+        project.id, uploadSession.stagingDir!, uploadSession.publishedApp,
+      );
+      Object.assign(snapshot, {
+        source: "upload", build: "dockerfile", workload: "web", hasServer: true, hasBuild: false,
+        startCommand: "", installCommand: "", buildCommand: "", rootDirectory: ".", repoUrl: "",
+      });
+    } else {
+      snapshot.uploadSessionId = uploadSession.id;
+    }
   }
 
   // Persist an EXPLICIT runtime-isolation choice (the deploy "sandbox vs direct"
@@ -2902,6 +2937,10 @@ export async function redeployBuildSession(
     composeServices: currentComposeServices.length > 0 ? currentComposeServices : undefined,
   };
 
+  if (refreshedMeta.publishedApp) {
+    assertPublishTarget(refreshedMeta);
+    await verifyPublish(refreshedMeta.localPath!, refreshedMeta.publishedApp);
+  }
   const mode = await resolveServicePipelineMode(project, refreshedMeta);
   await assertBuildRuntimeAccess(ctx, refreshedMeta, mode.useServicePipeline || !!mode.primaryApp);
 
@@ -3179,6 +3218,14 @@ async function triggerDeploymentNow(ctx: RequestContext, data: DeploymentTrigger
   // Org-membership verified at the route boundary. No userId equality
   // check here — that would block team members.
 
+  // A fresh manual deployment of an upload-only app follows its active
+  // release. Never fall back to a newer (possibly failed) staging session.
+  const activeUpload = !data.reuseSnapshot && project.gitProvider === "upload" && project.activeDeploymentId &&
+    !project.gitUrl && !project.localPath
+    ? (await findActiveDeployment(project))?.meta as DeploymentConfigSnapshot | undefined
+    : undefined;
+  const published = activeUpload?.publishedApp ? activeUpload : undefined;
+
   // Refuse for MISSING SOURCE only when this deploy actually needs source.
   //
   // A release/dist-source project has neither a git URL nor a stored localPath —
@@ -3188,7 +3235,7 @@ async function triggerDeploymentNow(ctx: RequestContext, data: DeploymentTrigger
   // already makes), and a ROLLBACK replaying pinned artifacts. Both used to be
   // refused here, before preflight could apply its own, smarter rule.
   if (
-    !data.refresh &&
+    !data.refresh && !published &&
     !project.gitUrl &&
     !project.localPath &&
     !isReleaseProvider(project.gitProvider)
@@ -3346,6 +3393,15 @@ async function triggerDeploymentNow(ctx: RequestContext, data: DeploymentTrigger
       data.serverId ? { deployTarget: "server", serverId: data.serverId } : undefined,
     );
     Object.assign(snapshot, resolvedTarget);
+  }
+
+  if (published) {
+    assertPublishTarget(snapshot);
+    Object.assign(snapshot, {
+      publishedApp: published.publishedApp, localPath: published.localPath, framework: "docker",
+      source: "upload", build: "dockerfile", workload: "web", runtimeMode: "docker",
+      hasServer: true, hasBuild: false, installCommand: "", buildCommand: "", startCommand: "", rootDirectory: ".",
+    });
   }
 
   // Release/dist source: resolve the version (webhook-supplied tag, else newest)

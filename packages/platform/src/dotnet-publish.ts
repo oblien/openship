@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { createReadStream, createWriteStream } from "node:fs";
-import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { copyFile, mkdtemp, rm, mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { crc32 } from "node:zlib";
@@ -124,4 +124,36 @@ export async function preparePublish(archive: string, root: string, context: str
     if (error instanceof ValidationError) throw error;
     throw new ValidationError("Invalid or incomplete .NET publish ZIP");
   }
+}
+
+// Sessions expire after an hour. Promote only admitted artifacts to a private
+// project cache, with the original ZIP outside the Docker build context.
+export async function retainPublish(root: string, projectId: string, staging: string, app: PublishedApp) {
+  const project = createHash("sha256").update(projectId).digest("hex");
+  const parent = join(root, "published-apps", project);
+  await mkdir(parent, { recursive: true, mode: 0o700 });
+  const directory = await mkdtemp(join(parent, app.digest + "-"));
+  try {
+    await copyFile(join(staging, "publish.zip"), join(directory, "publish.zip"));
+    const context = join(directory, "context");
+    await mkdir(context);
+    for (const name of ["Dockerfile", "publish.tar.gz"])
+      await copyFile(join(staging, name), join(context, name));
+    await verifyPublish(context, app);
+    return context;
+  } catch (error) {
+    await rm(directory, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+export async function verifyPublish(context: string, app: PublishedApp) {
+  const valid = await Promise.all([
+    sha256(join(dirname(context), "publish.zip")),
+    sha256(join(context, "publish.tar.gz")),
+    readFile(join(context, "Dockerfile"), "utf8"),
+  ]).then(([digest, payload, recipe]) =>
+    digest === app.digest && payload === app.payloadDigest && recipe === runtimeDockerfile(app),
+    () => false);
+  if (!valid) throw new ValidationError("Retained .NET publish artifact is missing or changed. Upload the ZIP again.");
 }
