@@ -129,6 +129,7 @@ export function FolderUpload() {
             {t.library.folderUpload.stackDesc}
           </p>
         </div>
+        {selfHosted && <PublishZip />}
         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
           {frameworks.map((fw) => (
             <button
@@ -258,5 +259,69 @@ export function FolderUpload() {
         )}
       </div>
     </div>
+  );
+}
+
+export function PublishZip() {
+  const { t } = useI18n();
+  const labels = t.library.folderUpload;
+  const router = useRouter();
+  const [file, setFile] = useState<File>();
+  const [entry, setEntry] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [result, setResult] = useState<{ sessionId: string; entry: string; runtime: string }>();
+
+  async function inspect() {
+    if (!file || busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      if (!file.size || file.size > 300_000_000) throw new Error(labels.publishHint);
+      const session = await folderApi.createSession({
+        name: file.name.replace(/\.zip$/i, ""), dotnetZip: { entry: entry.trim() || undefined },
+      });
+      if (session.upload.headers["Content-Type"] !== "application/zip") throw new Error(labels.uploadError);
+      await folderApi.upload(session, file);
+      const scan = await folderApi.scan(session.sessionId);
+      if (!scan.publishedApp) throw new Error(labels.uploadError);
+      setResult({ sessionId: session.sessionId, ...scan.publishedApp });
+    } catch (failure) {
+      observeCaughtError(failure, "dashboard/app/(dashboard)/library/components/FolderUpload");
+      setError(failure instanceof Error ? failure.message : labels.uploadError);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <details className="mb-4 rounded-xl border border-border p-4 text-sm">
+      <summary className="cursor-pointer font-medium">{labels.publishZip}</summary>
+      <div className="mt-3 grid gap-3">
+        <p className="text-xs text-muted-foreground">{labels.publishHint}</p>
+        <input type="file" accept=".zip,application/zip" disabled={busy} aria-label={labels.publishZip}
+          className="min-w-0 file:me-3 file:rounded-md file:bg-muted file:px-3 file:py-2"
+          onChange={event => {
+            setFile(event.target.files?.[0]);
+            setResult(undefined);
+            setEntry("");
+            setError("");
+          }} />
+        {file && !result && (
+          <label className="grid gap-1 text-xs">
+            {labels.publishEntry}
+            <input value={entry} dir="ltr" placeholder="publish/App.dll" disabled={busy}
+              className="rounded-md border border-border bg-background p-2 text-sm"
+              onChange={event => setEntry(event.target.value)} />
+          </label>
+        )}
+        {error && <p role="alert" className="break-words text-danger">{error}</p>}
+        {result && <p role="status" dir="ltr">{result.entry} · ASP.NET Core {result.runtime}</p>}
+        {file && <button disabled={busy} className="justify-self-start rounded-lg bg-primary px-4 py-2 text-primary-foreground disabled:opacity-50"
+          onClick={() => result ? router.push("/deploy/" + encodeUploadSlug(result.sessionId)) : void inspect()}>
+          {busy ? labels.uploading : result ? labels.continue : labels.inspectZip}
+        </button>}
+      </div>
+    </details>
   );
 }

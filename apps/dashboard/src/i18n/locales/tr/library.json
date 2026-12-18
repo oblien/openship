@@ -69,6 +69,10 @@
     }
   },
   "folderUpload": {
+    "publishZip": "Yayımlanmış ASP.NET Core ZIP dosyası",
+    "publishHint": "Linux Docker, çerçeveye bağımlı, en fazla 300 MB",
+    "publishEntry": "Birden fazla uygulama için DLL yolu",
+    "inspectZip": "ZIP dosyasını incele",
     "emptyFolder": "Bu klasör boş görünüyor (veya her şey yoksayıldı). Bir proje klasörü seçin.",
     "uploadError": "Klasör yüklenemedi",
     "stackTitle": "Ne dağıtıyorsunuz?",

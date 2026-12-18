@@ -78,6 +78,10 @@
     }
   },
   "folderUpload": {
+    "publishZip": "ملف ZIP لتطبيق ASP.NET Core منشور",
+    "publishHint": "Docker على Linux، يعتمد على بيئة التشغيل، حتى 300 ميجابايت",
+    "publishEntry": "مسار DLL لو فيه أكتر من تطبيق",
+    "inspectZip": "فحص ملف ZIP",
     "emptyFolder": "يبدو هذا المجلد فارغًا (أو تم تجاهل كل شيء). اختر مجلد مشروع.",
     "uploadError": "فشل رفع المجلد",
     "stackTitle": "ماذا تريد أن تنشر؟",
