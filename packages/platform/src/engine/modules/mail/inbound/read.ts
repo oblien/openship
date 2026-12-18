@@ -20,6 +20,7 @@
  * paths with the raw host executor is the GH-562 bug class.
  */
 
+import { randomUUID } from "node:crypto";
 import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
 import { safeErrorMessage, shellQuote } from "@repo/core";
 import { repos, type MailInboundRule } from "@repo/db";
@@ -69,29 +70,50 @@ export async function readCollectorFolder(
   folder: string,
   limit = MAX_PER_TICK,
 ): Promise<InboundMessage[]> {
-  // `|| true` so an empty or absent folder is an empty read, not a thrown command: a
-  // domain armed a moment ago has no `new/` until the first delivery creates it.
+  const { messages, failures } = await readCollectorBatch(serverId, folder, limit);
+  if (failures) throw new Error(collectorReadError(failures));
+  return messages;
+}
+
+function collectorReadError(failures: number): string {
+  return `Collector read failed for ${failures} message(s)`;
+}
+
+async function readCollectorBatch(serverId: string, folder: string, limit = MAX_PER_TICK) {
+  // Use a fresh delimiter so message content cannot be mistaken for a status record.
+  const marker = `__OPENSHIP_MSG_${randomUUID()}__`;
   const script =
     `set -e; d=${shellQuote(`${folder}/new`)}; [ -d "$d" ] || exit 0; ` +
-    `for f in $(ls -1 "$d" 2>/dev/null | head -n ${limit}); do ` +
-    `echo "__OPENSHIP_MSG__ $f"; head -c ${HEADER_BYTES} "$d/$f" 2>/dev/null || true; ` +
-    `echo; done`;
+    `files=$(ls -1 "$d" 2>/dev/null); ` +
+    `for f in $(printf '%s\\n' "$files" | head -n ${limit}); do ` +
+    `printf '%s %s\\n' '${marker} START' "$f"; ` +
+    `if head -c ${HEADER_BYTES} "$d/$f" 2>/dev/null; then ` +
+    `printf '\\n%s\\n' '${marker} OK'; else printf '\\n%s\\n' '${marker} FAILED'; fi; done`;
 
-  const { output } = await runMailCommand(
-    serverId,
-    (flavor) => mailEngineCommand(flavor, `sh -c ${shellQuote(script)}`),
-    { timeout: 30_000 },
-  );
-
-  const out: InboundMessage[] = [];
-  for (const chunk of output.split("__OPENSHIP_MSG__ ").slice(1)) {
-    const nl = chunk.indexOf("\n");
-    if (nl < 0) continue;
-    const file = chunk.slice(0, nl).trim();
-    if (!file) continue;
-    out.push({ file, headers: parseHeaderBlock(chunk.slice(nl + 1)) });
+  let output: string;
+  try {
+    ({ output } = await runMailCommand(
+      serverId,
+      (flavor) => mailEngineCommand(flavor, `sh -c ${shellQuote(script)}`),
+      { timeout: 30_000 },
+    ));
+  } catch {
+    // Executor errors can include command output, including captured mail.
+    throw new Error("Collector read command failed");
   }
-  return out;
+
+  const messages: InboundMessage[] = [];
+  let failures = 0;
+  for (const chunk of output.split(new RegExp(`(?:^|\\n)${marker} START `)).slice(1)) {
+    const nl = chunk.indexOf("\n");
+    const end = chunk.lastIndexOf(`\n${marker} OK`);
+    if (nl < 0 || end <= nl || chunk.slice(end).trimEnd() !== `\n${marker} OK`) {
+      failures++;
+      continue;
+    }
+    messages.push({ file: chunk.slice(0, nl), headers: parseHeaderBlock(chunk.slice(nl + 1, end)) });
+  }
+  return { messages, failures };
 }
 
 /**
@@ -161,7 +183,8 @@ export async function runInboundForServer(opts: {
       if (!state.token || !state.maildirPath) continue;
 
       const folder = collectorFolderPath(state.maildirPath, state.token);
-      const messages = await readCollectorFolder(serverId, folder);
+      const { messages, failures } = await readCollectorBatch(serverId, folder);
+      if (failures) errors.push(`${domain}: ${collectorReadError(failures)}`);
       read += messages.length;
       if (messages.length === 0) continue;
 
