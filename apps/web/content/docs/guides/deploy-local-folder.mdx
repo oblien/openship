@@ -200,12 +200,19 @@ configured port (8080 by default). Use a supported runtime for production.
 Windows, self-contained, single-file and native AOT publishes are unsupported.
 
 The upload limit is 300 MB, with up to 100,000 entries and 1 GiB expanded.
-Allow the same request size and sufficient upload time on your reverse proxy.
-The CLI allows 30 minutes for the transfer. For another version, upload with
+On the built-in dashboard route, Edge allows 300,000,000 bytes for folder
+uploads and 30 minutes of inactivity between body reads or upstream reads
+and writes. Other routes keep their existing limits (50 MiB by default).
+Explicit proxy settings still apply. A separate reverse proxy may enforce a
+lower limit or shorter timeout. The CLI allows 30 minutes for the transfer.
+
+For another version, upload with
 the same project name or use `--project`. Redeploys check the retained ZIP and
 Docker input. Rollback uses the retained release image when available. Keep
 the controller's published-apps directory under the OpenShip data directory
-on persistent storage. Budget space for both archives per deployment. If the
+on persistent storage. Budget space for both archives per admitted upload.
+Image retention and project deletion do not remove these controller files.
+A rejected upload session expires after one hour. If the
 input is no longer available, upload the original ZIP again.
 
 ## MCP
