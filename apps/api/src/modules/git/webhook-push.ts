@@ -98,6 +98,10 @@ async function deployProjectFromPush(
   );
 
   let serviceIds: string[] | undefined;
+  // Set only when serviceIds came from changed-path routing below. A routed
+  // image-only service (empty rootDirectory matches every push) must not be
+  // recreated when nothing about it changed (#2115).
+  let keepUnchangedTargets = false;
   let changeReason: string | undefined;
 
   const repository = gitRepository(actor, input.repository);
@@ -159,6 +163,7 @@ async function deployProjectFromPush(
     }
     if (routed.mode === "services") {
       serviceIds = routed.serviceIds;
+      keepUnchangedTargets = true;
     }
   }
 
@@ -182,6 +187,7 @@ async function deployProjectFromPush(
       commitMessage: input.commitMessage,
       trigger: "webhook",
       serviceIds,
+      keepUnchangedTargets: keepUnchangedTargets || undefined,
       actionEvent: input.actionEvent,
       forceAll,
       // Let the compose-drift reconciler skip its repo scan when this push
