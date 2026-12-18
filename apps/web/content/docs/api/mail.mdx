@@ -135,7 +135,8 @@ await client.mail.send({
 | 409 | `mail_idempotency_conflict` | The idempotency key was used for a different message |
 | 409 | `mail_direct_keys_active` | Switch to the OpenShip API relay and revoke direct provider keys and SMTP passwords before using attachments |
 | 413 | Message too large | Reduce the file or request size |
-| 429 | `mail_quota_exhausted`, `mail_throttled` | A sending limit was reached. See [Sending limits](#sending-limits) |
+| 429 | `mail_throttled` | Wait for `Retry-After` seconds when present. Otherwise back off. Retry with the same idempotency key and payload. |
+| 429 | `mail_quota_exhausted` | Pause until allowance is available. See [Sending limits](#sending-limits). |
 | 503 | `MAIL_UNAVAILABLE` | Temporary failure. Retry with the same idempotency key and payload |
 ### When the dashboard test reaches the inbox but an API message goes to spam
 

@@ -11,6 +11,7 @@ import { mailEntitlementLimits, ensureMailAccount, mailEntitlement, sendingNames
 import { AppError, isValidCustomHostname } from "@repo/core";
 import { OblienError } from "@repo/adapters";
 import { getOblienClient } from "../../lib/oblien-client";
+import { OperationError } from "@repo/contracts";
 import type { MailSendRequest, ManagedTestEmailRequest, SendingIdentityKind } from "@repo/contracts/managed-mail";
 
 export { getSendingDomain };
@@ -395,8 +396,15 @@ export async function submitMail(ctx: ExecutionContext, input: MailSendRequest) 
       case "mail_invalid_thread":
         throw new AppError("Invalid In-Reply-To or References header.", 400, error.code);
       case "mail_quota_exhausted":
+        throw new AppError("The sending allowance has been used up.", 429, error.code);
       case "mail_throttled":
-        throw new AppError("The sending limit was reached.", 429, error.code);
+      case "rate_limit":
+      case "OBLIEN_RATE_LIMITED": {
+        const delay = (error.details as { retryAfterSeconds?: unknown } | undefined)?.retryAfterSeconds;
+        throw new OperationError("Sending is rate limited. Retry with the same idempotency key.", 429, "mail_throttled",
+          typeof delay === "number" && Number.isInteger(delay) && delay >= 0 && delay <= 86_400
+            ? { retryAfterSeconds: delay } : undefined);
+      }
       case "mail_idempotency_conflict":
         throw new AppError("This idempotency key was used for a different message.", 409, error.code);
       case "mail_tenant_paused":

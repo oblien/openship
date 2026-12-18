@@ -107,7 +107,10 @@ export async function sendingUsage(owner: SendingOwner) {
     nextDailyReset: usage.firstInDay ? new Date(Date.parse(usage.firstInDay) + 86400000).toISOString() : null,
     periodReset: periodEnd,
     policy: { period: limits ? limits.recipients + extra : 0, daily: limits?.dailyRecipients ?? 0, domains: limits?.domains ?? 0,
-      keys: 0, burst: upstream?.burst ?? 0, revision: upstream?.revision ?? 0, periodStart: new Date(month).toISOString(), periodEnd },
+      keys: 0, burst: upstream?.burst ?? 0, revision: upstream?.revision ?? 0, periodStart: new Date(month).toISOString(), periodEnd,
+      // The rate policy is shared. All recipient totals above remain scoped to this plan.
+      ...(upstream?.marketing && { marketing: upstream.marketing }),
+    },
   };
 }
 

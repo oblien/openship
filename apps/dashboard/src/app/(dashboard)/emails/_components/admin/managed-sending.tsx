@@ -14,7 +14,7 @@ import { Button } from "@/components/ui/button";
 import { useResourceScope, useScopedMutation, useScopedResource } from "@/hooks/use-scoped-resource";
 import { managedMailApi } from "@/lib/api/managed-mail";
 import { useSendingApi } from "../mail-sending-context";
-import { SendingQuotaCard, useSendingUsage } from "./sending-usage";
+import { SendingActivity, SendingQuotaCard, useSendingUsage } from "./sending-usage";
 import { SendingLimitRow, useSendingLimits } from "./sending-limits";
 import { RecipientPacks } from "./recipient-packs";
 import { SendingSmtpSettings } from "./mailbox-smtp-passwords";
@@ -91,7 +91,7 @@ function SendingWorkspace({ initialDomain, senderId, openSmtp, serviceId, webmai
   const relay = useScopedResource(useCallback(() => serviceId && nativeDomainId
     ? sendingApi.apiRelay(serviceId, nativeDomainId) : Promise.resolve(null), [sendingApi, serviceId, nativeDomainId]));
   const apiRelayEnabled = !!relay.data?.keyId && keys.data?.data.some(key => key.id === relay.data?.keyId && key.domainId === nativeDomainId);
-  const usage = useSendingUsage(enabled);
+  const usage = useSendingUsage(enabled, true);
   const caps = useSendingLimits("domains", enabled, usage.data?.policy.period ?? allowance);
   const { busy, error, execute } = useScopedMutation();
 
@@ -238,6 +238,7 @@ function SendingWorkspace({ initialDomain, senderId, openSmtp, serviceId, webmai
               )}
             </div>
           )}
+          {enabled && <SendingActivity usage={usage.data} loading={usage.loading} />}
           <MailApiQuickstart domain={status?.state === "ready" ? status.domain : undefined} />
         </div>
       </div>
