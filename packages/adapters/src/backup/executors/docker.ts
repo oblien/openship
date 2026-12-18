@@ -1082,8 +1082,8 @@ export class DockerBackupExecutor implements BackupExecutor {
   /**
    * SAME-DAEMON volume→volume copy in ONE helper container that mounts both
    * volumes — no SSH round-trip, no cross-connection stream, no compression.
-   * The fastest path when source and target live on the same Docker daemon
-   * (same-server migration copy). `tar | tar` preserves perms/owners/symlinks.
+   * Replacement copies stage an uncompressed archive on the daemon before
+   * clearing the target. Tar preserves permissions, owners and symlinks.
    *
    * Security: the volume names only reach dockerode's `Binds` (docker API, not
    * the shell) at FIXED mount points /from,/to — they never enter the `sh -c`
@@ -1106,21 +1106,24 @@ export class DockerBackupExecutor implements BackupExecutor {
     }
 
     await this.ensureImage(HELPER_IMAGE);
-    const clearCmd = opts?.clearTarget ? "find /to -mindepth 1 -delete 2>/dev/null || true; " : "";
-    // Fixed mount points only — no untrusted value enters the shell string.
-    //
-    // A plain `tar … | tar …` exits with the RECEIVING tar's status under
-    // POSIX sh, so a FAILED source read (perms, unreadable volume) still
-    // reports success and silently leaves /to empty/partial — data loss. We
-    // stash the source tar's exit code and require BOTH tars to succeed before
-    // reporting size, so any read failure fails the copy loudly.
-    const copyCmd =
-      `${clearCmd}{ tar -C /from -cf - . ; echo $? > /tmp/src.rc ; } | tar -C /to -xf - ; ` +
-      `rc=$? ; [ "$(cat /tmp/src.rc 2>/dev/null)" = 0 ] && [ "$rc" = 0 ] && du -sk /to 2>/dev/null | cut -f1`;
+    // A replacing copy must finish reading the source before deleting any
+    // destination files. withHelper removes the scratch volume on every exit.
+    // Overlay copies can still stream without requiring a second volume.
+    const copyCmd = opts?.clearTarget
+      ? [
+          "tar -C /from -cf /stage/copy.tar .",
+          "tar -tf /stage/copy.tar >/dev/null",
+          "find /to -mindepth 1 -delete",
+          "tar -C /to -xf /stage/copy.tar",
+          "du -sk /to | cut -f1",
+        ].join(" && ")
+      : `{ tar -C /from -cf - . ; echo $? > /tmp/src.rc ; } | tar -C /to -xf - ; ` +
+        `rc=$? ; [ "$(cat /tmp/src.rc 2>/dev/null)" = 0 ] && [ "$rc" = 0 ] && du -sk /to 2>/dev/null | cut -f1`;
     return this.withHelper(
       {
         Image: HELPER_IMAGE,
         Cmd: ["sh", "-c", copyCmd],
+        ...(opts?.clearTarget ? { Volumes: { "/stage": {} } } : {}),
         HostConfig: {
           Binds: [`${src.source}:/from:ro`, `${dst.source}:/to`],
         },
