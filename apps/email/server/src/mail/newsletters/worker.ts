@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, eq, inArray, isNull, lte, sql } from "drizzle-orm";
-import { db, schema } from "../../db";
+import { and, asc, eq, isNull, lte, or, sql } from "drizzle-orm";
+import { db, schema, type DB } from "../../db";
 import { decryptSecret } from "../../lib/crypto";
 import { renderNewsletter } from "../../lib/newsletter-content";
 import {
@@ -12,6 +12,7 @@ import {
 import { unsubscribeUrl } from "../../routes/newsletter-unsubscribe";
 import { mailboxAuth, mailboxId, type MailboxCredentials } from "../identity";
 import { campaignContent, contactEmail } from "./service";
+import { activeCampaign, inQueue, sendInterval } from "./queue";
 
 const {
   newsletterList: lists,
@@ -19,12 +20,32 @@ const {
   newsletterMember: members,
   newsletterContact: contacts,
   newsletterDelivery: deliveries,
+  newsletterPacing: pacing,
 } = schema;
-const active = () => inArray(campaigns.state, ["scheduled", "sending"]);
 const retryWindow = 15 * 60_000;
 const handoffLease = 120_000;
-const sendInterval = 2_500;
-const throttleInterval = 60_000;
+
+const pendingFor = (id: string) =>
+  and(eq(deliveries.campaignId, id), eq(deliveries.state, "pending"));
+
+function hasPending(tx: Pick<DB, "select">, id: string) {
+  return !!tx
+    .select({ id: deliveries.memberId })
+    .from(deliveries)
+    .where(pendingFor(id))
+    .limit(1)
+    .get();
+}
+
+const completed = (now: number) => ({
+  state: "completed" as const,
+  credentials: null,
+  issue: null,
+  finishedAt: now,
+  nextAt: null,
+  lease: null,
+  revision: sql`${campaigns.revision} + 1`,
+});
 
 // One message per claim. Slow or throttled senders leave other mailboxes free to progress.
 function claim(now: number) {
@@ -34,10 +55,12 @@ function claim(now: number) {
         .select({ campaign: campaigns, list: lists })
         .from(campaigns)
         .innerJoin(lists, eq(lists.id, campaigns.listId))
+        .leftJoin(pacing, eq(pacing.owner, lists.owner))
         .where(
           and(
-            active(),
+            inQueue(now),
             lte(campaigns.nextAt, now),
+            or(isNull(pacing.nextAt), lte(pacing.nextAt, now)),
             // Reserve at most one of the shared worker slots per mailbox.
             sql`not exists (
             select 1 from newsletter_campaign busy
@@ -46,34 +69,29 @@ function claim(now: number) {
           )`,
           ),
         )
-        .orderBy(asc(campaigns.nextAt))
+        // Oldest available mailbox first. Within it only the campaign that
+        // just took a turn moves to the back, even for identical schedules.
+        .orderBy(
+          asc(sql`max(coalesce(${pacing.nextAt}, 0), ${campaigns.nextAt})`),
+          asc(campaigns.nextAt),
+          asc(campaigns.createdAt),
+          asc(campaigns.id),
+        )
         .limit(1)
         .get();
       if (!row) return;
       const { campaign, list } = row;
       const id = campaign.id;
-      const pending = and(eq(deliveries.campaignId, id), eq(deliveries.state, "pending"));
       const next = tx
         .select({ member: members, contact: contacts, delivery: deliveries })
         .from(deliveries)
         .innerJoin(members, eq(deliveries.memberId, members.id))
         .innerJoin(contacts, eq(contacts.id, members.contactId))
-        .where(and(pending, eq(members.listId, list.id), eq(contacts.owner, list.owner)))
+        .where(and(pendingFor(id), eq(members.listId, list.id), eq(contacts.owner, list.owner)))
         .limit(1)
         .get();
       if (!next) {
-        tx.update(campaigns)
-          .set({
-            state: "completed",
-            credentials: null,
-            issue: null,
-            finishedAt: now,
-            nextAt: null,
-            lease: null,
-            revision: campaign.revision + 1,
-          })
-          .where(eq(campaigns.id, id))
-          .run();
+        tx.update(campaigns).set(completed(now)).where(eq(campaigns.id, id)).run();
         return;
       }
       const target = and(eq(deliveries.campaignId, id), eq(deliveries.memberId, next.member.id));
@@ -90,7 +108,10 @@ function claim(now: number) {
           })
           .where(target)
           .run();
-        tx.update(campaigns).set({ lease: null, nextAt: now }).where(eq(campaigns.id, id)).run();
+        tx.update(campaigns)
+          .set(hasPending(tx, id) ? { lease: null, nextAt: now } : completed(now))
+          .where(eq(campaigns.id, id))
+          .run();
         return;
       }
       const lease = randomUUID();
@@ -124,6 +145,7 @@ export async function runNewsletterPass(now = Date.now()) {
   let receipt: string | null = null;
   let issue: string | null = null;
   let delay = sendInterval;
+  let cooldown: number | undefined;
   let refused = false;
   try {
     if (!campaign.credentials || !campaign.origin)
@@ -154,7 +176,11 @@ export async function runNewsletterPass(now = Date.now()) {
         unsubscribeUrl: url,
         stillSubscribed: () =>
           subscribed() &&
-          !!db.select({ id: campaigns.id }).from(campaigns).where(and(claimed, active())).get(),
+          !!db
+            .select({ id: campaigns.id })
+            .from(campaigns)
+            .where(and(claimed, activeCampaign()))
+            .get(),
       },
     );
     if (!("receipt" in result) || !result.receipt) throw new Error("Missing submission receipt");
@@ -162,11 +188,10 @@ export async function runNewsletterPass(now = Date.now()) {
     receipt = result.receipt;
   } catch (error) {
     refused = error instanceof SendRejected && !delivery.attempts;
+    if (error instanceof SendingThrottled) cooldown = Math.max(sendInterval, error.retryAfterMs);
     if (!subscribed()) state = refused ? "skipped" : "unconfirmed";
     else if (error instanceof RecipientRejected) state = "rejected";
-    else if (error instanceof SendingThrottled) {
-      delay = throttleInterval;
-    } else if (error instanceof SendRejected) issue = error.message;
+    else if (error instanceof SendRejected) issue = cooldown ? null : error.message;
     else if (delivery.attempts >= 2)
       issue = "Submission could not be confirmed. Check the connection before resuming.";
     else delay = 15_000 * (delivery.attempts + 1);
@@ -174,21 +199,16 @@ export async function runNewsletterPass(now = Date.now()) {
   db.transaction((tx) => {
     const current = tx.select({ state: campaigns.state }).from(campaigns).where(claimed).get();
     if (!current) return;
-    // Pace other campaigns on this mailbox too, leaving capacity for ordinary mail.
-    const nextSlot = now + (delay === throttleInterval ? delay : sendInterval);
-    tx.update(campaigns)
-      .set({ nextAt: nextSlot })
-      .where(
-        and(
-          active(),
-          isNull(campaigns.lease),
-          lte(campaigns.nextAt, nextSlot),
-          inArray(
-            campaigns.listId,
-            tx.select({ id: lists.id }).from(lists).where(eq(lists.owner, list.owner)),
-          ),
-        ),
-      )
+    // Persist one gate for this mailbox, including campaigns started or
+    // resumed after a 429. A transient individual retry only delays its own job.
+    const end = Math.max(now, Date.now());
+    const gate = {
+      nextAt: cooldown ? end + cooldown : now + sendInterval,
+      throttled: cooldown !== undefined,
+    };
+    tx.insert(pacing)
+      .values({ owner: list.owner, ...gate })
+      .onConflictDoUpdate({ target: pacing.owner, set: gate })
       .run();
     const stopped = current.state === "paused" || current.state === "cancelled";
     if (current.state === "cancelled" && state === "pending" && !refused) state = "unconfirmed";
@@ -197,11 +217,15 @@ export async function runNewsletterPass(now = Date.now()) {
       .set({
         state,
         receipt,
-        ...(state !== "pending" && { updatedAt: now }),
+        ...(state !== "pending" && { updatedAt: end }),
         ...(refused && state === "pending" && { attempts: 0, updatedAt: null }),
       })
       .where(target)
       .run();
+    if (!stopped && state !== "pending" && !hasPending(tx, id)) {
+      tx.update(campaigns).set(completed(end)).where(claimed).run();
+      return;
+    }
     tx.update(campaigns)
       .set({
         lease: null,
@@ -233,7 +257,7 @@ export function startNewsletterWorker() {
     } finally {
       running--;
     }
-  }, 1000);
+  }, 500);
   timer.unref();
   return () => clearInterval(timer);
 }

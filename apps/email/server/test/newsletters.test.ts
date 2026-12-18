@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
+import { afterEach, beforeEach, expect, setSystemTime, spyOn, test } from "bun:test";
 import { Hono } from "hono";
 import { buildContext } from "../src/ctx";
 import { newslettersRouter } from "../src/trpc/routes/newsletters";
@@ -6,6 +6,8 @@ import { db, schema } from "../src/db";
 import { env } from "../src/env";
 import * as imap from "../src/lib/imap";
 import * as smtp from "../src/lib/smtp";
+import { deliverMailboxMessage, SendingThrottled } from "../src/lib/outbound";
+import { mailboxAuth } from "../src/mail/identity";
 import { configureSending } from "../src/mail/sending-settings";
 import {
   addMembers,
@@ -51,11 +53,13 @@ beforeEach(() => {
   mock = setup();
 });
 afterEach(() => {
+  setSystemTime();
   for (const spy of Object.values(mock)) spy.mockRestore();
   env.DEFAULT_IMAP_HOST = previous.host;
   env.DEFAULT_IMAP_PORT = previous.port;
   for (const table of [
     schema.newsletterDelivery,
+    schema.newsletterPacing,
     schema.newsletterCampaign,
     schema.newsletterMember,
     schema.newsletterContact,
@@ -405,14 +409,14 @@ test("directory pagination counts people, even when every person joins multiple 
   expect(all.map((m) => m.email).sort()).toEqual(emails.sort());
 });
 
-function schedule(owner: typeof mailbox, listId: string, at: number) {
+function schedule(owner: typeof mailbox, listId: string, at: number, active = 1) {
   const draft = saveDraft(owner, { listId, subject: "Release", body: "Hello" });
   changeCampaign(
     owner,
     {
       ...draft,
       action: "send",
-      expectedAudience: { active: 1, unsubscribed: 0 },
+      expectedAudience: { active, unsubscribed: 0 },
       scheduledAt: new Date(at).toISOString(),
     },
     origin,
@@ -539,4 +543,136 @@ test("a throttled newsletter cannot use a second campaign to bypass the mailbox 
   await runNewsletterPass(at + 60_000);
   expect(mock.api).toHaveBeenCalledTimes(2);
   expect(mock.native).not.toHaveBeenCalled();
+});
+
+function audience(owner: typeof mailbox, n = 1) {
+  const { id } = createList(owner, { name: "Audience" });
+  const emails = Array.from({ length: n }, (_, i) => "reader" + i + "@example.org");
+  addMembers(owner, { listId: id, emails, consent: true });
+  return id;
+}
+
+test("three simultaneous campaigns rotate through one mailbox budget, including turns at the minute boundary", async () => {
+  const owner = { ...mailbox, email: "rotate@paper.example" };
+  const list = audience(owner, 10);
+  const at = Date.now() + 60_000;
+  const ids = Array.from({ length: 3 }, () => schedule(owner, list, at, 10));
+  const queue = () => overview(owner, { queueOnly: true, offset: 0 });
+  expect(queue().queue.campaigns).toBe(0);
+  for (let i = 0; i < 24; i++) {
+    const now = at + i * 2500;
+    setSystemTime(now);
+    await runNewsletterPass(now);
+    await runNewsletterPass(now + 2499);
+    expect(mock.api).toHaveBeenCalledTimes(i + 1);
+  }
+  const turns = mock.api.mock.calls.map(
+    ([, init]) => JSON.parse(String(init?.body)).metadata.campaign,
+  );
+  expect(new Set(turns.slice(0, 3))).toEqual(new Set(ids));
+  for (let i = 3; i < 24; i++) expect(turns[i]).toBe(turns[i - 3]);
+  expect(queue().queue).toMatchObject({
+    campaigns: 3,
+    remaining: 6,
+    perMinute: 24,
+    mailboxPerMinute: 30,
+  });
+  expect(queue().campaigns.map((c) => c.submitted)).toEqual([8, 8, 8]);
+  const auth = mailboxAuth(owner);
+  const regular = () =>
+    deliverMailboxMessage(auth.smtp, auth.imap, {
+      from: owner.email,
+      to: ["reader@example.org"],
+      subject: "Regular reply",
+      text: "Thanks!",
+    });
+  for (let n = 0; n < 6; n++) await regular();
+  await expect(regular()).rejects.toBeInstanceOf(SendingThrottled);
+  expect(mock.api).toHaveBeenCalledTimes(30);
+  for (let i = 24; i < 30; i++) {
+    setSystemTime(at + i * 2500);
+    await runNewsletterPass();
+  }
+  expect(queue().queue).toMatchObject({ campaigns: 0, remaining: 0 });
+  expect(queue().campaigns).toEqual([]);
+  expect(overview(owner, { offset: 0 }).campaigns.every((c) => c.state === "completed")).toBe(true);
+  expect(mock.api).toHaveBeenCalledTimes(36);
+});
+
+test("Retry-After covers new and resumed campaigns while a different mailbox can send", async () => {
+  const list = audience(mailbox);
+  const at = Date.now() + 60_000;
+  const id = schedule(mailbox, list, at);
+  const details = () => campaignDetails(mailbox, { id, offset: 0 });
+  setSystemTime(at);
+  mock.api.mockResolvedValueOnce(
+    Response.json(
+      { code: "mail_throttled" },
+      {
+        status: 429,
+        headers: { "Retry-After": "90" },
+      },
+    ),
+  );
+  await runNewsletterPass();
+  expect(details().queue.retryAt).toBe(at + 90_000);
+  changeCampaign(mailbox, { id, revision: details().revision, action: "pause" }, origin);
+  expect(details().queue.campaigns).toBe(0);
+  schedule(mailbox, list, at + 2_000);
+  changeCampaign(mailbox, { id, revision: details().revision, action: "resume" }, origin);
+  schedule(other, audience(other), at + 3_000);
+  setSystemTime(at + 20_000);
+  await runNewsletterPass();
+  expect(overview(other, { offset: 0 }).queue).toMatchObject({
+    campaigns: 0,
+    remaining: 0,
+    retryAt: null,
+  });
+  expect(details().queue).toMatchObject({ campaigns: 2, remaining: 2, retryAt: at + 90_000 });
+  await runNewsletterPass(at + 89_999);
+  expect(mock.api.mock.calls.map(([, init]) => JSON.parse(String(init?.body)).from)).toEqual([
+    mailbox.email,
+    other.email,
+  ]);
+  setSystemTime(at + 90_000);
+  await runNewsletterPass();
+  expect(mock.api).toHaveBeenCalledTimes(3);
+  expect(details().queue).toMatchObject({ campaigns: 1, remaining: 1, retryAt: null });
+});
+
+test("queue totals span pages, exclude other mailboxes and future, paused and cancelled work", () => {
+  const list = audience(mailbox);
+  const at = Date.now() + 60_000;
+  const ids = Array.from({ length: 28 }, () => schedule(mailbox, list, at));
+  schedule(mailbox, list, at + 100_000);
+  schedule(other, audience(other), at);
+  setSystemTime(at);
+  for (const [i, action] of (["pause", "cancel"] as const).entries())
+    changeCampaign(mailbox, { id: ids[i]!, action, revision: 2 }, origin);
+  const read = (offset: number) => overview(mailbox, { offset, queueOnly: true });
+  const first = read(0);
+  const last = read(25);
+  expect(first.queue).toMatchObject({ remaining: 26, campaigns: 26 });
+  expect(first.stats.scheduled).toBe(1);
+  expect(first.campaigns.every((row) => row.queued)).toBe(true);
+  expect(first.more).toBe(true);
+  expect(last.campaigns).toHaveLength(1);
+  expect(last.queue).toEqual(first.queue);
+  expect(overview(other, { offset: 0, queueOnly: true }).queue.remaining).toBe(1);
+});
+
+test("a transient error retries only its campaign and preserves its submission key", async () => {
+  const list = audience(mailbox);
+  const at = Date.now() + 60_000;
+  const id = schedule(mailbox, list, at);
+  const second = schedule(mailbox, list, at + 1);
+  mock.api.mockRejectedValueOnce(new Error("timeout"));
+  await runNewsletterPass(at);
+  await runNewsletterPass(at + 2500);
+  await runNewsletterPass(at + 14_999);
+  expect(mock.api).toHaveBeenCalledTimes(2);
+  await runNewsletterPass(at + 15_000);
+  const bodies = mock.api.mock.calls.map(([, init]) => JSON.parse(String(init?.body)));
+  expect(bodies.map((body) => body.metadata.campaign)).toEqual([id, second, id]);
+  expect(bodies[2].idempotencyKey).toBe(bodies[0].idempotencyKey);
 });

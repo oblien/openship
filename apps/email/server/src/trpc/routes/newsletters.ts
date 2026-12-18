@@ -16,7 +16,7 @@ import {
   listInput,
   membersInput,
   overview,
-  page,
+  overviewInput,
   removeInput,
   removeMember,
   saveDraft,
@@ -35,7 +35,7 @@ function checkBulkWrite(owner: string) {
 }
 
 export const newslettersRouter = router({
-  overview: privateMailbox.input(page).query(({ ctx, input }) => ({
+  overview: privateMailbox.input(overviewInput).query(({ ctx, input }) => ({
     mailboxId: mailboxId(ctx.session),
     ...overview(ctx.session, input),
     ...deliverySetup(ctx.session, ctx.hono ? mailIssuer(ctx.hono) : undefined),

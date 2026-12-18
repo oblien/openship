@@ -1,4 +1,5 @@
-import { Analytics, pendingCount, type Result } from "./analytics";
+import { Analytics, type Result } from "./analytics";
+import { CampaignProgress, pendingCount, QueueRate } from "./progress";
 import { useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import {
@@ -154,7 +155,7 @@ export function Details({
       <section className="mb-7">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
           <div className="min-w-0">
-            <Status state={state} />
+            <Status campaign={campaign} />
             <h2 className="mt-2 break-words text-[24px] font-medium leading-tight tracking-tight sm:text-[28px]">
               {campaign.subject}
             </h2>
@@ -238,6 +239,17 @@ export function Details({
             </time>
           </div>
         </div>
+        {!draft && (
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-x-5 gap-y-2 text-[13px]">
+            <CampaignProgress campaign={campaign} detail />
+            {(campaign.queued || state === "sending") && (
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground">
+                <span className="tabular-nums text-foreground">{format(left)} remaining</span>
+                <QueueRate queue={campaign.queue} />
+              </div>
+            )}
+          </div>
+        )}
         {campaign.issue && <Notice>{campaign.issue}</Notice>}
         {(draft || state === "paused") && data.issue && <Notice>{data.issue}</Notice>}
         {unconfirmed > 0 && (

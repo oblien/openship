@@ -9,7 +9,8 @@ import { withImap, type ImapAuth } from './imap';
 import { createRateLimiter } from './rate-limit';
 import { sendMail, type SendInput, type SmtpAuth } from './smtp';
 
-const mailboxLimit = createRateLimiter({ windowMs: 60_000, max: 30 });
+export const mailboxSendsPerMinute = 30;
+const mailboxLimit = createRateLimiter({ windowMs: 60_000, max: mailboxSendsPerMinute });
 const mailReceipt = z.object({
   id: z.string().min(1),
   state: z.enum(['queued', 'dispatching', 'unknown', 'accepted', 'delivered', 'delayed', 'failed', 'suppressed', 'bounced', 'complained']),
@@ -18,7 +19,17 @@ const mailReceipt = z.object({
 /** A definite rejection with a reason safe to display to the mailbox owner. */
 export class SendRejected extends Error {}
 export class RecipientRejected extends SendRejected {}
-export class SendingThrottled extends SendRejected {}
+export class SendingThrottled extends SendRejected {
+  constructor(message: string, readonly retryAfterMs = 60_000) {
+    super(message);
+  }
+}
+
+function retryAfterMs(value: string | null) {
+  if (!value) return;
+  const delay = /^\d+$/.test(value) ? Number(value) * 1000 : Date.parse(value) - Date.now();
+  return Number.isSafeInteger(delay) && delay > 0 && delay <= 86_400_000 ? delay : undefined;
+}
 
 // Supplied only by the campaign worker. Ordinary send inputs cannot supply headers or bypass screening.
 interface NewsletterDelivery {
@@ -112,8 +123,9 @@ export async function deliverMailboxMessage(smtp: SmtpAuth, imap: ImapAuth, inpu
       'Managed sending requires the authenticated mailbox on the configured IMAP server.',
     );
   }
-  if (!mailboxLimit.hit(from).ok)
-    throw new SendingThrottled('Mailbox sending limit reached. Try again in a minute.');
+  const limit = mailboxLimit.hit(from);
+  if (!limit.ok)
+    throw new SendingThrottled('Mailbox sending limit reached. Try again in a minute.', limit.retryAfter * 1000);
   const apiOrigin = 'apiOrigin' in settings ? settings.apiOrigin : undefined;
   if (needsMime(input, apiOrigin ? 250_000 : 500_000)) {
     if (hosted || apiOrigin)
@@ -164,7 +176,8 @@ export async function deliverMailboxMessage(smtp: SmtpAuth, imap: ImapAuth, inpu
       if (code === 'mail_marketing_paused' || code === 'mail_marketing_disabled')
         throw new SendRejected('Marketing is paused for this workspace. Contact OpenShip support to request access.');
       if (code === 'mail_quota_exhausted') throw new SendRejected('Your sending allowance has been used up.');
-      if (response.status === 429) throw new SendingThrottled('Sending is rate limited.');
+      if (response.status === 429)
+        throw new SendingThrottled('Sending is rate limited.', retryAfterMs(response.headers.get('retry-after')));
       throw new SendRejected('Check marketing access, domain verification and the mailbox sending key before resuming.');
     }
     if (response.status === 413) throw new SendRejected('Message too large. Reduce your attachments and try again.');

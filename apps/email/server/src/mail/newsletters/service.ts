@@ -25,6 +25,7 @@ import { mailboxCredentials, mailboxId, type MailboxCredentials } from "../ident
 import { mailboxFromAddress, mailboxSender } from "../messages";
 import { scheduledTime } from "../outbox";
 import { isPinnedImapHost, usesOpenShipRelay } from "../sending-settings";
+import { inQueue, queueStatus } from "./queue";
 
 const {
   newsletterList: lists,
@@ -45,6 +46,7 @@ const line = (max: number) =>
     .regex(/^[^\p{Cc}\u2028\u2029]+$/u);
 const id = z.uuid();
 export const page = z.object({ offset: z.number().int().min(0).max(1_000_000).default(0) });
+export const overviewInput = page.extend({ queueOnly: z.boolean().optional() });
 export const listInput = z.object({ name: line(72) });
 const address = z.string().trim().toLowerCase().max(254).pipe(z.email());
 const contactIdFor = (owner: string, email: string) =>
@@ -260,7 +262,7 @@ const totals = {
   unconfirmed: sql<number>`count(*) filter (where ${deliveries.state} = 'unconfirmed')`,
   skipped: sql<number>`count(*) filter (where ${deliveries.state} = 'skipped')`,
 };
-function summary(row: Campaign, name: string) {
+function summary(row: Campaign, name: string, now: number) {
   const { id, listId, revision, state, issue, createdAt, scheduledAt, finishedAt } = row;
   return {
     id,
@@ -271,13 +273,18 @@ function summary(row: Campaign, name: string) {
     issue,
     createdAt,
     scheduledAt,
+    queued: state === "scheduled" && scheduledAt !== null && scheduledAt <= now,
     finishedAt,
     subject: campaignContent(row).subject,
   };
 }
 
-export function overview(mailbox: MailboxCredentials, { offset }: z.output<typeof page>) {
+export function overview(
+  mailbox: MailboxCredentials,
+  { offset, queueOnly }: z.output<typeof overviewInput>,
+) {
   const owner = mailboxId(mailbox);
+  const now = Date.now();
   const directory = db
     .select({
       total: countDistinct(members.contactId),
@@ -304,8 +311,9 @@ export function overview(mailbox: MailboxCredentials, { offset }: z.output<typeo
     .select({ campaign: campaigns, name: lists.name })
     .from(campaigns)
     .innerJoin(lists, eq(lists.id, campaigns.listId))
-    .where(eq(lists.owner, owner))
-    .orderBy(desc(campaigns.createdAt), campaigns.id)
+    .where(and(eq(lists.owner, owner), queueOnly ? inQueue(now) : undefined))
+    // Keep the rows stable across refreshes as each campaign takes its turn.
+    .orderBy(queueOnly ? campaigns.scheduledAt : desc(campaigns.createdAt), campaigns.id)
     .limit(perPage + 1)
     .offset(offset)
     .all();
@@ -316,13 +324,12 @@ export function overview(mailbox: MailboxCredentials, { offset }: z.output<typeo
     .where(inArray(deliveries.campaignId, ids))
     .groupBy(deliveries.campaignId)
     .all();
+  const future = sql`${campaigns.state} = 'scheduled' and ${campaigns.scheduledAt} > ${now}`;
   const stats = db
     .select({
       total: count(),
-      nextScheduled: sql<
-        number | null
-      >`min(${campaigns.scheduledAt}) filter (where ${campaigns.state} = 'scheduled')`,
-      scheduled: sql<number>`count(*) filter (where ${campaigns.state} = 'scheduled')`,
+      nextScheduled: sql<number | null>`min(${campaigns.scheduledAt}) filter (where ${future})`,
+      scheduled: sql<number>`count(*) filter (where ${future})`,
       active: sql<number>`count(*) filter (where ${campaigns.state} = 'sending')`,
     })
     .from(campaigns)
@@ -331,11 +338,12 @@ export function overview(mailbox: MailboxCredentials, { offset }: z.output<typeo
     .get()!;
   return {
     stats,
+    queue: queueStatus(owner, now),
     directory: { active: directory.active, unsubscribed: directory.total - directory.active },
     lists: audiences,
     more: rows.length > perPage,
     campaigns: rows.slice(0, perPage).map(({ campaign, name }) => ({
-      ...summary(campaign, name),
+      ...summary(campaign, name, now),
       total: 0,
       submitted: 0,
       rejected: 0,
@@ -353,6 +361,7 @@ export function campaignDetails(
 ) {
   const owner = mailboxId(mailbox);
   const { campaign, name } = ownedCampaign(db, owner, id);
+  const now = Date.now();
   const rows = db
     .select({
       contact: contacts,
@@ -381,7 +390,8 @@ export function campaignDetails(
     .offset(offset)
     .all();
   return {
-    ...summary(campaign, name),
+    ...summary(campaign, name, now),
+    queue: queueStatus(owner, now),
     ...campaignContent(campaign),
     ...db.select(totals).from(deliveries).where(eq(deliveries.campaignId, id)).get()!,
     more: rows.length > perPage,

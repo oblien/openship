@@ -5,6 +5,7 @@ import {
   ArrowUpRight,
   CalendarClock,
   ChevronRight,
+  ListOrdered,
   Mail,
   Plus,
   Users,
@@ -16,6 +17,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { AudienceDialog, Subscribers } from "@/components/newsletters/audience";
 import { Editor } from "@/components/newsletters/editor";
 import { Details } from "@/components/newsletters/details";
+import { CampaignProgress, QueueRate } from "@/components/newsletters/progress";
 import {
   dateText,
   format,
@@ -30,7 +32,8 @@ import {
 } from "@/components/newsletters/shared";
 
 type Screen =
-  { view: "campaigns" | "subscribers" } | { view: "details"; id: string; review?: Review };
+  | { view: "campaigns" | "subscribers" | "queue" }
+  | { view: "details"; id: string; review?: Review; fromQueue?: boolean };
 
 function Postmark() {
   return (
@@ -87,12 +90,14 @@ function Postmark() {
 
 function Campaigns({
   data,
+  queueOnly,
   onSelect,
   create,
   offset,
   setOffset,
 }: {
   data: Overview;
+  queueOnly: boolean;
   onSelect: (id: string) => void;
   create: () => void;
   offset: number;
@@ -100,12 +105,28 @@ function Campaigns({
 }) {
   return (
     <>
+      {queueOnly && (
+        <section aria-label="Mailbox sending queue" className="mt-5 space-y-1.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-sm font-medium">
+            <span>
+              {data.queue.campaigns
+                ? format(data.queue.remaining) + " remaining"
+                : "Your queue is empty"}
+            </span>
+            <QueueRate queue={data.queue} />
+          </div>
+          <p className={muted}>
+            Campaigns take turns and leave room for regular mail within this mailbox’s limit of{" "}
+            {format(data.queue.mailboxPerMinute)} sends per minute. Your plan’s limits also apply.
+          </p>
+        </section>
+      )}
       {data.campaigns.length > 0 ? (
         <div className="mt-3">
           <div className="hidden grid-cols-[minmax(0,1fr)_136px_118px_146px_16px] items-center gap-4 border-b border-border/60 px-3 py-3 text-xs text-muted-foreground lg:grid">
             <span>Campaign</span>
             <span>Status</span>
-            <span className="text-right">Submitted</span>
+            <span>Progress</span>
             <span className="text-right">Date</span>
           </div>
           {data.campaigns.map((c) => {
@@ -125,20 +146,17 @@ function Campaigns({
                     {c.list}
                   </span>
                 </span>
-                <Status state={c.state} />
-                <span className="hidden text-right tabular-nums text-muted-foreground lg:block">
+                <Status campaign={c} />
+                <span className="col-start-2 row-start-2 flex lg:col-auto lg:row-auto">
                   {c.total ? (
-                    <>
-                      <span className="text-foreground">{format(c.submitted)}</span> /{" "}
-                      {format(c.total)}
-                    </>
+                    <CampaignProgress campaign={c} />
                   ) : (
-                    "—"
+                    <span className="hidden text-muted-foreground lg:inline">—</span>
                   )}
                 </span>
                 <time
                   dateTime={new Date(time).toISOString()}
-                  className="col-span-2 text-xs tabular-nums text-muted-foreground lg:col-auto lg:text-right lg:text-[13px]"
+                  className="text-xs tabular-nums text-muted-foreground lg:text-right lg:text-[13px]"
                 >
                   {dateText(time)}
                   {scheduled && (
@@ -155,6 +173,12 @@ function Campaigns({
             );
           })}
         </div>
+      ) : queueOnly ? (
+        <p className="mt-6 border-t border-border/60 py-6 text-center text-sm text-muted-foreground">
+          {offset
+            ? "No more campaigns on this page."
+            : "Scheduled campaigns appear here when it’s time to send."}
+        </p>
       ) : (
         <div className="mx-auto flex max-w-sm flex-col items-center gap-3 py-16 text-center">
           <div className="mb-2 rounded-2xl bg-foreground/5 p-4">
@@ -186,15 +210,16 @@ export default function NewslettersPage() {
   const [listId, setListId] = useState("");
   const [composer, setComposer] = useState<{ mailboxId: string; draft?: Campaign }>();
   const [newList, setNewList] = useState(false);
+  const queueOnly = screen.view === "queue" || (screen.view === "details" && !!screen.fromQueue);
   const overview = useQuery(
     trpc.newsletters.overview.queryOptions(
-      { offset },
+      { offset, queueOnly },
       {
         refetchOnWindowFocus: !composer && screen.view !== "details",
         refetchInterval: (q) => {
-          const stats = q.state.data?.stats;
-          if (composer || screen.view !== "campaigns") return false;
-          return stats?.active ? 15_000 : refreshIn(stats?.nextScheduled);
+          const data = q.state.data;
+          if (composer || screen.view === "details" || screen.view === "subscribers") return false;
+          return data?.queue.campaigns ? 8_000 : refreshIn(data?.stats.nextScheduled);
         },
       },
     ),
@@ -204,7 +229,7 @@ export default function NewslettersPage() {
   const selected = data?.lists.find((l) => l.id === listId);
   const hasGroups = !!data?.lists.length;
   const back = () => {
-    setScreen({ view: "campaigns" });
+    setScreen({ view: queueOnly ? "queue" : "campaigns" });
     void overview.refetch();
   };
   const create = () =>
@@ -226,7 +251,7 @@ export default function NewslettersPage() {
           <h1 className="truncate text-base font-medium tracking-tight">
             {home ? "Newsletters" : "Campaign details"}
           </h1>
-          {home && hasGroups && (screen.view === "subscribers" || !!data?.campaigns.length) && (
+          {home && hasGroups && (screen.view !== "campaigns" || !!data?.campaigns.length) && (
             <Button className="ml-auto rounded-xl" size="sm" onClick={create}>
               <Plus />
               New campaign
@@ -266,27 +291,36 @@ export default function NewslettersPage() {
                 </div>
                 <nav
                   aria-label="Newsletter sections"
-                  className="flex gap-6 border-b border-border/60 text-sm"
+                  className="flex gap-4 border-b border-border/60 text-[13px] sm:gap-6 sm:text-sm"
                 >
-                  {(["campaigns", "subscribers"] as const).map((tab) => {
-                    const Icon = tab === "campaigns" ? Mail : Users;
+                  {(["campaigns", "subscribers", "queue"] as const).map((tab) => {
+                    const Icon = { campaigns: Mail, subscribers: Users, queue: ListOrdered }[tab];
                     return (
                       <button
                         key={tab}
                         aria-current={screen.view === tab ? "page" : undefined}
                         className="-mb-px flex items-center gap-2 border-b-2 border-transparent pb-3 font-medium capitalize text-muted-foreground hover:text-foreground aria-[current=page]:border-foreground aria-[current=page]:text-foreground"
-                        onClick={() => setScreen({ view: tab })}
+                        onClick={() => {
+                          setOffset(0);
+                          setScreen({ view: tab });
+                        }}
                       >
-                        <Icon className="size-4" />
+                        <Icon className="hidden size-4 sm:block" />
                         {tab}
+                        {tab === "queue" && data.queue.campaigns > 0 && (
+                          <span className="rounded-md bg-foreground/[0.07] px-1.5 py-0.5 text-xs tabular-nums">
+                            {format(data.queue.campaigns)}
+                          </span>
+                        )}
                       </button>
                     );
                   })}
                 </nav>
-                {screen.view === "campaigns" ? (
+                {screen.view !== "subscribers" ? (
                   <Campaigns
                     data={data}
-                    onSelect={(id) => setScreen({ view: "details", id })}
+                    queueOnly={queueOnly}
+                    onSelect={(id) => setScreen({ view: "details", id, fromQueue: queueOnly })}
                     create={create}
                     offset={offset}
                     setOffset={setOffset}

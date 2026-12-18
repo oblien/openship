@@ -18,6 +18,7 @@ import {
   ChevronRight,
   Clock,
   FileText,
+  ListOrdered,
   Pause,
   Send,
   X,
@@ -78,6 +79,7 @@ export function Notice({ children }: { children: React.ReactNode }) {
 }
 
 const badges = {
+  queued: [ListOrdered, "Queued"],
   scheduled: [Clock, "Scheduled"],
   sending: [Send, "Sending"],
   paused: [Pause, "Paused"],
@@ -85,8 +87,8 @@ const badges = {
   completed: [Check, "Completed"],
   cancelled: [X, "Cancelled"],
 } as const;
-export function Status({ state }: { state: Campaign["state"] }) {
-  const [Icon, label] = badges[state];
+export function Status({ campaign }: { campaign: Pick<Campaign, "state" | "queued"> }) {
+  const [Icon, label] = badges[campaign.queued ? "queued" : campaign.state];
   return (
     <span className="inline-flex items-center gap-2 text-[13px] text-foreground/80">
       <Icon className="size-4 text-muted-foreground" aria-hidden="true" />

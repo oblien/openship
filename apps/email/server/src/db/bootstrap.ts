@@ -45,6 +45,10 @@ const STATEMENTS = [
   )`,
   `CREATE INDEX IF NOT EXISTS newsletter_history ON newsletter_campaign(list_id, created_at)`,
   `CREATE INDEX IF NOT EXISTS newsletter_due ON newsletter_campaign(next_at)`,
+  `CREATE INDEX IF NOT EXISTS newsletter_in_flight ON newsletter_campaign(list_id, next_at) WHERE lease IS NOT NULL`,
+  `CREATE TABLE IF NOT EXISTS newsletter_pacing (
+    owner TEXT PRIMARY KEY, next_at INTEGER NOT NULL, throttled INTEGER NOT NULL
+  )`,
   `CREATE TABLE IF NOT EXISTS newsletter_delivery (
     campaign_id TEXT NOT NULL REFERENCES newsletter_campaign(id),
     member_id TEXT NOT NULL REFERENCES newsletter_member(id), state TEXT NOT NULL DEFAULT 'pending',

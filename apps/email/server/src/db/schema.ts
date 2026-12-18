@@ -58,7 +58,18 @@ export const newsletterCampaign = sqliteTable('newsletter_campaign', {
   origin: text('origin'),
   credentials: blob('credentials', { mode: 'buffer' }),
   issue: text('issue'),
-}, t => [index('newsletter_history').on(t.listId, t.createdAt), index('newsletter_due').on(t.nextAt)]);
+}, t => [
+  index('newsletter_history').on(t.listId, t.createdAt),
+  index('newsletter_due').on(t.nextAt),
+  index('newsletter_in_flight').on(t.listId, t.nextAt).where(sql`${t.lease} is not null`),
+]);
+
+// The mailbox's next available turn survives campaign changes and worker restarts.
+export const newsletterPacing = sqliteTable('newsletter_pacing', {
+  owner: text('owner').primaryKey(),
+  nextAt: integer('next_at').notNull(),
+  throttled: integer('throttled', { mode: 'boolean' }).notNull(),
+});
 
 export const newsletterDelivery = sqliteTable('newsletter_delivery', {
   campaignId: text('campaign_id').notNull().references(() => newsletterCampaign.id),

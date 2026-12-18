@@ -2,10 +2,10 @@ import { Check, Clock, CircleSlash, CircleHelp, CircleX, UserMinus } from "lucid
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { format, muted, Paging, when, type Campaign } from "./shared";
+import { pendingCount, percentage } from "./progress";
 
 export type Result = Campaign["recipients"][number]["state"] | "unsubscribed";
 
-const percent = new Intl.NumberFormat(undefined, { style: "percent", maximumFractionDigits: 1 });
 const outcomes = {
   submitted: { label: "Submitted", icon: Check },
   rejected: { label: "Rejected", icon: CircleX },
@@ -14,10 +14,6 @@ const outcomes = {
   pending: { label: "Pending", icon: Clock },
   unsubscribed: { label: "Unsubscribed", icon: UserMinus },
 };
-
-export function pendingCount(c: Campaign) {
-  return c.total - c.submitted - c.skipped - c.rejected - c.unconfirmed;
-}
 
 export function Analytics({
   campaign,
@@ -65,9 +61,7 @@ export function Analytics({
                   </span>
                   <span className="mt-3 flex flex-wrap items-baseline justify-between gap-1 tabular-nums">
                     <span className="text-2xl font-medium tracking-tight">{format(n)}</span>
-                    <span className="text-xs text-muted-foreground">
-                      {percent.format(total ? n / total : 0)}
-                    </span>
+                    <span className="text-xs text-muted-foreground">{percentage(n, total)}</span>
                   </span>
                 </button>
               );
@@ -82,7 +76,13 @@ export function Analytics({
       <section aria-label="Recipients">
         <div className="mb-2 flex min-h-8 items-center justify-between gap-2">
           <h3 className="flex items-center gap-2 text-sm font-medium">
-            {result ? label(result) : beforeSend ? "Scheduled recipients" : "All recipients"}
+            {result
+              ? label(result)
+              : beforeSend
+                ? campaign.queued
+                  ? "Queued recipients"
+                  : "Scheduled recipients"
+                : "All recipients"}
             <span className="text-muted-foreground tabular-nums">
               {format(result ? count(result) : total)}
             </span>
