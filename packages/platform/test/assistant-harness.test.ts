@@ -1,4 +1,4 @@
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { execFile } from "node:child_process";
@@ -74,6 +74,18 @@ async function invokeWrapper(
   const { stdout } = await exec(join(fixture.wrapper, provider), args, { env: fixture.env });
   return JSON.parse(stdout) as { version: string; args: string[] };
 }
+
+test("a missing local CLI distinguishes the API container from the Docker host", async () => {
+  vi.stubEnv("DEPLOY_MODE", "docker");
+  try {
+    const docker = await probeHarness("codex", "", {});
+    expect(docker.available).toBe(false);
+    expect(docker.issue).toContain("API container");
+    expect(docker.issue).toContain("Docker host");
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
 
 for (const version of ["0.162.1", "99.0.0"])
   test(`Codex ${version} is available when the required scoped capabilities exist`, async () => {
