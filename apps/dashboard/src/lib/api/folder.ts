@@ -37,11 +37,11 @@ export interface FolderSession {
   upload: UploadTarget;
 }
 
-export type FolderScanResponse = ScanProjectResponse & { sessionId: string; workspaceId?: string; serverId?: string };
+export type FolderScanResponse = ScanProjectResponse & { publishedApp?: { entry: string; runtime: string; digest: string }; sessionId: string; workspaceId?: string; serverId?: string };
 
 export const folderApi = {
   /** Open an upload session; server returns an opaque upload target. */
-  createSession: (body: { serverId?: string; stack?: string; packageManager?: string; name?: string }) =>
+  createSession: (body: { dotnetZip?: { entry?: string }; serverId?: string; stack?: string; packageManager?: string; name?: string }) =>
     api.post<FolderSession>(endpoints.projects.folderSession, body),
 
   /** Authoritative framework detection on the uploaded source (fallback path;
@@ -65,6 +65,12 @@ export const folderApi = {
     });
     if (!res.ok) {
       const detail = await res.text().catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "dashboard/lib/api/folder"); return ""; });
+      if (headers["Content-Type"] === "application/zip") {
+        let message = detail;
+        try { message = JSON.parse(detail).error || detail; }
+        catch (error) { observeCaughtError(error, "dashboard/lib/api/folder"); }
+        throw new Error(String(message).slice(0, 4096));
+      }
       throw new Error(`Upload failed (${res.status})${detail ? `: ${detail.slice(0, 200)}` : ""}`);
     }
   },

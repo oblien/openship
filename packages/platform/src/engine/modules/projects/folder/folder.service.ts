@@ -41,6 +41,7 @@ function sweepExpired(now: number): void {
 }
 
 export interface CreateFolderSessionInput {
+  dotnetZip?: { entry?: string };
   orgId: string;
   userId: string;
   projectId?: string;
@@ -103,6 +104,8 @@ export async function createFolderSession(
   input: CreateFolderSessionInput,
   ctx?: ExecutionContext,
 ): Promise<FolderSessionResult> {
+  if (input.dotnetZip && (env.CLOUD_MODE || env.DEPLOY_MODE === "cloud"))
+    throw new AppError("Published .NET ZIPs require self-hosted Docker", 400);
   const now = Date.now();
   sweepExpired(now);
 
@@ -145,6 +148,7 @@ export async function createFolderSession(
     expiresAt,
     stagingDir,
     uploadTicket,
+    dotnetZip: input.dotnetZip,
     uploaded: false,
     name: input.name,
   });
@@ -163,7 +167,7 @@ export async function createFolderSession(
       method: "POST",
       headers: {
         "x-upload-ticket": uploadTicket,
-        "Content-Type": "application/gzip",
+        "Content-Type": input.dotnetZip ? "application/zip" : "application/gzip",
       },
       requiresAuth: true,
       withCredentials: true,
@@ -189,7 +193,13 @@ export async function acceptRelayUpload(
   try {
     await streamToFile(body, archivePath);
     await mkdir(extracted, { mode: 0o700 });
-    await extractSourceArchive(archivePath, extracted);
+    if (session.dotnetZip) {
+      const { preparePublish } = await import("../../../../dotnet-publish");
+      session.publishedApp = await preparePublish(archivePath, join(temporary, "files"), extracted, session.dotnetZip.entry ?? "");
+      await rename(archivePath, join(extracted, "publish.zip"));
+    } else {
+      await extractSourceArchive(archivePath, extracted);
+    }
     // A failed upload never leaves a partially extracted source for scanning or
     // a retry, and archive members cannot overwrite the archive being read.
     await rm(session.stagingDir, { recursive: true, force: true });

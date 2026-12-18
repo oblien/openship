@@ -385,8 +385,8 @@ function buildDeployEnvironment(
 
   return {
     canOverlap: serve.canOverlap,
-    requireSuccessfulRoutes:
-      effectiveTarget === "cloud" && phase.deployRouting.deployMode === "static-file-serve",
+    requireSuccessfulRoutes: !!phase.snapshot.publishedApp ||
+      (effectiveTarget === "cloud" && phase.deployRouting.deployMode === "static-file-serve"),
     healthCheck: !beforeRouting && !readinessGate.probe.enabled
       ? undefined
       : (containerId, cfg) =>
@@ -735,7 +735,13 @@ async function executeServerDeploy(phase: DeployPhaseInputs, deployConfig: Deplo
     ? usesHostLoopbackUpstream(routeStrategy, runtime) : false;
 
   // Workers and private containers also need a watch even without a public port.
-  const readinessGate = resolveReadinessGate(project.readiness, {
+  // An uploaded binary has no successful compile step to establish viability.
+  // Require a listening port (or the project's configured HTTP probe) before
+  // replacing the live route, including when replaying a retained image.
+  const published = !!snapshot.publishedApp;
+  const readinessGate = resolveReadinessGate(published
+    ? { ...project.readiness, enabled: true, onFailure: "fail" }
+    : project.readiness, {
     runtime, cloudHosted: phase.effectiveTarget === "cloud", staticFiles: isStaticFileServe,
   });
   // Failures the gate chose to WARN about (onFailure: "warn"), folded into the
@@ -788,10 +794,9 @@ async function executeServerDeploy(phase: DeployPhaseInputs, deployConfig: Deplo
         readinessWorksRemotely: true,
       }
     : {
-        // Overlap (run-new-then-swap, zero-downtime) needs a unique container +
-        // its own host port; a pinned loopback port can't be double-bound and bare
-        // binds a fixed port → stop-first.
-        canOverlap: !usesHostLoopback && !runtime.supports("retainedServiceCutover"),
+        // Publish ZIP candidates reserve a separate loopback port. Other
+        // pinned deployments still need the previous bind released first.
+        canOverlap: (!usesHostLoopback || published) && !runtime.supports("retainedServiceCutover"),
         ensureRuntimeReady: async () => {
           if (runtime.supports("clusterStatus")) return;
           const system = phase.system;
@@ -904,6 +909,7 @@ async function executeServerDeploy(phase: DeployPhaseInputs, deployConfig: Deplo
           // because the probe couldn't reach it is GH-583, where a host channel that
           // forbade port forwarding read exactly like a dead app.
           if (verdict.skipped) {
+            if (published) return "Cannot verify the published application: " + verdict.skipped;
             logger.log(
               `Health check SKIPPED: ${verdict.skipped} The deploy is left live and unverified.\n`,
               "warn",
@@ -976,6 +982,13 @@ async function executeServerDeploy(phase: DeployPhaseInputs, deployConfig: Deplo
               // helper consults claims first, so a migration cannot move source
               // ownership.
               cachedPreferred: project.hostPort,
+              // Publish candidates need a distinct bind until the health gate
+              // and route swap succeed. Existing claim cleanup reconciles both
+              // ports against the surviving routes on success or failure.
+              ...(published && prevDep?.containerId ? {
+                reuseOccupiedPreferred: false,
+                additionalAvoid: [...claims.map(claim => claim.port), ...(project.hostPort ? [project.hostPort] : [])],
+              } : {}),
               allowLegacyContainerPort: true,
               allocate: (allocationOptions) => allocateHostPort(executor, allocationOptions),
             });
@@ -1036,6 +1049,9 @@ async function executeServerDeploy(phase: DeployPhaseInputs, deployConfig: Deplo
       }
     : undefined;
 
+  if (published && (runtime.name !== "docker" || !serve.canOverlap ||
+      (phase.effectiveTarget !== "local" && !serve.readinessWorksRemotely)))
+    throw new Error("Published .NET apps require Docker with overlapping releases and readiness checks.");
   const prevDep = await findActiveDeployment(project);
   deployConfig.previousDeploymentId = prevDep?.id;
 

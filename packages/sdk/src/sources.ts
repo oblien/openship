@@ -25,6 +25,29 @@ function detectStack(dir: string): string | undefined {
 export async function stageRemoteSource(http: HttpClient, input: StageSourceInput, options: { signal?: AbortSignal; onStep?: (message: string) => void } = {}): Promise<StagedSource> {
   const { signal, onStep } = options;
   signal?.throwIfAborted();
+  if (input.source.type === "dotnet-zip") {
+    const { path, entry } = input.source;
+    const { stat } = await import("node:fs/promises");
+    const file = await stat(path);
+    if (!file.isFile() || !file.size || file.size > 300_000_000)
+      throw new Error("Select a nonempty publish ZIP up to 300 MB");
+    const result = await requestSourceSession(http, {
+      name: input.name ?? basename(path).replace(/\.zip$/i, ""),
+      projectId: input.projectId, serverId: input.serverId, dotnetZip: { entry },
+    }, signal);
+    if (new Headers(result.upload.headers).get("content-type") !== "application/zip")
+      throw new Error("This server does not support published .NET ZIPs");
+    const stream = createReadStream(path);
+    try {
+      onStep?.("Uploading .NET publish ZIP");
+      // With a known length the relay can enforce its cap without buffering
+      // a chunked request in the HTTP body-limit middleware.
+      const target = { ...result.upload, headers: { ...result.upload.headers, "Content-Length": String(file.size) } };
+      await http.upload(target, Readable.toWeb(stream) as ReadableStream<Uint8Array>,
+        { signal, duplex: "half", timeoutMs: 30 * 60_000 });
+    } finally { stream.destroy(); }
+    return { sessionId: result.sessionId, serverId: result.serverId, expiresAt: result.expiresAt };
+  }
   const source = await prepareSourceDirectory(input.source, {
     signal,
     validatePath: async path => (await assertSourceStagingOutside(path)).directory,

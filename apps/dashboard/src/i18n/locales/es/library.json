@@ -78,6 +78,10 @@
     }
   },
   "folderUpload": {
+    "publishZip": "ZIP publicado de ASP.NET Core",
+    "publishHint": "Docker en Linux, dependiente del entorno, hasta 300 MB",
+    "publishEntry": "Ruta de la DLL si hay varias aplicaciones",
+    "inspectZip": "Inspeccionar ZIP",
     "emptyFolder": "Esa carpeta parece vacía (o todo quedó ignorado). Elige una carpeta de proyecto.",
     "uploadError": "No se pudo subir la carpeta",
     "stackTitle": "¿Qué vas a desplegar?",

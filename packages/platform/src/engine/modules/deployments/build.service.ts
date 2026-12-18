@@ -17,7 +17,7 @@ import { assertProjectRoutingTarget } from "../projects/project-routing-capabili
  * pipeline owns the deploy↔rollback cycle (a deliberate dynamic import).
  */
 
-import { DEFAULT_GIT_PROVIDER, isHostedTarget, managedDestination, managedReleaseTarget, assertRuntimeVersionTarget, getRuntimeVersionPolicy, isManagedReleasePublishing, resolveRuntimeImages } from "@repo/core";
+import { generateId, DEFAULT_GIT_PROVIDER, isHostedTarget, managedDestination, managedReleaseTarget, assertRuntimeVersionTarget, getRuntimeVersionPolicy, isManagedReleasePublishing, resolveRuntimeImages } from "@repo/core";
 import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
 import { assertNotControlPlane } from "@repo/platform/engine/lib/resource-access";
 import { findActiveDeployment } from "@repo/platform/engine/lib/active-deployment";
@@ -92,6 +92,8 @@ import {
   resolveComposeReviewedRevision,
 } from "./compose-review";
 import { ComposeConfigurationError } from "./compose-configuration-error";
+import { publishRoot } from "../../../publish-store";
+import { admitPublish, verifyPublish, type PublishedApp } from "../../../dotnet-publish";
 import { getFolderSession } from "../projects/folder/session-store";
 import {
   hasMaskedValue,
@@ -188,6 +190,12 @@ export async function metaWithPrevious(
   };
 }
 
+function assertPublishTarget(target: { deployTarget?: DeployTarget; runtimeMode?: string }) {
+  if (env.CLOUD_MODE || env.DEPLOY_MODE === "cloud" || target.runtimeMode === "bare" ||
+      (target.deployTarget && !["local", "server"].includes(target.deployTarget)))
+    throw new ValidationError("Published .NET ZIPs require a self-hosted Linux Docker target.");
+}
+
 /** Run preflight against a snapshot+route state and throw a structured failure on any check fail. */
 export async function runDeploymentPreflight(
   snapshot: DeploymentConfigSnapshot,
@@ -209,6 +217,10 @@ export async function runDeploymentPreflight(
     appTemplateId?: string | null;
   },
 ): Promise<void> {
+  if (snapshot.publishedApp) {
+    assertPublishTarget(snapshot);
+    if (!snapshot.handoverAppImage) await verifyPublish(snapshot.localPath!, snapshot.publishedApp);
+  }
   if (isHostedTarget(snapshot.deployTarget)) {
     const { validateManagedRelease, requireManagedReleaseAccount } = await import("./managed-release");
     if (routeState.publicEndpoints.length || routeState.primaryCustomDomain)
@@ -334,6 +346,7 @@ export interface DeploymentConfigSnapshot {
   localPath?: string;
   /** Validated upload capability; never accept a client-supplied control-plane path. */
   uploadSessionId?: string;
+  publishedApp?: PublishedApp;
   /**
    * Release source (gitProvider === "release"). Resolved by
    * `applyReleaseSourceToSnapshot` in the async entry points: the semver plus
@@ -1516,10 +1529,30 @@ export async function createQueuedDeployment(opts: Parameters<typeof createQueue
   // Once a queued row exists, apply refuses it via listInFlightByProject, so
   // neither ordering can replace the same container concurrently.
   // Submission only changes DB state; the worker owns shared host admission.
-  return withProjectStateLock(opts.projectId, () => createQueuedDeploymentUnlocked(opts));
+  return withProjectStateLock(opts.projectId, async () => {
+    // A retention sweep can win the lock after replay preflight.
+    if (!opts.newPublish) {
+      if (opts.meta.publishedApp && !opts.meta.handoverAppImage)
+        await verifyPublish(opts.meta.localPath!, opts.meta.publishedApp);
+      return createQueuedDeploymentUnlocked(opts);
+    }
+    const id = opts.routingDnsPlan?.deploymentId ?? generateId("dep");
+    return admitPublish({
+      root: publishRoot(),
+      projectId: opts.projectId,
+      staging: opts.newPublish.staging,
+      app: opts.newPublish.app,
+      queue: localPath => createQueuedDeploymentUnlocked({
+        ...opts, meta: { ...opts.meta, localPath, publishedApp: opts.newPublish!.app },
+      }, id),
+      referenced: async () => !!(await repos.deployment.findById(id)),
+    });
+  });
 }
 
 async function createQueuedDeploymentUnlocked(opts: {
+  /** Only the initial upload owns a new directory. Replays borrow their original input. */
+  newPublish?: { staging: string; app: PublishedApp };
   /** Explicit domain attachment belongs only to this deployment request. */
   workerChange?: import("@repo/core").WorkerChange;
   hostingDomains?: DeploymentHostingDomain[];
@@ -1572,7 +1605,7 @@ async function createQueuedDeploymentUnlocked(opts: {
   /** Changed-file paths traced for this version (file/root tracing). */
   changedPaths?: string[] | null;
   changedPathsTruncated?: boolean;
-}) {
+}, deploymentId = opts.routingDnsPlan?.deploymentId) {
   // Persist the smart-deploy serviceIds onto the snapshot so the
   // executor can find them without re-resolving from request scope.
   // Historical snapshots are configuration inputs for NEW releases. A worker receipt
@@ -1720,7 +1753,7 @@ async function createQueuedDeploymentUnlocked(opts: {
     // or a queued/building one already exists). Surface the same conflict as the
     // early-rejection path, so automatic admissions can wait for the slot.
     const admission: Parameters<typeof repos.deployment.create> = [{
-      ...(opts.routingDnsPlan && { id: opts.routingDnsPlan.deploymentId }),
+      ...(deploymentId && { id: deploymentId }),
       projectId: opts.projectId,
       organizationId: opts.organizationId,
       branch: opts.branch,
@@ -1982,6 +2015,13 @@ export async function requestBuildAccess(
     if (env.CLOUD_MODE && (uploadSession.serverId !== project.serverId ||
         uploadSession.managedWorkspaceId !== project.workspaceId))
       throw new AppError("This source was uploaded for another server. Upload it again for this project.", 409, "CLOUD_WORKSPACE_TARGET_CONFLICT");
+    if (uploadSession.publishedApp) {
+      assertPublishTarget(resolvedTarget);
+      if (project.gitProvider !== "upload" || project.framework !== "docker" || project.gitUrl ||
+          (uploadSession.serverId && uploadSession.serverId !== resolvedTarget.serverId))
+        throw new ValidationError("Choose a Docker upload project on the selected server.");
+      resolvedTarget.runtimeMode = "docker";
+    }
     uploadSession.projectId = project.id;
   }
 
@@ -2418,7 +2458,18 @@ export async function requestBuildAccess(
   // only the session's source; a persisted path alone grants no filesystem access.
   if (uploadSession) {
     snapshot.localPath = uploadSession.stagingDir;
-    snapshot.uploadSessionId = uploadSession.id;
+    if (uploadSession.publishedApp) {
+      if (useServicePipeline || serviceMode.primaryApp)
+        throw new ValidationError("Publish ZIPs require a single application.");
+      // Preflight only needs the staging path. Copy and verify the durable
+      // input under the project lock after all admission checks have passed.
+      Object.assign(snapshot, {
+        source: "upload", build: "dockerfile", workload: "web", hasServer: true, hasBuild: false,
+        startCommand: "", installCommand: "", buildCommand: "", rootDirectory: ".", repoUrl: "",
+      });
+    } else {
+      snapshot.uploadSessionId = uploadSession.id;
+    }
   }
 
   // Persist an EXPLICIT runtime-isolation choice (the deploy "sandbox vs direct"
@@ -2517,6 +2568,9 @@ export async function requestBuildAccess(
   }
 
   const dep = await createQueuedDeployment({
+    ...(uploadSession?.publishedApp && {
+      newPublish: { staging: uploadSession.stagingDir!, app: uploadSession.publishedApp },
+    }),
     hostingDomains,
     workerChange,
     routingDnsPlan,
@@ -2902,6 +2956,10 @@ export async function redeployBuildSession(
     composeServices: currentComposeServices.length > 0 ? currentComposeServices : undefined,
   };
 
+  if (refreshedMeta.publishedApp) {
+    assertPublishTarget(refreshedMeta);
+    await verifyPublish(refreshedMeta.localPath!, refreshedMeta.publishedApp);
+  }
   const mode = await resolveServicePipelineMode(project, refreshedMeta);
   await assertBuildRuntimeAccess(ctx, refreshedMeta, mode.useServicePipeline || !!mode.primaryApp);
 
@@ -3179,6 +3237,14 @@ async function triggerDeploymentNow(ctx: RequestContext, data: DeploymentTrigger
   // Org-membership verified at the route boundary. No userId equality
   // check here — that would block team members.
 
+  // A fresh manual deployment of an upload-only app follows its active
+  // release. Never fall back to a newer (possibly failed) staging session.
+  const activeUpload = !data.reuseSnapshot && project.gitProvider === "upload" && project.activeDeploymentId &&
+    !project.gitUrl && !project.localPath
+    ? (await findActiveDeployment(project))?.meta as DeploymentConfigSnapshot | undefined
+    : undefined;
+  const published = activeUpload?.publishedApp ? activeUpload : undefined;
+
   // Refuse for MISSING SOURCE only when this deploy actually needs source.
   //
   // A release/dist-source project has neither a git URL nor a stored localPath —
@@ -3188,7 +3254,7 @@ async function triggerDeploymentNow(ctx: RequestContext, data: DeploymentTrigger
   // already makes), and a ROLLBACK replaying pinned artifacts. Both used to be
   // refused here, before preflight could apply its own, smarter rule.
   if (
-    !data.refresh &&
+    !data.refresh && !published &&
     !project.gitUrl &&
     !project.localPath &&
     !isReleaseProvider(project.gitProvider)
@@ -3346,6 +3412,15 @@ async function triggerDeploymentNow(ctx: RequestContext, data: DeploymentTrigger
       data.serverId ? { deployTarget: "server", serverId: data.serverId } : undefined,
     );
     Object.assign(snapshot, resolvedTarget);
+  }
+
+  if (published) {
+    assertPublishTarget(snapshot);
+    Object.assign(snapshot, {
+      publishedApp: published.publishedApp, localPath: published.localPath, framework: "docker",
+      source: "upload", build: "dockerfile", workload: "web", runtimeMode: "docker",
+      hasServer: true, hasBuild: false, installCommand: "", buildCommand: "", startCommand: "", rootDirectory: ".",
+    });
   }
 
   // Release/dist source: resolve the version (webhook-supplied tag, else newest)

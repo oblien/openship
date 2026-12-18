@@ -146,6 +146,14 @@ async function proxy(req: NextRequest, pathSegments: string[]): Promise<Response
     if (length && /^\d+$/.test(length) && Number(length) <= 64 * 1024 * 1024) headers.set("content-length", length);
   }
 
+  // The relay validates the stream again. Preserving its bounded length
+  // avoids buffering the entire upload in the API's chunked body limiter.
+  if (req.method === "POST" && /^\/api\/projects\/folder\/upload\/[a-zA-Z0-9_-]+$/.test(upstream.pathname)) {
+    const length = req.headers.get("content-length");
+    if (length && /^\d+$/.test(length) && Number(length) <= 300_000_000)
+      headers.set("content-length", length);
+  }
+
   // Body: pass through directly. fetch accepts a ReadableStream and
   // won't double-buffer it.  duplex:'half' lets the body stream upstream
   // while we wait for the response (required by undici when body is a

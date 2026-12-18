@@ -226,7 +226,8 @@ function makeExecutor(
       const pattern = new RegExp(grepL[1]!, "m");
       return [...files.keys()]
         .filter((k) => k.startsWith(`${grepL[2]}/`) && k.endsWith(".conf"))
-        .filter((k) => !pattern.test(files.get(k)!))
+        .filter((k) => !pattern.test(files.get(k)!) ||
+          (command.includes("grep -l 'location @osh_retry_dashboard'") && files.get(k)!.includes("location @osh_retry_dashboard")))
         .join("\n");
     }
     // Directory listing for reapplyStoredRoutes: basenames of everything under the dir.
@@ -4151,5 +4152,30 @@ describe("inherited TLS certificate read safety", () => {
       await Promise.allSettled([verification, ...(rotation ? [rotation] : [])]);
       read.mockRestore();
     }
+  });
+});
+
+describe("dashboard folder relay", () => {
+  test("scopes the API upload limit to dashboard sessions and preserves HTTP upgrades", async () => {
+    const { nginx, conf } = setup({ certDomains: [OURS.domain] });
+    await nginx.registerRoute({ ...OURS, controlPlaneDashboard: true });
+    const panel = conf("app-example-com")!;
+    expect(panel.match(/client_max_body_size 300000000;/g)).toHaveLength(2);
+    expect(panel).toContain('location ~ "^/api/proxy/api/projects/folder/upload/[A-Za-z0-9_-]{24}$"');
+    expect(panel).toMatch(/folder\/upload\/[^\n]+\n +if \(\$openship_redirect_https\)/);
+    expect(panel).toContain("proxy_read_timeout 1800s;");
+    await nginx.registerRoute(OURS);
+    expect(conf("app-example-com")).not.toContain("300000000");
+  });
+
+  test("repairs only old panels once and honors configured limits", async () => {
+    const { nginx, files, conf } = setup();
+    await nginx.registerRoute({ ...PROXY, controlPlaneDashboard: true, proxy: { clientMaxBodySize: "20m" } });
+    const panel = conf("app-example-com")!;
+    expect(panel).toContain("client_max_body_size 20m;");
+    expect(panel).not.toContain("300000000");
+    files.set(`${SITES}/app-example-com.conf`, panel.replace("/api/proxy/api/projects/folder/upload/", "/old/"));
+    expect((await nginx.reapplyStoredRoutes()).repaired).toEqual([PROXY.domain]);
+    expect((await nginx.reapplyStoredRoutes()).repaired).toEqual([]);
   });
 });

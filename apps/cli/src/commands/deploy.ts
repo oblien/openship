@@ -74,6 +74,8 @@ export const deployCommand = new Command("deploy")
   .option("--smart-route", "Rebuild only services changed since the active deploy")
   .option("--refresh", "Re-apply current env to the active deploy (no git pull, no rebuild)")
   .option("--accept-compose-changes", "Accept the current Compose source as reviewed for this deploy")
+  .option("--dotnet-zip <file>", "Upload a framework-dependent ASP.NET Core publish ZIP to self-hosted Docker")
+  .option("--entry <dll>", "Select a DLL path inside --dotnet-zip when multiple apps are present")
   .option("--folder", "Upload the current folder as source (also works inside a Git repository)")
   .option(
     "--name <name>",
@@ -108,7 +110,11 @@ export const deployCommand = new Command("deploy")
       );
       exitCommand(1);
     }
-    const folderUpload = path !== undefined || opts.folder || (!inGitRepo && !gitOnlyFlags && opts.name);
+    if ((opts.entry && !opts.dotnetZip) || (opts.dotnetZip && (path !== undefined || opts.folder || gitOnlyFlags || opts.serviceIds || opts.forceAll))) {
+      err("Use --dotnet-zip <file> with optional --entry <dll> and no source path, folder, service or Git flags.");
+      exitCommand(1);
+    }
+    const folderUpload = opts.dotnetZip || path !== undefined || opts.folder || (!inGitRepo && !gitOnlyFlags && opts.name);
     const targetProjectId: string | undefined = opts.project || link?.projectId;
     if (!inGitRepo && !gitOnlyFlags && !folderUpload && !targetProjectId) {
       err(
@@ -131,7 +137,9 @@ export const deployCommand = new Command("deploy")
       const spinner = isJsonMode() ? null : ora("Deploying folder").start();
       try {
         const result = await getShipClient().deploy({
-          source: { type: "directory", path: sourceDirectory },
+          source: opts.dotnetZip
+            ? { type: "dotnet-zip", path: resolve(opts.dotnetZip), entry: opts.entry }
+            : { type: "directory", path: sourceDirectory },
           name: opts.name,
           projectId: opts.project || link?.projectId,
           environment: env,
@@ -146,9 +154,12 @@ export const deployCommand = new Command("deploy")
           success: true,
           deployment_id: result.deployment_id,
           project_id: result.project_id,
+          ...(result.publishedApp && { publishedApp: result.publishedApp }),
           ...(result.configDiagnostics && { configDiagnostics: result.configDiagnostics }),
         };
         spinner?.succeed(deploymentId ? `Deployment queued: ${deploymentId}` : "Deployment queued");
+        if (result.publishedApp && !isJsonMode())
+          info(result.publishedApp.entry + " (ASP.NET Core " + result.publishedApp.runtime + ")");
         // AFTER the spinner resolves, or these lines land mid-spinner-frame. The
         // deploy already went ahead on whatever parsed (#641) — this only says
         // which parts of openship.json didn't apply. The server strips control

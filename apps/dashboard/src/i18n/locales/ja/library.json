@@ -78,6 +78,10 @@
     }
   },
   "folderUpload": {
+    "publishZip": "公開済み ASP.NET Core ZIP",
+    "publishHint": "Linux Docker、フレームワーク依存、最大 300 MB",
+    "publishEntry": "複数アプリの場合の DLL パス",
+    "inspectZip": "ZIP を確認",
     "emptyFolder": "そのフォルダは空のようです（またはすべて無視されました）。プロジェクトフォルダを選択してください。",
     "uploadError": "フォルダのアップロードに失敗しました",
     "stackTitle": "何をデプロイしますか？",

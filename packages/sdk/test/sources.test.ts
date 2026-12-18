@@ -26,7 +26,7 @@ function server(scanOverrides: Record<string, unknown> = {}) {
     commands.push({ path, body: JSON.parse(String(init?.body ?? "{}")) });
     if (path === "/api/projects/folder/session") return Response.json({
       sessionId: "session/opaque", expiresAt: Date.now() + 60_000,
-      upload: { url: "https://storage.test/source-upload", absoluteUrl: "https://storage.test/source-upload", method: "POST", headers: { Authorization: "upload-credential" }, requiresAuth: false, withCredentials: false },
+      upload: { url: "https://storage.test/source-upload", absoluteUrl: "https://storage.test/source-upload", method: "POST", headers: { Authorization: "upload-credential", ...(scanOverrides.publishedApp ? { "Content-Type": "application/zip" } : {}) }, requiresAuth: false, withCredentials: false },
     });
     if (path === "/api/projects/folder/scan/session%2Fopaque") return Response.json({
       success: true, name: "detected", stack: "node", startCommand: "node index.js", port: 3000,
@@ -41,7 +41,7 @@ function server(scanOverrides: Record<string, unknown> = {}) {
   });
   return {
     client: new OpenshipClient({ baseUrl: "https://ship.test", token: "api-credential", fetch: fetcher }),
-    fetcher, commands, tar: () => gunzipSync(archive!).toString(),
+    fetcher, commands, bytes: () => archive, tar: () => gunzipSync(archive!).toString(),
   };
 }
 
@@ -198,4 +198,19 @@ describe("SDK source deployments", () => {
     }));
     await expect(ship.sources.scan("session")).rejects.toThrow("Invalid source scan response");
   });
+});
+
+it("streams an unchanged publish ZIP and creates a Docker web deployment", async () => {
+  const path = join(await directory(), "Demo.zip");
+  const bytes = Buffer.from([80, 75, 0, 255]);
+  await writeFile(path, bytes);
+  const publishedApp = { entry: "Demo.dll", runtime: "8.0", digest: "digest" };
+  const s = server({ publishedApp, stack: "docker", projectType: "docker", runtimeMode: "docker",
+    startCommand: "", services: [], packageManager: "dotnet", port: 8080 });
+  const result = await s.client.deploy({ source: { type: "dotnet-zip", path, entry: "Demo.dll" } });
+  expect(s.bytes()).toEqual(bytes);
+  expect(s.commands[0]?.body).toMatchObject({ dotnetZip: { entry: "Demo.dll" } });
+  expect(s.commands.find(command => command.path === "/api/projects/ensure")?.body)
+    .toMatchObject({ hasServer: true, port: 8080, framework: "docker", projectType: "docker" });
+  expect(result.publishedApp).toEqual(publishedApp);
 });

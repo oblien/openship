@@ -19,6 +19,8 @@ export const sourceDependencies: SourceDependencies = {
   open: async (ctx, input, apiBaseUrl) => (await import("./folder.service")).createFolderSession({ ...input, orgId: ctx.organizationId, userId: ctx.userId, apiBaseUrl }, ctx),
   async stage(ctx, input) {
     const { createFolderSession } = await import("./folder.service");
+    if (input.source.type === "dotnet-zip")
+      throw new AppError("Use an HTTP connection to upload a published .NET ZIP", 400);
     const root = process.env.OPENSHIP_DATA_DIR ? join(process.env.OPENSHIP_DATA_DIR, "sources") : undefined;
     const source = await prepareSourceDirectory(input.source, { temporaryRoot: root, validatePath: assertNativeSourcePath });
     let id: string | undefined;
@@ -44,6 +46,17 @@ export const sourceDependencies: SourceDependencies = {
   async scan(ctx, id, options) {
     const [{ projectInfoToScanResponse }, { scanFolderSession }] = await Promise.all([import("../../deployments/prepare.service"), import("./folder.service")]);
     const session = sessionFor(id, ctx.organizationId);
+    if (session.dotnetZip) {
+      if (!session.uploaded || !session.publishedApp) throw new AppError("Finish uploading the ZIP first", 409);
+      const { entry, runtime, digest } = session.publishedApp;
+      return {
+        name: session.name || "app", stack: "docker", projectType: "docker", category: "docker", packageManager: "dotnet",
+        installCommand: "", buildCommand: "", startCommand: "", buildImage: "",
+        productionPaths: [], outputDirectory: ".", rootDirectory: ".", port: 8080, runtimeMode: "docker",
+        productionMode: "standalone", workloadType: "web", publishedApp: { entry, runtime, digest },
+        serverId: session.serverId,
+      };
+    }
     return { ...projectInfoToScanResponse(await scanFolderSession(session), options), serverId: session.serverId, workspaceId: session.managedWorkspaceId ?? undefined };
   },
   async upload(ctx, id, ticket, body) {

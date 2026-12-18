@@ -1,3 +1,4 @@
+import { reclaimProjectPublishes } from "../publish-retention";
 /**
  * Rollback Orchestrator — owns retention policy and executes restores.
  *
@@ -540,7 +541,11 @@ async function revertUnitSwap(
  * Called after every successful deploy, and exposed for admin tooling.
  */
 export async function prune(projectId: string): Promise<{ purged: number; failed: number }> {
-  return await withRetentionLock(projectId, pruneUnlocked) ?? { purged: 0, failed: 0 };
+  return await withRetentionLock(projectId, async project => {
+    const result = await pruneUnlocked(project);
+    if (!result.failed) await reclaimProjectPublishes(project);
+    return result;
+  }) ?? { purged: 0, failed: 0 };
 }
 
 async function pruneUnlocked(
@@ -733,6 +738,7 @@ export async function reconcileProjectRetention(projectId: string, options?: { s
     // A failed purge keeps its retry marker; don't let a second collector
     // remove more of that release while its cleanup is incomplete.
     if (result.failed) return { purged: result.purged, removed: 0, bytes: 0, skippedInUse: 0, errors: result.failed };
+    await reclaimProjectPublishes(project);
     const { reapProjectImages } = await import("../image-gc");
     const reaped = await reapProjectImages(project);
     if (reaped.errors || project.rollbackWindow != null || !project.activeDeploymentId)

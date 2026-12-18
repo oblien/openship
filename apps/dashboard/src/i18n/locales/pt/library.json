@@ -78,6 +78,10 @@
     }
   },
   "folderUpload": {
+    "publishZip": "ZIP publicado do ASP.NET Core",
+    "publishHint": "Docker no Linux, dependente do framework, até 300 MB",
+    "publishEntry": "Caminho da DLL se houver vários aplicativos",
+    "inspectZip": "Verificar ZIP",
     "emptyFolder": "Essa pasta parece vazia (ou tudo foi ignorado). Escolha uma pasta de projeto.",
     "uploadError": "Falha ao enviar a pasta",
     "stackTitle": "O que você está implantando?",

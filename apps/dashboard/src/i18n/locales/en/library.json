@@ -78,6 +78,10 @@
     }
   },
   "folderUpload": {
+    "publishZip": "Published ASP.NET Core ZIP",
+    "publishHint": "Linux Docker, framework-dependent, up to 300 MB",
+    "publishEntry": "DLL path if multiple apps",
+    "inspectZip": "Inspect ZIP",
     "emptyFolder": "That folder looks empty (or everything was ignored). Pick a project folder.",
     "uploadError": "Failed to upload folder",
     "stackTitle": "What are you deploying?",

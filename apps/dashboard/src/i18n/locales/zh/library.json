@@ -78,6 +78,10 @@
     }
   },
   "folderUpload": {
+    "publishZip": "已发布的 ASP.NET Core ZIP",
+    "publishHint": "Linux Docker，依赖框架，最大 300 MB",
+    "publishEntry": "多个应用时的 DLL 路径",
+    "inspectZip": "检查 ZIP",
     "emptyFolder": "该文件夹看起来是空的（或所有内容都被忽略了）。请选择一个项目文件夹。",
     "uploadError": "文件夹上传失败",
     "stackTitle": "你要部署什么？",

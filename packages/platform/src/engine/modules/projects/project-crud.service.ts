@@ -1746,6 +1746,17 @@ export async function ensureProject(data: EnsureProjectBody, organizationId: str
   if (project && project.organizationId !== organizationId) {
     throw new NotFoundError("Project", data.projectId ?? desiredSlug);
   }
+  // Check the upload before ensure updates any project matched by name.
+  const upload = data.uploadSessionId ? getFolderSession(data.uploadSessionId) : undefined;
+  if (upload?.dotnetZip) {
+    if (upload.orgId !== organizationId || (upload.projectId && upload.projectId !== project?.id))
+      throw new NotFoundError("Upload session", upload.id);
+    if (!upload.uploaded || !upload.publishedApp)
+      throw new ConflictError("Finish uploading the published application first.");
+    if (project && (project.gitProvider !== "upload" || project.framework !== "docker" ||
+        project.gitUrl || project.localPath || project.workspaceId || project.clusterId || managedDestination(project)))
+      throw new ConflictError("Choose a new name or an existing Docker upload project.");
+  }
   if (project?.providerImport)
     throw new ConflictError(
       "This project is linked to a provider. Choose a different project name.",
