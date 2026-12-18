@@ -1,6 +1,20 @@
 import type { AppLocale } from "@repo/core/locale";
 import type { Copy } from "@/i18n/copy";
 import { localizedHref } from "@/i18n/routing";
+import {
+  AGENTS_TITLE,
+  AGENTS_SUMMARY,
+  AGENT_QUESTIONS,
+  AUTOMATIONS_INTRO,
+  INCIDENT_EXAMPLES,
+  MCP_TITLE,
+  MCP_INTRO,
+  MCP_SETUP,
+  MCP_CLIENTS,
+  SPECIALISTS_TITLE,
+  SPECIALISTS_INTRO,
+  SPECIALISTS,
+} from "./agents";
 import { FEATURES, CATEGORY_ORDER, CATEGORY_BLURB, getFeature } from "./features";
 import {
   CLOUD_INTRO,
@@ -35,6 +49,7 @@ import { selfHostedComparisonMarkdown } from "./self-hosted-comparison-markdown"
 /** Explicit public pages only: this is never a filesystem or URL proxy. */
 export const PRODUCT_MARKDOWN_PATHS = [
   "/",
+  "/agents",
   "/cloud-providers",
   ...DEPLOYMENT_DESTINATIONS.map(({ id }) => providerPath(id)),
   "/features",
@@ -63,11 +78,43 @@ export function productMarkdown(path: string, copy: Copy, locale: AppLocale): st
       [
         introduction,
         link("Explore cloud providers", "/cloud-providers"),
+        link("AI agents & MCP", "/agents"),
         link("Platform features", "/features"),
         link("Pricing", "/pricing"),
         link("OpenShip documentation", "/docs"),
         `## ${copy("OpenShip at a glance")}`,
         questions(HOME_QUESTIONS),
+      ].join("\n\n") +
+      "\n"
+    );
+  }
+
+  if (path === "/agents") {
+    return (
+      heading(copy(AGENTS_TITLE)) +
+      [
+        copy(AGENTS_SUMMARY),
+        `## ${copy("Choose what happens next.")}`,
+        copy(AUTOMATIONS_INTRO),
+        ...INCIDENT_EXAMPLES.map(
+          ({ title, task, action, finding }) =>
+            `### ${copy(title)}\n\n${copy(task)} → ${copy(action)}\n\n${copy(finding)}`,
+        ),
+        link("Set up an automation", "/docs/dashboard/assistant#automations"),
+        `## ${copy(SPECIALISTS_TITLE)}`,
+        copy(SPECIALISTS_INTRO),
+        ...SPECIALISTS.map(({ name, prompt }) => `- **${copy(name)}** — ${copy(prompt)}`),
+        link("Create a specialist", "/docs/dashboard/assistant#agents-for-scoped-work"),
+        `## ${copy(MCP_TITLE)}`,
+        copy(MCP_INTRO),
+        copy(MCP_SETUP),
+        ...MCP_CLIENTS.map(
+          ({ name, file, code }) =>
+            `### ${name} · ${file}\n\n\`\`\`${file.endsWith(".json") ? "json" : "bash"}\n${code}\n\`\`\``,
+        ),
+        link("Read the MCP guide", "/docs/mcp"),
+        `## ${copy("Common questions")}`,
+        questions(AGENT_QUESTIONS),
       ].join("\n\n") +
       "\n"
     );

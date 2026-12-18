@@ -4,6 +4,20 @@ import { createTranslator } from "next-intl";
 import { APP_LOCALES } from "@repo/core/locale";
 import { includedComputeMail } from "@repo/core";
 import {
+  AGENTS_SUMMARY,
+  AGENTS_TITLE,
+  AGENT_QUESTIONS,
+  AUTOMATIONS_INTRO,
+  INCIDENT_EXAMPLES,
+  MCP_CLIENTS,
+  MCP_INTRO,
+  MCP_SETUP,
+  MCP_TITLE,
+  SPECIALISTS,
+  SPECIALISTS_INTRO,
+  SPECIALISTS_TITLE,
+} from "../src/lib/agents";
+import {
   DEPLOYMENT_DESTINATIONS,
   CLOUD_TITLE,
   CLOUD_INTRO,
@@ -30,6 +44,14 @@ import { GET } from "../src/app/product-raw/[locale]/[...slug]/route";
 import robots from "../src/app/robots";
 
 describe("public product content", () => {
+  test("the client examples connect to the public OpenShip Cloud MCP endpoint", () => {
+    const endpoint = "https://api.openship.io/api/mcp";
+    const [claude, codex, cursor] = MCP_CLIENTS;
+    expect(claude.code).toBe(`claude mcp add --transport http openship ${endpoint}`);
+    expect(codex.code).toBe(`codex mcp add openship --url ${endpoint}\ncodex mcp login openship`);
+    expect(JSON.parse(cursor.code)).toEqual({ mcpServers: { openship: { url: endpoint } } });
+  });
+
   test("the directory features the four public clouds and a direct SSH destination", () => {
     expect(DEPLOYMENT_DESTINATIONS.map(({ id }) => id)).toEqual([
       "aws",
@@ -83,6 +105,23 @@ describe("public product content", () => {
       const copy = createCopy(createTranslator({ locale, messages, namespace: "Copy" }));
       const sources = [
         PRODUCT_SUMMARY,
+        AGENTS_TITLE,
+        AGENTS_SUMMARY,
+        AUTOMATIONS_INTRO,
+        MCP_TITLE,
+        MCP_INTRO,
+        MCP_SETUP,
+        SPECIALISTS_TITLE,
+        SPECIALISTS_INTRO,
+        ...SPECIALISTS.flatMap((role) => [role.name, role.prompt]),
+        ...INCIDENT_EXAMPLES.flatMap((item) => [
+          item.title,
+          item.action,
+          item.task,
+          item.finding,
+          item.result,
+        ]),
+        ...AGENT_QUESTIONS.flatMap((item) => [item.question, item.answer]),
         CLOUD_TITLE,
         "Your servers",
         CLOUD_DESCRIPTION,
@@ -131,6 +170,12 @@ describe("public product content", () => {
         expect(text).not.toContain("{name}");
       }
       expect(productMarkdown("/features", copy, locale)).toContain(copy(PRODUCT_SUMMARY));
+      const agents = productMarkdown("/agents", copy, locale)!;
+      expect(agents).toContain(copy(AGENTS_SUMMARY));
+      for (const client of MCP_CLIENTS) expect(agents).toContain(client.code);
+      for (const incident of INCIDENT_EXAMPLES) expect(agents).toContain(copy(incident.finding));
+      for (const specialist of SPECIALISTS) expect(agents).toContain(copy(specialist.prompt));
+      expect(agents).toContain("https://openship.io/docs/mcp");
       const directory = productMarkdown("/cloud-providers", copy, locale)!;
       expect(directory).toContain(`## ${copy("Your servers")}`);
       expect(directory).toContain(copy(CLOUD_INTRO));

@@ -52,13 +52,16 @@ const nextConfig = {
     const sections = marketingPaths.localized.join("|");
     return {
       beforeFiles: [
-        { source: "/:section(index|features|compare|cloud-providers).md", destination: "/product-raw/en/:section" },
+        {
+          source: "/:section(index|features|compare|cloud-providers|agents).md",
+          destination: "/product-raw/en/:section",
+        },
         {
           source: "/:section(features|compare|cloud-providers)/:slug.md",
           destination: "/product-raw/en/:section/:slug",
         },
         {
-          source: "/:locale/:section(index|features|compare|cloud-providers).md",
+          source: "/:locale/:section(index|features|compare|cloud-providers|agents).md",
           destination: "/product-raw/:locale/:section",
         },
         {

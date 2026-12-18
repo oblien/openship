@@ -1,0 +1,404 @@
+.agents-page {
+  --site-container-max: 1192px;
+  overflow-wrap: anywhere;
+}
+.agents-intro {
+  text-align: center;
+  padding-block: clamp(116px, 10vw, 152px) clamp(38px, 4vw, 60px);
+}
+.agents-intro h1 {
+  font-size: clamp(44px, 5.2vw, 74px);
+  letter-spacing: -0.05em;
+}
+.agents-intro p {
+  color: var(--th-text-body);
+  margin: 20px auto 28px;
+  font-size: clamp(16px, 1.4vw, 19px);
+  line-height: 1.6;
+  max-width: 760px;
+  text-wrap: balance;
+}
+.agents-intro .agent-links {
+  justify-content: center;
+}
+.incident-section,
+.agent-connect {
+  scroll-margin-top: 96px;
+}
+.incident-studio {
+  --wash: #c2bafa;
+  gap: clamp(28px, 3vw, 44px);
+  padding: clamp(24px, 3vw, 40px) clamp(24px, 6vw, 88px) clamp(40px, 5vw, 68px);
+}
+.incident-studio::before {
+  background:
+    radial-gradient(ellipse at 32% 58%, var(--wash), transparent 54%),
+    radial-gradient(ellipse at 65% 68%, #bedbfc, transparent 60%);
+  opacity: 0.8;
+}
+.incident-studio:has([value="health"]:checked) {
+  --wash: #9de2cd;
+}
+.incident-demo {
+  grid-area: 2 / 1;
+  display: grid;
+  visibility: hidden;
+  grid-template-columns: minmax(0, 4fr) minmax(0, 5fr);
+  align-items: center;
+  gap: 12%;
+  width: 100%;
+  color: #18181b;
+}
+.incident-studio:has([value="build"]:checked) #incident-build,
+.incident-studio:has([value="health"]:checked) #incident-health {
+  visibility: visible;
+}
+.incident-flow {
+  display: grid;
+  gap: 32px;
+}
+.incident-flow li,
+.incident-result {
+  background: #fff;
+  box-shadow:
+    0 16px 28px -14px #23214529,
+    0 3px 8px #26264306,
+    0 0 0 1px #10102009;
+}
+.incident-flow li {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  padding: 16px 22px;
+  font-size: 16px;
+  font-weight: 500;
+  border-radius: 21px;
+  position: relative;
+}
+.incident-flow img {
+  flex: none;
+}
+.incident-flow small {
+  display: block;
+  font-size: 13px;
+  font-weight: 400;
+  color: #626270;
+  margin-block-end: 2px;
+}
+.incident-flow li + li::before,
+.incident-flow li:nth-child(2)::after {
+  position: absolute;
+  content: "";
+  background: #5d617f66;
+  z-index: -1;
+}
+.incident-flow li + li::before {
+  width: 2px;
+  height: 32px;
+  bottom: 100%;
+  inset-inline-start: 38px;
+}
+.incident-flow li:nth-child(2)::after {
+  inset-inline-start: 100%;
+  height: 2px;
+  width: 34%;
+  background: linear-gradient(to right, #5d617f66 38%, #fff 48%, #5d617f66 58%) 100% 0 / 300% 100%;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .incident-flow li:nth-child(2)::after {
+    animation: incident-trace 3s ease-in-out infinite;
+  }
+  @keyframes incident-trace {
+    62%,
+    100% {
+      background-position: 0 0;
+    }
+  }
+}
+.incident-flow:dir(rtl) li:nth-child(2)::after {
+  transform: scaleX(-1);
+}
+.incident-result {
+  border-radius: 26px;
+  padding: clamp(21px, 2.2vw, 32px);
+}
+.incident-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 500;
+}
+.incident-meta span + span {
+  background: #f1edff;
+  color: #6149aa;
+  border-radius: 99px;
+  padding: 6px 11px;
+  font-size: 12px;
+}
+#incident-health .incident-meta span + span {
+  background: #e1f7ee;
+  color: #267050;
+}
+.incident-result h3 {
+  margin-block: 22px 6px;
+  font-size: clamp(22px, 2vw, 27px);
+  line-height: 1.2;
+  letter-spacing: -0.03em;
+  font-weight: 500;
+}
+.incident-result p {
+  color: #62626c;
+  font-size: 15px;
+  line-height: 1.55;
+  text-wrap: pretty;
+}
+.incident-diff,
+.incident-chart {
+  margin-block-start: 22px;
+  background: #f7f7fa;
+  overflow: hidden;
+  border-radius: 15px;
+  font-size: 13px;
+  line-height: 1.65;
+}
+.incident-diff code {
+  display: block;
+}
+.incident-diff code:first-child,
+.incident-diff del,
+.incident-diff ins {
+  display: block;
+  padding: 7px 14px;
+  text-decoration: none;
+  white-space: pre-wrap;
+}
+.incident-diff code:first-child {
+  padding-block: 10px;
+  color: #565665;
+}
+.incident-diff del {
+  background: #ffeded;
+  color: #993440;
+}
+.incident-diff ins {
+  background: #def6e9;
+  color: #206443;
+}
+.incident-chart {
+  padding: 10px 16px;
+}
+.incident-chart > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.incident-chart svg {
+  width: 100%;
+  height: auto;
+  margin-block: 6px;
+}
+.incident-chart div:last-child {
+  font-size: 12px;
+  color: #5a5a68;
+}
+.incident-chart code + code {
+  color: #267050;
+}
+.incident-explainer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px 40px;
+  padding: 28px 26px 0;
+}
+.incident-explainer > div {
+  max-width: 710px;
+}
+.incident-explainer h2 {
+  font-weight: 500;
+  font-size: 21px;
+  letter-spacing: -0.02em;
+}
+.incident-explainer p,
+.agent-connect p {
+  color: var(--th-text-body);
+  line-height: 1.6;
+  margin-block-start: 8px;
+}
+.agent-connect,
+.agent-specialists {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr);
+  gap: 6%;
+  align-items: center;
+  margin-block: clamp(65px, 8vw, 120px) 36px;
+}
+.agent-connect h2,
+.agent-specialists h2 {
+  margin-block: 22px 16px;
+  font-size: clamp(38px, 4.2vw, 56px);
+  letter-spacing: -0.04em;
+  font-weight: 500;
+  line-height: 1.08;
+  text-wrap: balance;
+}
+.agent-connect .marketing-text-link,
+.agent-specialists .marketing-text-link {
+  margin-top: 24px;
+}
+.agent-specialists {
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+}
+.agent-specialists header {
+  grid-area: 1 / 2;
+}
+.agent-specialists h2 {
+  margin-block-start: 0;
+}
+.agent-specialists p {
+  color: var(--th-text-body);
+  line-height: 1.6;
+}
+.agent-specialists ul {
+  display: grid;
+  gap: 10px;
+}
+.agent-specialists li {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  background: var(--th-bg-subtle);
+  border-radius: 24px;
+  padding: 20px 24px;
+}
+.agent-specialists li svg {
+  width: 48px;
+  height: 48px;
+  flex: none;
+}
+.agent-specialists h3 {
+  font-size: 17px;
+  font-weight: 500;
+}
+.agent-specialists li p {
+  font-size: 15px;
+  margin-top: 4px;
+}
+.agent-setup {
+  background: #151517;
+  padding: clamp(22px, 3vw, 40px);
+  border-radius: 30px;
+}
+.agent-setup p {
+  margin-block: 22px;
+  color: #c7c7ce;
+  font-size: 15px;
+}
+.agent-setup > div {
+  display: none;
+}
+.agent-setup:has([value="claude"]:checked) #mcp-claude,
+.agent-setup:has([value="codex"]:checked) #mcp-codex,
+.agent-setup:has([value="cursor"]:checked) #mcp-cursor {
+  display: block;
+}
+.agent-setup pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+.agent-setup button {
+  padding-block: 4px;
+  font-size: 13px;
+}
+@media (max-width: 880px) {
+  .incident-studio {
+    padding-inline: 28px;
+  }
+  .incident-demo {
+    gap: 6%;
+  }
+  .incident-flow li {
+    font-size: 15px;
+    padding-inline: 17px;
+  }
+  .incident-explainer {
+    align-items: start;
+    flex-direction: column;
+    padding-inline: 8px;
+  }
+  .agent-connect,
+  .agent-specialists {
+    gap: 26px;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .agent-specialists header {
+    grid-area: auto;
+  }
+  .agent-specialists li {
+    padding: 16px;
+    gap: 12px;
+  }
+}
+@media (max-width: 700px) {
+  .agents-page .marketing-text-link {
+    white-space: normal;
+  }
+  .incident-studio {
+    border-radius: 28px;
+    padding: 20px 14px;
+  }
+  .incident-demo {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 26px;
+  }
+  .incident-flow {
+    gap: 18px;
+  }
+  .incident-flow li {
+    padding: 11px 16px;
+    border-radius: 17px;
+  }
+  .incident-flow li + li::before {
+    height: 18px;
+    inset-inline-start: 32px;
+  }
+  .incident-flow li:nth-child(2)::after {
+    display: none;
+  }
+  .incident-flow img {
+    width: 28px;
+  }
+  .incident-result {
+    padding: 18px;
+    border-radius: 20px;
+  }
+  .incident-diff {
+    font-size: clamp(10px, 2.9vw, 13px);
+  }
+  .incident-diff code:first-child,
+  .incident-diff del,
+  .incident-diff ins {
+    padding-inline: 9px;
+  }
+  .incident-meta {
+    font-size: 13px;
+  }
+  .agents-page .preview-tabs label {
+    font-size: 13px;
+    padding-inline: 10px;
+  }
+  .incident-studio .preview-tabs label {
+    font-size: clamp(12px, 3.3vw, 13px);
+    padding-inline: 7px;
+  }
+  .incident-studio .preview-tabs svg {
+    display: none;
+  }
+  .agent-setup {
+    padding: 20px 16px;
+  }
+}

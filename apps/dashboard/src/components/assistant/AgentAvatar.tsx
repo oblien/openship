@@ -4,7 +4,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import type { AssistantAgentIcon } from "@repo/contracts";
 import { Icon } from "@repo/ui/icons";
 import { cn } from "@/lib/utils";
-import { BotAvatarArtwork } from "./BotAvatarArtwork";
+import { BotAvatarArtwork } from "@repo/ui/illustrations";
 import { AGENT_AVATAR_CHOICES, resolveAgentAvatar } from "./agent-avatar";
 import { useI18n } from "@/components/i18n-provider";
 
