@@ -28,6 +28,7 @@ const invalid = () =>
     code: "BAD_REQUEST",
     message: "Invalid or expired connection request. Start again from your agent.",
   });
+export const agentAuthorizationQuery = z.string().min(1).max(12000);
 const registration = z.object({
   name: agentName,
   redirects: z
@@ -67,6 +68,11 @@ function parameters(raw: string) {
   return Object.fromEntries(params);
 }
 
+// The two HTTP paths share one advertised audience and one token binding.
+function matchesResource(value: string | undefined, resource: string) {
+  return value === undefined || value === resource || value === resource + "/";
+}
+
 export function reviewAgent(c: Context, query: string) {
   const issuer = mailIssuer(c);
   const p = parameters(query);
@@ -77,7 +83,7 @@ export function reviewAgent(c: Context, query: string) {
     !p.redirect_uri ||
     p.code_challenge_method !== "S256" ||
     !/^[\w-]{43}$/.test(p.code_challenge ?? "") ||
-    (p.resource !== undefined && p.resource !== issuer + "/mcp") ||
+    !matchesResource(p.resource, issuer + "/mcp") ||
     p.prompt === "none"
   )
     throw invalid();
@@ -87,6 +93,22 @@ export function reviewAgent(c: Context, query: string) {
   const scopes = agentScopes.safeParse(requested?.length ? requested : mailScope.options);
   if (!scopes.success) throw invalid();
   return { name: client.name, redirect: p.redirect_uri, scopes: scopes.data };
+}
+
+// Registration is public. An arbitrary registered callback must not be able to
+// opt out of opener isolation. Validate the same request shown at consent.
+export function isChatGptAuthorization(c: Context) {
+  const { search } = new URL(c.req.url);
+  if (!c.req.query("state") || !agentAuthorizationQuery.safeParse(search).success) return false;
+  try {
+    const { redirect } = reviewAgent(c, search);
+    return (
+      redirect === "https://chatgpt.com/connector_platform_oauth_redirect" ||
+      /^https:\/\/chatgpt\.com\/connector\/oauth\/[\w-]+$/.test(redirect)
+    );
+  } catch {
+    return false;
+  }
 }
 
 type Approval = {
@@ -250,6 +272,7 @@ export const agentOAuthRoutes = new Hono();
 for (const path of [
   "/.well-known/oauth-protected-resource",
   "/.well-known/oauth-protected-resource/mcp",
+  "/.well-known/oauth-protected-resource/mcp/",
 ]) {
   agentOAuthRoutes.get(path, (c) => {
     const issuer = mailIssuer(c);
@@ -268,6 +291,7 @@ agentOAuthRoutes.get("/.well-known/oauth-authorization-server", (c) => {
   return c.json({
     issuer,
     authorization_endpoint: issuer + "/settings/agents",
+    authorization_response_iss_parameter_supported: true,
     registration_endpoint: issuer + "/oauth/register",
     token_endpoint: issuer + "/oauth/token",
     token_endpoint_auth_methods_supported: ["none"],
@@ -320,8 +344,7 @@ agentOAuthRoutes.post("/oauth/token", async (c) => {
       throw invalid();
     const p = parameters(await c.req.text());
     const resource = mailIssuer(c)! + "/mcp";
-    if (!p.client_id || p.client_secret || (p.resource !== undefined && p.resource !== resource))
-      throw invalid();
+    if (!p.client_id || p.client_secret || !matchesResource(p.resource, resource)) throw invalid();
     if (p.grant_type === "authorization_code") return c.json(await exchange(p, resource));
     if (p.grant_type === "refresh_token") return c.json(refresh(p, resource));
     return c.json({ error: "unsupported_grant_type" }, 400);

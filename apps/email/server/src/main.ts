@@ -40,37 +40,44 @@ import { brandingAdminRoute } from './routes/branding-admin';
 import type { Server } from 'bun';
 import { startNotificationWorker } from './mail/notifications/worker';
 import { startOutboxWorker } from './mail/outbox';
-import { agentOAuthRoutes } from './mail/agent-oauth';
+import { agentOAuthRoutes, isChatGptAuthorization } from './mail/agent-oauth';
 import { mailMcpRoutes } from './mail/mcp';
 
 const app = new Hono();
 
 // The consent URL and sign-in redirect carry OAuth state and the callback.
 const requestLog = logger();
+const isAgentPage = (c: Context) =>
+  (c.req.path === '/settings/agents' || c.req.path === '/login') && c.req.query('client_id') !== undefined;
 app.use('*', (c, next) =>
-  c.req.path === hubspotCallbackPath ||
-  ((c.req.path === '/settings/agents' || c.req.path === '/login') && c.req.query('client_id') !== undefined)
-    ? next()
-    : requestLog(c, next),
+  c.req.path === hubspotCallbackPath || isAgentPage(c) ? next() : requestLog(c, next),
 );
 
-// Defense-in-depth HTTP response headers. We're primarily an API server,
-// so we deliberately leave CSP unset (the only HTML we ever return is
-// the branding JSON / 404 pages, never a UI). Everything else hardens
-// against clickjacking, MIME sniffing, and referrer leaks. HSTS is only
-// meaningful behind HTTPS - hono's middleware no-ops it on plain HTTP.
-app.use(
-  '*',
-  secureHeaders({
-    xFrameOptions: 'DENY',
-    xContentTypeOptions: 'nosniff',
-    referrerPolicy: 'strict-origin-when-cross-origin',
-    strictTransportSecurity: 'max-age=31536000; includeSubDomains',
-    xPermittedCrossDomainPolicies: 'none',
-    crossOriginOpenerPolicy: 'same-origin',
-    crossOriginResourcePolicy: 'same-site',
-  }),
-);
+const webmailHeaders = secureHeaders({
+  xFrameOptions: 'DENY',
+  xContentTypeOptions: 'nosniff',
+  referrerPolicy: 'strict-origin-when-cross-origin',
+  strictTransportSecurity: 'max-age=31536000; includeSubDomains',
+  xPermittedCrossDomainPolicies: 'none',
+  crossOriginOpenerPolicy: 'same-origin',
+  crossOriginResourcePolicy: 'same-site',
+});
+app.use('*', async (c, next) => {
+  await webmailHeaders(c, next);
+  // A policy switch at either sign-in or consent would sever the popup
+  // before the ChatGPT callback can notify the window that opened it.
+  if (
+    c.req.method === 'GET' &&
+    isAgentPage(c) &&
+    c.res.status === 200 &&
+    c.res.headers.get('Content-Type')?.startsWith('text/html') &&
+    isChatGptAuthorization(c)
+  ) {
+    c.header('Cross-Origin-Opener-Policy', 'unsafe-none');
+    c.header('Referrer-Policy', 'no-referrer');
+    c.header('Cache-Control', 'no-store');
+  }
+});
 
 // 25 MB cap on request bodies. Covers the largest plausible email
 // attachment payload (most SMTP servers reject anything bigger anyway)
@@ -116,7 +123,7 @@ app.get(hubspotCallbackPath, hubspotCallback);
 app.route('/auth', authRoutes);
 app.route('/mail', idleRoute);
 app.route('/', agentOAuthRoutes);
-app.route('/mcp', mailMcpRoutes);
+for (const path of ['/mcp', '/mcp/']) app.route(path, mailMcpRoutes);
 // Token-gated write API for branding. Openship's dashboard PATCHes
 // here using the shared BRANDING_ADMIN_TOKEN. Reads (`/branding.json`)
 // stay unauthenticated for the login page.

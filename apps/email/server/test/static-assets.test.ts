@@ -23,6 +23,8 @@ beforeAll(async () => {
       `
     const { default: app } = await import('./src/main.ts');
     const server = Bun.serve({ ...app, hostname: '127.0.0.1', port: 0 });
+    const { env } = await import('./src/env.ts');
+    env.MAIL_PUBLIC_URL = server.url.origin;
     console.log('ORIGIN:' + server.url.origin);
   `,
     ],
@@ -65,6 +67,71 @@ it("serves fingerprinted assets unchanged with immutable caching", async () => {
     expect(response.headers.get("cache-control")).toBe("public, max-age=31536000, immutable");
     expect(await response.text()).toBe(path.endsWith(".js") ? javascript : "body { color: red; }");
   }
+});
+
+it("challenges both MCP paths before the SPA fallback, without redirecting requests", async () => {
+  for (const path of ["/mcp", "/mcp/"]) {
+    for (const method of ["GET", "POST"]) {
+      const response = await fetch(origin + path, { method, redirect: "error" });
+      expect(response.status).toBe(401);
+      expect(response.headers.get("www-authenticate")).toContain(
+        origin + "/.well-known/oauth-protected-resource/mcp",
+      );
+    }
+  }
+});
+
+it("keeps the opener only for validated ChatGPT consent and sign-in documents", async () => {
+  const stable = "https://chatgpt.com/connector_platform_oauth_redirect";
+  const perClient = "https://chatgpt.com/connector/oauth/test-123";
+  const lookalike = "https://chatgpt.com.example.org/connector/oauth/test-123";
+  const unrelated = "https://chatgpt.com/other";
+  const registration = await fetch(origin + "/oauth/register", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      redirect_uris: [stable, perClient, lookalike, unrelated],
+      token_endpoint_auth_method: "none",
+    }),
+  });
+  expect(registration.status).toBe(201);
+  const { client_id } = (await registration.json()) as { client_id: string };
+  const query = (redirect_uri: string, overrides: Record<string, string> = {}) =>
+    "?" +
+    new URLSearchParams({
+      client_id,
+      redirect_uri,
+      response_type: "code",
+      state: "opaque",
+      code_challenge_method: "S256",
+      code_challenge: "x".repeat(43),
+      resource: origin + "/mcp/",
+      ...overrides,
+    });
+  const policy = "cross-origin-opener-policy";
+  for (const path of ["/settings/agents", "/login"]) {
+    for (const callback of [stable, perClient]) {
+      const response = await fetch(origin + path + query(callback));
+      expect(response.headers.get(policy)).toBe("unsafe-none");
+      expect(response.headers.get("x-frame-options")).toBe("DENY");
+      expect(response.headers.get("referrer-policy")).toBe("no-referrer");
+      expect(response.headers.get("cache-control")).toBe("no-store");
+    }
+    for (const suffix of [
+      "",
+      query(lookalike),
+      query(unrelated),
+      query("https://chatgpt.com/connector/oauth/unregistered"),
+      query(stable, { code_challenge_method: "plain" }),
+      query(stable, { resource: origin + "/other" }),
+      query(stable, { client_id: "invalid" }),
+      query(stable, { state: "" }),
+      query(stable) + "&state=duplicate",
+    ]) {
+      expect((await fetch(origin + path + suffix)).headers.get(policy)).toBe("same-origin");
+    }
+  }
+  expect((await fetch(origin + "/mail/inbox")).headers.get(policy)).toBe("same-origin");
 });
 
 it("does not cache documents, branding, API responses, unhashed files, or missing assets as immutable", async () => {
