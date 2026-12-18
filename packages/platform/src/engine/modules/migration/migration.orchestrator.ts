@@ -76,7 +76,9 @@ import { sizeOfMoveSet } from "./migration-size";
 import { requestBuildAccess, cancelBuildSession } from "../deployments/build.service";
 import { isMultiServiceProject } from "../deployments/compose/project-services";
 import { describeLiveState, resolveLiveServiceState } from "../services/live-state";
-import { linkProjectRepo } from "../projects/project-crud.service";
+import { assertProjectQuota, linkProjectRepo, withProjectCreationLock } from "../projects/project-crud.service";
+import { assertCloudDeploymentLimits, assertFreeSubdomainQuota } from "../../lib/plan-guard";
+import { env } from "../../config/env";
 import type { ProxySettings } from "@repo/core";
 import { teardownProject } from "../projects/project-teardown";
 import { discoverServerStack } from "./docker-inspect.service";
@@ -1117,12 +1119,38 @@ class MigrationOrchestratorImpl {
       const routeHostnames = await saveMigrationRoutes(
         ctx, projectId, remapMigrationRoutes(input.routesByServiceName, chosen, adopt.renames), log,
       );
-      const needsEdge = routeHostnames.length > 0 || Boolean(input.projectMove && (
-        (await repos.service.listByProject(projectId)).some((service) => service.enabled && service.exposed) ||
-        (await repos.domain.listByProject(projectId)).length > 0
-      ));
+      const [projectServices, projectDomains] = input.projectMove
+        ? await Promise.all([repos.service.listByProject(projectId), repos.domain.listByProject(projectId)])
+        : [[], []];
+      const needsEdge = routeHostnames.length > 0 || projectDomains.length > 0 ||
+        projectServices.some(service => service.enabled && service.exposed);
       const targetServer = (await assertMigrationEndpoints(organizationId, sourceServerId, targetServerId)).target;
-      await repos.dockerMigrationRun.placeProject(id, organizationId, targetServerId);
+      const place = () => repos.dockerMigrationRun.placeProject(id, organizationId, targetServerId);
+      const workspaceId = targetServer.workspaceId;
+      if (env.CLOUD_MODE && workspaceId && input.projectMove?.intent === "move") {
+        // A move consumes slots on the new plan even though it creates no project.
+        // Hold the same reservation lock as creation through the placement write.
+        await withProjectCreationLock(organizationId, async () => {
+          const project = await repos.project.findByIdInOrganization(projectId, organizationId);
+          if (!project || project.serverId !== sourceServerId) throw new Error("Migration source changed");
+          const environments = await repos.project.listByGroup(project.groupId);
+          if (!environments.some(row => row.workspaceId === workspaceId)) {
+            await assertProjectQuota(organizationId, workspaceId, targetServerId);
+          }
+          // Check the prospective workload before stopping the source. Passing
+          // projectId here would resolve the old plan until place() commits.
+          await assertCloudDeploymentLimits(organizationId, {
+            workspaceId,
+            resources: project.resources as Record<string, unknown> | null,
+            runsApplication: projectServices.length === 0,
+            services: projectServices.length ? projectServices : undefined,
+          });
+          await assertFreeSubdomainQuota(organizationId, projectDomains.map(row => row.hostname), workspaceId);
+          await place();
+        });
+      } else {
+        await place();
+      }
       await scopeImportedStorage(projectId, !!targetServer.workspaceId,
         new Map(deployChosen.map(s => [rowNameOf(s), s.volumes])), sameServer);
       if (needsEdge && !targetServer.workspaceId) {
@@ -1323,6 +1351,12 @@ class MigrationOrchestratorImpl {
           if (ref && ref !== service.image) adopt.handover[rowNameOf(service)] = ref;
         }
         pendingItems = move.pendingItems;
+        // A move retains the project's live routes. Starting it with incomplete
+        // storage could accept writes that a later resume would overwrite.
+        if (input.projectMove?.intent === "move" && pendingItems.length) {
+          const first = pendingItems[0]!;
+          throw new Error(`Project data transfer incomplete. Failed to copy ${first.key}: ${first.message ?? first.reason}`);
+        }
         // Copies have independent ports and storage. Resume production as soon
         // as its snapshot is complete, without waiting for the copy to deploy.
         if (input.projectMove?.intent === "copy" && pendingItems.length === 0) {

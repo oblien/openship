@@ -102,6 +102,7 @@ export function TopologyPlacement({
           projectName={project.name}
           sourceServerId={project.serverId!}
           sourceServerName={project.serverName}
+          sourceIsCloud={project.deployTarget === "cloud"}
           initialIntent={intent}
           initialServiceNames={service ? [service.name] : undefined}
           copyOnly={!!service}

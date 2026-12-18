@@ -67,6 +67,7 @@ import { TopologySkeleton } from "./TopologySkeleton";
 import { TopologyResourcePicker } from "./TopologyResourcePicker";
 import { TopologyInspector } from "./TopologyInspector";
 import { TopologyReview } from "./TopologyReview";
+import { canPlaceProject } from "@/components/migration/project-placement";
 import { TopologyPlacement } from "./TopologyPlacement";
 import { useTopologyData } from "./useTopologyData";
 import { useClusterDatabases } from "./useClusterDatabases";
@@ -607,14 +608,7 @@ export default function ProjectTopology({
   };
 
   const openPlacement = (placementIntent: "copy" | "move", service?: Service) => {
-    if (
-      busy ||
-      changes.length ||
-      project.deployTarget !== "server" ||
-      !project.serverId ||
-      project.appTemplateId === "openship"
-    )
-      return;
+    if (busy || changes.length || !canPlaceProject(project)) return;
     setPlacement({
       intent: placementIntent,
       service: placementIntent === "copy" ? service : undefined,
@@ -650,13 +644,7 @@ export default function ProjectTopology({
       onClick: () => navigate(`/projects/${id}/deployments`),
     },
   ];
-  if (
-    !instanceServiceId &&
-    project.deployTarget === "server" &&
-    project.serverId &&
-    project.activeDeploymentId &&
-    project.appTemplateId !== "openship"
-  ) {
+  if (!instanceServiceId && canPlaceProject(project)) {
     topologyActions.push({
       id: "placement",
       label: "Clone or move environment",
