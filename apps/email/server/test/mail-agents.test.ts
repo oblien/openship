@@ -558,6 +558,27 @@ describe("mail MCP transport", () => {
     expect(listJobs(alice).items).toHaveLength(0);
   });
 
+  it("limits newsletter access to the three read-only tools", async () => {
+    const editor = { ...alice, email: "editor@example.test" };
+    const reader = createGrant(editor, { name: "Inbox", scopes: ["mail:read", "mail:send-direct"], expiresInDays: 1 });
+    const { token } = createGrant(editor, {
+      name: "Newsletter reader",
+      scopes: ["mail:newsletters"],
+      expiresInDays: 1,
+    });
+    const { tools } = (await (await request(token, "tools/list")).json()).result;
+    const names = tools.map((tool: { name: string }) => tool.name).sort();
+    expect(names).toEqual([
+      "mail_get_newsletter",
+      "mail_list_newsletters",
+      "mail_list_subscribers",
+    ]);
+    for (const name of names)
+      expect((await call(reader.token, name)).content[0].text).toBe("Tool not granted.");
+    expect(result(await call(token, "mail_list_newsletters"))).toMatchObject({ lists: [], campaigns: [] });
+    expect((await call(token, "mail_send")).content[0].text).toBe("Tool not granted.");
+  });
+
   it("queues direct sends once, binds identity, enforces the undo window and limits status to the issuing connection", async () => {
     const sender = createGrant(alice, {
       name: "Sender",

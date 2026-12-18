@@ -40,6 +40,10 @@ export function sessionCookieKey(cookieName: string) {
   return createHmac('sha256', getKey()).update('openship-mail/cookie/v1/' + cookieName).digest('hex');
 }
 
+export function newsletterDigest(purpose: 'address' | 'unsubscribe', value: string) {
+  return createHmac('sha256', getKey()).update('openship-mail/newsletter/v1/' + purpose + '/' + value).digest('hex');
+}
+
 export function decryptSecret(payload: Buffer, context?: string): string {
   if (payload.length < IV_LEN + TAG_LEN) {
     throw new Error('Encrypted payload too short');

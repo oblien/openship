@@ -17,6 +17,18 @@ For sample inboxes and a real local IMAP/SMTP cycle, run `bun run dev:email:samp
 
 The server uses the same mailbox identity and IMAP/SMTP operations for the browser and MCP. Mailbox identity includes the instance namespace, email address and backend hosts/ports. A dashboard administrator or Cloud API credential does not authenticate to the mail MCP endpoint.
 
+## Newsletters
+
+Open **Mail → Newsletters → Subscribers** to create a list. Paste up to 1,000 opted-in addresses per import. Each subscription belongs to one mailbox and list. Importing the same address again skips duplicates and previous opt-outs. **New campaign** opens the newsletter editor with desktop and mobile previews. Choose **Save draft** or **Review send** to send now or schedule for a local time. Regular email stays in the normal composer.
+
+On confirmation, the server saves the audience and the sender. Each subscriber receives a separate marketing message through the OpenShip Mail API. A later import cannot expand the audience. Webmail checks membership again before each submission. **Pause** and **Cancel** stop future submissions. **Submitted** means the API accepted the message for processing. The recipient log shows the submission ID where available. Webmail does not track opens.
+
+The operator must configure a trusted public HTTPS webmail origin as described below, preserve the Host header, and route public GET and POST requests to `/api/newsletters/unsubscribe/*` without login or a browser challenge. Redact that path in proxy logs. A GET displays confirmation. A signed one-click POST opts out of a single list. Keep the webmail database and `SESSION_ENCRYPTION_KEY` together across upgrades. The key protects stored content, subscriber addresses and job credentials, and authenticates unsubscribe links.
+
+Sending requires the configured IMAP host, mailbox sending through the OpenShip API and marketing access for the sending namespace. The same quotas apply to campaigns. If marketing access is paused, the campaign pauses and explains why. A mailbox owner can resume it after access is restored. Webmail never falls back to SMTP for newsletters.
+
+Grant **View campaigns and subscribers** (`mail:newsletters`) for read-only MCP access. `mail_list_newsletters` lists campaigns and mailing lists, `mail_get_newsletter` includes recipient outcomes, and `mail_list_subscribers` accepts a list ID with optional status and exact email filters. Use offsets in steps of 25. The scope includes email addresses. Campaign editing and confirmation stay in webmail.
+
 ## Connecting an external agent
 
 Shared, dedicated and self-hosted users can connect external agents in **Settings → AI & agents**. The **Connect via MCP** action on shared mailboxes opens the same setup. Select a client for its setup instructions. Check the client callback and the mailbox before approving browser access. Read is the only permission selected by default when requested. Each additional permission requires explicit consent.
