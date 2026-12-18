@@ -3,7 +3,11 @@ import { Oblien, cloudWorkspaceCreationFailure } from "./oblien";
 afterEach(() => vi.unstubAllGlobals());
 describe("Oblien SDK transport", () => {
   it("retries one throttled mail send with exactly the same request and key", async () => {
-    const message = { from: "hello@example.org", to: ["user@example.org"], subject: "Test", text: "Message" };
+    const message = {
+      from: "hello@example.org", to: ["user@example.org"], subject: "Test", text: "Message",
+      category: "marketing" as const, unsubscribeUrl: "https://example.org/u?t=a%2Bb",
+      listId: "news.example.org", metadata: { campaign: "release-7" },
+    };
     const original = JSON.stringify(message);
     const fetcher = vi.fn<typeof fetch>()
       .mockImplementationOnce(async () => {

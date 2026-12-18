@@ -796,6 +796,31 @@ Provider references: [index](https://oblien.com/llms.txt),
 [Pages](https://oblien.com/docs/api/pages),
 [scoped tokens](https://oblien.com/docs/api/scoped-tokens).
 
+## Approve or pause list mail
+
+Marketing starts paused. Review the sender's opt-in process, visible unsubscribe link and
+[one-click endpoint](https://www.rfc-editor.org/rfc/rfc8058.html) before approval. Check that the
+provider has enabled one-click delivery and signed the unsubscribe headers with DKIM.
+Approval covers every domain sending key in the organization, including dedicated mail plans.
+SMTP and ordinary API messages remain transactional.
+
+Run one command at a time from the repository root with the trusted Cloud API environment.
+Replace `org_ID` with the verified organization ID. The example enables one marketing recipient
+per second within the existing sending allowance.
+
+```sh
+bun run --cwd apps/api mail:marketing status --organization org_ID
+bun run --cwd apps/api mail:marketing enable --organization org_ID --rate 1
+bun run --cwd apps/api mail:marketing pause --organization org_ID
+```
+
+Inside the API container, use `node --import tsx apps/api/scripts/mail-marketing.ts`
+from the application root with the same arguments. Read the status again after a change.
+The command preserves the transactional reserve and
+plan limits. If another operator or renewal changes the policy concurrently, review the
+latest revision before trying again. Pausing blocks new campaign submissions. Messages
+already handed off for delivery cannot be recalled.
+
 ## Credit warnings and recovery
 
 Cloud warnings follow Oblien's current namespace quota state and use the existing notification

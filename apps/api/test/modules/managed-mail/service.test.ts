@@ -724,6 +724,71 @@ async function fileSender() {
   return { owner, namespace, submit, usage, id, key };
 }
 
+const newsletter = {
+  from: "news@team.test", to: ["reader@example.test"], subject: "New releases",
+  text: "Unsubscribe at https://team.test/preferences/abc",
+  category: "marketing", listId: "news.team.test",
+  unsubscribeUrl: "https://team.test/u/abc?sig=YZ%2b3%3D&v=1",
+  metadata: { campaign: "releases-7", subscriber: "r_123" },
+  idempotencyKey: "releases-7-r123",
+};
+
+it("preserves signed list links on retry and exposes the same safe receipt to the sender and owner", async () => {
+  const { owner, submit, namespace } = await fileSender();
+  const receipt = { id: "list1", state: "queued", reason: null, category: "marketing", metadata: newsletter.metadata };
+  const providerReceipt = { ...receipt, credits: { amount: 1 }, namespace, unsubscribeUrl: newsletter.unsubscribeUrl };
+  h.mail.messages.send.mockResolvedValue(providerReceipt);
+  h.mail.messages.get.mockResolvedValue(providerReceipt);
+  const { idempotencyKey, ...message } = newsletter;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const response = await submit(newsletter);
+    expect(response.status).toBe(202);
+    expect(await response.json()).toEqual(receipt);
+  }
+  expect(h.mail.messages.send.mock.calls[0]).toEqual([namespace, message, { idempotencyKey: expect.stringMatching(/^openship-api-/) }]);
+  expect(h.mail.messages.send.mock.calls[1]).toEqual(h.mail.messages.send.mock.calls[0]);
+  expect(await (await call(owner, "/sending/messages/list1")).json()).toEqual(receipt);
+  expect(h.mail.tenants.updatePolicy).not.toHaveBeenCalledWith(namespace, expect.objectContaining({ marketing: expect.anything() }));
+});
+
+it("rejects unsafe list mail before submission and never permits arbitrary headers or policy changes", async () => {
+  const { submit } = await fileSender();
+  for (const invalid of [
+    { cc: ["another@example.test"] }, { bcc: ["another@example.test"] }, { to: [] },
+    { category: "transactional" }, { unsubscribeUrl: undefined }, { category: undefined, unsubscribeUrl: undefined },
+    { listId: "team.test" }, { listId: "news.otherteam.test" }, { listId: "a..team.test" },
+    { headers: { "List-Unsubscribe": "<https://other.test/u>" } }, { marketing: { paused: false } },
+    { metadata: { constructor: "bad" } }, { metadata: { prototype: "bad" } },
+    { metadata: JSON.parse('{"__proto__":"bad"}') }, { metadata: { email: "email@example.test" } },
+    { metadata: {} }, { metadata: Object.fromEntries(Array.from({ length: 9 }, (_, i) => ["k" + i, "a"])) },
+  ]) expect((await submit({ ...newsletter, ...invalid })).status).toBe(400);
+  for (const unsubscribeUrl of [
+    "http://team.test/u", "https://team.test/", "https://user@team.test/u",
+    "https://team.test:8080/u", "https://team.test/u#fragment", "https://team.test/u\r\nX: bad",
+    "https://team.test/u%0d%0a", "https://team.test/u>", "https://team.test/" + "x".repeat(868),
+  ]) expect((await submit({ ...newsletter, unsubscribeUrl })).status).toBe(400);
+  expect(h.mail.messages.send).not.toHaveBeenCalled();
+});
+
+it.each([
+  [403, "mail_marketing_disabled"], [403, "mail_marketing_paused"],
+  [400, "mail_invalid_list"], [400, "mail_invalid_unsubscribe_url"],
+] as const)("reports a provider list refusal (%i %s) without resending as transactional", async (status, code) => {
+  const { submit, usage } = await fileSender();
+  h.mail.usage.get.mockResolvedValue({ usedPeriod: 0, reservedPeriod: 0, used24h: 0, reserved24h: 0 });
+  h.mail.messages.send.mockRejectedValueOnce(new OblienError("Declined", status, code));
+  const result = await submit({
+    ...newsletter, listId: undefined, category: undefined,
+    attachments: [{ filename: "update.pdf", contentType: "application/pdf", content: "AAEC" }],
+  });
+  expect(result.status).toBe(status);
+  const body = await result.json();
+  expect(body).toMatchObject({ code });
+  if (code === "mail_invalid_list") expect(body.error).toMatch(/separate unsubscribe URL/);
+  expect(h.mail.messages.send).toHaveBeenCalledTimes(1);
+  expect(await usage()).toMatchObject({ usedPeriod: 0, reservedPeriod: 0, reserved24h: 0 });
+});
+
 it("charges decoded attachment bytes per recipient without inflating daily counts or double-charging retries", async () => {
   const { owner, namespace, submit, usage } = await fileSender();
   const file = { filename: "notes.pdf", contentType: "application/pdf", content: "AAEC" };

@@ -12,6 +12,7 @@
     "build-release": "bun scripts/build-release.ts",
     "start": "node --env-file-if-exists=.env dist/index.js",
     "cloud:check": "bun scripts/cloud-readiness.ts",
+    "mail:marketing": "node --import tsx scripts/mail-marketing.ts",
     "referral": "node --import tsx scripts/referral.ts",
     "billing:grant": "bun scripts/plan-grant.ts",
     "lint": "tsc --noEmit",

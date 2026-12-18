@@ -241,6 +241,22 @@ const mailAttachment = Type.Object({
   contentId: Type.Optional(Type.String({ maxLength: 78, pattern: "^[a-zA-Z0-9_.+@-]+$" })),
 }, { additionalProperties: false });
 export const MailSendInput = Type.Object({
+  category: Type.Optional(Type.Union([Type.Literal("transactional"), Type.Literal("marketing")], {
+    description: "Defaults to transactional. An unsubscribe URL implies marketing.",
+  })),
+  unsubscribeUrl: Type.Optional(Type.String({
+    minLength: 1, maxLength: 868,
+    description: "Personal HTTPS one-click endpoint for one subscriber and list. Use a signed, opaque token.",
+  })),
+  listId: Type.Optional(Type.String({
+    minLength: 3, maxLength: 253, pattern: "^[a-zA-Z0-9.-]+$",
+    description: "Stable list name under the exact sending domain, such as news.example.com.",
+  })),
+  metadata: Type.Optional(Type.Record(
+    Type.String({ pattern: "^(?!constructor$|prototype$)[A-Za-z][A-Za-z0-9_-]{0,47}$" }),
+    Type.String({ pattern: "^[A-Za-z0-9_.:-]{1,128}$" }),
+    { minProperties: 1, maxProperties: 8, additionalProperties: false, description: "Private correlation tags. Use opaque IDs without recipient data or secrets." },
+  )),
   from: address,
   fromName: Type.Optional(Type.String({
     minLength: 1, maxLength: 128, pattern: "^(?=\\s*\\S)[^\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029]+$",
@@ -266,6 +282,8 @@ export const ManagedTestEmailInput = Type.Object({
 export type ManagedTestEmailRequest = Static<typeof ManagedTestEmailInput>;
 export interface ManagedMailReceipt {
   id: string;
+  category?: MailSendRequest["category"];
+  metadata?: MailSendRequest["metadata"];
   state: "queued" | "dispatching" | "unknown" | "accepted" | "delivered" | "delayed" | "bounced" | "complained" | "suppressed" | "failed";
   reason: string | null;
 }

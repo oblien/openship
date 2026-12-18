@@ -1,4 +1,4 @@
-import { enablePlanAccounting, sendingLock, submitForPlan } from "./sending-quota";
+import { enablePlanAccounting, publicReceipt, sendingLock, submitForPlan } from "./sending-quota";
 import { env } from "../../config/env";
 import { createHash } from "node:crypto";
 import type { ExecutionContext } from "../../../context";
@@ -8,10 +8,10 @@ import { dedicatedSendingOwner, sendingEntitlement, sendingOwner, type SendingOw
 import { repos } from "@repo/db";
 import { ensureReservedMailOrder, orderLock } from "./dedicated";
 import { mailEntitlementLimits, ensureMailAccount, mailEntitlement, sendingNamespace } from "./billing";
-import { AppError } from "@repo/core";
+import { AppError, isValidCustomHostname } from "@repo/core";
 import { OblienError } from "@repo/adapters";
 import { getOblienClient } from "../../lib/oblien-client";
-import type { MailSendRequest, ManagedTestEmailRequest, ManagedMailReceipt, SendingIdentityKind } from "@repo/contracts/managed-mail";
+import type { MailSendRequest, ManagedTestEmailRequest, SendingIdentityKind } from "@repo/contracts/managed-mail";
 
 export { getSendingDomain };
 
@@ -332,6 +332,23 @@ export async function releaseSendingDomain(owner: SendingOwner, domainId: string
   });
 }
 
+// Keep the signed URL byte-for-byte. It goes into a header and must never be fetched here.
+function validateListMail({ category, unsubscribeUrl, listId }: MailSendRequest, recipients: number, senderDomain: string) {
+  if (category !== "marketing" && !unsubscribeUrl && !listId) return;
+  if (category === "transactional" || !unsubscribeUrl || recipients !== 1)
+    throw new AppError("Send list mail to one recipient with a personal unsubscribe URL.", 400, "mail_invalid_list");
+  if (listId && (!isValidCustomHostname(listId) || !listId.toLowerCase().endsWith("." + senderDomain)))
+    throw new AppError("Use a list ID under the From domain, such as news.example.com.", 400, "mail_invalid_list");
+
+  const url = URL.parse(unsubscribeUrl);
+  if (
+    !url || !/^https:\/\/[a-z0-9.-]+[/?]/i.test(unsubscribeUrl) ||
+    /[^\x21-\x7e]|[<>"#\\]|%(?:0[ad]|00)|%(?![a-f0-9]{2})/i.test(unsubscribeUrl) ||
+    !isValidCustomHostname(url.hostname) || (url.pathname === "/" && !url.search)
+  )
+    throw new AppError("Supply a personal HTTPS unsubscribe URL without credentials, a fragment or a custom port.", 400, "mail_invalid_unsubscribe_url");
+}
+
 export async function submitMail(ctx: ExecutionContext, input: MailSendRequest) {
   if (!env.CLOUD_MODE) throw new AppError("Submit managed email to the connected OpenShip Cloud API.", 404);
   if (ctx.principalKind !== "pat" || !ctx.tokenScope || ctx.credential?.organizationId !== ctx.organizationId)
@@ -342,6 +359,8 @@ export async function submitMail(ctx: ExecutionContext, input: MailSendRequest) 
   const recipients = message.to.length + (message.cc?.length ?? 0) + (message.bcc?.length ?? 0);
   if (recipients < 1 || recipients > 50)
     throw new AppError("Supply between 1 and 50 recipients.", 400, "MAIL_RECIPIENT_LIMIT");
+  const senderDomain = message.from.slice(message.from.lastIndexOf("@") + 1).toLowerCase();
+  validateListMail(input, recipients, senderDomain);
 
   // Resolve the plan from the stored sender grant for every transport.
   try {
@@ -351,7 +370,7 @@ export async function submitMail(ctx: ExecutionContext, input: MailSendRequest) 
     const owner = await sendingOwner(ctx.organizationId, binding?.serviceId ?? undefined);
     const domain = await readyDomain(owner, domainId);
     if (owner.serviceId && !(await repos.managedMail.account(owner.org))?.sendingBaseline) await activateSending(owner);
-    if (message.from.split("@")[1]?.toLowerCase() !== domain.domain.toLowerCase())
+    if (senderDomain !== domain.domain.toLowerCase())
       throw new AppError("The From address must belong to this key’s domain.", 403, "MAIL_KEY_SCOPE");
     const requestId = createHash("sha256").update(JSON.stringify([domain.id, idempotencyKey])).digest("hex");
     const receipt = await submitForPlan(owner, message, "openship-api-" + requestId, { domainId, userId: ctx.userId, tokenId });
@@ -361,6 +380,13 @@ export async function submitMail(ctx: ExecutionContext, input: MailSendRequest) 
     if (error.status === 413 || error.code === "mail_attachment_too_large" || error.code === "PAYLOAD_TOO_LARGE")
       throw new AppError("The provider rejected the message size. Reduce the attachments and try again.", 413, "mail_attachment_too_large");
     switch (error.code) {
+      case "mail_marketing_disabled":
+      case "mail_marketing_paused":
+        throw new AppError("Marketing email is disabled or paused for this workspace. Contact OpenShip support to review access.", 403, error.code);
+      case "mail_invalid_list":
+        throw new AppError("Use a separate unsubscribe URL for each recipient and a list ID under the From domain if supplied.", 400, error.code);
+      case "mail_invalid_unsubscribe_url":
+        throw new AppError("Use a unique HTTPS unsubscribe link for this subscriber and list.", 400, error.code);
       case "mail_insufficient_credits":
       case "mail_credit_quota_exhausted":
         throw new AppError("The sending provider declined this email. Contact support if this continues.", 503, "MAIL_UNAVAILABLE");
@@ -382,10 +408,6 @@ export async function submitMail(ctx: ExecutionContext, input: MailSendRequest) 
         throw new AppError("Email submission is unavailable. Retry with the same idempotency key.", 503, "MAIL_UNAVAILABLE");
     }
   }
-}
-
-function publicReceipt({ id, state, reason }: ManagedMailReceipt): ManagedMailReceipt {
-  return { id, state, reason };
 }
 
 export async function sendManagedTestEmail(owner: SendingOwner, domainId: string, input: ManagedTestEmailRequest, userId: string) {

@@ -2,6 +2,7 @@ import { attachmentSendsPerRecipient } from "./attachment-usage";
 import { createHash, createHmac } from "node:crypto";
 import { OblienError } from "@repo/adapters";
 import { AppError } from "@repo/core";
+import type { ManagedMailReceipt } from "@repo/contracts/managed-mail";
 import { repos } from "@repo/db";
 import { diagnostics } from "@repo/core/diagnostics";
 import { env } from "../../config/env";
@@ -222,6 +223,10 @@ async function submitLocked(owner: SendingOwner, message: Message, requestId: st
   return receipt;
 }
 
+export function publicReceipt({ id, state, reason, category, metadata }: Receipt): ManagedMailReceipt {
+  return { id, state, reason, ...(category && { category }), ...(metadata && { metadata }) };
+}
+
 export async function sendingReceipt(owner: SendingOwner, id: string) {
   const row = await repos.managedMail.submissionByReceipt(owner.org, id);
   if ((row?.serviceId ?? null) !== (owner.serviceId ?? null)) throw new AppError("Delivery receipt not found.", 404);
@@ -230,7 +235,7 @@ export async function sendingReceipt(owner: SendingOwner, id: string) {
     const baseline = (await repos.managedMail.account(owner.org))?.sendingBaseline;
     if (baseline && !(Date.parse(receipt.createdAt) < Date.parse(baseline.at))) throw new AppError("Delivery receipt not found.", 404);
   } else await repos.managedMail.settleReceipt(owner.org, id, chargeState(receipt));
-  return { id: receipt.id, state: receipt.state, reason: receipt.reason };
+  return publicReceipt(receipt);
 }
 
 async function recoverSubmission(org: string, requestId: string, cutoff: Date) {

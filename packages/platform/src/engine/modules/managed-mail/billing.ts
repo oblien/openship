@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { AppError, mailMonthlyCents, PRICING } from "@repo/core";
 import { repos } from "@repo/db";
 import { z } from "zod";
@@ -11,10 +11,11 @@ import { getOblienBillingApi } from "../../lib/oblien-client";
 import { ensureCloudNamespace } from "../../lib/oblien-namespace";
 import { isExpiredCheckout } from "../billing/workspace-checkout";
 import { createProvisionLock } from "../../lib/provision-lock";
+import { sendingNamespace } from "./sending-policy";
+
+export { sendingNamespace };
 
 const paidPlan = z.enum(PAID_MAIL_PLANS);
-export const sendingNamespace = (org: string) =>
-  "openship-mail-" + createHash("sha256").update(org).digest("hex").slice(0, 32);
 export function ensureMailNamespace(namespace: string) {
   return ensureCloudNamespace({
     name: "Openship Mail",
