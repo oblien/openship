@@ -3749,7 +3749,7 @@
     },
     "instance.exposeTunnel": {
       "page": "data-transfer",
-      "description": "Expose this instance via an edge tunnel.",
+      "description": "Hosted Edge Tunnels have been retired (HTTP 410).",
       "route": "POST /api/system/migration/start-tunnel"
     },
     "instance.switchBack": {
