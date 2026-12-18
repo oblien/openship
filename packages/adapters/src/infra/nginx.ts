@@ -2331,13 +2331,25 @@ export class NginxProvider implements RoutingProvider, SslProvider {
     const accessPages = route.protection
       ? renderRouteProtection(route.protection, maintenance, filters)
       : `${maintenance ? `    server_rewrite_by_lua_block {\n${maintenance}    }\n` : ""}${filters ?? ""}`;
+    // The same-origin dashboard forwards this single-use ticket to the
+    // authenticated API relay. Keep operator overrides and all other limits.
+    const uploadLocation = (upgrade: string) => retryPanel ? `
+    location ~ "^/api/proxy/api/projects/folder/upload/[A-Za-z0-9_-]{24}$" {
+        ${upgrade}${redirectRules}${urlShape}${route.proxy?.clientMaxBodySize ? "" : "client_max_body_size 300000000;"}
+        ${route.proxy?.clientBodyTimeout ? "" : "client_body_timeout 1800s;"}
+        ${route.proxy?.proxySendTimeout ? "" : "proxy_send_timeout 1800s;"}
+        ${route.proxy?.proxyReadTimeout ? "" : "proxy_read_timeout 1800s;"}
+        proxy_pass ${dashboard.origin};
+        ${PROXY_HEADERS}
+    }
+` : "";
     const sharedBody = `${accessPages}${serverHeaders}${proxyOpts}
-${webhookLocation}${extraLocations}`;
+${webhookLocation}${extraLocations}${uploadLocation("")}`;
     // Same, for the :80 block that pairs with `redirectOrServeLocation`: every location
     // that serves project traffic upgrades, not just `/`. The webhook location is the one
     // exemption — a 30x there drops the delivery's POST body.
     const httpsUpgradeBody = `${accessPages}${serverHeaders}${proxyOpts}
-${webhookLocation}${upgradingExtraLocations}`;
+${webhookLocation}${upgradingExtraLocations}${uploadLocation(HTTPS_UPGRADE)}`;
 
     // No TLS listener: either TLS isn't ours to terminate for this host, or a
     // placeholder cert couldn't be produced. provisionCert() re-registers with the
@@ -2583,7 +2595,10 @@ ${serveLocation}
         const conf = await this._readFile(join(this.sitesDir, `${slug}.conf`)).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "adapters/infra/nginx"); return null; });
         if (conf === null) continue;
         const gen = readVhostGeneration(conf);
-        if (gen !== null && gen >= VHOST_GENERATION) continue;
+        // Upgrade existing panels without a fleet-wide generation bump.
+        const oldPanel = gen === VHOST_GENERATION && conf.includes("location @osh_retry_dashboard") &&
+          !conf.includes("/api/proxy/api/projects/folder/upload/");
+        if (gen !== null && gen >= VHOST_GENERATION && !oldPanel) continue;
 
         const saved = this.parseRouteState(await this._readFile(this.routeStatePath(slug)));
         if (!saved?.domain) {
@@ -2633,7 +2648,8 @@ ${serveLocation}
     if (!this.executor) return null;
     const dir = this._commandSitesDir();
     const out = await this.executor.exec(
-      `grep -L ${sq(`^${GENERATION_MARKER}$`)} ${sq(dir)}/*.conf 2>/dev/null || true`,
+      `grep -L ${sq(`^${GENERATION_MARKER}$`)} ${sq(dir)}/*.conf 2>/dev/null || true; ` +
+      `grep -l 'location @osh_retry_dashboard' ${sq(dir)}/*.conf 2>/dev/null || true`,
     );
     const slugs = new Set<string>();
     for (const line of out.split("\n")) {
