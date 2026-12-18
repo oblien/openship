@@ -3,6 +3,7 @@ import { useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import {
   CalendarDays,
+  Users,
   ChartNoAxesColumn,
   Mail,
   CheckCircle2,
@@ -26,10 +27,14 @@ import {
   Status,
   useRefresh,
   when,
+  type Campaign,
   type Overview,
   type Review,
 } from "./shared";
 import { Preview } from "./editor";
+import { MailIcon } from "@/components/icons/mail-icons";
+import { MailboxAvatar } from "@/components/ui/avatar";
+import { parseAddressList } from "@/lib/email-utils";
 
 function localDateTime(date: Date) {
   return new Date(+date - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
@@ -54,7 +59,7 @@ export function Details({
   data: Overview;
   id: string;
   review?: Review;
-  edit: () => void;
+  edit: (campaign: Campaign) => void;
   back: () => void;
 }) {
   const trpc = useTRPC();
@@ -140,124 +145,145 @@ export function Details({
       await refresh();
     }
   }
+  const beforeSend = state === "scheduled" && left === campaign.total;
+  const sender = campaign.from ? parseAddressList(campaign.from)[0] : data.sender;
+  const date = finishedAt ?? scheduledAt ?? campaign.createdAt;
+  const dateLabel = finishedAt ? "Finished" : scheduledAt ? "Send time" : "Created";
   return (
     <>
-      <div className={draft ? "grid min-w-0 gap-7 lg:grid-cols-2 lg:gap-10" : "mb-5"}>
-        <section className="min-w-0 py-1">
-          <Status state={state} />
-          <h2 className="mt-4 break-words text-2xl font-semibold tracking-tight">
-            {campaign.subject}
-          </h2>
-          <dl
-            className={
-              draft
-                ? "mt-5 space-y-3 text-[13px]"
-                : "mt-3 flex flex-wrap gap-x-5 gap-y-1 text-[13px]"
-            }
-          >
-            {[
-              ["From", campaign.from ?? data.sender.email],
-              ["Group", list],
-              [
-                finishedAt ? "Finished" : scheduledAt ? "Scheduled" : "Created",
-                when(finishedAt ?? scheduledAt ?? campaign.createdAt),
-              ],
-            ].map(([label, value]) => (
-              <div key={label} className="flex gap-2">
-                <dt className={(draft ? "w-24 " : "") + "shrink-0 text-muted-foreground"}>
-                  {label}
-                </dt>
-                <dd className="break-all">{value}</dd>
-              </div>
-            ))}
-          </dl>
-          {campaign.issue && <Notice>{campaign.issue}</Notice>}
-          {(draft || state === "paused") && data.issue && <Notice>{data.issue}</Notice>}
-          {draft ? (
-            <p className={muted + " my-6"}>
-              {format(audience?.active ?? 0)} active subscribers. Each person gets a separate copy
-              and a private unsubscribe link.
-            </p>
-          ) : (
-            unconfirmed > 0 && (
-              <Notice>
-                {format(unconfirmed)} submissions could not be confirmed. Check the provider log
-                before resending.
-              </Notice>
-            )
-          )}
-          <div className="mt-5 flex flex-wrap gap-2">
+      <section className="mb-7">
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+          <div className="min-w-0">
+            <Status state={state} />
+            <h2 className="mt-2 break-words text-[24px] font-medium leading-tight tracking-tight sm:text-[28px]">
+              {campaign.subject}
+            </h2>
+          </div>
+          <div className="flex shrink-0 flex-wrap items-center gap-1.5 empty:hidden sm:pt-5">
             {draft && (
               <>
-                <Button disabled={!audience?.active || !!data.issue} onClick={() => open("send")}>
-                  <Send />
-                  Review send
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  aria-label="Delete draft"
+                  onClick={() => open("discard")}
+                >
+                  <Trash2 />
                 </Button>
-                <Button variant="secondary" onClick={edit}>
+                <Button size="sm" variant="outline" onClick={() => edit(campaign)}>
                   <PencilLine />
                   Edit draft
                 </Button>
-                <Button variant="ghost" aria-label="Delete draft" onClick={() => open("discard")}>
-                  <Trash2 />
+                <Button
+                  size="sm"
+                  disabled={!audience?.active || !!data.issue}
+                  onClick={() => open("send")}
+                >
+                  <Send />
+                  Review send
                 </Button>
               </>
             )}
-            {active && (
-              <Button onClick={() => open("pause")}>
-                <Pause />
-                Pause
-              </Button>
-            )}
-            {state === "paused" && (
-              <Button disabled={!!data.issue} onClick={() => open("resume")}>
-                <Play />
-                Resume
-              </Button>
-            )}
             {(active || state === "paused") && (
-              <Button variant="ghost" onClick={() => open("cancel")}>
+              <Button
+                size="sm"
+                variant="ghost"
+                className="text-muted-foreground"
+                onClick={() => open("cancel")}
+              >
                 Cancel campaign
               </Button>
             )}
+            {active && (
+              <Button size="sm" variant="outline" onClick={() => open("pause")}>
+                <Pause /> Pause
+              </Button>
+            )}
+            {state === "paused" && (
+              <Button size="sm" disabled={!!data.issue} onClick={() => open("resume")}>
+                <Play /> Resume
+              </Button>
+            )}
           </div>
-        </section>
-        {draft && <Preview content={campaign} list={list} />}
-      </div>
-      {!draft && (
-        <>
-          <div className="mb-5 flex items-center gap-6 border-b border-border/60 text-sm">
-            {[false, true].map((preview) => {
-              const Icon = preview ? Mail : ChartNoAxesColumn;
-              return (
-                <button
-                  key={String(preview)}
-                  aria-pressed={showMessage === preview}
-                  onClick={() => setShowMessage(preview)}
-                  className="-mb-px flex items-center gap-2 border-b-2 border-transparent pb-3 font-medium text-muted-foreground hover:text-foreground aria-pressed:border-foreground aria-pressed:text-foreground"
-                >
-                  <Icon className="size-4" />
-                  {preview ? "Message" : "Analytics"}
-                </button>
-              );
-            })}
-          </div>
-          {showMessage ? (
-            <div className="mx-auto max-w-2xl">
-              <Preview content={campaign} list={list} />
+        </div>
+        <div className="mt-6 grid gap-x-6 gap-y-4 rounded-2xl bg-foreground/[0.035] p-4 text-[13px] sm:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)_auto] sm:p-5">
+          <div className="flex min-w-0 items-center gap-3">
+            <MailboxAvatar account={sender ?? data.sender} className="size-9 shrink-0 rounded-xl" />
+            <div className="min-w-0">
+              <p className="truncate font-medium">{sender?.name || "From"}</p>
+              <p className="mt-0.5 truncate text-muted-foreground" title={data.sender.email}>
+                {data.sender.email}
+              </p>
             </div>
-          ) : (
-            <Analytics
-              campaign={campaign}
-              offset={offset}
-              setOffset={setOffset}
-              result={result}
-              filter={(v) => {
-                setResult(v);
-                setOffset(0);
-              }}
-            />
-          )}
-        </>
+          </div>
+          <div className="min-w-0">
+            <p className="truncate font-medium" title={list}>
+              {list}
+            </p>
+            <p className="mt-0.5 text-muted-foreground">
+              {format(draft ? (audience?.active ?? 0) : campaign.total)}{" "}
+              {draft ? "active subscribers" : "recipients"}
+            </p>
+          </div>
+          <div className="min-w-0">
+            <p className="flex items-center gap-1.5 font-medium">
+              <MailIcon name="scheduled" className="text-muted-foreground" />
+              {dateLabel}
+            </p>
+            <time
+              dateTime={new Date(date).toISOString()}
+              className="mt-0.5 block text-muted-foreground"
+            >
+              {when(date)}
+            </time>
+          </div>
+        </div>
+        {campaign.issue && <Notice>{campaign.issue}</Notice>}
+        {(draft || state === "paused") && data.issue && <Notice>{data.issue}</Notice>}
+        {unconfirmed > 0 && (
+          <Notice>
+            {format(unconfirmed)} submissions could not be confirmed. Check the provider log before
+            resending.
+          </Notice>
+        )}
+      </section>
+      {!draft && (
+        <nav
+          aria-label="Campaign views"
+          className="mb-5 flex items-center gap-6 border-b border-border/60 text-sm"
+        >
+          {[false, true].map((preview) => {
+            const Icon = preview ? Mail : beforeSend ? Users : ChartNoAxesColumn;
+            return (
+              <button
+                key={String(preview)}
+                aria-pressed={showMessage === preview}
+                onClick={() => setShowMessage(preview)}
+                className="-mb-px flex items-center gap-2 border-b-2 border-transparent pb-3 font-medium text-muted-foreground hover:text-foreground aria-pressed:border-foreground aria-pressed:text-foreground"
+              >
+                <Icon className="size-4" />
+                {preview ? "Message" : beforeSend ? "Recipients" : "Analytics"}
+              </button>
+            );
+          })}
+        </nav>
+      )}
+      {draft || showMessage ? (
+        <div className="mx-auto max-w-2xl">
+          <Preview content={campaign} list={list} />
+        </div>
+      ) : (
+        <Analytics
+          campaign={campaign}
+          beforeSend={beforeSend}
+          offset={offset}
+          setOffset={setOffset}
+          result={result}
+          filter={(v) => {
+            setResult(v);
+            setOffset(0);
+          }}
+        />
       )}
       <Dialog open={!!action} onOpenChange={(v) => !v && !change.isPending && open()}>
         {action && (
@@ -284,7 +310,7 @@ export function Details({
                     </span>
                   </p>
                   <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                    <CheckCircle2 className="size-4 shrink-0 text-emerald-500" />
+                    <CheckCircle2 className="size-4 shrink-0" />
                     Marketing · One-click unsubscribe included
                   </p>
                 </div>

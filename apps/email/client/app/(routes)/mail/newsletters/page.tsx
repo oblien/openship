@@ -4,9 +4,7 @@ import {
   ArrowLeft,
   ArrowUpRight,
   CalendarClock,
-  ChartNoAxesColumn,
   ChevronRight,
-  FileText,
   Mail,
   Plus,
   Users,
@@ -21,7 +19,7 @@ import { Details } from "@/components/newsletters/details";
 import {
   dateText,
   format,
-  GroupDot,
+  type Campaign,
   muted,
   Notice,
   Paging,
@@ -32,9 +30,7 @@ import {
 } from "@/components/newsletters/shared";
 
 type Screen =
-  | { view: "campaigns" | "subscribers" }
-  | { view: "details"; id: string; review?: Review }
-  | { view: "editor"; id?: string };
+  { view: "campaigns" | "subscribers" } | { view: "details"; id: string; review?: Review };
 
 function Postmark() {
   return (
@@ -44,37 +40,37 @@ function Postmark() {
       className="pointer-events-none absolute right-2 top-1/2 hidden h-32 -translate-y-1/2 lg:block"
     >
       <g transform="rotate(10 126 70)">
-        <rect x="84" y="18" width="98" height="112" rx="4" fill="#191435" opacity=".1" />
+        <rect x="84" y="18" width="98" height="112" rx="4" fill="#151515" opacity=".1" />
         <rect
           x="81"
           y="14"
           width="98"
           height="112"
           rx="3"
-          fill="#fffef7"
-          stroke="#fffef7"
+          fill="#fafafa"
+          stroke="#fafafa"
           strokeWidth="6"
           strokeDasharray="4 3"
         />
-        <rect x="87" y="20" width="86" height="100" rx="2" fill="#b8aaec" />
-        <circle cx="130" cy="68" r="32" fill="#e0d9ff" />
-        <path d="m102 63 28-22 28 22v29h-56Z" fill="#50447d" />
-        <rect x="110" y="49" width="40" height="36" rx="3" fill="#fffef8" />
+        <rect x="87" y="20" width="86" height="100" rx="2" fill="#bababa" />
+        <circle cx="130" cy="68" r="32" fill="#e6e6e6" />
+        <path d="m102 63 28-22 28 22v29h-56Z" fill="#555555" />
+        <rect x="110" y="49" width="40" height="36" rx="3" fill="#fafafa" />
         <path
           d="M116 57h19m-19 6h27m-27 6h15"
-          stroke="#9f8edc"
+          stroke="#999999"
           strokeWidth="2"
           strokeLinecap="round"
         />
-        <path d="m102 63 28 16 28-16v29h-56Z" fill="#7865ba" />
-        <path d="m102 92 28-19 28 19" fill="#594698" />
-        <path d="M94 30h17m-17 4h10m44 76h18" stroke="#65549b" strokeWidth="1.5" opacity=".8" />
+        <path d="m102 63 28 16 28-16v29h-56Z" fill="#707070" />
+        <path d="m102 92 28-19 28 19" fill="#505050" />
+        <path d="M94 30h17m-17 4h10m44 76h18" stroke="#626262" strokeWidth="1.5" opacity=".8" />
         <path d="m153 31 2.4 6.6 6.6 2.4-6.6 2.4L153 49l-2.4-6.6L144 40l6.6-2.4Z" fill="white" />
       </g>
       <g
         transform="rotate(-10 82 85)"
         stroke="currentColor"
-        className="text-[#5b5586] dark:text-[#c0b6f0]"
+        className="text-muted-foreground"
         fill="none"
         opacity=".65"
       >
@@ -105,79 +101,60 @@ function Campaigns({
   return (
     <>
       {data.campaigns.length > 0 ? (
-        <>
-          <div className="mt-6 overflow-hidden rounded-2xl border border-border/60">
-            <div className="hidden grid-cols-[minmax(0,1fr)_132px_132px_114px_22px] items-center gap-4 bg-foreground/[0.025] px-4 py-3 text-xs font-medium text-muted-foreground lg:grid">
-              <span>Campaign</span>
-              <span>Status</span>
-              <span>Submitted</span>
-              <span>Date</span>
-            </div>
-            {data.campaigns.map((c) => {
-              const draft = c.state === "draft";
-              const report = c.state === "completed" || c.state === "sending" || c.submitted > 0;
-              const Icon = draft ? FileText : report ? ChartNoAxesColumn : CalendarClock;
-              return (
-                <button
-                  key={c.id}
-                  onClick={() => onSelect(c.id)}
-                  className="group grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-3 border-t border-border/60 px-3 py-4 text-left text-[13px] hover:bg-foreground/[0.03] lg:grid-cols-[minmax(0,1fr)_132px_132px_114px_22px] lg:gap-4 lg:px-4"
-                >
-                  <span className="flex min-w-0 items-center gap-3">
-                    <span
-                      className={
-                        "hidden size-10 shrink-0 place-items-center rounded-xl sm:grid " +
-                        (report
-                          ? "bg-teal-500/10 text-teal-700 dark:text-teal-300"
-                          : draft
-                            ? "bg-foreground/5 text-muted-foreground"
-                            : "bg-blue-500/10 text-blue-600 dark:text-blue-300")
-                      }
-                    >
-                      <Icon className="size-[18px]" />
-                    </span>
-                    <span className="min-w-0">
-                      <span className="block truncate text-sm font-medium">{c.subject}</span>
-                      <span className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground">
-                        <span className="hidden lg:block [&>span]:size-2 [&>span]:bg-transparent">
-                          <GroupDot name={c.list} />
-                        </span>
-                        <span className="truncate">{c.list}</span>
-                        <span className="hidden sm:inline lg:hidden">
-                          {" "}
-                          · {dateText(c.finishedAt ?? c.scheduledAt ?? c.createdAt)}
-                        </span>
-                      </span>
-                    </span>
-                  </span>
-                  <span>
-                    <Status state={c.state} />
-                  </span>
-                  <span className="hidden w-28 tabular-nums text-muted-foreground lg:block">
-                    {draft ? (
-                      "—"
-                    ) : (
-                      <>
-                        <span className="text-foreground">{format(c.submitted)}</span> /{" "}
-                        {format(c.total)}
-                        <span className="mt-1.5 block h-1 overflow-hidden rounded-full bg-foreground/[0.08]">
-                          <span
-                            className="block h-full rounded-full bg-emerald-500"
-                            style={{ width: (c.total ? (c.submitted * 100) / c.total : 0) + "%" }}
-                          />
-                        </span>
-                      </>
-                    )}
-                  </span>
-                  <span className="hidden text-muted-foreground lg:block">
-                    {dateText(c.finishedAt ?? c.scheduledAt ?? c.createdAt)}
-                  </span>
-                  <ChevronRight className="hidden size-4 text-muted-foreground/60 transition-transform group-hover:translate-x-0.5 lg:block" />
-                </button>
-              );
-            })}
+        <div className="mt-3">
+          <div className="hidden grid-cols-[minmax(0,1fr)_136px_118px_146px_16px] items-center gap-4 border-b border-border/60 px-3 py-3 text-xs text-muted-foreground lg:grid">
+            <span>Campaign</span>
+            <span>Status</span>
+            <span className="text-right">Submitted</span>
+            <span className="text-right">Date</span>
           </div>
-        </>
+          {data.campaigns.map((c) => {
+            const time = c.finishedAt ?? c.scheduledAt ?? c.createdAt;
+            const scheduled = c.state === "scheduled";
+            return (
+              <button
+                key={c.id}
+                onClick={() => onSelect(c.id)}
+                className="group grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 border-b border-border/50 py-4 text-left text-[13px] transition-colors hover:bg-foreground/[0.025] focus-visible:outline-offset-[-2px] sm:px-3 lg:grid-cols-[minmax(0,1fr)_136px_118px_146px_16px] lg:gap-x-4"
+              >
+                <span className="min-w-0">
+                  <span className="block truncate text-sm font-medium" title={c.subject}>
+                    {c.subject}
+                  </span>
+                  <span className="mt-1 block truncate text-xs text-muted-foreground">
+                    {c.list}
+                  </span>
+                </span>
+                <Status state={c.state} />
+                <span className="hidden text-right tabular-nums text-muted-foreground lg:block">
+                  {c.total ? (
+                    <>
+                      <span className="text-foreground">{format(c.submitted)}</span> /{" "}
+                      {format(c.total)}
+                    </>
+                  ) : (
+                    "—"
+                  )}
+                </span>
+                <time
+                  dateTime={new Date(time).toISOString()}
+                  className="col-span-2 text-xs tabular-nums text-muted-foreground lg:col-auto lg:text-right lg:text-[13px]"
+                >
+                  {dateText(time)}
+                  {scheduled && (
+                    <span className="ml-1.5 lg:ml-0 lg:mt-0.5 lg:block lg:text-xs">
+                      {new Date(time).toLocaleTimeString(undefined, {
+                        hour: "numeric",
+                        minute: "2-digit",
+                      })}
+                    </span>
+                  )}
+                </time>
+                <ChevronRight className="hidden size-4 text-muted-foreground/50 transition-transform group-hover:translate-x-0.5 group-hover:text-foreground lg:block" />
+              </button>
+            );
+          })}
+        </div>
       ) : (
         <div className="mx-auto flex max-w-sm flex-col items-center gap-3 py-16 text-center">
           <div className="mb-2 rounded-2xl bg-foreground/5 p-4">
@@ -207,39 +184,31 @@ export default function NewslettersPage() {
   const [screen, setScreen] = useState<Screen>({ view: "campaigns" });
   const [offset, setOffset] = useState(0);
   const [listId, setListId] = useState("");
-  const [dirty, setDirty] = useState(false);
+  const [composer, setComposer] = useState<{ mailboxId: string; draft?: Campaign }>();
   const [newList, setNewList] = useState(false);
   const overview = useQuery(
     trpc.newsletters.overview.queryOptions(
       { offset },
       {
-        refetchOnWindowFocus: screen.view === "campaigns" || screen.view === "subscribers",
+        refetchOnWindowFocus: !composer && screen.view !== "details",
         refetchInterval: (q) => {
           const stats = q.state.data?.stats;
-          if (screen.view !== "campaigns") return false;
+          if (composer || screen.view !== "campaigns") return false;
           return stats?.active ? 15_000 : refreshIn(stats?.nextScheduled);
         },
       },
     ),
   );
   const { data } = overview;
-  const editId = screen.view === "editor" ? screen.id : undefined;
-  const draft = useQuery(
-    trpc.newsletters.campaign.queryOptions(
-      { mailboxId: data?.mailboxId ?? "", id: editId ?? "", offset: 0 },
-      { enabled: !!editId && !!data },
-    ),
-  );
-  const home = screen.view === "campaigns" || screen.view === "subscribers";
+  const home = screen.view !== "details";
   const selected = data?.lists.find((l) => l.id === listId);
   const hasGroups = !!data?.lists.length;
   const back = () => {
-    if (!dirty || window.confirm("Discard unsaved newsletter changes?")) {
-      setScreen({ view: "campaigns" });
-      void overview.refetch();
-    }
+    setScreen({ view: "campaigns" });
+    void overview.refetch();
   };
-  const create = () => (hasGroups ? setScreen({ view: "editor" }) : setNewList(true));
+  const create = () =>
+    data && hasGroups ? setComposer({ mailboxId: data.mailboxId }) : setNewList(true);
   return (
     <div className="h-dvh w-full md:p-1 md:pl-0">
       <section className="bg-panelLight dark:bg-panelDark flex h-full min-w-0 flex-col overflow-hidden shadow-sm md:rounded-2xl">
@@ -255,13 +224,7 @@ export default function NewslettersPage() {
             </button>
           )}
           <h1 className="truncate text-base font-medium tracking-tight">
-            {home
-              ? "Newsletters"
-              : screen.view === "details"
-                ? "Campaign details"
-                : editId
-                  ? "Edit draft"
-                  : "New campaign"}
+            {home ? "Newsletters" : "Campaign details"}
           </h1>
           {home && hasGroups && (screen.view === "subscribers" || !!data?.campaigns.length) && (
             <Button className="ml-auto rounded-xl" size="sm" onClick={create}>
@@ -271,19 +234,12 @@ export default function NewslettersPage() {
           )}
         </header>
         <div className="min-h-0 flex-1 overflow-y-auto" key={screen.view}>
-          <div
-            className={
-              "mx-auto w-full px-4 pb-12 pt-3 sm:px-8 lg:px-10 lg:pt-6 " +
-              (home ? "max-w-[1110px]" : "max-w-6xl")
-            }
-          >
-            {(overview.isPending || (editId && draft.isPending)) && (
-              <Skeleton className="h-48 w-full rounded-2xl" />
-            )}
+          <div className="mx-auto w-full max-w-[1110px] px-4 pb-12 pt-3 sm:px-8 lg:px-10 lg:pt-6">
+            {overview.isPending && <Skeleton className="h-48 w-full rounded-2xl" />}
             {overview.error && <Notice>{overview.error.message}</Notice>}
             {data && home && (
               <>
-                <div className="relative mb-6 overflow-hidden rounded-3xl bg-gradient-to-br from-[#f6f5fc] to-[#eeecfc] dark:from-[#222129] dark:to-[#2d2a3e]">
+                <div className="relative mb-7 overflow-hidden rounded-2xl bg-foreground/[0.035]">
                   <div className="grid grid-cols-3 px-2 py-6 sm:px-4 sm:py-8 lg:mr-56">
                     {(
                       [
@@ -294,9 +250,9 @@ export default function NewslettersPage() {
                     ).map(([label, n, Icon]) => (
                       <div
                         key={label}
-                        className="min-w-0 border-[#897ec2]/15 px-2 even:border-x sm:px-7"
+                        className="min-w-0 border-foreground/[0.08] px-2 even:border-x sm:px-7"
                       >
-                        <div className="flex items-center gap-2 text-xs font-medium text-[#646079] dark:text-[#c8c4da] sm:text-[13px]">
+                        <div className="flex items-center gap-2 text-xs font-medium text-muted-foreground sm:text-[13px]">
                           <Icon className="hidden size-4 opacity-80 sm:block" />
                           {label}
                         </div>
@@ -352,32 +308,33 @@ export default function NewslettersPage() {
             )}
             {data && screen.view === "details" && (
               <Details
-                key={screen.id}
+                key={screen.id + ":" + (screen.review?.revision ?? "")}
                 data={data}
                 id={screen.id}
                 review={screen.review}
-                edit={() => setScreen({ view: "editor", id: screen.id })}
+                edit={(draft) => setComposer({ mailboxId: data.mailboxId, draft })}
                 back={() => {
                   if (offset && data.campaigns.length === 1) setOffset(offset - 25);
                   back();
                 }}
               />
             )}
-            {data && screen.view === "editor" && hasGroups && (!editId || draft.data) && (
-              <Editor
-                data={data}
-                draft={editId ? draft.data : undefined}
-                initialList={selected?.id ?? data.lists[0].id}
-                onDirty={setDirty}
-                onSave={(id, review) => {
-                  setOffset(0);
-                  setScreen({ view: "details", id, review });
-                }}
-              />
-            )}
-            {editId && draft.error && <Notice>{draft.error.message}</Notice>}
           </div>
         </div>
+        {data && composer?.mailboxId === data.mailboxId && (
+          <Editor
+            key={data.mailboxId}
+            data={data}
+            draft={composer.draft}
+            initialList={selected?.id ?? data.lists[0]?.id ?? ""}
+            close={() => setComposer(undefined)}
+            onSave={(id, review) => {
+              setComposer(undefined);
+              setOffset(0);
+              setScreen({ view: "details", id, review });
+            }}
+          />
+        )}
         {newList && data && (
           <AudienceDialog
             key={data.mailboxId}

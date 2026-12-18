@@ -11,7 +11,8 @@ import { useQueryClient } from "@tanstack/react-query";
 import {
   AlertCircle,
   Check,
-  ChevronsUpDown,
+  ChevronDown,
+  FolderClosed,
   Users,
   ChevronLeft,
   ChevronRight,
@@ -77,23 +78,18 @@ export function Notice({ children }: { children: React.ReactNode }) {
 }
 
 const badges = {
-  scheduled: [Clock, "Scheduled", "bg-blue-500/10 text-blue-700 dark:text-blue-300"],
-  sending: [Send, "Sending", "bg-violet-500/10 text-violet-700 dark:text-violet-300"],
-  paused: [Pause, "Paused", "bg-amber-500/10 text-amber-800 dark:text-amber-300"],
-  draft: [FileText, "Draft", "bg-foreground/5 text-muted-foreground"],
-  completed: [Check, "Completed", "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"],
-  cancelled: [X, "Cancelled", "bg-foreground/5 text-muted-foreground"],
+  scheduled: [Clock, "Scheduled"],
+  sending: [Send, "Sending"],
+  paused: [Pause, "Paused"],
+  draft: [FileText, "Draft"],
+  completed: [Check, "Completed"],
+  cancelled: [X, "Cancelled"],
 } as const;
 export function Status({ state }: { state: Campaign["state"] }) {
-  const [Icon, label, color] = badges[state];
+  const [Icon, label] = badges[state];
   return (
-    <span
-      className={cn(
-        "inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium",
-        color,
-      )}
-    >
-      <Icon className="size-3.5" />
+    <span className="inline-flex items-center gap-2 text-[13px] text-foreground/80">
+      <Icon className="size-4 text-muted-foreground" aria-hidden="true" />
       {label}
     </span>
   );
@@ -134,25 +130,8 @@ export function Paging({
   );
 }
 
-const colors = [
-  "bg-indigo-500/10 text-indigo-700 dark:text-indigo-300",
-  "bg-teal-500/10 text-teal-800 dark:text-teal-300",
-  "bg-orange-500/10 text-orange-800 dark:text-orange-300",
-  "bg-sky-500/10 text-sky-800 dark:text-sky-300",
-  "bg-rose-500/10 text-rose-700 dark:text-rose-300",
-  "bg-violet-500/10 text-violet-800 dark:text-violet-300",
-];
-export function tint(name: string) {
-  const hash = Array.from(name).reduce((n, c) => (n * 31 + c.charCodeAt(0)) >>> 0, 0);
-  return colors[hash % colors.length];
-}
-
-export function GroupDot({ name }: { name: string }) {
-  return (
-    <span className={cn("grid size-5 shrink-0 place-items-center rounded-md", tint(name))}>
-      <span className="size-2 rounded-full bg-current opacity-80" />
-    </span>
-  );
+export function GroupIcon() {
+  return <FolderClosed className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />;
 }
 
 export function ListPicker({
@@ -160,11 +139,13 @@ export function ListPicker({
   value,
   onChange,
   all,
+  inline,
 }: {
   lists: Audience[];
   value: string;
   onChange: (value: string) => void;
   all?: number;
+  inline?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const options =
@@ -177,22 +158,22 @@ export function ListPicker({
           type="button"
           aria-label={"Subscriber group, " + (selected?.name ?? "Choose group")}
           className={cn(
-            field,
-            "flex items-center gap-2.5 font-medium shadow-sm shadow-black/[0.02] hover:bg-foreground/[0.03] data-[state=open]:border-foreground/30",
+            "flex min-w-0 items-center gap-2.5 font-medium hover:bg-foreground/[0.04] data-[state=open]:border-foreground/30",
+            inline ? "max-w-full rounded-full border px-2.5 py-1 text-sm" : field,
           )}
         >
           {selected?.id ? (
-            <GroupDot name={selected.name} />
+            <GroupIcon />
           ) : (
             <Users className="size-4 shrink-0 text-muted-foreground" />
           )}
           <span className="truncate">{selected?.name ?? "Choose group"}</span>
           {selected && (
-            <span className="rounded-md bg-foreground/5 px-1.5 py-0.5 text-[11px] tabular-nums text-muted-foreground">
+            <span className="text-xs tabular-nums text-muted-foreground">
               {format(selected.active)}
             </span>
           )}
-          <ChevronsUpDown className="ml-auto size-4 shrink-0 text-muted-foreground" />
+          <ChevronDown className="ml-auto size-4 shrink-0 text-muted-foreground" />
         </button>
       </PopoverTrigger>
       <PopoverContent
@@ -217,7 +198,7 @@ export function ListPicker({
                   setOpen(false);
                 }}
               >
-                {l.id ? <GroupDot name={l.name} /> : <Users className="mx-0.5" />}
+                {l.id ? <GroupIcon /> : <Users className="mx-0.5" />}
                 <span className="min-w-0 flex-1 break-words">{l.name}</span>
                 <span className="text-xs tabular-nums text-muted-foreground">
                   {format(l.active)} active

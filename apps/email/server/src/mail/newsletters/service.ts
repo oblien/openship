@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { load } from "cheerio";
 import { TRPCError } from "@trpc/server";
 import {
   and,
@@ -15,7 +16,11 @@ import {
 import { z } from "zod";
 import { db, schema, type DB } from "../../db";
 import { decryptSecret, encryptSecret, newsletterDigest } from "../../lib/crypto";
-import type { NewsletterContent } from "../../lib/newsletter-content";
+import {
+  newsletterButtonUrl,
+  newsletterMarkup,
+  type NewsletterContent,
+} from "../../lib/newsletter-content";
 import { mailboxCredentials, mailboxId, type MailboxCredentials } from "../identity";
 import { mailboxFromAddress, mailboxSender } from "../messages";
 import { scheduledTime } from "../outbox";
@@ -64,18 +69,14 @@ export const saveInput = z.object({
   existing: version.optional(),
   listId: id,
   subject: line(160),
-  body: z.string().trim().min(1).max(25_000),
+  body: z.union([z.string().trim().min(1).max(25_000), z.object({ html: z.string().max(80_000) })]),
   button: z
     .object({
       label: line(60),
       url: z
         .string()
         .max(1500)
-        .regex(/^https:\/\//i)
-        .refine((value) => {
-          const url = URL.parse(value);
-          return !!url && !url.username && !url.password && !/[\s\\]/.test(value);
-        }, "Use an HTTPS link without credentials."),
+        .refine(newsletterButtonUrl, "Use an HTTPS link without credentials."),
     })
     .optional(),
 });
@@ -399,17 +400,33 @@ function checkVersion(campaign: Campaign, revision: number) {
     });
 }
 
+// Derive both alternatives from one message so readers of text-only email
+// get the same content as the HTML preview.
+function messageBody(value: z.output<typeof saveInput>["body"]) {
+  if (typeof value === "string") return { body: value };
+  const formatted = newsletterMarkup(value.html);
+  const document = load(formatted, null, false);
+  document("br").replaceWith("\n");
+  document("p,li,h1,h2,h3,blockquote,pre").append("\n");
+  const body = document.root().text().trim();
+  if (!body) throw invalid("Write a message before saving.");
+  if (body.length > 25_000 || formatted.length > 80_000)
+    throw invalid("Shorten your message to 25,000 characters or simplify the formatting.");
+  return { body, formatted };
+}
+
 export function saveDraft(
   mailbox: MailboxCredentials,
   { existing, listId, subject, body, button }: z.output<typeof saveInput>,
 ) {
   const owner = mailboxId(mailbox);
+  const content = JSON.stringify({ subject, ...messageBody(body), button });
   return db.transaction((tx) => {
     ownedList(tx, owner, listId);
     const id = existing?.id ?? randomUUID();
     const values = {
       listId,
-      content: encryptSecret(JSON.stringify({ subject, body, button }), "newsletter/content/" + id),
+      content: encryptSecret(content, "newsletter/content/" + id),
     };
     if (existing) {
       const { campaign } = ownedCampaign(tx, owner, id);

@@ -143,6 +143,59 @@ test("a swapped subscriber invalidates a review even if the count stays the same
   expect(details()).toMatchObject({ state: "draft", total: 0 });
 });
 
+test("rich drafts keep toolbar formatting and derive a matching text message for scheduled sends", async () => {
+  const { listId, saved, details } = draft();
+  const subject = "Weekly news";
+  const html =
+    '<h2 onclick="bad()">Launch</h2><p style="color:red">Hello <strong>Ada</strong> &amp; Ben<br>Today.</p>' +
+    '<svg><script>bad()</script></svg><img src="https://other.example/tracker">' +
+    '<a href="https://other.example/link">Details</a>';
+  const edited = saveDraft(
+    mailbox,
+    saveInput.parse({ existing: saved, listId, subject, body: { html } }),
+  );
+  const message = details();
+  expect(message.body).toBe("Launch\nHello Ada & Ben\nToday.\nDetails");
+  expect(message.formatted).toBe(
+    "<h2>Launch</h2><p>Hello <strong>Ada</strong> &amp; Ben<br />Today.</p>Details",
+  );
+  changeCampaign(
+    mailbox,
+    {
+      ...edited,
+      action: "send",
+      expectedAudience: { active: 2, unsubscribed: 0 },
+    },
+    origin,
+  );
+  const at = details().scheduledAt!;
+  await runNewsletterPass(at - 1);
+  expect(mock.api).not.toHaveBeenCalled();
+  await runNewsletterPass(at);
+  const sent = JSON.parse(String(mock.api.mock.calls[0][1]?.body));
+  expect(sent.html).toContain(message.formatted);
+  expect(sent.html).not.toContain("other.example");
+  expect(sent.html).toContain(sent.unsubscribeUrl);
+  expect(sent.text).toContain(message.body);
+  expect(sent.text).toContain(sent.unsubscribeUrl);
+  expect(mock.native).not.toHaveBeenCalled();
+});
+
+test("rich drafts reject invisible and oversized content, and preserve literal plain text", () => {
+  const { listId, saved, details } = draft();
+  for (const html of [
+    "<p><br></p>",
+    '<img src="https://other.example/empty">',
+    "<p>" + "x".repeat(25_001) + "</p>",
+  ]) {
+    expect(() =>
+      saveDraft(mailbox, { existing: saved, listId, subject: "Empty", body: { html } }),
+    ).toThrow();
+  }
+  expect(details().body).toBe("News <script>bad()</script>");
+  expect(details().formatted).toBeUndefined();
+});
+
 test("disabling the relay after scheduling stops delivery even if SMTP is available", async () => {
   const { send, details } = draft();
   send();

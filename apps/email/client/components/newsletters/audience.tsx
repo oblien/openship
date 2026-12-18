@@ -10,12 +10,11 @@ import {
   dateText,
   field,
   format,
-  GroupDot,
+  GroupIcon,
   ListPicker,
   muted,
   Notice,
   Paging,
-  tint,
   useRefresh,
   type Audience,
   type Overview,
@@ -33,10 +32,7 @@ function Initials({ email }: { email: string }) {
   return (
     <span
       aria-hidden="true"
-      className={cn(
-        "grid size-9 shrink-0 place-items-center rounded-full text-[12px] font-medium uppercase",
-        tint(email),
-      )}
+      className="grid size-9 shrink-0 place-items-center rounded-full bg-foreground/5 text-[12px] font-medium uppercase text-muted-foreground"
     >
       {parts
         .slice(0, 2)
@@ -189,7 +185,7 @@ export function AudienceDialog({
                   <div className="max-h-52 divide-y divide-border/50 overflow-auto rounded-2xl border border-border/60 px-3">
                     {person.memberships.map((m) => (
                       <div key={m.id} className="flex items-center gap-2 py-3 text-[13px]">
-                        <GroupDot name={m.name} />
+                        <GroupIcon />
                         <span className="flex-1 break-words">{m.name}</span>
                         {m.leftAt !== null ? (
                           <span className="text-xs text-muted-foreground">Unsubscribed</span>
@@ -225,7 +221,7 @@ export function AudienceDialog({
                     ) : (
                       group && (
                         <p className="flex items-center gap-2 rounded-xl bg-foreground/[0.04] p-3 text-[13px]">
-                          <GroupDot name={group.name} />
+                          <GroupIcon />
                           {group.name}
                         </p>
                       )
@@ -342,10 +338,7 @@ function SubscriberRow({
         {groups.slice(0, 2).map((m) => (
           <span
             key={m.id}
-            className={cn(
-              "max-w-full truncate rounded-lg px-2.5 py-1 text-xs font-medium",
-              tint(m.name),
-            )}
+            className="max-w-full truncate rounded-md bg-foreground/5 px-2 py-1 text-xs text-foreground/80"
             title={m.name}
           >
             {m.name}
@@ -357,9 +350,6 @@ function SubscriberRow({
         {!groups.length && <span className="text-xs text-muted-foreground">No active groups</span>}
       </span>
       <span className="hidden items-center gap-2 text-xs lg:flex">
-        <span
-          className={cn("size-1.5 rounded-full", active ? "bg-emerald-500" : "bg-foreground/25")}
-        />
         {active ? "Active" : "Unsubscribed"}
       </span>
       <span className="hidden text-xs tabular-nums text-muted-foreground lg:block">
