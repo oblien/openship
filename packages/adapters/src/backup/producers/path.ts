@@ -174,6 +174,20 @@ function replacementCommand(path: string, codec: DumpCodec, artifact: ArtifactRe
       { left: "folder archive read", right: "folder archive validation" },
     ),
     'test -s "$stage/entries" || { echo "Empty folder archive" >&2; exit 91; }',
+    // Excluding every file still leaves a tar whose listing is only "." or "./".
+    // That archive is readable. Clearing before extract would delete the live
+    // folder and then write nothing back. Refuse first. An empty subdirectory
+    // or a dotfile is a real member and must still replace.
+    [
+      "root_only=1",
+      'while IFS= read -r entry || [ -n "$entry" ]; do',
+      '  case "$entry" in',
+      '    ""|.|./|./.|././) ;;',
+      "    *) root_only=0; break ;;",
+      "  esac",
+      'done < "$stage/entries"',
+      '[ "$root_only" = 0 ] || { echo "openship: folder archive lists only the directory root. Refusing to clear the live folder; your data is untouched." >&2; exit 91; }',
+    ].join("\n"),
     `mkdir -p ${q} || exit 91`,
     // Check the directory itself too: find can succeed even when a child
     // removal fails. Extracting over leftovers would silently merge two states.
