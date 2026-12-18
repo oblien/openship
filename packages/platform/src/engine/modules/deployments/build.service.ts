@@ -92,8 +92,7 @@ import {
   resolveComposeReviewedRevision,
 } from "./compose-review";
 import { ComposeConfigurationError } from "./compose-configuration-error";
-import { homedir } from "node:os";
-import { join as joinPath } from "node:path";
+import { publishRoot } from "../../../publish-store";
 import { admitPublish, verifyPublish, type PublishedApp } from "../../../dotnet-publish";
 import { getFolderSession } from "../projects/folder/session-store";
 import {
@@ -1531,10 +1530,15 @@ export async function createQueuedDeployment(opts: Parameters<typeof createQueue
   // neither ordering can replace the same container concurrently.
   // Submission only changes DB state; the worker owns shared host admission.
   return withProjectStateLock(opts.projectId, async () => {
-    if (!opts.newPublish) return createQueuedDeploymentUnlocked(opts);
+    // A retention sweep can win the lock after replay preflight.
+    if (!opts.newPublish) {
+      if (opts.meta.publishedApp && !opts.meta.handoverAppImage)
+        await verifyPublish(opts.meta.localPath!, opts.meta.publishedApp);
+      return createQueuedDeploymentUnlocked(opts);
+    }
     const id = opts.routingDnsPlan?.deploymentId ?? generateId("dep");
     return admitPublish({
-      root: process.env.OPENSHIP_DATA_DIR ?? joinPath(homedir(), ".openship"),
+      root: publishRoot(),
       projectId: opts.projectId,
       staging: opts.newPublish.staging,
       app: opts.newPublish.app,

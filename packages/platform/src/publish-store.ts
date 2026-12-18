@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
-import { lstat, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readFile, readdir, rm, rmdir, unlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 
 export function publishRoot() {
   return process.env.OPENSHIP_DATA_DIR ?? join(homedir(), ".openship");
@@ -64,7 +64,7 @@ export async function reclaimPublishes(root: string, id: string, references: rea
     if (!ref.localPath) continue;
     const path = resolve(ref.localPath);
     if (ref.publishedApp) {
-      const name = path.slice(bucket.length + 1).split("/")[0]!;
+      const name = basename(dirname(path));
       if (!release.test(name) || !name.startsWith(ref.publishedApp.digest + "-") ||
           path !== join(bucket, name, "context")) return 0;
     }
@@ -91,4 +91,17 @@ export async function publishOwners(root: string) {
     if (id && key(id) === item.name) ids.push(id);
   }
   return ids;
+}
+
+/** Only a confirmed hard deletion can retire the ownership marker. Never
+ * recursively remove a bucket that contains unrecognized files. */
+export async function retirePublishBucket(root: string, id: string) {
+  const bucket = await publishBucket(root, id);
+  if (!bucket) return;
+  await reclaimPublishes(root, id, []);
+  const remaining = await readdir(bucket);
+  if (remaining.length === 1 && remaining[0] === ".project") {
+    await unlink(join(bucket, ".project"));
+    await rmdir(bucket);
+  }
 }
