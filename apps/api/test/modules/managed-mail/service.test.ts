@@ -751,6 +751,23 @@ it("preserves signed list links on retry and exposes the same safe receipt to th
   expect(h.mail.tenants.updatePolicy).not.toHaveBeenCalledWith(namespace, expect.objectContaining({ marketing: expect.anything() }));
 });
 
+it.each([
+  ["mail_throttled", 1, "1"], ["rate_limit", 5, "5"], ["OBLIEN_RATE_LIMITED", 8, "8"],
+  ["mail_throttled", -1, null], ["mail_throttled", 86401, null], ["mail_quota_exhausted", 5, null],
+] as const)("preserves throttling timing and keeps quota exhaustion distinct (%s, %i)", async (code, seconds, expected) => {
+  const { submit } = await fileSender();
+  h.mail.messages.send.mockRejectedValueOnce(new OblienError("private", 429, code, {
+    retryAfterSeconds: seconds, scope: "private",
+  }));
+  const response = await submit(newsletter);
+  expect(response.status).toBe(429);
+  expect(response.headers.get("Retry-After")).toBe(expected);
+  const body = await response.json();
+  expect(body.code).toBe(code === "mail_quota_exhausted" ? code : "mail_throttled");
+  expect(JSON.stringify(body)).not.toContain("private");
+  expect(h.mail.messages.send).toHaveBeenCalledTimes(1);
+});
+
 it("rejects unsafe list mail before submission and never permits arbitrary headers or policy changes", async () => {
   const { submit } = await fileSender();
   for (const invalid of [
@@ -3013,7 +3030,11 @@ it.each(["cloud", "linked"])("isolates Shared and Dedicated in one namespace thr
     idempotencyKey: "all-reports", attachments: [file(2), file(2), file(1)],
   });
   expect(sendFiles.status).toBe(202);
-  expect(await (await control(owner, "/sending/usage" + business)).json()).toMatchObject({ reservedPeriod: 53, reserved24h: 3 });
+  const marketing = { paused: true, maxPerSecond: 2, reservedPercent: 20 };
+  h.mail.tenants.getPolicy.mockResolvedValueOnce({ revision: 4, burst: 10, marketing });
+  expect(await (await control(owner, "/sending/usage" + business)).json()).toMatchObject({
+    reservedPeriod: 53, reserved24h: 3, policy: { burst: 10, marketing },
+  });
   expect(await (await control(owner, "/sending/usage" + shared)).json()).toMatchObject({ reservedPeriod: 3 });
   h.grants = JSON.stringify({ [org]: [{ plan: "business", dedicated: true, until }] });
   expect((await submit(sharedKey.key, "shared.test", "expired-plan")).status).toBe(403);

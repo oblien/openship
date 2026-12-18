@@ -70,6 +70,21 @@ describe("Oblien SDK transport", () => {
     }, { idempotencyKey: "same-message" })).rejects.toThrow();
     expect(fetcher).toHaveBeenCalledTimes(1);
   });
+  it.each([
+    [2, undefined, 2], [1, "7", 7], [-5, undefined, undefined], [2.5, undefined, undefined],
+    ["1", undefined, undefined], [86_401, undefined, undefined],
+  ] as const)("keeps only a valid mail retry delay (%s, %s)", async (retryAfter, header, expected) => {
+    const fetcher = vi.fn(async () => Response.json({
+      code: "mail_throttled", details: { retryAfter, scope: "private" },
+    }, { status: 429, headers: header ? { "Retry-After": header } : undefined }));
+    vi.stubGlobal("fetch", fetcher);
+    const error = await new Oblien({ token: "test" }).mail.messages.send("tenant-a", {
+      from: "news@example.org", to: ["user@example.org"], subject: "Test", text: "Message",
+    }, { idempotencyKey: "same-message" }).catch(error => error);
+    expect(error.code).toBe("mail_throttled");
+    expect(error.details).toEqual(expected ? { retryAfterSeconds: expected } : undefined);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
   it("stops during backoff when the caller aborts", async () => {
     const controller = new AbortController();
     const fetcher = vi.fn(async () => {

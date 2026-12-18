@@ -129,7 +129,19 @@ export function createManagedMailApi(serviceId?: string) {
     recipientPack: (id: string) =>
       api.get<{ state: string; granted: number; month: string | null }>(scoped("mail/sending/recipient-packs/" + encodeURIComponent(id))),
     usage: () =>
-      api.get<{ usedPeriod: number; reservedPeriod: number; policy: { period: number }; recipientPacks?: MailPricing["recipientPacks"] }>(
+      api.get<{
+        usedPeriod: number;
+        reservedPeriod: number;
+        used24h: number;
+        reserved24h: number;
+        policy: {
+          period: number;
+          daily: number;
+          burst: number;
+          marketing?: { maxPerSecond: number; paused: boolean; reservedPercent: number };
+        };
+        recipientPacks?: MailPricing["recipientPacks"];
+      }>(
         scoped("mail/sending/usage"),
       ),
     identityUsage: (kind: SendingIdentityKind) =>
