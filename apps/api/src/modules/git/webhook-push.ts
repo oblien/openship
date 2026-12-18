@@ -11,7 +11,7 @@ import type { GitRepository } from "@repo/platform/engine/modules/git/types";
 import { cloudFetchAsOrgOwner } from "@repo/platform/engine/lib/cloud/transport";
 import { fetchOrgCloudProjects } from "@repo/platform/engine/lib/cloud/projects";
 import { type GitRepositoryRef, matchesProjectRepository, safeErrorMessage } from "@repo/core";
-import { routeServicesByChanges, type ChangedFilesResult } from "@repo/platform/engine/modules/git/changed-files";
+import { classifyChangedFiles, routeServicesByChanges, type ChangedFilesResult } from "@repo/platform/engine/modules/git/changed-files";
 import { resolveProjectChangeImpact } from "@repo/platform/engine/modules/git/project-change-impact";
 import { webhookActorCtx } from "./webhook-shared";
 import { resolveOrgOwner } from "@repo/platform/engine/lib/org-actor";
@@ -108,8 +108,8 @@ async function deployProjectFromPush(
 
   let forceAll = extracted.forceAll;
   let routingReason = extracted.reason;
-  const changedPathsTruncated = extracted.truncated ?? false;
-  const changedPaths = Array.from(extracted.files);
+  let changedPathsTruncated = extracted.truncated ?? false;
+  let changedPaths = Array.from(extracted.files);
   if (changedPathsTruncated) {
     // Full changed set unknown → deploy everything; under-deploy would ship stale code.
     forceAll = true;
@@ -131,29 +131,61 @@ async function deployProjectFromPush(
     routingReason = routingReason ?? "force-deploy-next";
   }
 
+  // The latest push can miss files from a failed deploy since the active
+  // release. Service targets, global inputs, and changedPaths follow that
+  // diff when the comparison is complete. A missing or partial comparison
+  // cannot prove a subset. The first release has no baseline and keeps the
+  // push diff.
+  const active = p.activeDeploymentId ? await repos.deployment.findById(p.activeDeploymentId) : null;
+  const baselineSha = active?.projectId === p.id && active.commitSha ? active.commitSha : null;
+  const deployed = baselineSha && input.commitSha
+    ? await repository.compare(baselineSha, input.commitSha)
+        .catch((error) => { observeCaughtError(error, "api/modules/git/webhook-push"); return null; })
+    : null;
+  const deployedKnown = Boolean(deployed && !deployed.truncated);
+
   if (!forceAll) {
-    // Compare with the deployed release, not just this push's before SHA: a
-    // previous failed deployment may contain app changes still waiting to ship.
-    const active = p.activeDeploymentId ? await repos.deployment.findById(p.activeDeploymentId) : null;
-    const compare = active?.projectId === p.id && active.commitSha && input.commitSha
-      ? await repository.compare(active.commitSha, input.commitSha)
-          .catch(error => { observeCaughtError(error, "api/modules/git/webhook-push"); return null; })
-      : null;
-    const impact = compare && !compare.truncated
-      ? await resolveProjectChangeImpact(actor, p, compare.files, input.commitSha)
+    const impact = deployedKnown && deployed
+      ? await resolveProjectChangeImpact(actor, p, deployed.files, input.commitSha)
       : { affected: true, reason: active ? "unknown-deployed-diff" : "first-deployment" };
     changeReason = impact.reason;
     console.log(`[Git Webhook] project ${p.id}: ${impact.affected ? "deploying" : "skipping"} (${impact.reason}).`);
     if (!impact.affected) return { skipped: true as const, projectId: p.id, reason: impact.reason };
+
+    if (active && !deployedKnown && routableServices.length > 0) {
+      // No service subset is safe when an earlier release may still be outstanding.
+      forceAll = true;
+      routingReason = routingReason ?? (deployed?.truncated ? "changed-files-truncated" : "unknown-deployed-diff");
+    } else if (deployedKnown && deployed) {
+      const global = classifyChangedFiles(deployed.files, {
+        isMonorepo: p.framework === "monorepo" || routableServices.length > 0,
+        monorepoSharedPaths: p.monorepoSharedPaths,
+      });
+      // Root config and configured shared paths rebuild every service. A Turbo
+      // global input sits outside service roots, so path routing would skip it.
+      if (global.forceAll || (impact.reason === "turbo-global-input" && routableServices.length > 0)) {
+        forceAll = true;
+        routingReason = routingReason ?? global.reason ?? "turbo-global-input";
+      }
+    }
+  }
+
+  if (active && deployedKnown && deployed) {
+    changedPaths = [...deployed.files];
+    changedPathsTruncated = false;
+  } else if (active && routableServices.length > 0) {
+    // Keep the push list from standing in for an unknown outstanding set.
+    changedPaths = [];
+    changedPathsTruncated = true;
   }
 
   if (!forceAll && routableServices.length > 0) {
-    const routed = routeServicesByChanges(routableServices, extracted.files);
+    const routed = routeServicesByChanges(routableServices, changedPaths);
     if (routed.mode === "skip") {
       // No services affected → skip the deploy entirely. (mode "all" can't
       // occur here since routableServices.length > 0.)
       console.log(
-        `[Git Webhook] ${input.repository.namespace}/${input.repository.name}#${input.branch} project ${p.id}: no services affected by ${extracted.files.size} changed file(s) — skipping deploy.`,
+        `[Git Webhook] ${input.repository.namespace}/${input.repository.name}#${input.branch} project ${p.id}: no services affected by ${changedPaths.length} changed file(s). Skipping deploy.`,
       );
       return { skipped: true as const, projectId: p.id };
     }
