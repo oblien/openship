@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, setSystemTime, spyOn, test } from "bun:test";
+import { Database } from "bun:sqlite";
 import { Hono } from "hono";
 import { buildContext } from "../src/ctx";
 import { newslettersRouter } from "../src/trpc/routes/newsletters";
@@ -586,6 +587,21 @@ test("a directory import rolls back at the limit while an existing contact can s
   ).toBe(1);
   expect(overview(mailbox, { offset: 0 }).directory.active).toBe(2);
   expect(audience(other, 2)).toBeTruthy();
+});
+
+test("a prolonged competing write leaves the draft intact and returns a retryable conflict", () => {
+  const { send, details } = draft();
+  const otherConnection = new Database(env.SQLITE_PATH);
+  try {
+    otherConnection.exec("BEGIN IMMEDIATE");
+    expect(send).toThrow(/queue is busy/);
+    expect(details()).toMatchObject({ state: "draft", total: 0 });
+  } finally {
+    otherConnection.exec("ROLLBACK");
+    otherConnection.close();
+  }
+  send();
+  expect(details()).toMatchObject({ state: "scheduled", total: 2 });
 });
 
 test("scheduled and paused campaigns hold workspace capacity atomically, without exposing sibling queues", async () => {

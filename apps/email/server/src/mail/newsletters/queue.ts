@@ -1,3 +1,4 @@
+import { SQLiteError } from "bun:sqlite";
 import { TRPCError } from "@trpc/server";
 import { and, count, eq, exists, gt, inArray, lte, max, min, sql, type SQL } from "drizzle-orm";
 import { db, schema, type DB } from "../../db";
@@ -10,6 +11,22 @@ const {
   newsletterDelivery: deliveries,
   newsletterPacing: pacing,
 } = schema;
+
+// Take the write lock before reading membership, capacity or a worker lease.
+// With a deferred transaction a competing writer can invalidate that snapshot.
+type Writer = Pick<DB, "select" | "insert" | "update" | "delete" | "run">;
+export function newsletterWrite<T>(write: (tx: Writer) => T): T {
+  try {
+    return db.transaction(write, { behavior: "immediate" });
+  } catch (error) {
+    if (error instanceof SQLiteError && error.code === "SQLITE_BUSY")
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: "The newsletter queue is busy. Try again in a moment.",
+      });
+    throw error;
+  }
+}
 
 // Keep a fifth of the managed mailbox rate available for regular mail.
 const perMinute = Math.floor(mailboxSendsPerMinute * 0.8);

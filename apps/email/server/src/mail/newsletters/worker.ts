@@ -13,7 +13,7 @@ import { unsubscribeUrl } from "../../routes/newsletter-unsubscribe";
 import { mailboxAuth, mailboxId, type MailboxCredentials } from "../identity";
 import { relayWorkspace } from "../sending-settings";
 import { campaignContent, contactEmail } from "./service";
-import { activeCampaign, inQueue, retryTime, sendInterval } from "./queue";
+import { activeCampaign, inQueue, newsletterWrite, retryTime, sendInterval } from "./queue";
 
 const {
   newsletterList: lists,
@@ -50,88 +50,84 @@ const completed = (now: number) => ({
 
 // One message per claim. Slow or throttled senders leave other mailboxes free to progress.
 function claim(now: number) {
-  return db.transaction(
-    (tx) => {
-      const row = tx
-        .select({ campaign: campaigns, list: lists })
-        .from(campaigns)
-        .innerJoin(lists, eq(lists.id, campaigns.listId))
-        .leftJoin(pacing, eq(pacing.owner, lists.owner))
-        .where(
-          and(
-            inQueue(now),
-            lte(campaigns.nextAt, now),
-            or(isNull(pacing.nextAt), lte(pacing.nextAt, now)),
-            sql`not exists (
+  return newsletterWrite((tx) => {
+    const row = tx
+      .select({ campaign: campaigns, list: lists })
+      .from(campaigns)
+      .innerJoin(lists, eq(lists.id, campaigns.listId))
+      .leftJoin(pacing, eq(pacing.owner, lists.owner))
+      .where(
+        and(
+          inQueue(now),
+          lte(campaigns.nextAt, now),
+          or(isNull(pacing.nextAt), lte(pacing.nextAt, now)),
+          sql`not exists (
               select 1 from newsletter_pacing hold
               where hold.owner = ${campaigns.workspace} and hold.next_at > ${now}
             )`,
-            // Reserve at most one of the shared worker slots per mailbox.
-            sql`not exists (
+          // Reserve at most one of the shared worker slots per mailbox.
+          sql`not exists (
             select 1 from newsletter_campaign busy
             join newsletter_list audience on audience.id = busy.list_id
             where audience.owner = ${lists.owner} and busy.lease is not null and busy.next_at > ${now}
           )`,
-          ),
-        )
-        // Oldest available mailbox first. Within it only the campaign that
-        // just took a turn moves to the back, even for identical schedules.
-        .orderBy(
-          asc(sql`max(coalesce(${pacing.nextAt}, 0), ${campaigns.nextAt})`),
-          asc(campaigns.nextAt),
-          asc(campaigns.createdAt),
-          asc(campaigns.id),
-        )
-        .limit(1)
-        .get();
-      if (!row) return;
-      const { campaign, list } = row;
-      const id = campaign.id;
-      const next = tx
-        .select({ member: members, contact: contacts, delivery: deliveries })
-        .from(deliveries)
-        .innerJoin(members, eq(deliveries.memberId, members.id))
-        .innerJoin(contacts, eq(contacts.id, members.contactId))
-        .where(and(pendingFor(id), eq(members.listId, list.id), eq(contacts.owner, list.owner)))
-        .limit(1)
-        .get();
-      if (!next) {
-        tx.update(campaigns).set(completed(now)).where(eq(campaigns.id, id)).run();
-        return;
-      }
-      const target = and(eq(deliveries.campaignId, id), eq(deliveries.memberId, next.member.id));
-      // Inspect the next indexed row only. Rescanning every remaining subscriber
-      // for every submission makes large campaigns quadratic.
-      const expired =
-        next.delivery.updatedAt !== null && now - next.delivery.updatedAt > retryWindow;
-      if (next.member.leftAt !== null || expired) {
-        // Never replay an uncertain submission after the retry window.
-        tx.update(deliveries)
-          .set({
-            state: next.delivery.attempts ? "unconfirmed" : "skipped",
-            updatedAt: now,
-          })
-          .where(target)
-          .run();
-        tx.update(campaigns)
-          .set(hasPending(tx, id) ? { lease: null, nextAt: now } : completed(now))
-          .where(eq(campaigns.id, id))
-          .run();
-        return;
-      }
-      const lease = randomUUID();
-      tx.update(campaigns)
-        .set({ state: "sending", lease, nextAt: now + handoffLease })
-        .where(eq(campaigns.id, id))
-        .run();
+        ),
+      )
+      // Oldest available mailbox first. Within it only the campaign that
+      // just took a turn moves to the back, even for identical schedules.
+      .orderBy(
+        asc(sql`max(coalesce(${pacing.nextAt}, 0), ${campaigns.nextAt})`),
+        asc(campaigns.nextAt),
+        asc(campaigns.createdAt),
+        asc(campaigns.id),
+      )
+      .limit(1)
+      .get();
+    if (!row) return;
+    const { campaign, list } = row;
+    const id = campaign.id;
+    const next = tx
+      .select({ member: members, contact: contacts, delivery: deliveries })
+      .from(deliveries)
+      .innerJoin(members, eq(deliveries.memberId, members.id))
+      .innerJoin(contacts, eq(contacts.id, members.contactId))
+      .where(and(pendingFor(id), eq(members.listId, list.id), eq(contacts.owner, list.owner)))
+      .limit(1)
+      .get();
+    if (!next) {
+      tx.update(campaigns).set(completed(now)).where(eq(campaigns.id, id)).run();
+      return;
+    }
+    const target = and(eq(deliveries.campaignId, id), eq(deliveries.memberId, next.member.id));
+    // Inspect the next indexed row only. Rescanning every remaining subscriber
+    // for every submission makes large campaigns quadratic.
+    const expired = next.delivery.updatedAt !== null && now - next.delivery.updatedAt > retryWindow;
+    if (next.member.leftAt !== null || expired) {
+      // Never replay an uncertain submission after the retry window.
       tx.update(deliveries)
-        .set({ attempts: next.delivery.attempts + 1, updatedAt: next.delivery.updatedAt ?? now })
+        .set({
+          state: next.delivery.attempts ? "unconfirmed" : "skipped",
+          updatedAt: now,
+        })
         .where(target)
         .run();
-      return { ...row, ...next, target, lease };
-    },
-    { behavior: "immediate" },
-  );
+      tx.update(campaigns)
+        .set(hasPending(tx, id) ? { lease: null, nextAt: now } : completed(now))
+        .where(eq(campaigns.id, id))
+        .run();
+      return;
+    }
+    const lease = randomUUID();
+    tx.update(campaigns)
+      .set({ state: "sending", lease, nextAt: now + handoffLease })
+      .where(eq(campaigns.id, id))
+      .run();
+    tx.update(deliveries)
+      .set({ attempts: next.delivery.attempts + 1, updatedAt: next.delivery.updatedAt ?? now })
+      .where(target)
+      .run();
+    return { ...row, ...next, target, lease };
+  });
 }
 
 export async function runNewsletterPass(now = Date.now()) {
@@ -209,7 +205,7 @@ export async function runNewsletterPass(now = Date.now()) {
       issue = "Submission could not be confirmed. Check the connection before resuming.";
     else delay = 15_000 * (delivery.attempts + 1);
   }
-  db.transaction((tx) => {
+  newsletterWrite((tx) => {
     const current = tx.select({ state: campaigns.state }).from(campaigns).where(claimed).get();
     if (!current) return;
     // Persist one gate for this mailbox, including campaigns started or

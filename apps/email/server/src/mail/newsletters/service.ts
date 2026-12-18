@@ -26,7 +26,13 @@ import { mailboxCredentials, mailboxId, type MailboxCredentials } from "../ident
 import { mailboxFromAddress, mailboxSender } from "../messages";
 import { scheduledTime } from "../outbox";
 import { isPinnedImapHost, relayWorkspace, usesOpenShipRelay } from "../sending-settings";
-import { checkQueueCapacity, inQueue, queueStatus, recentSubmission } from "./queue";
+import {
+  checkQueueCapacity,
+  inQueue,
+  newsletterWrite,
+  queueStatus,
+  recentSubmission,
+} from "./queue";
 
 const {
   newsletterList: lists,
@@ -133,7 +139,7 @@ export function deliverySetup(mailbox: MailboxCredentials, origin?: string) {
 
 export function createList(mailbox: MailboxCredentials, { name }: z.output<typeof listInput>) {
   const owner = mailboxId(mailbox);
-  return db.transaction((tx) => {
+  return newsletterWrite((tx) => {
     if (tx.select({ n: count() }).from(lists).where(eq(lists.owner, owner)).get()!.n >= 100)
       throw invalid("This mailbox has reached 100 lists.");
     const result = tx
@@ -152,48 +158,44 @@ export function addMembers(
   { emails, listId }: z.output<typeof importInput>,
 ) {
   const owner = mailboxId(mailbox);
-  return db.transaction(
-    (tx) => {
-      ownedList(tx, owner, listId);
-      const joinedAt = Date.now();
-      const used = tx.select({ n: count() }).from(contacts).where(eq(contacts.owner, owner)).get()!
-        .n;
-      let total = used;
-      let added = 0;
-      for (const email of new Set(emails)) {
-        // A reimport cannot create a second membership or undo a previous unsubscribe.
-        const contactId = contactIdFor(owner, email);
-        const inserted = tx
-          .insert(contacts)
-          .values({
-            id: contactId,
-            owner,
-            address: encryptSecret(email, "newsletter/address/" + contactId),
-          })
-          .onConflictDoNothing()
-          .returning({ id: contacts.id })
-          .get();
-        if (inserted) {
-          total++;
-          if (total > env.NEWSLETTER_MAX_CONTACTS)
-            throw invalid(
-              "This import would exceed the mailbox subscriber limit. No contacts were added.",
-            );
-        }
-        if (
-          tx
-            .insert(members)
-            .values({ id: randomUUID(), contactId, listId, joinedAt })
-            .onConflictDoNothing()
-            .returning({ id: members.id })
-            .get()
-        )
-          added++;
+  return newsletterWrite((tx) => {
+    ownedList(tx, owner, listId);
+    const joinedAt = Date.now();
+    const used = tx.select({ n: count() }).from(contacts).where(eq(contacts.owner, owner)).get()!.n;
+    let total = used;
+    let added = 0;
+    for (const email of new Set(emails)) {
+      // A reimport cannot create a second membership or undo a previous unsubscribe.
+      const contactId = contactIdFor(owner, email);
+      const inserted = tx
+        .insert(contacts)
+        .values({
+          id: contactId,
+          owner,
+          address: encryptSecret(email, "newsletter/address/" + contactId),
+        })
+        .onConflictDoNothing()
+        .returning({ id: contacts.id })
+        .get();
+      if (inserted) {
+        total++;
+        if (total > env.NEWSLETTER_MAX_CONTACTS)
+          throw invalid(
+            "This import would exceed the mailbox subscriber limit. No contacts were added.",
+          );
       }
-      return { added, skipped: emails.length - added };
-    },
-    { behavior: "immediate" },
-  );
+      if (
+        tx
+          .insert(members)
+          .values({ id: randomUUID(), contactId, listId, joinedAt })
+          .onConflictDoNothing()
+          .returning({ id: members.id })
+          .get()
+      )
+        added++;
+    }
+    return { added, skipped: emails.length - added };
+  });
 }
 
 export function removeMember(
@@ -455,7 +457,7 @@ export function saveDraft(
 ) {
   const owner = mailboxId(mailbox);
   const content = JSON.stringify({ subject, ...messageBody(body), button });
-  return db.transaction((tx) => {
+  return newsletterWrite((tx) => {
     ownedList(tx, owner, listId);
     const id = existing?.id ?? randomUUID();
     const values = {
@@ -486,95 +488,92 @@ export function changeCampaign(
 ) {
   const { id, revision, action } = input;
   const owner = mailboxId(mailbox);
-  return db.transaction(
-    (tx) => {
-      const { campaign } = ownedCampaign(tx, owner, id);
-      checkVersion(campaign, revision);
-      const active = campaign.state === "sending" || campaign.state === "scheduled";
-      const update = (values: Partial<Campaign>) =>
-        tx
-          .update(campaigns)
-          .set({ ...values, revision: revision + 1 })
-          .where(eq(campaigns.id, id))
-          .run();
-      if (action === "discard" && campaign.state === "draft") {
-        tx.delete(campaigns).where(eq(campaigns.id, id)).run();
-        return;
-      }
-      if (
-        (action === "cancel" && (active || campaign.state === "paused")) ||
-        (action === "pause" && active)
-      ) {
-        const cancel = action === "cancel";
-        update({
-          state: cancel ? "cancelled" : "paused",
-          credentials: null,
-          issue: null,
-          finishedAt: cancel ? Date.now() : null,
-          nextAt: campaign.lease ? campaign.nextAt : null,
-        });
-        return;
-      }
-      if (
-        !(action === "send" && campaign.state === "draft") &&
-        !(action === "resume" && campaign.state === "paused")
-      )
-        throw invalid("This action is unavailable for the current campaign.");
-      const { issue } = deliverySetup(mailbox, origin);
-      if (issue) throw invalid(issue);
-      if (campaign.lease && (campaign.nextAt ?? 0) > Date.now())
-        throw invalid("A handoff is in progress. Try again shortly.");
-      if (campaign.origin && campaign.origin !== origin)
-        throw invalid("Resume from the original webmail address.");
-      const scheduledAt = scheduledTime(input.scheduledAt, 15_000);
-      const workspace = relayWorkspace(mailbox.email);
-      if (action === "resume" && workspace !== campaign.workspace)
-        throw invalid("The sending workspace changed. Create a new campaign.");
-      if (action === "send") {
-        // The immediate write lock protects membership and capacity until commit.
-        // Comparing both counts also catches an opt-out offset by a new subscriber.
-        const { total, left } = tx
-          .select({ total: count(), left: count(members.leftAt) })
-          .from(members)
-          .where(eq(members.listId, campaign.listId))
-          .get()!;
-        const activeCount = total - left;
-        if (
-          !activeCount ||
-          activeCount !== input.expectedAudience?.active ||
-          left !== input.expectedAudience.unsubscribed
-        )
-          throw invalid("The mailing list changed. Review the subscribers before sending.");
-        checkQueueCapacity(tx, owner, workspace, activeCount);
-        tx.run(sql`insert into newsletter_delivery (campaign_id, member_id)
-        select ${id}, id from newsletter_member where list_id = ${campaign.listId} and left_at is null`);
-      }
-      // Keep the approved sender stable across retries, even after a display name change.
-      const content =
-        action === "send"
-          ? encryptSecret(
-              JSON.stringify({
-                ...campaignContent(campaign),
-                from: mailboxFromAddress(mailbox),
-              }),
-              "newsletter/content/" + id,
-            )
-          : campaign.content;
+  return newsletterWrite((tx) => {
+    const { campaign } = ownedCampaign(tx, owner, id);
+    checkVersion(campaign, revision);
+    const active = campaign.state === "sending" || campaign.state === "scheduled";
+    const update = (values: Partial<Campaign>) =>
+      tx
+        .update(campaigns)
+        .set({ ...values, revision: revision + 1 })
+        .where(eq(campaigns.id, id))
+        .run();
+    if (action === "discard" && campaign.state === "draft") {
+      tx.delete(campaigns).where(eq(campaigns.id, id)).run();
+      return;
+    }
+    if (
+      (action === "cancel" && (active || campaign.state === "paused")) ||
+      (action === "pause" && active)
+    ) {
+      const cancel = action === "cancel";
       update({
-        state: "scheduled",
-        workspace,
-        scheduledAt,
-        nextAt: scheduledAt,
+        state: cancel ? "cancelled" : "paused",
+        credentials: null,
         issue: null,
-        origin,
-        lease: null,
-        content,
-        credentials: encryptSecret(
-          JSON.stringify(mailboxCredentials(mailbox)),
-          "newsletter/auth/" + id,
-        ),
+        finishedAt: cancel ? Date.now() : null,
+        nextAt: campaign.lease ? campaign.nextAt : null,
       });
-    },
-    { behavior: "immediate" },
-  );
+      return;
+    }
+    if (
+      !(action === "send" && campaign.state === "draft") &&
+      !(action === "resume" && campaign.state === "paused")
+    )
+      throw invalid("This action is unavailable for the current campaign.");
+    const { issue } = deliverySetup(mailbox, origin);
+    if (issue) throw invalid(issue);
+    if (campaign.lease && (campaign.nextAt ?? 0) > Date.now())
+      throw invalid("A handoff is in progress. Try again shortly.");
+    if (campaign.origin && campaign.origin !== origin)
+      throw invalid("Resume from the original webmail address.");
+    const scheduledAt = scheduledTime(input.scheduledAt, 15_000);
+    const workspace = relayWorkspace(mailbox.email);
+    if (action === "resume" && workspace !== campaign.workspace)
+      throw invalid("The sending workspace changed. Create a new campaign.");
+    if (action === "send") {
+      // The immediate write lock protects membership and capacity until commit.
+      // Comparing both counts also catches an opt-out offset by a new subscriber.
+      const { total, left } = tx
+        .select({ total: count(), left: count(members.leftAt) })
+        .from(members)
+        .where(eq(members.listId, campaign.listId))
+        .get()!;
+      const activeCount = total - left;
+      if (
+        !activeCount ||
+        activeCount !== input.expectedAudience?.active ||
+        left !== input.expectedAudience.unsubscribed
+      )
+        throw invalid("The mailing list changed. Review the subscribers before sending.");
+      checkQueueCapacity(tx, owner, workspace, activeCount);
+      tx.run(sql`insert into newsletter_delivery (campaign_id, member_id)
+        select ${id}, id from newsletter_member where list_id = ${campaign.listId} and left_at is null`);
+    }
+    // Keep the approved sender stable across retries, even after a display name change.
+    const content =
+      action === "send"
+        ? encryptSecret(
+            JSON.stringify({
+              ...campaignContent(campaign),
+              from: mailboxFromAddress(mailbox),
+            }),
+            "newsletter/content/" + id,
+          )
+        : campaign.content;
+    update({
+      state: "scheduled",
+      workspace,
+      scheduledAt,
+      nextAt: scheduledAt,
+      issue: null,
+      origin,
+      lease: null,
+      content,
+      credentials: encryptSecret(
+        JSON.stringify(mailboxCredentials(mailbox)),
+        "newsletter/auth/" + id,
+      ),
+    });
+  });
 }

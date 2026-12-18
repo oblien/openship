@@ -15,6 +15,9 @@ import { bootstrapSchema } from './bootstrap';
 mkdirSync(dirname(env.SQLITE_PATH), { recursive: true });
 
 const sqlite = new Database(env.SQLITE_PATH);
+// Let a short write finish during worker overlap on restart. Bun waits
+// synchronously, so bound the wait well below the worker's polling interval.
+sqlite.exec('PRAGMA busy_timeout = 250;');
 sqlite.exec('PRAGMA journal_mode = WAL;');
 sqlite.exec('PRAGMA foreign_keys = ON;');
 
