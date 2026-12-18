@@ -8,6 +8,18 @@ import "./agents.css";
 
 const examples = [
   {
+    id: "automate",
+    title: "Automate",
+    icon: "bolt",
+    prompt: "If a build fails, propose a fix.",
+    agent: "Claude Code",
+    logo: "claude-icon",
+    reply: "I found a broken import in the checkout page and opened a draft pull request.",
+    result: "Draft pull request",
+    resultIcon: "git-branch",
+    detail: "storefront · #48",
+  },
+  {
     id: "deploy",
     title: "Deploy",
     icon: "rocket",
@@ -30,18 +42,6 @@ const examples = [
     result: "Read-only",
     resultIcon: "lock",
     detail: "GET /health",
-  },
-  {
-    id: "automate",
-    title: "Automate",
-    icon: "bolt",
-    prompt: "If a build fails, propose a fix.",
-    agent: "Claude Code",
-    logo: "claude-icon",
-    reply: "I found a broken import in the checkout page and opened a draft pull request.",
-    result: "Draft pull request",
-    resultIcon: "git-branch",
-    detail: "storefront · #48",
   },
 ] as const;
 

@@ -5,8 +5,8 @@ import {
   Hero,
   Dashboard,
   HowItWorks,
-  Agents,
   DeploymentModels,
+  Agents,
   CompletePlatform,
   AppsShowcase,
   MailServer,
@@ -75,8 +75,8 @@ export default async function HomePage() {
         <Dashboard />
         <CompletePlatform />
         <HowItWorks />
-        <Agents />
         <DeploymentModels />
+        <Agents />
         <AppsShowcase />
         <MailServer />
         <Comparison />
