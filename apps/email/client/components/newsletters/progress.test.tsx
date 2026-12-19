@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { CampaignProgress, QueueRate, SubmissionPace, pendingCount, percentage } from "./progress";
+import { CampaignLimits, CampaignProgress, QueueRate, SubmissionPace, pendingCount, percentage } from "./progress";
 
 const counts = {
   total: 100,
@@ -12,6 +12,14 @@ const counts = {
 };
 
 describe("newsletter progress", () => {
+  test("uses the worker rate and explains what happens at each plan limit", () => {
+    const html = renderToStaticMarkup(<CampaignLimits perMinute={12} />);
+    expect(html).toContain("12 sends per minute");
+    expect(html).toContain("your mail plan");
+    expect(html).toContain("retry automatically");
+    expect(html).toContain("pause the campaign");
+  });
+
   test("counts final outcomes once and keeps unfinished recipients visible", () => {
     expect(pendingCount(counts)).toBe(33);
     const html = renderToStaticMarkup(

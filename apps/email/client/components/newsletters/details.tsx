@@ -1,5 +1,5 @@
 import { Analytics, type Result } from "./analytics";
-import { CampaignProgress, pendingCount, QueueRate, SubmissionPace } from "./progress";
+import { CampaignLimits, CampaignProgress, pendingCount, QueueRate, SubmissionPace } from "./progress";
 import { useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import {
@@ -327,9 +327,10 @@ export function Details({
                   </p>
                   <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
                     <CheckCircle2 className="size-4 shrink-0" />
-                    Marketing · One-click unsubscribe included
+                    One-click unsubscribe included
                   </p>
                 </div>
+                <CampaignLimits perMinute={data.queue.perMinute} />
                 <div className="flex gap-1 rounded-xl bg-foreground/[0.04] p-1">
                   {[false, true].map((value) => {
                     const Icon = value ? CalendarDays : Clock;

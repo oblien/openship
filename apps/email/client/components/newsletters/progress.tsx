@@ -96,6 +96,16 @@ export function SubmissionPace({ sample, remaining }: { sample: Pace; remaining:
   );
 }
 
+export function CampaignLimits({ perMinute }: Pick<Overview["queue"], "perMinute">) {
+  return (
+    <p className="text-[13px] leading-5 text-muted-foreground">
+      Campaigns share up to {format(perMinute)} sends per minute from this mailbox. Each recipient
+      counts toward your mail plan. We retry automatically at rate limits and pause the campaign
+      if your allowance runs out.
+    </p>
+  );
+}
+
 export function QueueRate({ queue }: { queue: Overview["queue"] }) {
   if (queue.retryAt && queue.campaigns) {
     const time = new Date(queue.retryAt);
