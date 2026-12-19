@@ -84,10 +84,6 @@ function sequenceLifecycle(work: () => Promise<void>): Promise<void> {
   return next;
 }
 let restart: (() => void) | undefined;
-const transports: Array<{ start(): Promise<void>; stop(): void | Promise<void> }> = [];
-export function registerControllerTransport(value: (typeof transports)[number]): void {
-  transports.push(value);
-}
 export function registerControllerRestart(value: () => void): void {
   restart = value;
 }
@@ -103,13 +99,11 @@ export function startController(): Promise<void> {
     if (!lifecycle) throw new Error("The controller is still starting. Try again shortly.");
     if (!(await controllerIsActive())) return;
     await lifecycle.start();
-    for (const transport of transports) await transport.start();
   });
 }
 export function stopController(): Promise<void> {
   return sequenceLifecycle(async () => {
     if (!lifecycle) throw new Error("The controller is still starting. Try again shortly.");
-    for (const transport of transports) await transport.stop();
     await lifecycle.stop();
   });
 }

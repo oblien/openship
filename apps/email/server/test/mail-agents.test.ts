@@ -558,6 +558,64 @@ describe("mail MCP transport", () => {
     expect(listJobs(alice).items).toHaveLength(0);
   });
 
+  it("limits newsletter access to the three read-only tools", async () => {
+    const editor = { ...alice, email: "editor@example.test" };
+    const reader = createGrant(editor, { name: "Inbox", scopes: ["mail:read", "mail:send-direct"], expiresInDays: 1 });
+    const { token } = createGrant(editor, {
+      name: "Newsletter reader",
+      scopes: ["mail:newsletters"],
+      expiresInDays: 1,
+    });
+    const { tools } = (await (await request(token, "tools/list")).json()).result;
+    const names = tools.map((tool: { name: string }) => tool.name).sort();
+    expect(names).toEqual([
+      "mail_get_newsletter",
+      "mail_list_newsletters",
+      "mail_list_subscribers",
+    ]);
+    for (const name of names)
+      expect((await call(reader.token, name)).content[0].text).toBe("Tool not granted.");
+    expect(result(await call(token, "mail_list_newsletters"))).toMatchObject({ lists: [], campaigns: [] });
+    expect((await call(token, "mail_send")).content[0].text).toBe("Tool not granted.");
+  });
+
+  it("rechecks hosted newsletter reads even while the MCP grant is valid", async () => {
+    const editor = { ...alice, email: "hosted-editor@example.test" };
+    const { token } = createGrant(editor, {
+      name: "Newsletter reader",
+      scopes: ["mail:newsletters"],
+      expiresInDays: 1,
+    });
+    const host = env.DEFAULT_IMAP_HOST;
+    const port = env.DEFAULT_IMAP_PORT;
+    expect(bindHostedSending("shared")).toBe(true);
+    const probe = spyOn(imap, "probeImap").mockResolvedValue(true);
+    try {
+      env.DEFAULT_IMAP_HOST = editor.imapHost;
+      env.DEFAULT_IMAP_PORT = editor.imapPort;
+      expect(result(await call(token, "mail_list_newsletters"))).toHaveProperty("campaigns");
+      probe.mockResolvedValue(false);
+      for (const name of ["mail_list_newsletters", "mail_list_subscribers", "mail_get_newsletter"]) {
+        const denied = await call(token, name, name === "mail_get_newsletter" ? { id: crypto.randomUUID() } : {});
+        expect(denied.isError).toBe(true);
+        expect(denied.content[0].text).toBe("Mailbox access is no longer valid.");
+      }
+      probe.mockRejectedValueOnce(new Error("private IMAP details")).mockResolvedValue(true);
+      const outage = await call(token, "mail_list_subscribers");
+      expect(outage.isError).toBe(true);
+      expect(outage.content[0].text).not.toContain("private IMAP details");
+      expect(result(await call(token, "mail_list_newsletters"))).toHaveProperty("campaigns");
+      env.DEFAULT_IMAP_HOST = "changed.example.test";
+      expect((await call(token, "mail_list_newsletters")).isError).toBe(true);
+      expect(probe).toHaveBeenCalledTimes(6);
+    } finally {
+      probe.mockRestore();
+      env.DEFAULT_IMAP_HOST = host;
+      env.DEFAULT_IMAP_PORT = port;
+      db.delete(schema.mailInstance).where(eq(schema.mailInstance.id, "hosted-sending-namespace")).run();
+    }
+  });
+
   it("queues direct sends once, binds identity, enforces the undo window and limits status to the issuing connection", async () => {
     const sender = createGrant(alice, {
       name: "Sender",

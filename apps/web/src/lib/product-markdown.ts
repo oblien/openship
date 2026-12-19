@@ -1,6 +1,22 @@
 import type { AppLocale } from "@repo/core/locale";
 import type { Copy } from "@/i18n/copy";
 import { localizedHref } from "@/i18n/routing";
+import {
+  AGENTS_TITLE,
+  AGENTS_SUMMARY,
+  AGENT_QUESTIONS,
+  AUTOMATIONS_INTRO,
+  AGENT_WORKFLOWS,
+  PROJECT_SETUP,
+  INCIDENT_EXAMPLES,
+  MCP_TITLE,
+  MCP_INTRO,
+  MCP_SETUP,
+  MCP_CLIENTS,
+  SPECIALISTS_TITLE,
+  SPECIALISTS_INTRO,
+  SPECIALISTS,
+} from "./agents";
 import { FEATURES, CATEGORY_ORDER, CATEGORY_BLURB, getFeature } from "./features";
 import {
   CLOUD_INTRO,
@@ -35,6 +51,7 @@ import { selfHostedComparisonMarkdown } from "./self-hosted-comparison-markdown"
 /** Explicit public pages only: this is never a filesystem or URL proxy. */
 export const PRODUCT_MARKDOWN_PATHS = [
   "/",
+  "/agents",
   "/cloud-providers",
   ...DEPLOYMENT_DESTINATIONS.map(({ id }) => providerPath(id)),
   "/features",
@@ -63,11 +80,55 @@ export function productMarkdown(path: string, copy: Copy, locale: AppLocale): st
       [
         introduction,
         link("Explore cloud providers", "/cloud-providers"),
+        link("AI agents & MCP", "/agents"),
         link("Platform features", "/features"),
         link("Pricing", "/pricing"),
         link("OpenShip documentation", "/docs"),
         `## ${copy("OpenShip at a glance")}`,
         questions(HOME_QUESTIONS),
+      ].join("\n\n") +
+      "\n"
+    );
+  }
+
+  if (path === "/agents") {
+    const workflow = (item: (typeof AGENT_WORKFLOWS)[number]) => {
+      const steps = item.steps
+        .map(({ task }) => copy(task).replace(/<\/?channel>/g, ""))
+        .join(" → ");
+      return `### ${copy(item.title)}\n\n${steps}\n\n${copy(item.finding)}`;
+    };
+    return (
+      heading(copy(AGENTS_TITLE)) +
+      [
+        copy(AGENTS_SUMMARY),
+        `## ${copy("Start with a prompt.")}`,
+        `> ${copy(PROJECT_SETUP.prompt)}`,
+        workflow(PROJECT_SETUP),
+        PROJECT_SETUP.settings
+          .map(({ label, value }) => `- ${copy(label)} · \`${value}\``)
+          .join("\n"),
+        link(PROJECT_SETUP.guide.label, PROJECT_SETUP.guide.href),
+        `## ${copy("Choose what happens next.")}`,
+        copy(AUTOMATIONS_INTRO),
+        ...INCIDENT_EXAMPLES.flatMap((item) => [
+          workflow(item),
+          link(item.guide.label, item.guide.href),
+        ]),
+        `## ${copy(SPECIALISTS_TITLE)}`,
+        copy(SPECIALISTS_INTRO),
+        ...SPECIALISTS.map(({ name, prompt }) => `- **${copy(name)}** — ${copy(prompt)}`),
+        link("Create a specialist", "/docs/dashboard/assistant#agents-for-scoped-work"),
+        `## ${copy(MCP_TITLE)}`,
+        copy(MCP_INTRO),
+        copy(MCP_SETUP),
+        ...MCP_CLIENTS.map(
+          ({ name, file, code }) =>
+            `### ${name} · ${file}\n\n\`\`\`${file.endsWith(".json") ? "json" : "bash"}\n${code}\n\`\`\``,
+        ),
+        link("Read the MCP guide", "/docs/mcp"),
+        `## ${copy("Common questions")}`,
+        questions(AGENT_QUESTIONS),
       ].join("\n\n") +
       "\n"
     );

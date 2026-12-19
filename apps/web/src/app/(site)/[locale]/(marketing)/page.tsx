@@ -6,6 +6,7 @@ import {
   Dashboard,
   HowItWorks,
   DeploymentModels,
+  Agents,
   CompletePlatform,
   AppsShowcase,
   MailServer,
@@ -75,6 +76,7 @@ export default async function HomePage() {
         <CompletePlatform />
         <HowItWorks />
         <DeploymentModels />
+        <Agents />
         <AppsShowcase />
         <MailServer />
         <Comparison />

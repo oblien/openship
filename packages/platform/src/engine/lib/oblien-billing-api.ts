@@ -395,6 +395,7 @@ export class OblienBillingApi {
           : "This referral code is no longer available or does not apply to your purchase. Remove it or choose an eligible Cloud plan.",
         affiliate_paused: "Referral access is paused. Contact support.",
         affiliate_not_found: "This referral record was not found for your account.",
+        affiliate_offer_active: "Revoke this referral link before deleting it.",
         affiliate_payout_minimum: "The payout amount is below your minimum. Refresh your balance to see the current minimum.",
         affiliate_payout_balance: "Your available earnings changed. Refresh your balance before requesting a payout.",
         affiliate_payout_funding: "Payout funding is temporarily unavailable. Contact support.",

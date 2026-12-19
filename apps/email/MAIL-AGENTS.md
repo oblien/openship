@@ -17,6 +17,30 @@ For sample inboxes and a real local IMAP/SMTP cycle, run `bun run dev:email:samp
 
 The server uses the same mailbox identity and IMAP/SMTP operations for the browser and MCP. Mailbox identity includes the instance namespace, email address and backend hosts/ports. A dashboard administrator or Cloud API credential does not authenticate to the mail MCP endpoint.
 
+## Newsletters
+
+Open **Mail → Newsletters → Subscribers**. **All groups** lists each person once in this mailbox. A subscriber counts as active if they are in at least one active group. Choose a group to see status within it. Select a subscriber to view their groups, add them to another group with consent, or unsubscribe them from a specific group. Reimporting never reverses an opt-out.
+
+Use **New group** and **Add subscribers** to import up to 1,000 opted-in addresses at a time. Each group is a separate mailing list. **New campaign** opens the mail composer. Choose a group in **To**. The sender is fixed to the current mailbox. Use the formatting toolbar for the message and **Add a button** for an HTTPS link. Attachments are unavailable for campaigns.
+
+Use **Preview** to check the desktop and mobile layouts. Choose **Save draft** or **Review send** to send now or schedule for a local time. The server stores the selected instant and sends even when the browser is closed. Scheduled campaigns show their recipients and message before sending begins.
+
+On confirmation, the server saves the audience and the sender. Each subscriber receives a separate marketing message through the OpenShip Mail API. A later import cannot expand the audience. Webmail checks membership again before each submission. **Pause** and **Cancel** stop future submissions. **Analytics** shows submission outcomes across the full campaign. Select a count to filter individual receipts. **Submitted** means the API accepted the message for processing. **Unsubscribes** counts the first opt-out via that campaign’s signed link. Manual removals, scanner visits and repeated requests do not increase the count. Webmail does not collect opens or clicks. The unsubscribe link opts out of SES link tracking.
+
+**Queue** shows the current mailbox’s active campaigns and total remaining recipients across pages. Future campaigns join at their scheduled time. Paused and cancelled campaigns leave the queue. The progress ring counts recipients with a final submission outcome, including skipped, rejected and unconfirmed attempts. A campaign can reach 100% with fewer submissions than recipients. Check **Analytics** for the breakdown.
+
+Webmail allows up to 30 managed sends per minute per mailbox. All ready campaigns in that mailbox take turns, sharing up to 24 attempts per minute. Two equally busy campaigns can therefore each get about 12 turns per minute. The workspace’s marketing rate and sending allowance still apply across mailboxes. Regular mail, retries, network delays and other queued work can reduce throughput.
+
+A temporary rate limit holds the mailbox’s newsletter queue, including new and resumed campaigns. The hold survives restarts. Webmail uses the provider’s retry time when available and otherwise waits a minute. Other mailboxes can keep sending. Webmail allows one in-flight newsletter request per mailbox and up to four across the installation. Each mailbox can perform up to ten bulk operations per minute, including multi-address imports and new campaign confirmations. Pausing and cancelling remain available.
+
+The operator must configure a trusted public HTTPS webmail origin as described below, preserve the Host header, and route public GET and POST requests to `/api/newsletters/unsubscribe/*` without login or a browser challenge. Redact that path in proxy logs. A GET displays confirmation. A signed one-click POST opts out of a single list. Keep the webmail database and `SESSION_ENCRYPTION_KEY` together across upgrades. The key protects stored content, subscriber addresses and job credentials, and authenticates unsubscribe links.
+
+Sending requires the configured IMAP host, mailbox sending through the OpenShip API and marketing access for the sending namespace. The same quotas apply to campaigns. If marketing access is paused, the campaign pauses and explains why. A mailbox owner can resume it after access is restored. Webmail never falls back to SMTP for newsletters.
+
+Grant **View campaigns and subscribers** (`mail:newsletters`) for read-only MCP access. `mail_list_newsletters` lists campaigns, groups and queue totals. Pass `queueOnly: true` to restrict the campaign rows to the sending queue. `mail_get_newsletter` includes recipient outcomes, and `mail_list_subscribers` accepts optional group ID (`listId`), status and exact email filters. Use offsets in steps of 25. The scope includes email addresses. Campaign editing and confirmation stay in webmail.
+
+Hosted webmail rechecks the mailbox with the configured IMAP server on every MCP newsletter read. Disabling the mailbox stops access through an existing grant. If you plan to give a deleted address to a different person, first retire the previous owner's webmail records, grants and scheduled jobs. Recreating the same address on the same backend can reconnect the new owner to the old data. See the [shared mail review](./SHARED-MAIL-REVIEW.md).
+
 ## Connecting an external agent
 
 Shared, dedicated and self-hosted users can connect external agents in **Settings → AI & agents**. The **Connect via MCP** action on shared mailboxes opens the same setup. Select a client for its setup instructions. Check the client callback and the mailbox before approving browser access. Read is the only permission selected by default when requested. Each additional permission requires explicit consent.

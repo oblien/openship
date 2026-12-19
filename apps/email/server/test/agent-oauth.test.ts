@@ -56,7 +56,7 @@ afterEach(async () => {
   db.delete(schema.mailGrant).run();
 });
 
-async function begin(scope = "mail:read mail:draft mail:send") {
+async function begin(scope = "mail:read mail:draft mail:send", serverUrl = resource) {
   let url!: URL, client!: OAuthClientInformationMixed, verifier!: string, saved!: OAuthTokens;
   const provider: OAuthClientProvider = {
     redirectUrl: callback,
@@ -85,7 +85,7 @@ async function begin(scope = "mail:read mail:draft mail:send") {
     },
   };
   const options = {
-    serverUrl: resource,
+    serverUrl,
     scope,
     fetchFn: async (input: string | URL | Request, init?: RequestInit) => app.request(input, init),
   };
@@ -220,8 +220,9 @@ it("rejects unsafe registration and does not derive a public issuer from arbitra
 it("binds the trailing slash alias to the same mailbox resource through exchange and refresh", async () => {
   const metadata = await app.request(origin + "/.well-known/oauth-protected-resource/mcp/");
   expect(await metadata.json()).toMatchObject({ resource, authorization_servers: [origin] });
-  const { approval, client_id, verifier } = await begin("mail:read");
+  const { approval, client_id, verifier } = await begin("mail:read", resource + "/");
   const params = new URLSearchParams(approval.query);
+  expect(params.get("resource")).toBe(resource);
   params.set("resource", resource + "/");
   const back = new URL(
     await caller().authorize({ ...approval, query: params.toString(), scopes: ["mail:read"] }),

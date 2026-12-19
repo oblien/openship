@@ -40,44 +40,50 @@ import { brandingAdminRoute } from './routes/branding-admin';
 import type { Server } from 'bun';
 import { startNotificationWorker } from './mail/notifications/worker';
 import { startOutboxWorker } from './mail/outbox';
+import { startNewsletterWorker } from './mail/newsletters/worker';
+import { unsubscribePrefix, unsubscribeRoutes } from './routes/newsletter-unsubscribe';
 import { agentOAuthRoutes, isChatGptAuthorization } from './mail/agent-oauth';
 import { mailMcpRoutes } from './mail/mcp';
 
 const app = new Hono();
 
-// The consent URL and sign-in redirect carry OAuth state and the callback.
+// Keep callback state and private unsubscribe links out of request logs.
 const requestLog = logger();
 const isAgentPage = (c: Context) =>
   (c.req.path === '/settings/agents' || c.req.path === '/login') && c.req.query('client_id') !== undefined;
 app.use('*', (c, next) =>
-  c.req.path === hubspotCallbackPath || isAgentPage(c) ? next() : requestLog(c, next),
+  c.req.path.startsWith(unsubscribePrefix + '/') || c.req.path === hubspotCallbackPath || isAgentPage(c)
+    ? next()
+    : requestLog(c, next),
 );
 
-const webmailHeaders = secureHeaders({
-  xFrameOptions: 'DENY',
-  xContentTypeOptions: 'nosniff',
-  referrerPolicy: 'strict-origin-when-cross-origin',
-  strictTransportSecurity: 'max-age=31536000; includeSubDomains',
-  xPermittedCrossDomainPolicies: 'none',
-  crossOriginOpenerPolicy: 'same-origin',
-  crossOriginResourcePolicy: 'same-site',
-});
+// Hono writes secure headers after downstream handlers. Only a validated
+// ChatGPT sign-in or consent document may keep its cross-origin opener.
 app.use('*', async (c, next) => {
-  await webmailHeaders(c, next);
-  // A policy switch at either sign-in or consent would sever the popup
-  // before the ChatGPT callback can notify the window that opened it.
+  await next();
+  if (c.req.method !== 'GET' || !isAgentPage(c)) return;
+  c.header('Cache-Control', 'no-store');
   if (
-    c.req.method === 'GET' &&
-    isAgentPage(c) &&
     c.res.status === 200 &&
     c.res.headers.get('Content-Type')?.startsWith('text/html') &&
     isChatGptAuthorization(c)
   ) {
     c.header('Cross-Origin-Opener-Policy', 'unsafe-none');
-    c.header('Referrer-Policy', 'no-referrer');
-    c.header('Cache-Control', 'no-store');
   }
 });
+
+app.use(
+  '*',
+  secureHeaders({
+    xFrameOptions: 'DENY',
+    xContentTypeOptions: 'nosniff',
+    referrerPolicy: 'no-referrer',
+    strictTransportSecurity: 'max-age=31536000; includeSubDomains',
+    xPermittedCrossDomainPolicies: 'none',
+    crossOriginOpenerPolicy: 'same-origin',
+    crossOriginResourcePolicy: 'same-site',
+  }),
+);
 
 // 25 MB cap on request bodies. Covers the largest plausible email
 // attachment payload (most SMTP servers reject anything bigger anyway)
@@ -121,6 +127,7 @@ app.use(
 
 app.get(hubspotCallbackPath, hubspotCallback);
 app.route('/auth', authRoutes);
+app.route(unsubscribePrefix, unsubscribeRoutes);
 app.route('/mail', idleRoute);
 app.route('/', agentOAuthRoutes);
 for (const path of ['/mcp', '/mcp/']) app.route(path, mailMcpRoutes);
@@ -201,6 +208,7 @@ app.get('*', sendIndexHtml);
 
 const port = env.PORT;
 startOutboxWorker();
+startNewsletterWorker();
 startNotificationWorker();
 console.log(`[zero] listening on http://localhost:${port}`);
 

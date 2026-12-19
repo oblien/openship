@@ -81,6 +81,17 @@ it("challenges both MCP paths before the SPA fallback, without redirecting reque
   }
 });
 
+it("keeps normal sign-ins and newsletter links isolated and private", async () => {
+  const login = await fetch(origin + "/login");
+  expect(login.headers.get("referrer-policy")).toBe("no-referrer");
+  expect(login.headers.get("cross-origin-opener-policy")).toBe("same-origin");
+  const link = await fetch(origin + "/api/newsletters/unsubscribe/invalid");
+  expect(link.status).toBe(404);
+  expect(link.headers.get("cache-control")).toBe("no-store");
+  expect(link.headers.get("referrer-policy")).toBe("no-referrer");
+  expect(link.headers.get("cross-origin-opener-policy")).toBe("same-origin");
+});
+
 it("keeps the opener only for validated ChatGPT consent and sign-in documents", async () => {
   const stable = "https://chatgpt.com/connector_platform_oauth_redirect";
   const perClient = "https://chatgpt.com/connector/oauth/test-123";
@@ -118,7 +129,6 @@ it("keeps the opener only for validated ChatGPT consent and sign-in documents", 
       expect(response.headers.get("cache-control")).toBe("no-store");
     }
     for (const suffix of [
-      "",
       query(lookalike),
       query(unrelated),
       query("https://chatgpt.com/connector/oauth/unregistered"),
@@ -126,12 +136,17 @@ it("keeps the opener only for validated ChatGPT consent and sign-in documents", 
       query(stable, { resource: origin + "/other" }),
       query(stable, { client_id: "invalid" }),
       query(stable, { state: "" }),
+      query(stable, { state: "x".repeat(12000) }),
       query(stable) + "&state=duplicate",
     ]) {
-      expect((await fetch(origin + path + suffix)).headers.get(policy)).toBe("same-origin");
+      const response = await fetch(origin + path + suffix);
+      expect(response.headers.get(policy)).toBe("same-origin");
+      expect(response.headers.get("cache-control")).toBe("no-store");
     }
   }
-  expect((await fetch(origin + "/mail/inbox")).headers.get(policy)).toBe("same-origin");
+  for (const path of ["/settings/agents", "/mail/inbox" + query(stable)]) {
+    expect((await fetch(origin + path)).headers.get(policy)).toBe("same-origin");
+  }
 });
 
 it("does not cache documents, branding, API responses, unhashed files, or missing assets as immutable", async () => {

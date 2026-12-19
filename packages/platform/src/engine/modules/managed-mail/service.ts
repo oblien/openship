@@ -390,6 +390,7 @@ export async function mailServiceSummary(
       ? {
           domains: mailboxPlan?.domains ?? plan.domains,
           recipients,
+          recipientsPerMinute: plan.recipientsPerMinute,
           ...(mailboxPlan
             ? managedMailboxCapacity(mailboxPlan, mailboxGrant?.dedicated, service)
             : { storageMB: 0, mailboxes: 0 }),
@@ -422,6 +423,7 @@ export async function mailServiceSummary(
               ? { placement: "dedicated", mailboxStorageMB: reservation.fundedVm.storageGB * 1024 } : null),
             domains: PRICING.mail.plans[reservation.plan].domains,
             recipients: PRICING.mail.plans[reservation.plan].recipients,
+            recipientsPerMinute: PRICING.mail.plans[reservation.plan].recipientsPerMinute,
           },
         }
       : undefined,

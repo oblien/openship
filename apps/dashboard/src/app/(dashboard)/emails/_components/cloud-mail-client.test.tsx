@@ -67,6 +67,7 @@ const h = vi.hoisted(() => ({
   issueKey: vi.fn(),
   revokeKey: vi.fn(),
   sendingUsage: vi.fn(),
+  sendingQueue: vi.fn(),
   buyRecipientPack: vi.fn(),
   identityUsage: vi.fn(),
   setCap: vi.fn(),
@@ -113,7 +114,7 @@ vi.mock("@/components/billing/useCloudBilling", () => ({ useCloudPlans: h.catalo
 vi.mock("@/lib/api/managed-mail", () => {
   const managedMailApi = {
     hostedSending: async () => ({ configured: false }), webmailKey: h.webmailKey, connect: h.connectWebmail, enableApiRelay: h.enableApiRelay, disableApiRelay: h.disableApiRelay, apiRelay: h.apiRelay,
-    domains: h.sendingDomains, domain: h.connectDomain, sender: h.sender, verify: h.verifySender, keys: h.sendingKeys, usage: h.sendingUsage, buyRecipientPack: h.buyRecipientPack,
+    domains: h.sendingDomains, domain: h.connectDomain, sender: h.sender, verify: h.verifySender, keys: h.sendingKeys, usage: h.sendingUsage, queue: h.sendingQueue, buyRecipientPack: h.buyRecipientPack,
     testEmail: h.testEmail, message: h.message, issueKey: h.issueKey, revoke: h.revokeKey,
     identityUsage: h.identityUsage, setCap: h.setCap,
     inboxDnsPlan: h.inboxDnsPlan, inboxDnsApply: h.inboxDnsApply, configureInboxDomain: h.configureInboxDomain,
@@ -146,6 +147,7 @@ beforeEach(() => {
   h.linked = false;
   h.relay.mockResolvedValue({ relay: null });
   h.identityUsage.mockResolvedValue({ usage: null, canEdit: true });
+  h.sendingQueue.mockResolvedValue({ queue: null });
   h.sendingUsage.mockResolvedValue({ usedPeriod: 4, reservedPeriod: 2, policy: { period: 500 } });
   h.catalog.mockReturnValue({ loading: true });
   h.destinations.mockReturnValue({
@@ -1465,6 +1467,90 @@ it("keeps sending records available to a previously configured organization", as
   expect(container.querySelector('input[aria-label="Sender domain"]')).toBeNull();
 });
 
+function workspaceQueue(hold: "complaint_rate" | null = null) {
+  const base = {
+    pendingRecipients: 0, oldestPendingAgeSeconds: null, acceptedRecipients: 0,
+    recipientsPerSecond: 0, unknownMessages: 0, submissionFailures: 0,
+    deliveryFailures: 0, bounces: 0, complaints: 0, suppressed: 0,
+  };
+  const transactional = { ...base, acceptedRecipients: 120, recipientsPerSecond: 2 };
+  const marketing = { ...base, pendingRecipients: 17, oldestPendingAgeSeconds: 4, complaints: 3 };
+  return { queue: {
+    transactional, marketing, total: { ...marketing, acceptedRecipients: 120, recipientsPerSecond: 2 },
+    marketingLimit: { enabled: true, paused: false, hold, effectivePerSecond: 8, queueSeconds: 45, maxPendingRecipients: 360 },
+  } };
+}
+
+it("shows the newsletter hold separately from transactional traffic and delivery outcomes", async () => {
+  h.summary.mockResolvedValue({ plan: "solo", service: null, sendingConfigured: true });
+  h.sendingQueue.mockResolvedValue(workspaceQueue("complaint_rate"));
+  await renderView("mailView=sending");
+  const stats = container.querySelector('section[aria-label="Sending activity"]')!;
+  expect(stats.textContent).toContain("Newsletters paused after too many complaints");
+  expect(stats.textContent).toContain("17 / 360");
+  expect(stats.textContent).toContain("4 sec");
+  await act(async () => buttonNamed("Transactional", stats).click());
+  expect(stats.textContent).toContain("120 · 2 recipients/s");
+  expect(stats.textContent).not.toContain("4 sec");
+  await act(async () => buttonNamed("Newsletters", stats).click());
+  expect(stats.textContent).toContain("Complaints3");
+  expect(stats.textContent).not.toContain("120 · 2 recipients/s");
+  expect(h.sendingQueue).toHaveBeenCalledTimes(1);
+});
+
+it("keeps plan usage visible when the provider queue cannot be read", async () => {
+  h.summary.mockResolvedValue({ plan: "solo", service: null, sendingConfigured: true });
+  h.sendingQueue.mockRejectedValueOnce(new Error("unfiltered upstream error")).mockResolvedValue(workspaceQueue());
+  await renderView("mailView=sending");
+  const stats = container.querySelector('section[aria-label="Sending activity"]')!;
+  expect(stats.textContent).toContain("Queue data unavailable");
+  expect(container.textContent).not.toContain("unfiltered upstream error");
+  expect(container.textContent).toContain("4 accepted · 2 pending");
+  await act(async () => buttonNamed("Refresh", stats).click());
+  expect(stats.textContent).toContain("Workspace queue");
+  expect(h.sendingUsage).toHaveBeenCalledTimes(1);
+});
+
+it("shows plan recipients and workspace rate ceilings separately from monthly send credits", async () => {
+  h.sendingQueue.mockResolvedValue(workspaceQueue());
+  h.summary.mockResolvedValue({ plan: "solo", service: null, sendingConfigured: true });
+  h.sendingUsage.mockResolvedValue({
+    usedPeriod: 91, reservedPeriod: 22, used24h: 9, reserved24h: 2,
+    policy: { period: 500, daily: 100, burst: 10, recipientsPerMinute: 120 },
+  });
+  await renderView("mailView=sending");
+  const stats = container.querySelector('section[aria-label="Sending activity"]')!;
+  expect(stats.textContent).toContain("9 accepted · 2 pending");
+  expect(stats.textContent).toContain("89");
+  expect(stats.textContent).toContain("120 recipients/min");
+  expect(stats.textContent).toContain("10 recipients/s");
+  expect(stats.textContent).toContain("8 recipients/s");
+  expect(container.textContent).toContain("91 accepted · 22 pending");
+  expect(h.sendingUsage).toHaveBeenCalledTimes(1);
+});
+
+it("refreshes pending sends independently and backs off when the plan is idle", async () => {
+  vi.useFakeTimers();
+  try {
+    h.summary.mockResolvedValue({ plan: "solo", service: null, sendingConfigured: true });
+    const policy = { period: 500, daily: 100, burst: 10 };
+    h.sendingQueue.mockResolvedValueOnce(workspaceQueue("complaint_rate")).mockResolvedValue({ queue: null });
+    h.sendingUsage
+      .mockResolvedValueOnce({ usedPeriod: 9, reservedPeriod: 1, used24h: 9, reserved24h: 1, policy })
+      .mockResolvedValue({ usedPeriod: 10, reservedPeriod: 0, used24h: 10, reserved24h: 0, policy });
+    await renderView("mailView=sending");
+    expect(container.textContent).toContain("Paused");
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+    expect(container.textContent).toContain("10 accepted · 0 pending");
+    await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+    expect(h.sendingUsage).toHaveBeenCalledTimes(2);
+    expect(h.sendingQueue).toHaveBeenCalledTimes(2);
+    expect(h.sendingKeys).toHaveBeenCalledTimes(1);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it("recovers domain usage, edits its cap, and displays the shared allowance to a read-only user", async () => {
   h.summary.mockResolvedValue({ plan: "solo", service: null, sendingConfigured: true });
   h.sendingDomains.mockResolvedValue({ data: [{ id: "d1", domain: "example.test" }] });
@@ -2027,6 +2113,7 @@ function mockMailPlans() {
             mailboxes: 5,
             storageMB: 25600,
             recipients: 25000,
+            recipientsPerMinute: 240,
           },
         ],
       },
@@ -2248,6 +2335,14 @@ it("shows the current tier on the pricing card without duplicating the plan dash
   expect(container.querySelector('a[href*="/emails"]')).toBeNull();
 });
 
+it.each(["mailboxes", "sending", "dedicated"] as const)("shows the catalog rate on %s plan cards", async product => {
+  mockMailPlans();
+  h.summary.mockResolvedValue({ plan: null, service: null, checkoutEnabled: true });
+  await act(async () => root.render(<I18nProvider><EmailPlans requestedProduct={product} /></I18nProvider>));
+  const card = buttonNamed("Choose Team").closest("article")!;
+  expect(card.textContent).toContain("240 recipients/min");
+});
+
 it("closes hosted plan purchases while keeping the Email API purchase available", async () => {
   mockMailPlans();
   h.summary.mockResolvedValue({ plan: null, service: null, hostedEnrollmentEnabled: false, checkoutEnabled: true });
@@ -2319,6 +2414,7 @@ it("configures storage in the chosen dedicated plan and uses its reviewed price 
   const dialog = document.querySelector('[role="dialog"]')!;
   const size = (gb: number) => dialog.querySelector<HTMLInputElement>(`input[value="${gb}"]`)!;
   expect(size(100).checked).toBe(true);
+  expect(dialog.textContent).toContain("240 recipients/min");
   const confirm = [...dialog.querySelectorAll("button")].find(
     (b) => b.textContent === "Continue to checkout",
   )!;
@@ -2390,8 +2486,8 @@ it.each(["mailboxes", "sending", "dedicated"])(
       direction: "upgrade",
       currency: "usd",
       allowances: {
-        current: { domains: 10, recipients: 5000 },
-        next: { domains: 50, recipients: 25000 },
+        current: { domains: 10, recipients: 5000, recipientsPerMinute: 120 },
+        next: { domains: 50, recipients: 25000, recipientsPerMinute: 240 },
       },
       amountDueNow: 150,
       unusedTimeCredit: 100,
@@ -2423,6 +2519,7 @@ it.each(["mailboxes", "sending", "dedicated"])(
     const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
     expect(dialog.textContent).toContain("$1.50");
     expect(dialog.querySelector("table")?.textContent).toContain("Monthly sends5,00025,000");
+    expect(dialog.querySelector("table")?.textContent).toContain("120 recipients/min240 recipients/min");
     expect(h.previewChange).toHaveBeenCalledWith(target, {
       plan: "team",
       storageGB: product === "dedicated" ? 200 : undefined,

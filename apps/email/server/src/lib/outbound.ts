@@ -9,7 +9,8 @@ import { withImap, type ImapAuth } from './imap';
 import { createRateLimiter } from './rate-limit';
 import { sendMail, type SendInput, type SmtpAuth } from './smtp';
 
-const mailboxLimit = createRateLimiter({ windowMs: 60_000, max: 30 });
+export const mailboxSendsPerMinute = 30;
+const mailboxLimit = createRateLimiter({ windowMs: 60_000, max: mailboxSendsPerMinute });
 const mailReceipt = z.object({
   id: z.string().min(1),
   state: z.enum(['queued', 'dispatching', 'unknown', 'accepted', 'delivered', 'delayed', 'failed', 'suppressed', 'bounced', 'complained']),
@@ -17,6 +18,33 @@ const mailReceipt = z.object({
 
 /** A definite rejection with a reason safe to display to the mailbox owner. */
 export class SendRejected extends Error {}
+export class RecipientRejected extends SendRejected {}
+export class SendingThrottled extends SendRejected {
+  constructor(message: string, readonly retryAfterMs = 60_000, readonly scope: 'mailbox' | 'workspace' = 'mailbox') {
+    super(message);
+  }
+}
+
+function retryAfterMs(value: string | null) {
+  if (!value) return;
+  if (/^\d+$/.test(value)) {
+    const seconds = Number(value);
+    return seconds <= 86_400 ? seconds * 1000 : undefined;
+  }
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime()) || date.toUTCString() !== value) return;
+  const delay = date.getTime() - Date.now();
+  return delay >= 0 && delay <= 86_400_000 ? delay : undefined;
+}
+
+// Supplied only by the campaign worker. Ordinary send inputs cannot supply headers or bypass screening.
+interface NewsletterDelivery {
+  unsubscribeUrl: string;
+  listId: string;
+  campaignId: string;
+  workspace: string | null;
+  beforeSubmit: () => void;
+}
 
 function parseMailbox(value: string) {
   const parsed = addresses.parseOneAddress({ input: value, rfc6532: true });
@@ -72,7 +100,7 @@ function managedAttachments(files: SendInput['attachments']): MailAttachment[] |
   });
 }
 
-export async function deliverMailboxMessage(smtp: SmtpAuth, imap: ImapAuth, input: SendInput) {
+export async function deliverMailboxMessage(smtp: SmtpAuth, imap: ImapAuth, input: SendInput, newsletter?: NewsletterDelivery) {
   const senderDomain = imap.user.toLowerCase().split('@')[1] ?? '';
   const hosted = hostedSendingNamespace();
   const domainSettings = sendingSettings(senderDomain);
@@ -81,6 +109,11 @@ export async function deliverMailboxMessage(smtp: SmtpAuth, imap: ImapAuth, inpu
     throw new SendRejected(
       'Mailbox sending is not enabled for this domain. In the OpenShip Emails dashboard, open Sending and enable mailbox sending.',
     );
+  if (newsletter && (!settings || !('apiOrigin' in settings) || !settings.apiOrigin ||
+      input.to.length !== 1 || input.cc?.length || input.bcc?.length || !input.messageId))
+    throw new SendRejected('Newsletters require the OpenShip Mail API and one recipient per message.');
+  if (newsletter && (settings?.namespace ?? null) !== newsletter.workspace)
+    throw new SendRejected('The sending workspace changed. Create a new campaign.');
   if (!settings) return sendMail(smtp, input);
 
   // A send-only domain key authorizes several addresses. Prove the individual
@@ -99,8 +132,9 @@ export async function deliverMailboxMessage(smtp: SmtpAuth, imap: ImapAuth, inpu
       'Managed sending requires the authenticated mailbox on the configured IMAP server.',
     );
   }
-  if (!mailboxLimit.hit(from).ok)
-    throw new SendRejected('Mailbox sending limit reached. Try again in a minute.');
+  const limit = mailboxLimit.hit(from);
+  if (!limit.ok)
+    throw new SendingThrottled('Mailbox sending limit reached. Try again in a minute.', limit.retryAfter * 1000);
   const apiOrigin = 'apiOrigin' in settings ? settings.apiOrigin : undefined;
   if (needsMime(input, apiOrigin ? 250_000 : 500_000)) {
     if (hosted || apiOrigin)
@@ -132,11 +166,32 @@ export async function deliverMailboxMessage(smtp: SmtpAuth, imap: ImapAuth, inpu
   };
   let receipt;
   if (apiOrigin) {
+    // Recheck after the asynchronous IMAP authentication, immediately before handoff.
+    newsletter?.beforeSubmit();
     const response = await fetch(new URL('/api/mail/send', apiOrigin), {
       method: 'POST', redirect: 'error', signal: AbortSignal.timeout(30_000),
       headers: { authorization: 'Bearer ' + settings.key, 'content-type': 'application/json' },
-      body: JSON.stringify({ ...message, idempotencyKey }),
+      body: JSON.stringify({
+        ...message, idempotencyKey,
+        ...(newsletter && {
+          category: 'marketing', listId: newsletter.listId, unsubscribeUrl: newsletter.unsubscribeUrl,
+          metadata: { campaign: newsletter.campaignId },
+        }),
+      }),
     });
+    if (newsletter && response.status >= 400 && response.status < 500) {
+      const body = await response.json().catch(() => null);
+      const code = body && typeof body === 'object' && 'code' in body ? body.code : undefined;
+      if (code === 'mail_marketing_paused')
+        throw new SendRejected('Marketing is paused for this workspace. Check Emails → Sending in OpenShip before resuming.');
+      if (code === 'mail_marketing_disabled')
+        throw new SendRejected('Newsletters are not enabled for this workspace. Contact OpenShip support to request access.');
+      if (code === 'mail_quota_exhausted') throw new SendRejected('Your sending allowance has been used up.');
+      // Both rate throttles and mail_marketing_queue_full share the same durable workspace delay.
+      if (response.status === 429)
+        throw new SendingThrottled('Sending is rate limited.', retryAfterMs(response.headers.get('retry-after')), 'workspace');
+      throw new SendRejected('Check marketing access, domain verification and the mailbox sending key before resuming.');
+    }
     if (response.status === 413) throw new SendRejected('Message too large. Reduce your attachments and try again.');
     if (response.status === 409) {
       const body = await response.json().catch(() => null);
@@ -162,6 +217,6 @@ export async function deliverMailboxMessage(smtp: SmtpAuth, imap: ImapAuth, inpu
     }
   }
   if (['failed', 'suppressed', 'bounced', 'complained'].includes(receipt.state))
-    throw new SendRejected('The sending provider rejected this message.');
-  return { messageId };
+    throw new RecipientRejected('The sending provider rejected this message.');
+  return newsletter ? { messageId, receipt: receipt.id } : { messageId };
 }

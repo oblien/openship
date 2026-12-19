@@ -119,6 +119,7 @@ export function resolveMailPricing(locale: PricingLocale = "en") {
         checkoutPlan: plan.checkoutAvailable ? id : null,
         monthlyCents: mailMonthlyCents(id, "mailboxes"), domains: plan.domains, mailboxes: plan.mailboxes,
         storageMB: plan.storageMB, recipients: plan.recipients, mailboxRecipients: plan.mailboxRecipients,
+        recipientsPerMinute: plan.recipientsPerMinute,
         sendingMonthlyCents: mailMonthlyCents(id, "sending"),
       };
     }),

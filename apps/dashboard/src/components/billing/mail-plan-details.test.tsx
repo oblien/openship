@@ -25,7 +25,7 @@ const business = {
   plan: "business",
   product: "mailboxes",
   service: null,
-  limits: { recipients: 75000, domains: 100, mailboxes: 15, storageMB: 4096 },
+  limits: { recipients: 75000, recipientsPerMinute: 360, domains: 100, mailboxes: 15, storageMB: 4096 },
 };
 let host: HTMLDivElement, root: Root;
 const render = (tab?: PlanDetailTab, serviceId?: string) =>
@@ -79,6 +79,7 @@ it("shows shared mailbox hosting and the sending allowance without presenting th
   await render();
   expect(host.textContent).toContain("Shared mailboxes");
   expect(host.textContent).toContain("Monthly sends");
+  expect(host.textContent).toContain("360 recipients/min");
   expect(host.textContent).not.toContain("mail.shared.example.test");
   expect(host.textContent).not.toContain("Dedicated mail server");
 });
