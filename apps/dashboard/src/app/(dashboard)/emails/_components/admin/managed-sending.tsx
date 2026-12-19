@@ -14,7 +14,7 @@ import { Button } from "@/components/ui/button";
 import { useResourceScope, useScopedMutation, useScopedResource } from "@/hooks/use-scoped-resource";
 import { managedMailApi } from "@/lib/api/managed-mail";
 import { useSendingApi } from "../mail-sending-context";
-import { SendingQuotaCard, useSendingUsage } from "./sending-usage";
+import { SendingActivity, SendingQuotaCard, useSendingQueue, useSendingUsage } from "./sending-usage";
 import { SendingLimitRow, useSendingLimits } from "./sending-limits";
 import { RecipientPacks } from "./recipient-packs";
 import { SendingSmtpSettings } from "./mailbox-smtp-passwords";
@@ -91,14 +91,15 @@ function SendingWorkspace({ initialDomain, senderId, openSmtp, serviceId, webmai
   const relay = useScopedResource(useCallback(() => serviceId && nativeDomainId
     ? sendingApi.apiRelay(serviceId, nativeDomainId) : Promise.resolve(null), [sendingApi, serviceId, nativeDomainId]));
   const apiRelayEnabled = !!relay.data?.keyId && keys.data?.data.some(key => key.id === relay.data?.keyId && key.domainId === nativeDomainId);
-  const usage = useSendingUsage(enabled);
+  const usage = useSendingUsage(enabled, true);
+  const queue = useSendingQueue(enabled);
   const caps = useSendingLimits("domains", enabled, usage.data?.policy.period ?? allowance);
   const { busy, error, execute } = useScopedMutation();
 
   function refresh() {
     if (!enabled) setRequested(true);
     else {
-      domains.refresh(); keys.refresh(); usage.refresh(); caps.refresh();
+      domains.refresh(); keys.refresh(); usage.refresh(); queue.refresh(); caps.refresh();
       if (selectedId) sender.refresh();
       if (hostedId) hosted.refresh();
     }
@@ -238,13 +239,14 @@ function SendingWorkspace({ initialDomain, senderId, openSmtp, serviceId, webmai
               )}
             </div>
           )}
+          {enabled && <SendingActivity queue={queue} usage={usage.data} loading={usage.loading} />}
           <MailApiQuickstart domain={status?.state === "ready" ? status.domain : undefined} />
         </div>
       </div>
       {caps.editor}
       {status && testing === status.id && (
         <SendTestMailModal key={status.id} open onClose={() => setTesting(undefined)} managedDomain={status} onStatus={sender.update}
-          onSubmitted={() => { usage.refresh(); caps.refresh(); }} />
+          onSubmitted={() => { usage.refresh(); queue.refresh(); caps.refresh(); }} />
       )}
       {inboxes.error && <p role="alert" className="text-sm text-danger">
         {inboxes.error} <Button size="sm" variant="ghost" onClick={inboxes.refresh}>{t.actions.retry}</Button>

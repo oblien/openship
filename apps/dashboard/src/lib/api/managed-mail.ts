@@ -16,6 +16,7 @@ import type {
   PaidMailPlan,
   SendingDomainStatus,
   SendingIdentityKind,
+  MailQueueSnapshot,
   SendingUsageSnapshot,
 } from "@repo/contracts";
 import type { DnsPlanResult, DnsProvisionResult } from "./dns";
@@ -128,8 +129,21 @@ export function createManagedMailApi(serviceId?: string) {
       api.post<{ url: string }>(scoped("mail/sending/recipient-packs"), { thousands, purchaseId }),
     recipientPack: (id: string) =>
       api.get<{ state: string; granted: number; month: string | null }>(scoped("mail/sending/recipient-packs/" + encodeURIComponent(id))),
+    queue: () => api.get<{ queue: MailQueueSnapshot | null }>(scoped("mail/sending/queue")),
     usage: () =>
-      api.get<{ usedPeriod: number; reservedPeriod: number; policy: { period: number }; recipientPacks?: MailPricing["recipientPacks"] }>(
+      api.get<{
+        usedPeriod: number;
+        reservedPeriod: number;
+        used24h: number;
+        reserved24h: number;
+        policy: {
+          period: number;
+          daily: number;
+          burst: number;
+          marketing?: { maxPerSecond: number; paused: boolean; reservedPercent: number; queueSeconds?: number };
+        };
+        recipientPacks?: MailPricing["recipientPacks"];
+      }>(
         scoped("mail/sending/usage"),
       ),
     identityUsage: (kind: SendingIdentityKind) =>

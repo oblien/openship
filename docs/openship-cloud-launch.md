@@ -796,6 +796,43 @@ Provider references: [index](https://oblien.com/llms.txt),
 [Pages](https://oblien.com/docs/api/pages),
 [scoped tokens](https://oblien.com/docs/api/scoped-tokens).
 
+## Approve or pause list mail
+
+Marketing starts paused. Review the sender's opt-in process, visible unsubscribe link and
+[one-click endpoint](https://www.rfc-editor.org/rfc/rfc8058.html) before approval. Check that the
+provider has enabled one-click delivery and signed the unsubscribe headers with DKIM.
+Approval covers every domain sending key in the organization, including dedicated mail plans.
+SMTP and ordinary API messages remain transactional.
+
+Run one command at a time from the repository root with the trusted Cloud API environment.
+Replace `org_ID` with the verified organization ID. The example enables one marketing recipient
+per second within the existing sending allowance and buffers up to 45 seconds of newsletters.
+
+```sh
+bun run --cwd apps/api mail:marketing status --organization org_ID
+bun run --cwd apps/api mail:marketing enable --organization org_ID --rate 1 --queue-seconds 45
+bun run --cwd apps/api mail:marketing pause --organization org_ID
+```
+
+Inside the API container, use `node --import tsx apps/api/scripts/mail-marketing.ts`
+from the application root with the same arguments. Read the status again after a change.
+Use 30 to 60 whole seconds for the newsletter queue. Omitting the option keeps the current
+duration. Oblien defaults to 45 seconds. The command preserves the transactional reserve and
+plan limits. If another operator or renewal changes the policy concurrently, review the
+latest revision before trying again. Pausing blocks new campaign submissions. Messages
+already handed off for delivery cannot be recalled.
+
+Approval registers a signed `mail.marketing.paused` subscription for that exact Mail namespace.
+Set `DATABASE_URL` to the Cloud Postgres database and configure `OBLIEN_WEBHOOK_SECRET`.
+Approval verifies the installed schema and serializes registration per namespace. It reuses
+the existing OpenShip subscription and stops on conflicting registrations. Make the public HTTPS route
+`/api/mail/marketing-webhook/:namespace` reachable alongside the billing callback. The signing
+secret is derived separately for each namespace. Re-run enable with the approved rate for
+existing approved senders and after secret rotation. If registration fails, resolve the
+webhook error before enabling a new sender. Check **Emails → Sending** for the live hold
+and queue. A marketing hold is recorded in the workspace audit log. Resolve it with Oblien
+before resuming newsletters. Transactional sending remains subject to its own limits.
+
 ## Credit warnings and recovery
 
 Cloud warnings follow Oblien's current namespace quota state and use the existing notification
