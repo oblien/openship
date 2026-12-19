@@ -45,6 +45,11 @@ export function PlanIncludedMail({ plan }: { plan: ApiPlan }) {
           count: formatBillingNumber(mail.domains, locale),
         })}
       </p>
+      {mail.recipientsPerMinute != null && (
+        <p className="tabular-nums">
+          {interpolate(t.emails.cloudClient.minuteRate, { amount: formatBillingNumber(mail.recipientsPerMinute, locale) })}
+        </p>
+      )}
     </div>
   );
 }
