@@ -1,3 +1,4 @@
+import type { MailQueueCounters, MailQueueSnapshot } from "@repo/contracts/managed-mail";
 import { attachmentSendsPerRecipient } from "./attachment-usage";
 import { createHash, createHmac } from "node:crypto";
 import { OblienError } from "@repo/adapters";
@@ -85,6 +86,30 @@ async function planUsage(owner: SendingOwner, baseline: Baseline | null | undefi
     }
   }
   return totals;
+}
+
+// Explicit projection keeps any future provider diagnostics out of the dashboard.
+function queueCounters({
+  pendingRecipients, oldestPendingAgeSeconds, unknownMessages, acceptedRecipients, recipientsPerSecond,
+  submissionFailures, deliveryFailures, bounces, complaints, suppressed,
+}: MailQueueCounters) {
+  return {
+    pendingRecipients, oldestPendingAgeSeconds, unknownMessages, acceptedRecipients, recipientsPerSecond,
+    submissionFailures, deliveryFailures, bounces, complaints, suppressed,
+  };
+}
+
+export async function sendingQueue(owner: SendingOwner): Promise<MailQueueSnapshot | null> {
+  if (!owner.enabled) return null;
+  const stats = await getOblienClient().mail.queue.get(owner.namespace);
+  const { enabled, paused, hold, queueSeconds, maxPendingRecipients, availableRecipients, effectivePerSecond } = stats.marketingLimit;
+  return {
+    asOf: stats.asOf,
+    total: queueCounters(stats.total),
+    transactional: queueCounters(stats.transactional),
+    marketing: queueCounters(stats.marketing),
+    marketingLimit: { enabled, paused, hold, queueSeconds, maxPendingRecipients, availableRecipients, effectivePerSecond },
+  };
 }
 
 export async function sendingUsage(owner: SendingOwner) {

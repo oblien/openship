@@ -67,6 +67,7 @@ const h = vi.hoisted(() => ({
   issueKey: vi.fn(),
   revokeKey: vi.fn(),
   sendingUsage: vi.fn(),
+  sendingQueue: vi.fn(),
   buyRecipientPack: vi.fn(),
   identityUsage: vi.fn(),
   setCap: vi.fn(),
@@ -113,7 +114,7 @@ vi.mock("@/components/billing/useCloudBilling", () => ({ useCloudPlans: h.catalo
 vi.mock("@/lib/api/managed-mail", () => {
   const managedMailApi = {
     hostedSending: async () => ({ configured: false }), webmailKey: h.webmailKey, connect: h.connectWebmail, enableApiRelay: h.enableApiRelay, disableApiRelay: h.disableApiRelay, apiRelay: h.apiRelay,
-    domains: h.sendingDomains, domain: h.connectDomain, sender: h.sender, verify: h.verifySender, keys: h.sendingKeys, usage: h.sendingUsage, buyRecipientPack: h.buyRecipientPack,
+    domains: h.sendingDomains, domain: h.connectDomain, sender: h.sender, verify: h.verifySender, keys: h.sendingKeys, usage: h.sendingUsage, queue: h.sendingQueue, buyRecipientPack: h.buyRecipientPack,
     testEmail: h.testEmail, message: h.message, issueKey: h.issueKey, revoke: h.revokeKey,
     identityUsage: h.identityUsage, setCap: h.setCap,
     inboxDnsPlan: h.inboxDnsPlan, inboxDnsApply: h.inboxDnsApply, configureInboxDomain: h.configureInboxDomain,
@@ -146,6 +147,7 @@ beforeEach(() => {
   h.linked = false;
   h.relay.mockResolvedValue({ relay: null });
   h.identityUsage.mockResolvedValue({ usage: null, canEdit: true });
+  h.sendingQueue.mockResolvedValue({ queue: null });
   h.sendingUsage.mockResolvedValue({ usedPeriod: 4, reservedPeriod: 2, policy: { period: 500 } });
   h.catalog.mockReturnValue({ loading: true });
   h.destinations.mockReturnValue({
@@ -1465,11 +1467,56 @@ it("keeps sending records available to a previously configured organization", as
   expect(container.querySelector('input[aria-label="Sender domain"]')).toBeNull();
 });
 
+function workspaceQueue(hold: "complaint_rate" | null = null) {
+  const base = {
+    pendingRecipients: 0, oldestPendingAgeSeconds: null, acceptedRecipients: 0,
+    recipientsPerSecond: 0, unknownMessages: 0, submissionFailures: 0,
+    deliveryFailures: 0, bounces: 0, complaints: 0, suppressed: 0,
+  };
+  const transactional = { ...base, acceptedRecipients: 120, recipientsPerSecond: 2 };
+  const marketing = { ...base, pendingRecipients: 17, oldestPendingAgeSeconds: 4, complaints: 3 };
+  return { queue: {
+    transactional, marketing, total: { ...marketing, acceptedRecipients: 120, recipientsPerSecond: 2 },
+    marketingLimit: { enabled: true, paused: false, hold, effectivePerSecond: 8, queueSeconds: 45, maxPendingRecipients: 360 },
+  } };
+}
+
+it("shows the newsletter hold separately from transactional traffic and delivery outcomes", async () => {
+  h.summary.mockResolvedValue({ plan: "solo", service: null, sendingConfigured: true });
+  h.sendingQueue.mockResolvedValue(workspaceQueue("complaint_rate"));
+  await renderView("mailView=sending");
+  const stats = container.querySelector('section[aria-label="Sending activity"]')!;
+  expect(stats.textContent).toContain("Newsletters paused after too many complaints");
+  expect(stats.textContent).toContain("17 / 360");
+  expect(stats.textContent).toContain("4 sec");
+  await act(async () => buttonNamed("Transactional", stats).click());
+  expect(stats.textContent).toContain("120 · 2 recipients/s");
+  expect(stats.textContent).not.toContain("4 sec");
+  await act(async () => buttonNamed("Newsletters", stats).click());
+  expect(stats.textContent).toContain("Complaints3");
+  expect(stats.textContent).not.toContain("120 · 2 recipients/s");
+  expect(h.sendingQueue).toHaveBeenCalledTimes(1);
+});
+
+it("keeps plan usage visible when the provider queue cannot be read", async () => {
+  h.summary.mockResolvedValue({ plan: "solo", service: null, sendingConfigured: true });
+  h.sendingQueue.mockRejectedValueOnce(new Error("unfiltered upstream error")).mockResolvedValue(workspaceQueue());
+  await renderView("mailView=sending");
+  const stats = container.querySelector('section[aria-label="Sending activity"]')!;
+  expect(stats.textContent).toContain("Queue data unavailable");
+  expect(container.textContent).not.toContain("unfiltered upstream error");
+  expect(container.textContent).toContain("4 accepted · 2 pending");
+  await act(async () => buttonNamed("Refresh", stats).click());
+  expect(stats.textContent).toContain("Workspace queue");
+  expect(h.sendingUsage).toHaveBeenCalledTimes(1);
+});
+
 it("shows plan recipients and workspace rate ceilings separately from monthly send credits", async () => {
+  h.sendingQueue.mockResolvedValue(workspaceQueue());
   h.summary.mockResolvedValue({ plan: "solo", service: null, sendingConfigured: true });
   h.sendingUsage.mockResolvedValue({
     usedPeriod: 91, reservedPeriod: 22, used24h: 9, reserved24h: 2,
-    policy: { period: 500, daily: 100, burst: 10, marketing: { maxPerSecond: 10, reservedPercent: 20, paused: false } },
+    policy: { period: 500, daily: 100, burst: 10 },
   });
   await renderView("mailView=sending");
   const stats = container.querySelector('section[aria-label="Sending activity"]')!;
@@ -1485,7 +1532,8 @@ it("refreshes pending sends independently and backs off when the plan is idle", 
   vi.useFakeTimers();
   try {
     h.summary.mockResolvedValue({ plan: "solo", service: null, sendingConfigured: true });
-    const policy = { period: 500, daily: 100, burst: 10, marketing: { maxPerSecond: 2, reservedPercent: 20, paused: true } };
+    const policy = { period: 500, daily: 100, burst: 10 };
+    h.sendingQueue.mockResolvedValueOnce(workspaceQueue("complaint_rate")).mockResolvedValue({ queue: null });
     h.sendingUsage
       .mockResolvedValueOnce({ usedPeriod: 9, reservedPeriod: 1, used24h: 9, reserved24h: 1, policy })
       .mockResolvedValue({ usedPeriod: 10, reservedPeriod: 0, used24h: 10, reserved24h: 0, policy });
@@ -1495,6 +1543,7 @@ it("refreshes pending sends independently and backs off when the plan is idle", 
     expect(container.textContent).toContain("10 accepted · 0 pending");
     await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
     expect(h.sendingUsage).toHaveBeenCalledTimes(2);
+    expect(h.sendingQueue).toHaveBeenCalledTimes(2);
     expect(h.sendingKeys).toHaveBeenCalledTimes(1);
   } finally {
     vi.useRealTimers();

@@ -397,11 +397,16 @@ export async function submitMail(ctx: ExecutionContext, input: MailSendRequest) 
         throw new AppError("Invalid In-Reply-To or References header.", 400, error.code);
       case "mail_quota_exhausted":
         throw new AppError("The sending allowance has been used up.", 429, error.code);
+      case "mail_marketing_queue_full":
       case "mail_throttled":
       case "rate_limit":
       case "OBLIEN_RATE_LIMITED": {
         const delay = (error.details as { retryAfterSeconds?: unknown } | undefined)?.retryAfterSeconds;
-        throw new OperationError("Sending is rate limited. Retry with the same idempotency key.", 429, "mail_throttled",
+        const full = error.code === "mail_marketing_queue_full";
+        throw new OperationError(
+          full ? "The newsletter queue is full. Retry the same message with its original idempotency key."
+            : "Sending is rate limited. Retry with the same idempotency key.",
+          429, full ? error.code : "mail_throttled",
           typeof delay === "number" && Number.isInteger(delay) && delay >= 0 && delay <= 86_400
             ? { retryAfterSeconds: delay } : undefined);
       }

@@ -311,6 +311,36 @@ export interface SendingIdentityUsage {
   pending: number;
   monthlyCap: number | null;
 }
+/** Workspace totals. Plan usage and recipient billing remain separate. */
+export interface MailQueueCounters {
+  pendingRecipients: number;
+  oldestPendingAgeSeconds: number | null;
+  unknownMessages: number;
+  acceptedRecipients: number;
+  recipientsPerSecond: number;
+  submissionFailures: number;
+  deliveryFailures: number;
+  bounces: number;
+  complaints: number;
+  suppressed: number;
+}
+
+export interface MailQueueSnapshot {
+  asOf: string;
+  total: MailQueueCounters;
+  transactional: MailQueueCounters;
+  marketing: MailQueueCounters;
+  marketingLimit: {
+    enabled: boolean;
+    paused: boolean;
+    hold: "operator" | "hard_bounce_rate" | "complaint_rate" | null;
+    effectivePerSecond: number;
+    queueSeconds: number;
+    maxPendingRecipients: number;
+    availableRecipients: number;
+  };
+}
+
 export interface SendingUsageSnapshot {
   canEdit: boolean;
   usage: {

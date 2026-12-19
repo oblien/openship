@@ -534,6 +534,12 @@ export const AUDIT_EVENTS: Record<string, AuditEventDef> = {
     label: "Mail server admin action",
     tone: "warning",
   },
+  "mail.marketing.paused": {
+    category: "servers",
+    action: "paused newsletter sending for",
+    label: "Newsletter sending paused",
+    tone: "warning",
+  },
   // Catalogued because the taxonomy scan is deliberately over-inclusive: it greps
   // the HTTP API and shared engine for `eventType:` literals, so a notification-only emit that never
   // writes an audit_event row is caught the same as an audit write. Without this the

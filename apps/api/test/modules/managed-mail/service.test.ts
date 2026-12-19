@@ -1,5 +1,8 @@
 import "../mail/_setup-env";
 import { Hono } from "hono";
+import { createHmac } from "node:crypto";
+import { ensureMarketingWebhook as ensureHook } from "@repo/platform/engine/modules/managed-mail/marketing-subscription";
+import { withKeyedMutex } from "@repo/core";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { cloudRuntimeTarget } from "@repo/platform/engine/config/env";
 import { encrypt } from "@repo/platform/engine/lib/encryption";
@@ -43,9 +46,11 @@ const h = vi.hoisted(() => ({
   ipv6: vi.fn(),
   discoveryTxt: vi.fn(),
   discoveryMx: vi.fn(),
+  webhooks: { list: vi.fn(), create: vi.fn(), update: vi.fn() },
   mail: {
+    queue: { get: vi.fn() },
     usage: { get: vi.fn() },
-    tenants: { ensure: vi.fn(), getPolicy: vi.fn(), updatePolicy: vi.fn() },
+    tenants: { get: vi.fn(), ensure: vi.fn(), getPolicy: vi.fn(), updatePolicy: vi.fn() },
     senders: { listUsage: vi.fn(), setCap: vi.fn(), clearCap: vi.fn() },
     domains: { listUsage: vi.fn(), setCap: vi.fn(), clearCap: vi.fn(), add: vi.fn(), list: vi.fn(), verify: vi.fn(), remove: vi.fn(), get: vi.fn() },
     keys: { list: vi.fn(), create: vi.fn(), revoke: vi.fn() },
@@ -71,6 +76,8 @@ vi.mock("@repo/platform/engine/config/env", async (original) => {
     ...actual,
     env: {
       ...actual.env,
+      OBLIEN_WEBHOOK_SECRET: "test-billing-webhook-secret",
+      OBLIEN_WEBHOOK_URL: "https://api.example.test/api/billing/oblien-webhook",
       get CLOUD_MODE() {
         return h.runtime?.getStore() ?? h.cloud;
       },
@@ -98,6 +105,7 @@ vi.mock("@repo/platform/engine/lib/oblien-client", () => ({
   getOblienBillingApi: () => h.provider,
   getOblienClient: () => ({
     mail: h.mail,
+    webhooks: h.webhooks,
     namespaces: h.namespaces,
     vms: { create: h.vmCreate, get: h.vmRead },
     vm: h.vmHandle,
@@ -138,7 +146,7 @@ vi.mock("node:dns/promises", async (original) => ({
 }));
 
 const app = new Hono<{ Variables: { clientIp: string } }>()
-  .use("/api/mail/discovery", async (c, next) => {
+  .use("/api/mail/*", async (c, next) => {
     c.set("clientIp", "127.0.0.1");
     await next();
   })
@@ -160,6 +168,10 @@ function call(owner: Owner, path: string, body?: object, method = body ? "POST" 
 beforeEach(() => {
   h.cloud = true;
   h.runtime = undefined;
+  h.webhooks.create.mockImplementation(async ({ url, namespace }) => ({
+    success: true, webhook: { url, namespace, active: 1 },
+  }));
+  h.webhooks.update.mockImplementation(async (_id, config) => ({ success: true, webhook: config }));
   h.mail.keys.list.mockResolvedValue({ success: true, data: [], nextCursor: null });
   h.mail.usage.get.mockResolvedValue({ usedPeriod: 0, reservedPeriod: 0, used24h: 0, reserved24h: 0 });
   h.billingEnabled = true;
@@ -724,6 +736,108 @@ async function fileSender() {
   return { owner, namespace, submit, usage, id, key };
 }
 
+it("restricts queue counters to the authenticated workspace, without exposing provider fields to sending keys", async () => {
+  const { owner, namespace, key } = await fileSender();
+  const other = await seedOwner();
+  const counters = { pendingRecipients: 7, unknownMessages: 2, complaints: 1, private: "private" };
+  h.mail.queue.get.mockResolvedValue({
+    total: counters, transactional: counters, marketing: counters,
+    marketingLimit: { paused: true, hold: "complaint_rate", private: "private" },
+  });
+  const path = "/sending/queue";
+  expect((await call({ ...owner, auth: { Authorization: "Bearer " + key } }, path)).status).toBe(401);
+  expect((await call(other, path + "?serviceId=unknown")).status).toBe(404);
+  expect(await (await call(other, path)).json()).toEqual({ queue: null });
+  const result = await (await call(owner, path + "?namespace=another")).json();
+  expect(result).toMatchObject({ queue: { total: { pendingRecipients: 7, unknownMessages: 2 },
+    marketingLimit: { paused: true, hold: "complaint_rate" } } });
+  expect(JSON.stringify(result)).not.toContain("private");
+  expect(h.mail.queue.get).toHaveBeenCalledExactlyOnceWith(namespace);
+});
+
+const ensureMarketingWebhook = (namespace: string) => ensureHook(namespace, repos.managedMail, withKeyedMutex);
+
+it("scopes and repairs a signed marketing subscription without touching unrelated hooks or overriding holds", async () => {
+  const { orgId } = await seedOwner();
+  const namespace = sendingNamespace(orgId);
+  await expect(ensureMarketingWebhook(namespace)).rejects.toThrow(/Unknown sending account/);
+  await repos.managedMail.ensureAccount(orgId, namespace);
+  const url = "https://api.example.test/api/mail/marketing-webhook/" + namespace;
+  const other = { id: 1, url, namespace: "different" };
+  h.mail.queue.get.mockResolvedValue({ marketingLimit: { hold: "operator" } });
+  await expect(ensureMarketingWebhook(namespace)).rejects.toThrow(/hold/);
+  expect(h.webhooks.list).not.toHaveBeenCalled();
+  h.mail.queue.get.mockResolvedValue({ marketingLimit: { hold: null } });
+  h.webhooks.list.mockResolvedValueOnce({ webhooks: [other] }).mockResolvedValueOnce({
+    webhooks: [other, { namespace, url: "https://old.test/paused", id: 2, active: false, description: "OpenShip Mail marketing holds" }],
+  });
+  await ensureMarketingWebhook(namespace);
+  expect(h.webhooks.list).toHaveBeenCalledWith({ namespace });
+  const config = h.webhooks.create.mock.calls[0]![0];
+  expect(config).toMatchObject({ namespace, url, events: ["mail.marketing.paused"], secret: expect.stringMatching(/^[a-f0-9]{64}$/) });
+  await ensureMarketingWebhook(namespace);
+  expect(h.webhooks.create).toHaveBeenCalledTimes(1);
+  expect(h.webhooks.update).toHaveBeenCalledExactlyOnceWith(2, expect.objectContaining({ namespace, active: true, secret: config.secret }));
+  h.webhooks.list.mockResolvedValueOnce({ webhooks: [] });
+  h.webhooks.create.mockResolvedValueOnce({ success: true, webhook: { ...other, active: 1 } });
+  await expect(ensureMarketingWebhook(namespace)).rejects.toThrow(/confirm/);
+});
+
+it("keeps one marketing webhook across simultaneous approvals and refuses ambiguous subscriptions", async () => {
+  const { orgId } = await seedOwner();
+  const namespace = sendingNamespace(orgId);
+  await repos.managedMail.ensureAccount(orgId, namespace);
+  h.mail.queue.get.mockResolvedValue({ marketingLimit: { hold: null } });
+  const webhooks: object[] = [];
+  h.webhooks.list.mockImplementation(async () => ({ webhooks: [...webhooks] }));
+  h.webhooks.create.mockImplementation(async config => {
+    const webhook = { ...config, id: 1, active: true };
+    webhooks.push(webhook);
+    return { success: true, webhook };
+  });
+  await Promise.all([ensureMarketingWebhook(namespace), ensureMarketingWebhook(namespace)]);
+  expect(h.webhooks.create).toHaveBeenCalledTimes(1);
+  expect(h.webhooks.update).toHaveBeenCalledTimes(1);
+  webhooks.push({ ...webhooks[0], id: 2 });
+  await expect(ensureMarketingWebhook(namespace)).rejects.toThrow(/conflicting/);
+  expect(h.webhooks.create).toHaveBeenCalledTimes(1);
+  expect(h.webhooks.update).toHaveBeenCalledTimes(1);
+});
+
+it("authenticates pause events before database access and records replays only once without changing the tenant", async () => {
+  const owner = await seedOwner();
+  const namespace = sendingNamespace(owner.orgId);
+  await repos.managedMail.ensureAccount(owner.orgId, namespace);
+  h.webhooks.list.mockResolvedValue({ webhooks: [] });
+  h.mail.queue.get.mockResolvedValue({ marketingLimit: { hold: null } });
+  await ensureMarketingWebhook(namespace);
+  const { url, secret } = h.webhooks.create.mock.calls[0]![0];
+  const envelope = { event: "mail.marketing.paused", id: crypto.randomUUID(),
+    data: { reason: "hard_bounce_rate", namespace, tenantId: "tenant1" } };
+  const deliver = (event = envelope, key = secret, id = envelope.id) => {
+    const body = JSON.stringify(event);
+    return app.request(new URL(url).pathname, {
+      method: "POST", body,
+      headers: { "content-type": "application/json", "X-Webhook-Signature": createHmac("sha256", key).update(body).digest("hex"), "X-Webhook-Id": id },
+    });
+  };
+  const forged = await deliver(envelope, "test-billing-webhook-secret");
+  expect(forged.status, await forged.text()).toBe(401);
+  expect((await deliver(envelope, secret, "changed")).status).toBe(400);
+  expect((await deliver({ ...envelope, event: "mail.tenant.paused" })).status).toBe(400);
+  expect((await deliver({ ...envelope, data: { ...envelope.data, namespace: sendingNamespace("org_other") } })).status).toBe(400);
+  expect(h.mail.tenants.get).not.toHaveBeenCalled();
+  h.mail.tenants.get.mockResolvedValueOnce({ id: "wrong" }).mockResolvedValue({ id: "tenant1", marketingHold: null });
+  expect((await deliver()).status).toBe(400);
+  expect((await deliver()).status).toBe(200);
+  expect((await deliver()).status).toBe(200);
+  expect(h.mail.tenants.get).toHaveBeenCalledTimes(2);
+  expect(h.mail.tenants.get).toHaveBeenCalledWith(namespace);
+  expect(h.mail.tenants.updatePolicy).not.toHaveBeenCalled();
+  const events = await db.select().from(schema.auditEvent).where(eq(schema.auditEvent.organizationId, owner.orgId));
+  expect(events.filter(e => e.eventType === envelope.event)).toHaveLength(1);
+});
+
 const newsletter = {
   from: "news@team.test", to: ["reader@example.test"], subject: "New releases",
   text: "Unsubscribe at https://team.test/preferences/abc",
@@ -766,6 +880,22 @@ it.each([
   expect(body.code).toBe(code === "mail_quota_exhausted" ? code : "mail_throttled");
   expect(JSON.stringify(body)).not.toContain("private");
   expect(h.mail.messages.send).toHaveBeenCalledTimes(1);
+});
+
+it("returns a full queue to the worker, releases the reservation and preserves the original request on retry", async () => {
+  const { submit, usage } = await fileSender();
+  const message = { ...newsletter, attachments: [{ filename: "issue.pdf", contentType: "application/pdf", content: "AAEC" }] };
+  h.mail.messages.send.mockRejectedValueOnce(new OblienError("private", 429, "mail_marketing_queue_full", { retryAfterSeconds: 13 }))
+    .mockResolvedValueOnce({ id: "retry1", state: "queued", createdAt: new Date().toISOString(), recipients: 1 });
+  const full = await submit(message);
+  expect(full.status).toBe(429);
+  expect(full.headers.get("Retry-After")).toBe("13");
+  expect(await full.json()).toMatchObject({ code: "mail_marketing_queue_full" });
+  expect(h.mail.messages.send).toHaveBeenCalledTimes(1);
+  expect(await usage()).toMatchObject({ reservedPeriod: 0, reserved24h: 0 });
+  expect((await submit(message)).status).toBe(202);
+  expect(h.mail.messages.send.mock.calls[1]).toEqual(h.mail.messages.send.mock.calls[0]);
+  expect(await usage()).toMatchObject({ reserved24h: 1 });
 });
 
 it("rejects unsafe list mail before submission and never permits arbitrary headers or policy changes", async () => {

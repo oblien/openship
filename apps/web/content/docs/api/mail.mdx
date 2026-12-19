@@ -135,6 +135,7 @@ await client.mail.send({
 | 409 | `mail_idempotency_conflict` | The idempotency key was used for a different message |
 | 409 | `mail_direct_keys_active` | Switch to the OpenShip API relay and revoke direct provider keys and SMTP passwords before using attachments |
 | 413 | Message too large | Reduce the file or request size |
+| 429 | `mail_marketing_queue_full` | Pause newsletter submissions for the workspace. Wait for `Retry-After` seconds, then retry with the same idempotency key and payload. |
 | 429 | `mail_throttled` | Wait for `Retry-After` seconds when present. Otherwise back off. Retry with the same idempotency key and payload. |
 | 429 | `mail_quota_exhausted` | Pause until allowance is available. See [Sending limits](#sending-limits). |
 | 503 | `MAIL_UNAVAILABLE` | Temporary failure. Retry with the same idempotency key and payload |
@@ -190,6 +191,8 @@ Paid Cloud compute includes shared email at no extra charge on one domain you ow
 | Scale | 20,000 | 300,000 | 200,000 |
 
 The table shows standard allowances. For a purchased or customized plan, check its current policy in **Emails → Sending** or with `GET /api/mail/sending/usage` for that service. Pending sends reserve capacity, accepted sends count toward usage, and released reservations free capacity. The daily window rolls forward as submissions age out. The monthly window resets on the first of the month at 00:00 UTC.
+
+**Emails → Sending → Workspace queue** shows traffic across the workspace’s plans. Switch between all traffic, transactional messages and newsletters. The queue shows waiting recipients, the oldest wait, and how many recipients the provider accepted in the last minute. Delivery failures, bounces and complaints cover the last 24 hours. A newsletter hold can leave transactional mail available. An administrator with `billing:read` can also request `GET /api/mail/sending/queue`. Domain sending keys cannot read the queue.
 
 Mailbox and domain cards report their own usage. An administrator can set an optional monthly cap for a sender address or domain within the plan pool. A cap of zero blocks that identity. Clearing a cap returns the identity to the shared plan allowance. Adding a mailbox, rotating a key, or setting a cap never adds sending credits.
 
@@ -639,6 +642,7 @@ Use `--schema` for JSON configuration commands. Mail is a remote, self-hosted fe
 | Operation | SDK | REST API |
 | --- | --- | --- |
 | Send transactional or approved list mail with a domain-scoped OpenShip API key. The response confirms acceptance for delivery. | `mail.send(input, options?)`<br />Remote client | `POST /api/mail/send`<br />`mail_sender:write` |
+| Receive signed newsletter pause events for one workspace. | HTTP only | `POST /api/mail/marketing-webhook/:namespace`<br />`Handler authentication` |
 | Check managed sending for a hosted mailbox domain. | HTTP only | `GET /api/mail/managed/:serverId/sending/:id`<br />`billing:admin` |
 | Connect the verified sender domain to the mail service. | HTTP only | `POST /api/mail/managed/:serverId/sending/:id`<br />`billing:admin` |
 | Disable API delivery for native submissions on a linked server. | HTTP only | `DELETE /api/mail/managed/:serverId/sending/:id/api-relay`<br />`billing:admin` |
@@ -665,6 +669,7 @@ Use `--schema` for JSON configuration commands. Mail is a remote, self-hosted fe
 | Read a submitted message’s delivery receipt. | HTTP only | `GET /api/mail/sending/messages/:id`<br />`billing:admin` |
 | Open a one-time checkout for extra sends on the selected plan. Send the pack size in thousands and a UUID v4 purchaseId. Reuse that purchaseId when retrying the same checkout. | HTTP only | `POST /api/mail/sending/recipient-packs`<br />`billing:admin` |
 | Read the purchase state, credited sends, and UTC allowance month for this plan’s pack. Use the mailPack ID from the checkout return URL. | HTTP only | `GET /api/mail/sending/recipient-packs/:id`<br />`billing:admin` |
+| Read the workspace sending queue, newsletter capacity and delivery outcomes. | HTTP only | `GET /api/mail/sending/queue`<br />`billing:read` |
 | Read the selected plan’s sending usage. | HTTP only | `GET /api/mail/sending/usage`<br />`billing:read` |
 | Read accepted and pending recipients and caps by domain. | HTTP only | `GET /api/mail/sending/usage/domains`<br />`billing:read` |
 | Read accepted and pending recipients and caps by sender. | HTTP only | `GET /api/mail/sending/usage/senders`<br />`billing:read` |

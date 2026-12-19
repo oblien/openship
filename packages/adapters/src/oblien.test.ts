@@ -59,6 +59,7 @@ describe("Oblien SDK transport", () => {
     ["transport loss", () => Promise.reject(new Error("connection lost"))],
     ["provider failure", () => Response.json({ code: "rate_limit" }, { status: 503, headers: { "Retry-After": "0" } })],
     ["quota refusal", () => Response.json({ code: "mail_quota_exhausted" }, { status: 429, headers: { "Retry-After": "0" } })],
+    ["full marketing queue", () => Response.json({ code: "mail_marketing_queue_full" }, { status: 429, headers: { "Retry-After": "1" } })],
     ["missing delay", () => Response.json({ code: "rate_limit" }, { status: 429 })],
     ["gateway HTML", () => new Response("<html>Unavailable</html>", { status: 429, headers: { "Retry-After": "0" } })],
   ] as const)("does not replay a keyed mail submission on %s", async (_reason, respond) => {
@@ -71,17 +72,23 @@ describe("Oblien SDK transport", () => {
     expect(fetcher).toHaveBeenCalledTimes(1);
   });
   it.each([
-    [2, undefined, 2], [1, "7", 7], [-5, undefined, undefined], [2.5, undefined, undefined],
-    ["1", undefined, undefined], [86_401, undefined, undefined],
-  ] as const)("keeps only a valid mail retry delay (%s, %s)", async (retryAfter, header, expected) => {
+    ["mail_throttled", 2, undefined, 2],
+    ["mail_throttled", 1, "7", 7],
+    ["mail_marketing_queue_full", 12, undefined, 12],
+    ["mail_marketing_queue_full", 12, "9", 9],
+    ["mail_throttled", -5, undefined, undefined],
+    ["mail_throttled", 2.5, undefined, undefined],
+    ["mail_throttled", "1", undefined, undefined],
+    ["mail_throttled", 86_401, undefined, undefined],
+  ] as const)("keeps only a valid retry delay for %s (%s, %s)", async (code, retryAfter, header, expected) => {
     const fetcher = vi.fn(async () => Response.json({
-      code: "mail_throttled", details: { retryAfter, scope: "private" },
+      code, details: { retryAfter, scope: "private" },
     }, { status: 429, headers: header ? { "Retry-After": header } : undefined }));
     vi.stubGlobal("fetch", fetcher);
     const error = await new Oblien({ token: "test" }).mail.messages.send("tenant-a", {
       from: "news@example.org", to: ["user@example.org"], subject: "Test", text: "Message",
     }, { idempotencyKey: "same-message" }).catch(error => error);
-    expect(error.code).toBe("mail_throttled");
+    expect(error.code).toBe(code);
     expect(error.details).toEqual(expected ? { retryAfterSeconds: expected } : undefined);
     expect(fetcher).toHaveBeenCalledTimes(1);
   });
