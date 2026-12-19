@@ -5,9 +5,8 @@
  * Why not `drizzle-kit migrate`:
  *   - This is a self-hosted app. Operators don't run `bun db:migrate`
  *     between releases; they pull, restart, and expect it to work.
- *   - There's no destructive migration story here (the schema is
- *     append-only - Zero doesn't own mail data, just session + UI
- *     prefs that are cheap to recreate if the file gets nuked).
+ *   - Schema changes are additive. Preserve the database and encryption
+ *     key across upgrades, including jobs, subscriptions and opt-outs.
  *   - One file < a `./migrations` directory full of SQL files
  *     that have to stay in lockstep with `schema.ts`.
  *
@@ -24,6 +23,40 @@
 import type { Database } from 'bun:sqlite';
 
 const STATEMENTS = [
+  `CREATE TABLE IF NOT EXISTS newsletter_list (
+    id TEXT PRIMARY KEY, owner TEXT NOT NULL, name TEXT NOT NULL, created_at INTEGER NOT NULL
+  )`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS newsletter_list_owner ON newsletter_list(owner, name COLLATE NOCASE)`,
+  `CREATE TABLE IF NOT EXISTS newsletter_contact (
+    id TEXT PRIMARY KEY, owner TEXT NOT NULL, address BLOB NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS newsletter_contact_owner ON newsletter_contact(owner)`,
+  `CREATE TABLE IF NOT EXISTS newsletter_member (
+    id TEXT PRIMARY KEY, list_id TEXT NOT NULL REFERENCES newsletter_list(id),
+    contact_id TEXT NOT NULL REFERENCES newsletter_contact(id), joined_at INTEGER NOT NULL, left_at INTEGER
+  )`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS newsletter_membership ON newsletter_member(contact_id, list_id)`,
+  `CREATE INDEX IF NOT EXISTS newsletter_audience ON newsletter_member(list_id, left_at, joined_at)`,
+  `CREATE TABLE IF NOT EXISTS newsletter_campaign (
+    id TEXT PRIMARY KEY, list_id TEXT NOT NULL REFERENCES newsletter_list(id), content BLOB NOT NULL,
+    state TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1, created_at INTEGER NOT NULL,
+    scheduled_at INTEGER, finished_at INTEGER, next_at INTEGER, lease TEXT,
+    origin TEXT, credentials BLOB, issue TEXT, workspace TEXT
+  )`,
+  `CREATE INDEX IF NOT EXISTS newsletter_history ON newsletter_campaign(list_id, created_at)`,
+  `CREATE INDEX IF NOT EXISTS newsletter_due ON newsletter_campaign(next_at)`,
+  `CREATE INDEX IF NOT EXISTS newsletter_in_flight ON newsletter_campaign(list_id, next_at) WHERE lease IS NOT NULL`,
+  `CREATE TABLE IF NOT EXISTS newsletter_pacing (
+    owner TEXT PRIMARY KEY, next_at INTEGER NOT NULL, throttled INTEGER NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS newsletter_delivery (
+    campaign_id TEXT NOT NULL REFERENCES newsletter_campaign(id),
+    member_id TEXT NOT NULL REFERENCES newsletter_member(id), state TEXT NOT NULL DEFAULT 'pending',
+    receipt TEXT, unsubscribed_at INTEGER, attempts INTEGER NOT NULL DEFAULT 0, updated_at INTEGER,
+    PRIMARY KEY (campaign_id, member_id)
+  )`,
+  `CREATE INDEX IF NOT EXISTS newsletter_pending ON newsletter_delivery(campaign_id, state)`,
+  `CREATE INDEX IF NOT EXISTS newsletter_recent ON newsletter_delivery(updated_at, campaign_id) WHERE state='submitted'`,
   `CREATE TABLE IF NOT EXISTS mail_notification_authorization (
     session_id TEXT NOT NULL REFERENCES session(id) ON DELETE CASCADE,
     provider TEXT NOT NULL, state_hash TEXT NOT NULL, phase TEXT NOT NULL,
@@ -127,6 +160,9 @@ export function bootstrapSchema(sqlite: Database): void {
   for (const sql of STATEMENTS) {
     sqlite.exec(sql);
   }
+  const campaigns = sqlite.query<{ name: string }, []>('PRAGMA table_info(newsletter_campaign)').all();
+  if (!campaigns.some(f => f.name === 'workspace')) sqlite.exec('ALTER TABLE newsletter_campaign ADD COLUMN workspace TEXT');
+  sqlite.exec('CREATE INDEX IF NOT EXISTS newsletter_workspace ON newsletter_campaign(workspace, state)');
   const fields = sqlite.query<{ name: string }, []>('PRAGMA table_info(mail_grant)').all();
   if (!fields.some(f => f.name === 'last_used_at')) sqlite.exec('ALTER TABLE mail_grant ADD COLUMN last_used_at INTEGER');
   if (!fields.some(f => f.name === 'oauth')) sqlite.exec('ALTER TABLE mail_grant ADD COLUMN oauth TEXT');

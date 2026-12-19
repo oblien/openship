@@ -40,6 +40,8 @@ import { brandingAdminRoute } from './routes/branding-admin';
 import type { Server } from 'bun';
 import { startNotificationWorker } from './mail/notifications/worker';
 import { startOutboxWorker } from './mail/outbox';
+import { startNewsletterWorker } from './mail/newsletters/worker';
+import { unsubscribePrefix, unsubscribeRoutes } from './routes/newsletter-unsubscribe';
 import { agentOAuthRoutes } from './mail/agent-oauth';
 import { mailMcpRoutes } from './mail/mcp';
 
@@ -48,6 +50,7 @@ const app = new Hono();
 // The consent URL and sign-in redirect carry OAuth state and the callback.
 const requestLog = logger();
 app.use('*', (c, next) =>
+  c.req.path.startsWith(unsubscribePrefix + '/') ||
   c.req.path === hubspotCallbackPath ||
   ((c.req.path === '/settings/agents' || c.req.path === '/login') && c.req.query('client_id') !== undefined)
     ? next()
@@ -114,6 +117,7 @@ app.use(
 
 app.get(hubspotCallbackPath, hubspotCallback);
 app.route('/auth', authRoutes);
+app.route(unsubscribePrefix, unsubscribeRoutes);
 app.route('/mail', idleRoute);
 app.route('/', agentOAuthRoutes);
 app.route('/mcp', mailMcpRoutes);
@@ -194,6 +198,7 @@ app.get('*', sendIndexHtml);
 
 const port = env.PORT;
 startOutboxWorker();
+startNewsletterWorker();
 startNotificationWorker();
 console.log(`[zero] listening on http://localhost:${port}`);
 
