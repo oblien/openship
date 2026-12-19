@@ -713,7 +713,8 @@ test("a full marketing queue delays the exact original submission while regular 
     from: sender.email,
     to: ["reader@example.org"],
     subject: "Regular reply",
-    text: "Thanks!",
+    text: "Your order: https://paper.example/order",
+    html: '<a href="https://paper.example/order">Your order</a>',
   });
   setSystemTime(at + 12_999);
   await runNewsletterPass();
@@ -726,7 +727,12 @@ test("a full marketing queue delays the exact original submission while regular 
     unsubscribeUrl: expect.stringContaining(origin),
   });
   expect(reply.subject).toBe("Regular reply");
+  expect(reply.text).toContain("https://paper.example/order");
+  expect(reply.html).toContain('href="https://paper.example/order"');
   expect(reply.category).toBeUndefined();
+  expect(reply.listId).toBeUndefined();
+  expect(reply.unsubscribeUrl).toBeUndefined();
+  expect(reply.metadata?.campaign).toBeUndefined();
   setSystemTime(at + 13_000);
   await runNewsletterPass();
   expect(mock.api).toHaveBeenCalledTimes(3);
