@@ -93,6 +93,13 @@ export const mailPermissions = [
     icon: "trash",
   },
   {
+    scope: "mail:newsletters",
+    group: "Newsletters",
+    name: "View campaigns and subscribers",
+    detail: "Read campaign content, recipient addresses, submission results and mailing lists. No sending or changes.",
+    icon: "mail",
+  },
+  {
     scope: "mail:templates",
     group: "Preferences",
     name: "Manage templates",
@@ -111,6 +118,9 @@ export const mailPermissions = [
 export type MailScope = (typeof mailPermissions)[number]["scope"];
 
 export const mailToolLabels = {
+  mail_list_newsletters: "List campaigns and mailing lists",
+  mail_get_newsletter: "View campaign and recipients",
+  mail_list_subscribers: "List newsletter subscribers",
   mail_search: "Search mail",
   mail_read: "Read mail",
   mail_sender: "View sender",

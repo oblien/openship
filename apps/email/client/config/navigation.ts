@@ -15,7 +15,7 @@ import {
   Clock,
 } from '@/components/icons/icons';
 import { MessageSquareIcon } from 'lucide-react';
-import { AssistantIcon, ScheduledIcon } from '@/components/icons/mail-icons';
+import { AssistantIcon, NewslettersIcon, ScheduledIcon } from '@/components/icons/mail-icons';
 import { m } from '@/paraglide/messages';
 
 export interface NavItem {
@@ -71,6 +71,7 @@ export const navigationConfig: Record<string, NavConfig> = {
             shortcut: 'g + t',
           },
           { id: 'scheduled', title: 'Scheduled', url: '/mail/scheduled', icon: ScheduledIcon },
+          { id: 'newsletters', title: 'Newsletters', url: '/mail/newsletters', icon: NewslettersIcon },
         ],
       },
       {

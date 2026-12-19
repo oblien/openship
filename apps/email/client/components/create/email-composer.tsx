@@ -7,8 +7,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../ui/tooltip';
-import { Check, Command, Loader, Paperclip, Plus, Type, X as XIcon } from 'lucide-react';
+import { Check, Command, Loader, Paperclip, Plus, X as XIcon } from 'lucide-react';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { TextEffect } from '@/components/motion-primitives/text-effect';
 import { managedAttachmentUsage, senderDisplayNameSchema } from '@zero/server/schemas';
@@ -34,7 +33,7 @@ import { m } from '@/paraglide/messages';
 import { useThread } from '@/hooks/use-threads';
 import { serializeFiles } from '@/lib/schemas';
 import { Input } from '@/components/ui/input';
-import { EditorContent } from '@tiptap/react';
+import { ComposerActions, ComposerBody, ComposerFields, ComposerFrame, ComposerSubject, FormattingButton } from './composer-layout';
 import { useForm } from 'react-hook-form';
 import { Button } from '../ui/button';
 import { useQueryState } from 'nuqs';
@@ -649,13 +648,8 @@ export function EmailComposer({
   };
 
   return (
-    <div
-      className={cn(
-        'flex max-h-[500px] w-full max-w-[750px] flex-col overflow-hidden rounded-2xl bg-[#FAFAFA] shadow-sm dark:bg-[#202020]',
-        className,
-      )}
-    >
-      <div className="no-scrollbar dark:bg-panelDark flex min-h-0 flex-1 flex-col overflow-y-auto rounded-2xl">
+    <ComposerFrame className={className}>
+      <ComposerFields>
         {/* To, Cc, Bcc */}
         <div className="shrink-0 overflow-visible border-b border-[#E7E7E7] pb-2 dark:border-[#252525]">
           <div className="flex justify-between px-3 pt-3">
@@ -746,19 +740,13 @@ export function EmailComposer({
           />
         )}
 
-        {/* Subject */}
-        <div className="flex items-center gap-2 border-b p-3">
-          <p className="text-sm font-medium text-muted-foreground dark:text-[#8C8C8C]">Subject:</p>
-          <input
-            className="h-4 w-full bg-transparent text-sm font-normal leading-normal text-black placeholder:text-[#797979] focus:outline-none dark:text-white/90"
-            placeholder={m['common.searchBar.subject']()}
-            value={subjectInput}
-            onChange={(e) => {
-              const value = replaceEmojiShortcodes(e.target.value);
-              setValue('subject', value);
-              setHasUnsavedChanges(true);
-            }}
-          />
+        <ComposerSubject
+          value={subjectInput}
+          onChange={(e) => {
+            setValue('subject', replaceEmojiShortcodes(e.target.value));
+            setHasUnsavedChanges(true);
+          }}
+        >
           {canGenerate && <button
             onClick={handleGenerateSubject}
             disabled={isLoading || isGeneratingSubject || messageLength < 1}
@@ -775,24 +763,9 @@ export function EmailComposer({
               </div>
             </div>
           </button>}
-        </div>
-
-        {/* Message Content */}
-        <div className="flex-1 overflow-y-auto bg-[#FFFFFF] px-3 py-3 outline-white/5 dark:bg-[#202020]">
-          <div
-            onClick={() => {
-              editor.commands.focus();
-            }}
-            className={cn(
-              `min-h-[200px] w-full`,
-              editorClassName,
-              aiGeneratedMessage !== null ? 'blur-sm' : '',
-            )}
-          >
-            <EditorContent editor={editor} className="h-full w-full max-w-full overflow-x-auto" />
-          </div>
-        </div>
-      </div>
+        </ComposerSubject>
+        <ComposerBody editor={editor} className={cn(editorClassName, aiGeneratedMessage !== null && 'blur-sm')} />
+      </ComposerFields>
 
       {fileUsage && (
         <p role="status" className={cn('px-3 pt-2 text-xs text-muted-foreground', fileUsage.error && 'text-destructive')}>
@@ -800,7 +773,7 @@ export function EmailComposer({
         </p>
       )}
       {/* Bottom Actions */}
-      <div className="inline-flex w-full shrink-0 items-end justify-between self-stretch rounded-b-2xl bg-[#FFFFFF] px-3 py-3 outline-white/5 dark:bg-[#202020]">
+      <ComposerActions>
         <div className="flex flex-col items-start justify-start gap-2">
           {toggleToolbar && <Toolbar editor={editor} />}
           <div className="flex items-center justify-start gap-2">
@@ -963,23 +936,7 @@ export function EmailComposer({
                 </PopoverContent>
               </Popover>
             )}
-            <TooltipProvider>
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button
-                    type="button"
-                    tabIndex={-1}
-                    variant="ghost"
-                    size="icon"
-                    onClick={() => setToggleToolbar(!toggleToolbar)}
-                    className={`h-auto w-auto rounded p-1.5 ${toggleToolbar ? 'bg-muted' : 'bg-background'} border hover:bg-gray-50 dark:hover:bg-[#404040] transition-colors cursor-pointer`}
-                  >
-                    <Type className="h-4 w-4" />
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent>Formatting options</TooltipContent>
-              </Tooltip>
-            </TooltipProvider>
+            <FormattingButton open={toggleToolbar} toggle={() => setToggleToolbar(!toggleToolbar)} />
           </div>
         </div>
         {canGenerate && <div className="flex items-start justify-start gap-2">
@@ -1034,7 +991,7 @@ export function EmailComposer({
             </Button>
           </div>
         </div>}
-      </div>
+      </ComposerActions>
 
       <Dialog open={showLeaveConfirmation} onOpenChange={setShowLeaveConfirmation}>
         <DialogContent showOverlay className="z-99999 sm:max-w-[425px]">
@@ -1087,7 +1044,7 @@ export function EmailComposer({
           </DialogFooter>
         </DialogContent>
       </Dialog>
-    </div>
+    </ComposerFrame>
   );
 }
 

@@ -1,7 +1,7 @@
 import { undoStorageKey } from '@/lib/undo-storage';
 import { useUndoSend, type EmailData } from '@/hooks/use-undo-send';
 import { useActiveConnection } from '@/hooks/use-connections';
-import { Dialog, DialogClose } from '@/components/ui/dialog';
+import { Dialog } from '@/components/ui/dialog';
 import { cleanEmailAddresses } from '@/lib/email-utils';
 
 import { useSendMail } from '@/hooks/use-send-mail';
@@ -14,9 +14,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 
 import type { Attachment } from '@/types';
 import { useQueryState } from 'nuqs';
-import { X } from '../icons/icons';
+import { ComposerWindow } from './composer-layout';
 import { toast } from 'sonner';
-import './prosemirror.css';
 
 // Define the draft type to include CC and BCC fields
 type DraftType = {
@@ -217,17 +216,7 @@ export function CreateEmail({
   return (
     <>
       <Dialog open={!!isComposeOpen} onOpenChange={handleDialogClose}>
-        <div className="flex min-h-screen flex-col items-center justify-center gap-1">
-          <div className="flex w-[750px] justify-start">
-            <DialogClose asChild className="flex">
-              <button className="dark:bg-panelDark flex items-center gap-1 rounded-lg bg-[#F0F0F0] px-2 py-1 hover:bg-gray-100 dark:hover:bg-[#404040] transition-colors cursor-pointer">
-                <X className="fill-muted-foreground mt-0.5 h-3.5 w-3.5 dark:fill-[#929292]" />
-                <span className="text-muted-foreground text-sm font-medium dark:text-white">
-                  esc
-                </span>
-              </button>
-            </DialogClose>
-          </div>
+        <ComposerWindow>
           {isDraftLoading && !ownsDraftRef.current ? (
             <div className="flex h-[600px] w-[750px] items-center justify-center rounded-2xl border">
               <div className="text-center">
@@ -278,7 +267,7 @@ export function CreateEmail({
               settingsLoading={settingsLoading}
             />
           )}
-        </div>
+        </ComposerWindow>
       </Dialog>
     </>
   );
