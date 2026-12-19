@@ -150,7 +150,7 @@ export interface MailEntitlement {
   until: Date;
   dedicated: boolean;
   sendingOnly?: boolean;
-  allowance?: { recipients: number; dailyRecipients: number; domains: number; mailboxes?: number; storageMB?: number };
+  allowance?: { recipients: number; dailyRecipients: number; recipientsPerMinute?: number; domains: number; mailboxes?: number; storageMB?: number };
 }
 export function mailEntitlementLimits(grant: MailEntitlement) {
   const plan = PRICING.mail.plans[grant.plan];

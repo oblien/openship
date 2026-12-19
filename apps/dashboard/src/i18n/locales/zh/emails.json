@@ -203,6 +203,8 @@
     "createKey": "创建 API 密钥",
     "recipients24h": "收件人 · 过去 24 小时",
     "dailyRemaining": "每日剩余额度",
+    "planRate": "套餐速率上限",
+    "minuteRate": "{amount} 位收件人/分钟",
     "workspaceRate": "工作区速率上限",
     "newsletterRate": "简报速率上限",
     "recipientRate": "{amount} 位收件人/秒",

@@ -62,6 +62,7 @@ describe("pricing catalog (pricing.json)", () => {
       .toEqual([[300, 5000], [900, 40000], [1900, 100000], [4900, 300000]]);
     expect(catalog.tiers.map(tier => [tier.sendingMonthlyCents, mailTierRecipients(tier, "sending")]))
       .toEqual([[100, 5000], [500, 25000], [1500, 75000], [4000, 200000]]);
+    expect(catalog.tiers.map(tier => tier.recipientsPerMinute)).toEqual([120, 240, 360, 600]);
     const packs = catalog.recipientPacks;
     expect(packs.thousands.map(n => [n * 1000, n * packs.centsPerThousand]))
       .toEqual([[2000, 100], [10000, 500], [50000, 2500]]);

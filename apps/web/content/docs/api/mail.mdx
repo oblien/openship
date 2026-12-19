@@ -176,21 +176,25 @@ A plan with 10,000 sends has 8,900 left after 100 single-recipient emails with 1
 
 Paid Cloud compute includes shared email at no extra charge on one domain you own. The organization receives the allowance of its highest eligible compute subscription. All included mailboxes share the storage and sending limits below, including when compute is billed yearly. A separate shared mailbox subscription supplies its own limits. A standalone Sending API subscription supplies the sending limit while compute continues to cover the mailboxes.
 
-| Compute plan | Free mailboxes | Shared storage | Recipients per rolling 24 hours | Sends per UTC calendar month |
+| Compute plan | Free mailboxes | Shared storage | Recipients/min | Recipients per rolling 24 hours | Sends per UTC calendar month |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Hobby | 3 | 3 GB | 60 | 500 | 3,000 |
+| Starter | 10 | 10 GB | 120 | 1,500 | 10,000 |
+| Pro | 25 | 25 GB | 240 | 5,000 | 50,000 |
+| Scale | 50 | 50 GB | 360 | 10,000 | 100,000 |
+
+| Mail tier | Recipients/min | Recipients per rolling 24 hours | Shared mailboxes per month (sends) | Sending API per month (sends) |
 | --- | ---: | ---: | ---: | ---: |
-| Hobby | 3 | 3 GB | 500 | 3,000 |
-| Starter | 10 | 10 GB | 1,500 | 10,000 |
-| Pro | 25 | 25 GB | 5,000 | 50,000 |
-| Scale | 50 | 50 GB | 10,000 | 100,000 |
+| Solo | 120 | 1,000 | 5,000 | 5,000 |
+| Team | 240 | 2,500 | 40,000 | 25,000 |
+| Business | 360 | 7,500 | 100,000 | 75,000 |
+| Scale | 600 | 20,000 | 300,000 | 200,000 |
 
-| Mail tier | Recipients per rolling 24 hours | Shared mailboxes per month (sends) | Sending API per month (sends) |
-| --- | ---: | ---: | ---: |
-| Solo | 1,000 | 5,000 | 5,000 |
-| Team | 2,500 | 40,000 | 25,000 |
-| Business | 7,500 | 100,000 | 75,000 |
-| Scale | 20,000 | 300,000 | 200,000 |
+The OpenShip API counts all To, Cc and Bcc recipients in a rolling 60-second window. All keys, mailboxes and domains using the same plan share this limit. The workspace also has a separate per-second limit. A temporary throttle returns HTTP 429 with `mail_throttled`. Wait for `Retry-After` and reuse the same payload and idempotency key. An exact retry within the window uses the same slot. A recipient pack increases the monthly allowance only.
 
-The table shows standard allowances. For a purchased or customized plan, check its current policy in **Emails → Sending** or with `GET /api/mail/sending/usage` for that service. Pending sends reserve capacity, accepted sends count toward usage, and released reservations free capacity. The daily window rolls forward as submissions age out. The monthly window resets on the first of the month at 00:00 UTC.
+In webmail, all campaigns from a mailbox share a maximum of 24 recipients per minute. Newsletters also count toward the plan rate and the workspace's approved newsletter rate. Webmail automatically slows down when the API asks it to retry. When the sending allowance runs out, the campaign pauses for review.
+
+The tables show standard allowances. For a purchased or customized plan, check its current policy in **Emails → Sending** or with `GET /api/mail/sending/usage` for that service. Pending sends reserve capacity, accepted sends count toward usage, and released reservations free capacity. The daily window rolls forward as submissions age out. The monthly window resets on the first of the month at 00:00 UTC.
 
 **Emails → Sending → Workspace queue** shows traffic across the workspace’s plans. Switch between all traffic, transactional messages and newsletters. The queue shows waiting recipients, the oldest wait, and how many recipients the provider accepted in the last minute. Delivery failures, bounces and complaints cover the last 24 hours. A newsletter hold can leave transactional mail available. An administrator with `billing:read` can also request `GET /api/mail/sending/queue`. Domain sending keys cannot read the queue.
 

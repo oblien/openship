@@ -68,7 +68,7 @@ export const BillingPlansSchema = Type.Object({
   })),
   plans: Type.Array(Type.Object({
     includedMail: Type.Optional(Type.Object({
-      recipients: Type.Integer(), dailyRecipients: Type.Integer(), domains: Type.Integer(),
+      recipients: Type.Integer(), dailyRecipients: Type.Integer(), recipientsPerMinute: Type.Optional(Type.Integer()), domains: Type.Integer(),
       mailboxes: Type.Integer(), storageMB: Type.Integer(),
     })),
     id: tier, availableForPurchase: Type.Optional(Type.Boolean()), name: Type.String(), description: Type.String(), popular: Type.Boolean(),

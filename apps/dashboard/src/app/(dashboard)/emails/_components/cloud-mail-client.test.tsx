@@ -1516,12 +1516,13 @@ it("shows plan recipients and workspace rate ceilings separately from monthly se
   h.summary.mockResolvedValue({ plan: "solo", service: null, sendingConfigured: true });
   h.sendingUsage.mockResolvedValue({
     usedPeriod: 91, reservedPeriod: 22, used24h: 9, reserved24h: 2,
-    policy: { period: 500, daily: 100, burst: 10 },
+    policy: { period: 500, daily: 100, burst: 10, recipientsPerMinute: 120 },
   });
   await renderView("mailView=sending");
   const stats = container.querySelector('section[aria-label="Sending activity"]')!;
   expect(stats.textContent).toContain("9 accepted · 2 pending");
   expect(stats.textContent).toContain("89");
+  expect(stats.textContent).toContain("120 recipients/min");
   expect(stats.textContent).toContain("10 recipients/s");
   expect(stats.textContent).toContain("8 recipients/s");
   expect(container.textContent).toContain("91 accepted · 22 pending");

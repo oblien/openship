@@ -203,6 +203,8 @@
     "createKey": "API キーを作成",
     "recipients24h": "宛先数 · 過去24時間",
     "dailyRemaining": "1日の残り枠",
+    "planRate": "プランの上限",
+    "minuteRate": "{amount} 件/分",
     "workspaceRate": "ワークスペースの上限",
     "newsletterRate": "ニュースレターの上限",
     "recipientRate": "{amount} 件/秒",

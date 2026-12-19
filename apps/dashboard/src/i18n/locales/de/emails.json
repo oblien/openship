@@ -203,6 +203,8 @@
     "createKey": "API-Schlüssel erstellen",
     "recipients24h": "Empfänger · letzte 24 Std.",
     "dailyRemaining": "Heute verbleibend",
+    "planRate": "Tariflimit",
+    "minuteRate": "{amount} Empfänger/Min.",
     "workspaceRate": "Arbeitsbereichslimit",
     "newsletterRate": "Newsletter-Limit",
     "recipientRate": "{amount} Empfänger/s",

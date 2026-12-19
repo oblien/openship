@@ -11,6 +11,7 @@ import { encryptWithKey, decryptWithKey } from "../../lib/encryption";
 import { canReplay, type SendingAuthority } from "./sending-access";
 import { getOblienClient } from "../../lib/oblien-client";
 import { createProvisionLock } from "../../lib/provision-lock";
+import { admitPlanSend } from "./sending-rate";
 import { mailEntitlementLimits, sendingNamespace } from "./billing";
 import { sendingEntitlement, sendingOwner, type SendingOwner } from "./sending-owner";
 
@@ -114,7 +115,10 @@ export async function sendingQueue(owner: SendingOwner): Promise<MailQueueSnapsh
 
 export async function sendingUsage(owner: SendingOwner) {
   const baseline = (await repos.managedMail.account(owner.org))?.sendingBaseline;
-  if (!baseline && !owner.serviceId) return getOblienClient().mail.usage.get(owner.namespace);
+  if (!baseline && !owner.serviceId) {
+    const [usage, grant] = await Promise.all([getOblienClient().mail.usage.get(owner.namespace), sendingEntitlement(owner)]);
+    return { ...usage, policy: { ...usage.policy, recipientsPerMinute: grant ? mailEntitlementLimits(grant).recipientsPerMinute : 0 } };
+  }
   const now = new Date();
   const [usage, grant, reserved, upstream, extra] = await Promise.all([
     planUsage(owner, baseline, now), sendingEntitlement(owner), repos.managedMail.outstandingRecipients(owner.org, owner.serviceId),
@@ -132,8 +136,9 @@ export async function sendingUsage(owner: SendingOwner) {
     nextDailyReset: usage.firstInDay ? new Date(Date.parse(usage.firstInDay) + 86400000).toISOString() : null,
     periodReset: periodEnd,
     policy: { period: limits ? limits.recipients + extra : 0, daily: limits?.dailyRecipients ?? 0, domains: limits?.domains ?? 0,
+      recipientsPerMinute: limits?.recipientsPerMinute ?? 0,
       keys: 0, burst: upstream?.burst ?? 0, revision: upstream?.revision ?? 0, periodStart: new Date(month).toISOString(), periodEnd,
-      // The rate policy is shared. All recipient totals above remain scoped to this plan.
+      // The provider burst and marketing policy span the workspace.
       ...(upstream?.marketing && { marketing: upstream.marketing }),
     },
   };
@@ -187,19 +192,22 @@ async function submitLocked(owner: SendingOwner, message: Message, requestId: st
   const baseline = extraPerRecipient && !owner.serviceId
     ? await enablePlanAccounting(owner.org, owner.namespace)
     : (await repos.managedMail.account(owner.org))?.sendingBaseline;
-  if (!baseline) {
-    if (owner.serviceId) throw new AppError("Enable sending for this mail plan first.", 409);
-    return provider.send(owner.namespace, message, { idempotencyKey: requestId });
-  }
   const payloadHash = createHash("sha256").update(JSON.stringify(message, (_, value) =>
     value && typeof value === "object" && !Array.isArray(value)
       ? Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]]))
       : value)).digest("hex");
+  const recipients = message.to.length + (message.cc?.length ?? 0) + (message.bcc?.length ?? 0);
+  const limits = mailEntitlementLimits(grant);
+  const admit = () => admitPlanSend(owner, limits.recipientsPerMinute, recipients, requestId, payloadHash);
+  if (!baseline) {
+    if (owner.serviceId) throw new AppError("Enable sending for this mail plan first.", 409);
+    await admit();
+    return provider.send(owner.namespace, message, { idempotencyKey: requestId });
+  }
   const previous = await repos.managedMail.submission(owner.org, requestId);
   if (previous && (previous.serviceId !== (owner.serviceId ?? null) || previous.payloadHash !== payloadHash))
     throw new AppError("This idempotency key belongs to a different submission.", 409, "mail_idempotency_conflict");
   if (previous?.receiptId) return provider.get(owner.namespace, previous.receiptId);
-  const recipients = message.to.length + (message.cc?.length ?? 0) + (message.bcc?.length ?? 0);
   const attachmentSends = recipients * extraPerRecipient;
   const now = new Date();
   const dayStart = +now - 86400000;
@@ -207,13 +215,13 @@ async function submitLocked(owner: SendingOwner, message: Message, requestId: st
   const holding = previous?.status === "pending";
   if (!holding || +previous.createdAt < dayStart || +previous.createdAt < monthStart) {
     const usage = await planUsage(owner, baseline, now);
-    const limits = mailEntitlementLimits(grant);
     const addMonth = holding && +previous.createdAt >= monthStart ? 0 : recipients + attachmentSends;
     const addDay = holding && +previous.createdAt >= dayStart ? 0 : recipients;
     const needed = usage.accepted + usage.pending + addMonth - limits.recipients;
     if (usage.day + addDay > limits.dailyRecipients ||
         (needed > 0 && needed > await repos.managedMail.packAllowance(owner.org, owner.serviceId, now)))
       throw new AppError("This mail plan has reached its sending limit.", 429, "mail_quota_exhausted");
+    if (!holding) await admit();
     // Persist the exact authorized request with its reservation before the first network write.
     // Never save a bearer credential. Reusing the same request ID is how Oblien returns a lost receipt.
     const reservation = {
