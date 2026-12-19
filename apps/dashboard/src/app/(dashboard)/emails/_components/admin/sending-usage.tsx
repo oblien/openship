@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback } from "react";
+import { useCallback, useState } from "react";
+import type { MailQueueSnapshot } from "@repo/contracts/managed-mail";
 import { Icon } from "@repo/ui/icons";
 import { interpolate, useI18n } from "@/components/i18n-provider";
 import { ResourceRing } from "@/components/billing/ResourceMeter";
@@ -25,37 +26,110 @@ export function useSendingUsage(enabled: boolean, live = false) {
   );
 }
 
-/** Daily units count recipients, unlike monthly units which can include attachment charges. */
-export function SendingActivity({ usage, loading }: { usage: SendingUsage | null; loading: boolean }) {
+function queueInterval(queue: MailQueueSnapshot | null) {
+  if (!queue) return 0;
+  return queue.total.pendingRecipients || queue.total.acceptedRecipients || queue.total.unknownMessages ? 10_000 : 60_000;
+}
+
+export function useSendingQueue(enabled: boolean) {
+  const api = useSendingApi();
+  return useScopedResource(useCallback(async () => enabled ? (await api.queue()).queue : null, [api, enabled]), queueInterval);
+}
+
+function Rows({ rows }: { rows: [string, string][] }) {
+  return (
+    <dl className="mt-2 divide-y divide-border/40 text-xs tabular-nums">
+      {rows.map(([label, value]) => (
+        <div key={label} className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 py-2 last:pb-0">
+          <dt className="text-muted-foreground">{label}</dt>
+          <dd className="font-medium">{value}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+function QueueActivity({ queue }: { queue: MailQueueSnapshot }) {
   const { t, locale } = useI18n();
   const c = t.emails.cloudClient;
-  if (loading) return <div className="h-32 animate-pulse rounded-xl bg-muted/50" aria-busy="true" />;
-  if (!usage || usage.used24h == null || usage.reserved24h == null) return null;
-  const { used24h, reserved24h, policy } = usage;
-  const marketing = policy.marketing;
-  const rate = (amount: number) => interpolate(c.recipientRate, { amount: amount.toLocaleString(locale) });
-  const rows = [
-    [c.recipients24h, interpolate(c.sentUsage, {
-      used: used24h.toLocaleString(locale), pending: reserved24h.toLocaleString(locale),
-    })],
-    [c.dailyRemaining, Math.max(0, policy.daily - used24h - reserved24h).toLocaleString(locale)],
-    [c.workspaceRate, rate(policy.burst)],
-  ];
-  if (marketing) {
-    const capacity = Math.min(marketing.maxPerSecond, Math.floor(policy.burst * (100 - marketing.reservedPercent) / 100));
-    rows.push([c.newsletterRate, !capacity ? c.marketingOff : marketing.paused ? c.marketingPaused : rate(capacity)]);
-  }
+  const q = c.queue;
+  const [category, select] = useState<"total" | "marketing" | "transactional">("total");
+  const stats = queue[category];
+  const limit = queue.marketingLimit;
+  const number = (n: number) => n.toLocaleString(locale);
+  const age = stats.oldestPendingAgeSeconds;
+  const duration = (seconds: number) => seconds.toLocaleString(locale, { style: "unit", unit: "second" });
+  const paused = limit.hold || limit.paused;
+  return (
+    <div className="mt-3 border-t border-border/50 pt-3">
+      <h4 className="text-sm font-medium">{q.title}</h4>
+      {limit.hold && (
+        <p role="status" className="mt-2 text-xs leading-relaxed text-amber-700 dark:text-amber-300">
+          {q[limit.hold]} {q.review}
+        </p>
+      )}
+      <Rows rows={[
+        [c.newsletterRate, limit.hold ? c.marketingPaused : !limit.enabled ? c.marketingOff : paused ? c.marketingPaused
+          : interpolate(c.recipientRate, { amount: number(limit.effectivePerSecond) })],
+        [q.capacity, number(queue.marketing.pendingRecipients) + " / " + number(limit.maxPendingRecipients)
+          + " · " + duration(limit.queueSeconds)],
+      ]} />
+      <div role="group" aria-label={q.title} className="mt-4 flex flex-wrap gap-1 rounded-lg bg-muted/60 p-1">
+        {(["total", "transactional", "marketing"] as const).map(key => (
+          <button type="button" key={key} aria-pressed={key === category} onClick={() => select(key)}
+            className="flex-1 rounded-md px-2 py-1 text-xs font-medium text-muted-foreground hover:text-foreground aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-sm">
+            {q[key]}
+          </button>
+        ))}
+      </div>
+      <Rows rows={[
+        [q.pending, number(stats.pendingRecipients)],
+        [q.oldest, age === null ? "—" : duration(age)],
+        [q.accepted, number(stats.acceptedRecipients) + " · " + interpolate(c.recipientRate, { amount: number(stats.recipientsPerSecond) })],
+        [q.unknown, number(stats.unknownMessages)],
+      ]} />
+      <details className="mt-3 border-t border-border/50 pt-3 text-xs">
+        <summary className="cursor-pointer font-medium">{q.outcomes}</summary>
+        <Rows rows={[
+          [q.submissionFailures, number(stats.submissionFailures)],
+          [q.deliveryFailures, number(stats.deliveryFailures)],
+          [q.bounces, number(stats.bounces)],
+          [q.complaints, number(stats.complaints)],
+          [q.suppressed, number(stats.suppressed)],
+        ]} />
+      </details>
+    </div>
+  );
+}
+
+/** Plan allowance and provider-wide traffic have independent reads and error states. */
+export function SendingActivity({ usage, loading, queue }: {
+  usage: SendingUsage | null;
+  loading: boolean;
+  queue: ReturnType<typeof useSendingQueue>;
+}) {
+  const { t, locale } = useI18n();
+  const c = t.emails.cloudClient;
+  const showUsage = usage?.used24h != null && usage.reserved24h != null;
+  if (!showUsage && !loading && !queue.data && !queue.loading && !queue.error) return null;
   return (
     <section aria-label={c.sendingActivity} className="rounded-xl border border-border/50 bg-card px-3.5 py-3">
       <h3 className="text-sm font-medium">{c.sendingActivity}</h3>
-      <dl className="mt-2 divide-y divide-border/40 text-xs">
-        {rows.map(([label, value]) => (
-          <div key={label} className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 py-2 last:pb-0">
-            <dt className="text-muted-foreground">{label}</dt>
-            <dd className="font-medium tabular-nums">{value}</dd>
-          </div>
-        ))}
-      </dl>
+      {loading && <div className="mt-2 h-20 motion-safe:animate-pulse rounded-lg bg-muted/50" aria-busy="true" />}
+      {showUsage && <Rows rows={[
+        [c.recipients24h, interpolate(c.sentUsage, {
+          used: usage.used24h.toLocaleString(locale), pending: usage.reserved24h.toLocaleString(locale),
+        })],
+        [c.dailyRemaining, Math.max(0, usage.policy.daily - usage.used24h - usage.reserved24h).toLocaleString(locale)],
+        [c.workspaceRate, interpolate(c.recipientRate, { amount: usage.policy.burst.toLocaleString(locale) })],
+      ]} />}
+      {queue.loading && <div className="mt-3 h-48 motion-safe:animate-pulse rounded-lg bg-muted/50" aria-busy="true" />}
+      {queue.error ? (
+        <div className="mt-3 flex items-center justify-between gap-2 border-t border-border/50 pt-3 text-xs">
+          <span>{c.queue.unavailable}</span>
+          <Button variant="ghost" size="sm" onClick={queue.refresh}>{t.actions.refresh}</Button>
+        </div>
+      ) : queue.data && <QueueActivity queue={queue.data} />}
     </section>
   );
 }

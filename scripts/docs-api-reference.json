@@ -5639,6 +5639,11 @@
       "section": "Worker administration",
       "description": "Install the domain’s managed sending configuration in webmail."
     },
+    "POST /api/mail/marketing-webhook/:namespace": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "Receive signed newsletter pause events for one workspace."
+    },
     "GET /api/mail/discovery": {
       "page": "mail",
       "section": "Hosted mail",
@@ -5898,6 +5903,11 @@
       "page": "mail",
       "section": "Managed sending",
       "description": "Read the purchase state, credited sends, and UTC allowance month for this plan’s pack. Use the mailPack ID from the checkout return URL."
+    },
+    "GET /api/mail/sending/queue": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "Read the workspace sending queue, newsletter capacity and delivery outcomes."
     },
     "GET /api/mail/sending/usage": {
       "page": "mail",

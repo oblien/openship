@@ -42,7 +42,8 @@ import type { Static } from "@sinclair/typebox";
 import { AppError, PRICING } from "@repo/core";
 import { repos } from "@repo/db";
 import { sendingOwner } from "@repo/platform/engine/modules/managed-mail/sending-owner";
-import { sendingUsage, sendingReceipt } from "@repo/platform/engine/modules/managed-mail/sending-quota";
+import { receiveMarketingPause } from "@repo/platform/engine/modules/managed-mail/marketing-webhook";
+import { sendingUsage, sendingReceipt, sendingQueue } from "@repo/platform/engine/modules/managed-mail/sending-quota";
 import { env } from "@repo/platform/engine/config/env";
 import {
   cancelEmailCheckout,
@@ -85,6 +86,15 @@ const r = secureRouter(new Hono(), {
   module: "mail",
   basePath: "/api/mail",
   mcpExcluded: "Manage hosted mail and its credentials in the Emails dashboard.",
+});
+
+r.public("post", "/marketing-webhook/:namespace", {
+  reason: "Oblien Mail signs each pause event with a namespace-specific secret.",
+  rateLimit: "webhook-ingress",
+}, async c => {
+  await receiveMarketingPause(c.req.param("namespace") ?? "", await c.req.text(),
+    c.req.header("x-webhook-signature"), c.req.header("x-webhook-id"));
+  return c.json({ received: true });
 });
 
 r.public("get", "/discovery", { reason: "Find a hosted mailbox login before signing in." }, async (c) => {
@@ -400,6 +410,9 @@ cloudRoute("post", "/sending/recipient-packs", {
   const { thousands, purchaseId } = await c.req.json<Static<typeof MailRecipientPackInput>>();
   return buyRecipientPack(owner, thousands, purchaseId, c.req.query("serviceId"));
 });
+cloudRoute("get", "/sending/queue", { tag: "billing:read" }, async (org, c) => ({
+  queue: await sendingQueue(await requestSendingOwner(org, c)),
+}));
 cloudRoute("get", "/sending/usage", { tag: "billing:read" }, async (org, c) => {
   const owner = await requestSendingOwner(org, c);
   const usage = await sendingUsage(owner);

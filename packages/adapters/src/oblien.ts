@@ -135,7 +135,7 @@ function providerError(status: number, body: unknown, retryAfter: string | null 
       : undefined;
   const workspaceId = workspaceIdFromDetails(input?.details);
   // Mail capacity errors can carry seconds in the body instead of an HTTP header.
-  const delay = status === 429 && code === "mail_throttled"
+  const delay = status === 429 && (code === "mail_throttled" || code === "mail_marketing_queue_full")
     ? (input?.details as { retryAfter?: unknown } | undefined)?.retryAfter
     : undefined;
   const retryAfterSeconds = oblienRetryAfter(retryAfter) ??
