@@ -30,16 +30,16 @@
 .mail-inline-link:hover { text-decoration: underline; text-underline-offset: .25em; }
 .mail-window {
   position: relative;
-  margin: clamp(36px, 5vw, 68px) auto 0;
+  margin: 36px auto 0;
   max-width: 1232px;
 }
-.mail-inbox-preview {
+.mail-preview {
   display: block;
   overflow: hidden;
   border-radius: 12px;
   box-shadow: 0 0 0 1px #303030, 0 14px 44px rgb(0 0 0 / 30%);
 }
-.mail-inbox-preview img { display: block; width: 100%; height: auto; }
+.mail-preview img { display: block; width: 100%; height: auto; }
 .mail-showcase-width { max-width: 1250px; margin-inline: auto; }
 .mail-delivery-title { margin-inline: 0; font-size: clamp(36px, 3.9vw, 52px); }
 .mail-wide-section {
@@ -436,6 +436,7 @@
   .mail-wide-section { scroll-margin-top: 136px; }
 }
 @media (max-width: 639px) {
+  .mail-home h1 { font-size: clamp(34px, 10vw, 48px); line-height: 1.05; }
   .mail-window { max-width: 420px; }
   .mail-footer-links { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .mail-footer-links > div:first-child { grid-column: 1 / -1; }

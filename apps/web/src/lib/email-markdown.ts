@@ -18,6 +18,7 @@ export function emailMarkdown(pricing: CloudPricing): string {
       "",
       "- **Sending API:** send transactional email from your app through a verified domain, with a send-only API key per domain. No inboxes.",
       "- **Shared mailboxes:** inboxes hosted by OpenShip, with webmail, IMAP, aliases and forwarding. The Sending API is included.",
+      "- **Newsletters:** group opted-in subscribers, schedule campaigns and follow progress in the sending queue. You can pause or resume a campaign. Each message includes a personal unsubscribe link. Sending requires marketing access for your domain.",
       "- **Dedicated mail server:** a new private VM for your inboxes, with the Sending API included. Mailboxes are limited by the VM's storage, not by a mailbox count.",
       "- **Mail with paid Cloud compute:** every paid OpenShip Cloud plan includes mailboxes and a monthly sending allowance on one domain.",
       "- **Self-hosted:** free under Apache 2.0. OpenShip installs and manages a mail server with webmail on your own server, sending directly or through an SMTP relay.",
