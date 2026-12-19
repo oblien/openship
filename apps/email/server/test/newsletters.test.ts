@@ -299,15 +299,18 @@ test("checks for opt-outs during mailbox authentication and supports pause, resu
   expect(mock.api).not.toHaveBeenCalled();
 });
 
-test("marketing refusal pauses the whole campaign and never falls back to SMTP", async () => {
+test.each([
+  ["mail_marketing_paused", "Check Emails → Sending"],
+  ["mail_marketing_disabled", "request access"],
+])("%s pauses the campaign for review without falling back to SMTP", async (code, guidance) => {
   const { send, details } = draft();
   send();
-  mock.api.mockResolvedValueOnce(Response.json({ code: "mail_marketing_paused" }, { status: 403 }));
+  mock.api.mockResolvedValueOnce(Response.json({ code }, { status: 403 }));
   const at = details().scheduledAt!;
   await runNewsletterPass(at);
   await runNewsletterPass(at + 30_000);
   expect(details()).toMatchObject({ state: "paused", submitted: 0 });
-  expect(details().issue).toMatch(/marketing is paused/i);
+  expect(details().issue).toContain(guidance);
   expect(mock.api).toHaveBeenCalledTimes(1);
   expect(mock.native).not.toHaveBeenCalled();
 });
@@ -688,6 +691,48 @@ test("a throttle holds only the configured workspace and survives a second sende
   setSystemTime(at + 45_000);
   await runNewsletterPass();
   expect(mock.api).toHaveBeenCalledTimes(3);
+});
+
+test("a full marketing queue delays the exact original submission while regular mail continues", async () => {
+  hostedDomain("paper.example", "paper");
+  const sender = { ...mailbox, email: "limited@paper.example" };
+  const at = Date.now() + 60_000;
+  const id = schedule(sender, audience(sender), at);
+  const details = () => campaignDetails(sender, { id, offset: 0 });
+  setSystemTime(at);
+  mock.api.mockResolvedValueOnce(
+    Response.json(
+      { code: "mail_marketing_queue_full" },
+      { status: 429, headers: { "Retry-After": "13" } },
+    ),
+  );
+  await runNewsletterPass();
+  expect(details()).toMatchObject({ submitted: 0, queue: { retryAt: at + 13_000, remaining: 1 } });
+  const auth = mailboxAuth(sender);
+  await deliverMailboxMessage(auth.smtp, auth.imap, {
+    from: sender.email,
+    to: ["reader@example.org"],
+    subject: "Regular reply",
+    text: "Thanks!",
+  });
+  setSystemTime(at + 12_999);
+  await runNewsletterPass();
+  expect(mock.api).toHaveBeenCalledTimes(2);
+  const [first, reply] = mock.api.mock.calls.map(([, init]) => JSON.parse(String(init?.body)));
+  expect(first).toMatchObject({
+    category: "marketing",
+    metadata: { campaign: id },
+    idempotencyKey: expect.any(String),
+    unsubscribeUrl: expect.stringContaining(origin),
+  });
+  expect(reply.subject).toBe("Regular reply");
+  expect(reply.category).toBeUndefined();
+  setSystemTime(at + 13_000);
+  await runNewsletterPass();
+  expect(mock.api).toHaveBeenCalledTimes(3);
+  expect(mock.api.mock.calls[2][1]?.body).toEqual(mock.api.mock.calls[0][1]?.body);
+  expect(details()).toMatchObject({ submitted: 1, state: "completed" });
+  expect(mock.native).not.toHaveBeenCalled();
 });
 
 test("a sibling throttle during IMAP authentication prevents the second API submission", async () => {

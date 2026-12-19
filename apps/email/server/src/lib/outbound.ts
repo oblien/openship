@@ -182,9 +182,12 @@ export async function deliverMailboxMessage(smtp: SmtpAuth, imap: ImapAuth, inpu
     if (newsletter && response.status >= 400 && response.status < 500) {
       const body = await response.json().catch(() => null);
       const code = body && typeof body === 'object' && 'code' in body ? body.code : undefined;
-      if (code === 'mail_marketing_paused' || code === 'mail_marketing_disabled')
-        throw new SendRejected('Marketing is paused for this workspace. Contact OpenShip support to request access.');
+      if (code === 'mail_marketing_paused')
+        throw new SendRejected('Marketing is paused for this workspace. Check Emails → Sending in OpenShip before resuming.');
+      if (code === 'mail_marketing_disabled')
+        throw new SendRejected('Newsletters are not enabled for this workspace. Contact OpenShip support to request access.');
       if (code === 'mail_quota_exhausted') throw new SendRejected('Your sending allowance has been used up.');
+      // Both rate throttles and mail_marketing_queue_full share the same durable workspace delay.
       if (response.status === 429)
         throw new SendingThrottled('Sending is rate limited.', retryAfterMs(response.headers.get('retry-after')), 'workspace');
       throw new SendRejected('Check marketing access, domain verification and the mailbox sending key before resuming.');
