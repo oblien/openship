@@ -4193,6 +4193,12 @@
       "description": "Revoke your link for new referrals; accepted contracts retain their terms.",
       "route": "POST /api/referral-program/offers/revoke"
     },
+    "referralProgram.deleteOffer": {
+      "page": "referrals",
+      "section": "Operations",
+      "description": "Remove a revoked link from your list while preserving referral and earnings history.",
+      "route": "POST /api/referral-program/offers/delete"
+    },
     "referralProgram.referrals": {
       "page": "referrals",
       "section": "Operations",
@@ -5562,6 +5568,10 @@
     "POST /api/affiliates/offers/revoke": {
       "page": "referrals",
       "description": "Compatibility alias for POST /api/referral-program/offers/revoke. New clients use the referral-program route."
+    },
+    "POST /api/affiliates/offers/delete": {
+      "page": "referrals",
+      "description": "Compatibility alias for POST /api/referral-program/offers/delete. New clients use the referral-program route."
     },
     "GET /api/affiliates/referrals": {
       "page": "referrals",
