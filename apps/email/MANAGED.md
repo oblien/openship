@@ -171,6 +171,28 @@ Cloud authenticates the OpenShip key, checks its domain grant and verification, 
 
 The OpenShip API relay converts mixed, alternative and related MIME messages into structured text, HTML, attachments, inline images, In-Reply-To and References. Calendar invitations and signed content require full MIME delivery. The relay accepts up to 10 nonempty files of 2 MiB each, 5 MiB combined, and 8 MiB per submission including encoding. Validate uploads before sending. The provider does not scan for malware. The managed relay reports unsupported messages. Self-hosted installations can use an independent SMTP transport for full MIME.
 
+### Newsletter queue
+
+Enable mailbox sending through the OpenShip API, approve marketing for the workspace, and configure the public HTTPS webmail origin. Preserve the webmail database and encryption key on restart. Route GET and POST on `/api/newsletters/unsubscribe/*` directly to webmail without authentication or a browser challenge. Redact these paths from request logs.
+
+The [Cloud approval command](../../docs/openship-cloud-launch.md#approve-or-pause-list-mail) registers one signed pause webhook for the workspace. Choose a 30–60 second newsletter buffer at the provider. The default is 45 seconds. The provider controls all senders in that workspace across installations. Webmail hands off one recipient at a time and keeps its sending key scoped to the domain.
+
+If the provider queue fills, webmail waits for `Retry-After` and resubmits the same message with the original idempotency key. A marketing suspension pauses the affected campaign for review. Check **Emails → Sending → Workspace queue** in Cloud, resolve the hold, then resume the campaign in webmail. Regular messages can continue within their own limits.
+
+Set the following positive integers on the webmail server. Restart webmail after changes.
+
+| Variable | Default | Scope |
+| --- | ---: | --- |
+| `NEWSLETTER_MAX_CONTACTS` | 10,000 | Unique contacts in one mailbox across all groups, including opt-outs |
+| `NEWSLETTER_MAX_CAMPAIGNS` | 32 | Scheduled, sending and paused campaigns |
+| `NEWSLETTER_MAX_PENDING` | 20,000 | Pending recipient submissions across those campaigns |
+
+The last two limits apply to mailboxes with the same installed sending namespace on the same webmail database. Standalone connections without a namespace use mailbox limits. A rejected import or schedule makes no partial changes. Pausing holds capacity. Cancellation releases unsent capacity, and every finished recipient frees one slot. Lowering a limit preserves existing reservations and history.
+
+The active queue excludes future and paused campaigns. The worker rotates campaigns sharing a mailbox at up to 24 newsletter attempts per minute, leaving room for normal mail. Provider throttling holds other mailboxes in that namespace until the retry time. Plan exhaustion pauses the affected campaign for review. Webmail sends one recipient per handoff with a stable idempotency key. The activity display counts acknowledged submissions in the trailing minute and estimates time remaining after a full minute. A submission can still be awaiting delivery.
+
+The provider owns final admission, delivery and abuse controls across separate webmail installations, SMTP and API clients. Webmail has no authority to raise those limits.
+
 ### Plans and billing
 
 Read the current offers from the public `GET /api/billing/plans` response under `data.mail`. It includes hosted and API sending prices in cents, domain and mailbox allowances, and dedicated storage options. The website and dashboard consume the same catalog.

@@ -38,3 +38,12 @@ export function ScheduledIcon({ className }: { className?: string }) {
     />
   );
 }
+
+export function NewslettersIcon({ className }: { className?: string }) {
+  return (
+    <MailIcon
+      name="newsletters"
+      className={cn("size-5 text-iconLight dark:text-iconDark", className)}
+    />
+  );
+}

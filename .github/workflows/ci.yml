@@ -422,7 +422,12 @@ jobs:
                 const response = await fetch("http://127.0.0.1:4080/");
                 const html = await response.text();
                 if (!response.ok || !html.includes("/assets/")) process.exit(1);
-                console.log("Production webmail serves its health endpoint and client assets.");
+                for (const method of ["GET", "POST"]) {
+                  const result = await fetch("http://127.0.0.1:4080/api/newsletters/unsubscribe/invalid", { method });
+                  if (result.status !== 404 || result.headers.get("referrer-policy") !== "no-referrer" ||
+                      result.headers.get("cache-control") !== "no-store") throw new Error("Unsafe unsubscribe response");
+                }
+                console.log("Production webmail serves the client and protects unsubscribe URLs.");
               '
               exit 0
             fi
