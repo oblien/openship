@@ -1,8 +1,6 @@
-import { TRPCError } from "@trpc/server";
 import { router } from "../trpc";
 import { privateMailbox, selectedMailbox } from "../mailbox";
 import { mailboxId } from "../../mail/identity";
-import { createRateLimiter } from "../../lib/rate-limit";
 import { mailIssuer } from "../../mail/agent-origin";
 import {
   addMembers,
@@ -10,6 +8,7 @@ import {
   campaignInput,
   changeCampaign,
   changeInput,
+  checkBulkWrite,
   createList,
   deliverySetup,
   importInput,
@@ -23,16 +22,6 @@ import {
   saveInput,
   subscribers,
 } from "../../mail/newsletters/service";
-
-// Bulk imports and audience snapshots are synchronous SQLite writes on the shared server.
-const bulkWrites = createRateLimiter({ windowMs: 60_000, max: 10 });
-function checkBulkWrite(owner: string) {
-  if (!bulkWrites.hit(owner).ok)
-    throw new TRPCError({
-      code: "TOO_MANY_REQUESTS",
-      message: "Too many bulk updates. Try again in a minute.",
-    });
-}
 
 export const newslettersRouter = router({
   overview: privateMailbox.input(overviewInput).query(({ ctx, input }) => ({

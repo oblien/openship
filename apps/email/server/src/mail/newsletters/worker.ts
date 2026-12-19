@@ -10,6 +10,7 @@ import {
   SendingThrottled,
 } from "../../lib/outbound";
 import { unsubscribeUrl } from "../../routes/newsletter-unsubscribe";
+import { liveGrant } from "../grants";
 import { mailboxAuth, mailboxId, type MailboxCredentials } from "../identity";
 import { relayWorkspace } from "../sending-settings";
 import { campaignContent, contactEmail } from "./service";
@@ -151,9 +152,16 @@ export async function runNewsletterPass(now = Date.now()) {
   try {
     if (!campaign.credentials || !campaign.origin)
       throw new SendRejected("Resume to confirm your sending credentials.");
-    const mailbox: MailboxCredentials = JSON.parse(
+    const mailbox: MailboxCredentials & { grantId?: string } = JSON.parse(
       decryptSecret(campaign.credentials, "newsletter/auth/" + id),
     );
+    const checkGrant = () => {
+      if (mailbox.grantId === undefined) return; // Confirmed in Webmail.
+      const grant = liveGrant(mailbox.grantId, list.owner, "mail:newsletter-send");
+      if (!grant?.scopes.includes("mail:newsletters"))
+        throw new SendRejected("Newsletter access expired or was revoked. Review before resuming.");
+    };
+    checkGrant();
     if (mailboxId(mailbox) !== list.owner)
       throw new SendRejected("The campaign mailbox has changed.");
     const auth = mailboxAuth(mailbox);
@@ -177,6 +185,7 @@ export async function runNewsletterPass(now = Date.now()) {
         listId: "list-" + list.id + "." + domain,
         unsubscribeUrl: url,
         beforeSubmit: () => {
+          checkGrant();
           const active = db
             .select({ id: campaigns.id })
             .from(campaigns)

@@ -9,6 +9,8 @@ import * as imap from "../src/lib/imap";
 import * as smtp from "../src/lib/smtp";
 import { deliverMailboxMessage, SendingThrottled } from "../src/lib/outbound";
 import { mailboxAuth } from "../src/mail/identity";
+import { createGrant, manageAgent, type MailScope } from "../src/mail/grants";
+import { mailMcpRoutes } from "../src/mail/mcp";
 import { configureSending } from "../src/mail/sending-settings";
 import {
   addMembers,
@@ -37,6 +39,7 @@ const mailbox = {
 };
 const other = { ...mailbox, email: "other@paper.example" };
 const origin = "https://mail.paper.example";
+const originalUrl = env.MAIL_PUBLIC_URL;
 const previous = { host: env.DEFAULT_IMAP_HOST, port: env.DEFAULT_IMAP_PORT };
 const setup = () => {
   const auth = spyOn(imap, "withImap").mockResolvedValue(undefined);
@@ -53,12 +56,14 @@ const limits = {
 };
 let mock: ReturnType<typeof setup>;
 beforeEach(() => {
+  env.MAIL_PUBLIC_URL = origin;
   env.DEFAULT_IMAP_HOST = mailbox.imapHost;
   env.DEFAULT_IMAP_PORT = mailbox.imapPort;
   configureSending("paper.example", "https://api.openship.io", "opsh_pat_example", "fixture");
   mock = setup();
 });
 afterEach(() => {
+  env.MAIL_PUBLIC_URL = originalUrl;
   setSystemTime();
   Object.assign(env, limits);
   for (const spy of Object.values(mock)) spy.mockRestore();
@@ -74,6 +79,106 @@ afterEach(() => {
   ])
     db.delete(table).run();
   db.delete(schema.sendingDomain).run();
+});
+
+function agent(scopes: MailScope[], owner = mailbox) {
+  const { token, id } = createGrant(owner, {
+    name: "Newsletter test",
+    scopes: ["mail:newsletters", ...scopes],
+    expiresInDays: 1,
+  });
+  async function call(name: string, args: object) {
+    const response = await mailMcpRoutes.request(origin + "/", {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer " + token,
+        "Content-Type": "application/json",
+        Accept: "application/json, text/event-stream",
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name, arguments: args },
+      }),
+    });
+    const { result } = await response.json();
+    if (result.isError) throw new Error(result.content[0].text);
+    return JSON.parse(result.content[0].text);
+  }
+  return { id, call };
+}
+
+test("MCP separates audience, draft and delivery grants and queues a reviewed snapshot", async () => {
+  const { call: audience } = agent(["mail:newsletter-subscribers"]);
+  const { call: edit } = agent(["mail:newsletter-drafts"]);
+  const { call: send } = agent(["mail:newsletter-send"]);
+  const group = { name: "Community" };
+  await expect(edit("mail_create_subscriber_group", group)).rejects.toThrow("not granted");
+  const { id: listId } = await audience("mail_create_subscriber_group", group);
+  const batch = { listId, emails: ["a@example.org", "A@example.org", "b@example.org"] };
+  await expect(audience("mail_import_subscribers", batch)).rejects.toThrow("consent");
+  const members = { ...batch, consent: true };
+  expect(await audience("mail_import_subscribers", members)).toEqual({ added: 2, skipped: 1 });
+  const foreign = agent(["mail:newsletter-subscribers"], other);
+  await expect(foreign.call("mail_import_subscribers", members)).rejects.toThrow("not found");
+  const draft = { listId, subject: "Community update", body: "Hello" };
+  await expect(send("mail_save_newsletter_draft", draft)).rejects.toThrow("not granted");
+  const first = await edit("mail_save_newsletter_draft", draft);
+  const saved = await edit("mail_save_newsletter_draft", { ...draft, existing: first, body: "Hi" });
+  const expectedAudience = { active: 2, unsubscribed: 0 };
+  const reviewed = { ...saved, expectedAudience };
+  await expect(edit("mail_send_newsletter", reviewed)).rejects.toThrow("not granted");
+  await expect(send("mail_send_newsletter", { ...first, expectedAudience })).rejects.toThrow(
+    "changed",
+  );
+  const scheduledAt = new Date(Date.now() + 60_000).toISOString();
+  const scheduled = await send("mail_schedule_newsletter", { ...reviewed, scheduledAt });
+  expect(scheduled.state).toBe("scheduled");
+  expect(scheduled.scheduledAt).toBe(Date.parse(scheduledAt));
+  await expect(send("mail_send_newsletter", reviewed)).rejects.toThrow("changed");
+  const version = (revision: number) => ({ id: saved.id, revision });
+  const paused = await send("mail_pause_newsletter", version(scheduled.revision));
+  expect(paused.state).toBe("paused");
+  await audience("mail_import_subscribers", { ...members, emails: ["later@example.org"] });
+  const resumed = await send("mail_resume_newsletter", {
+    ...version(paused.revision),
+    scheduledAt,
+  });
+  expect(resumed.state).toBe("scheduled");
+  const details = await send("mail_get_newsletter", { id: saved.id });
+  expect(details.total).toBe(2);
+  expect(details.body).toBe("Hi");
+  await runNewsletterPass(Date.parse(scheduledAt) - 1);
+  expect(mock.api).not.toHaveBeenCalled();
+  await runNewsletterPass(Date.parse(scheduledAt));
+  expect(mock.api).toHaveBeenCalledTimes(1);
+  const stopped = await send("mail_cancel_newsletter", version(resumed.revision));
+  expect(stopped.state).toBe("cancelled");
+});
+
+test("MCP checks opt-outs at send time and stops when delivery permission is withdrawn", async () => {
+  const { saved, listId, details, members } = draft();
+  const { id, call } = agent(["mail:newsletter-send", "mail:newsletter-subscribers"]);
+  const { items } = await call("mail_list_subscribers", { listId });
+  await call("mail_unsubscribe_member", { listId, memberId: items[0].memberships[0].id });
+  expect((await call("mail_import_subscribers", members)).added).toBe(0);
+  await expect(
+    call("mail_send_newsletter", {
+      ...saved,
+      expectedAudience: { active: 2, unsubscribed: 0 },
+    }),
+  ).rejects.toThrow("changed");
+  const reviewed = { ...saved, expectedAudience: { active: 1, unsubscribed: 1 } };
+  await expect(call("mail_schedule_newsletter", reviewed)).rejects.toThrow("scheduledAt");
+  await expect(call("mail_send_newsletter", { ...reviewed, scheduledAt: "bad" })).rejects.toThrow();
+  const queued = await call("mail_send_newsletter", reviewed);
+  expect(queued.state).toBe("scheduled");
+  expect(details().total).toBe(1);
+  manageAgent(mailbox, id, ["mail:newsletters"]);
+  await runNewsletterPass(queued.scheduledAt);
+  expect(mock.api).not.toHaveBeenCalled();
+  expect(details().state).toBe("paused");
 });
 
 function draft() {

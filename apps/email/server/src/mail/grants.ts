@@ -21,7 +21,15 @@ export const agentScopes = z
   .min(1)
   .max(mailScope.options.length)
   .refine((scopes) => new Set(scopes).size === scopes.length, "Choose each permission once.")
-  .refine((scopes) => !scopes.includes("mail:attachments") || scopes.includes("mail:read"), "Attachments require read access.");
+  .refine(
+    (scopes) =>
+      !scopes.some((s) => s.startsWith("mail:newsletter-")) || scopes.includes("mail:newsletters"),
+    "Newsletter changes require access to view campaigns and subscribers.",
+  )
+  .refine(
+    (scopes) => !scopes.includes("mail:attachments") || scopes.includes("mail:read"),
+    "Attachments require read access.",
+  );
 export const grantDays = z.number().int().min(1).max(90).default(30);
 export const agentName = z
   .string()

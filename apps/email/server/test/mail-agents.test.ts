@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
+import { fileURLToPath } from "node:url";
 import { eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { db, schema } from "../src/db";
@@ -339,7 +340,7 @@ describe("durable sends and approvals", () => {
     const child = Bun.spawn(
       [process.execPath, "-e", script, JSON.stringify(alice), queued.messageId],
       {
-        cwd: new URL("..", import.meta.url).pathname,
+        cwd: fileURLToPath(new URL("..", import.meta.url)),
         stdout: "pipe",
         stderr: "pipe",
         env: {
@@ -577,6 +578,38 @@ describe("mail MCP transport", () => {
       expect((await call(reader.token, name)).content[0].text).toBe("Tool not granted.");
     expect(result(await call(token, "mail_list_newsletters"))).toMatchObject({ lists: [], campaigns: [] });
     expect((await call(token, "mail_send")).content[0].text).toBe("Tool not granted.");
+  });
+
+  it("rejects a newsletter write when the grant changes during hosted IMAP verification", async () => {
+    const editor = { ...alice, email: "revoked-editor@example.test" };
+    const { token, id } = createGrant(editor, {
+      name: "Newsletter groups",
+      scopes: ["mail:newsletters", "mail:newsletter-subscribers"],
+      expiresInDays: 1,
+    });
+    const host = env.DEFAULT_IMAP_HOST;
+    const port = env.DEFAULT_IMAP_PORT;
+    expect(bindHostedSending("shared")).toBe(true);
+    const probe = spyOn(imap, "probeImap")
+      .mockImplementationOnce(async () => {
+        manageAgent(editor, id, ["mail:newsletters"]);
+        return true;
+      })
+      .mockResolvedValue(true);
+    try {
+      env.DEFAULT_IMAP_HOST = editor.imapHost;
+      env.DEFAULT_IMAP_PORT = editor.imapPort;
+      const denied = await call(token, "mail_create_subscriber_group", { name: "No access" });
+      expect(denied.isError).toBe(true);
+      expect(result(await call(token, "mail_list_newsletters")).lists).toEqual([]);
+    } finally {
+      probe.mockRestore();
+      env.DEFAULT_IMAP_HOST = host;
+      env.DEFAULT_IMAP_PORT = port;
+      db.delete(schema.mailInstance)
+        .where(eq(schema.mailInstance.id, "hosted-sending-namespace"))
+        .run();
+    }
   });
 
   it("rechecks hosted newsletter reads even while the MCP grant is valid", async () => {

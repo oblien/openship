@@ -16,6 +16,7 @@ import {
 import { z } from "zod";
 import { db, schema, type DB } from "../../db";
 import { env } from "../../env";
+import { createRateLimiter } from "../../lib/rate-limit";
 import { decryptSecret, encryptSecret, newsletterDigest } from "../../lib/crypto";
 import {
   newsletterButtonUrl,
@@ -52,6 +53,16 @@ const line = (max: number) =>
     .max(max)
     .regex(/^[^\p{Cc}\u2028\u2029]+$/u);
 const id = z.uuid();
+// Both Webmail and MCP perform synchronous imports and audience snapshots.
+const bulkWrites = createRateLimiter({ windowMs: 60_000, max: 10 });
+export function checkBulkWrite(owner: string) {
+  if (!bulkWrites.hit(owner).ok)
+    throw new TRPCError({
+      code: "TOO_MANY_REQUESTS",
+      message: "Too many bulk updates. Try again in a minute.",
+    });
+}
+
 export const page = z.object({ offset: z.number().int().min(0).max(1_000_000).default(0) });
 export const overviewInput = page.extend({ queueOnly: z.boolean().optional() });
 export const listInput = z.object({ name: line(72) });
@@ -485,6 +496,7 @@ export function changeCampaign(
   mailbox: MailboxCredentials,
   input: z.output<typeof changeInput>,
   origin?: string,
+  grantId?: string,
 ) {
   const { id, revision, action } = input;
   const owner = mailboxId(mailbox);
@@ -514,7 +526,7 @@ export function changeCampaign(
         finishedAt: cancel ? Date.now() : null,
         nextAt: campaign.lease ? campaign.nextAt : null,
       });
-      return;
+      return { id, revision: revision + 1, state: cancel ? "cancelled" : "paused" };
     }
     if (
       !(action === "send" && campaign.state === "draft") &&
@@ -571,9 +583,10 @@ export function changeCampaign(
       lease: null,
       content,
       credentials: encryptSecret(
-        JSON.stringify(mailboxCredentials(mailbox)),
+        JSON.stringify({ ...mailboxCredentials(mailbox), grantId }),
         "newsletter/auth/" + id,
       ),
     });
+    return { id, revision: revision + 1, state: "scheduled", scheduledAt };
   });
 }

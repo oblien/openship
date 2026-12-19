@@ -37,9 +37,26 @@ The operator must configure a trusted public HTTPS webmail origin as described b
 
 Sending requires the configured IMAP host, mailbox sending through the OpenShip API and marketing access for the sending namespace. The same quotas apply to campaigns. If marketing access is paused, the campaign pauses and explains why. A mailbox owner can resume it after access is restored. Webmail never falls back to SMTP for newsletters.
 
-Grant **View campaigns and subscribers** (`mail:newsletters`) for read-only MCP access. `mail_list_newsletters` lists campaigns, groups and queue totals. Pass `queueOnly: true` to restrict the campaign rows to the sending queue. `mail_get_newsletter` includes recipient outcomes, and `mail_list_subscribers` accepts optional group ID (`listId`), status and exact email filters. Use offsets in steps of 25. The scope includes email addresses. Campaign editing and confirmation stay in webmail.
+### Managing newsletters through MCP
 
-Hosted webmail rechecks the mailbox with the configured IMAP server on every MCP newsletter read. Disabling the mailbox stops access through an existing grant. If you plan to give a deleted address to a different person, first retire the previous owner's webmail records, grants and scheduled jobs. Recreating the same address on the same backend can reconnect the new owner to the old data. See the [shared mail review](./SHARED-MAIL-REVIEW.md).
+Grant **View campaigns and subscribers** (`mail:newsletters`) for read-only access. `mail_list_newsletters` lists campaigns, groups, sender, delivery setup issues and queue totals. Pass `queueOnly: true` to restrict the campaign rows to the sending queue. `mail_get_newsletter` includes recipient outcomes, and `mail_list_subscribers` accepts optional group ID (`listId`), status and exact email filters. Use offsets in steps of 25. The scope includes email addresses.
+
+In **Settings → AI & agents**, keep view access enabled and select only the additional permissions you need. Existing grants stay unchanged. Reconnect OAuth clients or replace a manual token to add permissions. Refresh the client's tool list after connecting.
+
+| Additional permission | Tools |
+| --- | --- |
+| Manage subscriber groups (`mail:newsletter-subscribers`) | `mail_create_subscriber_group`, `mail_import_subscribers`, `mail_unsubscribe_member` |
+| Save newsletter drafts (`mail:newsletter-drafts`) | `mail_save_newsletter_draft` |
+| Send newsletters without approval (`mail:newsletter-send`) | `mail_send_newsletter`, `mail_schedule_newsletter`, `mail_pause_newsletter`, `mail_resume_newsletter`, `mail_cancel_newsletter` |
+
+1. Create a group with `name`. Use its returned `id` as `listId`. Import up to 1,000 addresses per call with `emails` and `consent: true` only after confirming opt-in for this group. Reimports preserve opt-outs. To unsubscribe one member, use the group's membership ID as `memberId` together with `listId`.
+2. Save a draft with `listId`, `subject`, `body` (text or `{ html }`) and an optional `button` with `label` and HTTPS `url`. To replace the draft, include `existing: { id, revision }`. Stop here for owner review in Webmail.
+3. **Delivery permission allows bulk sending without another approval.** Review the saved campaign and the current group. Pass the campaign's `id`, `revision` and `expectedAudience: { active, unsubscribed }` from the matching group. Scheduling also requires a future `scheduledAt` with a time zone, such as `2027-01-05T10:00:00+02:00`. If the draft or audience changed, review it again. After an uncertain response, check campaign status before retrying.
+4. Pause, resume or cancel with `id` and the latest `revision`. Resume queues the remaining recipients immediately unless you provide a new `scheduledAt`. The worker checks the authorizing connection before each submission and pauses if it no longer has access. A mailbox owner can review and resume in Webmail. Already submitted messages cannot be recalled.
+
+The regular `mail:send` and `mail:send-direct` permissions grant no newsletter access. Webmail and MCP share the same bulk update limit and delivery queue. For the embedded Assistant, configure `MAIL_PUBLIC_URL` to the public HTTPS Webmail origin for unsubscribe links.
+
+Hosted webmail rechecks the mailbox with the configured IMAP server on every MCP newsletter operation. Disabling the mailbox stops access through an existing grant. If you plan to give a deleted address to a different person, first retire the previous owner's webmail records, grants and scheduled jobs. Recreating the same address on the same backend can reconnect the new owner to the old data. See the [shared mail review](./SHARED-MAIL-REVIEW.md).
 
 ## Connecting an external agent
 
