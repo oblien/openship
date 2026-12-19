@@ -1441,7 +1441,7 @@ it.each([
   const limits = { recipients, dailyRecipients, recipientsPerMinute, mailboxes, storageMB: mailboxes * 1024, domains: 1 };
   expect(presentCloudPlans().plans.find(plan => plan.id === tier)?.includedMail).toEqual(limits);
   expect(await (await call(owner, "/managed")).json()).toMatchObject({
-    plan: "included", sendingDomainLimit: 1, limits: { recipients, mailboxes, storageMB: limits.storageMB, domains: 1 },
+    plan: "included", sendingDomainLimit: 1, limits: { recipients, recipientsPerMinute, mailboxes, storageMB: limits.storageMB, domains: 1 },
   });
   expect(await (await call(other, "/managed")).json()).toMatchObject({ plan: null });
   const ns = sendingNamespace(org);
@@ -2564,7 +2564,10 @@ it.each([["mailboxes", "mailboxes"], ["sending", "sending"], ["sending", "mailbo
     expect(quote).toMatchObject({
       id: "quote",
       amountDueNow: 100,
-      allowances: { current: { recipients: 5000 }, next: { recipients: nextProduct === "mailboxes" ? 40000 : 25000 } },
+      allowances: {
+        current: { recipients: 5000, recipientsPerMinute: 120 },
+        next: { recipients: nextProduct === "mailboxes" ? 40000 : 25000, recipientsPerMinute: 240 },
+      },
       ...(row ? { resize: { after: { diskMb: 225 * 1024 } } } : { resize: null }),
     });
     const { offer, metadata } = h.provider.previewPlanChange.mock.calls[0]![1];

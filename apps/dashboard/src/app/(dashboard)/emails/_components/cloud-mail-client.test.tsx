@@ -2113,6 +2113,7 @@ function mockMailPlans() {
             mailboxes: 5,
             storageMB: 25600,
             recipients: 25000,
+            recipientsPerMinute: 240,
           },
         ],
       },
@@ -2334,6 +2335,14 @@ it("shows the current tier on the pricing card without duplicating the plan dash
   expect(container.querySelector('a[href*="/emails"]')).toBeNull();
 });
 
+it.each(["mailboxes", "sending", "dedicated"] as const)("shows the catalog rate on %s plan cards", async product => {
+  mockMailPlans();
+  h.summary.mockResolvedValue({ plan: null, service: null, checkoutEnabled: true });
+  await act(async () => root.render(<I18nProvider><EmailPlans requestedProduct={product} /></I18nProvider>));
+  const card = buttonNamed("Choose Team").closest("article")!;
+  expect(card.textContent).toContain("240 recipients/min");
+});
+
 it("closes hosted plan purchases while keeping the Email API purchase available", async () => {
   mockMailPlans();
   h.summary.mockResolvedValue({ plan: null, service: null, hostedEnrollmentEnabled: false, checkoutEnabled: true });
@@ -2405,6 +2414,7 @@ it("configures storage in the chosen dedicated plan and uses its reviewed price 
   const dialog = document.querySelector('[role="dialog"]')!;
   const size = (gb: number) => dialog.querySelector<HTMLInputElement>(`input[value="${gb}"]`)!;
   expect(size(100).checked).toBe(true);
+  expect(dialog.textContent).toContain("240 recipients/min");
   const confirm = [...dialog.querySelectorAll("button")].find(
     (b) => b.textContent === "Continue to checkout",
   )!;
@@ -2476,8 +2486,8 @@ it.each(["mailboxes", "sending", "dedicated"])(
       direction: "upgrade",
       currency: "usd",
       allowances: {
-        current: { domains: 10, recipients: 5000 },
-        next: { domains: 50, recipients: 25000 },
+        current: { domains: 10, recipients: 5000, recipientsPerMinute: 120 },
+        next: { domains: 50, recipients: 25000, recipientsPerMinute: 240 },
       },
       amountDueNow: 150,
       unusedTimeCredit: 100,
@@ -2509,6 +2519,7 @@ it.each(["mailboxes", "sending", "dedicated"])(
     const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
     expect(dialog.textContent).toContain("$1.50");
     expect(dialog.querySelector("table")?.textContent).toContain("Monthly sends5,00025,000");
+    expect(dialog.querySelector("table")?.textContent).toContain("120 recipients/min240 recipients/min");
     expect(h.previewChange).toHaveBeenCalledWith(target, {
       plan: "team",
       storageGB: product === "dedicated" ? 200 : undefined,

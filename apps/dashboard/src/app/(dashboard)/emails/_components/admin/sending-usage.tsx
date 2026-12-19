@@ -4,6 +4,7 @@ import { useCallback, useState } from "react";
 import type { MailQueueSnapshot } from "@repo/contracts/managed-mail";
 import { Icon } from "@repo/ui/icons";
 import { interpolate, useI18n } from "@/components/i18n-provider";
+import { mailRateFacts } from "@/components/billing/plan-presentation";
 import { ResourceRing } from "@/components/billing/ResourceMeter";
 import { OverviewStatCard } from "@/components/shared/OverviewStatCard";
 import { Button } from "@/components/ui/button";
@@ -121,9 +122,7 @@ export function SendingActivity({ usage, loading, queue }: {
           used: usage.used24h.toLocaleString(locale), pending: usage.reserved24h.toLocaleString(locale),
         })],
         [c.dailyRemaining, Math.max(0, usage.policy.daily - usage.used24h - usage.reserved24h).toLocaleString(locale)],
-        ...(usage.policy.recipientsPerMinute == null ? [] : [
-          [c.planRate, interpolate(c.minuteRate, { amount: usage.policy.recipientsPerMinute.toLocaleString(locale) })] as [string, string],
-        ]),
+        ...mailRateFacts(usage.policy.recipientsPerMinute, c, locale),
         [c.workspaceRate, interpolate(c.recipientRate, { amount: usage.policy.burst.toLocaleString(locale) })],
       ]} />}
       {queue.loading && <div className="mt-3 h-48 motion-safe:animate-pulse rounded-lg bg-muted/50" aria-busy="true" />}

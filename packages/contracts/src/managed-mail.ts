@@ -130,7 +130,7 @@ export interface ManagedMailSummary {
   accountPlans?: { sending?: MailPlan; mailboxes?: MailPlan; mailboxServiceId?: string };
   mailboxPlan?: MailPlan | null;
   plan: MailPlan | null;
-  limits?: { storageMB: number; mailboxes: number | null; domains: number; recipients: number };
+  limits?: { storageMB: number; mailboxes: number | null; domains: number; recipients: number; recipientsPerMinute?: number };
   billingUnavailable?: boolean;
   checkoutEnabled?: boolean;
   hostedEnrollmentEnabled?: boolean;
@@ -395,6 +395,7 @@ export const MailChangeCancelInput = Type.Object(
 export interface MailPlanAllowance {
   domains: number;
   recipients: number;
+  recipientsPerMinute?: number;
   mailboxes?: number;
   storageGB?: number;
 }

@@ -45,10 +45,17 @@ function render(value: ApiPlan) {
 
 describe("PlanResources included mail", () => {
   it("shows the plan's free email like the public pricing page", () => {
-    const text = render(plan({ recipients: 3000, mailboxes: 3, domains: 1 }));
+    const text = render(plan({ recipients: 3000, recipientsPerMinute: 60, mailboxes: 3, domains: 1 }));
     expect(text).toContain("Free email");
     expect(text).toContain("3,000 sends/mo");
+    expect(text).toContain("60 recipients/min");
     expect(text).toContain("3 mailboxes · 1 mail domain");
+  });
+
+  it("does not invent a rate for an older catalog", () => {
+    const text = render(plan({ recipients: 3000, mailboxes: 3, domains: 1 }));
+    expect(text).toContain("3,000 sends/mo");
+    expect(text).not.toContain("recipients/min");
   });
 
   it("shows nothing when the plan includes no mail", () => {

@@ -3,6 +3,8 @@ import { money, type CloudPricing } from "./pricing";
 import { SITE_URL } from "./sitemap-builder";
 
 const count = (value: number) => value.toLocaleString("en");
+const rate = ({ recipientsPerMinute }: { recipientsPerMinute?: number }) =>
+  recipientsPerMinute == null ? "—" : count(recipientsPerMinute);
 const gb = (storageMB: number) => `${count(Math.round(storageMB / 1024))} GB`;
 
 /** Plain-text OpenShip Mail page for /email.md. Prices come only from the live Cloud catalog;
@@ -31,21 +33,21 @@ export function emailMarkdown(pricing: CloudPricing): string {
       [
         "## Sending API prices",
         "",
-        "| Plan | Monthly | Sends/month | Sending domains |",
-        "| --- | --- | --- | --- |",
+        "| Plan | Monthly | Sends/month | Sending domains | Recipients/min |",
+        "| --- | --- | --- | --- | --- |",
         ...tiers.map(
           (tier) =>
-            `| ${tier.name} | ${money(mailTierPrice(tier, "sending"))} | ${count(mailTierRecipients(tier, "sending"))} | ${count(tier.domains)} |`,
+            `| ${tier.name} | ${money(mailTierPrice(tier, "sending"))} | ${count(mailTierRecipients(tier, "sending"))} | ${count(tier.domains)} | ${rate(tier)} |`,
         ),
       ].join("\n"),
       [
         "## Shared mailbox prices",
         "",
-        "| Plan | Monthly | Mailboxes | Storage | Mail domains | Sends/month |",
-        "| --- | --- | --- | --- | --- | --- |",
+        "| Plan | Monthly | Mailboxes | Storage | Mail domains | Sends/month | Recipients/min |",
+        "| --- | --- | --- | --- | --- | --- | --- |",
         ...tiers.map(
           (tier) =>
-            `| ${tier.name} | ${money(mailTierPrice(tier, "mailboxes"))} | ${count(tier.mailboxes)} | ${gb(tier.storageMB)} | ${count(tier.domains)} | ${count(mailTierRecipients(tier, "mailboxes"))} |`,
+            `| ${tier.name} | ${money(mailTierPrice(tier, "mailboxes"))} | ${count(tier.mailboxes)} | ${gb(tier.storageMB)} | ${count(tier.domains)} | ${count(mailTierRecipients(tier, "mailboxes"))} | ${rate(tier)} |`,
         ),
       ].join("\n"),
     );
@@ -63,11 +65,11 @@ export function emailMarkdown(pricing: CloudPricing): string {
             (option) => `| ${count(option.storageGB)} GB | ${money(option.vmMonthlyCents)} |`,
           ),
           "",
-          `| Plan | Monthly with ${count(smallest.storageGB)} GB | Sends/month | Sending domains |`,
-          "| --- | --- | --- | --- |",
+          `| Plan | Monthly with ${count(smallest.storageGB)} GB | Sends/month | Sending domains | Recipients/min |`,
+          "| --- | --- | --- | --- | --- |",
           ...tiers.map(
             (tier) =>
-              `| ${tier.name} | ${money(mailTierPrice(tier, "dedicated", smallest))} | ${count(mailTierRecipients(tier, "dedicated"))} | ${count(tier.domains)} |`,
+              `| ${tier.name} | ${money(mailTierPrice(tier, "dedicated", smallest))} | ${count(mailTierRecipients(tier, "dedicated"))} | ${count(tier.domains)} | ${rate(tier)} |`,
           ),
         ].join("\n"),
       );
@@ -92,11 +94,11 @@ export function emailMarkdown(pricing: CloudPricing): string {
         "",
         "One domain you own. The workspace gets the allowance of its highest paid Cloud plan.",
         "",
-        "| Cloud plan | Monthly | Mailboxes | Storage | Sends/month |",
-        "| --- | --- | --- | --- | --- |",
+        "| Cloud plan | Monthly | Mailboxes | Storage | Sends/month | Recipients/min |",
+        "| --- | --- | --- | --- | --- | --- |",
         ...withMail.map(
           (plan) =>
-            `| ${plan.name} | ${money(plan.price.monthly)} | ${count(plan.includedMail!.mailboxes)} | ${gb(plan.includedMail!.storageMB)} | ${count(plan.includedMail!.recipients)} |`,
+            `| ${plan.name} | ${money(plan.price.monthly)} | ${count(plan.includedMail!.mailboxes)} | ${gb(plan.includedMail!.storageMB)} | ${count(plan.includedMail!.recipients)} | ${rate(plan.includedMail!)} |`,
         ),
       ].join("\n"),
     );

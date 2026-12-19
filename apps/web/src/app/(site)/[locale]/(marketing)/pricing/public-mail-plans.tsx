@@ -147,6 +147,9 @@ function MailPlanGrid({
             <PlanFacts
               facts={[
                 { label: "Monthly sends", value: format.number(mailTierRecipients(tier, product)) },
+                ...(tier.recipientsPerMinute == null
+                  ? []
+                  : [{ label: "Recipients/min", value: format.number(tier.recipientsPerMinute) }]),
                 {
                   label: sending || dedicated ? "Sending domains" : "Mail domains",
                   value: format.number(tier.domains),
