@@ -102,6 +102,26 @@ const revoked = {
   canDelete: true,
 };
 
+it.each(["expired", "disabled"])("requires revocation before deletion when %s", async (status) => {
+  let link = { ...revoked, status, canDelete: false };
+  h.request.mockImplementation(async (name) => {
+    if (name === "overview") return state();
+    if (name === "revokeOffer") {
+      link = revoked;
+      return link;
+    }
+    return { total: 1, items: [link] };
+  });
+  await render();
+  expect(button("Delete")).toBeUndefined();
+  await act(async () => button("Revoke").click());
+  await act(async () => button("Revoke link").click());
+  expect(h.request).toHaveBeenCalledWith("revokeOffer", { id: revoked.id });
+  expect(button("Delete")).toBeDefined();
+  expect(button("Revoke")).toBeUndefined();
+  expect(h.request).not.toHaveBeenCalledWith("deleteOffer", expect.anything());
+});
+
 it("requires a revoked status and provider support, then confirms deletion of the chosen link", async () => {
   const links = [
     { ...revoked, id: "old", name: "Older provider", canDelete: undefined },

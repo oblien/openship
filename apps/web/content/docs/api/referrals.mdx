@@ -37,10 +37,12 @@ discount reduces the referrer’s share. A plan restriction uses the VM capacity
 fingerprint from the live catalog. Revoking a link prevents new reservations and
 preserves accepted checkout and subscription terms.
 
-When a revoked link has `canDelete: true`, call
-`client.referralProgram.deleteOffer({ id: link.id })` to remove it from your
-links list. The code stays revoked. Existing referrals, commissions and payouts
-keep their history.
+Revoke the link first, even if it has expired or is disabled. When the links list
+returns `status: "revoked"` and `canDelete: true`, call
+`client.referralProgram.deleteOffer({ id: link.id })`. You can safely retry
+with the same link ID. A `409` means the link still needs revocation. A `404`
+means the link is missing or outside your account. The code stays revoked and
+existing referrals, commissions and payouts keep their history.
 
 Eligible purchases use the normal subscription endpoint with optional
 `referralCode`. Only monthly or annual Cloud VM plans at least $10 monthly

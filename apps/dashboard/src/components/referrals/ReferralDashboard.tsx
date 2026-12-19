@@ -31,9 +31,8 @@ type Tab = "offers" | "referrals" | "payouts";
 type LinkAction = "revokeOffer" | "deleteOffer";
 
 function linkAction(link: ReferralOffer): LinkAction | null {
-  if (link.status === "active") return "revokeOffer";
-  if (link.status === "revoked" && link.canDelete) return "deleteOffer";
-  return null;
+  if (link.status !== "revoked") return "revokeOffer";
+  return link.canDelete === true ? "deleteOffer" : null;
 }
 function useCopy() {
   const { t } = useI18n();

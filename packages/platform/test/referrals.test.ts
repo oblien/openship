@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from "vitest";
 import { createReferralOperations } from "../src/referrals";
 import type { Authorization } from "../src/authorization";
 import { freezeContext } from "../src/context";
+import { OblienBillingApi } from "../src/engine/lib/oblien-billing-api";
 import {
   callReferralProvider,
   referralParticipantKey,
@@ -166,6 +167,53 @@ describe("provider boundary", () => {
       await expect(remove()).rejects.toMatchObject({ statusCode: 502 });
     }
   });
+
+  function deleteWithTransport(fetcher: () => Promise<Response>) {
+    const billing = new OblienBillingApi({
+      baseUrl: "https://api.example.test/v2",
+      clientId: "test-client",
+      clientSecret: "test-secret",
+      fetch: fetcher as typeof fetch,
+    });
+    return callReferralProvider(billing, scope, dashboardUrl, "deleteOffer", { id });
+  }
+
+  it("sends the same scoped request to Oblien on a deletion retry", async () => {
+    const receipt = { id, deleted: true };
+    const fetcher = vi.fn(async () => Response.json(envelope(receipt)));
+    for (const attempt of [1, 2]) {
+      await expect(deleteWithTransport(fetcher)).resolves.toEqual(receipt);
+      expect(fetcher).toHaveBeenNthCalledWith(
+        attempt,
+        `https://api.example.test/v2/billing/affiliates/reseller/offers/${id}/delete`,
+        expect.objectContaining({
+          method: "POST",
+          redirect: "error",
+          headers: expect.objectContaining({
+            "X-Client-ID": "test-client",
+            "X-Client-Secret": "test-secret",
+          }),
+          body: JSON.stringify({ ...scope, input: {} }),
+        }),
+      );
+    }
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    [409, "affiliate_offer_active", "Revoke this referral link before deleting it."],
+    [404, "affiliate_not_found", "This referral record was not found for your account."],
+  ] as const)(
+    "reports a safe message for an Oblien %i on delete",
+    async (status, code, message) => {
+      const fetcher = async () =>
+        Response.json({ success: false, code, message: "private details" }, { status });
+      await expect(deleteWithTransport(fetcher)).rejects.toMatchObject({
+        statusCode: status,
+        message,
+      });
+    },
+  );
 
   it("rejects another participant's offers before projecting links", async () => {
     const billing = {
