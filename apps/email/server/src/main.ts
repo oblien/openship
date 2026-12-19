@@ -67,7 +67,8 @@ app.use(
   secureHeaders({
     xFrameOptions: 'DENY',
     xContentTypeOptions: 'nosniff',
-    referrerPolicy: 'strict-origin-when-cross-origin',
+    // This middleware writes last. Keep unsubscribe and OAuth URLs private.
+    referrerPolicy: 'no-referrer',
     strictTransportSecurity: 'max-age=31536000; includeSubDomains',
     xPermittedCrossDomainPolicies: 'none',
     crossOriginOpenerPolicy: 'same-origin',
