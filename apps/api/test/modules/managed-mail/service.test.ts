@@ -22,6 +22,7 @@ import {
   sendingNamespace,
 } from "@repo/platform/engine/modules/managed-mail/billing";
 
+vi.hoisted(() => { vi.stubEnv("OPENSHIP_CACHE_STORE", "memory"); });
 const h = vi.hoisted(() => ({
   cloud: true,
   runtime: undefined as AsyncLocalStorage<boolean> | undefined,
@@ -847,6 +848,82 @@ const newsletter = {
   idempotencyKey: "releases-7-r123",
 };
 
+it("isolates the minute window by organization and independent mail service", async () => {
+  const { admitPlanSend } = await import("@repo/platform/engine/modules/managed-mail/sending-rate");
+  const org = (await seedOwner()).orgId;
+  const other = (await seedOwner()).orgId;
+  const send = (id: string, serviceId?: string, request = "initial") => admitPlanSend({
+    org: id, serviceId, namespace: sendingNamespace(id), enabled: true,
+  }, 50, 50, request, "hash");
+  await send(org);
+  await expect(send(org, undefined, "overflow")).rejects.toMatchObject({ code: "mail_throttled" });
+  await send(org, "dedicated", "overflow");
+  await send(other, undefined, "overflow");
+  await expect(send(org, "dedicated", "next")).rejects.toMatchObject({ code: "mail_throttled" });
+  await send(other, "dedicated", "next");
+});
+
+it("shares one rolling recipient rate across domains and newsletters without double counting a retry", async () => {
+  const { owner, submit, usage } = await fileSender();
+  h.grants = JSON.stringify({ [owner.orgId]: { plan: "solo", until: new Date(Date.now() + 3600000).toISOString() } });
+  h.mail.domains.get.mockResolvedValue({ id: "updates", domain: "updates.test", state: "ready" });
+  const { key } = await (await call(owner, "/sending/domains/updates/key", {})).json();
+  h.mail.domains.get.mockImplementation(async (_namespace, id) =>
+    ({ id, domain: id === "updates" ? "updates.test" : "team.test", state: "ready" }));
+  h.mail.messages.send.mockResolvedValue({ id: "msg", state: "queued", reason: null });
+  const other = (idempotencyKey: string, count: number) => call({ ...owner, auth: { Authorization: "Bearer " + key } },
+    "/send", { from: "info@updates.test", to: Array.from({ length: count }, (_, i) => "user" + i + "@mail.test"),
+      subject: "Hello", text: "Welcome", idempotencyKey });
+  expect(await usage()).toMatchObject({ policy: { recipientsPerMinute: 120 } });
+
+  const start = Date.now();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(start);
+  try {
+    expect((await other("batch-01", 50)).status).toBe(202);
+    clock.mockReturnValue(start + 10500);
+    expect((await other("batch-02", 50)).status).toBe(202);
+    expect((await other("batch-03", 19)).status).toBe(202);
+    const responses = await Promise.all([submit(newsletter), submit({ ...newsletter, idempotencyKey: "second-campaign" })]);
+    expect(responses.map(r => r.status).sort()).toEqual([202, 429]);
+    const blocked = responses.find(r => r.status === 429)!;
+    expect(blocked.headers.get("Retry-After")).toBe("50");
+    expect(await blocked.json()).toMatchObject({ code: "mail_throttled" });
+    expect(h.mail.messages.send).toHaveBeenCalledTimes(4);
+    expect((await other("batch-01", 50)).status).toBe(202);
+    expect((await other("batch-01", 49)).status).toBe(429);
+    clock.mockReturnValue(start + 60000);
+    expect((await other("batch-04", 50)).status).toBe(202);
+    expect((await other("batch-05", 1)).headers.get("Retry-After")).toBe("11");
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+it("counts To, Cc and Bcc once on locally accounted plans and throttles before a quota reservation", async () => {
+  const { submit, usage } = await fileSender();
+  let id = 0;
+  h.mail.messages.send.mockImplementation(async () => ({
+    id: "receipt" + ++id, state: "queued", createdAt: new Date().toISOString(), credits: { state: "held" },
+  }));
+  const message = {
+    from: "info@team.test", subject: "Update", text: "Welcome", to: ["reader@example.test"],
+    cc: ["customer@example.test"], bcc: Array.from({ length: 48 }, (_, i) => "blind" + i + "@example.test"),
+  };
+  const single = { ...message, idempotencyKey: "with-file", cc: [], bcc: [],
+    attachments: [{ filename: "note.pdf", contentType: "application/pdf", content: "AAEC" }] };
+  expect((await submit(single)).status).toBe(202);
+  expect((await submit({ ...message, idempotencyKey: "group-1" })).status).toBe(202);
+  expect((await submit({ ...message, idempotencyKey: "group-2" })).status).toBe(202);
+  expect((await submit({ ...message, idempotencyKey: "group-3", bcc: message.bcc.slice(0, 17) })).status).toBe(202);
+  const before = await usage();
+  expect(before).toMatchObject({ reserved24h: 120, policy: { recipientsPerMinute: 120 } });
+  const blocked = await submit(newsletter);
+  expect(blocked.status).toBe(429);
+  expect(await blocked.json()).toMatchObject({ code: "mail_throttled" });
+  expect(h.mail.messages.send).toHaveBeenCalledTimes(4);
+  expect(await usage()).toMatchObject({ reserved24h: 120, reservedPeriod: before.reservedPeriod });
+});
+
 it("preserves signed list links on retry and exposes the same safe receipt to the sender and owner", async () => {
   const { owner, submit, namespace } = await fileSender();
   const receipt = { id: "list1", state: "queued", reason: null, category: "marketing", metadata: newsletter.metadata };
@@ -1343,11 +1420,11 @@ it("routes two Cloud organizations to one shared worker with different sending a
 });
 
 it.each([
-  ["hobby", 3000, 500, 3],
-  ["starter", 10000, 1500, 10],
-  ["pro", 50000, 5000, 25],
-  ["team", 100000, 10000, 50],
-] as const)("enforces the published free email benefit for paid %s compute", async (tier, recipients, dailyRecipients, mailboxes) => {
+  ["hobby", 3000, 500, 3, 60],
+  ["starter", 10000, 1500, 10, 120],
+  ["pro", 50000, 5000, 25, 240],
+  ["team", 100000, 10000, 50, 360],
+] as const)("enforces the published free email benefit for paid %s compute", async (tier, recipients, dailyRecipients, mailboxes, recipientsPerMinute) => {
   const owner = await seedOwner(), other = await seedOwner();
   const org = owner.orgId;
   const compute = "compute-" + org;
@@ -1361,7 +1438,7 @@ it.each([
       periodStart, periodEnd, capacity: offer.capacity } };
   h.provider.getSubscription.mockImplementation(async ns => ({ namespace: ns, subscription: ns === compute ? subscription : null }));
   h.provider.getEntitlement.mockResolvedValue(entitlement);
-  const limits = { recipients, dailyRecipients, mailboxes, storageMB: mailboxes * 1024, domains: 1 };
+  const limits = { recipients, dailyRecipients, recipientsPerMinute, mailboxes, storageMB: mailboxes * 1024, domains: 1 };
   expect(presentCloudPlans().plans.find(plan => plan.id === tier)?.includedMail).toEqual(limits);
   expect(await (await call(owner, "/managed")).json()).toMatchObject({
     plan: "included", sendingDomainLimit: 1, limits: { recipients, mailboxes, storageMB: limits.storageMB, domains: 1 },
@@ -1374,6 +1451,7 @@ it.each([
   h.mail.domains.add.mockResolvedValue({ id: "sender", domain: "customer.example" });
   expect((await call(owner, "/sending/domains", { domain: "customer.example" })).status).toBe(200);
   expect(h.mail.tenants.updatePolicy).toHaveBeenCalledWith(ns, expect.objectContaining({ period: recipients, daily: dailyRecipients, domains: 1 }));
+  expect(await (await call(owner, "/sending/usage")).json()).toMatchObject({ policy: { recipientsPerMinute } });
   h.mail.domains.list.mockResolvedValue({ data: [{ id: "sender", domain: "customer.example" }], nextCursor: null });
   const refused = await call(owner, "/sending/domains", { domain: "second.example" });
   expect(refused.status).toBe(409);
@@ -3131,7 +3209,7 @@ it.each(["cloud", "linked"])("isolates Shared and Dedicated in one namespace thr
   for (const result of replayed) expect(await result.json()).toMatchObject({ granted: 2000 });
   expect(h.mail.tenants.updatePolicy).toHaveBeenLastCalledWith(namespace, expect.objectContaining({ period: 82000, daily: 8500 }));
   expect(await (await control(owner, "/sending/usage" + business)).json()).toMatchObject({ policy: { period: 75000 } });
-  expect(await (await control(owner, "/sending/usage" + shared)).json()).toMatchObject({ policy: { period: 7000, daily: 1000 } });
+  expect(await (await control(owner, "/sending/usage" + shared)).json()).toMatchObject({ policy: { period: 7000, daily: 1000, recipientsPerMinute: 120 } });
   expect((await control(owner, packPath + shared, purchase)).status).toBe(200);
   expect(h.provider.createCheckout).toHaveBeenCalledTimes(1);
   expect((await submit(sharedKey.key, "shared.test", "funded-pack")).status).toBe(202);
@@ -3163,7 +3241,7 @@ it.each(["cloud", "linked"])("isolates Shared and Dedicated in one namespace thr
   const marketing = { paused: true, maxPerSecond: 2, reservedPercent: 20 };
   h.mail.tenants.getPolicy.mockResolvedValueOnce({ revision: 4, burst: 10, marketing });
   expect(await (await control(owner, "/sending/usage" + business)).json()).toMatchObject({
-    reservedPeriod: 53, reserved24h: 3, policy: { burst: 10, marketing },
+    reservedPeriod: 53, reserved24h: 3, policy: { burst: 10, recipientsPerMinute: 360, marketing },
   });
   expect(await (await control(owner, "/sending/usage" + shared)).json()).toMatchObject({ reservedPeriod: 3 });
   h.grants = JSON.stringify({ [org]: [{ plan: "business", dedicated: true, until }] });

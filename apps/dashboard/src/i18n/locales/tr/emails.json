@@ -203,6 +203,8 @@
     "createKey": "API anahtarı oluştur",
     "recipients24h": "Alıcılar · son 24 saat",
     "dailyRemaining": "Kalan günlük kota",
+    "planRate": "Plan sınırı",
+    "minuteRate": "{amount} alıcı/dk",
     "workspaceRate": "Çalışma alanı sınırı",
     "newsletterRate": "Bülten sınırı",
     "recipientRate": "{amount} alıcı/sn",

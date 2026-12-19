@@ -193,6 +193,8 @@
     "createKey": "Create API key",
     "recipients24h": "Recipients · last 24h",
     "dailyRemaining": "Daily allowance left",
+    "planRate": "Plan limit",
+    "minuteRate": "{amount} recipients/min",
     "workspaceRate": "Workspace limit",
     "newsletterRate": "Newsletter limit",
     "recipientRate": "{amount} recipients/s",

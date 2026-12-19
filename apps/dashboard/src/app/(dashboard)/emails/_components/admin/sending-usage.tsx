@@ -121,6 +121,9 @@ export function SendingActivity({ usage, loading, queue }: {
           used: usage.used24h.toLocaleString(locale), pending: usage.reserved24h.toLocaleString(locale),
         })],
         [c.dailyRemaining, Math.max(0, usage.policy.daily - usage.used24h - usage.reserved24h).toLocaleString(locale)],
+        ...(usage.policy.recipientsPerMinute == null ? [] : [
+          [c.planRate, interpolate(c.minuteRate, { amount: usage.policy.recipientsPerMinute.toLocaleString(locale) })] as [string, string],
+        ]),
         [c.workspaceRate, interpolate(c.recipientRate, { amount: usage.policy.burst.toLocaleString(locale) })],
       ]} />}
       {queue.loading && <div className="mt-3 h-48 motion-safe:animate-pulse rounded-lg bg-muted/50" aria-busy="true" />}

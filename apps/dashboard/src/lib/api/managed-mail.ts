@@ -140,6 +140,7 @@ export function createManagedMailApi(serviceId?: string) {
           period: number;
           daily: number;
           burst: number;
+          recipientsPerMinute?: number;
           marketing?: { maxPerSecond: number; paused: boolean; reservedPercent: number; queueSeconds?: number };
         };
         recipientPacks?: MailPricing["recipientPacks"];

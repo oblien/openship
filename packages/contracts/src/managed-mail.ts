@@ -44,6 +44,7 @@ export const MailPricingSchema = Type.Object({
       mailboxes: count,
       storageMB: count,
       recipients: count,
+      recipientsPerMinute: Type.Optional(count),
       mailboxRecipients: Type.Optional(count),
     }),
     { minItems: 1 },
