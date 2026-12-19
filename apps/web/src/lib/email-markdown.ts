@@ -139,6 +139,7 @@ export function emailMarkdown(pricing: CloudPricing): string {
       "## More",
       "",
       `- [Email & webmail guide](${SITE_URL}/docs/guides/email-webmail.md): run your own mail server, DNS and webmail.`,
+      `- [Email newsletters and campaigns](${SITE_URL}/docs/guides/email-webmail/newsletters.md) covers subscriber groups, scheduling, the sending queue and unsubscribe links.`,
       `- [Emails dashboard](${SITE_URL}/docs/dashboard/emails.md): sending domains, keys, usage and mail-server administration.`,
       `- [Mail feature](${SITE_URL}/features/mail.md): OpenShip Mail in the product catalog.`,
       `- [Pricing](${SITE_URL}/pricing.md): OpenShip Cloud compute plans.`,
