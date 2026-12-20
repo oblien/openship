@@ -48,6 +48,7 @@ import { useThread } from '@/hooks/use-threads';
 import { BimiAvatar } from '../ui/bimi-avatar';
 import { RenderLabels } from './render-labels';
 import { printMailMessages } from '@/lib/mail-print';
+import { recipientAddresses } from '@/lib/recipient-addresses';
 import { downloadAttachment, openAttachment, openAttachmentViewer } from '@/lib/attachment-actions';
 import { MailContent } from './mail-content';
 import { m } from '@/paraglide/messages';
@@ -245,6 +246,14 @@ const cleanEmailDisplay = (email?: string) => {
   if (!email) return '';
   const match = email.match(/([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/);
   return match ? match[1] : email;
+};
+
+const formatReplyToDisplay = (replyTo?: string) => {
+  const trimmed = replyTo?.trim();
+  if (!trimmed) return '';
+  const parsed = recipientAddresses(trimmed);
+  if (parsed.length > 0) return parsed.map(cleanEmailDisplay).join(', ');
+  return cleanEmailDisplay(trimmed);
 };
 
 // Helper function to clean name display
@@ -820,6 +829,11 @@ const MailDisplay = ({ emailData, index, totalEmails, demo, threadAttachments }:
     );
   }, [emailData, activeConnection]);
 
+  const replyToDisplay = useMemo(
+    () => formatReplyToDisplay(emailData?.replyTo),
+    [emailData?.replyTo],
+  );
+
   return (
     <div
       className={cn('relative flex-1 overflow-hidden')}
@@ -997,13 +1011,13 @@ const MailDisplay = ({ emailData, index, totalEmails, demo, threadAttachments }:
                                       .join(', ')}
                                   </span>
                                 </div>
-                                {emailData?.replyTo && emailData.replyTo.length > 0 && (
+                                {replyToDisplay && (
                                   <div className="flex">
                                     <span className="w-24 text-nowrap text-end text-gray-500">
                                       {m['common.mailDisplay.replyTo']()}:
                                     </span>
                                     <span className="text-muted-foreground ml-3 text-nowrap">
-                                      {cleanEmailDisplay(emailData?.replyTo)}
+                                      {replyToDisplay}
                                     </span>
                                   </div>
                                 )}

@@ -266,6 +266,7 @@ export interface ThreadResponse {
   to?: Address[];
   cc?: Address[];
   bcc?: Address[];
+  replyTo?: string;
   /**
    * IMAP UID hint - the UID this thread lives at in its source folder right
    * now. UIDs are UIDVALIDITY-stable (effectively permanent on Dovecot) so
@@ -1052,6 +1053,10 @@ export async function getThread(
           ? (parsed.headers.get('list-unsubscribe-post') as string)
           : null;
       const sender = addrOne(env?.from?.[0]) ?? addrOneParsed(parsed.from) ?? EMPTY_ADDR;
+      // Read Reply-To from the parsed RFC 5322 header rather than IMAP ENVELOPE:
+      // RFC 3501 §7.4.2 requires servers to populate ENVELOPE reply-to with From
+      // when no Reply-To header is present.
+      const replyTo = formatReplyTo(parsed.replyTo);
       const dateIso = toIso(env?.date ?? parsed.date ?? undefined);
 
       const message: ThreadMessage = {
@@ -1065,6 +1070,7 @@ export async function getThread(
         to: addrMany(env?.to) ?? addrManyParsed(parsed.to),
         cc: addrManyParsed(parsed.cc),
         bcc: addrManyParsed(parsed.bcc),
+        ...(replyTo ? { replyTo } : {}),
         date: dateIso,
         receivedOn: dateIso,
         unread: isUnread,
@@ -1117,6 +1123,7 @@ export async function getThread(
         to: message.to,
         cc: message.cc,
         bcc: message.bcc,
+        ...(message.replyTo ? { replyTo: message.replyTo } : {}),
       };
     } finally {
       lock.release();
@@ -1124,10 +1131,16 @@ export async function getThread(
   });
 }
 
+interface MailparserAddressEntry {
+  name?: string;
+  address?: string;
+  group?: ReadonlyArray<{ name?: string; address?: string }>;
+}
+
 interface MailparserAddress {
   name?: string;
   address?: string;
-  value?: ReadonlyArray<{ name?: string; address?: string }>;
+  value?: ReadonlyArray<MailparserAddressEntry>;
 }
 
 function addrOneParsed(a: MailparserAddress | MailparserAddress[] | undefined): Address | null {
@@ -1144,10 +1157,30 @@ function addrManyParsed(
   if (!a) return [];
   const arr = Array.isArray(a) ? a : [a];
   return arr.flatMap((x) => {
-    if (x.value && x.value.length > 0) return addrMany(x.value);
+    if (x.value && x.value.length > 0) {
+      return x.value.flatMap((entry) =>
+        entry.group && entry.group.length > 0 ? addrMany(entry.group) : addrMany([entry]),
+      );
+    }
     const one = addrOne({ name: x.name, address: x.address });
     return one ? [one] : [];
   });
+}
+
+function formatReplyTo(
+  a: MailparserAddress | MailparserAddress[] | undefined,
+): string | undefined {
+  const seen = new Set<string>();
+  const emails: string[] = [];
+  for (const addr of addrManyParsed(a)) {
+    const trimmed = addr.email.trim();
+    if (!trimmed) continue;
+    const key = trimmed.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    emails.push(trimmed);
+  }
+  return emails.length > 0 ? emails.join(', ') : undefined;
 }
 
 export interface FlagInput {
