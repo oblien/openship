@@ -27,7 +27,9 @@ describe("pricing markdown", () => {
       customTiers: [],
       management: {
         monthlyCents: 500,
-        includedServers: 2,
+        priorityMonthlyCents: 1000,
+        includedServers: 3,
+        priorityIncludedServers: 5,
         extraServerMonthlyCents: 300,
         includedWithCloud: true,
       } as CloudPricing["management"],
@@ -38,10 +40,31 @@ describe("pricing markdown", () => {
     expect(text).toMatch(/Hobby .* 99% \|/);
     expect(text).toContain("https://openship.io/sla");
     expect(text).toContain("https://openship.io/docs/guides/billing");
-    expect(text).toContain("$5/month per workspace, including 2 servers.");
+    expect(text).toContain("$5/month per workspace, including 3 servers.");
+    expect(text).toContain("Manage Priority costs $10/month per workspace, including 5 servers");
     expect(text).toContain("$3/month for each additional server.");
     expect(text).toContain("not related to Openship (openship.org)");
     expect(text).toContain("### How much does OpenShip Cloud cost?");
+  });
+
+  test("prices email separately using the cheapest purchasable tier for each product", () => {
+    const pricing: CloudPricing = {
+      available: true,
+      annual: { enabled: false, monthsFree: 0 },
+      tiers: [plan("Hobby", 1200, 12000)],
+      customTiers: [],
+      mail: {
+        tiers: [
+          { checkoutPlan: null, monthlyCents: 0, sendingMonthlyCents: 0 },
+          { checkoutPlan: "team", monthlyCents: 800, sendingMonthlyCents: 500 },
+          { checkoutPlan: "solo", monthlyCents: 300, sendingMonthlyCents: 100 },
+        ],
+      } as CloudPricing["mail"],
+    };
+    const text = pricingMarkdown(pricing, copy);
+    expect(text).toContain("Sending API from $1/month");
+    expect(text).toContain("Shared mailboxes from $3/month");
+    expect(text).not.toContain("free shared mailboxes");
   });
 
   test("describes managed hosting using the catalog project limit", () => {
@@ -58,6 +81,7 @@ describe("pricing markdown", () => {
       copy,
     );
     expect(text).not.toContain("$");
+    expect(text).not.toContain("## OpenShip Mail");
     expect(text).toContain("Current Cloud prices are listed at");
   });
 });

@@ -1,7 +1,8 @@
+import { managementIncludedServers } from "@repo/core";
 import type { Copy } from "@/i18n/copy";
 import { faq } from "@/app/(site)/[locale]/(marketing)/pricing/_data";
 import { CLOUD_SLA, cloudSlaUptimePercent } from "./cloud-service";
-import { cloudPlanCapacity, money, type CloudPricing } from "./pricing";
+import { cloudPlanCapacity, mailFrom, money, type CloudPricing } from "./pricing";
 import { SITE_URL } from "./sitemap-builder";
 
 /** Plain-text pricing for /pricing.md. Prices come only from the live Cloud catalog;
@@ -24,7 +25,7 @@ export function pricingMarkdown(pricing: CloudPricing, copy: Copy): string {
       [
         "## OpenShip Cloud",
         "",
-        "Each paid Cloud Space includes one managed server. Its projects and builds share the listed capacity.",
+        "Each paid Cloud Space includes one managed server. Its projects and builds share the listed capacity. Your plan renews at the same rate.",
         "",
         "| Plan | Monthly | Yearly | vCPU | RAM | Storage | Projects | Monthly uptime SLA |",
         "| --- | --- | --- | --- | --- | --- | --- | --- |",
@@ -51,6 +52,9 @@ export function pricingMarkdown(pricing: CloudPricing, copy: Copy): string {
         "## Server management (your own servers, managed from OpenShip Cloud)",
         "",
         `- Manage Basic starts at ${money(management.monthlyCents)}/month per workspace, including ${management.includedServers} servers.`,
+        management.priorityMonthlyCents != null
+          ? `- Manage Priority costs ${money(management.priorityMonthlyCents)}/month per workspace, including ${managementIncludedServers(management, "priority")} servers and priority support.`
+          : null,
         "- You supply the servers, compute and storage.",
         `- ${money(management.extraServerMonthlyCents)}/month for each additional server.`,
         management.includedWithCloud
@@ -59,6 +63,14 @@ export function pricingMarkdown(pricing: CloudPricing, copy: Copy): string {
       ]
         .filter((line): line is string => line !== null)
         .join("\n"),
+    );
+  }
+
+  const sending = mailFrom(pricing.mail, "sending");
+  const mailboxes = mailFrom(pricing.mail, "mailboxes");
+  if (sending && mailboxes) {
+    sections.push(
+      `## OpenShip Mail\n\n- Sending API from ${sending}/month.\n- Shared mailboxes from ${mailboxes}/month.`,
     );
   }
 

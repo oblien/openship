@@ -85,9 +85,9 @@ export function faq(pricing: CloudPricing, copy: Copy): FaqItem[] {
           ),
     },
     {
-      q: copy("Is managed email included?"),
+      q: copy("Can I buy email separately?"),
       a: copy(
-        "Paid compute plans include free shared mailboxes and a monthly sending allowance. See each plan card for the amounts. You can also buy email separately or host it on your own server.",
+        "Yes. Choose the Sending API for outgoing email or a mailbox plan to send and receive email on your domain.",
       ),
     },
     {
