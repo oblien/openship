@@ -16,6 +16,7 @@ import {
 import { z } from "zod";
 import { db, schema, type DB } from "../../db";
 import { env } from "../../env";
+import { createRateLimiter } from "../../lib/rate-limit";
 import { decryptSecret, encryptSecret, newsletterDigest } from "../../lib/crypto";
 import {
   newsletterButtonUrl,
@@ -25,8 +26,9 @@ import {
 import { mailboxCredentials, mailboxId, type MailboxCredentials } from "../identity";
 import { mailboxFromAddress, mailboxSender } from "../messages";
 import { scheduledTime } from "../outbox";
-import { isPinnedImapHost, relayWorkspace, usesOpenShipRelay } from "../sending-settings";
+import { isPinnedImapHost, relayWorkspace } from "../sending-settings";
 import {
+  campaignAuthContext,
   checkQueueCapacity,
   inQueue,
   newsletterWrite,
@@ -52,6 +54,16 @@ const line = (max: number) =>
     .max(max)
     .regex(/^[^\p{Cc}\u2028\u2029]+$/u);
 const id = z.uuid();
+// Both Webmail and MCP perform synchronous imports and audience snapshots.
+export const bulkWrites = createRateLimiter({ windowMs: 60_000, max: 10 });
+function checkBulkWrite(owner: string) {
+  if (!bulkWrites.hit(owner).ok)
+    throw new TRPCError({
+      code: "TOO_MANY_REQUESTS",
+      message: "Too many bulk updates. Try again in a minute.",
+    });
+}
+
 export const page = z.object({ offset: z.number().int().min(0).max(1_000_000).default(0) });
 export const overviewInput = page.extend({ queueOnly: z.boolean().optional() });
 export const listInput = z.object({ name: line(72) });
@@ -129,7 +141,7 @@ export function contactEmail(row: Pick<typeof contacts.$inferSelect, "id" | "add
 export function deliverySetup(mailbox: MailboxCredentials, origin?: string) {
   const sender = mailboxSender(mailbox);
   const issue =
-    !isPinnedImapHost(mailbox.imapHost, mailbox.imapPort) || !usesOpenShipRelay(mailbox.email)
+    !isPinnedImapHost(mailbox.imapHost, mailbox.imapPort) || !sender.managedSending
       ? "Enable mailbox sending for this domain in OpenShip → Emails → Sending to send newsletters."
       : !origin || !origin.startsWith("https://") || new URL(origin).port
         ? "Configure the public HTTPS webmail address for unsubscribe links."
@@ -158,6 +170,7 @@ export function addMembers(
   { emails, listId }: z.output<typeof importInput>,
 ) {
   const owner = mailboxId(mailbox);
+  if (emails.length > 1) checkBulkWrite(owner);
   return newsletterWrite((tx) => {
     ownedList(tx, owner, listId);
     const joinedAt = Date.now();
@@ -203,10 +216,14 @@ export function removeMember(
   { listId, memberId }: z.output<typeof removeInput>,
 ) {
   ownedList(db, mailboxId(mailbox), listId);
-  db.update(members)
-    .set({ leftAt: Date.now() })
-    .where(and(eq(members.id, memberId), eq(members.listId, listId), isNull(members.leftAt)))
-    .run();
+  // A retry keeps the original opt-out time. A mismatched group must never report success.
+  const match = db
+    .update(members)
+    .set({ leftAt: sql`coalesce(${members.leftAt}, ${Date.now()})` })
+    .where(and(eq(members.id, memberId), eq(members.listId, listId)))
+    .returning({ id: members.id })
+    .get();
+  if (!match) throw new TRPCError({ code: "NOT_FOUND", message: "Membership not found." });
 }
 
 const perPage = 25;
@@ -485,10 +502,14 @@ export function changeCampaign(
   mailbox: MailboxCredentials,
   input: z.output<typeof changeInput>,
   origin?: string,
+  authorizeDelivery?: () => string,
 ) {
   const { id, revision, action } = input;
   const owner = mailboxId(mailbox);
+  if (action === "send") checkBulkWrite(owner);
   return newsletterWrite((tx) => {
+    // Serialize authorization with grant changes and the queue write.
+    const grantId = authorizeDelivery?.() ?? null;
     const { campaign } = ownedCampaign(tx, owner, id);
     checkVersion(campaign, revision);
     const active = campaign.state === "sending" || campaign.state === "scheduled";
@@ -510,11 +531,12 @@ export function changeCampaign(
       update({
         state: cancel ? "cancelled" : "paused",
         credentials: null,
+        grantId: null,
         issue: null,
         finishedAt: cancel ? Date.now() : null,
         nextAt: campaign.lease ? campaign.nextAt : null,
       });
-      return;
+      return { id, revision: revision + 1, state: cancel ? "cancelled" : "paused" };
     }
     if (
       !(action === "send" && campaign.state === "draft") &&
@@ -570,10 +592,12 @@ export function changeCampaign(
       origin,
       lease: null,
       content,
+      grantId,
       credentials: encryptSecret(
         JSON.stringify(mailboxCredentials(mailbox)),
-        "newsletter/auth/" + id,
+        campaignAuthContext(id, grantId),
       ),
     });
+    return { id, revision: revision + 1, state: "scheduled", scheduledAt };
   });
 }

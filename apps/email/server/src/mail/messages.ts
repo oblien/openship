@@ -53,7 +53,7 @@ export function mailboxSender(mailbox: Pick<MailboxCredentials, "email" | "name"
   const prefs = db.select({ settings: schema.userSettings.settings })
     .from(schema.userSettings).where(eq(schema.userSettings.email, email)).get();
   const name = prefs?.settings.senderDisplayName ?? defaultMailboxSenderName(mailbox);
-  return { email, name, primary: true };
+  return { email, name, primary: true, managedSending: usesOpenShipRelay(email) };
 }
 
 export function mailboxFromAddress(mailbox: MailboxCredentials, from?: string | null, fromName?: string) {

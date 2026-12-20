@@ -33,6 +33,44 @@ const perMinute = Math.floor(mailboxSendsPerMinute * 0.8);
 export const sendInterval = Math.ceil(60_000 / perMinute);
 export const activeCampaign = () => inArray(campaigns.state, ["scheduled", "sending"]);
 
+// Existing Webmail schedules keep their original credential context. An agent
+// schedule cannot be reinterpreted as an owner-approved send by clearing its grant.
+export function campaignAuthContext(id: string, grantId: string | null) {
+  return "newsletter/auth/" + id + (grantId ? "/" + grantId : "");
+}
+
+export const lostNewsletterAccess =
+  "Newsletter access expired or was revoked. Review before resuming.";
+
+// Run inside the permission change. Leave a claimed handoff its lease so the
+// worker can still record a submission that has already reached the provider.
+export function pauseAgentNewsletters(
+  tx: Pick<DB, "select" | "update">,
+  owner: string,
+  ids: string[],
+) {
+  tx.update(campaigns)
+    .set({
+      state: "paused",
+      credentials: null,
+      grantId: null,
+      issue: lostNewsletterAccess,
+      revision: sql`${campaigns.revision} + 1`,
+      nextAt: sql`case when ${campaigns.lease} is not null then ${campaigns.nextAt} end`,
+    })
+    .where(
+      and(
+        activeCampaign(),
+        inArray(campaigns.grantId, ids),
+        inArray(
+          campaigns.listId,
+          tx.select({ id: lists.id }).from(lists).where(eq(lists.owner, owner)),
+        ),
+      ),
+    )
+    .run();
+}
+
 // A delayed retry stays in the queue. Future schedules join only at their send time.
 export const inQueue = (now: number) => and(activeCampaign(), lte(campaigns.scheduledAt, now));
 
