@@ -1,6 +1,6 @@
 ---
-title: Deploy a local folder
-description: Put an app online straight from a folder on your computer — no GitHub required. The desktop picker, the browser upload, and the one-command CLI way.
+title: Deploy a local folder, HTML file or application ZIP
+description: Deploy a folder or an HTML file to OpenShip Cloud or your own server. Upload a published ASP.NET Core ZIP to self-hosted Linux Docker.
 ---
 
 import { Step, Steps } from 'fumadocs-ui/components/steps';
@@ -10,13 +10,16 @@ through the browser, or submit it with the CLI. OpenShip builds the uploaded sou
 
 <Callout title="What you need first">
 - Openship up and running (you can see the dashboard). If not, start with [Installation](/docs/getting-started/installation).
-- A folder on disk with your app in it — a website, an API, anything.
+- A project folder, a standalone HTML page, or a supported application ZIP.
 - A deployment destination with the runtime components and capacity your app requires.
 </Callout>
 
 ## What actually gets uploaded
 
-The browser skips dependencies, Git metadata, and build output such as `dist` and `.next`.
+For folders, the browser skips dependencies, Git metadata, and build directories such as `dist` and `.next`.
+It also skips `.env`, `.env.*`, `.ssh`, `.npmrc` and `.netrc`. Set runtime secrets in the deployment settings.
+Review other files for credentials before uploading, especially when the whole directory will be served publicly.
+ZIP uploads keep the entire archive.
 The CLI skips `node_modules`, `.git`, and `.DS_Store`, while retaining build output so you can also
 deploy an already-built site. Dependencies can be installed again during the build.
 
@@ -26,7 +29,7 @@ The **desktop app** is the exception: it reads your folder straight from disk an
 
 Open the **Library** page (the **New project** button lands you here too) and choose the **Folder** tab.
 Folder uploads are available on Openship Cloud and self-hosted instances without connecting Git.
-On Cloud, select a destination server before continuing; the upload stays bound to that server.
+On Cloud, choose a plan or connected server before continuing. The upload stays bound to that destination.
 
 What you see next depends on how you're using Openship. The **desktop app** can read a folder directly off
 your computer. A **web browser** (talking to a self-hosted or cloud instance) can't peek at your filesystem,
@@ -83,27 +86,29 @@ online. 🎉
 
 <Tab value="Web browser">
 
-In a browser, Openship can't see your disk — so you tell it what you're deploying, then hand it the folder
-and it packs and uploads a copy.
-
 <Steps>
 
 <Step>
 
-### Pick your stack
+### Drop a project folder or HTML file
 
-The Folder tab asks **"What are you deploying?"** Choose the tile that matches your app (for example Next.js,
-Vite, or Express). This tells Openship which build environment to prepare.
+Drop one folder onto the panel or use **Choose folder**. For a site with images, scripts or stylesheets,
+choose the folder containing `index.html` and its assets. OpenShip preserves their relative paths.
+For a prebuilt site, choose the output folder itself, such as `dist`.
+
+A single `.html` or `.htm` file becomes `index.html` in the upload. The file on your computer stays
+unchanged. For example, dropping `Welcome.html` prepares a static site called `Welcome`.
+The browser waits for you to press **Continue** before uploading.
 
 </Step>
 
 <Step>
 
-### Drop in your folder
+### Check your destination and framework
 
-Drag your project folder onto the drop zone, or click to browse for it. The panel notes what gets left out —
-`node_modules`, `.git`, and build output are skipped. Once it's picked, you'll see a summary line with the
-folder name and how many files it contains.
+On OpenShip Cloud, choose a plan or connected server. For folders, leave **Framework** on
+**Detect automatically** or select a framework to override detection. A standalone HTML page
+uses the static site settings.
 
 </Step>
 
@@ -111,8 +116,8 @@ folder name and how many files it contains.
 
 ### Press Continue
 
-Openship packs the folder **in your browser** and uploads it, then takes you to the deploy screen. The button
-shows a short **Packing folder…** then **Uploading…** while it works — bigger folders take a little longer.
+The browser packs the files and uploads them through your authenticated session.
+Review the project name, environment variables and routing before starting the deployment.
 
 </Step>
 
@@ -174,30 +179,35 @@ openship deploy --folder # uploads this folder to the linked project
 belongs to. It links to a project that **already exists**, so create one first — with a folder deploy, or in
 the dashboard — then run `openship init` to pin future deploys to it.
 
-## Upload a published ASP.NET Core app
+## Deploy an application ZIP
 
-On a self-hosted Linux Docker destination, you can deploy framework-dependent
-publish output without sending source or installing the SDK on the server.
+Build your application in CI or on your own machine and deploy the result to self-hosted Linux Docker. OpenShip currently recognizes framework-dependent ASP.NET Core output. The destination only needs the runtime image.
 Run these commands on your build machine, with the CLI connected over HTTP:
 
 ```bash
 dotnet publish -c Release --no-self-contained -p:UseAppHost=false -o publish
 zip -qr release.zip publish
-openship deploy --dotnet-zip release.zip --name reports --watch
+openship deploy --artifact release.zip --name reports --watch
 ```
 
-In the browser, open **Library > Folder > Published ASP.NET Core ZIP**, choose
+In a self-hosted browser dashboard, open **New Project > Folder > HTML or ZIP**, choose
 the archive and press **Inspect ZIP**. Check the DLL and ASP.NET Core version
 before continuing to the deployment screen. If several applications match,
-enter the exact DLL path shown, including the wrapper directory, and inspect
-again. In the CLI, add `--entry publish/Reports.dll`.
+choose an entry from the list. The scan uses the same uploaded files. In the CLI, add `--entry publish/Reports.dll`.
 
 Keep the DLL, matching `.runtimeconfig.json` and `.deps.json` together at the
 archive root or one directory below it. The selected directory becomes the
 content root, including nested static files and templates. OpenShip selects
 the matching ASP.NET runtime image for .NET 6, 8, 9 or 10 and listens on the
-configured port (8080 by default). Use a supported runtime for production.
+configured port (8080 by default). Use .NET 10 for production. Versions 6, 8 and 9 have [reached end of support](https://dotnet.microsoft.com/en-us/platform/support/policy/dotnet-core).
+For portable output, omit the runtime identifier. If you set `-r linux-x64` or `-r linux-arm64`,
+choose a server with the same architecture. OpenShip checks the destination Docker daemon before building or switching traffic.
 Windows, self-contained, single-file and native AOT publishes are unsupported.
+
+The ZIP uses the same authenticated upload session and server selection as a folder.
+The CLI preserves existing routes and leaves a new app private. Add a domain in the dashboard to make it public.
+OpenShip generates the runtime Dockerfile. Files inside the ZIP, including `openship.json`,
+are application data. Keep secrets out of the ZIP and set them in the project environment.
 
 The upload limit is 300 MB, with up to 100,000 entries and 1 GiB expanded.
 On the built-in dashboard route, Edge allows 300,000,000 bytes for folder

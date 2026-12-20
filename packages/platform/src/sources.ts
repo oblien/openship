@@ -1,22 +1,22 @@
-import { AppError, FolderSessionBody, ResourceIdSchema, RevealSourceSchema, SourceScanOptionsSchema, parseInput, isStagedSource, isFolderSessionResult, isSourceScan,
-  type SourceOperations, type StageSourceInput, type StagedSource, type SourceScan, type SourceScanOptions, type FolderSessionResult } from "@repo/contracts";
+import { AppError, FolderSessionBody, ResourceIdSchema, RevealSourceSchema, FolderScanBody, parseInput, isStagedSource, isFolderSessionResult, isSourceScan,
+  type SourceOperations, type StageSourceInput, type StagedSource, type SourceScan, type FolderSessionInput, type FolderScanInput, type FolderSessionResult } from "@repo/contracts";
 import type { Authorization } from "./authorization";
 import type { ExecutionContext } from "./context";
 import type { OperationResult } from "./deployments";
 
 export interface SourceDependencies {
-  open(ctx: ExecutionContext, input: { dotnetZip?: { entry?: string }; projectId?: string; serverId?: string; name?: string; stack?: string; packageManager?: string }, apiBaseUrl?: string): Promise<FolderSessionResult>;
+  open(ctx: ExecutionContext, input: FolderSessionInput, apiBaseUrl?: string): Promise<FolderSessionResult>;
   projectForSession(ctx: ExecutionContext, id: string): string | undefined;
   stage(ctx: ExecutionContext, input: StageSourceInput): Promise<StagedSource>;
-  scan(ctx: ExecutionContext, id: string, options: SourceScanOptions): Promise<SourceScan>;
+  scan(ctx: ExecutionContext, id: string, options: FolderScanInput): Promise<SourceScan>;
   reveal(ctx: ExecutionContext, id: string, input: { service: string; keys: string[] }): Promise<Record<string, string>>;
   upload(ctx: ExecutionContext, id: string, ticket: string, body: ReadableStream<Uint8Array>): Promise<void>;
   recordAudit(ctx: ExecutionContext, operation: string, id: string, after?: unknown): void;
 }
 export interface PlatformSourceOperations {
-  open(ctx: ExecutionContext, input?: { dotnetZip?: { entry?: string }; projectId?: string; serverId?: string; name?: string; stack?: string; packageManager?: string }, options?: { apiBaseUrl?: string }): Promise<OperationResult<FolderSessionResult>>;
+  open(ctx: ExecutionContext, input?: FolderSessionInput, options?: { apiBaseUrl?: string }): Promise<OperationResult<FolderSessionResult>>;
   stage(ctx: ExecutionContext, input: StageSourceInput): Promise<OperationResult<StagedSource>>;
-  scan(ctx: ExecutionContext, id: string, options?: SourceScanOptions): Promise<OperationResult<SourceScan>>;
+  scan(ctx: ExecutionContext, id: string, options?: FolderScanInput): Promise<OperationResult<SourceScan>>;
   reveal(ctx: ExecutionContext, id: string, input: Parameters<SourceOperations["reveal"]>[1]): Promise<OperationResult<Record<string, string>>>;
   upload(ctx: ExecutionContext, id: string, ticket: string, body: ReadableStream<Uint8Array>): Promise<OperationResult<{ success: boolean }>>;
 }
@@ -46,7 +46,7 @@ export function createSourceOperations(authorization: Authorization, dependencie
       return { context, data };
     },
     async scan(ctx, value, options = {}) {
-      const input = parseInput(SourceScanOptionsSchema, options);
+      const input = parseInput(FolderScanBody, options);
       const id = parseInput(ResourceIdSchema, value), context = await authorize(ctx, resources().projectForSession(ctx, id));
       const data = await resources().scan(context, id, input);
       if (!isSourceScan(data)) throw new AppError("Invalid source scan response", 500, "INVALID_SOURCE_RESPONSE");

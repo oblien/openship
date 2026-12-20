@@ -129,8 +129,9 @@ export interface PrepareAppConfig {
   rootDirectory: string;
   productionPaths: string[];
   port: number;
-  hasServer: boolean;
-  hasBuild: boolean;
+  // Flat source scans omit these hints. The deployment wizard derives both.
+  hasServer?: boolean;
+  hasBuild?: boolean;
 }
 
 export type PrepareSingleAppCandidate = PrepareAppConfig;

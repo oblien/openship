@@ -1035,8 +1035,8 @@ export function useDeploymentBuild(
         ...(config.rollbackStrategy ? { defaultRollbackStrategy: config.rollbackStrategy } : {}),
         // Monorepo: persist the per-sub-app slices + shared workspace install.
         projectType: isMonorepoDeployment ? "monorepo" : compose ? "services"
-          : isUpload && config.framework === "docker" ? "docker" : undefined,
-        ...(isUpload && !compose && config.framework === "docker" && { uploadSessionId: config.uploadSessionId }),
+          : isUpload && config.projectType === "docker" ? "docker" : undefined,
+        ...(isUpload && !compose && { uploadSessionId: config.uploadSessionId }),
         services: awsServices,
         monorepoApps: isMonorepoDeployment
           ? (config.monorepoApps ?? []).map(serializeMonorepoApp)

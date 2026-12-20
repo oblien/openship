@@ -2,8 +2,8 @@
 import { createReadStream, existsSync } from "node:fs";
 import { basename, join } from "node:path";
 import { Readable } from "node:stream";
-import { prepareSourceDirectory, archiveSourceDirectory, assertSourceStagingOutside } from "@repo/platform/source-files";
-import type { StageSourceInput, StagedSource } from "@repo/contracts";
+import { prepareArtifactFile, prepareSourceDirectory, archiveSourceDirectory, assertSourceStagingOutside } from "@repo/platform/source-files";
+import type { FolderSessionInput, StageSourceInput, StagedSource } from "@repo/contracts";
 import type { HttpClient } from "./http";
 import { requestSourceSession } from "./source-client";
 
@@ -25,28 +25,27 @@ function detectStack(dir: string): string | undefined {
 export async function stageRemoteSource(http: HttpClient, input: StageSourceInput, options: { signal?: AbortSignal; onStep?: (message: string) => void } = {}): Promise<StagedSource> {
   const { signal, onStep } = options;
   signal?.throwIfAborted();
-  if (input.source.type === "dotnet-zip") {
-    const { path, entry } = input.source;
-    const { stat } = await import("node:fs/promises");
-    const file = await stat(path);
-    if (!file.isFile() || !file.size || file.size > 300_000_000)
-      throw new Error("Select a nonempty publish ZIP up to 300 MB");
+  async function upload(path: string, hints: FolderSessionInput, size?: number) {
+    onStep?.("Creating upload session");
     const result = await requestSourceSession(http, {
-      name: input.name ?? basename(path).replace(/\.zip$/i, ""),
-      projectId: input.projectId, serverId: input.serverId, dotnetZip: { entry },
+      projectId: input.projectId, serverId: input.serverId, ...hints,
     }, signal);
-    if (new Headers(result.upload.headers).get("content-type") !== "application/zip")
-      throw new Error("This server does not support published .NET ZIPs");
     const stream = createReadStream(path);
     try {
-      onStep?.("Uploading .NET publish ZIP");
-      // With a known length the relay can enforce its cap without buffering
-      // a chunked request in the HTTP body-limit middleware.
-      const target = { ...result.upload, headers: { ...result.upload.headers, "Content-Length": String(file.size) } };
-      await http.upload(target, Readable.toWeb(stream) as ReadableStream<Uint8Array>,
-        { signal, duplex: "half", timeoutMs: 30 * 60_000 });
+      onStep?.("Uploading source");
+      // A known length lets the API relay stream large archives through its byte limiter.
+      const target = size
+        ? { ...result.upload, headers: { ...result.upload.headers, "Content-Length": String(size) } }
+        : result.upload;
+      await http.upload(target, Readable.toWeb(stream) as ReadableStream<Uint8Array>, {
+        signal, duplex: "half", ...(hints.artifact && { timeoutMs: 30 * 60_000 }),
+      });
     } finally { stream.destroy(); }
-    return { sessionId: result.sessionId, serverId: result.serverId, expiresAt: result.expiresAt };
+    return { sessionId: result.sessionId, serverId: result.serverId, workspaceId: result.workspaceId, expiresAt: result.expiresAt };
+  }
+  if (input.source.type === "artifact") {
+    const file = await prepareArtifactFile(input.source.path);
+    return upload(file.path, { name: input.name ?? file.name, artifact: true }, file.size);
   }
   const source = await prepareSourceDirectory(input.source, {
     signal,
@@ -56,21 +55,11 @@ export async function stageRemoteSource(http: HttpClient, input: StageSourceInpu
     onStep?.("Packaging folder");
     const archive = await archiveSourceDirectory(source.directory, { signal });
     try {
-      // Provision only after packaging succeeds, so invalid sources cannot create
-      // unused remote sessions and large archives do not consume their expiry.
-      onStep?.("Creating upload session");
-      const result = await requestSourceSession(http, {
+      return await upload(archive.path, {
         name: input.name ?? (source.temporary ? "app" : basename(source.directory)),
-        projectId: input.projectId,
-        serverId: input.serverId,
-        packageManager: input.packageManager ?? detectPackageManager(source.directory), stack: input.stack ?? detectStack(source.directory),
-      }, signal);
-      const stream = createReadStream(archive.path);
-      try {
-        onStep?.("Uploading source");
-        await http.upload(result.upload, Readable.toWeb(stream) as ReadableStream<Uint8Array>, { signal, duplex: "half" });
-      } finally { stream.destroy(); }
-      return { sessionId: result.sessionId, serverId: result.serverId, workspaceId: result.workspaceId, expiresAt: result.expiresAt };
+        packageManager: input.packageManager ?? detectPackageManager(source.directory),
+        stack: input.stack ?? detectStack(source.directory),
+      });
     } finally { await archive.dispose(); }
   } finally { await source.dispose(); }
 }

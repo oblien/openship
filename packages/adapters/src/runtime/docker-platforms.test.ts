@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { ensureDockerEmulation, probeDockerExecutionPlatforms } from "./docker-platforms";
+import { assertLinuxDockerPlatform, ensureDockerEmulation, probeDockerExecutionPlatforms } from "./docker-platforms";
 import { probeActionCapabilities } from "../actions/worker";
 import type { CommandExecutor } from "../types";
 
@@ -22,6 +22,14 @@ function endpoint(native = "linux/amd64", already = false, installFails = false)
   });
   return { exec, executor: { exec } as unknown as CommandExecutor };
 }
+
+it.each(["x64", "arm64"] as const)("checks the destination Docker daemon for %s applications", required => {
+  const check = (Architecture: string, OSType = "linux") => assertLinuxDockerPlatform({ OSType, Architecture }, required);
+  expect(() => check(required === "x64" ? "x86_64" : "aarch64")).not.toThrow();
+  expect(() => check(required === "x64" ? "arm64" : "amd64")).toThrow(/requires/);
+  expect(() => check(required, "windows")).toThrow(/Linux/);
+  expect(() => check("unknown")).toThrow(/Linux/);
+});
 
 describe("Docker CPU emulation", () => {
   it("routine probing does not download images or enable privileged emulators", async () => {

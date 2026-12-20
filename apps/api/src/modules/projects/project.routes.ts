@@ -13,6 +13,7 @@
  */
 
 import { Hono } from "hono";
+import { MAX_SOURCE_BYTES } from "@repo/core";
 import {
   UpdateProjectEdgePagesSchema,
   WebhookPageInputSchema,
@@ -27,7 +28,7 @@ import {
   ConnectProjectDomainInputSchema,
   ProjectHostingPaths,
   ProjectRoutingSchemas,
-  SourceScanOptionsSchema,
+  FolderScanBody,
   UpdateCloneTokenSchema,
   ProjectClusterSchemas,
   ProjectDatabaseSchemas,
@@ -255,7 +256,7 @@ r.post(
     bodyValidatedByOperation: true,
     mcp: {
       description:
-        "Open a folder-upload session for projectId. Credentials limited to their own projects must create a project first and pass its id; omitting projectId requires wildcard project write access. Returns upload = { url, absoluteUrl, method, headers, requiresAuth }. An authenticated HTTP uploader must POST the gzipped tarball with the returned headers and the same API credential. Binary upload is not an MCP tool and MCP does not expose its OAuth bearer. To send UTF-8 source files directly through MCP, use folder/files instead. For a folder on the desktop controller's machine, use projects/import with localPath instead. After upload: folder/scan → projects/ensure (explicit projectId) → deployments/build/access.",
+        "Open a folder-upload session for projectId. Credentials limited to their own projects must create a project first and pass its id; omitting projectId requires wildcard project write access. Returns upload = { url, absoluteUrl, method, headers, requiresAuth }. An authenticated HTTP uploader must POST the gzipped tarball (or a ZIP for artifact:true on self-hosted Docker) with the returned headers and the same API credential. Binary upload is not an MCP tool and MCP does not expose its OAuth bearer. To send UTF-8 source files directly through MCP, use folder/files instead. For a folder on the desktop controller's machine, use projects/import with localPath instead. After upload: folder/scan → projects/ensure (explicit projectId) → deployments/build/access.",
     },
   },
   folder.createSession,
@@ -267,11 +268,11 @@ r.post(
     collection: true,
     collectionProject: true,
     auditHandledByOperation: true,
-    body: SourceScanOptionsSchema,
+    body: FolderScanBody,
     bodyValidatedByOperation: true,
     mcp: {
       description:
-        "Folder-upload deploy — STEP 2/4. Run AFTER staging source with folder/files or uploading the tarball. Detects the uploaded source's framework/build config (stack, packageManager, install/build/start commands, outputDirectory, productionPaths, port) and, for a docker-compose folder, the `services` array. Body may be empty ({}). Feed the result into projects/ensure (STEP 3) — including `services` verbatim when present.",
+        "Folder-upload deploy — STEP 2/4. Run AFTER staging source with folder/files or uploading the tarball. Detects the uploaded source's framework/build config (stack, packageManager, install/build/start commands, outputDirectory, productionPaths, port) and, for a docker-compose folder, the `services` array. Body may be empty ({}). If artifactEntries is returned, scan the same session again with {entry} selected from that list. Feed the result into projects/ensure (STEP 3) — including `services` verbatim when present.",
     },
   },
   folder.scanSession,
@@ -301,10 +302,10 @@ r.post(
     collectionProject: true,
     auditHandledByOperation: true,
     mcpExcluded:
-      "Binary tarball upload; use the authenticated upload URL from folder/session outside JSON-RPC.",
+      "Send the source archive to the authenticated upload URL from folder/session outside JSON-RPC.",
   },
   bodyLimit({
-    maxSize: 300_000_000,
+    maxSize: MAX_SOURCE_BYTES,
     onError: (c) =>
       c.json({ error: "Upload exceeds the 300MB limit.", code: "PAYLOAD_TOO_LARGE" }, 413),
   }),

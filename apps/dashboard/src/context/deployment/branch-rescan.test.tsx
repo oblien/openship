@@ -1445,6 +1445,44 @@ describe("deploy branch detection", () => {
     expect(current.config.releaseCommands).toEqual(["node migrate.js"]);
   });
 
+  it("keeps the Compose path and selected destination from an uploaded folder", async () => {
+    api.folderScan.mockResolvedValue({
+      ...scan("main", { projectType: "services", composePath: "ops/compose.yml", services }),
+      name: "Storefront", serverId: "host-1", workspaceId: "plan-1",
+    });
+    await act(async () => { await current.initializeFromUpload("folder-1"); });
+    expect(current.config).toMatchObject({
+      projectType: "services", composePath: "ops/compose.yml", uploadSessionId: "folder-1",
+      serverId: "host-1", workspaceId: "plan-1",
+    });
+  });
+
+  it("keeps the scanned workspace and its apps for an uploaded monorepo", async () => {
+    const workspace = { packageManager: "pnpm", prepareCommand: "pnpm install" };
+    api.folderScan.mockResolvedValue({
+      ...scan("main", {
+        projectType: "monorepo", monorepoWorkspace: workspace,
+        monorepoApps: [{ ...scan("main"), id: "web", name: "web", rootDirectory: "apps/web" }],
+      }),
+      name: "Storefront",
+    });
+    await act(async () => { await current.initializeFromUpload("folder-1"); });
+    expect(current.config.monorepoApps?.[0]?.rootDirectory).toBe("apps/web");
+    expect(current.config.monorepoWorkspace).toMatchObject(workspace);
+  });
+
+  it("keeps the server-selected Docker runtime for a published upload even with a URL stack hint", async () => {
+    api.folderScan.mockResolvedValue({
+      ...scan("main", { stack: "docker", projectType: "docker", startCommand: "", port: 8080 }),
+      name: "Reports", artifact: { entry: "Reports.dll" },
+    });
+    await act(async () => { await current.initializeFromUpload("zip-1", { stack: "node" }); });
+    expect(current.config).toMatchObject({
+      framework: "docker", projectType: "docker", runtimeMode: "docker", uploadSessionId: "zip-1",
+      options: { hasServer: true, productionPort: "8080" },
+    });
+  });
+
   it("imports commands from an uploaded folder even when a stack was selected", async () => {
     api.folderScan.mockResolvedValue({ ...scan("main"), name: "Uploaded app", releaseCommands: ["node migrate.js"] });
     await act(async () => {

@@ -385,7 +385,7 @@ function buildDeployEnvironment(
 
   return {
     canOverlap: serve.canOverlap,
-    requireSuccessfulRoutes: !!phase.snapshot.publishedApp ||
+    requireSuccessfulRoutes: !!phase.snapshot.uploadedArtifact ||
       (effectiveTarget === "cloud" && phase.deployRouting.deployMode === "static-file-serve"),
     healthCheck: !beforeRouting && !readinessGate.probe.enabled
       ? undefined
@@ -738,7 +738,7 @@ async function executeServerDeploy(phase: DeployPhaseInputs, deployConfig: Deplo
   // An uploaded binary has no successful compile step to establish viability.
   // Require a listening port (or the project's configured HTTP probe) before
   // replacing the live route, including when replaying a retained image.
-  const published = !!snapshot.publishedApp;
+  const published = !!snapshot.uploadedArtifact;
   const readinessGate = resolveReadinessGate(published
     ? { ...project.readiness, enabled: true, onFailure: "fail" }
     : project.readiness, {
@@ -794,7 +794,7 @@ async function executeServerDeploy(phase: DeployPhaseInputs, deployConfig: Deplo
         readinessWorksRemotely: true,
       }
     : {
-        // Publish ZIP candidates reserve a separate loopback port. Other
+        // Uploaded applications reserve a separate loopback port. Other
         // pinned deployments still need the previous bind released first.
         canOverlap: (!usesHostLoopback || published) && !runtime.supports("retainedServiceCutover"),
         ensureRuntimeReady: async () => {
@@ -982,7 +982,7 @@ async function executeServerDeploy(phase: DeployPhaseInputs, deployConfig: Deplo
               // helper consults claims first, so a migration cannot move source
               // ownership.
               cachedPreferred: project.hostPort,
-              // Publish candidates need a distinct bind until the health gate
+              // Artifact candidates need a distinct bind until the health gate
               // and route swap succeed. Existing claim cleanup reconciles both
               // ports against the surviving routes on success or failure.
               ...(published && prevDep?.containerId ? {
@@ -1051,7 +1051,7 @@ async function executeServerDeploy(phase: DeployPhaseInputs, deployConfig: Deplo
 
   if (published && (runtime.name !== "docker" || !serve.canOverlap ||
       (phase.effectiveTarget !== "local" && !serve.readinessWorksRemotely)))
-    throw new Error("Published .NET apps require Docker with overlapping releases and readiness checks.");
+    throw new Error("Uploaded applications require Docker with overlapping releases and readiness checks.");
   const prevDep = await findActiveDeployment(project);
   deployConfig.previousDeploymentId = prevDep?.id;
 

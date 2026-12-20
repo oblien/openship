@@ -1,10 +1,9 @@
-import { isUploadIgnoredPath } from "@repo/core";
+import { isUploadIgnoredPath, MAX_SOURCE_BYTES, MAX_SOURCE_ENTRIES } from "@repo/core";
 
 /**
  * Build a gzipped tar (.tar.gz) Blob entirely in the browser from a folder the
- * user picked via `<input webkitdirectory>` / drag-drop. Used by the
- * folder-upload deploy flow: the archive is streamed to an Oblien workspace
- * (SaaS) or the openship API (self-hosted), then the normal build pipeline runs.
+ * user picked or dropped. Both Cloud and self-hosted deployments use the
+ * authenticated upload session and the normal build pipeline.
  *
  * - Honors the shared source-ignore list (`isUploadIgnoredPath` from @repo/core)
  *   so `node_modules`, `.git`, build output, etc. never go over the wire.
@@ -27,7 +26,7 @@ function writeAscii(buf: Uint8Array, offset: number, str: string, max: number): 
 }
 
 /** ustar header block (512 bytes) with a correct checksum. */
-function header(name: string, size: number, typeflag: "0" | "x", mtime: number): Uint8Array {
+function header(name: string, size: number, typeflag: "0" | "x", mtime: number): Uint8Array<ArrayBuffer> {
   const h = new Uint8Array(BLOCK);
   writeAscii(h, 0, name, 100);
   h.set(octal(0o644, 8), 100); // mode
@@ -70,31 +69,89 @@ export interface FolderFile {
   file: File;
 }
 
-/**
- * Extract the includable files from a `webkitdirectory` FileList: strip the
- * leading root-folder segment from each `webkitRelativePath` and drop anything
- * the shared ignore list excludes.
- */
-export function collectFolderFiles(files: FileList | File[]): FolderFile[] {
-  const out: FolderFile[] = [];
-  for (const file of Array.from(files)) {
-    const rel = (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name;
-    // "myapp/src/index.ts" → "src/index.ts"
-    const slash = rel.indexOf("/");
-    const path = slash >= 0 ? rel.slice(slash + 1) : rel;
-    if (!path || isUploadIgnoredPath(path)) continue;
-    out.push({ path, file });
-  }
-  return out;
+export interface FolderSelection {
+  name: string;
+  entries: FolderFile[];
 }
 
-/** Build the uncompressed tar as an array of byte chunks. */
-async function buildTarParts(entries: FolderFile[]): Promise<Uint8Array[]> {
-  const parts: Uint8Array[] = [];
+function skip(path: string) {
+  return isUploadIgnoredPath(path) || /(^|\/)(?:\.env(?:\.[^/]*)?|\.npmrc|\.netrc|\.DS_Store|\.ssh)(?:\/|$)/i.test(path);
+}
+
+/** Check limits before reading file contents into the in-browser tar. */
+function folder(name: string) {
+  const entries: FolderFile[] = [];
+  let bytes = 0;
+  return {
+    selection: { name, entries },
+    add(path: string, file: File) {
+      bytes += file.size;
+      if (bytes > MAX_SOURCE_BYTES || entries.length >= MAX_SOURCE_ENTRIES) throw new RangeError();
+      entries.push({ path, file });
+    },
+  };
+}
+
+/** Folder inputs include the root in webkitRelativePath. Keep every child path. */
+export function collectFolderFiles(files: FileList | File[]): FolderSelection {
+  const root = files[0]?.webkitRelativePath?.split("/")[0] ?? "";
+  const result = folder(root);
+  for (const file of Array.from(files)) {
+    const path = file.webkitRelativePath?.slice(root.length + 1);
+    if (!root || !path || !file.webkitRelativePath.startsWith(root + "/")) throw new TypeError();
+    if (!skip(path)) result.add(path, file);
+  }
+  return result.selection;
+}
+
+/** Read drag items synchronously while the browser grants access. A directory
+ * reader returns batches (often 100 entries), including a final empty batch. */
+export async function readDroppedSource(transfer: DataTransfer): Promise<FolderSelection | File> {
+  const items = Array.from(transfer.items).filter(item => item.kind === "file");
+  const entry = items[0]?.webkitGetAsEntry?.();
+  if (!entry?.isDirectory) {
+    if (transfer.files[0]?.webkitRelativePath) return collectFolderFiles(transfer.files);
+    if (transfer.files.length === 1) return transfer.files[0]!;
+    throw new TypeError();
+  }
+  if (items.length !== 1) throw new TypeError();
+  const result = folder(entry.name);
+  const directories = [{ directory: entry as FileSystemDirectoryEntry, prefix: "" }];
+  while (directories.length) {
+    const { directory, prefix } = directories.pop()!;
+    const reader = directory.createReader();
+    for (;;) {
+      const batch = await new Promise<FileSystemEntry[]>((resolve, reject) => reader.readEntries(resolve, reject));
+      if (!batch.length) break;
+      for (const child of batch) {
+        const path = prefix + child.name;
+        if (skip(path)) continue;
+        if (child.isDirectory) directories.push({ directory: child as FileSystemDirectoryEntry, prefix: path + "/" });
+        else {
+          const file = await new Promise<File>((resolve, reject) => (child as FileSystemFileEntry).file(resolve, reject));
+          result.add(path, file);
+        }
+      }
+    }
+  }
+  return result.selection;
+}
+
+/** Only the archive path changes. Never parse or execute dropped HTML in the dashboard. */
+export function htmlSite(file: File): FolderSelection {
+  if (!/\.html?$/i.test(file.name) || !file.size) throw new TypeError();
+  const site = folder(file.name.replace(/\.html?$/i, "") || "site");
+  site.add("index.html", file);
+  return site.selection;
+}
+
+/** Keep file-backed Blob parts so packing a large folder doesn't first copy
+ * every source file into JS memory. */
+function buildTarParts(entries: FolderFile[]): BlobPart[] {
+  const parts: BlobPart[] = [];
   const zero = new Uint8Array(BLOCK);
 
   for (const { path, file } of entries) {
-    const data = new Uint8Array(await file.arrayBuffer());
     const mtime = Math.floor((file.lastModified || 0) / 1000);
     const nameBytes = enc.encode(path).length;
 
@@ -105,13 +162,13 @@ async function buildTarParts(entries: FolderFile[]): Promise<Uint8Array[]> {
       const bodyPad = pad(body.length);
       if (bodyPad) parts.push(new Uint8Array(bodyPad));
       // Real entry: name is a best-effort truncation; tar uses the PAX path.
-      parts.push(header(path.slice(-100), data.length, "0", mtime));
+      parts.push(header(path.slice(-100), file.size, "0", mtime));
     } else {
-      parts.push(header(path, data.length, "0", mtime));
+      parts.push(header(path, file.size, "0", mtime));
     }
 
-    parts.push(data);
-    const dataPad = pad(data.length);
+    parts.push(file);
+    const dataPad = pad(file.size);
     if (dataPad) parts.push(new Uint8Array(dataPad));
   }
 
@@ -120,23 +177,12 @@ async function buildTarParts(entries: FolderFile[]): Promise<Uint8Array[]> {
   return parts;
 }
 
-/**
- * Pack the given files into a gzipped tar Blob. Returns the Blob plus the
- * count of files included (after ignore-filtering) for UI feedback.
- */
-export async function buildFolderTarGz(
-  files: FileList | File[],
-): Promise<{ blob: Blob; fileCount: number }> {
-  const entries = collectFolderFiles(files);
+/** Pack exactly the paths shown in the review. */
+export async function buildFolderTarGz(entries: FolderFile[]): Promise<Blob> {
   if (entries.length === 0) {
     throw new Error("No files to upload after filtering — is the folder empty?");
   }
-  const parts = await buildTarParts(entries);
-  // Cast: TS 5.9 types these as Uint8Array<ArrayBufferLike>, which the DOM
-  // BlobPart (BufferSource) union doesn't structurally accept, though every
-  // chunk here is ArrayBuffer-backed and valid at runtime.
-  const tar = new Blob(parts as unknown as BlobPart[], { type: "application/x-tar" });
+  const tar = new Blob(buildTarParts(entries), { type: "application/x-tar" });
   const gz = tar.stream().pipeThrough(new CompressionStream("gzip"));
-  const blob = await new Response(gz).blob();
-  return { blob, fileCount: entries.length };
+  return new Response(gz).blob();
 }

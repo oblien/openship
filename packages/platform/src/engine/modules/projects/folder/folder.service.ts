@@ -11,6 +11,7 @@ import { pipeline } from "node:stream/promises";
 import type { ReadableStream as NodeWebReadableStream } from "node:stream/web";
 import { AppError } from "@repo/core";
 import { repos } from "@repo/db";
+import type { FolderSessionInput, FolderSessionResult } from "@repo/contracts";
 import type { ExecutionContext } from "../../../../context";
 import { authorization } from "../../../lib/authorization";
 import { resolveCloudProjectServer, workspaceForServer } from "../../../lib/cloud-workspace-scope";
@@ -22,6 +23,7 @@ import {
   sweepExpiredFolderSessions,
   type FolderSession,
 } from "./session-store";
+import { assertArtifactTarget } from "../../deployments/uploaded-artifact";
 import type { ProjectSourceEnv, ResolveOptions } from "../../deployments/prepare.service";
 
 import { extractSourceArchive, sourceByteLimit } from "../../../../source-archive";
@@ -40,60 +42,12 @@ function sweepExpired(now: number): void {
   }
 }
 
-export interface CreateFolderSessionInput {
-  dotnetZip?: { entry?: string };
+export interface CreateFolderSessionInput extends FolderSessionInput {
   orgId: string;
   userId: string;
-  projectId?: string;
-  serverId?: string;
-  /** Client-detected stack — picks the workspace image for the cloud path. */
-  stack?: string;
-  packageManager?: string;
-  name?: string;
   /** Public base for this API as the CALLER reached it (controller resolves it
    *  from the request) — used to build `upload.absoluteUrl`. */
   apiBaseUrl?: string;
-}
-
-/**
- * Opaque upload target handed to the browser. The client is deliberately DUMB
- * about where this points (Oblien workspace, this API, a future object store):
- * it just POSTs the tar.gz to `url` with `headers`. Keeping the destination
- * server-owned means we can change it later without touching the client.
- */
-export interface UploadTarget {
-  /** Absolute URL (external), or an API-relative path the client resolves
-   *  against its API base. */
-  url: string;
-  /**
-   * The same target, fully resolved — so a client that doesn't know this API's
-   * base URL (MCP, curl) doesn't have to guess one. On the self-hosted relay
-   * this is built from the instance's public URL, so it's only as reachable as
-   * that is configured (OPENSHIP_PUBLIC_URL / a verified self-app domain);
-   * `url` stays the authoritative form for a client that has its own base.
-   */
-  absoluteUrl: string;
-  method: "POST";
-  headers: Record<string, string>;
-  /**
-   * The upload needs the CALLER's API credentials on top of `headers` — the
-   * relay route is permission-checked like any other (send the same
-   * `Authorization: Bearer …` you used to open the session, or the session
-   * cookie). False for an external target, which carries its own token in
-   * `headers` and must never see Openship credentials.
-   */
-  requiresAuth: boolean;
-  /** Send the browser's session cookie? true for the same-origin API relay,
-   *  false for an external target (so cookies never leak cross-origin). */
-  withCredentials: boolean;
-}
-
-export interface FolderSessionResult {
-  serverId?: string;
-  workspaceId?: string;
-  sessionId: string;
-  expiresAt: number;
-  upload: UploadTarget;
 }
 
 /**
@@ -104,8 +58,7 @@ export async function createFolderSession(
   input: CreateFolderSessionInput,
   ctx?: ExecutionContext,
 ): Promise<FolderSessionResult> {
-  if (input.dotnetZip && (env.CLOUD_MODE || env.DEPLOY_MODE === "cloud"))
-    throw new AppError("Published .NET ZIPs require self-hosted Docker", 400);
+  if (input.artifact) assertArtifactTarget();
   const now = Date.now();
   sweepExpired(now);
 
@@ -148,7 +101,7 @@ export async function createFolderSession(
     expiresAt,
     stagingDir,
     uploadTicket,
-    dotnetZip: input.dotnetZip,
+    artifactUpload: input.artifact,
     uploaded: false,
     name: input.name,
   });
@@ -167,7 +120,7 @@ export async function createFolderSession(
       method: "POST",
       headers: {
         "x-upload-ticket": uploadTicket,
-        "Content-Type": input.dotnetZip ? "application/zip" : "application/gzip",
+        "Content-Type": input.artifact ? "application/zip" : "application/gzip",
       },
       requiresAuth: true,
       withCredentials: true,
@@ -176,7 +129,7 @@ export async function createFolderSession(
 }
 
 /**
- * Accept an uploaded tar.gz for a self-hosted (api-relay) session: stream it to
+ * Accept an uploaded source archive for a self-hosted (api-relay) session: stream it to
  * disk and extract into the staging dir. Ticket-checked by the caller.
  */
 export async function acceptRelayUpload(
@@ -188,14 +141,15 @@ export async function acceptRelayUpload(
   }
 
   const temporary = await mkdtemp(join(dirname(session.stagingDir), "openship-transfer-"));
-  const archivePath = join(temporary, "source.tar.gz");
+  const archivePath = join(temporary, "source.archive");
   const extracted = join(temporary, "source");
   try {
     await streamToFile(body, archivePath);
     await mkdir(extracted, { mode: 0o700 });
-    if (session.dotnetZip) {
-      const { preparePublish } = await import("../../../../dotnet-publish");
-      session.publishedApp = await preparePublish(archivePath, join(temporary, "files"), extracted, session.dotnetZip.entry ?? "");
+    let artifacts: FolderSession["artifacts"];
+    if (session.artifactUpload) {
+      const { preparePublish } = await import("../../../../artifacts/prepare");
+      artifacts = await preparePublish(archivePath, join(temporary, "files"), extracted);
       await rename(archivePath, join(extracted, "publish.zip"));
     } else {
       await extractSourceArchive(archivePath, extracted);
@@ -204,6 +158,7 @@ export async function acceptRelayUpload(
     // a retry, and archive members cannot overwrite the archive being read.
     await rm(session.stagingDir, { recursive: true, force: true });
     await rename(extracted, session.stagingDir);
+    session.artifacts = artifacts;
     session.uploaded = true;
   } finally {
     await rm(temporary, { recursive: true, force: true });

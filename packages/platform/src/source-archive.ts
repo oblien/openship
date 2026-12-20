@@ -1,9 +1,10 @@
 /** Validate untrusted source archives before extracting into an owned empty directory. */
-import { createReadStream } from "node:fs";
-import { posix } from "node:path";
+import { createReadStream, createWriteStream } from "node:fs";
+import { mkdir } from "node:fs/promises";
+import { dirname, join, posix } from "node:path";
 import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { createGunzip } from "node:zlib";
+import { crc32, createGunzip } from "node:zlib";
 import { list, extract } from "tar";
 import { ValidationError } from "@repo/contracts";
 import { MAX_SOURCE_BYTES, MAX_SOURCE_ENTRIES } from "./source-files";
@@ -70,4 +71,45 @@ export async function extractSourceArchive(archive: string, destination: string)
     preserveOwner: false, chmod: false, maxMetaEntrySize: 1024 * 1024,
     filter(_path, entry) { entry.mode = (entry.mode ?? 0o644) & 0o777; return true; },
   });
+}
+
+// Read one member at a time. Never follow links or trust the advertised
+// uncompressed length without also limiting and checksumming the stream.
+export async function extractArtifactZip(archive: string, root: string) {
+  const { openPromise } = await import("yauzl");
+  const zip = await openPromise(archive, { strictFileNames: true, autoClose: false });
+  const seen = new Set<string>();
+  const files = new Set<string>();
+  let remaining = 1024 ** 3;
+  try {
+    if (zip.entryCount > MAX_SOURCE_ENTRIES) throw new ValidationError("Too many ZIP entries");
+    for await (const entry of zip.eachEntry()) {
+      const directory = entry.fileName.endsWith("/");
+      const name = directory ? entry.fileName.slice(0, -1) : entry.fileName;
+      const kind = (entry.externalFileAttributes >>> 16) & 0xf000;
+      if (memberPath(name) !== name || /[\x00-\x1f\x7f]/.test(name) ||
+          name.split("/").some(part => !part || part === "." || part === "..") ||
+          seen.has(name) || entry.isEncrypted() || ![0, 8].includes(entry.compressionMethod) ||
+          (kind && kind !== (directory ? 0x4000 : 0x8000)) || (directory && entry.uncompressedSize))
+        throw new ValidationError("Unsupported or duplicate ZIP entry");
+      seen.add(name);
+      if (!Number.isSafeInteger(entry.uncompressedSize) || entry.uncompressedSize < 0)
+        throw new ValidationError("Invalid ZIP member size");
+      remaining -= entry.uncompressedSize;
+      if (remaining < 0) throw new ValidationError("Expanded artifact ZIP exceeds 1 GiB");
+      const path = join(root, name);
+      await mkdir(directory ? path : dirname(path), { recursive: true });
+      if (directory) continue;
+      const stream = await zip.openReadStreamPromise(entry);
+      let checksum = 0;
+      const limit = sourceByteLimit(entry.uncompressedSize);
+      limit.on("data", chunk => { checksum = crc32(chunk, checksum); });
+      await pipeline(stream, limit, createWriteStream(path, { flags: "wx", mode: 0o644 }));
+      if (checksum !== entry.crc32) throw new ValidationError("Corrupt artifact ZIP member");
+      files.add(name);
+    }
+    return files;
+  } finally {
+    zip.close();
+  }
 }

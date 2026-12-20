@@ -25,6 +25,7 @@
  *   the client.
  */
 
+import { MAX_SOURCE_BYTES } from "@repo/core";
 import { diagnosticId, reportError, type ErrorContext } from "@repo/core/diagnostics";
 import type { NextRequest } from "next/server";
 
@@ -139,20 +140,16 @@ async function proxy(req: NextRequest, pathSegments: string[]): Promise<Response
   const upstream = buildUpstreamUrl(req, pathSegments);
   const headers = buildForwardedHeaders(req, upstream);
   headers.set("X-Request-ID", requestId);
-  // Blob clients sign/declare chunk lengths. Keep their validated bound when
-  // forwarding this stream; the Actions endpoint verifies the actual byte count.
-  if (upstream.pathname.startsWith("/api/actions/runtime/") && ["PUT", "PATCH"].includes(req.method)) {
-    const length = req.headers.get("content-length");
-    if (length && /^\d+$/.test(length) && Number(length) <= 64 * 1024 * 1024) headers.set("content-length", length);
-  }
-
-  // The relay validates the stream again. Preserving its bounded length
-  // avoids buffering the entire upload in the API's chunked body limiter.
-  if (req.method === "POST" && /^\/api\/projects\/folder\/upload\/[a-zA-Z0-9_-]+$/.test(upstream.pathname)) {
-    const length = req.headers.get("content-length");
-    if (length && /^\d+$/.test(length) && Number(length) <= 300_000_000)
-      headers.set("content-length", length);
-  }
+  // Preserve bounded lengths on streaming uploads. Both receivers also limit
+  // the actual bytes read. All other routes keep the normal proxy policy.
+  const limit = upstream.pathname.startsWith("/api/actions/runtime/") && ["PUT", "PATCH"].includes(req.method)
+    ? 64 * 1024 * 1024
+    : req.method === "POST" && /^\/api\/projects\/folder\/upload\/[a-zA-Z0-9_-]+$/.test(upstream.pathname)
+      ? MAX_SOURCE_BYTES
+      : 0;
+  const length = req.headers.get("content-length");
+  if (limit && length && /^\d+$/.test(length) && Number(length) <= limit)
+    headers.set("content-length", length);
 
   // Body: pass through directly. fetch accepts a ReadableStream and
   // won't double-buffer it.  duplex:'half' lets the body stream upstream

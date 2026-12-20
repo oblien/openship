@@ -1,3 +1,4 @@
+import { publishRoot, verifyPublish } from "../../../../publish-store";
 import type { WorkloadType } from "@repo/core";
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import type { BuildConfig, BuildResult, CommandExecutor, ResourceConfig, RuntimeAdapter } from "@repo/adapters";
@@ -202,6 +203,9 @@ export async function prepareRuntimeArtifact({
     staticExecutor,
     logger,
   });
+  // Recheck at consumption, including when a pinned image disappeared in the queue.
+  if (!reusedArtifact && snapshot.uploadedArtifact)
+    await verifyPublish(publishRoot(), project.id, snapshot.localPath, snapshot.uploadedArtifact);
   let preparedReleaseImage: BuildResult | null = null;
   const releaseImageRef = snapshot.releaseImageRef?.trim();
   if (reusedArtifact) completeBuildTiming(ctx, 0);

@@ -92,9 +92,10 @@ import {
   resolveComposeReviewedRevision,
 } from "./compose-review";
 import { ComposeConfigurationError } from "./compose-configuration-error";
-import { publishRoot } from "../../../publish-store";
-import { admitPublish, verifyPublish, type PublishedApp } from "../../../dotnet-publish";
-import { getFolderSession } from "../projects/folder/session-store";
+import { admitPublish, publishRoot, verifyPublish } from "../../../publish-store";
+import type { PreparedArtifact, UploadedArtifact } from "../../../artifacts/prepare";
+import { applyUploadedArtifact, assertArtifactProject, assertArtifactTarget, selectedArtifact } from "./uploaded-artifact";
+import { projectUploadSession } from "../projects/folder/session-store";
 import {
   hasMaskedValue,
   isMaskedValue,
@@ -190,12 +191,6 @@ export async function metaWithPrevious(
   };
 }
 
-function assertPublishTarget(target: { deployTarget?: DeployTarget; runtimeMode?: string }) {
-  if (env.CLOUD_MODE || env.DEPLOY_MODE === "cloud" || target.runtimeMode === "bare" ||
-      (target.deployTarget && !["local", "server"].includes(target.deployTarget)))
-    throw new ValidationError("Published .NET ZIPs require a self-hosted Linux Docker target.");
-}
-
 /** Run preflight against a snapshot+route state and throw a structured failure on any check fail. */
 export async function runDeploymentPreflight(
   snapshot: DeploymentConfigSnapshot,
@@ -217,9 +212,10 @@ export async function runDeploymentPreflight(
     appTemplateId?: string | null;
   },
 ): Promise<void> {
-  if (snapshot.publishedApp) {
-    assertPublishTarget(snapshot);
-    if (!snapshot.handoverAppImage) await verifyPublish(snapshot.localPath!, snapshot.publishedApp);
+  if (snapshot.uploadedArtifact) {
+    assertArtifactTarget(snapshot);
+    if (opts.multiService || snapshot.composeServices?.length)
+      throw new ValidationError("Artifact uploads require a single application.");
   }
   if (isHostedTarget(snapshot.deployTarget)) {
     const { validateManagedRelease, requireManagedReleaseAccount } = await import("./managed-release");
@@ -346,7 +342,7 @@ export interface DeploymentConfigSnapshot {
   localPath?: string;
   /** Validated upload capability; never accept a client-supplied control-plane path. */
   uploadSessionId?: string;
-  publishedApp?: PublishedApp;
+  uploadedArtifact?: UploadedArtifact;
   /**
    * Release source (gitProvider === "release"). Resolved by
    * `applyReleaseSourceToSnapshot` in the async entry points: the semver plus
@@ -1531,9 +1527,10 @@ export async function createQueuedDeployment(opts: Parameters<typeof createQueue
   // Submission only changes DB state; the worker owns shared host admission.
   return withProjectStateLock(opts.projectId, async () => {
     // A retention sweep can win the lock after replay preflight.
+    if (opts.meta.uploadedArtifact) assertArtifactTarget(opts.meta);
     if (!opts.newPublish) {
-      if (opts.meta.publishedApp && !opts.meta.handoverAppImage)
-        await verifyPublish(opts.meta.localPath!, opts.meta.publishedApp);
+      if (opts.meta.uploadedArtifact && snapshotNeedsProjectSource(opts.meta))
+        await verifyPublish(publishRoot(), opts.projectId, opts.meta.localPath, opts.meta.uploadedArtifact);
       return createQueuedDeploymentUnlocked(opts);
     }
     const id = opts.routingDnsPlan?.deploymentId ?? generateId("dep");
@@ -1543,7 +1540,7 @@ export async function createQueuedDeployment(opts: Parameters<typeof createQueue
       staging: opts.newPublish.staging,
       app: opts.newPublish.app,
       queue: localPath => createQueuedDeploymentUnlocked({
-        ...opts, meta: { ...opts.meta, localPath, publishedApp: opts.newPublish!.app },
+        ...opts, meta: { ...opts.meta, localPath },
       }, id),
       referenced: async () => !!(await repos.deployment.findById(id)),
     });
@@ -1552,7 +1549,7 @@ export async function createQueuedDeployment(opts: Parameters<typeof createQueue
 
 async function createQueuedDeploymentUnlocked(opts: {
   /** Only the initial upload owns a new directory. Replays borrow their original input. */
-  newPublish?: { staging: string; app: PublishedApp };
+  newPublish?: { staging: string; app: PreparedArtifact };
   /** Explicit domain attachment belongs only to this deployment request. */
   workerChange?: import("@repo/core").WorkerChange;
   hostingDomains?: DeploymentHostingDomain[];
@@ -2005,21 +2002,24 @@ export async function requestBuildAccess(
   // Folder-upload: resolve the session UP FRONT — its scanned compose services
   // feed the service-mode decision below. The snapshot mutations it drives still
   // happen further down, after target resolution (which the upload mode overrides).
-  const uploadSession = input.uploadSessionId ? getFolderSession(input.uploadSessionId) : undefined;
-  if (input.uploadSessionId && (!uploadSession || uploadSession.orgId !== ctx.organizationId || (uploadSession.projectId && uploadSession.projectId !== project.id))) {
+  const uploadSession = projectUploadSession(input.uploadSessionId, ctx.organizationId, project.id);
+  if (input.uploadSessionId && !uploadSession) {
     throw new AppError("Upload session not found or expired — re-upload the folder.", 400);
   }
+  const artifact = uploadSession?.artifactUpload ? selectedArtifact(uploadSession) : undefined;
   if (uploadSession) {
     if (!uploadSession.uploaded || uploadSession.uploading || !uploadSession.stagingDir)
       throw new AppError("Finish uploading the folder before deploying.", 409, "SOURCE_UPLOAD_INCOMPLETE");
     if (env.CLOUD_MODE && (uploadSession.serverId !== project.serverId ||
         uploadSession.managedWorkspaceId !== project.workspaceId))
       throw new AppError("This source was uploaded for another server. Upload it again for this project.", 409, "CLOUD_WORKSPACE_TARGET_CONFLICT");
-    if (uploadSession.publishedApp) {
-      assertPublishTarget(resolvedTarget);
-      if (project.gitProvider !== "upload" || project.framework !== "docker" || project.gitUrl ||
-          (uploadSession.serverId && uploadSession.serverId !== resolvedTarget.serverId))
-        throw new ValidationError("Choose a Docker upload project on the selected server.");
+    if (artifact) {
+      assertArtifactTarget(resolvedTarget);
+      assertArtifactProject(project);
+      if (uploadSession.serverId && uploadSession.serverId !== resolvedTarget.serverId)
+        throw new ValidationError("This artifact was uploaded for another server.");
+      if (services?.length || serviceIds?.length || internal?.handoverAppImage || internal?.handoverImages)
+        throw new ValidationError("Artifact uploads require a single application.");
       resolvedTarget.runtimeMode = "docker";
     }
     uploadSession.projectId = project.id;
@@ -2354,6 +2354,9 @@ export async function requestBuildAccess(
   if (
     !managedReleaseTarget(project) && nextPublicEndpoints === undefined &&
     routeState.publicEndpoints.length === 0 &&
+    // A prebuilt upload carries no routing intent. Keep it private until
+    // the caller selects a domain, including on an offline installation.
+    !artifact &&
     !isServicesDeploy &&
     // A worker is reached by nothing — it gets no default free subdomain (#538-B).
     // The route layer (project-route.service) also refuses to route one, but not
@@ -2456,20 +2459,14 @@ export async function requestBuildAccess(
 
   // Keep the validated upload capability with the snapshot. Cloud transfers
   // only the session's source; a persisted path alone grants no filesystem access.
-  if (uploadSession) {
+  if (artifact) {
+    if (useServicePipeline || serviceMode.primaryApp)
+      throw new ValidationError("Artifact uploads require a single application.");
+    // Only the queued record gets the durable path, under the project lock.
+    applyUploadedArtifact(snapshot, artifact.artifact, uploadSession?.stagingDir);
+  } else if (uploadSession) {
     snapshot.localPath = uploadSession.stagingDir;
-    if (uploadSession.publishedApp) {
-      if (useServicePipeline || serviceMode.primaryApp)
-        throw new ValidationError("Publish ZIPs require a single application.");
-      // Preflight only needs the staging path. Copy and verify the durable
-      // input under the project lock after all admission checks have passed.
-      Object.assign(snapshot, {
-        source: "upload", build: "dockerfile", workload: "web", hasServer: true, hasBuild: false,
-        startCommand: "", installCommand: "", buildCommand: "", rootDirectory: ".", repoUrl: "",
-      });
-    } else {
-      snapshot.uploadSessionId = uploadSession.id;
-    }
+    snapshot.uploadSessionId = uploadSession.id;
   }
 
   // Persist an EXPLICIT runtime-isolation choice (the deploy "sandbox vs direct"
@@ -2568,9 +2565,7 @@ export async function requestBuildAccess(
   }
 
   const dep = await createQueuedDeployment({
-    ...(uploadSession?.publishedApp && {
-      newPublish: { staging: uploadSession.stagingDir!, app: uploadSession.publishedApp },
-    }),
+    ...(artifact && { newPublish: { staging: snapshot.localPath!, app: artifact } }),
     hostingDomains,
     workerChange,
     routingDnsPlan,
@@ -2956,11 +2951,12 @@ export async function redeployBuildSession(
     composeServices: currentComposeServices.length > 0 ? currentComposeServices : undefined,
   };
 
-  if (refreshedMeta.publishedApp) {
-    assertPublishTarget(refreshedMeta);
-    await verifyPublish(refreshedMeta.localPath!, refreshedMeta.publishedApp);
-  }
   const mode = await resolveServicePipelineMode(project, refreshedMeta);
+  if (refreshedMeta.uploadedArtifact) {
+    assertArtifactTarget(refreshedMeta);
+    if (mode.useServicePipeline || mode.primaryApp)
+      throw new ValidationError("Artifact uploads require a single application.");
+  }
   await assertBuildRuntimeAccess(ctx, refreshedMeta, mode.useServicePipeline || !!mode.primaryApp);
 
   // ── Resolve rollback context (shared helper — single default) ─────────
@@ -3243,7 +3239,7 @@ async function triggerDeploymentNow(ctx: RequestContext, data: DeploymentTrigger
     !project.gitUrl && !project.localPath
     ? (await findActiveDeployment(project))?.meta as DeploymentConfigSnapshot | undefined
     : undefined;
-  const published = activeUpload?.publishedApp ? activeUpload : undefined;
+  const published = activeUpload?.uploadedArtifact ? activeUpload : undefined;
 
   // Refuse for MISSING SOURCE only when this deploy actually needs source.
   //
@@ -3414,14 +3410,8 @@ async function triggerDeploymentNow(ctx: RequestContext, data: DeploymentTrigger
     Object.assign(snapshot, resolvedTarget);
   }
 
-  if (published) {
-    assertPublishTarget(snapshot);
-    Object.assign(snapshot, {
-      publishedApp: published.publishedApp, localPath: published.localPath, framework: "docker",
-      source: "upload", build: "dockerfile", workload: "web", runtimeMode: "docker",
-      hasServer: true, hasBuild: false, installCommand: "", buildCommand: "", startCommand: "", rootDirectory: ".",
-    });
-  }
+  if (published?.uploadedArtifact)
+    applyUploadedArtifact(snapshot, published.uploadedArtifact, published.localPath);
 
   // Release/dist source: resolve the version (webhook-supplied tag, else newest)
   // → prebuilt dist dir → snapshot.localPath, no build. A reused (rollback)

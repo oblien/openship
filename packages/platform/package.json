@@ -59,7 +59,7 @@
     "stripe": "^20.4.0",
     "tar": "^8.1.7",
     "yaml": "^2.8.2",
-    "yauzl": "2.10.0",
+    "yauzl": "3.4.0",
     "zod": "^4.6.7",
     "mindwire": "0.1.61"
   },
@@ -69,7 +69,7 @@
     "@better-auth/utils": "0.4.2",
     "@types/node": "^22.13.0",
     "@types/ssh2": "^1.15.5",
-    "@types/yauzl": "2.10.3",
+    "@types/yauzl": "3.4.0",
     "fflate": "0.8.3",
     "tsup": "^8.5.1",
     "typescript": "^5.9.3",

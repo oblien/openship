@@ -70,6 +70,7 @@ import {
 import { edgeIpv6Include } from "./edge-ipv6";
 import { reloadBareOpenResty } from "./openresty-reload";
 import {
+  MAX_SOURCE_BYTES,
   assertLocalHostExecutionAllowed,
   safeErrorMessage,
   withKeyedMutex,
@@ -2335,7 +2336,7 @@ export class NginxProvider implements RoutingProvider, SslProvider {
     // authenticated API relay. Keep operator overrides and all other limits.
     const uploadLocation = (upgrade: string) => retryPanel ? `
     location ~ "^/api/proxy/api/projects/folder/upload/[A-Za-z0-9_-]{24}$" {
-        ${upgrade}${redirectRules}${urlShape}${route.proxy?.clientMaxBodySize ? "" : "client_max_body_size 300000000;"}
+        ${upgrade}${redirectRules}${urlShape}${route.proxy?.clientMaxBodySize ? "" : `client_max_body_size ${MAX_SOURCE_BYTES};`}
         ${route.proxy?.clientBodyTimeout ? "" : "client_body_timeout 1800s;"}
         ${route.proxy?.proxySendTimeout ? "" : "proxy_send_timeout 1800s;"}
         ${route.proxy?.proxyReadTimeout ? "" : "proxy_read_timeout 1800s;"}

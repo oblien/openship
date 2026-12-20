@@ -26,9 +26,10 @@ export interface FolderSession {
   /** Private staging directory on the API host and its single-use upload ticket. */
   stagingDir?: string;
   uploadTicket?: string;
+  /** The server narrows this list once, when an ambiguous upload is selected. */
+  artifactUpload?: boolean;
+  artifacts?: import("../../../../artifacts/prepare").PreparedArtifact[];
   /** True only after the upload has been extracted and validated. */
-  dotnetZip?: { entry?: string };
-  publishedApp?: import("../../../../dotnet-publish").PublishedApp;
   uploaded: boolean;
   uploading?: boolean;
   /** Detected/typed name hint for the project. */
@@ -64,6 +65,14 @@ export function getFolderSession(sessionId: string): FolderSession | undefined {
     return undefined;
   }
   return s;
+}
+
+/** Apply the same project boundary before saving settings and before queueing.
+ * An unbound session acquires its project on the first deployment. */
+export function projectUploadSession(id: string | undefined, orgId: string, projectId?: string) {
+  const session = id ? getFolderSession(id) : undefined;
+  if (!session || session.orgId !== orgId || (session.projectId && session.projectId !== projectId)) return;
+  return session;
 }
 
 export function deleteFolderSession(id: string): FolderSession | undefined {

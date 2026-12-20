@@ -110,7 +110,8 @@ import { assertFreeEndpointsAllowed, composeEndpointChanges } from "../../lib/fr
 import { currentPlanTier, planProjectLimit, PlanUpgradeRequiredError } from "../../lib/plan-guard";
 import { assertValidCustomDomains, customHostnamesOf } from "../../lib/custom-domain-guard";
 import { hasMaskedValue, unmaskBuildArgs, unmaskEnv } from "../../lib/secret-env";
-import { getFolderSession } from "./folder/session-store";
+import { assertArtifactProject, assertArtifactTarget, selectedArtifact } from "../deployments/uploaded-artifact";
+import { projectUploadSession } from "./folder/session-store";
 import type {
   TCreateProjectBody,
   TCreateProjectEnvironmentBody,
@@ -1014,8 +1015,8 @@ async function persistComposeServices(
       realEnvByName.set(row.name, (row.environment as Record<string, string> | null) ?? {});
       if (row.buildArgs) realArgsByName.set(row.name, row.buildArgs);
     }
-    const session = data.uploadSessionId ? getFolderSession(data.uploadSessionId) : undefined;
-    if (session && session.orgId === organizationId) {
+    const session = projectUploadSession(data.uploadSessionId, organizationId, projectId);
+    if (session) {
       for (const svc of session.services ?? []) {
         if (svc.name && svc.environment) realEnvByName.set(svc.name, svc.environment);
         if (svc.name && svc.buildArgs) realArgsByName.set(svc.name, svc.buildArgs);
@@ -1747,15 +1748,19 @@ export async function ensureProject(data: EnsureProjectBody, organizationId: str
     throw new NotFoundError("Project", data.projectId ?? desiredSlug);
   }
   // Check the upload before ensure updates any project matched by name.
-  const upload = data.uploadSessionId ? getFolderSession(data.uploadSessionId) : undefined;
-  if (upload?.dotnetZip) {
-    if (upload.orgId !== organizationId || (upload.projectId && upload.projectId !== project?.id))
-      throw new NotFoundError("Upload session", upload.id);
-    if (!upload.uploaded || !upload.publishedApp)
-      throw new ConflictError("Finish uploading the published application first.");
-    if (project && (project.gitProvider !== "upload" || project.framework !== "docker" ||
-        project.gitUrl || project.localPath || project.workspaceId || project.clusterId || managedDestination(project)))
-      throw new ConflictError("Choose a new name or an existing Docker upload project.");
+  const upload = projectUploadSession(data.uploadSessionId, organizationId, project?.id);
+  if (data.uploadSessionId && !upload && !data.services?.length)
+    throw new NotFoundError("Upload session", data.uploadSessionId);
+  if (upload?.artifactUpload) {
+    selectedArtifact(upload);
+    assertArtifactTarget();
+    if (project) assertArtifactProject(project);
+    if (data.gitProvider !== "upload" || data.framework !== "docker" || data.localPath ||
+        data.gitRepo || data.gitOwner || data.composePath || data.releaseSource ||
+        (data.projectType && data.projectType !== "docker") ||
+        data.services?.length || data.monorepoApps?.length || managedDestination(data) ||
+        (upload.serverId && upload.serverId !== (data.serverId ?? project?.serverId)))
+      throw new ConflictError("Choose a single Docker upload project on the selected server.");
   }
   if (project?.providerImport)
     throw new ConflictError(

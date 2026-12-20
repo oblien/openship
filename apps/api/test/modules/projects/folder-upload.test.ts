@@ -131,6 +131,29 @@ it("opens a local upload session with omitted options and rejects malformed opti
 
 describe.each([false, true])("authenticated folder upload over HTTP (Cloud: %s)", (cloudMode) => {
   beforeEach(() => { env.CLOUD_MODE = cloudMode; });
+  it("gates artifact sessions before staging and enforces the advertised archive type", async () => {
+    const response = await fetch(origin + "/api/projects/folder/session", {
+      method: "POST",
+      headers: { ...owner.auth, "Content-Type": "application/json" },
+      body: JSON.stringify({ artifact: true, ...(cloudMode && { serverId: managedServerId }) }),
+    });
+    if (cloudMode) {
+      expect(response.status).toBe(400);
+      expect(await response.text()).toContain("self-hosted");
+      expect(await readdir(scratch)).toEqual([]);
+      return;
+    }
+    expect(response.status).toBe(200);
+    const target = await response.json() as FolderSessionResult;
+    sessions.push(target.sessionId);
+    expect(new Headers(target.upload.headers).get("content-type")).toBe("application/zip");
+    const invalid = await upload(target, Buffer.from("invalid zip"));
+    expect(invalid.status).toBe(400);
+    const session = getFolderSession(target.sessionId)!;
+    expect(session.uploaded).toBe(false);
+    expect(await readdir(session.stagingDir!)).toEqual([]);
+  });
+
   it.each([undefined, "my-folder-app"])("uses a client name or stable fallback instead of the staging path: %s", async (name) => {
     const target = await open(name);
     const uploaded = await upload(target);

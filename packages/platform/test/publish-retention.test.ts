@@ -27,7 +27,7 @@ async function release(id: string, status: string, suffix: string) {
   const localPath = join(bucket, digest + "-" + suffix, "context");
   await mkdir(localPath, { recursive: true });
   return { id, projectId: project.id, organizationId: project.organizationId, status,
-    meta: { localPath, publishedApp: { digest } } };
+    meta: { localPath, uploadedArtifact: { digest } } };
 }
 
 beforeEach(async () => {

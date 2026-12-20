@@ -1,3 +1,4 @@
+import { assertArtifactTarget } from "../uploaded-artifact";
 import { envForPhase } from "@repo/core";
 import type { ReleaseExecution } from "../release-executor";
 import { prepareRuntimeArtifact, type buildOnRuntime } from "./build";
@@ -11,6 +12,7 @@ import { deploymentResourceFailure } from "../resource-failure";
 import { DEFAULT_GIT_PROVIDER, BUILD_ENV_VARS, AppError, DeployError, safeErrorMessage } from "@repo/core";
 import type { CommandExecutor, LogEntry, ResourceConfig, RuntimeAdapter } from "@repo/adapters";
 import {
+  assertLinuxDockerPlatform,
   CloudDockerRuntime,
   BuildLogger,
   DockerRuntime,
@@ -312,6 +314,13 @@ export async function executeRuntimeRelease({
     system = resolved.platform.system;
     ctx.runtime = runtime;
     if (runtime !== plat.runtime) transports.add(runtime);
+    if (snapshot.uploadedArtifact) {
+      assertArtifactTarget({ ...snapshot, deployTarget: resolved.effectiveTarget });
+      if (willRunServices || !(runtime instanceof DockerRuntime) || runtime.name !== "docker")
+        throw new Error("Uploaded artifacts require a single Docker application.");
+      await runtime.assertReachable();
+      assertLinuxDockerPlatform(await runtime.info(), snapshot.uploadedArtifact.architecture);
+    }
     // Persist the serve/lifecycle identity ONCE (no undo): bare for static
     // file-serve, docker for services, unchanged otherwise.
     if (runtimeModes.serveRuntimeMode !== undefined) {

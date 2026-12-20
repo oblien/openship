@@ -22,6 +22,7 @@ import {
   hasProjectRepository,
   managedHostingKind,
   supportsAwsBuildMachine,
+  STACK_IDS,
   STACKS,
   runtimeNeedsInstall,
   getBuildImage,
@@ -1638,27 +1639,23 @@ export function useDeploymentConfig() {
         // Always read declared release commands, even when the operator chose
         // the stack. Stack selection still owns the build defaults below.
         const scan = await folderApi.scan(sessionId, { includeEnv: true });
-        if ((scan as { error?: string })?.error) {
-          return { success: false, error: (scan as { error?: string }).error, errorType: "api_error" };
-        }
-        let response: PrepareProjectResponse;
-        let name: string;
+        if (scan.error) return { success: false, error: scan.error, errorType: "api_error" };
 
-        const stackDef: StackDefinition | undefined = context?.stack
-          ? (STACKS[context.stack as StackId] as StackDefinition)
-          : undefined;
-        if (context?.stack && stackDef && !(context.stack === "docker-compose" && scan.services?.length)) {
-          name = context.name || "app";
-          const pm = context.packageManager || "npm";
+        const stack = scan.artifact || (context?.stack === "docker-compose" && scan.services?.length)
+          ? undefined
+          : STACK_IDS.find(id => id === context?.stack);
+        const name = (stack && context?.name) || scan.name || context?.name || "app";
+        const repository = { name, full_name: name, owner: { login: "upload" }, private: true, default_branch: "main" };
+
+        // Automatic detection carries the complete scan through the same
+        // configuration builder as a Git project, including Compose and workspaces.
+        let response: PrepareProjectResponse = { ...scan, repository };
+        if (stack) {
+          const stackDef: StackDefinition = STACKS[stack];
+          const pm = context?.packageManager || scan.packageManager || "npm";
           response = {
-            repository: {
-              name,
-              full_name: name,
-              owner: { login: "upload" },
-              private: true,
-              default_branch: "main",
-            },
-            stack: context.stack,
+            repository,
+            stack,
             projectType: "app",
             category: stackDef.category,
             packageManager: pm,
@@ -1669,49 +1666,12 @@ export function useDeploymentConfig() {
             roles: scan.roles,
             configDiagnostics: scan.configDiagnostics,
             workerPlan: scan.workerPlan,
-            buildImage: getBuildImage(context.stack as StackId, pm),
+            buildImage: getBuildImage(stack, pm),
             outputDirectory: stackDef.outputDirectory ?? "",
             rootDirectory: "",
             productionPaths: stackDef.productionPaths ? [...stackDef.productionPaths] : [],
             port: stackDef.defaultPort ?? 3000,
-            services: undefined,
-          } as unknown as PrepareProjectResponse;
-        } else {
-          name = scan.name || context?.name || "app";
-          // Adapt the flat scan result into the prepare-shaped response the
-          // shared config builder consumes.
-          response = {
-            repository: {
-              name,
-              full_name: name,
-              owner: { login: "upload" },
-              private: true,
-              default_branch: "main",
-            },
-            stack: scan.stack,
-            projectType: scan.projectType,
-            category: scan.category,
-            packageManager: scan.packageManager,
-            installCommand: scan.installCommand,
-            buildCommand: scan.buildCommand,
-            startCommand: scan.startCommand,
-            releaseCommands: scan.releaseCommands,
-            roles: scan.roles,
-            buildImage: scan.buildImage,
-            runtimeVersion: scan.runtimeVersion ?? null,
-            runtimeImage: scan.runtimeImage ?? null,
-            outputDirectory: scan.outputDirectory,
-            rootDirectory: scan.rootDirectory,
-            productionPaths: scan.productionPaths,
-            port: scan.port,
-            services: scan.services,
-            rootEnv: scan.rootEnv,
-            openshipEnvKeys: scan.openshipEnvKeys,
-            // The upload scan reads the tarball's openship.json too, so a refused
-            // field has to reach the wizard from here as well (#641).
-            configDiagnostics: scan.configDiagnostics,
-            workerPlan: scan.workerPlan,
-          } as unknown as PrepareProjectResponse;
+          };
         }
 
         setConfig((prev) =>

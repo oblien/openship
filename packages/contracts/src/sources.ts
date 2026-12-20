@@ -3,15 +3,35 @@ import { WorkerEventsSchema } from "./compute/cloudflare/events";
 import { Value } from "@sinclair/typebox/value";
 import { BuildServiceInput } from "./deployment-inputs";
 import { EnsureProjectBody, FolderSessionBody } from "./project-inputs";
-import { EnvRevealKeysSchema, type SourceScanOptions } from "./env-reveal";
+import { EnvRevealKeysSchema, SourceScanOptionsSchema } from "./env-reveal";
 
-export type CodeSource = { type: "dotnet-zip"; path: string; entry?: string } | { type: "directory"; path: string } | { type: "files"; files: Readonly<Record<string, string | Uint8Array>> };
+export type CodeSource =
+  | { type: "artifact"; path: string; entry?: string }
+  | { type: "directory"; path: string }
+  | { type: "files"; files: Readonly<Record<string, string | Uint8Array>> };
+export type FolderSessionInput = Static<typeof FolderSessionBody>;
+
+export const FolderScanBody = Type.Object({
+  ...SourceScanOptionsSchema.properties,
+  entry: Type.Optional(Type.String({ minLength: 1, maxLength: 4096, description: "Select one of the scanned artifact entries." })),
+});
+export type FolderScanInput = Static<typeof FolderScanBody>;
+
+const ArtifactInfoSchema = Type.Object({
+  kind: Type.String(),
+  runtime: Type.String(),
+  entry: Type.String(),
+  digest: Type.String(),
+  architecture: Type.Optional(Type.Union([Type.Literal("x64"), Type.Literal("arm64")])),
+}, { additionalProperties: false });
+export type ArtifactInfo = Static<typeof ArtifactInfoSchema>;
+
 export interface StageSourceInput { source: CodeSource; projectId?: string; serverId?: string; name?: string; stack?: string; packageManager?: string }
 
 /** Small UTF-8 source trees can travel over JSON, including authenticated MCP. */
 export const MAX_SOURCE_FILES_BODY_BYTES = 4_000_000;
 export const SourceFilesBody = Type.Object({
-  ...FolderSessionBody.properties,
+  ...Type.Omit(FolderSessionBody, ["artifact"]).properties,
   files: Type.Record(Type.String(), Type.String(), {
     minProperties: 1,
     maxProperties: 10_000,
@@ -26,8 +46,10 @@ export const StagedSourceSchema = Type.Object({
 export const FolderSessionResultSchema = Type.Object({
   ...StagedSourceSchema.properties,
   upload: Type.Object({
+    // Resolve relative URLs against the API. The absolute form is for external clients.
     url: Type.String({ minLength: 1 }), absoluteUrl: Type.String({ minLength: 1 }),
     method: Type.Literal("POST"), headers: Type.Record(Type.String(), Type.String()),
+    // Only a same-origin API relay may receive the caller's bearer or cookie.
     requiresAuth: Type.Boolean(), withCredentials: Type.Boolean(),
   }),
 });
@@ -66,7 +88,8 @@ export const SourceScanSchema = Type.Object(
     workspaceId: Type.Optional(Type.String()),
     name: Type.String(),
     stack: Type.String(),
-    publishedApp: Type.Optional(Type.Object({ entry: Type.String(), runtime: Type.String(), digest: Type.String() })),
+    artifact: Type.Optional(ArtifactInfoSchema),
+    artifactEntries: Type.Optional(Type.Array(Type.String())),
     projectType: Type.String(),
     packageManager: Type.String(),
     installCommand: Type.String(),
@@ -114,6 +137,12 @@ export const SourceScanSchema = Type.Object(
 );
 export type StagedSource = Static<typeof StagedSourceSchema>;
 export type FolderSessionResult = Static<typeof FolderSessionResultSchema>;
+/** Older servers can ignore the artifact hint and open a regular tar session. */
+export function acceptsArtifactZip(session: FolderSessionResult): boolean {
+  return Object.entries(session.upload.headers).some(([name, value]) =>
+    name.toLowerCase() === "content-type" && value.toLowerCase() === "application/zip");
+}
+
 export type SourceScan = Static<typeof SourceScanSchema>;
 export const isStagedSource = (value: unknown): value is StagedSource => Value.Check(StagedSourceSchema, value);
 export const isFolderSessionResult = (value: unknown): value is FolderSessionResult => Value.Check(FolderSessionResultSchema, value);
@@ -124,7 +153,7 @@ export const RevealSourceSchema = Type.Object({
 });
 export interface SourceOperations {
   stage(input: StageSourceInput, options?: { signal?: AbortSignal; onStep?: (message: string) => void }): Promise<StagedSource>;
-  open(input?: { dotnetZip?: { entry?: string }; projectId?: string; serverId?: string; name?: string; stack?: string; packageManager?: string }): Promise<FolderSessionResult>;
-  scan(id: string, options?: SourceScanOptions): Promise<SourceScan>;
+  open(input?: FolderSessionInput): Promise<FolderSessionResult>;
+  scan(id: string, options?: FolderScanInput): Promise<SourceScan>;
   reveal(id: string, input: Static<typeof RevealSourceSchema>): Promise<Record<string, string>>;
 }
