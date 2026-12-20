@@ -1,4 +1,5 @@
 import { Type, type Static } from "@sinclair/typebox";
+import { PRICING } from "@repo/core";
 import { CheckoutReturnModeSchema } from "./billing-inputs";
 import type { ResourceOperationSchema } from "./resource-operations";
 
@@ -10,6 +11,7 @@ export const ManagementPricingSchema = Type.Object({
   monthlyCents: Type.Integer(),
   priorityMonthlyCents: Type.Optional(Type.Integer()),
   includedServers: Type.Integer(),
+  priorityIncludedServers: Type.Optional(Type.Integer()),
   extraServerMonthlyCents: Type.Integer(),
   maxServers: Type.Integer(),
   includedWithCloud: Type.Boolean(),
@@ -44,7 +46,10 @@ export const ManagementStateSchema = Type.Object({
 });
 export const ManagementPurchaseSchema = Type.Object(
   {
-    servers: Type.Integer({ minimum: 2, maximum: 100 }),
+    servers: Type.Integer({
+      minimum: PRICING.management.includedServers,
+      maximum: PRICING.management.maxServers,
+    }),
     returnMode: Type.Optional(CheckoutReturnModeSchema),
     plan: Type.Optional(ManagementPlanSchema),
     idempotencyKey: Type.String({ minLength: 16, maxLength: 128, pattern: "^[a-zA-Z0-9_-]+$" }),

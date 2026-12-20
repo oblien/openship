@@ -44,6 +44,16 @@ import copyRu from "./locales/ru.json";
 export const PRICING: PricingCatalogRaw = pricingCatalogSchema.parse(rawCatalog);
 export { planLimitsSchema } from "./schema";
 
+/** Older billing APIs advertise a single allowance for both Manage plans. */
+export function managementIncludedServers(
+  pricing: { includedServers: number; priorityIncludedServers?: number },
+  plan: "basic" | "priority",
+) {
+  return plan === "priority"
+    ? (pricing.priorityIncludedServers ?? pricing.includedServers)
+    : pricing.includedServers;
+}
+
 /** Plan tier identifier. Mirrors `pricing.json#plans[].id`; the pricing test
  *  asserts the two never drift (a new tier is a compile error, by design). */
 export type PlanTierId = "free" | "hobby" | "starter" | "pro" | "team" | "enterprise";

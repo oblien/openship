@@ -21,12 +21,12 @@ Oblien's `resellerSubscriptionIntervals` capability to include `yearly`.
 
 New compute subscriptions start at Hobby. Existing subscriptions, including $5 Hobby and v12 monthly offers, keep
 their saved price and capacity through renewal; catalog changes do not migrate
-them. Openship Manage offers Basic at $5/month with email support and Priority at
-$20/month with priority support. Both include two customer-owned servers, with
-additional servers at $3/month each and no included Cloud compute. Paid Cloud
-includes Basic; Priority retains its $15 support fee. New Manage v2 contracts bind
-the support plan, fee and server allowance together. Saved v1 contracts remain
-Basic at their original price. A support selection never proves paid entitlement.
+them. OpenShip Manage Basic covers three customer-owned servers for $5/month with
+email support. Priority covers five servers for $10/month with priority support.
+Additional servers cost $3/month each. Neither plan includes Cloud compute. Paid Cloud
+includes Basic. Priority adds $5/month. New Manage v2 contracts bind
+the support plan, fee and server allowance together. Saved v1 and v2 contracts keep
+their original price and allowance. A support selection never proves paid entitlement.
 
 Each subscription covers its server's CPU, RAM and storage for the full paid
 period, without a second compute-credit allowance. CPU is shared vCPU, not a

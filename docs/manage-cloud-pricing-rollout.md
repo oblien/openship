@@ -4,11 +4,11 @@ This implements the product split agreed in #1396. The shared pricing catalog is
 `packages/core/src/pricing/pricing.json`.
 
 - Self-hosted control planes remain free.
-- Manage Basic costs $5/month per organization (shown as a workspace) with email
-  support. Priority costs $20/month with priority support. Both include two
-  customer-owned servers; additional servers cost $3/month each, up to 100.
-- Paid Cloud includes Basic management and its two-server allowance once per
-  organization. Priority retains its $15 support fee. Cloud Spaces do not consume
+- Manage Basic costs $5/month per workspace for three customer-owned servers with
+  email support. Priority costs $10/month for five servers with priority support.
+  Additional servers cost $3/month each, up to 100.
+- Paid Cloud includes Basic management and its three-server allowance once per
+  organization. Priority adds $5/month. Cloud Spaces do not consume
   connected-server slots.
 - New Cloud monthly offers are Hobby $12, Starter $24, Pro $47 and Scale $119.
   Annual charges are $120, $240, $468 and $1,188 upfront; Yearly is the default
@@ -45,7 +45,8 @@ New Manage v2 contracts bind the selected Basic/Priority plan and support fee to
 the same saved offer, receipt and paid period as the server allowance. Changing
 the selection does not grant support entitlement. Priority upgrades and downgrades
 use the shared provider preview/confirmation flow; the verified subscription
-controls the paid tier. Saved v1 contracts remain Basic at their original terms.
+controls the paid tier. Existing subscriptions keep their saved price and allowance
+until the customer confirms a change. Saved v1 contracts remain Basic.
 No new database migration or provider billing mode is needed for the support tiers.
 
 Checkout intent is persisted before the external request, with an immutable

@@ -13,7 +13,7 @@ import type {
 } from "@repo/platform/engine/lib/oblien-billing-api";
 import { savedOffer, savedMetadata } from "../../helpers/saved-cloud-offer";
 
-function cycle(servers = 2, cloud = false, plan: ManagementPlanId = "basic") {
+function cycle(servers = 3, cloud = false, plan: ManagementPlanId = "basic") {
   const terms = managementOffer("org_test", "os-manage-test", servers, cloud, plan);
   const start = new Date(Date.now() - 86400000).toISOString();
   const end = new Date(Date.now() + 86400000).toISOString();
@@ -44,29 +44,32 @@ const paid = (c: ReturnType<typeof cycle>) =>
 
 describe("Manage paid contracts", () => {
   it("prices the organization allowance and waives only the Cloud base, without granting compute", () => {
-    expect(managementOffer("org", "ns", 2, false).offer).toMatchObject({
+    expect(managementOffer("org", "ns", 3, false).offer).toMatchObject({
       unitAmount: 500,
       billingMode: "service",
       credits: 0,
     });
-    expect(managementOffer("org", "ns", 5, false).offer.unitAmount).toBe(1400);
-    expect(managementOffer("org", "ns", 5, true).offer.unitAmount).toBe(900);
-    expect(() => managementOffer("org", "ns", 2, true)).toThrow(/already includes/);
-    expect(() => managementOffer("org", "ns", 1, false)).toThrow();
+    expect(managementOffer("org", "ns", 5, false).offer.unitAmount).toBe(1100);
+    expect(managementOffer("org", "ns", 5, true).offer.unitAmount).toBe(600);
+    expect(() => managementOffer("org", "ns", 3, true)).toThrow(/already includes/);
+    expect(() => managementOffer("org", "ns", 2, false)).toThrow();
   });
   it("keeps priority support paid and separate from included Basic management", () => {
-    const priority = cycle(2, false, "priority");
-    expect(priority.subscription.offer).toMatchObject({ unitAmount: 2000, billingMode: "service", credits: 0 });
-    expect(paid(priority)).toMatchObject({ plan: "priority", servers: 2 });
+    const priority = cycle(5, false, "priority");
+    expect(priority.subscription.offer).toMatchObject({ unitAmount: 1000, billingMode: "service", credits: 0 });
+    expect(paid(priority)).toMatchObject({ plan: "priority", servers: 5 });
     const included = managementCloudBenefitOffer("org_test", "os-manage-test", priority.subscription)!;
-    expect(included.offer.unitAmount).toBe(1500);
-    expect(JSON.parse(included.metadata.openship_management)).toMatchObject({ plan: "priority", baseIncluded: true, basePriceCents: 0, supportMonthlyCents: 1500 });
-    expect(managementOffer("org", "ns", 5, false, "priority").offer.unitAmount).toBe(2900);
-    expect(managementOffer("org", "ns", 2, true, "priority").offer.unitAmount).toBe(1500);
+    expect(included.offer.unitAmount).toBe(500);
+    expect(JSON.parse(included.metadata.openship_management)).toMatchObject({ plan: "priority", includedServers: 5, baseIncluded: true, basePriceCents: 0, supportMonthlyCents: 500 });
+    expect(managementServerLimit(paid(priority), null)).toBe(5);
+    expect(() => managementOffer("org", "ns", 4, false, "priority")).toThrow();
+    expect(managementOffer("org", "ns", 6, false, "priority").offer.unitAmount).toBe(1300);
+    expect(managementOffer("org", "ns", 5, true, "priority").offer.unitAmount).toBe(500);
+    expect(managementOffer("org", "ns", 6, true, "priority").offer.unitAmount).toBe(800);
     expect(paid({ ...priority, entitlement: { ...priority.entitlement, serviceCovered: false } })).toBeNull();
     const basic = cycle();
     const metadata = JSON.parse(basic.subscription.metadata!.openship_management!);
-    basic.subscription.metadata!.openship_management = JSON.stringify({ ...metadata, plan: "priority", supportMonthlyCents: 1500 });
+    basic.subscription.metadata!.openship_management = JSON.stringify({ ...metadata, plan: "priority", supportMonthlyCents: 500 });
     expect(() => paid(basic)).toThrow(/organization/);
   });
   it("continues verifying saved v1 Basic terms without rewriting the paid price", () => {
@@ -78,9 +81,20 @@ describe("Manage paid contracts", () => {
     expect(paid(c)).toMatchObject({ plan: "basic", servers: 2, priceCents: 500 });
     expect(c.subscription).toEqual(before);
   });
+  it("keeps saved two-server Priority subscriptions on their original terms", () => {
+    const c = cycle();
+    c.subscription.metadata!.openship_management = JSON.stringify({
+      version: 2, servers: 2, includedServers: 2, baseIncluded: false, basePriceCents: 500,
+      extraServerMonthlyCents: 300, plan: "priority", supportMonthlyCents: 1500,
+    });
+    c.subscription.offer!.reference = "openship:manage:v2:c0b07187d471ac8fbcfbe762";
+    c.subscription.offer!.unitAmount = 2000;
+    expect(paid(c)).toMatchObject({ plan: "priority", servers: 2, priceCents: 2000 });
+    expect(managementCloudBenefitOffer("org_test", "os-manage-test", c.subscription)?.offer.unitAmount).toBe(1500);
+  });
   it("requires paid proof for this organization, namespace and exact cycle", () => {
     const c = cycle();
-    expect(paid(c)?.servers).toBe(2);
+    expect(paid(c)?.servers).toBe(3);
     for (const patch of [
       { namespace: "other" },
       { periodEnd: new Date(Date.now() + 172800000).toISOString() },
@@ -109,13 +123,13 @@ describe("Manage paid contracts", () => {
     const verified = paid(c)!;
     expect(managementServerLimit(verified, null)).toBe(4);
     expect(managementServerLimit(verified, null, Date.parse(c.end) + 1)).toBe(0);
-    expect(managementServerLimit(null, new Date(c.end))).toBe(2);
+    expect(managementServerLimit(null, new Date(c.end))).toBe(3);
   });
   it("rejects modified prices or terms and discounts existing extra servers at renewal", () => {
     const c = cycle(4);
     expect(
       managementCloudBenefitOffer("org_test", "os-manage-test", c.subscription)?.offer.unitAmount,
-    ).toBe(600);
+    ).toBe(300);
     c.subscription.offer!.unitAmount = 1;
     expect(() => paid(c)).toThrow(/organization/);
   });

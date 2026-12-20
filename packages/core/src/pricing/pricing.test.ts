@@ -3,6 +3,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import {
   PRICING,
+  managementIncludedServers,
   resolveMailPricing,
   PLANS,
   PLAN_IDS,
@@ -93,12 +94,31 @@ describe("pricing catalog (pricing.json)", () => {
     expect(PLAN_IDS).toEqual(union);
   });
 
-  it("prices monthly compute from $12 and keeps management at $5", () => {
+  it("prices monthly compute from $12 and distinguishes Basic and Priority server allowances", () => {
     expect(PRICING.plans.map((p) => p.price.monthly)).toEqual([0, 1200, 2400, 4700, 11900, null]);
-    expect(PRICING.management.monthlyCents).toBe(500);
-    expect(PRICING.management.priorityMonthlyCents).toBe(2000);
+    expect(PRICING.management).toMatchObject({
+      monthlyCents: 500,
+      priorityMonthlyCents: 1000,
+      includedServers: 3,
+      priorityIncludedServers: 5,
+      extraServerMonthlyCents: 300,
+    });
     expect(resolvePlan("hobby").support).toBe("email");
     expect(resolvePlan("hobby").features).toContain("Email support");
+  });
+
+  it("uses the shared allowance only for catalogs without a separate Priority allowance", () => {
+    expect(managementIncludedServers(PRICING.management, "basic")).toBe(3);
+    expect(managementIncludedServers(PRICING.management, "priority")).toBe(5);
+    expect(managementIncludedServers({ includedServers: 2 }, "priority")).toBe(2);
+  });
+
+  it("rejects a Priority allowance outside the supported range", () => {
+    const catalog = structuredClone(PRICING);
+    for (const count of [catalog.management.includedServers - 1, catalog.management.maxServers + 1]) {
+      catalog.management.priorityIncludedServers = count;
+      expect(pricingCatalogSchema.safeParse(catalog).success).toBe(false);
+    }
   });
 
   it("ships exactly one popular tier", () => {

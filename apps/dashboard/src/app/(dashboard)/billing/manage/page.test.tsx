@@ -185,17 +185,17 @@ it("requires confirmation before cancellation and keeps the paid allowance visib
   expect(button("Resume renewal").disabled).toBe(false);
 });
 
-function activateManagement(connectedServers = 2) {
+function activateManagement(connectedServers = 5) {
   state = {
     ...state,
     active: true,
     connectedServers,
-    serverLimit: 2,
+    serverLimit: 5,
     subscription: {
       plan: "priority",
-      servers: 2,
+      servers: 5,
       baseIncluded: false,
-      priceCents: 2000,
+      priceCents: 1000,
       periodEnd: "2026-12-08T00:00:00Z",
       cancelAtPeriodEnd: false,
       status: "active",
@@ -226,8 +226,8 @@ it("adds slots without a plan picker and confirms the exact quoted price only on
   });
   h.purchase.mockResolvedValue({
     kind: "quote",
-    quoteId: "upgrade-four",
-    monthlyCents: 2600,
+    quoteId: "upgrade-seven",
+    monthlyCents: 1600,
     amountDueNow: 137,
     effectiveAt: null,
     url: null,
@@ -235,8 +235,8 @@ it("adds slots without a plan picker and confirms the exact quoted price only on
   h.confirm.mockImplementation(async () => {
     state = {
       ...state,
-      serverLimit: 4,
-      subscription: { ...state.subscription!, servers: 4, priceCents: 2600 },
+      serverLimit: 7,
+      subscription: { ...state.subscription!, servers: 7, priceCents: 1600 },
     };
     return state;
   });
@@ -252,6 +252,7 @@ it("adds slots without a plan picker and confirms the exact quoted price only on
   await click(baseDictionary.billing.managementDetail.addServer);
   const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
   expect(dialog).not.toBeNull();
+  expect(dialog.textContent).toContain("5 included · $3/month per extra server");
   const input = dialog.querySelector<HTMLInputElement>('input[type="number"]')!;
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "2");
@@ -259,12 +260,12 @@ it("adds slots without a plan picker and confirms the exact quoted price only on
   });
   expect(dialog.querySelector('[role="radiogroup"]')).toBeNull();
   await act(async () => {
-    await vi.waitFor(() => expect(h.purchase).toHaveBeenLastCalledWith(expect.objectContaining({ servers: 4 })));
+    await vi.waitFor(() => expect(h.purchase).toHaveBeenLastCalledWith(expect.objectContaining({ servers: 7 })));
   });
   expect(dialog.textContent).toContain("$1.37");
   expect(h.purchase).toHaveBeenLastCalledWith({
     plan: "priority",
-    servers: 4,
+    servers: 7,
     idempotencyKey: expect.any(String),
   });
   expect(h.confirm).not.toHaveBeenCalled();
@@ -273,9 +274,9 @@ it("adds slots without a plan picker and confirms the exact quoted price only on
     checkout.click();
     checkout.click();
   });
-  expect(h.confirm).toHaveBeenCalledExactlyOnceWith("upgrade-four");
+  expect(h.confirm).toHaveBeenCalledExactlyOnceWith("upgrade-seven");
   expect(document.querySelector('[role="dialog"]')).toBeNull();
-  expect(host.textContent).toContain("2 / 4");
+  expect(host.textContent).toContain("5 / 7");
   expect(host.querySelector('a[href="/servers/new"]')?.textContent).toContain(
     baseDictionary.billing.managementDetail.addServer,
   );
@@ -286,7 +287,7 @@ it("keeps an empty paid plan on its detail page and offers the normal server con
   await render();
   expect(host.querySelector("h1")?.textContent).toBe("OpenShip Manage");
   expect(host.textContent).toContain(baseDictionary.billing.managementDetail.empty);
-  expect(host.textContent).toContain("0 / 2");
+  expect(host.textContent).toContain("0 / 5");
   expect(host.querySelector('a[href="/servers/new"]')?.textContent).toContain(
     baseDictionary.billing.managementDetail.addServer,
   );
@@ -294,8 +295,24 @@ it("keeps an empty paid plan on its detail page and offers the normal server con
   expect(h.purchase).not.toHaveBeenCalled();
 });
 
+it("offers the new minimum when changing a saved two-server subscription", async () => {
+  activateManagement(2);
+  state.serverLimit = 2;
+  state.subscription = { ...state.subscription!, servers: 2, priceCents: 2000 };
+  await render();
+  expect(host.textContent).toContain("2 / 2");
+  await click(baseDictionary.billing.workspaces.changePlan);
+  const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+  const count = dialog.querySelector<HTMLInputElement>('input[type="number"]')!;
+  expect(count.min).toBe("5");
+  expect(count.value).toBe("5");
+  expect(dialog.textContent).toContain("Priority · $20");
+  expect(dialog.textContent).toContain("Priority · $10");
+  expect(h.purchase).not.toHaveBeenCalled();
+});
+
 it("compares a downgrade with the current plan and keeps paid access until its effective date", async () => {
-  activateManagement();
+  activateManagement(3);
   h.purchase.mockResolvedValue({
     kind: "quote",
     quoteId: "downgrade-basic",
@@ -317,20 +334,20 @@ it("compares a downgrade with the current plan and keeps paid access until its e
   await act(async () =>
     dialog.querySelector<HTMLInputElement>('input[aria-label="Basic"]')!.click(),
   );
-  expect(dialog.textContent).toContain("Priority · $20");
+  expect(dialog.textContent).toContain("Priority · $10");
   expect(dialog.textContent).toContain("Basic · $5");
-  expect(dialog.textContent).toContain("-$15");
+  expect(dialog.textContent).toContain("-$5");
   await act(async () => button("Review change", dialog).click());
   expect(h.purchase).toHaveBeenCalledExactlyOnceWith({
     plan: "basic",
-    servers: 2,
+    servers: 3,
     idempotencyKey: expect.any(String),
   });
   expect(h.confirm).not.toHaveBeenCalled();
   await act(async () => button("Confirm change", dialog).click());
   expect(h.confirm).toHaveBeenCalledExactlyOnceWith("downgrade-basic");
-  expect(host.textContent).toContain("2 / 2");
-  expect(host.textContent).toContain("$20");
+  expect(host.textContent).toContain("3 / 5");
+  expect(host.textContent).toContain("$10");
   expect(host.textContent).toContain("scheduled");
 });
 
@@ -392,19 +409,62 @@ it.each(["resumeCheckout", "portal"] as const)(
   },
 );
 
+it("prices four connected servers independently for Basic and Priority", async () => {
+  state.connectedServers = 4;
+  await render();
+  const count = host.querySelector<HTMLInputElement>('input[type="number"]')!;
+  const basic = host.querySelector<HTMLInputElement>('input[value="basic"]')!;
+  const priority = host.querySelector<HTMLInputElement>('input[value="priority"]')!;
+  expect(count.min).toBe("4");
+  expect(count.value).toBe("4");
+  expect(basic.closest("label")?.textContent).toContain("$8");
+  expect(priority.closest("label")?.textContent).toContain("$10");
+  await act(async () => priority.click());
+  expect(count.min).toBe("5");
+  expect(count.value).toBe("5");
+  await act(async () => basic.click());
+  expect(count.value).toBe("4");
+  expect(h.purchase).not.toHaveBeenCalled();
+});
+
+it("keeps a manual reservation when comparing plans with different minimums", async () => {
+  activateManagement(3);
+  state.serverLimit = 7;
+  state.subscription = { ...state.subscription!, servers: 7, priceCents: 1600 };
+  await render();
+  await click(baseDictionary.billing.workspaces.changePlan);
+  const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+  const count = dialog.querySelector<HTMLInputElement>('input[type="number"]')!;
+  const basic = dialog.querySelector<HTMLInputElement>('input[value="basic"]')!;
+  const priority = dialog.querySelector<HTMLInputElement>('input[value="priority"]')!;
+  await act(async () => basic.click());
+  expect(count.value).toBe("7");
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(count, "4");
+    count.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(async () => priority.click());
+  expect(count.value).toBe("5");
+  expect(dialog.textContent).toContain("Priority · $10");
+  await act(async () => basic.click());
+  expect(count.value).toBe("4");
+  expect(dialog.textContent).toContain("Basic · $8");
+  expect(h.purchase).not.toHaveBeenCalled();
+});
+
 it("preserves the website's Priority choice and waits for checkout confirmation", async () => {
   h.query = "plan=priority";
   h.purchase.mockResolvedValue({
     kind: "quote",
     quoteId: "priority",
-    monthlyCents: 2000,
+    monthlyCents: 1000,
     url: null,
   });
   await render();
   expect(host.querySelector<HTMLInputElement>('input[value="priority"]')?.checked).toBe(true);
   expect(h.purchase).not.toHaveBeenCalled();
   await click("Continue to checkout");
-  expect(h.purchase).toHaveBeenCalledWith(expect.objectContaining({ plan: "priority" }));
+  expect(h.purchase).toHaveBeenCalledWith(expect.objectContaining({ plan: "priority", servers: 5 }));
 });
 
 it("requires another choice if the requested management plan is no longer offered", async () => {

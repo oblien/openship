@@ -337,7 +337,7 @@ export const SELF_HOSTED_HOSTED_OPTIONS = [
   {
     option: "OpenShip Manage",
     what: "Hosted control plane, your servers",
-    price: "$5 for 2 servers, $3 per extra server",
+    price: "$5 for 3 servers, $3 per extra server",
   },
   {
     option: "Coolify Cloud",
@@ -362,7 +362,7 @@ export const SELF_HOSTED_HOSTED_OPTIONS = [
 ] as const;
 
 export const SELF_HOSTED_HOSTED_NOTE =
-  "Paid OpenShip Cloud plans also include management for 2 of your own servers. All six are free to self-host; you pay only for your server.";
+  "Paid OpenShip Cloud plans include management for 3 of your own servers. All six platforms are free to self-host. You pay for the server.";
 
 export const SELF_HOSTED_STRENGTHS = [
   {

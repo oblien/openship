@@ -89,7 +89,7 @@ async function fixture() {
     });
   return { organizationId, userId: "owner", role: "owner" } as ExecutionContext;
 }
-async function paidSubscription(ctx: ExecutionContext, servers = 2, included = false, plan: ManagementPlanId = "basic") {
+async function paidSubscription(ctx: ExecutionContext, servers = 3, included = false, plan: ManagementPlanId = "basic") {
   const namespace = managementNamespace(ctx.organizationId);
   await repos.managementBilling.ensure(ctx.organizationId, namespace);
   await repos.managementBilling.update(ctx.organizationId, { namespaceReady: true });
@@ -201,8 +201,8 @@ describe("hosted management lifecycle with real persistence and locks", () => {
 
   it("binds the selected support plan to checkout, retry, payment and tenant ownership", async () => {
     const ctx = await fixture(), other = await fixture();
-    const selection = { servers: 2, plan: "priority" as const, idempotencyKey: "priority-checkout-key" };
-    expect(await purchaseManagement(ctx, selection)).toMatchObject({ kind: "checkout", monthlyCents: 2000 });
+    const selection = { servers: 5, plan: "priority" as const, idempotencyKey: "priority-checkout-key" };
+    expect(await purchaseManagement(ctx, selection)).toMatchObject({ kind: "checkout", monthlyCents: 1000 });
     await purchaseManagement(ctx, selection);
     expect(h.checkouts.size).toBe(1);
     const request = [...h.checkouts.values()][0]!.request;
@@ -211,20 +211,20 @@ describe("hosted management lifecycle with real persistence and locks", () => {
       expect(url.searchParams.get("organizationId")).toBe(ctx.organizationId);
       expect(url.pathname).toBe("/billing/manage");
     }
-    expect(request.offer).toMatchObject({ unitAmount: 2000, billingMode: "service", credits: 0 });
-    expect(JSON.parse(request.metadata!.openship_management!)).toMatchObject({ plan: "priority", supportMonthlyCents: 1500 });
+    expect(request.offer).toMatchObject({ unitAmount: 1000, billingMode: "service", credits: 0 });
+    expect(JSON.parse(request.metadata!.openship_management!)).toMatchObject({ plan: "priority", includedServers: 5, supportMonthlyCents: 500 });
     expect(await getManagement(ctx)).toMatchObject({ active: false, support: null, pendingCheckout: true });
     expect(await getManagement(other)).toMatchObject({ active: false, support: null, pendingCheckout: false });
     await expect(purchaseManagement(ctx, { ...selection, plan: "basic" })).rejects.toMatchObject({ code: "MANAGEMENT_CHECKOUT_PENDING" });
     await cancelManagementCheckout(ctx);
-    await paidSubscription(ctx, 2, false, "priority");
-    expect(await getManagement(ctx)).toMatchObject({ active: true, support: "priority", serverLimit: 2, subscription: { plan: "priority" } });
+    await paidSubscription(ctx, 5, false, "priority");
+    expect(await getManagement(ctx)).toMatchObject({ active: true, support: "priority", serverLimit: 5, subscription: { plan: "priority" } });
     h.paid = false;
     expect(await getManagement(ctx)).toMatchObject({ active: false, support: null });
   });
   it("keeps embedded Manage checkout separate from access to the connection form", async () => {
     const ctx = await fixture();
-    await purchaseManagement(ctx, { servers: 2, idempotencyKey: "embedded-manage-plan", returnMode: "tab" });
+    await purchaseManagement(ctx, { servers: 3, idempotencyKey: "embedded-manage-plan", returnMode: "tab" });
     const request = [...h.checkouts.values()][0]!.request;
     const back = new URL(request.successUrl!);
     expect(back.pathname).toBe("/cloud-billing/return");
@@ -240,17 +240,17 @@ describe("hosted management lifecycle with real persistence and locks", () => {
       }),
     );
     await expect(
-      purchaseManagement(ctx, { servers: 2, idempotencyKey: "rejected-checkout-key" }),
+      purchaseManagement(ctx, { servers: 3, idempotencyKey: "rejected-checkout-key" }),
     ).rejects.toThrow("Offer rejected");
     expect((await repos.managementBilling.get(ctx.organizationId))?.checkout).toBeNull();
     await expect(
-      purchaseManagement(ctx, { servers: 3, idempotencyKey: "corrected-checkout-key" }),
+      purchaseManagement(ctx, { servers: 4, idempotencyKey: "corrected-checkout-key" }),
     ).resolves.toMatchObject({ kind: "checkout" });
   });
 
   it("reuses a Manage checkout created before organization-scoped return links", async () => {
     const ctx = await fixture();
-    const selection = { servers: 2, idempotencyKey: "legacy-redirect" };
+    const selection = { servers: 3, idempotencyKey: "legacy-redirect" };
     await purchaseManagement(ctx, selection);
     const row = (await repos.managementBilling.get(ctx.organizationId))!;
     const request = row.checkout!.request;
@@ -283,14 +283,14 @@ describe("hosted management lifecycle with real persistence and locks", () => {
     });
     const native = await ship.scope({ identity: "verified", organizationId: actor.orgId });
     expect(await remote.billing.getManagement()).toEqual(await native.billing.getManagement());
-    for (const override of [{ returnMode: "https://outside.test" }, { returnUrl: "https://outside.test" }, { plan: "admin" }, { monthlyCents: 1 }, { supportMonthlyCents: 0 }, { namespace: managementNamespace("other-org") }]) {
+    for (const override of [{ servers: 2 }, { servers: 4 }, { returnMode: "https://outside.test" }, { returnUrl: "https://outside.test" }, { plan: "admin" }, { monthlyCents: 1 }, { supportMonthlyCents: 0 }, { namespace: managementNamespace("other-org") }]) {
       const rejected = await app.request("/api/billing/manage/checkout", { method: "POST",
         headers: { Authorization: `Bearer ${actor.token}`, "X-Organization-Id": actor.orgId, "Content-Type": "application/json" },
-        body: JSON.stringify({ servers: 2, plan: "priority", idempotencyKey: "invalid-support-checkout-key", ...override }) });
+        body: JSON.stringify({ servers: 5, plan: "priority", idempotencyKey: "invalid-support-checkout-key", ...override }) });
       expect(rejected.status).toBe(400);
     }
     expect(h.checkouts.size).toBe(0);
-    const selection = { servers: 2, plan: "priority" as const, idempotencyKey: "sdk-shared-checkout-key" };
+    const selection = { servers: 5, plan: "priority" as const, idempotencyKey: "sdk-shared-checkout-key" };
     expect(await remote.billing.purchaseManagement(selection)).toEqual(
       await native.billing.purchaseManagement(selection),
     );
@@ -310,16 +310,16 @@ describe("hosted management lifecycle with real persistence and locks", () => {
     const ctx = await fixture();
     h.lostResponse = true;
     await expect(
-      purchaseManagement(ctx, { servers: 2, idempotencyKey: "purchase-000000001" }),
+      purchaseManagement(ctx, { servers: 3, idempotencyKey: "purchase-000000001" }),
     ).rejects.toThrow(/Response lost/);
     expect((await repos.managementBilling.get(ctx.organizationId))?.checkout?.id).toBeUndefined();
     expect((await getManagement(ctx)).pendingCheckout).toBe(true);
     expect(h.checkouts.size).toBe(1);
     await expect(
-      purchaseManagement(ctx, { servers: 3, idempotencyKey: "purchase-000000002" }),
+      purchaseManagement(ctx, { servers: 4, idempotencyKey: "purchase-000000002" }),
     ).rejects.toMatchObject({ code: "MANAGEMENT_CHECKOUT_PENDING" });
     expect((await cancelManagementCheckout(ctx)).pendingCheckout).toBe(false);
-    await purchaseManagement(ctx, { servers: 3, idempotencyKey: "purchase-000000003" });
+    await purchaseManagement(ctx, { servers: 4, idempotencyKey: "purchase-000000003" });
     expect(h.checkouts.size).toBe(2);
     expect(h.prepare).toHaveBeenCalledTimes(1);
   });
@@ -327,9 +327,9 @@ describe("hosted management lifecycle with real persistence and locks", () => {
     const a = await fixture(),
       b = await fixture();
     await Promise.all([
-      purchaseManagement(a, { servers: 2, idempotencyKey: "same-purchase-key1" }),
-      purchaseManagement(a, { servers: 2, idempotencyKey: "same-purchase-key1" }),
-      purchaseManagement(b, { servers: 2, idempotencyKey: "same-purchase-key1" }),
+      purchaseManagement(a, { servers: 3, idempotencyKey: "same-purchase-key1" }),
+      purchaseManagement(a, { servers: 3, idempotencyKey: "same-purchase-key1" }),
+      purchaseManagement(b, { servers: 3, idempotencyKey: "same-purchase-key1" }),
     ]);
     expect(h.checkouts.size).toBe(2);
     await cancelManagementCheckout(a);
@@ -358,11 +358,11 @@ describe("hosted management lifecycle with real persistence and locks", () => {
     h.supported = false;
     expect(await getManagement(ctx)).toMatchObject({
       active: true,
-      serverLimit: 2,
+      serverLimit: 3,
       purchasesAvailable: false,
     });
     await expect(
-      purchaseManagement(ctx, { servers: 3, idempotencyKey: "purchase-000000004" }),
+      purchaseManagement(ctx, { servers: 4, idempotencyKey: "purchase-000000004" }),
     ).rejects.toMatchObject({ code: "MANAGEMENT_CHECKOUT_UNAVAILABLE" });
     h.paid = false;
     expect((await getManagement(ctx)).active).toBe(false);
@@ -391,26 +391,26 @@ describe("hosted management lifecycle with real persistence and locks", () => {
 
     await paidSubscription(ctx);
     await getManagement(ctx);
-    for (const sshHost of ["first.example.test", "second.example.test"]) {
+    for (const sshHost of ["first.example.test", "second.example.test", "third.example.test"]) {
       await expect(assertManagementAccess(ctx.organizationId)).resolves.toBeUndefined();
       await repos.server.create({ organizationId: ctx.organizationId, sshHost });
     }
-    expect(await getManagement(ctx)).toMatchObject({ active: true, connectedServers: 2, serverLimit: 2 });
+    expect(await getManagement(ctx)).toMatchObject({ active: true, connectedServers: 3, serverLimit: 3 });
     await expect(assertManagementAccess(ctx.organizationId)).rejects.toMatchObject({ code: "MANAGEMENT_PLAN_REQUIRED" });
     h.paid = false;
     await getManagement(ctx);
     for (const id of included) await expect(assertManagementAccess(ctx.organizationId, id)).resolves.toBeUndefined();
   });
-  it("includes two servers with Cloud, and expires access without modifying any server", async () => {
+  it("includes three servers with Cloud, and expires access without modifying any server", async () => {
     const ctx = await fixture();
     h.covered = true;
-    expect((await getManagement(ctx)).serverLimit).toBe(2);
-    const ids = [generateId("srv"), generateId("srv")];
+    expect((await getManagement(ctx)).serverLimit).toBe(3);
+    const ids = Array.from({ length: 3 }, () => generateId("srv"));
     for (const id of ids)
       await db
         .insert(schema.servers)
         .values({ id, organizationId: ctx.organizationId, sshHost: "host.example.test" });
-    await expect(assertManagementActive(ctx.organizationId)).resolves.toMatchObject({ limit: 2 });
+    await expect(assertManagementActive(ctx.organizationId)).resolves.toMatchObject({ limit: 3 });
     await expect(assertManagementAccess(ctx.organizationId, ids[0])).resolves.toBeUndefined();
     await expect(assertManagementAccess(ctx.organizationId)).rejects.toMatchObject({
       code: "MANAGEMENT_PLAN_REQUIRED",
@@ -436,7 +436,7 @@ describe("hosted management lifecycle with real persistence and locks", () => {
     expect(h.provider.cancelSubscription).toHaveBeenCalledWith(
       managementNamespace(ctx.organizationId),
     );
-    expect((await getManagement(ctx)).serverLimit).toBe(2);
+    expect((await getManagement(ctx)).serverLimit).toBe(3);
   });
   it("does not increase charges after losing Cloud coverage or interpret provider errors as cancellation", async () => {
     const ctx = await fixture();
@@ -451,7 +451,7 @@ describe("hosted management lifecycle with real persistence and locks", () => {
   });
   it("rechecks connected-server count before confirming a reduction", async () => {
     const ctx = await fixture();
-    await paidSubscription(ctx, 3);
+    await paidSubscription(ctx, 4);
     h.provider.previewPlanChange.mockImplementation(async (_ns, request) => ({
       quote: {
         id: "quote_saved",
@@ -460,8 +460,8 @@ describe("hosted management lifecycle with real persistence and locks", () => {
         effectiveAt: new Date(Date.now() + 86400000).toISOString(),
       },
     }));
-    await purchaseManagement(ctx, { servers: 2, idempotencyKey: "purchase-000000005" });
-    for (let i = 0; i < 3; i++)
+    await purchaseManagement(ctx, { servers: 3, idempotencyKey: "purchase-000000005" });
+    for (let i = 0; i < 4; i++)
       await db
         .insert(schema.servers)
         .values({
@@ -476,17 +476,17 @@ describe("hosted management lifecycle with real persistence and locks", () => {
   });
   it("reserves a scheduled smaller allowance while keeping existing paid servers available", async () => {
     const ctx = await fixture();
-    const sub = await paidSubscription(ctx, 3);
+    const sub = await paidSubscription(ctx, 4);
     const next = managementOffer(
       ctx.organizationId,
       managementNamespace(ctx.organizationId),
-      2,
+      3,
       false,
     );
     h.provider.previewPlanChange.mockResolvedValue({
       quote: { id: "quote_smaller", next: next.offer, amountDueNow: 0, effectiveAt: sub.periodEnd },
     });
-    await purchaseManagement(ctx, { servers: 2, idempotencyKey: "scheduled-reduction-key" });
+    await purchaseManagement(ctx, { servers: 3, idempotencyKey: "scheduled-reduction-key" });
     sub.pendingChange = {
       id: "change_smaller",
       quoteId: "quote_smaller",
@@ -494,7 +494,7 @@ describe("hosted management lifecycle with real persistence and locks", () => {
       next: next.offer,
       effectiveAt: sub.periodEnd,
     } as NonNullable<OblienSubscription>["pendingChange"];
-    const ids = [generateId("srv"), generateId("srv")];
+    const ids = Array.from({ length: 3 }, () => generateId("srv"));
     for (const id of ids)
       await db
         .insert(schema.servers)

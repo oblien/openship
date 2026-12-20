@@ -17,7 +17,7 @@ const products = [
   { id: "dedicated", icon: "server" },
 ] as const;
 
-function MailPlanOptions({ catalog, compare }: { catalog: MailPricing; compare: boolean }) {
+function MailPlanCards({ catalog, compare }: { catalog: MailPricing; compare: boolean }) {
   const copy = useCopy();
   const format = useFormatter();
   const usd = (cents: number) =>
@@ -27,39 +27,10 @@ function MailPlanOptions({ catalog, compare }: { catalog: MailPricing; compare: 
       minimumFractionDigits: 0,
       maximumFractionDigits: 2,
     });
-  const choices = products.map(({ id, icon }) => ({ id, icon, ...catalog.products[id] }));
   const packs = catalog.recipientPacks;
   return (
     <>
-      <fieldset className="pp-mail-picker">
-        <legend className="sr-only">{copy("OpenShip Mail plans")}</legend>
-        <div className="pp-mail-tabs">
-          {choices.map(({ id, name, icon }, index) => (
-            <label key={id}>
-              <input
-                type="radio"
-                className="sr-only"
-                name="mail-product"
-                value={id}
-                id={`mail-product-${id}`}
-                aria-labelledby={`mail-label-${id}`}
-                aria-controls={`mail-plans-${id}`}
-                defaultChecked={index === 0}
-              />
-              <Icon name={icon} size={16} aria-hidden="true" />
-              <span id={`mail-label-${id}`}>{name}</span>
-            </label>
-          ))}
-        </div>
-        <div aria-live="polite">
-          {choices.map(({ id, description }) => (
-            <p key={id} data-product={id}>
-              {description}
-            </p>
-          ))}
-        </div>
-      </fieldset>
-      {choices.map(({ id }) => (
+      {products.map(({ id }) => (
         <MailPlanGrid key={id} catalog={catalog} product={id} usd={usd} />
       ))}
       <div className="pp-mail-plan-footer">
@@ -85,10 +56,9 @@ function MailPlanOptions({ catalog, compare }: { catalog: MailPricing; compare: 
           href={compare ? "#compare-features" : "/email#compare-features"}
         >
           {copy("Compare features")}{" "}
-          <Icon name="arrow-right" size={16} aria-hidden="true" className="rtl:rotate-180" />
+          <Icon name="arrow-right" size={16} aria-hidden="true" />
         </Link>
       </div>
-      {compare && <MailFeatureComparison choices={choices} includedFeatures={catalog.features} />}
     </>
   );
 }
@@ -181,28 +151,77 @@ export async function PublicMailPlans({ compare = false }: { compare?: boolean }
   const copy = await getCopy();
   const { mail } = await getCloudPricing(await getLocale());
   const id = compare ? "mail-pricing" : "email-plans";
+  const catalog = mail?.tiers.some((tier) => tier.checkoutPlan) ? mail : null;
+  const choices = catalog
+    ? products.map(({ id, icon }) => ({ id, icon, ...catalog.products[id] }))
+    : [];
+  const initialProduct = compare ? "mailboxes" : "sending";
+  const description = catalog && (
+    <div className="pp-mail-description" aria-live="polite">
+      {choices.map(({ id, description }) => (
+        <p key={id} data-product={id}>
+          {description}
+        </p>
+      ))}
+    </div>
+  );
+
   return (
     <section
       id={id}
-      className={compare ? "mail-wide-section" : "site-container pp-mail-offering scroll-mt-24"}
+      className={
+        compare
+          ? "mail-wide-section pp-mail-panel"
+          : "site-container pp-mail-panel pp-mail-offering scroll-mt-28"
+      }
       aria-labelledby={`${id}-title`}
     >
-      <div className="pp-mail-panel">
-        <header className="pp-mail-header">
-          <FeatureIllustration name="mail" aria-hidden="true" className="pp-mail-mark" />
-          <h2 id={`${id}-title`}>{copy("OpenShip Mail plans")}</h2>
-        </header>
-        {mail?.tiers.some((tier) => tier.checkoutPlan) ? (
-          <MailPlanOptions catalog={mail} compare={compare} />
-        ) : (
-          <div className="pp-unavailable" role="status">
-            <p>{copy("Current plans are temporarily unavailable.")}</p>
-            <a href={cloudEmailPlanHref()} className="pp-solid-cta">
-              {copy("View dashboard plans")}
-            </a>
-          </div>
+      <header className={compare ? "pp-mail-heading" : "pp-section-heading"}>
+        <div>
+          <h2 className="pp-offering-title" id={`${id}-title`}>
+            {compare && <FeatureIllustration name="mail" aria-hidden="true" className="pp-mail-mark" />}
+            {copy("OpenShip Mail plans")}
+          </h2>
+          {!compare && description}
+        </div>
+        {catalog && (
+          <fieldset className="pp-mail-picker">
+            <legend className="sr-only">{copy("OpenShip Mail plans")}</legend>
+            <div className="pp-mail-tabs">
+              {choices.map(({ id, name, icon }) => (
+                <label key={id}>
+                  <input
+                    type="radio"
+                    className="sr-only"
+                    name="mail-product"
+                    value={id}
+                    id={`mail-product-${id}`}
+                    aria-labelledby={`mail-label-${id}`}
+                    aria-controls={`mail-plans-${id}`}
+                    defaultChecked={id === initialProduct}
+                  />
+                  <Icon name={icon} size={16} aria-hidden="true" />
+                  <span id={`mail-label-${id}`}>{name}</span>
+                </label>
+              ))}
+            </div>
+            {compare && description}
+          </fieldset>
         )}
-      </div>
+      </header>
+      {catalog ? (
+        <>
+          <MailPlanCards catalog={catalog} compare={compare} />
+          {compare && <MailFeatureComparison choices={choices} includedFeatures={catalog.features} />}
+        </>
+      ) : (
+        <div className="pp-unavailable" role="status">
+          <p>{copy("Current plans are temporarily unavailable.")}</p>
+          <a href={cloudEmailPlanHref()} className="pp-solid-cta">
+            {copy("View dashboard plans")}
+          </a>
+        </div>
+      )}
     </section>
   );
 }

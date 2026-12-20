@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import type { ManagementPlanId } from "@repo/contracts";
-import { AppError, PRICING } from "@repo/core";
+import { AppError, managementIncludedServers, PRICING } from "@repo/core";
 import type {
   OblienEntitlement,
   OblienOffer,
@@ -55,9 +55,10 @@ export function managementOffer(
   plan: ManagementPlanId = "basic",
 ) {
   const catalog = PRICING.management;
+  const includedServers = managementIncludedServers(catalog, plan);
   if (
     !Number.isSafeInteger(servers) ||
-    servers < catalog.includedServers ||
+    servers < includedServers ||
     servers > catalog.maxServers
   )
     throw new AppError(
@@ -70,7 +71,7 @@ export function managementOffer(
     plan,
     supportMonthlyCents: plan === "priority" ? catalog.priorityMonthlyCents - catalog.monthlyCents : 0,
     servers,
-    includedServers: catalog.includedServers,
+    includedServers,
     baseIncluded: cloudIncluded,
     basePriceCents: cloudIncluded ? 0 : catalog.monthlyCents,
     extraServerMonthlyCents: catalog.extraServerMonthlyCents,
