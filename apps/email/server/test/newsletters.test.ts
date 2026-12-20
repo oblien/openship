@@ -159,6 +159,26 @@ test("MCP draft removal requires the authoring scope, matching mailbox and lates
   expect(details().state).toBe("scheduled");
 });
 
+test("MCP rejects a different group's membership and accepts a repeated opt-out", async () => {
+  const { listId, members } = draft();
+  const second = createList(mailbox, { name: "Early access" });
+  addMembers(mailbox, { ...members, listId: second.id });
+  const { call } = agent(["mail:newsletter-subscribers"]);
+  const lookup = { listId, email: "ada@example.org" };
+  const { items } = await call("mail_list_subscribers", lookup);
+  const membershipId = (group: string) =>
+    items[0].memberships.find((m: { listId: string }) => m.listId === group).id;
+  const unsubscribe = (memberId: string) => call("mail_unsubscribe_member", { listId, memberId });
+  await expect(unsubscribe(membershipId(second.id))).rejects.toThrow("Membership not found");
+  const active = async (group: string) =>
+    (await call("mail_list_subscribers", { ...lookup, listId: group, status: "active" })).items;
+  expect(await active(listId)).toHaveLength(1);
+  await unsubscribe(membershipId(listId));
+  await unsubscribe(membershipId(listId));
+  expect(await active(listId)).toHaveLength(0);
+  expect(await active(second.id)).toHaveLength(1);
+});
+
 test("MCP checks opt-outs at send time and stops when delivery permission is withdrawn", async () => {
   const { saved, listId, details, members } = draft();
   const { id, call } = agent(["mail:newsletter-send", "mail:newsletter-subscribers"]);
@@ -604,7 +624,9 @@ test("one directory entry across groups, independent opt-outs and mailbox-privat
   const remove = { listId, memberId: weekly.id };
   expect(() => removeMember(other, remove)).toThrow();
   expect(() => addMembers(other, members)).toThrow();
-  removeMember(mailbox, { ...remove, listId: second.id });
+  expect(() => removeMember(mailbox, { ...remove, listId: second.id })).toThrow(
+    "Membership not found",
+  );
   expect(subscribers(mailbox, { ...exact, listId, status: "active" }).items).toHaveLength(1);
   removeMember(mailbox, remove);
   expect(addMembers(mailbox, members).added).toBe(0);

@@ -216,10 +216,14 @@ export function removeMember(
   { listId, memberId }: z.output<typeof removeInput>,
 ) {
   ownedList(db, mailboxId(mailbox), listId);
-  db.update(members)
-    .set({ leftAt: Date.now() })
-    .where(and(eq(members.id, memberId), eq(members.listId, listId), isNull(members.leftAt)))
-    .run();
+  // A retry keeps the original opt-out time. A mismatched group must never report success.
+  const match = db
+    .update(members)
+    .set({ leftAt: sql`coalesce(${members.leftAt}, ${Date.now()})` })
+    .where(and(eq(members.id, memberId), eq(members.listId, listId)))
+    .returning({ id: members.id })
+    .get();
+  if (!match) throw new TRPCError({ code: "NOT_FOUND", message: "Membership not found." });
 }
 
 const perPage = 25;
