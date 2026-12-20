@@ -29,8 +29,8 @@ openship deploy [options] [path]
 | `--smart-route` | Rebuild only services changed since the active deploy |
 | `--refresh` | Re-apply current env to the active deploy (no git pull, no rebuild) |
 | `--accept-compose-changes` | Accept the current Compose source as reviewed for this deploy |
-| `--artifact <file>` | Upload a prebuilt application ZIP to self-hosted Linux Docker. Supports framework-dependent ASP.NET Core output |
-| `--entry <path>` | Select an entry inside `--artifact` when multiple apps are present |
+| `--artifact <file>` | Upload a prebuilt application ZIP to self-hosted Docker |
+| `--entry <path>` | Select an entry point inside --artifact when multiple apps are present |
 | `--folder` | Upload the current folder as source (also works inside a Git repository) |
 | `--name <name>` | Project name for a folder or artifact upload |
 | `--server <id>` | Registered server ID (see `openship server list`) |

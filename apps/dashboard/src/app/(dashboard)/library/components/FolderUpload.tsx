@@ -88,6 +88,10 @@ export function FolderUpload() {
       }
       setPicked({ kind: "folder", name, entries, packageManager: detectPackageManager(new Set(entries.map(e => e.path))) });
     } catch (error) {
+      // File type and size are input errors. Report unexpected filesystem failures.
+      if (!(error instanceof TypeError || error instanceof RangeError)) {
+        observeCaughtError(error, "dashboard/app/(dashboard)/library/components/FolderUpload");
+      }
       setError(error instanceof RangeError ? labels.tooLarge : labels.invalidDrop);
     } finally {
       setPhase("idle");
