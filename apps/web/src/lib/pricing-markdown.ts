@@ -77,7 +77,9 @@ export function pricingMarkdown(pricing: CloudPricing, copy: Copy): string {
   sections.push(
     "## Common questions\n\n" +
       faq(pricing, copy)
-        .map(({ q, a }) => `### ${q}\n\n${a}`)
+        .map(({ q, a, link }) =>
+          [`### ${q}\n\n${a}`, link && `[${link.label}](${SITE_URL}${link.href})`].filter(Boolean).join(" "),
+        )
         .join("\n\n"),
   );
 

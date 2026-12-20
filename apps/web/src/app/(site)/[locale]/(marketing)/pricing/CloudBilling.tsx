@@ -12,12 +12,14 @@ export function CloudBilling({
   monthly,
   annual,
   annualBadge,
+  faq,
   children,
 }: {
   monthly: BillingView;
   annual?: BillingView;
   /** Finished "Save N%" text for the Yearly button, or null for no badge. */
   annualBadge: string | null;
+  faq?: ReactNode;
   children: ReactNode;
 }) {
   const copy = useCopy();
@@ -63,6 +65,7 @@ export function CloudBilling({
         {annual && <div hidden={!annualSelected}>{annual.plans}</div>}
         {children}
         {selected.details}
+        {faq}
       </div>
     </section>
   );

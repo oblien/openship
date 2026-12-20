@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { createTranslator } from "next-intl";
+import { pricingFaqs } from "../src/app/(site)/[locale]/(marketing)/pricing/_data";
 import { createCopy } from "../src/i18n/copy";
 import { cloudPlanSummary, type CloudPricing, type PricedPlan } from "../src/lib/pricing";
 import { pricingMarkdown } from "../src/lib/pricing-markdown";
@@ -19,6 +20,25 @@ const plan = (name: string, monthly: number, annual: number, projects: number | 
   }) as unknown as PricedPlan;
 
 describe("pricing markdown", () => {
+  test("publishes every plan's questions once, even if pricing is unavailable", () => {
+    const pricing: CloudPricing = {
+      available: false,
+      annual: { enabled: false, monthsFree: 0 },
+      tiers: [],
+      customTiers: [],
+    };
+    const faqs = pricingFaqs(pricing, copy);
+    const text = pricingMarkdown(pricing, copy);
+    expect(faqs.compute.some(({ a }) => a.includes("physical CPU cores"))).toBe(true);
+    expect(faqs.manage.some(({ a }) => a.includes("São Paulo"))).toBe(true);
+    expect(faqs.manage.some(({ a }) => a.includes("passphrases at rest"))).toBe(true);
+    expect(faqs.mail.some(({ a }) => a.includes("500 sends"))).toBe(true);
+    expect(text).toContain("https://openship.io/privacy#support-access");
+    const questions = Object.values(faqs).flat().map(({ q }) => q);
+    expect(new Set(questions).size).toBe(questions.length);
+    expect([...text.matchAll(/^### (.+)$/gm)].map((match) => match[1])).toEqual(questions);
+  });
+
   test("lists live Cloud and management prices and names the right product", () => {
     const pricing: CloudPricing = {
       available: true,

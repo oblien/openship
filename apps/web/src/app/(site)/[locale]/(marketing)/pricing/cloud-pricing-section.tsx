@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { useCopy } from "@/i18n/use-copy";
 import { getLocale } from "next-intl/server";
 import { getCopy } from "@/i18n/copy-server";
@@ -230,7 +231,7 @@ async function CloudPlanDetails({ pricing, plans }: { pricing: CloudPricing; pla
   );
 }
 
-export async function CloudPricingSection() {
+export async function CloudPricingSection({ faq }: { faq?: ReactNode }) {
   const copy = await getCopy();
 
   const pricing = await getCloudPricing(await getLocale());
@@ -251,6 +252,7 @@ export async function CloudPricingSection() {
           : undefined
       }
       annualBadge={annualBadge}
+      faq={faq}
     >
       <div
         className="pp-cloud-benefits"

@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { Icon } from "@repo/ui/icons";
 import { useFormatter } from "next-intl";
 import { getLocale } from "next-intl/server";
@@ -147,7 +148,13 @@ function MailPlanGrid({
   );
 }
 
-export async function PublicMailPlans({ compare = false }: { compare?: boolean }) {
+export async function PublicMailPlans({
+  compare = false,
+  faq,
+}: {
+  compare?: boolean;
+  faq?: ReactNode;
+}) {
   const copy = await getCopy();
   const { mail } = await getCloudPricing(await getLocale());
   const id = compare ? "mail-pricing" : "email-plans";
@@ -222,6 +229,7 @@ export async function PublicMailPlans({ compare = false }: { compare?: boolean }
           </a>
         </div>
       )}
+      {faq}
     </section>
   );
 }

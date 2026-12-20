@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { managementIncludedServers } from "@repo/core";
 import { Icon } from "@repo/ui/icons";
 import { FeatureIllustration } from "@repo/ui/illustrations";
@@ -95,7 +96,13 @@ function ManagementBenefits() {
   );
 }
 
-export function ManagementPlans({ management }: { management: CloudPricing["management"] }) {
+export function ManagementPlans({
+  management,
+  faq,
+}: {
+  management: CloudPricing["management"];
+  faq: ReactNode;
+}) {
   const copy = useCopy();
   return (
     <section
@@ -108,7 +115,7 @@ export function ManagementPlans({ management }: { management: CloudPricing["mana
           {copy("Manage your own servers")}
         </h2>
         <p className="pp-manage-intro">
-          {copy("Connect your VPS over SSH. We run OpenShip for you. Your apps and data stay on your servers.")}
+          {copy("We host the dashboard and deploy over SSH. Point your domain at your VPS and visitors connect directly.")}
         </p>
         {management ? (
           <ManagementCards management={management} />
@@ -139,6 +146,7 @@ export function ManagementPlans({ management }: { management: CloudPricing["mana
             </Link>
           </nav>
         </footer>
+        {faq}
       </div>
     </section>
   );
