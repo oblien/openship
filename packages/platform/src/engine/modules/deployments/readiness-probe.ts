@@ -62,12 +62,15 @@ export async function probeDeployedReadiness(args: {
   const { runtime, containerId, primaryPort, probe, targetExecutor, log } = args;
   const subject = args.subject ?? "the app";
 
-  const { host, port } = await resolveReadinessTarget({
+  const address = await resolveReadinessTarget({
     runtime,
     containerId,
     primaryPort,
     probePort: probe.port,
+    requireContainerAddress: probe.required,
   });
+  if (!address) return { failure: "Cannot verify the new container's address for the required health check." };
+  const { host, port } = address;
   // Name the address actually dialed. Reporting `primaryPort` here sent operators to look
   // at the app's own port (3000) when the probe had really been talking to the published
   // host port, so a wrong-port or unreachable-address failure read as "my app is broken".

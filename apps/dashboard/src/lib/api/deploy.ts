@@ -134,7 +134,11 @@ export interface PrepareAppConfig {
   hasBuild?: boolean;
 }
 
-export type PrepareSingleAppCandidate = PrepareAppConfig;
+// Switching out of Compose needs the fully resolved candidate.
+export interface PrepareSingleAppCandidate extends PrepareAppConfig {
+  hasServer: boolean;
+  hasBuild: boolean;
+}
 
 /** One deployable sub-app discovered inside a monorepo. */
 export interface PrepareMonorepoApp {

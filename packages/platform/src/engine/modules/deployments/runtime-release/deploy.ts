@@ -24,11 +24,9 @@ import type {
   RuntimeAdapter,
 } from "@repo/adapters";
 import {
-  BareRuntime,
-  CloudDockerRuntime,
+  type BareRuntime,
   BuildLogger,
   DockerRuntime,
-  STATIC_RELEASE_BASE,
   resolveStaticOutputPath,
   ensurePortAvailable,
   isDockerHostPortAvailable,
@@ -250,7 +248,7 @@ export interface DeployPhaseInputs {
   system: Awaited<ReturnType<typeof platform>>["system"];
   targetExecutor: CommandExecutor | null;
   /** Reaches the static release tree; see `sharedMountExecutor`. */
-  staticExecutor: CommandExecutor | null;
+  staticServeRuntime: BareRuntime | null;
   /** Base platform target ("desktop" | "selfhosted" | "cloud") + the resolved
    *  per-deployment target/server — used to gate the `.openship` manifest write
    *  to desktop-mode server deploys only. */
@@ -705,20 +703,7 @@ async function executeServerDeploy(phase: DeployPhaseInputs, deployConfig: Deplo
   // lifecycle (deploy + attach linked networks + restart:always) with the
   // port/route/readiness seams stubbed out below.
   const isWorker = phase.deployRouting.deployMode === "worker";
-  const staticServeRuntime = isStaticFileServe
-    ? runtime instanceof CloudDockerRuntime
-      ? runtime.staticServeRuntime()
-      : phase.effectiveTarget === "cloud" && runtime instanceof BareRuntime
-        ? runtime
-        : new BareRuntime({
-            workDir:
-              process.env.OPENSHIP_NATIVE === "true" && phase.effectiveTarget === "local"
-                ? `${process.env.OPENSHIP_DATA_DIR}/workloads/static`
-                : STATIC_RELEASE_BASE,
-            executor: phase.staticExecutor ?? undefined,
-          })
-    : null;
-  if (staticServeRuntime) phase.transports.add(staticServeRuntime);
+  const { staticServeRuntime } = phase;
   // Where the static doc-root lives: "" when a Docker sandbox build already
   // extracted it (release root), else the configured output dir (bare build).
   const staticServeOutputDir = phase.deployRouting.staticServeOutputDir;
@@ -735,14 +720,10 @@ async function executeServerDeploy(phase: DeployPhaseInputs, deployConfig: Deplo
     ? usesHostLoopbackUpstream(routeStrategy, runtime) : false;
 
   // Workers and private containers also need a watch even without a public port.
-  // An uploaded binary has no successful compile step to establish viability.
-  // Require a listening port (or the project's configured HTTP probe) before
-  // replacing the live route, including when replaying a retained image.
   const published = !!snapshot.uploadedArtifact;
-  const readinessGate = resolveReadinessGate(published
-    ? { ...project.readiness, enabled: true, onFailure: "fail" }
-    : project.readiness, {
+  const readinessGate = resolveReadinessGate(project.readiness, {
     runtime, cloudHosted: phase.effectiveTarget === "cloud", staticFiles: isStaticFileServe,
+    requireHttp: published,
   });
   // Failures the gate chose to WARN about (onFailure: "warn"), folded into the
   // deploy's action-required warning alongside routing issues.
@@ -909,7 +890,7 @@ async function executeServerDeploy(phase: DeployPhaseInputs, deployConfig: Deplo
           // because the probe couldn't reach it is GH-583, where a host channel that
           // forbade port forwarding read exactly like a dead app.
           if (verdict.skipped) {
-            if (published) return "Cannot verify the published application: " + verdict.skipped;
+            if (readinessGate.probe.required) return "Cannot verify the published application: " + verdict.skipped;
             logger.log(
               `Health check SKIPPED: ${verdict.skipped} The deploy is left live and unverified.\n`,
               "warn",

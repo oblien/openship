@@ -205,6 +205,8 @@ choose a server with the same architecture. OpenShip checks the destination Dock
 Windows, self-contained, single-file and native AOT publishes are unsupported.
 
 The ZIP uses the same authenticated upload session and server selection as a folder.
+Before switching traffic, OpenShip requires an HTTP response below 500 from the new app.
+It checks \`/\` by default. Enable a readiness path such as \`/ready\` if your app needs a different check.
 The CLI preserves existing routes and leaves a new app private. Add a domain in the dashboard to make it public.
 OpenShip generates the runtime Dockerfile. Files inside the ZIP, including `openship.json`,
 are application data. Keep secrets out of the ZIP and set them in the project environment.

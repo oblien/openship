@@ -13,6 +13,7 @@ import { DEFAULT_GIT_PROVIDER, BUILD_ENV_VARS, AppError, DeployError, safeErrorM
 import type { CommandExecutor, LogEntry, ResourceConfig, RuntimeAdapter } from "@repo/adapters";
 import {
   assertLinuxDockerPlatform,
+  BareRuntime,
   CloudDockerRuntime,
   BuildLogger,
   DockerRuntime,
@@ -26,6 +27,7 @@ import { cloudCapacityFailure } from "../../../lib/cloud-capacity";
 import { resolveRouteStrategy, usesHostLoopbackUpstream } from "../../../lib/upstream-url";
 import { env } from "../../../config/index";
 import {
+  createStaticFileRuntime,
   disposeRuntime,
   resolveDeploymentPlatform,
   resolveEffectiveTarget,
@@ -338,17 +340,21 @@ export async function executeRuntimeRelease({
       outputDirectory: snapshot.outputDirectory,
     });
 
-    if (runtime instanceof CloudDockerRuntime && deployRouting.deployMode === "static-file-serve") {
-      // Failure/cancellation cleanup owns file artifacts, not Docker handles.
-      ctx.runtime = runtime.staticServeRuntime();
-      transports.add(ctx.runtime);
-    }
-
     const usesManagedRouting = resolved.usesManagedRouting;
     const targetExecutor: CommandExecutor | null = resolved.platform.executor;
     // Static releases live on a mount the api container shares 1:1 with its host,
     // so on the local box they need no host channel — see `sharedMountExecutor`.
     const staticExecutor = await sharedMountExecutor(resolved.platform);
+    // Keep one owner for extracted files through activation, failure and cancellation.
+    const staticServeRuntime = deployRouting.deployMode !== "static-file-serve" ? null
+      : runtime instanceof CloudDockerRuntime ? runtime.staticServeRuntime()
+      : resolved.effectiveTarget === "cloud" && runtime instanceof BareRuntime ? runtime
+      : createStaticFileRuntime(resolved.effectiveTarget, staticExecutor ?? undefined);
+    if (staticServeRuntime) {
+      if (staticServeRuntime !== runtime) transports.add(staticServeRuntime);
+      // Container cleanup for attached services still belongs to Docker.
+      if (runtime instanceof DockerRuntime && !willRunServices) ctx.runtime = staticServeRuntime;
+    }
 
     // Surface the resolved deploy path so the operator can SEE where it lands —
     // in particular the self-hosted sandbox-vs-direct runtime, the choice that
@@ -806,7 +812,8 @@ export async function executeRuntimeRelease({
     const { buildResult, reusedArtifact } = await prepareRuntimeArtifact({
       ctx, snapshot, runtime, workload, targetExecutor, staticExecutor, envMap: runtimeVariables, prodResources,
       buildFromSource: () => stages.build({
-        ctx, runtime, buildConfig, buildMode: deployRouting.buildMode, openRelayIfNeeded, signal: cancellationSignal,
+        ctx, runtime, buildConfig, buildMode: deployRouting.buildMode, effectiveTarget: resolved.effectiveTarget,
+        openRelayIfNeeded, signal: cancellationSignal,
       }),
     });
     // ONLY an artifact this deploy PRODUCED goes on the cleanup list. `provisioned`
@@ -914,7 +921,7 @@ export async function executeRuntimeRelease({
       ssl,
       system,
       targetExecutor,
-      staticExecutor,
+      staticServeRuntime,
       baseTarget: plat.target,
       effectiveTarget: resolved.effectiveTarget,
       serverId: resolved.serverId,
