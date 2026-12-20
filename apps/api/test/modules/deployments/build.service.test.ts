@@ -1468,6 +1468,24 @@ describe("triggerDeployment", () => {
     }
   });
 
+  it.each([
+    { trigger: "manual", smartRoute: true, routed: true },
+    { trigger: "webhook", smartRoute: false, routed: true },
+    { trigger: "manual", smartRoute: false, routed: false },
+  ] as const)("preserves carry checks for routed targets only ($trigger, smart=$smartRoute)", async ({ trigger, smartRoute, routed }) => {
+    const targets = ["svc-web", "svc-db"];
+    repos.service.listByProject.mockResolvedValue(targets.map(id => ({ id, name: id, enabled: true, advanced: null })));
+    resolveSmartRoute.mockResolvedValue({ forceAll: false, serviceIds: targets, changedPaths: ["web/index.ts"] });
+    await triggerDeployment(ctx, {
+      projectId: "project-1", trigger, smartRoute,
+      ...(!smartRoute && { serviceIds: targets }),
+      ...(trigger === "webhook" && { keepUnchangedTargets: true }),
+    });
+    const { meta } = repos.deployment.create.mock.calls.at(-1)![0];
+    expect(meta.targetServiceIds).toEqual(targets);
+    expect(meta.keepUnchangedTargets).toBe(routed ? true : undefined);
+  });
+
   it.each(["webhook", "update"])("persists the exact service scope for an %s deployment", async (trigger) => {
     const targets = ["svc-api", "svc-worker"];
     repos.service.listByProject.mockResolvedValue([
@@ -2053,6 +2071,17 @@ describe("triggerDeployment", () => {
     expect(repos.deployment.create).toHaveBeenCalledWith(
       expect.objectContaining({ commitSha: "1eeaf76" }),
     );
+  });
+
+  it("preserves the pinned commit message on a dashboard update without substituting new HEAD", async () => {
+    const full = "1eeaf7692a19ee6e7ecb64b9d1a5c3ee7c0ac2f5";
+    repos.project.findById.mockResolvedValue(
+      baseProject({ gitProvider: "github", gitOwner: "acme", gitRepo: "app", localPath: null }),
+    );
+    getCommitByRef.mockResolvedValue({ sha: full, message: "Improve homepage" });
+    await triggerDeployment(ctx, { projectId: "project-1", smartRoute: true, commitSha: full });
+    expect(repos.deployment.create.mock.calls.at(-1)![0]).toMatchObject({ commitSha: full, commitMessage: "Improve homepage" });
+    expect(getLatestCommit).not.toHaveBeenCalled();
   });
 
   it("spends no lookup on a sha that is already canonical", async () => {

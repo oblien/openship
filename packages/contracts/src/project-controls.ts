@@ -306,6 +306,12 @@ export const ProjectDriftSchema = Type.Union([
     latestSha: nullableString,
     latestMessage: nullableString,
     deployedSha: nullableString,
+    changes: Type.Optional(Type.Object({
+      fileCount: Type.Integer(),
+      scope: Type.Union([Type.Literal("all"), Type.Literal("services"), Type.Literal("skip")]),
+      builds: Type.Array(Type.String()),
+      updateRevision: Type.Optional(Type.String()),
+    })),
   }),
   Type.Object({
     ...driftBase,

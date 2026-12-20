@@ -23,6 +23,10 @@ export const CreateDeploymentSchema = Type.Object({
   smartRoute: Type.Optional(
     Type.Boolean({ description: "Rebuild services changed since the active deployment." }),
   ),
+  updateRevision: Type.Optional(Type.String({
+    pattern: "^[a-f0-9]{64}$",
+    description: "Reject a smart update if the previewed service selection has changed.",
+  })),
   refresh: Type.Optional(
     Type.Boolean({ description: "Re-apply environment without pulling source or rebuilding." }),
   ),

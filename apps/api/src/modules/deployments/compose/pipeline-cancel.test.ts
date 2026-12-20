@@ -562,6 +562,19 @@ describe("executeComposePipeline — cancellation", () => {
     expect(mocks.cleanupBuildArtifact).not.toHaveBeenCalled();
   });
 
+  it.each([true, false])("passes carry intent from snapshot to activation (routed=%s)", async (routed) => {
+    await expect(run({
+      cancelled: false, buildFailures: new Map(), imageRefs: new Map(),
+      builtImageRefs: new Map(), staticArtifactRefs: new Map(), staticServiceIds: new Set(), durationMs: 5,
+    }, {
+      ...SNAPSHOT, targetServiceIds: ["svc-api"], keepUnchangedTargets: routed,
+    } as typeof SNAPSHOT)).rejects.toBe(REACHED_DEPLOY);
+    expect(mocks.deployComposeServices).toHaveBeenCalledWith(
+      expect.anything(), expect.anything(), expect.anything(), expect.anything(),
+      expect.objectContaining({ targetServiceIds: new Set(["svc-api"]), keepUnchanged: routed }),
+    );
+  });
+
   it("forwards exact scope and mutable-image pull intent to the compose deployer", async () => {
     await expect(
       run(

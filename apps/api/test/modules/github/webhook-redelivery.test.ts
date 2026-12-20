@@ -401,6 +401,28 @@ describe("single-root workspace push decisions (#1339)", () => {
       }),
     );
   });
+  it("targets the full live diff and marks image services for carry checks on signed pushes", async () => {
+    const f = await workspace();
+    await repos.project.update(f.project.id, { rootDirectory: "", framework: "docker-compose" });
+    await repos.service.syncFromCompose(f.project.id, [
+      { name: "web", build: "./apps/storefront" },
+      { name: "admin", build: "./apps/admin" },
+      { name: "api", build: "./api" },
+      { name: "db", image: "postgres:16" },
+    ]);
+    const services = await repos.service.listByProject(f.project.id);
+    const ids = (names: string[]) => services.filter(s => names.includes(s.name)).map(s => s.id);
+    const files = ["apps/admin/page.tsx", "apps/storefront/page.tsx"];
+    f.body.before = "3".repeat(40);
+    impactIO.compare.mockResolvedValue({ files, truncated: false });
+    expect((await f.send(f.deliveryId)).status).toBe(200);
+    expect(dispatch).toHaveBeenCalledOnce();
+    const options = dispatch.mock.calls[0]![1];
+    expect(options).toMatchObject({ changedPaths: files, keepUnchangedTargets: true, forceAll: false });
+    expect(new Set(options.serviceIds)).toEqual(new Set(ids(["web", "admin", "db"])));
+    expect(options.serviceIds).toHaveLength(3);
+  });
+
   it("includes app changes since the active release even if this push only touched another app", async () => {
     const f = await workspace();
     // An intermediate app commit failed. Its app file is absent from THIS push.

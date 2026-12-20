@@ -3093,6 +3093,8 @@ export interface DeploymentTriggerInput {
      * diff can't be determined. Ignored when forceAll/serviceIds is set.
      */
     smartRoute?: boolean;
+    /** Server-computed scope shown by the commit banner. */
+    updateRevision?: string;
     /**
      * ATOMIC redeploy of a PAST deployment's exact config + env (git-strategy
      * rollback). When set, the new deployment ships this frozen snapshot + env
@@ -3488,6 +3490,17 @@ async function triggerDeploymentNow(ctx: RequestContext, data: DeploymentTrigger
     const head = await resolveLatestCommitInfo(ctx, project, branch);
     commitSha = head.commitSha;
     commitMessage = commitMessage ?? head.commitMessage;
+  } else if (
+    !commitMessage && !data.trigger && !reuse && !data.refresh &&
+    (data.smartRoute || data.forceAll) && commitSha && hasProjectRepository(project)
+  ) {
+    // The banner pins the displayed revision, so HEAD may have moved by now.
+    // Keep the verified message in history without accepting text from the client.
+    const commit = await projectRepository(ctx, project).commit(commitSha).catch((error) => {
+      observeCaughtError(error, "platform/engine/modules/deployments/build.service");
+      return null;
+    });
+    if (commit && compareCommitSha(commit.sha, commitSha) === "same") commitMessage = commit.message;
   }
 
   // ── Resolve rollback context (shared helper — single default) ─────────
@@ -3512,7 +3525,7 @@ async function triggerDeploymentNow(ctx: RequestContext, data: DeploymentTrigger
     serviceIds: data.serviceIds,
     isReuse: !!reuse,
     commitSha,
-    commitShaBefore,
+    updateRevision: data.updateRevision,
   });
 
   // ── Env-only refresh: when the router picked a code-changed subset, ALSO

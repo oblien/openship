@@ -11,7 +11,10 @@ import type { GitRepository } from "@repo/platform/engine/modules/git/types";
 import { cloudFetchAsOrgOwner } from "@repo/platform/engine/lib/cloud/transport";
 import { fetchOrgCloudProjects } from "@repo/platform/engine/lib/cloud/projects";
 import { type GitRepositoryRef, matchesProjectRepository, safeErrorMessage } from "@repo/core";
-import { routeServicesByChanges, type ChangedFilesResult } from "@repo/platform/engine/modules/git/changed-files";
+import { findActiveDeployment } from "@repo/platform/engine/lib/active-deployment";
+import { isRoutableService, routeProjectChanges } from "@repo/platform/engine/modules/deployments/service-changes";
+import { compareForRouting } from "@repo/platform/engine/modules/deployments/smart-route";
+import type { ChangedFilesResult } from "@repo/platform/engine/modules/git/changed-files";
 import { resolveProjectChangeImpact } from "@repo/platform/engine/modules/git/project-change-impact";
 import { webhookActorCtx } from "./webhook-shared";
 import { resolveOrgOwner } from "@repo/platform/engine/lib/org-actor";
@@ -89,31 +92,21 @@ async function deployProjectFromPush(
   // (forceAll / forceDeployNext / single-service projects with
   // no affected services) we just deploy everything.
   const services = await repos.service.listByProject(p.id).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "api/modules/git/webhook-push"); return []; });
-  const enabledServices = services.filter((s) => s.enabled);
-
-  // Treat compose- and monorepo-kind services as "real" routable
-  // services. Single-app projects use the shared path policy below.
-  const routableServices = enabledServices.filter(
-    (s) => s.kind === "compose" || s.kind === "monorepo",
-  );
+  const hasRoutableServices = services.some(isRoutableService);
 
   let serviceIds: string[] | undefined;
-  // Set only when serviceIds came from changed-path routing below. A routed
-  // image-only service (empty rootDirectory matches every push) must not be
-  // recreated when nothing about it changed (#2115).
-  let keepUnchangedTargets = false;
   let changeReason: string | undefined;
 
   const repository = gitRepository(actor, input.repository);
   const extracted = await input.changes(repository, {
-    isMonorepo: p.framework === "monorepo" || routableServices.length > 0,
+    isMonorepo: p.framework === "monorepo" || hasRoutableServices,
     monorepoSharedPaths: p.monorepoSharedPaths,
   });
 
   let forceAll = extracted.forceAll;
   let routingReason = extracted.reason;
-  const changedPathsTruncated = extracted.truncated ?? false;
-  const changedPaths = Array.from(extracted.files);
+  let changedPathsTruncated = extracted.truncated ?? false;
+  let changedPaths = Array.from(extracted.files);
   if (changedPathsTruncated) {
     // Full changed set unknown → deploy everything; under-deploy would ship stale code.
     forceAll = true;
@@ -138,32 +131,30 @@ async function deployProjectFromPush(
   if (!forceAll) {
     // Compare with the deployed release, not just this push's before SHA: a
     // previous failed deployment may contain app changes still waiting to ship.
-    const active = p.activeDeploymentId ? await repos.deployment.findById(p.activeDeploymentId) : null;
-    const compare = active?.projectId === p.id && active.commitSha && input.commitSha
-      ? await repository.compare(active.commitSha, input.commitSha)
-          .catch(error => { observeCaughtError(error, "api/modules/git/webhook-push"); return null; })
-      : null;
-    const impact = compare && !compare.truncated
-      ? await resolveProjectChangeImpact(actor, p, compare.files, input.commitSha)
-      : { affected: true, reason: active ? "unknown-deployed-diff" : "first-deployment" };
-    changeReason = impact.reason;
-    console.log(`[Git Webhook] project ${p.id}: ${impact.affected ? "deploying" : "skipping"} (${impact.reason}).`);
-    if (!impact.affected) return { skipped: true as const, projectId: p.id, reason: impact.reason };
-  }
+    const active = await findActiveDeployment(p);
+    const base = active?.commitSha;
+    const head = input.commitSha;
+    const files = base && head ? await compareForRouting(repository, base, head) : null;
+    if (files && base && head) {
+      changedPaths = files;
+      const impact = await resolveProjectChangeImpact(actor, p, changedPaths, head);
+      changeReason = impact.reason;
+      if (!impact.affected) return { skipped: true as const, projectId: p.id, reason: impact.reason };
 
-  if (!forceAll && routableServices.length > 0) {
-    const routed = routeServicesByChanges(routableServices, extracted.files);
-    if (routed.mode === "skip") {
-      // No services affected → skip the deploy entirely. (mode "all" can't
-      // occur here since routableServices.length > 0.)
-      console.log(
-        `[Git Webhook] ${input.repository.namespace}/${input.repository.name}#${input.branch} project ${p.id}: no services affected by ${extracted.files.size} changed file(s) — skipping deploy.`,
-      );
-      return { skipped: true as const, projectId: p.id };
-    }
-    if (routed.mode === "services") {
-      serviceIds = routed.serviceIds;
-      keepUnchangedTargets = true;
+      if (hasRoutableServices) {
+        const routed = await routeProjectChanges(p, services, repository, base, head, changedPaths);
+        if (routed.mode === "skip") return { skipped: true as const, projectId: p.id };
+        if (routed.mode === "services") {
+          serviceIds = routed.serviceIds;
+        } else {
+          forceAll = true;
+        }
+      }
+    } else {
+      // A push payload alone cannot describe every change since the live release.
+      changeReason = active ? "unknown-deployed-diff" : "first-deployment";
+      changedPathsTruncated = true;
+      forceAll = true;
     }
   }
 
@@ -187,7 +178,7 @@ async function deployProjectFromPush(
       commitMessage: input.commitMessage,
       trigger: "webhook",
       serviceIds,
-      keepUnchangedTargets: keepUnchangedTargets || undefined,
+      keepUnchangedTargets: serviceIds?.length ? true : undefined,
       actionEvent: input.actionEvent,
       forceAll,
       // Let the compose-drift reconciler skip its repo scan when this push

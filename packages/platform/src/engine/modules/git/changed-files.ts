@@ -1,4 +1,4 @@
-import { COMPOSE_FILES } from "@repo/core";
+import { COMPOSE_FILES, normalizeProjectRootDirectory } from "@repo/core";
 
 export interface ChangedFilesResult {
   files: Set<string>;
@@ -116,9 +116,8 @@ export function serviceMatchesChanges(
   rootDirectory: string | null | undefined,
   changedFiles: Iterable<string>,
 ): boolean {
-  const root = (rootDirectory ?? "").trim();
-  if (!root || root === ".") return true;
-  const normalized = root.replace(/^\/+/, "").replace(/\/+$/, "");
+  const normalized = normalizeProjectRootDirectory(rootDirectory ?? undefined);
+  if (!normalized) return true;
   const prefix = `${normalized}/`;
   for (const f of changedFiles) {
     if (f === normalized || f.startsWith(prefix)) return true;

@@ -1,80 +1,140 @@
-import { readFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import type { Service } from "@repo/db";
+import { routeProjectChanges } from "@repo/platform/engine/modules/deployments/service-changes";
 
-/**
- * #2115: a code-only push recreated unchanged image-only Compose services
- * (postgres down ~30s per push). Routing matches an empty `rootDirectory`
- * against every changed path, so the image-only service became an explicit
- * target — and explicit targets skip `isExternalUnchanged`, the carry check
- * that keeps it running on a full deploy.
- *
- * The fix is provenance, not routing: targets picked by changed-path routing
- * (push webhook, manual smart redeploy) are "probably affected", so the
- * deploy still runs the unchanged check for them. An explicit service
- * selection or a refresh keeps recreating, as before. Driving the full
- * webhook → queue → pipeline → deploy chain needs a runtime, a docker host
- * and a repo layer, so this pins the WIRING as a source contract — the same
- * approach `strict-service-scope.test.ts` takes for the neighbouring flag.
- */
-const src = (rel: string) => readFileSync(new URL(rel, import.meta.url), "utf8");
+const project = { composePath: null, rootDirectory: null, monorepoSharedPaths: null };
+const head = "b".repeat(40);
+const service = (name: string, fields: Partial<Service>) => ({
+  id: name,
+  name,
+  kind: "compose" as const,
+  enabled: true,
+  rootDirectory: null,
+  build: null,
+  dockerfile: null,
+  image: null,
+  ...fields,
+});
+const db = service("db", { image: "postgres:16" });
+const app = (name: string) => service(name, { build: ".", dockerfile: name + "/Dockerfile" });
+const dockerfile = (content: string) => ({ sha: head, content, size: content.length });
 
-const webhookPush = src("../../git/webhook-push.ts");
-const buildService = src(
-  "../../../../../../packages/platform/src/engine/modules/deployments/build.service.ts",
-);
-const buildConfig = src(
-  "../../../../../../packages/platform/src/engine/modules/deployments/build-config.ts",
-);
-const pipeline = src(
-  "../../../../../../packages/platform/src/engine/modules/deployments/compose/pipeline.ts",
-);
-const deployService = src(
-  "../../../../../../packages/platform/src/engine/modules/deployments/compose/deploy.service.ts",
-);
-
-describe("path-routed targets keep unchanged image-only services running (#2115)", () => {
-  it("the webhook marks only routed serviceIds, never a force-all deploy", () => {
-    expect(webhookPush).toContain("keepUnchangedTargets = true;");
-    expect(webhookPush).toContain(
-      "keepUnchangedTargets: keepUnchangedTargets || undefined,",
+describe("changed service targets (#2115)", () => {
+  it("uses the same Compose directory as the builder and keeps image checks in scope", async () => {
+    const file = vi.fn();
+    const route = await routeProjectChanges(
+      { ...project, composePath: "infra/stack.yml" },
+      [
+        service("web", { build: "../web" }),
+        service("api", { build: "./api" }),
+        service("disabled", { build: "../web", enabled: false }),
+        db,
+      ],
+      { file },
+      "base",
+      head,
+      ["web/home.html", "infra/api-v2/index.ts"],
     );
-    // The mark is set inside the routed-services branch, after routing ran.
-    const routedAt = webhookPush.indexOf('routed.mode === "services"');
-    const markedAt = webhookPush.indexOf("keepUnchangedTargets = true;");
-    expect(routedAt).toBeGreaterThan(-1);
-    expect(markedAt).toBeGreaterThan(routedAt);
+    expect(route).toMatchObject({ mode: "services", builds: ["web"], serviceIds: ["web", "db"] });
+    expect(file).not.toHaveBeenCalled();
   });
 
-  it("is persisted onto the snapshot, and only alongside a target subset", () => {
-    expect(buildService).toContain(
-      "if (opts.keepUnchangedTargets && opts.serviceIds && opts.serviceIds.length > 0)",
-    );
-    expect(buildService).toContain("meta = { ...meta, keepUnchangedTargets: true };");
-    // A reused/forwarded snapshot must not inherit another deploy's routing
-    // provenance, or an explicit redeploy would stop recreating.
-    expect(buildService).toContain(
-      "keepUnchangedTargets: _oldKeepUnchangedTargets,",
-    );
+  it("distinguishes a declared Compose directory from shared config and mounted files", async () => {
+    const services = [service("web", { build: "./web" }), service("api", { build: "./api" })];
+    const plan = (path: string) =>
+      routeProjectChanges(
+        { ...project, composePath: "deploy/" },
+        services,
+        { file: vi.fn() },
+        "base",
+        head,
+        [path],
+      );
+    expect(await plan("deploy/web/page.ts")).toMatchObject({ builds: ["web"] });
+    expect(await plan("deploy/compose.yaml")).toEqual({ mode: "all" });
+    services[1]!.volumes = ["./web:/data"];
+    expect(await plan("deploy/web/page.ts")).toEqual({ mode: "all" });
   });
 
-  it("the smart redeploy's own subset counts as routed; explicit picks do not", () => {
-    expect(buildService).toMatch(
-      /keepUnchangedTargets:\s*!data\.refresh &&\s*!reuse &&\s*\(data\.keepUnchangedTargets \|\|\s*\(data\.smartRoute && !data\.serviceIds\?\.length\)\)/,
-    );
+  it("ignores unrelated files even when the stack has an image-only database", async () => {
+    const services = [service("api", { kind: "monorepo", rootDirectory: "./apps/api/" }), db];
+    const route = (files: string[]) =>
+      routeProjectChanges(project, services, { file: vi.fn() }, "base", head, files);
+    expect(await route(["apps/api-docs/index.md"])).toEqual({ mode: "skip" });
+    expect(await route(["apps/api/index.ts"])).toMatchObject({ mode: "services", builds: ["api"] });
   });
 
-  it("reaches the compose deploy as keepUnchanged, scoped to targets", () => {
-    expect(buildConfig).toContain("keepUnchangedTargets?: boolean;");
-    expect(pipeline).toContain(
-      "keepUnchanged: !!targetServiceIds && !!snapshot.keepUnchangedTargets,",
+  it.each(["bun.lock", "infra/stack.yml", "packages/ui/button.ts", "apps/web/openship.json"])(
+    "retains full scope for shared configuration %s",
+    async (path) => {
+      expect(
+        await routeProjectChanges(
+          { ...project, composePath: "infra/stack.yml", monorepoSharedPaths: ["packages/**"] },
+          [app("web"), app("api"), db],
+          { file: vi.fn() },
+          "base",
+          head,
+          [path, "web/page.ts"],
+        ),
+      ).toEqual({ mode: "all" });
+    },
+  );
+
+  it.each([
+    ["apps/web/src/page.tsx", ["web"]],
+    ["apps/api/src/main.ts", ["api"]],
+    ["apps/web/package.json", ["web", "api"]],
+    ["packages/shared/file.ts", ["web", "api"]],
+    ["api/Dockerfile", ["api"]],
+    ["api/Dockerfile.dockerignore", ["api"]],
+  ])("checks shared-context Dockerfile inputs at the exact commit for %s", async (path, builds) => {
+    const file = vi.fn(async (path: string) =>
+      dockerfile(
+        [
+          "# syntax=docker/dockerfile:1",
+          "FROM node AS builder",
+          "COPY --parents apps/*/package.json packages/*/package.json ./",
+          "COPY packages/ ./packages/",
+          "COPY apps/" + path.split("/")[0] + "/ ./app/",
+          "RUN --mount=type=cache,target=/cache npm run build",
+          "FROM scratch",
+          "COPY --from=builder /app /app",
+        ].join("\n"),
+      ),
     );
+    const route = await routeProjectChanges(
+      project,
+      [app("web"), app("api"), db],
+      { file },
+      "base",
+      head,
+      [path],
+    );
+    expect(route).toMatchObject({ mode: "services", builds, serviceIds: [...builds, "db"] });
+    expect(file).toHaveBeenCalledWith("web/Dockerfile", head, expect.any(AbortSignal));
   });
 
-  it("lets the unchanged-external carry check run for routed targets", () => {
-    // The check itself is unchanged: image-only, row/env/image unchanged.
-    expect(deployService).toContain(
-      "if (opts?.targetServiceIds && !opts.keepUnchanged) return false;",
+  it.each([
+    "COPY . /app",
+    "COPY $APP /app",
+    "ADD ../files /app",
+    'COPY ["web", "/app"]',
+    "RUN --mount=type=bind,target=/src --mount=type=cache,target=/cache make",
+    "ONBUILD COPY . /",
+    "COPY web/? /app",
+    "RUN <<EOF",
+  ])("never guesses a subset for ambiguous or broad inputs (%s)", async (instruction) => {
+    const file = vi
+      .fn()
+      .mockResolvedValue(dockerfile("FROM scratch\nCOPY api/ /app\n" + instruction));
+    const route = await routeProjectChanges(
+      project,
+      [app("web"), app("api")],
+      { file },
+      "base",
+      head,
+      ["web/index.ts"],
     );
-    expect(deployService).toContain("if (svc.build || !svc.image) return false;");
+    expect(route).toMatchObject({ mode: "services", builds: ["web", "api"], revision: undefined });
   });
 });

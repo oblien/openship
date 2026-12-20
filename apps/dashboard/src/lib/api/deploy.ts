@@ -334,6 +334,7 @@ export const deployApi = {
     /** Smart per-service routing for a manual multi-service redeploy: rebuild
      *  only the services whose files changed since the active deployment. */
     smartRoute?: boolean;
+    updateRevision?: string;
     /** Refresh: re-apply the current env to the active deployment — no git
      *  pull, no rebuild. Recreates env-changed services from their existing
      *  images. */

@@ -52,6 +52,7 @@ import {
   type UpstreamDrift,
 } from "@repo/platform/engine/modules/projects/project-crud.service";
 import type { Project } from "@repo/db";
+import { resolveSmartRoute } from "@repo/platform/engine/modules/deployments/smart-route";
 
 const SHIPPED = "13140747f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6";
 const NEWER = "282619c7aabbccddeeff00112233445566778899".padEnd(40, "0");
@@ -100,6 +101,47 @@ beforeEach(() => {
 });
 
 describe("commit drift — the deployed side is live", () => {
+  it("previews the same scoped update it will admit, and fails closed if the live base or diff changes", async () => {
+    const project = gitProject({ framework: "docker-compose", composePath: "infra/compose.yaml" });
+    const active = { id: "dep_live", projectId: project.id, organizationId: project.organizationId, commitSha: SHIPPED };
+    deploymentRepo.findById.mockResolvedValue(active);
+    serviceRepo.listByProject.mockResolvedValue([
+      { id: "1", name: "web", enabled: true, kind: "compose", build: "../web" },
+      { id: "2", name: "api", enabled: true, kind: "compose", build: "../api" },
+      { id: "3", name: "db", enabled: true, kind: "compose", image: "postgres:16" },
+    ]);
+    const files = ["web/index.html", "web/index.html", "web/style.css"];
+    compareCommits.mockResolvedValue({ files, truncated: false });
+    const status = await evaluateDrift(project, commitUpstream(project, NEWER), {} as never, true);
+    expect(compareCommits).toHaveBeenCalledTimes(1);
+    if (!status.supported || status.mode !== "commit") throw new Error("Expected commit status");
+    expect(status.changes).toEqual({
+      scope: "services", fileCount: 2, builds: ["web"], updateRevision: expect.stringMatching(/^[a-f0-9]{64}$/),
+    });
+    const request = { smartRoute: true, commitSha: NEWER, updateRevision: status.changes!.updateRevision };
+    const trigger = () => resolveSmartRoute({} as never, project, request);
+    await expect(trigger()).resolves.toEqual({
+      forceAll: false, serviceIds: ["1", "3"], changedPaths: ["web/index.html", "web/style.css"],
+    });
+    expect(compareCommits).toHaveBeenLastCalledWith({}, "oblien", "openship", SHIPPED, NEWER);
+    deploymentRepo.findById.mockResolvedValueOnce({ ...active, commitSha: "e".repeat(40) });
+    await expect(trigger()).rejects.toMatchObject({ code: "UPDATE_SCOPE_CHANGED" });
+    deploymentRepo.findById.mockResolvedValueOnce({ ...active, organizationId: "another-org" });
+    await expect(trigger()).rejects.toMatchObject({ code: "UPDATE_SCOPE_CHANGED" });
+    compareCommits.mockResolvedValueOnce({ files: [...files, "api/service.ts"], truncated: false });
+    await expect(trigger()).rejects.toMatchObject({ code: "UPDATE_SCOPE_CHANGED" });
+    compareCommits.mockResolvedValue({ files, truncated: true });
+    await expect(trigger()).rejects.toMatchObject({ code: "UPDATE_SCOPE_CHANGED" });
+    const incomplete = await evaluateDrift(project, commitUpstream(project, NEWER), {} as never, true);
+    expect(incomplete).not.toHaveProperty("changes");
+    await expect(resolveSmartRoute({} as never, project, { smartRoute: true, commitSha: NEWER }))
+      .resolves.toMatchObject({ forceAll: true });
+    compareCommits.mockClear();
+    await expect(resolveSmartRoute({} as never, project, { forceAll: true, commitSha: NEWER }))
+      .resolves.toMatchObject({ forceAll: true });
+    expect(compareCommits).not.toHaveBeenCalled();
+  });
+
   it("ignores commits outside the project root (#637)", async () => {
     const p = gitProject({ rootDirectory: "services/backend" });
     deploymentRepo.findById.mockResolvedValue({ id: "dep_live", projectId: "proj_1", organizationId: "org_1", commitSha: SHIPPED });

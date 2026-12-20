@@ -19,7 +19,7 @@ import type {
   BuildConfig,
 } from "@repo/adapters";
 import { BuildLogger, DockerRuntime, CloudDockerRuntime, STATIC_RELEASE_BASE } from "@repo/adapters";
-import { composeBuildIssues, hasRelativeVolumeMounts, slugify, validateImageReference, type BaseImageReceipt, type ComposeAdvanced } from "@repo/core";
+import { hasRelativeVolumeMounts, slugify, validateImageReference, type BaseImageReceipt, type ComposeAdvanced } from "@repo/core";
 import { repos, type Deployment, type Project, type Service } from "@repo/db";
 
 import {
@@ -39,8 +39,7 @@ import {
   resolveSubAppRecipe,
   resolveSubAppImages,
 } from "../../../lib/deployable-service";
-import { parseDeclaredComposePath } from "./path";
-import { normalizeProjectRootDirectory } from "../../../lib/project-root-detector";
+import { composeBuildDirectory, resolveComposeBuildContext } from "./path";
 import {
   resolveComposeEnvironmentTemplates,
   resolveComposeInterpolation,
@@ -260,64 +259,6 @@ async function materializeInlineBuildContexts(buildable: Service[], inMemory = f
   }
 
   return { byServiceId, ...(inMemory ? { files } : {}), cleanup };
-}
-
-/**
- * Resolve a compose service's `build.context` to a path relative to the CLONE
- * ROOT, which is what BuildConfig.rootDirectory means.
- *
- * Compose resolves `build.context` relative to the compose FILE's directory, not
- * the repo root — so for a compose file at `deploy/docker-compose/`, `build: ./api`
- * means `deploy/docker-compose/api` and `build: ../../api` means `api`. Using the
- * raw value (as this did before) silently built the wrong directory for every
- * compose file that isn't at the repo root.
- *
- * `..` is resolved rather than rejected: pointing back at the repo root is normal
- * for a compose file kept in a `deploy/` subfolder. Escaping ABOVE the clone root
- * is refused. Falling back to another directory would silently build a different
- * artifact than the compose file requested.
- *
- * The directory half is normalized by the shared `normalizeProjectRootDirectory`
- * rather than a local regex pair, so a repo-relative directory means the same
- * thing here as everywhere else. That also makes the two halves symmetric — the
- * local version split the CONTEXT on `[\\/]` but the DIRECTORY on `/` only, so a
- * backslash or stray whitespace in the directory produced a literally broken path.
- */
-export function resolveComposeBuildContext(composeDirectory: string, context: string): string {
-  const invalid = composeBuildIssues(context)[0];
-  if (invalid) {
-    throw new Error(`Invalid Compose build context: ${invalid.reason}`);
-  }
-
-  // Already maps "." / "./" / "" → "", so no special-casing is needed below.
-  const normalizedDirectory = normalizeProjectRootDirectory(composeDirectory);
-  const segments = [...normalizedDirectory.split("/"), ...context.trim().split(/[\\/]/)].filter(
-    (segment) => segment.length > 0 && segment !== ".",
-  );
-
-  const resolved: string[] = [];
-  for (const segment of segments) {
-    if (segment !== "..") {
-      resolved.push(segment);
-      continue;
-    }
-    if (resolved.length === 0) {
-      throw new Error("Invalid Compose build context: path escapes the linked repository.");
-    }
-    resolved.pop();
-  }
-
-  return resolved.join("/");
-}
-
-/** A declared file or folder takes precedence, including an explicit repository root. */
-export function composeBuildDirectory(snapshot: {
-  rootDirectory?: string;
-  composePath?: string;
-}): string {
-  return snapshot.composePath?.trim()
-    ? parseDeclaredComposePath(snapshot.composePath).directory
-    : (snapshot.rootDirectory ?? "");
 }
 
 /**

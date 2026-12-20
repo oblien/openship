@@ -20,7 +20,7 @@ type CalloutTone = "warning" | "danger" | "info";
 interface WarningCalloutProps {
   /** Visual tone. Defaults to the amber "warning" treatment. */
   tone?: CalloutTone;
-  title: string;
+  title: React.ReactNode;
   /** Optional body copy under the title. */
   description?: React.ReactNode;
   /** Override the leading icon (defaults to AlertTriangle). */
