@@ -62,7 +62,11 @@ Receipts may include the message category and your metadata. Workspace billing a
 
 ### One-click unsubscribe
 
-Contact OpenShip support to request marketing access for your workspace. Once approved, use the Sending API for subscribers who opted in. Webmail, SMTP and ordinary API sends remain transactional. Keep list fields out of password resets, receipts and other transactional messages.
+Contact OpenShip support to request marketing access for your workspace. For opted-in subscribers,
+[Newsletters in webmail](/docs/guides/email-webmail/newsletters) manages groups, scheduling and
+personal unsubscribe links for you. If your app manages the list, use the Sending API as shown below.
+Ordinary webmail messages, SMTP and default API sends remain transactional. Keep list fields out
+of password resets, receipts and other transactional messages.
 
 Create a signed, opaque token for one subscriber and one list. In this example, `token` is URL-safe and your app serves both the one-click endpoint and the visible unsubscribe page.
 

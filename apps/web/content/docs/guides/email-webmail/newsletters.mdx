@@ -1,0 +1,69 @@
+---
+title: Email newsletters and campaigns
+description: Create subscriber groups in OpenShip Mail, import opted-in addresses, schedule a newsletter, and track or pause a campaign in the webmail queue.
+---
+
+Open **Newsletters** in the webmail sidebar of the mailbox you want to send from.
+Each campaign sends a separate email to each active subscriber in one group.
+Webmail includes a personal unsubscribe link and supports one-click unsubscribe.
+
+Use **Subscribers** to manage groups, **Campaigns** to write and schedule newsletters,
+and **Queue** to follow sends in progress.
+
+## What do I need to send a newsletter?
+
+You can create a group and save a draft before you have subscribers. Before you send or schedule
+a campaign, check these settings.
+
+- Enable mailbox sending for your domain under **Emails → Sending** in OpenShip. Webmail needs the OpenShip relay for newsletters.
+- Ask OpenShip support for marketing access for your workspace.
+- Make sure your public webmail address uses HTTPS on the standard port. Recipients need to be able to open their unsubscribe links.
+
+If your application manages its own subscriber list and unsubscribe endpoint, see
+[marketing email with the Sending API](/docs/api/mail#one-click-unsubscribe).
+
+## Create a group and import subscribers
+
+1. Choose **Create group** for your first list, or **Subscribers → New group** for another.
+2. Give the group a name subscribers will recognize, such as **Monthly product updates**. They see it in the email and when they unsubscribe.
+3. Choose **Add subscribers** and select the group. Paste email addresses only, separated by commas or new lines. If you have a CSV, copy the email column without the header or names.
+4. Confirm that everyone opted in to this group, then choose **Add subscribers**. Check the count added before you continue.
+
+You can import up to **1,000 subscribers at a time**. For larger audiences, repeat the import
+into the same group. You can send one campaign to the whole group. Webmail skips duplicate
+memberships and previous opt-outs.
+
+## Write, preview and schedule a campaign
+
+1. Choose **New campaign**, select the group, and enter a subject and message. Use **Add a button** for an optional link.
+2. Choose **Preview** to check the message. To finish later, choose **Save draft**. Open the draft under **Campaigns** and choose **Edit draft** to continue.
+3. Choose **Review send**. Check the sender, subject, group and active subscriber count. If membership changed since you opened the review, check the new audience before confirming.
+4. Choose **Send now → Send newsletter** to queue the campaign, or **Schedule**, enter a date and time in the local time zone shown, and choose **Schedule newsletter**.
+
+### Who receives a scheduled newsletter?
+
+Webmail records the active group members when you confirm the campaign. People who join later
+won’t receive that campaign. If someone unsubscribes before their message is submitted,
+webmail skips that pending send. Their other group memberships stay active.
+
+## Track campaign progress
+
+Future sends appear under **Campaigns**. When a campaign is due, it appears in **Queue**.
+Campaigns from the same mailbox take turns and share a limit of 24 recipients per minute.
+Your plan and workspace can impose lower [sending limits](/docs/api/mail#sending-limits).
+
+### Does 100% mean every email reached the inbox?
+
+No. Progress measures how much of the recipient list webmail has processed. Open the campaign
+and select **Analytics** to check individual results. **Submitted** means the sending service
+accepted the message for processing. If a submission is **Unconfirmed**, check the provider log
+before resending to avoid duplicates.
+
+## Pause, resume or cancel a campaign
+
+Open the campaign under **Campaigns**. Choose **Pause** to stop new submissions for a scheduled
+or sending campaign. To continue, choose **Resume**, review the pending recipients, and confirm
+when to send. If the sending allowance ran out, resolve the limit before resuming.
+
+Choose **Cancel campaign** to stop the remaining submissions permanently. Pausing or cancelling
+cannot recall messages already handed to the sending service.
