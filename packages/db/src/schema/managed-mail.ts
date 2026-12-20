@@ -139,6 +139,8 @@ export const managedMailAccount = pgTable("managed_mail_account", {
   namespace: text("namespace").notNull().unique(),
   namespaceReady: boolean("namespace_ready").notNull().default(false),
   sendingEnabled: boolean("sending_enabled").notNull().default(false),
+  // A completed setup never opts back in automatically. Live holds belong to the provider.
+  newsletterSetup: text("newsletter_setup", { enum: ["pending", "configured", "paused"] }).notNull().default("pending"),
   change: jsonb("subscription_change").$type<MailChangeIntent>(),
   sendingBaseline: jsonb("sending_baseline").$type<{ at: string; month: number; pending: number; day: number; pendingDay?: number; outstanding?: number }>(),
   checkout: jsonb("checkout").$type<{

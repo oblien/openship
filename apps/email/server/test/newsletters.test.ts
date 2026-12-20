@@ -301,7 +301,7 @@ test("checks for opt-outs during mailbox authentication and supports pause, resu
 
 test.each([
   ["mail_marketing_paused", "Check Emails → Sending"],
-  ["mail_marketing_disabled", "request access"],
+  ["mail_marketing_disabled", "Check your sending plan and verified domain"],
 ])("%s pauses the campaign for review without falling back to SMTP", async (code, guidance) => {
   const { send, details } = draft();
   send();

@@ -62,7 +62,9 @@ Receipts may include the message category and your metadata. Workspace billing a
 
 ### One-click unsubscribe
 
-Contact OpenShip support to request marketing access for your workspace. For opted-in subscribers,
+OpenShip Cloud enables newsletters automatically when an active sending plan has a verified domain ready to send through the OpenShip API. This includes mail bundled with compute, shared and dedicated mailboxes, and Sending API plans. Check **Emails → Sending → Workspace queue** for the newsletter limit. Existing workspaces are checked every 15 minutes.
+
+For opted-in subscribers,
 [Newsletters in webmail](/docs/guides/email-webmail/newsletters) manages groups, scheduling and
 personal unsubscribe links for you. If your app manages the list, use the Sending API as shown below.
 Ordinary webmail messages, SMTP and default API sends remain transactional. Keep list fields out
@@ -134,7 +136,7 @@ await client.mail.send({
 | 400 | `mail_invalid_attachment`, `mail_invalid_thread` | Check file metadata, Base64 content and Message-IDs |
 | 401 | `MAIL_KEY_REQUIRED` | The token isn't a send key |
 | 403 | `MAIL_KEY_SCOPE` | The key can't send, or `from` isn't at the key's domain |
-| 403 | `mail_marketing_disabled`, `mail_marketing_paused` | Contact support about marketing access. Never retry a campaign as transactional mail |
+| 403 | `mail_marketing_disabled`, `mail_marketing_paused` | Check the sending plan, domain readiness and workspace queue. Contact support if paused or still unavailable after setup. Never retry a campaign as transactional mail |
 | 403 | `mail_domain_unverified`, `mail_sender_unauthorized`, `mail_tenant_paused`, `mail_not_found` | Sending is unavailable for this domain |
 | 409 | `mail_idempotency_conflict` | The idempotency key was used for a different message |
 | 409 | `mail_direct_keys_active` | Switch to the OpenShip API relay and revoke direct provider keys and SMTP passwords before using attachments |
@@ -196,7 +198,7 @@ Paid Cloud compute includes shared email at no extra charge on one domain you ow
 
 The OpenShip API counts all To, Cc and Bcc recipients in a rolling 60-second window. All keys, mailboxes and domains using the same plan share this limit. The workspace also has a separate per-second limit. A temporary throttle returns HTTP 429 with `mail_throttled`. Wait for `Retry-After` and reuse the same payload and idempotency key. An exact retry within the window uses the same slot. A recipient pack increases the monthly allowance only.
 
-In webmail, all campaigns from a mailbox share a maximum of 24 recipients per minute. Newsletters also count toward the plan rate and the workspace's approved newsletter rate. Webmail automatically slows down when the API asks it to retry. When the sending allowance runs out, the campaign pauses for review.
+In webmail, all campaigns from a mailbox share a maximum of 24 recipients per minute. Newsletters also count toward the plan rate and the workspace newsletter rate, which starts at one recipient per second. Webmail automatically slows down when the API asks it to retry. When the sending allowance runs out, the campaign pauses for review.
 
 The tables show standard allowances. For a purchased or customized plan, check its current policy in **Emails → Sending** or with `GET /api/mail/sending/usage` for that service. Pending sends reserve capacity, accepted sends count toward usage, and released reservations free capacity. The daily window rolls forward as submissions age out. The monthly window resets on the first of the month at 00:00 UTC.
 

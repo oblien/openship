@@ -1,15 +1,18 @@
-import { enablePlanAccounting, publicReceipt, sendingLock, submitForPlan } from "./sending-quota";
+import { enablePlanAccounting, hasDirectSendingKeys, publicReceipt, sendingLock, submitForPlan } from "./sending-quota";
+import { mailMarketingPolicy, type SendingPolicy } from "./sending-policy";
+import { ensureMarketingWebhook } from "./marketing-subscription";
 import { env } from "../../config/env";
 import { createHash } from "node:crypto";
 import type { ExecutionContext } from "../../../context";
 import { assertOwner, getSendingDomain, mailKeyDomain, readyDomain } from "./sending-access";
 import { createMailSendToken } from "../tokens/token.service";
 import { dedicatedSendingOwner, sendingEntitlement, sendingOwner, type SendingOwner } from "./sending-owner";
-import { repos } from "@repo/db";
+import { repos, withAdvisoryLock } from "@repo/db";
 import { ensureReservedMailOrder, orderLock } from "./dedicated";
 import { mailEntitlementLimits, ensureMailAccount, mailEntitlement, sendingNamespace } from "./billing";
 import { AppError, isValidCustomHostname } from "@repo/core";
-import { OblienError } from "@repo/adapters";
+import { diagnostics } from "@repo/core/diagnostics";
+import { OblienError, type Oblien } from "@repo/adapters";
 import { getOblienClient } from "../../lib/oblien-client";
 import { OperationError } from "@repo/contracts";
 import type { MailSendRequest, ManagedTestEmailRequest, SendingIdentityKind } from "@repo/contracts/managed-mail";
@@ -21,7 +24,7 @@ export async function reconcileSending(org: string) {
     const account = await repos.managedMail.account(org);
     if (account?.sendingEnabled && !account.sendingBaseline && (await repos.managedMail.sendingServices(org)).length) {
       // Existing direct credentials keep the old aggregate until the installation switches to the API relay.
-      if (!(await listSendingKeys(account.namespace)).data.length) await enablePlanAccounting(org, account.namespace);
+      if (!await hasDirectSendingKeys(account.namespace)) await enablePlanAccounting(org, account.namespace);
     }
     return syncPolicy(org);
   });
@@ -45,18 +48,21 @@ async function syncPolicy(org: string) {
     return null;
   }
   const grant = { recipients: 0, dailyRecipients: 0, domains: 0, until: active[0]!.until };
+  const funded = new Set<string | null>();
   const now = new Date();
   for (const [index, entitlement] of grants.entries()) {
     if (!entitlement) continue;
     const limits = mailEntitlementLimits(entitlement);
-    grant.recipients += limits.recipients + await repos.managedMail.packAllowance(org, index ? owners[index - 1]!.id : undefined, now);
+    const serviceId = index ? owners[index - 1]!.id : undefined;
+    funded.add(serviceId ?? null);
+    grant.recipients += limits.recipients + await repos.managedMail.packAllowance(org, serviceId, now);
     grant.dailyRecipients += limits.dailyRecipients;
     grant.domains += limits.domains;
     // Each plan is checked on submission. The provider tenant remains available through the last funded plan.
     if (entitlement.until > grant.until) grant.until = entitlement.until;
   }
   const namespace = sendingNamespace(org);
-  await ensureMailAccount(org);
+  const mailAccount = await ensureMailAccount(org);
   const client = getOblienClient();
   const mail = client.mail;
   const tenant = await mail.tenants.ensure(namespace);
@@ -66,7 +72,7 @@ async function syncPolicy(org: string) {
     if (data.slug !== namespace || !data.id || data.id !== tenant.namespace)
       throw new AppError("Unexpected mail namespace.", 502);
   }
-  const current = await mail.tenants.getPolicy(namespace);
+  let current = await mail.tenants.getPolicy(namespace);
   const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
   const next = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1));
   const periodEnd = new Date(Math.min(next.getTime(), grant.until.getTime()));
@@ -89,14 +95,53 @@ async function syncPolicy(org: string) {
     Date.parse(current.periodStart ?? "") !== start.getTime() ||
     Date.parse(current.periodEnd ?? "") !== periodEnd.getTime()
   )
-    await mail.tenants.updatePolicy(namespace, { ...policy, revision: current.revision });
+    current = await mail.tenants.updatePolicy(namespace, {
+      ...policy, revision: current.revision,
+      ...(current.marketing && { marketing: current.marketing }),
+    });
   if (tenant.holds.includes("billing") && tenant.reason === "Openship Mail subscription expired")
     await mail.tenants.resume(namespace, {
       hold: "billing",
       reason: "Openship Mail subscription active",
     });
   await repos.managedMail.updateAccount(org, { sendingEnabled: true });
+  if (mailAccount.newsletterSetup !== "configured" && current) {
+    try {
+      await reconcileNewsletters(org, mailAccount.newsletterSetup, tenant, current, funded);
+    } catch (error) {
+      // The normal renewal sweep retries setup. A webhook outage must not break ordinary mail.
+      diagnostics.warn("managed-mail", "Newsletter setup will retry.", { namespace }, error);
+    }
+  }
   return namespace;
+}
+
+type MailTenant = Awaited<ReturnType<Oblien["mail"]["tenants"]["ensure"]>>;
+
+/** Called under sendingLock after namespace ownership and paid allowances have been checked. */
+async function reconcileNewsletters(
+  org: string, setup: "paused" | "pending", tenant: MailTenant, policy: SendingPolicy,
+  funded: ReadonlySet<string | null>,
+) {
+  const mail = getOblienClient().mail;
+  const marketing = policy.marketing;
+  if (!marketing) return;
+  if (setup === "paused") {
+    if (!marketing.paused) await mailMarketingPolicy(mail.tenants, org, { action: "pause" }, policy);
+    return;
+  }
+  // Adopt existing custom rates and explicit pauses without changing them.
+  if (marketing.maxPerSecond === 0 && marketing.paused) {
+    if (tenant.state !== "active" || !tenant.capabilities.send || tenant.holds.length || tenant.marketingHold !== null)
+      return;
+    const namespace = sendingNamespace(org);
+    if (!await hasReadySender(org, funded) || await hasDirectSendingKeys(namespace)) return;
+    await mailMarketingPolicy(mail.tenants, org, {
+      action: "enable", rate: 1,
+      subscribe: ns => ensureMarketingWebhook(ns, repos.managedMail, withAdvisoryLock, "automatic"),
+    }, policy);
+  }
+  await repos.managedMail.updateAccount(org, { newsletterSetup: "configured" });
 }
 
 export async function activateSending(owner: SendingOwner) {
@@ -189,19 +234,46 @@ export function listSendingDomains(namespace: string) {
   );
 }
 
-export async function ownedSendingDomains(owner: SendingOwner) {
-  const [page, bindings] = await Promise.all([listSendingDomains(owner.namespace), repos.managedMail.senderBindings(owner.org)]);
+async function sendingDomainsForServices(org: string, services: ReadonlySet<string | null>) {
+  const [page, bindings] = await Promise.all([listSendingDomains(sendingNamespace(org)), repos.managedMail.senderBindings(org)]);
   const byName = new Map(bindings.map(row => [row.domain, row]));
   return { ...page, data: page.data.filter(domain => {
     const binding = byName.get(domain.domain);
     return !binding?.released && (!binding?.providerId || binding.providerId === domain.id) &&
-      (binding?.serviceId ?? null) === (owner.serviceId ?? null);
+      services.has(binding?.serviceId ?? null);
   }) };
+}
+
+export function ownedSendingDomains(owner: SendingOwner) {
+  return sendingDomainsForServices(owner.org, new Set([owner.serviceId ?? null]));
+}
+
+async function hasReadySender(org: string, funded: ReadonlySet<string | null>) {
+  const { data } = await sendingDomainsForServices(org, funded);
+  for (const entry of data) {
+    if (entry.ownership !== "verified" || entry.disabled) continue;
+    // The summary proves ownership only. DKIM and the return path must also be ready.
+    const domain = await getOblienClient().mail.domains.get(sendingNamespace(org), entry.id);
+    if (domain.id === entry.id && domain.domain === entry.domain && domain.ownership === "verified" && domain.state === "ready")
+      return true;
+  }
+  return false;
 }
 
 export async function verifySendingDomain(owner: SendingOwner, id: string) {
   await getSendingDomain(owner, id);
-  return getOblienClient().mail.domains.verify(owner.namespace, id);
+  const result = await getOblienClient().mail.domains.verify(owner.namespace, id);
+  if (result.ownership === "verified") await onSenderVerified(owner.org);
+  return result;
+}
+
+async function onSenderVerified(org: string) {
+  try {
+    const account = await repos.managedMail.account(org);
+    if (account?.sendingEnabled && account.newsletterSetup === "pending") await reconcileSending(org);
+  } catch (error) {
+    diagnostics.warn("managed-mail", "Newsletter setup after domain verification will retry.", { namespace: sendingNamespace(org) }, error);
+  }
 }
 
 export function listSendingKeys(namespace: string) {
@@ -258,10 +330,12 @@ export async function verifySenderOwnership(owner: SendingOwner, id: string, dom
     if (!claim) throw new AppError("Sender domain not found.", 404);
     return claim.ownership;
   }
-  if (await ownership() === "verified") return;
-  await getOblienClient().mail.domains.verify(namespace, id);
-  if (await ownership() !== "verified")
-    throw new AppError("The sending provider has not confirmed domain ownership yet. If you have published the TXT record shown here, leave it in place and try again.", 409, "MAIL_DNS_PROOF_REQUIRED");
+  if (await ownership() !== "verified") {
+    await getOblienClient().mail.domains.verify(namespace, id);
+    if (await ownership() !== "verified")
+      throw new AppError("The sending provider has not confirmed domain ownership yet. If you have published the TXT record shown here, leave it in place and try again.", 409, "MAIL_DNS_PROOF_REQUIRED");
+  }
+  await onSenderVerified(owner.org);
 }
 
 export async function verifiedSendingKey(ctx: ExecutionContext, id: string, owner: SendingOwner) {
