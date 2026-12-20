@@ -2,6 +2,7 @@ import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics"
 import {
   AppError,
   PRICING,
+  managementPricing,
   PLAN_IDS,
   planLimits,
   planLimitsSchema,
@@ -230,7 +231,7 @@ export function presentCloudPlans(requestedLocale?: string, capacityCatalog?: Ob
   });
   return {
     provider: "oblien",
-    management: PRICING.management,
+    management: managementPricing(annualEnabled),
     mail: resolveMailPricing(locale),
     locale,
     annual: { enabled: annualEnabled, monthsFree: PRICING.annual.monthsFree },

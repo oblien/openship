@@ -6,9 +6,15 @@ import type { ResourceOperationSchema } from "./resource-operations";
 export const ManagementPlanSchema = Type.Union([Type.Literal("basic"), Type.Literal("priority")]);
 export type ManagementPlanId = Static<typeof ManagementPlanSchema>;
 
+const interval = Type.Union([Type.Literal("monthly"), Type.Literal("annual")]);
 export const ManagementPricingSchema = Type.Object({
   version: Type.Integer(),
   monthlyCents: Type.Integer(),
+  annual: Type.Optional(Type.Object({
+    basicCents: Type.Integer({ minimum: 100 }),
+    priorityCents: Type.Integer({ minimum: 100 }),
+    extraServerCents: Type.Integer({ minimum: 100 }),
+  })),
   priorityMonthlyCents: Type.Optional(Type.Integer()),
   includedServers: Type.Integer(),
   priorityIncludedServers: Type.Optional(Type.Integer()),
@@ -27,11 +33,13 @@ export const ManagementStateSchema = Type.Object({
   serverLimit: Type.Integer(),
   connectedServers: Type.Integer(),
   pendingCheckout: Type.Boolean(),
+  pendingInterval: Type.Optional(interval),
   subscription: Type.Union([
     Type.Object({
       plan: Type.Optional(ManagementPlanSchema),
       servers: Type.Integer(),
       baseIncluded: Type.Boolean(),
+      interval: Type.Optional(interval),
       priceCents: Type.Integer(),
       periodEnd: nullableString,
       cancelAtPeriodEnd: Type.Boolean(),
@@ -51,6 +59,7 @@ export const ManagementPurchaseSchema = Type.Object(
       maximum: PRICING.management.maxServers,
     }),
     returnMode: Type.Optional(CheckoutReturnModeSchema),
+    interval: Type.Optional(interval),
     plan: Type.Optional(ManagementPlanSchema),
     idempotencyKey: Type.String({ minLength: 16, maxLength: 128, pattern: "^[a-zA-Z0-9_-]+$" }),
   },
@@ -61,6 +70,8 @@ export const ManagementPurchaseResultSchema = Type.Object({
   url: nullableString,
   quoteId: nullableString,
   amountDueNow: Type.Union([Type.Integer(), Type.Null()]),
+  interval: Type.Optional(interval),
+  priceCents: Type.Optional(Type.Integer()),
   monthlyCents: Type.Integer(),
   effectiveAt: nullableString,
 });

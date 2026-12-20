@@ -4,6 +4,7 @@
     "description": "用一个开源平台将应用和数据库部署到 AWS、Azure、Google Cloud、Cloudflare、OpenShip Cloud 或自己的服务器。"
   },
   "Copy": {
+    "madbhmw": "按年付费时，Basic 每年 {basic}，Priority 每年 {priority}，每台额外服务器每年 {extra}。",
     "m1paqwuw": "我能获得独享的虚拟机吗？",
     "m1eijuro": "可以。每个新订阅的 Compute 套餐都为你的 Cloud Space 提供一台专属虚拟机。你的应用和构建任务共享这台虚拟机的内存、磁盘和 vCPU。物理 CPU 核心可能与其他客户共享。",
     "mvzvwq4": "当你请求帮助或同意排查时，支持团队可以查看部署详情和已移除敏感信息的错误报告。提供支持时，我们不会浏览你的代码、数据库、文件或密钥等敏感内容。",

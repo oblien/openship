@@ -16,17 +16,23 @@ payment settlement, resource admission, metering and paid coverage.
 
 Annual is charged in full upfront. The dashboard and website display the full annual
 price per year with the free-month savings below; the selected interval is sent through checkout.
-Manage remains monthly, separately from Cloud compute. Annual purchases require
+Annual purchases for both Compute and Manage require
 Oblien's `resellerSubscriptionIntervals` capability to include `yearly`.
 
 New compute subscriptions start at Hobby. Existing subscriptions, including $5 Hobby and v12 monthly offers, keep
 their saved price and capacity through renewal; catalog changes do not migrate
-them. OpenShip Manage Basic covers three customer-owned servers for $5/month with
-email support. Priority covers five servers for $10/month with priority support.
-Additional servers cost $3/month each. Neither plan includes Cloud compute. Paid Cloud
-includes Basic. Priority adds $5/month. New Manage v2 contracts bind
-the support plan, fee and server allowance together. Saved v1 and v2 contracts keep
-their original price and allowance. A support selection never proves paid entitlement.
+them.
+
+OpenShip Manage Basic covers three customer-owned servers with email support for
+$5/month or $50/year. Priority covers five with priority support for $10/month or
+$100/year. Each extra server costs $3/month or $30/year. Manage prices use the
+catalog's `annual.monthsFree` discount. Paid Cloud includes Basic, so Priority
+adds $5/month or $50/year. Manage does not include compute.
+
+Manage contracts bind the plan, price and allowance together. Annual contracts
+(v3) store the full prepaid amount for each component. Existing monthly contracts
+(v1 and v2) keep their saved price and allowance. Plan and server changes keep the
+subscription's billing interval. A support selection never proves paid entitlement.
 
 Each subscription covers its server's CPU, RAM and storage for the full paid
 period, without a second compute-credit allowance. CPU is shared vCPU, not a

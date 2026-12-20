@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { managementIncludedServers } from "@repo/core";
+import { annualSavingsPercent, managementIncludedServers } from "@repo/core";
 import { Icon } from "@repo/ui/icons";
 import { FeatureIllustration } from "@repo/ui/illustrations";
 import { Link } from "@/i18n/Link";
@@ -7,29 +7,35 @@ import { useCopy } from "@/i18n/use-copy";
 import { managePlanHref } from "@/lib/cloud-links";
 import { formatPlanCount, money, type CloudPricing } from "@/lib/pricing";
 import { SELF_HOST_CTA_HREF } from "@/lib/self-host-link";
+import { ManageBilling } from "./CloudBilling";
 import { PlanCard, PlanFacts } from "./plan-card";
 
 type ManagementPricing = NonNullable<CloudPricing["management"]>;
 
-function ManagementCards({ management }: { management: ManagementPricing }) {
+function ManagementCards({ management, annual }: {
+  management: ManagementPricing;
+  annual?: ManagementPricing["annual"];
+}) {
   const copy = useCopy();
   const plans = [
     {
       id: "basic",
       name: copy("Basic"),
-      price: management.monthlyCents,
+      price: annual?.basicCents ?? management.monthlyCents,
       support: "Email support",
     },
     {
       id: "priority",
       name: copy("Priority"),
-      price: management.priorityMonthlyCents,
+      price: annual?.priorityCents ?? management.priorityMonthlyCents,
       support: "Priority support",
     },
   ] as const;
   const additionalServer = {
     label: "Additional server",
-    value: copy("{amount}/month", { amount: money(management.extraServerMonthlyCents) }),
+    value: annual
+      ? money(annual.extraServerCents) + copy("/year")
+      : copy("{amount}/month", { amount: money(management.extraServerMonthlyCents) }),
   };
 
   return (
@@ -40,9 +46,11 @@ function ManagementCards({ management }: { management: ManagementPricing }) {
             key={plan.id}
             name={plan.name}
             amount={money(plan.price)}
-            per="/ month"
-            billingNote="Per workspace · Billed monthly"
-            href={managePlanHref(plan.id)}
+            per={annual ? "/year" : "/ month"}
+            billingNote={annual
+              ? copy("{price}/mo, billed yearly", { price: money(Math.round(plan.price / 12)) })
+              : "Per workspace · Billed monthly"}
+            href={managePlanHref(plan.id, annual ? "annual" : "monthly")}
             cta={copy("Choose {name}", { name: plan.name })}
             support={plan.support}
           >
@@ -104,6 +112,7 @@ export function ManagementPlans({
   faq: ReactNode;
 }) {
   const copy = useCopy();
+  const discount = annualSavingsPercent(management?.monthlyCents, management?.annual?.basicCents);
   return (
     <section
       id="manage-plans"
@@ -118,7 +127,11 @@ export function ManagementPlans({
           {copy("We host the dashboard and deploy over SSH. Point your domain at your VPS and visitors connect directly.")}
         </p>
         {management ? (
-          <ManagementCards management={management} />
+          <ManageBilling
+            monthly={<ManagementCards management={management} />}
+            annual={management.annual && <ManagementCards management={management} annual={management.annual} />}
+            annualBadge={discount ? copy("Save {percent}%", { percent: discount }) : null}
+          />
         ) : (
           <div className="pp-unavailable" role="status">
             <h3>{copy("Management pricing is temporarily unavailable.")}</h3>

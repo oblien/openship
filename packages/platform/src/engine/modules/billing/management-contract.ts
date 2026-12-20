@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import type { ManagementPlanId } from "@repo/contracts";
-import { AppError, managementIncludedServers, PRICING } from "@repo/core";
+import { AppError, managementAnnualPrices, managementIncludedServers, PRICING } from "@repo/core";
 import type {
   OblienEntitlement,
   OblienOffer,
@@ -13,22 +13,31 @@ const termFields = {
   includedServers: z.number().int().min(1).max(100),
   baseIncluded: z.boolean(),
   basePriceCents: z.number().int().nonnegative(),
-  extraServerMonthlyCents: z.number().int().positive(),
 };
+const monthlyFields = { ...termFields, extraServerMonthlyCents: z.number().int().positive() };
+const plan = z.enum(["basic", "priority"]);
 export const managementTermsSchema = z.discriminatedUnion("version", [
-  z.object({ version: z.literal(1), ...termFields }).strict(),
-  z.object({ version: z.literal(2), ...termFields,
-    plan: z.enum(["basic", "priority"]), supportMonthlyCents: z.number().int().nonnegative(),
+  z.object({ version: z.literal(1), ...monthlyFields }).strict(),
+  z.object({ version: z.literal(2), ...monthlyFields,
+    plan, supportMonthlyCents: z.number().int().nonnegative(),
+  }).strict(),
+  // v1/v2 always renew monthly. v3 pins the full prepaid year independently of future discounts.
+  z.object({ version: z.literal(3), ...termFields, plan, interval: z.literal("annual"),
+    supportCents: z.number().int().nonnegative(), extraServerCents: z.number().int().positive(),
   }).strict(),
 ]).refine(terms => terms.servers >= terms.includedServers && (!terms.baseIncluded || terms.basePriceCents === 0) &&
-  (terms.version === 1 || (terms.plan === "basic" ? terms.supportMonthlyCents === 0 : terms.supportMonthlyCents > 0)));
+  (terms.version === 1 || (terms.plan === "basic") === (supportPrice(terms) === 0)));
+
+function supportPrice(terms: { supportCents: number } | { supportMonthlyCents: number }) {
+  return "supportCents" in terms ? terms.supportCents : terms.supportMonthlyCents;
+}
 type Terms = z.infer<typeof managementTermsSchema>;
 export const managementPlan = (terms: Terms): ManagementPlanId => terms.version === 1 ? "basic" : terms.plan;
 const reference = (terms: Terms) =>
   `openship:manage:v${terms.version}:${createHash("sha256").update(JSON.stringify(terms)).digest("hex").slice(0, 24)}`;
 const price = (terms: Terms) =>
-  terms.basePriceCents + (terms.version === 2 ? terms.supportMonthlyCents : 0) +
-  (terms.servers - terms.includedServers) * terms.extraServerMonthlyCents;
+  terms.basePriceCents + (terms.version === 1 ? 0 : supportPrice(terms)) +
+  (terms.servers - terms.includedServers) * (terms.version === 3 ? terms.extraServerCents : terms.extraServerMonthlyCents);
 const mismatch = () =>
   new AppError(
     "The management subscription does not match this organization",
@@ -53,6 +62,7 @@ export function managementOffer(
   servers: number,
   cloudIncluded: boolean,
   plan: ManagementPlanId = "basic",
+  interval: "monthly" | "annual" = "monthly",
 ) {
   const catalog = PRICING.management;
   const includedServers = managementIncludedServers(catalog, plan);
@@ -66,7 +76,14 @@ export function managementOffer(
       400,
       "MANAGEMENT_SERVER_COUNT_INVALID",
     );
-  const terms = managementTermsSchema.parse({
+  const annual = managementAnnualPrices();
+  const terms = managementTermsSchema.parse(interval === "annual" ? {
+    version: 3, interval, plan, servers, includedServers,
+    baseIncluded: cloudIncluded,
+    basePriceCents: cloudIncluded ? 0 : annual.basicCents,
+    supportCents: plan === "priority" ? annual.priorityCents - annual.basicCents : 0,
+    extraServerCents: annual.extraServerCents,
+  } : {
     version: catalog.version,
     plan,
     supportMonthlyCents: plan === "priority" ? catalog.priorityMonthlyCents - catalog.monthlyCents : 0,
@@ -122,7 +139,7 @@ export function managementTerms(
     metadata?.openship_product !== "manage" ||
     metadata.openship_organization !== organizationId ||
     metadata.openship_namespace !== namespace ||
-    subscription.billingInterval !== "monthly" ||
+    subscription.billingInterval !== (terms.version === 3 ? "yearly" : "monthly") ||
     subscription.offer?.billingMode !== "service" ||
     subscription.offer.reference !== reference(terms) ||
     subscription.offer.unitAmount !== price(terms) ||
@@ -143,6 +160,7 @@ export function managementSubscription(
         plan: managementPlan(terms),
         servers: terms.servers,
         baseIncluded: terms.baseIncluded,
+        interval: terms.version === 3 ? terms.interval : ("monthly" as const),
         priceCents: subscription.offer!.unitAmount,
         periodEnd: subscription.periodEnd,
         cancelAtPeriodEnd: subscription.cancelAtPeriodEnd,

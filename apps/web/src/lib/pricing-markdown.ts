@@ -55,6 +55,9 @@ export function pricingMarkdown(pricing: CloudPricing, copy: Copy): string {
         management.priorityMonthlyCents != null
           ? `- Manage Priority costs ${money(management.priorityMonthlyCents)}/month per workspace, including ${managementIncludedServers(management, "priority")} servers and priority support.`
           : null,
+        management.annual
+          ? `- Billed yearly per workspace: Basic ${money(management.annual.basicCents)}, Priority ${money(management.annual.priorityCents)}, each extra server ${money(management.annual.extraServerCents)}.`
+          : null,
         "- You supply the servers, compute and storage.",
         `- ${money(management.extraServerMonthlyCents)}/month for each additional server.`,
         management.includedWithCloud

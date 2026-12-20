@@ -26,11 +26,13 @@ const h = vi.hoisted(() => ({
     getCheckout: vi.fn(),
     cancelCheckout: vi.fn(),
     getCatalog: vi.fn(),
+    getCapacityCatalog: vi.fn(),
     getSubscription: vi.fn(),
     getEntitlement: vi.fn(),
     previewPlanChange: vi.fn(),
     changePlan: vi.fn(),
     cancelSubscription: vi.fn(),
+    resumeSubscription: vi.fn(),
   },
 }));
 vi.mock("@repo/platform/engine/config/env", async (original) => {
@@ -72,6 +74,8 @@ import {
   getManagement,
   purchaseManagement,
   cancelManagementCheckout,
+  cancelManagementSubscription,
+  resumeManagementSubscription,
   assertManagementAccess,
   syncManagementBilling,
   managementNamespace,
@@ -89,15 +93,15 @@ async function fixture() {
     });
   return { organizationId, userId: "owner", role: "owner" } as ExecutionContext;
 }
-async function paidSubscription(ctx: ExecutionContext, servers = 3, included = false, plan: ManagementPlanId = "basic") {
+async function paidSubscription(ctx: ExecutionContext, servers = 3, included = false, plan: ManagementPlanId = "basic", interval: "monthly" | "annual" = "monthly") {
   const namespace = managementNamespace(ctx.organizationId);
   await repos.managementBilling.ensure(ctx.organizationId, namespace);
   await repos.managementBilling.update(ctx.organizationId, { namespaceReady: true });
   const sub: NonNullable<OblienSubscription> = {
-    ...managementOffer(ctx.organizationId, namespace, servers, included, plan),
+    ...managementOffer(ctx.organizationId, namespace, servers, included, plan, interval),
     tierId: "reseller",
     status: "active",
-    billingInterval: "monthly",
+    billingInterval: interval === "annual" ? "yearly" : "monthly",
     cancelAtPeriodEnd: false,
     periodStart: new Date(Date.now() - 86400000).toISOString(),
     periodEnd: new Date(Date.now() + 86400000).toISOString(),
@@ -119,6 +123,7 @@ beforeEach(() => {
   h.checkouts.clear();
   h.subscriptions.clear();
   h.prepare.mockResolvedValue({});
+  h.provider.getCapacityCatalog.mockResolvedValue({ resellerSubscriptionIntervals: ["monthly", "yearly"] });
   h.provider.getCatalog.mockImplementation(async () => ({
     reseller: { serviceOffers: h.supported },
   }));
@@ -197,6 +202,99 @@ describe("hosted management lifecycle with real persistence and locks", () => {
       `compute-${other.organizationId}`,
       managementNamespace(ctx.organizationId),
     ].sort());
+  });
+
+  it("recovers the same yearly checkout and only activates a verified payment", async () => {
+    const ctx = await fixture();
+    const input = { servers: 3, interval: "annual" as const, idempotencyKey: "yearly-manage-checkout" };
+    const state = await getManagement(ctx);
+    expect(state.pricing.annual).toEqual({ basicCents: 5000, priorityCents: 10000, extraServerCents: 3000 });
+    h.lostResponse = true;
+    await expect(purchaseManagement(ctx, input)).rejects.toThrow(/lost/);
+    expect(await getManagement(ctx)).toMatchObject({ active: false, pendingInterval: "annual" });
+    expect(await purchaseManagement(ctx, input)).toMatchObject({ kind: "checkout", interval: "annual", priceCents: 5000 });
+    expect(h.checkouts.size).toBe(1);
+    const checkout = [...h.checkouts.values()][0]!;
+    expect(checkout.request).toMatchObject({ billingInterval: "yearly", offer: { unitAmount: 5000, credits: 0 } });
+    await expect(purchaseManagement(ctx, { ...input, interval: "monthly" })).rejects.toMatchObject({
+      code: "MANAGEMENT_CHECKOUT_PENDING",
+    });
+    checkout.fulfilled = true;
+    await paidSubscription(ctx, 3, false, "basic", "annual");
+    expect(await getManagement(ctx)).toMatchObject({
+      active: true, pendingCheckout: false, subscription: { priceCents: 5000, interval: "annual" },
+    });
+  });
+
+  it("keeps paid yearly coverage and the same price when stopping and resuming renewal", async () => {
+    const ctx = await fixture();
+    const sub = await paidSubscription(ctx, 4, false, "basic", "annual");
+    h.provider.resumeSubscription.mockImplementationOnce(async (ns) => {
+      const saved = h.subscriptions.get(ns)!;
+      saved.cancelAtPeriodEnd = false;
+      return { subscription: saved };
+    });
+    const terms = { priceCents: 8000, interval: "annual", periodEnd: sub.periodEnd };
+    expect(await cancelManagementSubscription(ctx)).toMatchObject({
+      active: true, serverLimit: 4, subscription: { ...terms, cancelAtPeriodEnd: true },
+    });
+    expect(await resumeManagementSubscription(ctx)).toMatchObject({
+      active: true, serverLimit: 4, subscription: { ...terms, cancelAtPeriodEnd: false },
+    });
+    expect(h.checkouts.size).toBe(0);
+  });
+
+  it("keeps monthly pricing and saved access when the yearly catalog is unreachable", async () => {
+    const ctx = await fixture();
+    await paidSubscription(ctx);
+    h.provider.getCapacityCatalog.mockRejectedValueOnce(new Error("Catalog unavailable"));
+    const state = await getManagement(ctx);
+    expect(state.active).toBe(true);
+    expect(state.pricing.annual).toBeUndefined();
+    expect(state.subscription).toMatchObject({ interval: "monthly", priceCents: 500 });
+  });
+
+  it("does not create an annual checkout against a monthly-only catalog", async () => {
+    const ctx = await fixture();
+    h.provider.getCapacityCatalog.mockResolvedValue({ resellerSubscriptionIntervals: ["monthly"] });
+    expect((await getManagement(ctx)).pricing.annual).toBeUndefined();
+    const input = { servers: 3, idempotencyKey: "manage-old-catalog" };
+    await expect(purchaseManagement(ctx, { ...input, interval: "annual" }))
+      .rejects.toMatchObject({ code: "MANAGEMENT_ANNUAL_UNAVAILABLE" });
+    expect(h.provider.createCheckout).not.toHaveBeenCalled();
+    expect(await purchaseManagement(ctx, input)).toMatchObject({ interval: "monthly", priceCents: 500 });
+  });
+
+  it("keeps changes on the saved year even if a client omits the interval", async () => {
+    const ctx = await fixture();
+    await paidSubscription(ctx, 3, false, "basic", "annual");
+    const input = { servers: 6, plan: "priority" as const, idempotencyKey: "manage-yearly-upgrade" };
+    await expect(purchaseManagement(ctx, { ...input, interval: "monthly" }))
+      .rejects.toMatchObject({ code: "MANAGEMENT_INTERVAL_MISMATCH" });
+    h.provider.previewPlanChange.mockImplementation(async (_ns, request) => ({
+      quote: { id: "annual_quote", next: request.offer, amountDueNow: 2345, effectiveAt: new Date().toISOString() },
+    }));
+    h.provider.changePlan.mockResolvedValue({ change: { id: "annual_change" } });
+    expect(await purchaseManagement(ctx, input)).toMatchObject({
+      interval: "annual", priceCents: 13000, amountDueNow: 2345, quoteId: "annual_quote",
+    });
+    expect(h.provider.previewPlanChange.mock.calls[0]![1].billingInterval).toBe("yearly");
+    await confirmManagementChange(ctx, { quoteId: "annual_quote" });
+    expect(h.provider.changePlan).toHaveBeenCalledTimes(1);
+  });
+
+  it("preserves the annual fee for extras when Compute takes over the base at renewal", async () => {
+    const ctx = await fixture();
+    const sub = await paidSubscription(ctx, 4, false, "basic", "annual");
+    h.covered = true;
+    h.provider.previewPlanChange.mockImplementation(async (_ns, request) => ({
+      quote: { id: "annual_benefit", next: request.offer, amountDueNow: 0, effectiveAt: sub.periodEnd },
+    }));
+    await syncManagementBilling(ctx.organizationId);
+    expect(h.provider.previewPlanChange.mock.calls[0]![1]).toMatchObject({
+      billingInterval: "yearly", offer: { unitAmount: 3000 },
+    });
+    expect(h.provider.changePlan).toHaveBeenCalledTimes(1);
   });
 
   it("binds the selected support plan to checkout, retry, payment and tenant ownership", async () => {

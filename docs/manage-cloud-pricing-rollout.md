@@ -6,9 +6,10 @@ This implements the product split agreed in #1396. The shared pricing catalog is
 - Self-hosted control planes remain free.
 - Manage Basic costs $5/month per workspace for three customer-owned servers with
   email support. Priority costs $10/month for five servers with priority support.
-  Additional servers cost $3/month each, up to 100.
+  Additional servers cost $3/month each, up to 100. Annual Basic costs $50,
+  Priority costs $100 and each extra server costs $30 per year.
 - Paid Cloud includes Basic management and its three-server allowance once per
-  organization. Priority adds $5/month. Cloud Spaces do not consume
+  organization. Priority adds $5/month or $50/year. Cloud Spaces do not consume
   connected-server slots.
 - New Cloud monthly offers are Hobby $12, Starter $24, Pro $47 and Scale $119.
   Annual charges are $120, $240, $468 and $1,188 upfront; Yearly is the default
@@ -65,6 +66,19 @@ allowance stays valid until its expiry; a discounted renewal is canceled rather
 than silently increasing the charge. The customer explicitly selects the full
 Manage plan after that period ends. This transition can require reconnecting
 management access; applications keep running throughout.
+
+## Annual Manage billing
+
+Monthly purchases continue to use v2 terms. New yearly purchases use v3 terms
+with the annual base, support and extra-server amounts saved in cents. The provider
+receives a yearly service subscription with zero compute credits. The public catalog
+only advertises the annual option when the provider supports yearly subscriptions.
+The provider also needs service offers enabled for checkout.
+
+Deploy API support before enabling purchases in clients. The interval stays fixed
+through allowance changes, tier changes and Cloud discounts. Older clients can
+omit the interval when editing an existing plan. Renewals use the saved contract.
+No database migration is required.
 
 ## Customer infrastructure
 

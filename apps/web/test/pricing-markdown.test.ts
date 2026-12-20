@@ -47,6 +47,7 @@ describe("pricing markdown", () => {
       customTiers: [],
       management: {
         monthlyCents: 500,
+        annual: { basicCents: 5000, priorityCents: 10000, extraServerCents: 3000 },
         priorityMonthlyCents: 1000,
         includedServers: 3,
         priorityIncludedServers: 5,
@@ -63,6 +64,7 @@ describe("pricing markdown", () => {
     expect(text).toContain("$5/month per workspace, including 3 servers.");
     expect(text).toContain("Manage Priority costs $10/month per workspace, including 5 servers");
     expect(text).toContain("$3/month for each additional server.");
+    expect(text).toContain("Basic $50, Priority $100, each extra server $30");
     expect(text).toContain("not related to Openship (openship.org)");
     expect(text).toContain("### How much does OpenShip Cloud cost?");
   });

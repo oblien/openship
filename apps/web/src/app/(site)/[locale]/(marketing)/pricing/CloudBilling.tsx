@@ -3,6 +3,51 @@
 import { useState, type ReactNode } from "react";
 import { useCopy } from "@/i18n/use-copy";
 
+type Interval = "monthly" | "annual";
+
+function IntervalPicker({ interval, setInterval, annualBadge }: {
+  interval: Interval;
+  setInterval: (value: Interval) => void;
+  annualBadge: string | null;
+}) {
+  const copy = useCopy();
+  return (
+    <div
+      className="pp-billing-interval"
+      role="group"
+      aria-label={copy("Billing interval")}
+    >
+      {(["monthly", "annual"] as const).map((value) => (
+        <button
+          key={value}
+          type="button"
+          aria-pressed={interval === value}
+          onClick={() => setInterval(value)}
+        >
+          {value === "monthly" ? copy("Monthly") : copy("Yearly")}
+          {value === "annual" && annualBadge && <span>{annualBadge}</span>}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+export function ManageBilling({ monthly, annual, annualBadge }: {
+  monthly: ReactNode;
+  annual: ReactNode;
+  annualBadge: string | null;
+}) {
+  const [interval, setInterval] = useState<Interval>("monthly");
+  if (!annual) return monthly;
+  return (
+    <div className="pp-manage-purchase">
+      <IntervalPicker interval={interval} setInterval={setInterval} annualBadge={annualBadge} />
+      <div hidden={interval === "annual"}>{monthly}</div>
+      <div hidden={interval === "monthly"}>{annual}</div>
+    </div>
+  );
+}
+
 type BillingView = {
   plans: ReactNode;
   details: ReactNode;
@@ -24,7 +69,7 @@ export function CloudBilling({
 }) {
   const copy = useCopy();
 
-  const [interval, setInterval] = useState<"monthly" | "annual">("monthly");
+  const [interval, setInterval] = useState<Interval>("monthly");
   const annualSelected = Boolean(annual) && interval === "annual";
   const selected = annualSelected && annual ? annual : monthly;
   return (
@@ -42,23 +87,7 @@ export function CloudBilling({
             </p>
           </div>
           {annual && (
-            <div
-              className="pp-billing-interval"
-              role="group"
-              aria-label={copy("Billing interval")}
-            >
-              {(["monthly", "annual"] as const).map((value) => (
-                <button
-                  key={value}
-                  type="button"
-                  aria-pressed={interval === value}
-                  onClick={() => setInterval(value)}
-                >
-                  {value === "monthly" ? copy("Monthly") : copy("Yearly")}
-                  {value === "annual" && annualBadge && <span>{annualBadge}</span>}
-                </button>
-              ))}
-            </div>
+            <IntervalPicker interval={interval} setInterval={setInterval} annualBadge={annualBadge} />
           )}
         </div>
         <div hidden={annualSelected}>{monthly.plans}</div>

@@ -4,6 +4,7 @@
     "description": "Apps und Datenbanken auf AWS, Azure, Google Cloud, Cloudflare, OpenShip Cloud oder eigenen Servern bereitstellen – mit einer Open-Source-Plattform."
   },
   "Copy": {
+    "madbhmw": "Bei jährlicher Abrechnung kostet Basic {basic}, Priority {priority} und jeder weitere Server {extra}.",
     "m1paqwuw": "Bekomme ich eine eigene virtuelle Maschine?",
     "m1eijuro": "Ja. Jeder neue Compute-Tarif enthält eine eigene VM für deinen Cloud Space. Deine Apps und Builds teilen sich Arbeitsspeicher, Speicherplatz und vCPUs der VM. Andere Kunden können dieselben physischen CPU-Kerne nutzen.",
     "mvzvwq4": "Wenn du Hilfe anforderst oder einer Prüfung zustimmst, sieht der Support Details zum Deployment und Fehlerberichte ohne sensible Werte. Dabei sehen wir uns weder deinen Code noch deine Datenbanken, Dateien oder Secrets an.",

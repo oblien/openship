@@ -4,6 +4,7 @@
     "description": "Implante apps e bancos de dados na AWS, Azure, Google Cloud, Cloudflare, OpenShip Cloud ou nos seus servidores com uma plataforma de código aberto."
   },
   "Copy": {
+    "madbhmw": "Na cobrança anual, o Basic custa {basic}, o Priority custa {priority} e cada servidor adicional custa {extra}.",
     "m1paqwuw": "Recebo uma máquina virtual dedicada?",
     "m1eijuro": "Sim. Cada novo plano Compute vem com uma máquina virtual dedicada ao seu Cloud Space. Seus apps e builds compartilham a memória, o disco e as vCPUs da VM. Os núcleos físicos da CPU podem ser compartilhados com outros clientes.",
     "mvzvwq4": "Quando você pede ajuda ou autoriza uma análise, o suporte vê os detalhes da implantação e relatórios de erro sem dados sensíveis. A equipe de suporte não consulta seu código, bancos de dados, arquivos ou segredos.",

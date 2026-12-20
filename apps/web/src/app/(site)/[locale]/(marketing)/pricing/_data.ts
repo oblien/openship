@@ -11,6 +11,7 @@ export interface FaqItem {
 
 export function pricingFaqs(pricing: CloudPricing, copy: Copy) {
   const ladder = paidLadder(pricing);
+  const annual = pricing.management?.annual;
 
   const privacy = { href: "/privacy#support-access", label: copy("Read our privacy policy") };
   const compute: FaqItem[] = [
@@ -110,7 +111,16 @@ export function pricingFaqs(pricing: CloudPricing, copy: Copy) {
               value2: String(pricing.management.includedServers),
               value3: String(money(pricing.management.extraServerMonthlyCents)),
             },
-          )
+          ) + (annual
+            ? " " + copy(
+                "Billed yearly, Basic costs {basic}, Priority costs {priority} and each extra server costs {extra}.",
+                {
+                  basic: money(annual.basicCents),
+                  priority: money(annual.priorityCents),
+                  extra: money(annual.extraServerCents),
+                },
+              )
+            : "")
         : copy(
             "Choose Server management to see the current plans for managing your own infrastructure through OpenShip Cloud.",
           ),

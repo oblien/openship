@@ -14,6 +14,8 @@ managementBillingCommand
 managementBillingCommand
   .command("purchase")
   .description("Create a payment link or preview an allowance change without confirming it")
+  .option("--plan <plan>", "Manage plan (basic or priority)")
+  .option("--interval <interval>", "Billing interval (monthly or annual). Changes keep the current interval.")
   .requiredOption("--servers <count>", "Total connected-server allowance", positiveInteger)
   .requiredOption("--idempotency-key <key>", "Reuse this key to recover the same purchase")
   .action((opts) =>
@@ -21,6 +23,8 @@ managementBillingCommand
       getShipClient().billing.purchaseManagement(
         parseInput(ManagementBillingOperationSchemas.purchaseManagement.input, {
           servers: opts.servers,
+          ...(opts.plan && { plan: opts.plan }),
+          ...(opts.interval && { interval: opts.interval }),
           idempotencyKey: opts.idempotencyKey,
         }),
       ),

@@ -4,6 +4,7 @@
     "description": "Tek bir açık kaynak platformuyla uygulama ve veritabanlarını AWS, Azure, Google Cloud, Cloudflare, OpenShip Cloud veya kendi sunucularınıza dağıtın."
   },
   "Copy": {
+    "madbhmw": "Yıllık ödemede Basic {basic}, Priority {priority} ve her ek sunucu {extra} tutar.",
     "m1paqwuw": "Bana özel bir sanal makine alıyor muyum?",
     "m1eijuro": "Evet. Her yeni Compute planında Cloud Space alanınıza özel bir sanal makine bulunur. Uygulamalarınız ve derlemeleriniz bu makinenin belleğini, diskini ve sanal CPU’larını paylaşır. Fiziksel işlemci çekirdeklerini başka müşteriler de kullanabilir.",
     "mvzvwq4": "Yardım istediğinizde veya incelemeye onay verdiğinizde destek ekibi dağıtım ayrıntılarını ve hassas değerlerden arındırılmış hata raporlarını görür. Destek sırasında kodunuzu, veritabanlarınızı, dosyalarınızı veya gizli değerlerinizi incelemeyiz.",

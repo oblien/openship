@@ -1875,6 +1875,13 @@
   text-wrap: pretty;
   color: var(--th-text-body);
 }
+.pp-manage-purchase { align-self: stretch; }
+.pp-manage-purchase .pp-billing-interval {
+  width: fit-content;
+  margin-bottom: 16px;
+  --th-sf-04: #ffffff0f;
+  --th-text-secondary: var(--th-text-body);
+}
 .pp-manage-panel .pp-manage-cards {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   align-self: stretch;

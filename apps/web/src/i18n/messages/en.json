@@ -4,6 +4,7 @@
     "description": "Deploy apps and databases to AWS, Azure, Google Cloud, Cloudflare, OpenShip Cloud or your own servers with one open-source platform."
   },
   "Copy": {
+    "madbhmw": "Billed yearly, Basic costs {basic}, Priority costs {priority} and each extra server costs {extra}.",
     "m1paqwuw": "Do I get a dedicated virtual machine?",
     "m1eijuro": "Yes. Each new Compute plan comes with a VM dedicated to your Cloud Space. Your apps and builds share its memory, disk and vCPUs. Other customers can share the physical CPU cores.",
     "mvzvwq4": "When you ask for help or approve a review, support sees deployment details and error reports with sensitive values removed. We don’t browse your code, databases, files or secrets as part of support.",

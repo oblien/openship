@@ -44,6 +44,24 @@ import copyRu from "./locales/ru.json";
 export const PRICING: PricingCatalogRaw = pricingCatalogSchema.parse(rawCatalog);
 export { planLimitsSchema } from "./schema";
 
+/** Manage uses the same prepaid discount as Compute, including extra servers. */
+export function managementAnnualPrices() {
+  const months = 12 - PRICING.annual.monthsFree;
+  const { monthlyCents, priorityMonthlyCents, extraServerMonthlyCents } = PRICING.management;
+  return {
+    basicCents: monthlyCents * months,
+    priorityCents: priorityMonthlyCents * months,
+    extraServerCents: extraServerMonthlyCents * months,
+  };
+}
+
+export function managementPricing(yearlyAvailable: boolean) {
+  return {
+    ...PRICING.management,
+    ...(PRICING.annual.enabled && yearlyAvailable && { annual: managementAnnualPrices() }),
+  };
+}
+
 /** Older billing APIs advertise a single allowance for both Manage plans. */
 export function managementIncludedServers(
   pricing: { includedServers: number; priorityIncludedServers?: number },

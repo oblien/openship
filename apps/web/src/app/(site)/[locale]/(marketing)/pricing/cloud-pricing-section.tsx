@@ -42,7 +42,9 @@ function PriceComparison({ plan, pricing, interval }: {
   const price = plan.price[interval];
   if (price == null || !management?.includedWithCloud || !management.monthlyCents) return null;
 
-  const savings = management.monthlyCents * (interval === "annual" ? 12 : 1);
+  const savings = interval === "annual"
+    ? management.annual?.basicCents ?? management.monthlyCents * 12
+    : management.monthlyCents;
   return (
     <SavingsTooltip label={copy("Separately")} amount={money(price + savings)}>
       <strong>{copy("Included savings")} <bdi>{money(savings)}</bdi></strong>

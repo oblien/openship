@@ -738,7 +738,7 @@ check retryable before starting the move.
   them. Exclude local hosts, Cloud allocations, OAuth-connected Oblien VMs and migration sources from that grid, using
   the shared destination inventory. An empty server list stays on the plan page. Add server
   opens the normal connection form while an allowance slot is available; at the limit it
-  opens a quantity-only dialog showing additional slots, the verified monthly total and
+  opens a quantity-only dialog showing additional slots, the verified total for the saved billing interval and
   amount due before checkout. Change plan compares the saved plan with proposed upgrades
   or downgrades. Both use the existing locked quote/confirmation path; never calculate
   prorated charges in the browser. Reuse the management quote,

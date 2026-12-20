@@ -4,6 +4,7 @@
     "description": "Déployez applications et bases de données sur AWS, Azure, Google Cloud, Cloudflare, OpenShip Cloud ou vos serveurs avec une plateforme open source."
   },
   "Copy": {
+    "madbhmw": "En facturation annuelle, Basic coûte {basic}, Priority {priority} et chaque serveur supplémentaire {extra}.",
     "m1paqwuw": "Ai-je droit à une machine virtuelle dédiée ?",
     "m1eijuro": "Oui. Chaque nouvelle offre Compute inclut une machine virtuelle dédiée à votre Cloud Space. Vos applications et vos builds se partagent sa mémoire, son disque et ses vCPU. Les cœurs physiques du processeur peuvent être partagés avec d’autres clients.",
     "mvzvwq4": "Lorsque vous demandez de l’aide ou autorisez un examen, le support voit les détails du déploiement et les rapports d’erreurs sans les données sensibles. Le support ne consulte ni votre code, ni vos bases de données, ni vos fichiers, ni vos secrets.",
