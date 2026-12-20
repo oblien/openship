@@ -17,6 +17,15 @@ For sample inboxes and a real local IMAP/SMTP cycle, run `bun run dev:email:samp
 
 The server uses the same mailbox identity and IMAP/SMTP operations for the browser and MCP. Mailbox identity includes the instance namespace, email address and backend hosts/ports. A dashboard administrator or Cloud API credential does not authenticate to the mail MCP endpoint.
 
+### Full mailbox access
+
+In **Settings → AI & agents**, choose **Full access** and review the selected permissions before confirming. This includes sending without approval and permanently deleting messages from Trash. For an existing manual connection, replace its token. For OAuth, reconnect from the client and request every scope advertised by Webmail. A client that requests a subset can receive only that subset. Existing credentials do not inherit new permissions.
+
+- Search by folder, sender, subject, attachment or custom label with `mail_search`. For example, pass `{"q":"from:alex@example.org label:Work"}`. The `labelIds` array matches any listed label.
+- Read messages and attachments, manage drafts, send, reply, forward, schedule, organize mail, manage blocked senders, templates, preferences and shortcuts, and run newsletters.
+- With `mail:notifications`, use `mail_list_notification_channels` to find a channel and `mail_manage_notification_channel` to test, edit, pause, resume or remove it. HubSpot filter edits and resuming sync require `mail:read`, plus `mail:attachments` if file sync is enabled. These settings persist after the agent disconnects.
+- Connect new destinations in **Settings → Notifications**. Credentials, account linking, permission grants and approving proposed sends stay with the signed-in owner. An authorized agent can use `mail_send` directly.
+
 ## Newsletters
 
 Open **Mail → Newsletters → Subscribers**. **All groups** lists each person once in this mailbox. A subscriber counts as active if they are in at least one active group. Choose a group to see status within it. Select a subscriber to view their groups, add them to another group with consent, or unsubscribe them from a specific group. Reimporting never reverses an opt-out.
@@ -80,8 +89,6 @@ For clients with manual headers, choose **Access token → Create token**, name 
 ```
 
 Some clients call the header field `httpHeaders`. Keep all copies out of logs and source control. Both methods default to 30 days and allow up to 90 days. Under **Manage**, removing a sending permission cancels affected pending emails and pauses affected newsletters. Revocation blocks new calls, withholds data from in-flight reads, cancels queued emails and proposals, and pauses the connection’s newsletters. It cannot recall a message whose SMTP dispatch has already begun.
-
-Choose **Full access** to select every current mailbox permission, then review and confirm. This includes sending without approval and permanent deletion from Trash. The grant stores each selected permission explicitly. Future permissions require fresh consent. A browser client must request all permissions for this option to appear.
 
 Open **Manage → Sending** to review sending access for an existing agent.
 

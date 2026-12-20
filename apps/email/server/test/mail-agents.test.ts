@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { fileURLToPath } from "node:url";
 import { eq } from "drizzle-orm";
-import { Hono } from "hono";
+import type { ImapFlow } from "imapflow";
 import { db, schema } from "../src/db";
 import { mailboxId, type MailboxCredentials } from "../src/mail/identity";
 import { mailToolLabels, mailPermissions } from "../src/lib/mail-permissions";
@@ -25,7 +25,7 @@ import {
   runOutboxPass,
 } from "../src/mail/outbox";
 import { mailRouteInternals, prepareMessage, sendInput } from "../src/mail/messages";
-import { mailMcpRoutes } from "../src/mail/mcp";
+import { mcpApp as app, mcpRequest as request, callTool as call } from "./fixtures/mail-mcp";
 import { encryptSecret, decryptSecret } from "../src/lib/crypto";
 import { saveSession, deleteSession } from "../src/lib/session";
 import * as driver from "../src/lib/imap-driver";
@@ -497,32 +497,14 @@ describe("shared MIME encoding", () => {
 });
 
 describe("mail MCP transport", () => {
-  const app = new Hono().route("/mcp", mailMcpRoutes);
-  const request = (
-    token: string,
-    method: string,
-    params = {},
-    extra: Record<string, string> = {},
-  ) =>
-    app.request("/mcp", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${token}`,
-        "Content-Type": "application/json",
-        Accept: "application/json, text/event-stream",
-        ...extra,
-      },
-      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
-    });
-  const call = async (token: string, name: string, args: object = {}) =>
-    (await (await request(token, "tools/call", { name, arguments: args })).json()).result;
   const result = (response: { content: { text: string }[]; isError?: boolean }) => {
     expect(response.isError).toBeUndefined();
     return JSON.parse(response.content[0]!.text);
   };
 
   it("publishes valid tool schemas and gates each privileged action independently", async () => {
-    const { token } = createGrant(alice, {
+    const owner = { ...alice, email: "discovery@example.test" };
+    const { token } = createGrant(owner, {
       name: "All",
       scopes: mailPermissions.map((p) => p.scope),
       expiresInDays: 1,
@@ -535,7 +517,7 @@ describe("mail MCP transport", () => {
     expect(
       tools.find((tool: { name: string }) => tool.name === "mail_send").annotations.openWorldHint,
     ).toBe(true);
-    const basic = createGrant(alice, {
+    const basic = createGrant(owner, {
       name: "Legacy",
       scopes: ["mail:read", "mail:draft", "mail:send"],
       expiresInDays: 1,
@@ -546,6 +528,9 @@ describe("mail MCP transport", () => {
       "mail_trash",
       "mail_delete",
       "mail_update_settings",
+      "mail_manage_notification_channel",
+      "mail_discard_newsletter_draft",
+      "mail_schedule_newsletter",
       "mail_get_attachment",
       "mail_cancel_send",
     ]) {
@@ -556,7 +541,7 @@ describe("mail MCP transport", () => {
       });
       expect(denied.content[0].text).toBe("Tool not granted.");
     }
-    expect(listJobs(alice).items).toHaveLength(0);
+    expect(listJobs(owner).items).toHaveLength(0);
   });
 
   it("limits newsletter access to the three read-only tools", async () => {
@@ -883,6 +868,46 @@ describe("mail MCP transport", () => {
       "Asia/Tokyo",
     );
     result(await call(token, "mail_update_settings", { timezone: prior.timezone }));
+  });
+
+  it("combines mailbox search with custom labels and never widens missing labels", async () => {
+    const { token } = createGrant(
+      { ...alice, email: "search@example.test" },
+      { name: "Search", scopes: ["mail:read"], expiresInDays: 1 },
+    );
+    const searches: unknown[] = [];
+    const client = {
+      mailbox: { exists: 7, flags: new Set(["Work"]), permanentFlags: new Set(["Travel"]) },
+      getMailboxLock: async () => ({ release() {} }),
+      search: async (criteria: unknown) => {
+        searches.push(criteria);
+        return [];
+      },
+    } as unknown as ImapFlow;
+    const connection = spyOn(imap, "withImap").mockImplementation(async (_auth, run) =>
+      run(client),
+    );
+    try {
+      result(
+        await call(token, "mail_search", {
+          q: "label:Work from:alex@example.org",
+          folder: "important",
+          labelIds: ["Travel"],
+        }),
+      );
+      expect(searches).toEqual([
+        {
+          keyword: "$Important",
+          from: "alex@example.org",
+          or: [{ keyword: "Travel" }, { keyword: "Work" }],
+        },
+      ]);
+      expect(result(await call(token, "mail_search", { q: "label:Missing" })).threads).toEqual([]);
+      expect((await call(token, "mail_search", { labelIds: ["$Important"] })).isError).toBe(true);
+      expect(searches).toHaveLength(1);
+    } finally {
+      connection.mockRestore();
+    }
   });
 
   it("supports the standard MCP initialize and tools handshake over HTTP", async () => {

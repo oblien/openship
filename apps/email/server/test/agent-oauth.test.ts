@@ -12,6 +12,8 @@ import { buildContext } from "../src/ctx";
 import { db, schema } from "../src/db";
 import { env } from "../src/env";
 import { saveSession, getSession, deleteSession, type SessionContext } from "../src/lib/session";
+import { mailPermissions, mailToolLabels } from "../src/lib/mail-permissions";
+import { mcpRequest } from "./fixtures/mail-mcp";
 import { agentOAuthRoutes } from "../src/mail/agent-oauth";
 import { authenticateGrant, createGrant } from "../src/mail/grants";
 import { mailboxId } from "../src/mail/identity";
@@ -195,6 +197,28 @@ it("connects the MCP SDK via discovery, explicit consent and PKCE, then rotates 
   expect((await token(refresh)).status).toBe(400);
   expect(authenticateGrant(next.access_token, "mail:read", resource)).toBeNull();
   expect((await token({ ...refresh, refresh_token: next.refresh_token! })).status).toBe(400);
+});
+
+it("publishes every current mailbox tool only after full OAuth consent", async () => {
+  const scopes = mailPermissions.map(({ scope }) => scope);
+  const { approval, exchange } = await begin(scopes.join(" "));
+  const back = new URL(await caller().authorize({ ...approval, scopes }));
+  const { access_token } = await exchange(back.searchParams.get("code")!);
+  const tools = await mcpRequest(access_token, "tools/list", {}, {}, origin);
+  expect(tools.status).toBe(200);
+  const body = await tools.json();
+  expect(body.result.tools.map((item: { name: string }) => item.name).sort()).toEqual(
+    Object.keys(mailToolLabels).sort(),
+  );
+  await caller().restrict({
+    mailboxId: mailboxId(session),
+    id: (await caller().list()).connections[0]!.id,
+    scopes: ["mail:newsletters"],
+  });
+  const restricted = await mcpRequest(access_token, "tools/list", {}, {}, origin);
+  expect(
+    (await restricted.json()).result.tools.map((item: { name: string }) => item.name).sort(),
+  ).toEqual(["mail_get_newsletter", "mail_list_newsletters", "mail_list_subscribers"]);
 });
 
 it("rejects unsafe registration and does not derive a public issuer from arbitrary hosts", async () => {

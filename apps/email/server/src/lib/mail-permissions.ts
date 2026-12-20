@@ -121,6 +121,13 @@ export const mailPermissions = [
     icon: "send",
   },
   {
+    scope: "mail:notifications",
+    group: "Preferences",
+    name: "Manage notification channels",
+    detail: "View, test, edit, pause, resume or remove connected channels, including HubSpot sync.",
+    icon: "connect",
+  },
+  {
     scope: "mail:templates",
     group: "Preferences",
     name: "Manage templates",
@@ -181,6 +188,8 @@ export const mailToolLabels = {
   mail_unsnooze: "Wake snoozed mail",
   mail_list_blocked: "List blocked senders",
   mail_block_sender: "Update blocked senders",
+  mail_list_notification_channels: "List notification channels",
+  mail_manage_notification_channel: "Manage notification channel",
   mail_list_templates: "List templates",
   mail_create_template: "Create template",
   mail_delete_template: "Delete template",

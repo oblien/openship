@@ -26,7 +26,7 @@ import {
 import { mailboxCredentials, mailboxId, type MailboxCredentials } from "../identity";
 import { mailboxFromAddress, mailboxSender } from "../messages";
 import { scheduledTime } from "../outbox";
-import { isPinnedImapHost, relayWorkspace, usesOpenShipRelay } from "../sending-settings";
+import { isPinnedImapHost, relayWorkspace } from "../sending-settings";
 import {
   campaignAuthContext,
   checkQueueCapacity,
@@ -141,7 +141,7 @@ export function contactEmail(row: Pick<typeof contacts.$inferSelect, "id" | "add
 export function deliverySetup(mailbox: MailboxCredentials, origin?: string) {
   const sender = mailboxSender(mailbox);
   const issue =
-    !isPinnedImapHost(mailbox.imapHost, mailbox.imapPort) || !usesOpenShipRelay(mailbox.email)
+    !isPinnedImapHost(mailbox.imapHost, mailbox.imapPort) || !sender.managedSending
       ? "Enable mailbox sending for this domain in OpenShip → Emails → Sending to send newsletters."
       : !origin || !origin.startsWith("https://") || new URL(origin).port
         ? "Configure the public HTTPS webmail address for unsubscribe links."

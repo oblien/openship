@@ -66,7 +66,7 @@ export function createMailMcpServer(token: string, resource?: string) {
           try {
             const { mailbox, grant } = permitted(scopes);
             const args = inputSchema.parse(input);
-            if (scopes.includes("mail:newsletters")) {
+            if (scopes.includes("mail:newsletters") || scopes.includes("mail:notifications")) {
               if (!(await canReadMailboxData(mailboxAuth(mailbox).imap)))
                 throw new TRPCError({
                   code: "FORBIDDEN",

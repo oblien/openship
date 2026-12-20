@@ -127,7 +127,7 @@ export function AccessFields({
           className="mt-3 rounded-2xl bg-amber-500/10 px-4 py-3 text-xs leading-relaxed text-amber-900 dark:text-amber-200"
         >
           {full
-            ? "Full access lets this agent read mail and attachments, send without approval, permanently delete mail and change mailbox settings."
+            ? "Full access lets this agent read mail and attachments, send without approval, permanently delete mail, manage connected notifications and change mailbox settings."
             : "This agent can send as you without review."}
           {" "}Sends count toward your allowance.
           {!full && scopes.includes("mail:send") && " Proposals won’t prevent direct sends."}

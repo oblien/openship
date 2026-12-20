@@ -10,7 +10,7 @@ import * as smtp from "../src/lib/smtp";
 import { deliverMailboxMessage, SendingThrottled } from "../src/lib/outbound";
 import { mailboxAuth, mailboxId } from "../src/mail/identity";
 import { createGrant, manageAgent, type MailScope } from "../src/mail/grants";
-import { mailMcpRoutes } from "../src/mail/mcp";
+import { toolCaller } from "./fixtures/mail-mcp";
 import { configureSending } from "../src/mail/sending-settings";
 import {
   addMembers,
@@ -91,26 +91,7 @@ function agent(scopes: MailScope[], owner = mailbox) {
     scopes: ["mail:newsletters", ...scopes],
     expiresInDays: 1,
   });
-  async function call(name: string, args: object) {
-    const response = await mailMcpRoutes.request(origin + "/", {
-      method: "POST",
-      headers: {
-        Authorization: "Bearer " + token,
-        "Content-Type": "application/json",
-        Accept: "application/json, text/event-stream",
-      },
-      body: JSON.stringify({
-        jsonrpc: "2.0",
-        id: 1,
-        method: "tools/call",
-        params: { name, arguments: args },
-      }),
-    });
-    const { result } = await response.json();
-    if (result.isError) throw new Error(result.content[0].text);
-    return JSON.parse(result.content[0].text);
-  }
-  return { id, call };
+  return { id, call: toolCaller(token, origin) };
 }
 
 test("MCP separates audience, draft and delivery grants and queues a reviewed snapshot", async () => {
