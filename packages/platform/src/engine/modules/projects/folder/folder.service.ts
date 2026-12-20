@@ -134,8 +134,8 @@ export async function createFolderSession(
 }
 
 /**
- * Accept an uploaded source archive for a self-hosted (api-relay) session: stream it to
- * disk and extract into the staging dir. Ticket-checked by the caller.
+ * Stream a ticket-checked archive to private staging for both Cloud and self-hosted
+ * sessions. Only the validated tree is available to scanning and deployment.
  */
 export async function acceptRelayUpload(
   session: FolderSession,

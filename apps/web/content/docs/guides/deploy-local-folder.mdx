@@ -116,8 +116,12 @@ uses the static site settings.
 
 ### Press Continue
 
-The browser packs the files and uploads them through your authenticated session.
+The browser sends the archive to the OpenShip API, which validates the files and scans the project.
 Review the project name, environment variables and routing before starting the deployment.
+
+On OpenShip Cloud, the build runs at the destination you selected. OpenShip transfers the staged
+files to a managed workspace through Oblien or to your connected server through its existing connection.
+The browser never needs your server credentials.
 
 </Step>
 
