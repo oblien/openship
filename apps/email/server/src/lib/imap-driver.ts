@@ -21,6 +21,7 @@
 import { TextDecoder } from 'node:util';
 import type { ImapFlow } from 'imapflow';
 import { simpleParser } from 'mailparser';
+import { mailLabel } from './schemas';
 import { sanitizeMailHtml } from './sanitize';
 import { withImap, type ImapAuth } from './imap';
 import { composeRfc822, decodeAttachments, type UploadedAttachment, type SmtpAuth, type SendInput } from './smtp';
@@ -134,7 +135,8 @@ const KNOWN_FILTERS = new Set([
   'has:attachment',
 ]);
 
-function parseSearchQuery(q: string): { criteria: Record<string, unknown>; bodyText: string } {
+function parseSearchQuery(q: string) {
+  const labels: string[] = [];
   const tokens = q.trim().split(/\s+/);
   const criteria: Record<string, unknown> = {};
   const leftover: string[] = [];
@@ -165,6 +167,10 @@ function parseSearchQuery(q: string): { criteria: Record<string, unknown>; bodyT
       }
       continue;
     }
+    if (token.startsWith('label:') && raw.length > 6) {
+      labels.push(raw.slice(6));
+      continue;
+    }
     if (token.startsWith('from:')) {
       criteria.from = raw.slice(5);
       continue;
@@ -179,10 +185,7 @@ function parseSearchQuery(q: string): { criteria: Record<string, unknown>; bodyT
     }
     leftover.push(raw);
   }
-  if (needsAttachmentFilter) {
-    (criteria as { _hasAttachment?: boolean })._hasAttachment = true;
-  }
-  return { criteria, bodyText: leftover.join(' ') };
+  return { criteria, labels, needsAttachmentFilter, bodyText: leftover.join(' ') };
 }
 
 export interface Address {
@@ -406,34 +409,36 @@ export async function listThreads(
       // from inbox). Search returns UIDs newest-last-in-array? No -
       // returns ascending UIDs, we reverse on render.
       const criteria = virtualFolderCriteria(input.folder);
-      const hasQuery = !!(input.q && input.q.trim().length);
-      const useSearch = criteria !== null || hasQuery;
+      const parsed = parseSearchQuery(input.q ?? '');
+      const labels = [...new Set([...(input.labelIds ?? []), ...parsed.labels])];
+      const useSearch = criteria !== null || !!input.q?.trim() || labels.length > 0;
 
       let fetchRange: string;
       let totalMatching: number;
       let useUid: boolean;
 
       if (useSearch) {
-        const searchOpts: Record<string, unknown> = { ...(criteria ?? {}) };
-        let postFilterAttachment = false;
-        if (hasQuery) {
-          // Gmail-style operators (is:starred, has:attachment, from:..., …)
-          // map onto real IMAP search criteria. Anything left over is
-          // genuine free text and goes through `body` search.
-          const parsed = parseSearchQuery(input.q!);
-          const { _hasAttachment, ...realCriteria } = parsed.criteria as {
-            _hasAttachment?: boolean;
-            [k: string]: unknown;
-          };
-          postFilterAttachment = !!_hasAttachment;
-          Object.assign(searchOpts, realCriteria);
-          if (parsed.bodyText) {
-            searchOpts.body = parsed.bodyText;
-          }
+        const searchOpts: Record<string, unknown> = { ...criteria, ...parsed.criteria };
+        if (parsed.bodyText) searchOpts.body = parsed.bodyText;
+        if (labels.length) {
+          // ImapFlow drops unsupported keyword predicates. Without this check
+          // an unavailable label could accidentally return the entire folder.
+          const selected = client.mailbox;
+          const keywords = labels.filter(
+            (label) =>
+              mailLabel.safeParse(label).success &&
+              selected &&
+              (!selected.permanentFlags ||
+                selected.permanentFlags.has('\\*') ||
+                selected.permanentFlags.has(label) ||
+                selected.flags.has(label)),
+          );
+          if (!keywords.length || keywords.length > 32) return { threads: [], nextPageToken: null };
+          searchOpts.or = keywords.map((keyword) => ({ keyword }));
         }
         const searchResult = await client.search(searchOpts, { uid: true });
         let uids: number[] = Array.isArray(searchResult) ? searchResult : [];
-        if (postFilterAttachment && uids.length > 0) {
+        if (parsed.needsAttachmentFilter && uids.length > 0) {
           const filtered: number[] = [];
           for await (const msg of client.fetch(
             uids.join(','),

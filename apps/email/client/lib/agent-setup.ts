@@ -23,6 +23,10 @@ export function hasFullMailboxAccess(scopes: readonly string[]) {
 
 export function sendingSummary(scopes: readonly string[]) {
   if (hasFullMailboxAccess(scopes)) return "Full mailbox access · Can send without approval";
+  if (scopes.includes("mail:newsletter-send"))
+    return scopes.includes("mail:send-direct")
+      ? "Can send email and newsletters without approval"
+      : "Can send newsletters without approval";
   if (scopes.includes("mail:send-direct")) return "Can send without approval";
   if (scopes.includes("mail:send")) return "You approve each send in Scheduled";
   return "Sending is off";

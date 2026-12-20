@@ -51,6 +51,7 @@ export function MailPlanDetails({
     ? mailPlanFacts(
         {
           recipients: limits.recipients,
+          recipientsPerMinute: limits.recipientsPerMinute,
           domains: limits.domains,
           mailboxes: product === "sending" ? undefined : limits.mailboxes,
           storageGB: product === "sending" ? undefined : limits.storageMB / 1024,

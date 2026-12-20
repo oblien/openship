@@ -3,6 +3,8 @@ import { money, type CloudPricing } from "./pricing";
 import { SITE_URL } from "./sitemap-builder";
 
 const count = (value: number) => value.toLocaleString("en");
+const rate = ({ recipientsPerMinute }: { recipientsPerMinute?: number }) =>
+  recipientsPerMinute == null ? "—" : count(recipientsPerMinute);
 const gb = (storageMB: number) => `${count(Math.round(storageMB / 1024))} GB`;
 
 /** Plain-text OpenShip Mail page for /email.md. Prices come only from the live Cloud catalog;
@@ -31,21 +33,21 @@ export function emailMarkdown(pricing: CloudPricing): string {
       [
         "## Sending API prices",
         "",
-        "| Plan | Monthly | Sends/month | Sending domains |",
-        "| --- | --- | --- | --- |",
+        "| Plan | Monthly | Sends/month | Sending domains | Recipients/min |",
+        "| --- | --- | --- | --- | --- |",
         ...tiers.map(
           (tier) =>
-            `| ${tier.name} | ${money(mailTierPrice(tier, "sending"))} | ${count(mailTierRecipients(tier, "sending"))} | ${count(tier.domains)} |`,
+            `| ${tier.name} | ${money(mailTierPrice(tier, "sending"))} | ${count(mailTierRecipients(tier, "sending"))} | ${count(tier.domains)} | ${rate(tier)} |`,
         ),
       ].join("\n"),
       [
         "## Shared mailbox prices",
         "",
-        "| Plan | Monthly | Mailboxes | Storage | Mail domains | Sends/month |",
-        "| --- | --- | --- | --- | --- | --- |",
+        "| Plan | Monthly | Mailboxes | Storage | Mail domains | Sends/month | Recipients/min |",
+        "| --- | --- | --- | --- | --- | --- | --- |",
         ...tiers.map(
           (tier) =>
-            `| ${tier.name} | ${money(mailTierPrice(tier, "mailboxes"))} | ${count(tier.mailboxes)} | ${gb(tier.storageMB)} | ${count(tier.domains)} | ${count(mailTierRecipients(tier, "mailboxes"))} |`,
+            `| ${tier.name} | ${money(mailTierPrice(tier, "mailboxes"))} | ${count(tier.mailboxes)} | ${gb(tier.storageMB)} | ${count(tier.domains)} | ${count(mailTierRecipients(tier, "mailboxes"))} | ${rate(tier)} |`,
         ),
       ].join("\n"),
     );
@@ -63,11 +65,11 @@ export function emailMarkdown(pricing: CloudPricing): string {
             (option) => `| ${count(option.storageGB)} GB | ${money(option.vmMonthlyCents)} |`,
           ),
           "",
-          `| Plan | Monthly with ${count(smallest.storageGB)} GB | Sends/month | Sending domains |`,
-          "| --- | --- | --- | --- |",
+          `| Plan | Monthly with ${count(smallest.storageGB)} GB | Sends/month | Sending domains | Recipients/min |`,
+          "| --- | --- | --- | --- | --- |",
           ...tiers.map(
             (tier) =>
-              `| ${tier.name} | ${money(mailTierPrice(tier, "dedicated", smallest))} | ${count(mailTierRecipients(tier, "dedicated"))} | ${count(tier.domains)} |`,
+              `| ${tier.name} | ${money(mailTierPrice(tier, "dedicated", smallest))} | ${count(mailTierRecipients(tier, "dedicated"))} | ${count(tier.domains)} | ${rate(tier)} |`,
           ),
         ].join("\n"),
       );
@@ -92,11 +94,11 @@ export function emailMarkdown(pricing: CloudPricing): string {
         "",
         "One domain you own. The workspace gets the allowance of its highest paid Cloud plan.",
         "",
-        "| Cloud plan | Monthly | Mailboxes | Storage | Sends/month |",
-        "| --- | --- | --- | --- | --- |",
+        "| Cloud plan | Monthly | Mailboxes | Storage | Sends/month | Recipients/min |",
+        "| --- | --- | --- | --- | --- | --- |",
         ...withMail.map(
           (plan) =>
-            `| ${plan.name} | ${money(plan.price.monthly)} | ${count(plan.includedMail!.mailboxes)} | ${gb(plan.includedMail!.storageMB)} | ${count(plan.includedMail!.recipients)} |`,
+            `| ${plan.name} | ${money(plan.price.monthly)} | ${count(plan.includedMail!.mailboxes)} | ${gb(plan.includedMail!.storageMB)} | ${count(plan.includedMail!.recipients)} | ${rate(plan.includedMail!)} |`,
         ),
       ].join("\n"),
     );
@@ -113,7 +115,8 @@ export function emailMarkdown(pricing: CloudPricing): string {
       `  -d '{"from":"noreply@example.com","to":["reader@example.org"],"subject":"Welcome","text":"Your account is ready.","idempotencyKey":"welcome-user-123"}'`,
       "```",
       "",
-      "Fields: `from`, `fromName`, `to`, `cc`, `bcc`, `replyTo`, `subject`, `text`, `html` and `idempotencyKey` (required). Up to 50 recipients per request. Use `attachments` for files or inline images, and `inReplyTo` and `references` for threads. The API doesn't accept custom headers, tags, scheduled sending, templates or batch requests, and has no delivery webhooks.",
+      "Send from `from` to `to` with a `subject`, `text` or `html`, and an `idempotencyKey`. Transactional mail accepts up to 50 recipients across `to`, `cc` and `bcc`. Optional fields include `fromName`, `replyTo`, `metadata`, `attachments`, `inReplyTo` and `references`. The API doesn't accept arbitrary headers, scheduled sending, templates or batch requests, and has no delivery webhooks.",
+      "OpenShip Cloud enables newsletters automatically for active plans with a verified sender ready to send. Send [one-click list mail](https://openship.io/docs/api/mail#one-click-unsubscribe) to one subscriber per request with `category` set to `marketing`, a personal `unsubscribeUrl` and an optional `listId`.",
       "",
       `- [Mail API](${SITE_URL}/docs/api/mail.md): fields, errors, sending limits and the TypeScript SDK.`,
       `- [Switch from Resend](${SITE_URL}/docs/guides/email-webmail/switch-from-resend.md): field mapping, side-by-side code and a dated price comparison at each volume.`,
@@ -136,6 +139,7 @@ export function emailMarkdown(pricing: CloudPricing): string {
       "## More",
       "",
       `- [Email & webmail guide](${SITE_URL}/docs/guides/email-webmail.md): run your own mail server, DNS and webmail.`,
+      `- [Email newsletters and campaigns](${SITE_URL}/docs/guides/email-webmail/newsletters.md) covers subscriber groups, scheduling, the sending queue and unsubscribe links.`,
       `- [Emails dashboard](${SITE_URL}/docs/dashboard/emails.md): sending domains, keys, usage and mail-server administration.`,
       `- [Mail feature](${SITE_URL}/features/mail.md): OpenShip Mail in the product catalog.`,
       `- [Pricing](${SITE_URL}/pricing.md): OpenShip Cloud compute plans.`,

@@ -69,6 +69,8 @@ const positiveCount = z.number().int().positive();
 const mailLimits = {
   domains: positiveCount, mailboxes: positiveCount, storageMB: positiveCount,
   recipients: positiveCount, dailyRecipients: positiveCount,
+  // A plan must be able to admit a single valid 50-recipient envelope.
+  recipientsPerMinute: positiveCount.min(50),
 };
 const validDailyLimit = (plan: { recipients: number; dailyRecipients: number }) => plan.dailyRecipients <= plan.recipients;
 const planSchema = z.object({

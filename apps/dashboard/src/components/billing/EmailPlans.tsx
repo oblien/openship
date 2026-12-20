@@ -14,7 +14,7 @@ import { PricingCard, PricingCardGrid, PricingCardRow } from "./PricingCard";
 import { useSidebarCollapseRequest } from "@/context/SidebarLayoutContext";
 import { getActiveOrganizationId } from "@/lib/api/client";
 import { mailDashboardHref } from "@/lib/billing-links";
-import { mailAccountProduct, mailPlanFacts, mailPlanLabel } from "./plan-presentation";
+import { mailAccountProduct, mailPlanFacts, mailPlanLabel, mailRateFacts } from "./plan-presentation";
 import { useOptionalCloudPurchase } from "./CloudPurchaseContext";
 import { useCheckoutNavigation } from "./useCheckoutNavigation";
 import { useCloudPlans } from "./useCloudBilling";
@@ -372,6 +372,7 @@ function EmailPlanCatalog({
                 [c.mailVm, money.format(reviewStorage.vmMonthlyCents / 100)],
                 [c.apiTitle, money.format(reviewing.sendingMonthlyCents / 100)],
                 [c.recipientsLabel, reviewing.recipients.toLocaleString(locale)],
+                ...mailRateFacts(reviewing.recipientsPerMinute, c, locale),
               ].map(([label, value]) => (
                 <div key={label} className="flex justify-between gap-3">
                   <dt>{label}</dt>
@@ -449,7 +450,7 @@ export function MailTierCard({ tier, mode, baseStorage, sendingName, selected, c
   const sending = mode === "sending";
   const money = mailCurrency(locale);
   const facts = mailPlanFacts({
-    recipients: mailTierRecipients(tier, mode), domains: tier.domains,
+    recipients: mailTierRecipients(tier, mode), recipientsPerMinute: tier.recipientsPerMinute, domains: tier.domains,
     mailboxes: mode === "mailboxes" ? tier.mailboxes : undefined,
     storageGB: mode === "dedicated" ? baseStorage?.storageGB : sending ? undefined : tier.storageMB / 1024,
   }, c, locale);

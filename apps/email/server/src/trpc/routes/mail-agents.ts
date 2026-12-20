@@ -13,7 +13,7 @@ import {
 } from "../../mail/grants";
 import { mailboxId } from "../../mail/identity";
 import { mailIssuer } from "../../mail/agent-origin";
-import { decideAgent, reviewAgent } from "../../mail/agent-oauth";
+import { agentAuthorizationQuery as query, decideAgent, reviewAgent } from "../../mail/agent-oauth";
 import {
   approveJob,
   cancelJob,
@@ -27,7 +27,6 @@ import {
 const item = z.object({ id: z.string().min(1).max(100), revision: z.number().int().positive() });
 
 const issuance = createRateLimiter({ windowMs: 60_000, max: 10 });
-const query = z.string().min(1).max(12000);
 export const mailAgentsRouter = router({
   list: privateMailbox.query(({ ctx }) => ({
     mailboxId: mailboxId(ctx.session),

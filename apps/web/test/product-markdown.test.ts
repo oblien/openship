@@ -3,7 +3,30 @@ import { existsSync, readFileSync } from "node:fs";
 import { createTranslator } from "next-intl";
 import { APP_LOCALES } from "@repo/core/locale";
 import { includedComputeMail } from "@repo/core";
-import { DEPLOYMENT_DESTINATIONS, CLOUD_TITLE } from "../src/lib/cloud-providers";
+import {
+  AGENTS_SUMMARY,
+  AGENTS_TITLE,
+  AGENT_QUESTIONS,
+  AUTOMATIONS_INTRO,
+  AGENT_WORKFLOWS,
+  PROJECT_SETUP,
+  MCP_CLIENTS,
+  MCP_INTRO,
+  MCP_SETUP,
+  MCP_TITLE,
+  SPECIALISTS,
+  SPECIALISTS_INTRO,
+  SPECIALISTS_TITLE,
+} from "../src/lib/agents";
+import {
+  DEPLOYMENT_DESTINATIONS,
+  CLOUD_TITLE,
+  CLOUD_INTRO,
+  getProvider,
+  PROVIDER_DIRECTORY,
+  providerPath,
+  providerSlug,
+} from "../src/lib/cloud-providers";
 import { createCopy, messageKey } from "../src/i18n/copy";
 import { FEATURES } from "../src/lib/features";
 import { COMPARISONS, comparisonRows, comparisonName } from "../src/lib/comparisons";
@@ -14,6 +37,7 @@ import {
   PRODUCT_ADVANTAGES,
   PRODUCT_SUMMARY,
   PRODUCT_QUESTIONS,
+  PROVIDER_QUESTIONS,
   CONTROL_PLANE_MODES,
 } from "../src/lib/product";
 import { PRODUCT_MARKDOWN_PATHS, productMarkdown } from "../src/lib/product-markdown";
@@ -21,6 +45,14 @@ import { GET } from "../src/app/product-raw/[locale]/[...slug]/route";
 import robots from "../src/app/robots";
 
 describe("public product content", () => {
+  test("the client examples connect to the public OpenShip Cloud MCP endpoint", () => {
+    const endpoint = "https://api.openship.io/api/mcp";
+    const [claude, codex, cursor] = MCP_CLIENTS;
+    expect(claude.code).toBe(`claude mcp add --transport http openship ${endpoint}`);
+    expect(codex.code).toBe(`codex mcp add openship --url ${endpoint}\ncodex mcp login openship`);
+    expect(JSON.parse(cursor.code)).toEqual({ mcpServers: { openship: { url: endpoint } } });
+  });
+
   test("the directory features the four public clouds and a direct SSH destination", () => {
     expect(DEPLOYMENT_DESTINATIONS.map(({ id }) => id)).toEqual([
       "aws",
@@ -33,15 +65,36 @@ describe("public product content", () => {
       name: "Your servers",
       shortName: "VPS",
       guide: "/docs/guides/custom-servers",
-      feature: "server-management",
     });
+    expect(getProvider("unknown")).toBeUndefined();
     for (const provider of DEPLOYMENT_DESTINATIONS) {
       const guide = provider.guide.split("#")[0];
       expect(existsSync(new URL(`../content${guide}.mdx`, import.meta.url))).toBe(true);
-      expect(FEATURES.some(({ slug }) => slug === provider.feature)).toBe(true);
+      expect(getProvider(providerSlug(provider.id))).toBe(provider);
+      expect(PRODUCT_MARKDOWN_PATHS).toContain(providerPath(provider.id));
+      for (const { feature } of provider.highlights) {
+        expect(FEATURES.some(({ slug }) => slug === feature)).toBe(true);
+      }
       const services = [provider.runtime, ...provider.resources];
       for (const asset of [provider.logo, ...services.map(({ icon }) => icon)]) {
         expect(existsSync(new URL(`../public${asset}`, import.meta.url))).toBe(true);
+      }
+    }
+  });
+
+  test("agent workflows link to published guides and use local artwork", () => {
+    for (const { guide, steps } of AGENT_WORKFLOWS) {
+      const path = guide.href.split("#")[0];
+      const article = path.startsWith("/blog/");
+      const source = article ? path.replace("/blog/", "/resources/") : path;
+      expect(existsSync(new URL(`../content${source}.mdx`, import.meta.url))).toBe(true);
+      if (article) {
+        expect(existsSync(new URL(`../public/screenshots${path}.png`, import.meta.url))).toBe(true);
+      }
+      for (const { logo } of steps) {
+        expect(existsSync(new URL(`../public/provider-logos/${logo}.svg`, import.meta.url))).toBe(
+          true,
+        );
       }
     }
   });
@@ -70,16 +123,42 @@ describe("public product content", () => {
       const copy = createCopy(createTranslator({ locale, messages, namespace: "Copy" }));
       const sources = [
         PRODUCT_SUMMARY,
+        AGENTS_TITLE,
+        AGENTS_SUMMARY,
+        AUTOMATIONS_INTRO,
+        MCP_TITLE,
+        MCP_INTRO,
+        MCP_SETUP,
+        SPECIALISTS_TITLE,
+        SPECIALISTS_INTRO,
+        ...SPECIALISTS.flatMap((role) => [role.name, role.prompt]),
+        PROJECT_SETUP.prompt,
+        ...PROJECT_SETUP.settings.map(({ label }) => label),
+        ...AGENT_WORKFLOWS.flatMap((item) => [
+          item.title,
+          item.guide.label,
+          item.status,
+          ...item.steps.map(({ task }) => task),
+          item.finding,
+          item.result,
+        ]),
+        ...AGENT_QUESTIONS.flatMap((item) => [item.question, item.answer]),
         CLOUD_TITLE,
         "Your servers",
         CLOUD_DESCRIPTION,
-        ...DEPLOYMENT_DESTINATIONS.flatMap(({ summary, setup, title, options, description }) => [
-          summary,
-          setup,
-          title,
-          options,
-          description,
-        ]),
+        CLOUD_INTRO,
+        ...PROVIDER_DIRECTORY.map((card) => card.summary),
+        ...DEPLOYMENT_DESTINATIONS.flatMap(
+          ({ headline, summary, setup, title, options, description, highlights }) => [
+            headline,
+            ...highlights.flatMap((item) => [item.title, item.description]),
+            summary,
+            setup,
+            title,
+            options,
+            description,
+          ],
+        ),
         "Platform features",
         "About OpenShip",
         "Move to OpenShip",
@@ -112,12 +191,49 @@ describe("public product content", () => {
         expect(text).not.toContain("{name}");
       }
       expect(productMarkdown("/features", copy, locale)).toContain(copy(PRODUCT_SUMMARY));
+      const agents = productMarkdown("/agents", copy, locale)!;
+      expect(agents).toContain(copy(AGENTS_SUMMARY));
+      for (const client of MCP_CLIENTS) expect(agents).toContain(client.code);
+      expect(agents).toContain(copy(PROJECT_SETUP.prompt));
+      for (const setting of PROJECT_SETUP.settings) expect(agents).toContain(setting.value);
+      for (const workflow of AGENT_WORKFLOWS) {
+        expect(agents).toContain(copy(workflow.finding));
+        expect(agents).toContain(workflow.guide.href);
+      }
+      for (const specialist of SPECIALISTS) expect(agents).toContain(copy(specialist.prompt));
+      expect(agents).toContain("https://openship.io/docs/mcp");
       const directory = productMarkdown("/cloud-providers", copy, locale)!;
       expect(directory).toContain(`## ${copy("Your servers")}`);
+      expect(directory).toContain(copy(CLOUD_INTRO));
+      expect(directory).not.toContain("Linux VPS");
+      const cards = PROVIDER_DIRECTORY;
+      expect(cards).toHaveLength(6);
+      expect(cards.find(({ id }) => id === "openship-cloud")?.href).toBe("/deployments");
+      expect(cards.find(({ id }) => id === "servers")?.stack.map(({ name }) => name)).toEqual([
+        "Next.js",
+        "Node.js",
+        "PostgreSQL",
+        "Redis",
+      ]);
+      for (const card of cards) {
+        expect(directory).toContain(copy(card.summary));
+        expect(directory).toContain(card.href);
+        expect(directory).toContain(card.guide);
+      }
       for (const provider of DEPLOYMENT_DESTINATIONS) {
-        expect(directory).toContain(copy(provider.summary));
-        expect(directory).toContain(copy(provider.setup));
-        expect(directory).toContain(provider.guide);
+        const page = productMarkdown(providerPath(provider.id), copy, locale)!;
+        expect(page).toContain(copy(provider.headline));
+        expect(page).toContain(copy(provider.summary));
+        expect(page).toContain(copy(provider.setup));
+        expect(page).toContain(provider.guide);
+        for (const { answer } of PROVIDER_QUESTIONS[provider.id]) {
+          expect(page).toContain(copy(answer));
+        }
+        for (const { title, description, feature } of provider.highlights) {
+          expect(page).toContain(copy(title));
+          expect(page).toContain(copy(description));
+          expect(page).toContain(`/features/${feature}`);
+        }
       }
       for (const { answer } of HOME_QUESTIONS) {
         expect(productMarkdown("/", copy, locale)).toContain(copy(answer));
@@ -151,6 +267,7 @@ describe("public product content", () => {
     for (const params of [
       { locale: "xx", slug: ["features"] },
       { locale: "en", slug: ["features", "unknown"] },
+      { locale: "en", slug: ["cloud-providers", "unknown"] },
       { locale: "en", slug: ["..", "..", ".env"] },
     ]) {
       const response = await GET(new Request("https://openship.io/features.md"), {

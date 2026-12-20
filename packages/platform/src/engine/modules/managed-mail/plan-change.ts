@@ -142,6 +142,7 @@ function allowance(
   return {
     domains,
     recipients,
+    recipientsPerMinute: limits.recipientsPerMinute,
     ...(product === "mailboxes" && {
       mailboxes: limits.mailboxes,
       storageGB: limits.storageMB / 1024,

@@ -1,4 +1,5 @@
 import type { Dictionary } from "@/i18n";
+import { interpolate } from "@/components/i18n-provider";
 import type { ManagedMailSummary } from "@repo/contracts/managed-mail";
 import type { ApiPlan } from "./PricingCards";
 
@@ -70,13 +71,22 @@ export function mailPlanLabel(name: ManagedMailSummary["plan"] | undefined, incl
       : "OpenShip Mail";
 }
 
+export function mailRateFacts(
+  rate: number | undefined,
+  copy: Dictionary["emails"]["cloudClient"],
+  locale: string,
+): [string, string][] {
+  return rate == null ? [] : [[copy.planRate, interpolate(copy.minuteRate, { amount: rate.toLocaleString(locale) })]];
+}
+
 export function mailPlanFacts(
-  limits: { recipients: number; domains: number; mailboxes?: number | null; storageGB?: number },
+  limits: { recipients: number; recipientsPerMinute?: number; domains: number; mailboxes?: number | null; storageGB?: number },
   copy: Dictionary["emails"]["cloudClient"],
   locale: string,
 ) {
   const facts = [
     [copy.recipientsLabel, limits.recipients.toLocaleString(locale)],
+    ...mailRateFacts(limits.recipientsPerMinute, copy, locale),
     [copy.domainsLabel, limits.domains.toLocaleString(locale)],
   ];
   if (limits.mailboxes != null) facts.push([copy.mailboxesLabel, limits.mailboxes.toLocaleString(locale)]);

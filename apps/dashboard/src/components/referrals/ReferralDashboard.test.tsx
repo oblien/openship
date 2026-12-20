@@ -90,6 +90,93 @@ it("recovers the links tab after a gateway failure without showing a false empty
   expect(host.textContent).toContain(baseDictionary.referrals.emptyLinksTitle);
 });
 
+const revoked = {
+  id: "18f9eda9-6310-4440-a115-7907da5c485b",
+  name: "Launch",
+  code: "AF-0123456789",
+  url: "https://app.example.test/r/AF-0123456789",
+  commissionBps: 2000,
+  discountBps: 500,
+  durationMonths: 12,
+  status: "revoked",
+  canDelete: true,
+};
+
+it.each(["expired", "disabled"])("requires revocation before deletion when %s", async (status) => {
+  let link = { ...revoked, status, canDelete: false };
+  h.request.mockImplementation(async (name) => {
+    if (name === "overview") return state();
+    if (name === "revokeOffer") {
+      link = revoked;
+      return link;
+    }
+    return { total: 1, items: [link] };
+  });
+  await render();
+  expect(button("Delete")).toBeUndefined();
+  await act(async () => button("Revoke").click());
+  await act(async () => button("Revoke link").click());
+  expect(h.request).toHaveBeenCalledWith("revokeOffer", { id: revoked.id });
+  expect(button("Delete")).toBeDefined();
+  expect(button("Revoke")).toBeUndefined();
+  expect(h.request).not.toHaveBeenCalledWith("deleteOffer", expect.anything());
+});
+
+it("requires a revoked status and provider support, then confirms deletion of the chosen link", async () => {
+  const links = [
+    { ...revoked, id: "old", name: "Older provider", canDelete: undefined },
+    { ...revoked, id: "live", name: "Live", status: "active" },
+    revoked,
+  ];
+  h.request.mockImplementation(async (name) => {
+    if (name === "overview") return state();
+    if (name === "deleteOffer") {
+      links.pop();
+      return { id: revoked.id, deleted: true };
+    }
+    return { total: links.length, items: [...links] };
+  });
+  await render();
+  expect(
+    [...host.querySelectorAll("article")].filter((el) => el.textContent?.includes("Delete")),
+  ).toHaveLength(1);
+  expect(button("Revoke")).toBeDefined();
+  await act(async () => button("Delete").click());
+  expect(host.textContent).toContain(baseDictionary.referrals.deleteLinkHint);
+  await act(async () => button("Cancel").click());
+  expect(h.request).not.toHaveBeenCalledWith("deleteOffer", expect.anything());
+  await act(async () => button("Delete").click());
+  await act(async () => button("Delete link").click());
+  expect(h.request).toHaveBeenCalledWith("deleteOffer", { id: revoked.id });
+  expect(host.textContent).not.toContain("Launch");
+  expect(host.textContent).toContain("Older provider");
+  expect(host.textContent).toContain("Live");
+});
+
+it("keeps failed deletions visible and returns to the previous page after a successful retry", async () => {
+  let attempts = 0;
+  h.request.mockImplementation(async (name, input) => {
+    if (name === "overview") return state();
+    if (name === "deleteOffer") {
+      if (++attempts === 1) throw new Error("Please retry");
+      return { id: revoked.id, deleted: true };
+    }
+    return {
+      total: attempts === 2 ? 10 : 11,
+      items: input.offset ? [revoked] : [{ ...revoked, id: "first", name: "First page" }],
+    };
+  });
+  await render();
+  await act(async () => button(baseDictionary.referrals.next).click());
+  await act(async () => button("Delete").click());
+  await act(async () => button("Delete link").click());
+  expect(host.textContent).toContain("Launch");
+  expect(host.querySelector('[role="alert"]')).not.toBeNull();
+  await act(async () => button("Delete link").click());
+  expect(host.textContent).toContain("First page");
+  expect(host.textContent).not.toContain("Launch");
+});
+
 it("opens the payout form on demand and preserves an uncertain request across reopening", async () => {
   await render();
   expect(host.textContent).toContain("$65.00");

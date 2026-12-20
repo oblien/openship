@@ -17,11 +17,63 @@ For sample inboxes and a real local IMAP/SMTP cycle, run `bun run dev:email:samp
 
 The server uses the same mailbox identity and IMAP/SMTP operations for the browser and MCP. Mailbox identity includes the instance namespace, email address and backend hosts/ports. A dashboard administrator or Cloud API credential does not authenticate to the mail MCP endpoint.
 
+### Full mailbox access
+
+In **Settings → AI & agents**, choose **Full access** and review the selected permissions before confirming. This includes sending without approval and permanently deleting messages from Trash. For an existing manual connection, replace its token. For OAuth, reconnect from the client and request every scope advertised by Webmail. A client that requests a subset can receive only that subset. Existing credentials do not inherit new permissions.
+
+- Search by folder, sender, subject, attachment or custom label with `mail_search`. For example, pass `{"q":"from:alex@example.org label:Work"}`. The `labelIds` array matches any listed label.
+- Read messages and attachments, manage drafts, send, reply, forward, schedule, organize mail, manage blocked senders, templates, preferences and shortcuts, and run newsletters.
+- With `mail:notifications`, use `mail_list_notification_channels` to find a channel and `mail_manage_notification_channel` to test, edit, pause, resume or remove it. HubSpot filter edits and resuming sync require `mail:read`, plus `mail:attachments` if file sync is enabled. These settings persist after the agent disconnects.
+- Connect new destinations in **Settings → Notifications**. Credentials, account linking, permission grants and approving proposed sends stay with the signed-in owner. An authorized agent can use `mail_send` directly.
+
+## Newsletters
+
+Open **Mail → Newsletters → Subscribers**. **All groups** lists each person once in this mailbox. A subscriber counts as active if they are in at least one active group. Choose a group to see status within it. Select a subscriber to view their groups, add them to another group with consent, or unsubscribe them from a specific group. Reimporting never reverses an opt-out.
+
+Use **New group** and **Add subscribers** to import up to 1,000 opted-in addresses at a time. Each group is a separate mailing list. **New campaign** opens the mail composer. Choose a group in **To**. The sender is fixed to the current mailbox. Use the formatting toolbar for the message and **Add a button** for an HTTPS link. Attachments are unavailable for campaigns.
+
+Use **Preview** to check the desktop and mobile layouts. Choose **Save draft** or **Review send** to send now or schedule for a local time. The server stores the selected instant and sends even when the browser is closed. Scheduled campaigns show their recipients and message before sending begins.
+
+On confirmation, the server saves the audience and the sender. Each subscriber receives a separate marketing message through the OpenShip Mail API. A later import cannot expand the audience. Webmail checks membership again before each submission. **Pause** and **Cancel** stop future submissions. **Analytics** shows submission outcomes across the full campaign. Select a count to filter individual receipts. **Submitted** means the API accepted the message for processing. **Unsubscribes** counts the first opt-out via that campaign’s signed link. Manual removals, scanner visits and repeated requests do not increase the count. Webmail does not collect opens or clicks. The unsubscribe link opts out of SES link tracking.
+
+**Queue** shows the current mailbox’s active campaigns and total remaining recipients across pages. Future campaigns join at their scheduled time. Paused and cancelled campaigns leave the queue. The progress ring counts recipients with a final submission outcome, including skipped, rejected and unconfirmed attempts. A campaign can reach 100% with fewer submissions than recipients. Check **Analytics** for the breakdown.
+
+Webmail allows up to 30 managed sends per minute per mailbox. All ready campaigns in that mailbox take turns, sharing up to 24 attempts per minute. Two equally busy campaigns can therefore each get about 12 turns per minute. The workspace’s marketing rate and sending allowance still apply across mailboxes. Regular mail, retries, network delays and other queued work can reduce throughput.
+
+A temporary rate limit holds the mailbox’s newsletter queue, including new and resumed campaigns. The hold survives restarts. Webmail uses the provider’s retry time when available and otherwise waits a minute. Other mailboxes can keep sending. Webmail allows one in-flight newsletter request per mailbox and up to four across the installation. Each mailbox can perform up to ten bulk operations per minute, including multi-address imports and new campaign confirmations. Pausing and cancelling remain available.
+
+The operator must configure a trusted public HTTPS webmail origin as described below, preserve the Host header, and route public GET and POST requests to `/api/newsletters/unsubscribe/*` without login or a browser challenge. Redact that path in proxy logs. A GET displays confirmation. A signed one-click POST opts out of a single list. Keep the webmail database and `SESSION_ENCRYPTION_KEY` together across upgrades. The key protects stored content, subscriber addresses and job credentials, and authenticates unsubscribe links.
+
+Sending requires the configured IMAP host, mailbox sending through the OpenShip API and marketing access for the sending namespace. The same quotas apply to campaigns. If marketing access is paused, the campaign pauses and explains why. A mailbox owner can resume it after access is restored. Webmail never falls back to SMTP for newsletters.
+
+### Managing newsletters through MCP
+
+Grant **View campaigns and subscribers** (`mail:newsletters`) for read-only access. `mail_list_newsletters` lists campaigns, groups, sender, delivery setup issues and queue totals. Pass `queueOnly: true` to restrict the campaign rows to the sending queue. `mail_get_newsletter` includes recipient outcomes, and `mail_list_subscribers` accepts optional group ID (`listId`), status and exact email filters. Use offsets in steps of 25. The scope includes email addresses.
+
+In **Settings → AI & agents**, keep view access enabled and select only the additional permissions you need. Existing grants stay unchanged. Reconnect OAuth clients or replace a manual token to add permissions. Refresh the client's tool list after connecting.
+
+| Additional permission | Tools |
+| --- | --- |
+| Manage subscriber groups (`mail:newsletter-subscribers`) | `mail_create_subscriber_group`, `mail_import_subscribers`, `mail_unsubscribe_member` |
+| Manage newsletter drafts (`mail:newsletter-drafts`) | `mail_save_newsletter_draft`, `mail_discard_newsletter_draft` |
+| Send newsletters without approval (`mail:newsletter-send`) | `mail_send_newsletter`, `mail_schedule_newsletter`, `mail_pause_newsletter`, `mail_resume_newsletter`, `mail_cancel_newsletter` |
+
+1. Create a group with `name`. Use its returned `id` as `listId`. Import up to 1,000 addresses per call with `emails` and `consent: true` only after confirming opt-in for this group. Reimports preserve opt-outs. To unsubscribe one member, use the group's membership ID as `memberId` together with `listId`.
+2. Save a draft with `listId`, `subject`, `body` (text or `{ html }`) and an optional `button` with `label` and HTTPS `url`. To replace the draft, include `existing: { id, revision }`. Stop here for owner review in Webmail.
+3. **Delivery permission allows bulk sending without another approval.** Review the saved campaign and the current group. Pass the campaign's `id`, `revision` and `expectedAudience: { active, unsubscribed }` from the matching group. Scheduling also requires a future `scheduledAt` with a time zone, such as `2027-01-05T10:00:00+02:00`. If the draft or audience changed, review it again. After an uncertain response, check campaign status before retrying.
+4. Pause, resume or cancel with `id` and the latest `revision`. Resume queues the remaining recipients immediately unless you provide a new `scheduledAt`. Removing delivery access immediately pauses that connection’s campaigns and clears their saved sending credentials. Replacing the token does not restart them. Review and resume each campaign in Webmail or through an authorized connection. The worker also checks access before each submission. Already submitted messages cannot be recalled.
+
+The regular `mail:send` and `mail:send-direct` permissions grant no newsletter access. Webmail and MCP share the same bulk update limit and delivery queue. For the embedded Assistant, configure `MAIL_PUBLIC_URL` to the public HTTPS Webmail origin for unsubscribe links.
+
+Hosted webmail rechecks the mailbox with the configured IMAP server on every MCP newsletter operation. Disabling the mailbox stops access through an existing grant. If you plan to give a deleted address to a different person, first retire the previous owner's webmail records, grants and scheduled jobs. Recreating the same address on the same backend can reconnect the new owner to the old data. See the [shared mail review](./SHARED-MAIL-REVIEW.md).
+
 ## Connecting an external agent
 
 Shared, dedicated and self-hosted users can connect external agents in **Settings → AI & agents**. The **Connect via MCP** action on shared mailboxes opens the same setup. Select a client for its setup instructions. Check the client callback and the mailbox before approving browser access. Read is the only permission selected by default when requested. Each additional permission requires explicit consent.
 
 For browser sign-in, set `MAIL_PUBLIC_URL` to the public HTTPS webmail origin or include that origin in `TRUSTED_ORIGINS` when no public URL is set. Preserve the public Host header through the reverse proxy. Local loopback also supports HTTP. Route `/.well-known/oauth-*`, `/oauth/*`, `/settings/agents` and `/mcp` to this instance. The single webmail process keeps authorization codes for two minutes. Public clients use dynamic registration, PKCE S256 and an exact callback. Hourly access tokens and rotating refresh tokens are bound to this MCP resource. Reuse of a rotated refresh token revokes the connection.
+
+For ChatGPT, use the Webmail URL ending in `/mcp`. If you run a reverse proxy, forward both `/mcp` and `/mcp/` without redirects. Preserve Webmail’s `Cross-Origin-Opener-Policy` on `/login` and `/settings/agents` so the sign-in popup can report completion. Webmail keeps ordinary sign-ins and mailbox pages isolated.
 
 For clients with manual headers, choose **Access token → Create token**, name the connection and copy the secret once. A Streamable HTTP configuration looks like this.
 
@@ -36,9 +88,7 @@ For clients with manual headers, choose **Access token → Create token**, name 
 }
 ```
 
-Some clients call the header field `httpHeaders`. Keep all copies out of logs and source control. Both methods default to 30 days and allow up to 90 days. Under **Manage**, removing a sending permission cancels pending mail that used it. Revocation blocks new calls, withholds data from in-flight reads and cancels queued sends and proposals. It cannot recall a message whose SMTP dispatch has already begun.
-
-Choose **Full access** to select every current mailbox permission, then review and confirm. This includes sending without approval and permanent deletion from Trash. The grant stores each selected permission explicitly. Future permissions require fresh consent. A browser client must request all permissions for this option to appear.
+Some clients call the header field `httpHeaders`. Keep all copies out of logs and source control. Both methods default to 30 days and allow up to 90 days. Under **Manage**, removing a sending permission cancels affected pending emails and pauses affected newsletters. Revocation blocks new calls, withholds data from in-flight reads, cancels queued emails and proposals, and pauses the connection’s newsletters. It cannot recall a message whose SMTP dispatch has already begun.
 
 Open **Manage → Sending** to review sending access for an existing agent.
 

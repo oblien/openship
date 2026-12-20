@@ -1,6 +1,7 @@
 import { getMarketplaceApps } from "@/lib/app-catalog";
 import { APP_CATEGORY_LABELS } from "@/lib/app-marketplace";
-import { appMark } from "@/lib/og-marks";
+import { getProvider } from "@/lib/cloud-providers";
+import { appMark, providerMark } from "@/lib/og-marks";
 import { subjectForFeature } from "@/lib/og-objects";
 import { getChangelog } from "@/lib/changelog";
 import { getFeature } from "@/lib/features";
@@ -33,6 +34,16 @@ async function resolveCard(path: string[]): Promise<ShareCard | undefined> {
     }
   }
   if (path.length !== 2) return;
+  if (section === "cloud-providers") {
+    const provider = getProvider(slug);
+    if (!provider) return;
+    return {
+      title: provider.headline,
+      subtitle: provider.summary,
+      art: { marks: [await providerMark(provider.id, provider.name)] },
+      layout: "reverse",
+    };
+  }
   if (section === "features") {
     const feature = getFeature(slug);
     if (feature) {

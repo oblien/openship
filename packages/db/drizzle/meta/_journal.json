@@ -1884,6 +1884,13 @@
       "when": 1795223452998,
       "tag": "0268_mail_attachment_sends",
       "breakpoints": true
+    },
+    {
+      "idx": 269,
+      "version": "7",
+      "when": 1795223452999,
+      "tag": "0269_mail_newsletter_setup",
+      "breakpoints": true
     }
   ]
 }

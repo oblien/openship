@@ -114,6 +114,9 @@ function PlanResources({ plan }: { plan: PricedPlan }) {
             <span className="pp-compute-mail-quota">{copy("{count, number} sends/mo", { count: plan.includedMail.recipients })}</span>
           </span>
           <span>{copy("{count, number} mailboxes", { count: plan.includedMail.mailboxes })} · {copy("{count, plural, one {# mail domain} other {# mail domains}}", { count: plan.includedMail.domains })}</span>
+          {plan.includedMail.recipientsPerMinute != null && (
+            <span>{copy("{count, number} recipients/min", { count: plan.includedMail.recipientsPerMinute })}</span>
+          )}
         </Link>
       )}
       <PlanFacts facts={facts} />

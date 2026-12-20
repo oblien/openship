@@ -2,7 +2,7 @@
 import { useCopy } from "@/i18n/use-copy";
 
 import { Callout, GuideLayout, GuideSection, Steps } from "../_components/guide-layout";
-import { CodeBlock } from "../_components/code-block";
+import { CodeBlock } from "@/components/marketing/code-block";
 
 export default function NodemailerGuidePage() {
   const copy = useCopy();

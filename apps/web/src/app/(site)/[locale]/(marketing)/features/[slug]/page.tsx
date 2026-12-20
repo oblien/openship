@@ -102,9 +102,10 @@ export default async function FeatureDetailPage({ params }: { params: Params }) 
                     : copy("Open the guide")}
                 <Icon name="arrow-right" className="size-4" aria-hidden="true" />
               </Link>
-              {feature.slug === "cloud-accounts" && (
-                <Link href="/cloud-providers" className="ft-guide-link">
-                  {copy("Explore cloud providers")} <Icon name="arrow-right" size={16} />
+              {feature.overview && (
+                <Link href={feature.overview.href} className="ft-guide-link">
+                  {copy(feature.overview.label)}
+                  <Icon name="arrow-right" className="size-4" aria-hidden="true" />
                 </Link>
               )}
             </div>

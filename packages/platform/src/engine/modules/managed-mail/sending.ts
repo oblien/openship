@@ -1,17 +1,21 @@
-import { enablePlanAccounting, sendingLock, submitForPlan } from "./sending-quota";
+import { enablePlanAccounting, hasDirectSendingKeys, publicReceipt, sendingLock, submitForPlan } from "./sending-quota";
+import { mailMarketingPolicy, type SendingPolicy } from "./sending-policy";
+import { ensureMarketingWebhook } from "./marketing-subscription";
 import { env } from "../../config/env";
 import { createHash } from "node:crypto";
 import type { ExecutionContext } from "../../../context";
 import { assertOwner, getSendingDomain, mailKeyDomain, readyDomain } from "./sending-access";
 import { createMailSendToken } from "../tokens/token.service";
 import { dedicatedSendingOwner, sendingEntitlement, sendingOwner, type SendingOwner } from "./sending-owner";
-import { repos } from "@repo/db";
+import { repos, withAdvisoryLock } from "@repo/db";
 import { ensureReservedMailOrder, orderLock } from "./dedicated";
 import { mailEntitlementLimits, ensureMailAccount, mailEntitlement, sendingNamespace } from "./billing";
-import { AppError } from "@repo/core";
-import { OblienError } from "@repo/adapters";
+import { AppError, isValidCustomHostname } from "@repo/core";
+import { diagnostics } from "@repo/core/diagnostics";
+import { OblienError, type Oblien } from "@repo/adapters";
 import { getOblienClient } from "../../lib/oblien-client";
-import type { MailSendRequest, ManagedTestEmailRequest, ManagedMailReceipt, SendingIdentityKind } from "@repo/contracts/managed-mail";
+import { OperationError } from "@repo/contracts";
+import type { MailSendRequest, ManagedTestEmailRequest, SendingIdentityKind } from "@repo/contracts/managed-mail";
 
 export { getSendingDomain };
 
@@ -20,7 +24,7 @@ export async function reconcileSending(org: string) {
     const account = await repos.managedMail.account(org);
     if (account?.sendingEnabled && !account.sendingBaseline && (await repos.managedMail.sendingServices(org)).length) {
       // Existing direct credentials keep the old aggregate until the installation switches to the API relay.
-      if (!(await listSendingKeys(account.namespace)).data.length) await enablePlanAccounting(org, account.namespace);
+      if (!await hasDirectSendingKeys(account.namespace)) await enablePlanAccounting(org, account.namespace);
     }
     return syncPolicy(org);
   });
@@ -44,18 +48,21 @@ async function syncPolicy(org: string) {
     return null;
   }
   const grant = { recipients: 0, dailyRecipients: 0, domains: 0, until: active[0]!.until };
+  const funded = new Set<string | null>();
   const now = new Date();
   for (const [index, entitlement] of grants.entries()) {
     if (!entitlement) continue;
     const limits = mailEntitlementLimits(entitlement);
-    grant.recipients += limits.recipients + await repos.managedMail.packAllowance(org, index ? owners[index - 1]!.id : undefined, now);
+    const serviceId = index ? owners[index - 1]!.id : undefined;
+    funded.add(serviceId ?? null);
+    grant.recipients += limits.recipients + await repos.managedMail.packAllowance(org, serviceId, now);
     grant.dailyRecipients += limits.dailyRecipients;
     grant.domains += limits.domains;
     // Each plan is checked on submission. The provider tenant remains available through the last funded plan.
     if (entitlement.until > grant.until) grant.until = entitlement.until;
   }
   const namespace = sendingNamespace(org);
-  await ensureMailAccount(org);
+  const mailAccount = await ensureMailAccount(org);
   const client = getOblienClient();
   const mail = client.mail;
   const tenant = await mail.tenants.ensure(namespace);
@@ -65,7 +72,7 @@ async function syncPolicy(org: string) {
     if (data.slug !== namespace || !data.id || data.id !== tenant.namespace)
       throw new AppError("Unexpected mail namespace.", 502);
   }
-  const current = await mail.tenants.getPolicy(namespace);
+  let current = await mail.tenants.getPolicy(namespace);
   const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
   const next = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1));
   const periodEnd = new Date(Math.min(next.getTime(), grant.until.getTime()));
@@ -88,14 +95,53 @@ async function syncPolicy(org: string) {
     Date.parse(current.periodStart ?? "") !== start.getTime() ||
     Date.parse(current.periodEnd ?? "") !== periodEnd.getTime()
   )
-    await mail.tenants.updatePolicy(namespace, { ...policy, revision: current.revision });
+    current = await mail.tenants.updatePolicy(namespace, {
+      ...policy, revision: current.revision,
+      ...(current.marketing && { marketing: current.marketing }),
+    });
   if (tenant.holds.includes("billing") && tenant.reason === "Openship Mail subscription expired")
     await mail.tenants.resume(namespace, {
       hold: "billing",
       reason: "Openship Mail subscription active",
     });
   await repos.managedMail.updateAccount(org, { sendingEnabled: true });
+  if (mailAccount.newsletterSetup !== "configured" && current) {
+    try {
+      await reconcileNewsletters(org, mailAccount.newsletterSetup, tenant, current, funded);
+    } catch (error) {
+      // The normal renewal sweep retries setup. A webhook outage must not break ordinary mail.
+      diagnostics.warn("managed-mail", "Newsletter setup will retry.", { namespace }, error);
+    }
+  }
   return namespace;
+}
+
+type MailTenant = Awaited<ReturnType<Oblien["mail"]["tenants"]["ensure"]>>;
+
+/** Called under sendingLock after namespace ownership and paid allowances have been checked. */
+async function reconcileNewsletters(
+  org: string, setup: "paused" | "pending", tenant: MailTenant, policy: SendingPolicy,
+  funded: ReadonlySet<string | null>,
+) {
+  const mail = getOblienClient().mail;
+  const marketing = policy.marketing;
+  if (!marketing) return;
+  if (setup === "paused") {
+    if (!marketing.paused) await mailMarketingPolicy(mail.tenants, org, { action: "pause" }, policy);
+    return;
+  }
+  // Adopt existing custom rates and explicit pauses without changing them.
+  if (marketing.maxPerSecond === 0 && marketing.paused) {
+    if (tenant.state !== "active" || !tenant.capabilities.send || tenant.holds.length || tenant.marketingHold !== null)
+      return;
+    const namespace = sendingNamespace(org);
+    if (!await hasReadySender(org, funded) || await hasDirectSendingKeys(namespace)) return;
+    await mailMarketingPolicy(mail.tenants, org, {
+      action: "enable", rate: 1,
+      subscribe: ns => ensureMarketingWebhook(ns, repos.managedMail, withAdvisoryLock, "automatic"),
+    }, policy);
+  }
+  await repos.managedMail.updateAccount(org, { newsletterSetup: "configured" });
 }
 
 export async function activateSending(owner: SendingOwner) {
@@ -188,19 +234,46 @@ export function listSendingDomains(namespace: string) {
   );
 }
 
-export async function ownedSendingDomains(owner: SendingOwner) {
-  const [page, bindings] = await Promise.all([listSendingDomains(owner.namespace), repos.managedMail.senderBindings(owner.org)]);
+async function sendingDomainsForServices(org: string, services: ReadonlySet<string | null>) {
+  const [page, bindings] = await Promise.all([listSendingDomains(sendingNamespace(org)), repos.managedMail.senderBindings(org)]);
   const byName = new Map(bindings.map(row => [row.domain, row]));
   return { ...page, data: page.data.filter(domain => {
     const binding = byName.get(domain.domain);
     return !binding?.released && (!binding?.providerId || binding.providerId === domain.id) &&
-      (binding?.serviceId ?? null) === (owner.serviceId ?? null);
+      services.has(binding?.serviceId ?? null);
   }) };
+}
+
+export function ownedSendingDomains(owner: SendingOwner) {
+  return sendingDomainsForServices(owner.org, new Set([owner.serviceId ?? null]));
+}
+
+async function hasReadySender(org: string, funded: ReadonlySet<string | null>) {
+  const { data } = await sendingDomainsForServices(org, funded);
+  for (const entry of data) {
+    if (entry.ownership !== "verified" || entry.disabled) continue;
+    // The summary proves ownership only. DKIM and the return path must also be ready.
+    const domain = await getOblienClient().mail.domains.get(sendingNamespace(org), entry.id);
+    if (domain.id === entry.id && domain.domain === entry.domain && domain.ownership === "verified" && domain.state === "ready")
+      return true;
+  }
+  return false;
 }
 
 export async function verifySendingDomain(owner: SendingOwner, id: string) {
   await getSendingDomain(owner, id);
-  return getOblienClient().mail.domains.verify(owner.namespace, id);
+  const result = await getOblienClient().mail.domains.verify(owner.namespace, id);
+  if (result.ownership === "verified") await onSenderVerified(owner.org);
+  return result;
+}
+
+async function onSenderVerified(org: string) {
+  try {
+    const account = await repos.managedMail.account(org);
+    if (account?.sendingEnabled && account.newsletterSetup === "pending") await reconcileSending(org);
+  } catch (error) {
+    diagnostics.warn("managed-mail", "Newsletter setup after domain verification will retry.", { namespace: sendingNamespace(org) }, error);
+  }
 }
 
 export function listSendingKeys(namespace: string) {
@@ -257,10 +330,12 @@ export async function verifySenderOwnership(owner: SendingOwner, id: string, dom
     if (!claim) throw new AppError("Sender domain not found.", 404);
     return claim.ownership;
   }
-  if (await ownership() === "verified") return;
-  await getOblienClient().mail.domains.verify(namespace, id);
-  if (await ownership() !== "verified")
-    throw new AppError("The sending provider has not confirmed domain ownership yet. If you have published the TXT record shown here, leave it in place and try again.", 409, "MAIL_DNS_PROOF_REQUIRED");
+  if (await ownership() !== "verified") {
+    await getOblienClient().mail.domains.verify(namespace, id);
+    if (await ownership() !== "verified")
+      throw new AppError("The sending provider has not confirmed domain ownership yet. If you have published the TXT record shown here, leave it in place and try again.", 409, "MAIL_DNS_PROOF_REQUIRED");
+  }
+  await onSenderVerified(owner.org);
 }
 
 export async function verifiedSendingKey(ctx: ExecutionContext, id: string, owner: SendingOwner) {
@@ -332,6 +407,23 @@ export async function releaseSendingDomain(owner: SendingOwner, domainId: string
   });
 }
 
+// Keep the signed URL byte-for-byte. It goes into a header and must never be fetched here.
+function validateListMail({ category, unsubscribeUrl, listId }: MailSendRequest, recipients: number, senderDomain: string) {
+  if (category !== "marketing" && !unsubscribeUrl && !listId) return;
+  if (category === "transactional" || !unsubscribeUrl || recipients !== 1)
+    throw new AppError("Send list mail to one recipient with a personal unsubscribe URL.", 400, "mail_invalid_list");
+  if (listId && (!isValidCustomHostname(listId) || !listId.toLowerCase().endsWith("." + senderDomain)))
+    throw new AppError("Use a list ID under the From domain, such as news.example.com.", 400, "mail_invalid_list");
+
+  const url = URL.parse(unsubscribeUrl);
+  if (
+    !url || !/^https:\/\/[a-z0-9.-]+[/?]/i.test(unsubscribeUrl) ||
+    /[^\x21-\x7e]|[<>"#\\]|%(?:0[ad]|00)|%(?![a-f0-9]{2})/i.test(unsubscribeUrl) ||
+    !isValidCustomHostname(url.hostname) || (url.pathname === "/" && !url.search)
+  )
+    throw new AppError("Supply a personal HTTPS unsubscribe URL without credentials, a fragment or a custom port.", 400, "mail_invalid_unsubscribe_url");
+}
+
 export async function submitMail(ctx: ExecutionContext, input: MailSendRequest) {
   if (!env.CLOUD_MODE) throw new AppError("Submit managed email to the connected OpenShip Cloud API.", 404);
   if (ctx.principalKind !== "pat" || !ctx.tokenScope || ctx.credential?.organizationId !== ctx.organizationId)
@@ -342,6 +434,8 @@ export async function submitMail(ctx: ExecutionContext, input: MailSendRequest) 
   const recipients = message.to.length + (message.cc?.length ?? 0) + (message.bcc?.length ?? 0);
   if (recipients < 1 || recipients > 50)
     throw new AppError("Supply between 1 and 50 recipients.", 400, "MAIL_RECIPIENT_LIMIT");
+  const senderDomain = message.from.slice(message.from.lastIndexOf("@") + 1).toLowerCase();
+  validateListMail(input, recipients, senderDomain);
 
   // Resolve the plan from the stored sender grant for every transport.
   try {
@@ -351,7 +445,7 @@ export async function submitMail(ctx: ExecutionContext, input: MailSendRequest) 
     const owner = await sendingOwner(ctx.organizationId, binding?.serviceId ?? undefined);
     const domain = await readyDomain(owner, domainId);
     if (owner.serviceId && !(await repos.managedMail.account(owner.org))?.sendingBaseline) await activateSending(owner);
-    if (message.from.split("@")[1]?.toLowerCase() !== domain.domain.toLowerCase())
+    if (senderDomain !== domain.domain.toLowerCase())
       throw new AppError("The From address must belong to this key’s domain.", 403, "MAIL_KEY_SCOPE");
     const requestId = createHash("sha256").update(JSON.stringify([domain.id, idempotencyKey])).digest("hex");
     const receipt = await submitForPlan(owner, message, "openship-api-" + requestId, { domainId, userId: ctx.userId, tokenId });
@@ -361,6 +455,13 @@ export async function submitMail(ctx: ExecutionContext, input: MailSendRequest) 
     if (error.status === 413 || error.code === "mail_attachment_too_large" || error.code === "PAYLOAD_TOO_LARGE")
       throw new AppError("The provider rejected the message size. Reduce the attachments and try again.", 413, "mail_attachment_too_large");
     switch (error.code) {
+      case "mail_marketing_disabled":
+      case "mail_marketing_paused":
+        throw new AppError("Marketing email is disabled or paused for this workspace. Contact OpenShip support to review access.", 403, error.code);
+      case "mail_invalid_list":
+        throw new AppError("Use a separate unsubscribe URL for each recipient and a list ID under the From domain if supplied.", 400, error.code);
+      case "mail_invalid_unsubscribe_url":
+        throw new AppError("Use a unique HTTPS unsubscribe link for this subscriber and list.", 400, error.code);
       case "mail_insufficient_credits":
       case "mail_credit_quota_exhausted":
         throw new AppError("The sending provider declined this email. Contact support if this continues.", 503, "MAIL_UNAVAILABLE");
@@ -369,8 +470,20 @@ export async function submitMail(ctx: ExecutionContext, input: MailSendRequest) 
       case "mail_invalid_thread":
         throw new AppError("Invalid In-Reply-To or References header.", 400, error.code);
       case "mail_quota_exhausted":
+        throw new AppError("The sending allowance has been used up.", 429, error.code);
+      case "mail_marketing_queue_full":
       case "mail_throttled":
-        throw new AppError("The sending limit was reached.", 429, error.code);
+      case "rate_limit":
+      case "OBLIEN_RATE_LIMITED": {
+        const delay = (error.details as { retryAfterSeconds?: unknown } | undefined)?.retryAfterSeconds;
+        const full = error.code === "mail_marketing_queue_full";
+        throw new OperationError(
+          full ? "The newsletter queue is full. Retry the same message with its original idempotency key."
+            : "Sending is rate limited. Retry with the same idempotency key.",
+          429, full ? error.code : "mail_throttled",
+          typeof delay === "number" && Number.isInteger(delay) && delay >= 0 && delay <= 86_400
+            ? { retryAfterSeconds: delay } : undefined);
+      }
       case "mail_idempotency_conflict":
         throw new AppError("This idempotency key was used for a different message.", 409, error.code);
       case "mail_tenant_paused":
@@ -382,10 +495,6 @@ export async function submitMail(ctx: ExecutionContext, input: MailSendRequest) 
         throw new AppError("Email submission is unavailable. Retry with the same idempotency key.", 503, "MAIL_UNAVAILABLE");
     }
   }
-}
-
-function publicReceipt({ id, state, reason }: ManagedMailReceipt): ManagedMailReceipt {
-  return { id, state, reason };
 }
 
 export async function sendManagedTestEmail(owner: SendingOwner, domainId: string, input: ManagedTestEmailRequest, userId: string) {
