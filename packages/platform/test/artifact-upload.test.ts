@@ -103,7 +103,7 @@ it("keeps an interrupted session retryable and scans only the validated Docker i
     id: "publish", orgId: "org", userId: "user", mode: "api-relay" as const, artifactUpload: true,
     uploaded: false, stagingDir: join(dir, "context"), createdAt: Date.now(), expiresAt: Date.now() + 60_000,
   };
-  const context = { organizationId: "org" } as Parameters<typeof sourceDependencies.scan>[0];
+  const context = { organizationId: "org", userId: "user" } as Parameters<typeof sourceDependencies.scan>[0];
   putFolderSession(session);
   try {
     await expect(acceptRelayUpload(session, new ReadableStream({
@@ -195,12 +195,12 @@ it("selects an inspected entry in one upload, binds it once and hides internal m
   vi.stubEnv("INTERNAL_TOKEN", crypto.randomUUID());
   const { sourceDependencies } = await import("../src/engine/modules/projects/folder/folder.operations");
   const { putFolderSession, deleteFolderSession } = await import("../src/engine/modules/projects/folder/session-store");
-  const { selectedArtifact } = await import("../src/engine/modules/deployments/uploaded-artifact");
+  const { selectedArtifact } = await import("../src/engine/modules/deployments/uploaded-source");
   const session = {
     id: "multi", orgId: "org", userId: "user", mode: "api-relay" as const, artifactUpload: true,
     uploaded: false, uploadTicket: "ticket", stagingDir: join(dir, "context"), createdAt: Date.now(), expiresAt: Date.now() + 60_000,
   };
-  const ctx = { organizationId: "org" } as Parameters<typeof sourceDependencies.scan>[0];
+  const ctx = { organizationId: "org", userId: "user" } as Parameters<typeof sourceDependencies.scan>[0];
   const body = () => new Response(zipSync({
     ...app("dist/A"), ...app("dist/B", "10.0"),
     "dist/Dockerfile": strToU8("FROM scratch"), "dist/openship.json": strToU8("{}"),
@@ -208,7 +208,10 @@ it("selects an inspected entry in one upload, binds it once and hides internal m
   putFolderSession(session);
   try {
     await expect(sourceDependencies.upload(ctx, session.id, "bad", body())).rejects.toThrow(/ticket/);
+    const colleague = { ...ctx, userId: "someone-else" };
+    await expect(sourceDependencies.upload(colleague, session.id, "ticket", body())).rejects.toThrow(/not found/i);
     await sourceDependencies.upload(ctx, session.id, "ticket", body());
+    await expect(sourceDependencies.scan(colleague, session.id, { entry: "dist/A.dll" })).rejects.toThrow(/not found/i);
     await expect(sourceDependencies.upload(ctx, session.id, "ticket", body())).rejects.toThrow(/already/);
     await expect(sourceDependencies.scan({ ...ctx, organizationId: "other" }, session.id, {})).rejects.toThrow();
     const scan = (entry?: string) => sourceDependencies.scan(ctx, session.id, { entry });
@@ -250,7 +253,7 @@ it("only recognizes the original project's retained context outside native sourc
 it("refuses Cloud, managed workspaces and bare targets before Docker runs", async () => {
   vi.stubEnv("INTERNAL_TOKEN", crypto.randomUUID());
   const { env } = await import("../src/engine/config/env");
-  const { assertArtifactTarget, applyUploadedArtifact } = await import("../src/engine/modules/deployments/uploaded-artifact");
+  const { assertArtifactTarget, applyUploadedArtifact } = await import("../src/engine/modules/deployments/uploaded-source");
   const { createFolderSession } = await import("../src/engine/modules/projects/folder/folder.service");
   const { artifact } = await prepare(app());
   for (const deployTarget of ["cloud", "cluster", "other"])

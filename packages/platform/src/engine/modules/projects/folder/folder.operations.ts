@@ -3,21 +3,22 @@ import { Readable } from "node:stream";
 import { cp, rm } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { AppError, NotFoundError } from "@repo/core";
+import type { ExecutionContext } from "../../../../context";
 import type { SourceDependencies } from "../../../../sources";
 import { prepareArtifactFile, prepareSourceDirectory, validateSourceDirectory, SOURCE_EXCLUSIONS } from "../../../../source-files";
 import { assertNativeSourcePath } from "../../../native/source-policy";
-import { getFolderSession, deleteFolderSession } from "./session-store";
+import { ownedFolderSession, deleteFolderSession } from "./session-store";
 import { audit } from "../../../lib/audit-emitter";
 import { pickRevealed } from "../../../lib/env-reveal";
 
-function sessionFor(id: string, organizationId: string) {
-  const session = getFolderSession(id);
-  if (!session || session.orgId !== organizationId) throw new NotFoundError("Upload session", id);
+function sessionFor(id: string, ctx: ExecutionContext) {
+  const session = ownedFolderSession(id, ctx);
+  if (!session) throw new NotFoundError("Upload session", id);
   return session;
 }
 
 export const sourceDependencies: SourceDependencies = {
-  projectForSession: (ctx, id) => sessionFor(id, ctx.organizationId).projectId,
+  projectForSession: (ctx, id) => sessionFor(id, ctx).projectId,
   open: async (ctx, input, apiBaseUrl) => (await import("./folder.service")).createFolderSession({ ...input, orgId: ctx.organizationId, userId: ctx.userId, apiBaseUrl }, ctx),
   async stage(ctx, input) {
     const { createFolderSession, acceptRelayUpload } = await import("./folder.service");
@@ -33,7 +34,7 @@ export const sourceDependencies: SourceDependencies = {
         stack: input.stack, packageManager: input.packageManager, artifact: "path" in source ? true : undefined,
       }, ctx);
       id = result.sessionId;
-      const session = sessionFor(id, ctx.organizationId);
+      const session = sessionFor(id, ctx);
       if ("path" in source) {
         await acceptRelayUpload(session, Readable.toWeb(createReadStream(source.path)) as ReadableStream<Uint8Array>);
       } else {
@@ -55,7 +56,7 @@ export const sourceDependencies: SourceDependencies = {
   },
   async scan(ctx, id, options) {
     const [{ projectInfoToScanResponse }, { scanFolderSession }] = await Promise.all([import("../../deployments/prepare.service"), import("./folder.service")]);
-    const session = sessionFor(id, ctx.organizationId);
+    const session = sessionFor(id, ctx);
     if (session.artifactUpload) {
       if (!session.uploaded || !session.artifacts?.length) throw new AppError("Finish uploading the ZIP first", 409);
       // Selection is immutable once made. A later scan or a second tab cannot
@@ -83,7 +84,7 @@ export const sourceDependencies: SourceDependencies = {
     return { ...projectInfoToScanResponse(await scanFolderSession(session), options), serverId: session.serverId, workspaceId: session.managedWorkspaceId ?? undefined };
   },
   async upload(ctx, id, ticket, body) {
-    const session = sessionFor(id, ctx.organizationId);
+    const session = sessionFor(id, ctx);
     if (session.mode !== "api-relay") throw new AppError("Session does not accept relay uploads", 400);
     if (!ticket || ticket !== session.uploadTicket) throw new AppError("Invalid upload ticket", 403);
     if (!body) throw new AppError("Empty upload", 400);
@@ -93,7 +94,7 @@ export const sourceDependencies: SourceDependencies = {
     finally { session.uploading = false; }
   },
   async reveal(ctx, id, input) {
-    const session = sessionFor(id, ctx.organizationId);
+    const session = sessionFor(id, ctx);
     const service = session.services?.find(row => row.name === input.service);
     if (!service) throw new NotFoundError("Service in upload session", input.service);
     return pickRevealed(service.environment, input.keys);

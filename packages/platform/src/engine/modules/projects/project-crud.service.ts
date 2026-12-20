@@ -110,8 +110,8 @@ import { assertFreeEndpointsAllowed, composeEndpointChanges } from "../../lib/fr
 import { currentPlanTier, planProjectLimit, PlanUpgradeRequiredError } from "../../lib/plan-guard";
 import { assertValidCustomDomains, customHostnamesOf } from "../../lib/custom-domain-guard";
 import { hasMaskedValue, unmaskBuildArgs, unmaskEnv } from "../../lib/secret-env";
-import { assertArtifactProject, assertArtifactTarget, selectedArtifact } from "../deployments/uploaded-artifact";
-import { projectUploadSession } from "./folder/session-store";
+import { assertArtifactProject, assertArtifactTarget, projectUploadSession, selectedArtifact } from "../deployments/uploaded-source";
+import type { FolderSession } from "./folder/session-store";
 import type {
   TCreateProjectBody,
   TCreateProjectEnvironmentBody,
@@ -990,8 +990,8 @@ async function persistMonorepoApps(projectId: string, data: TCreateProjectBody):
  */
 async function persistComposeServices(
   project: Project,
-  organizationId: string,
   data: EnsureProjectBody,
+  session?: FolderSession,
 ): Promise<void> {
   if (!data.services?.length) return;
   const projectId = project.id;
@@ -1015,8 +1015,7 @@ async function persistComposeServices(
       realEnvByName.set(row.name, (row.environment as Record<string, string> | null) ?? {});
       if (row.buildArgs) realArgsByName.set(row.name, row.buildArgs);
     }
-    const session = projectUploadSession(data.uploadSessionId, organizationId, projectId);
-    if (session) {
+    if (session && (!session.projectId || session.projectId === projectId)) {
       for (const svc of session.services ?? []) {
         if (svc.name && svc.environment) realEnvByName.set(svc.name, svc.environment);
         if (svc.name && svc.buildArgs) realArgsByName.set(svc.name, svc.buildArgs);
@@ -1727,6 +1726,33 @@ export async function withProjectCreationLock<T>(organizationId: string, create:
   return createProvisionLock(`cloud:project-quota:${organizationId}`).run(create);
 }
 
+/** Validate the selected upload before either project write path can save
+ * settings, create service rows or restore masked Compose values. */
+function prepareProjectUpload(
+  data: EnsureProjectBody,
+  organizationId: string,
+  ctx: RequestContext | undefined,
+  project: Project | null,
+) {
+  const upload = projectUploadSession(
+    data.uploadSessionId, ctx?.organizationId === organizationId ? ctx : undefined,
+    project, data.serverId ?? project?.serverId ?? undefined,
+  );
+  if (upload && env.CLOUD_MODE) data = { ...data, serverId: upload.serverId };
+  if (upload?.artifactUpload) {
+    selectedArtifact(upload);
+    assertArtifactTarget();
+    if (project) assertArtifactProject(project);
+    if (data.gitProvider !== "upload" || data.framework !== "docker" || data.localPath ||
+        data.gitRepo || data.gitOwner || data.composePath || data.releaseSource ||
+        (data.projectType && data.projectType !== "docker") ||
+        data.services?.length || data.monorepoApps?.length || managedDestination(data) ||
+        (upload.serverId && upload.serverId !== (data.serverId ?? project?.serverId)))
+      throw new ConflictError("Choose a single Docker upload project on the selected server.");
+  }
+  return { data, upload };
+}
+
 export async function ensureProject(data: EnsureProjectBody, organizationId: string, ctx?: RequestContext, options?: { mustCreate: true }) {
   assertUniqueMonorepoNames(data);
   const nameSlug = slugify(data.name);
@@ -1747,21 +1773,8 @@ export async function ensureProject(data: EnsureProjectBody, organizationId: str
   if (project && project.organizationId !== organizationId) {
     throw new NotFoundError("Project", data.projectId ?? desiredSlug);
   }
-  // Check the upload before ensure updates any project matched by name.
-  const upload = projectUploadSession(data.uploadSessionId, organizationId, project?.id);
-  if (data.uploadSessionId && !upload && !data.services?.length)
-    throw new NotFoundError("Upload session", data.uploadSessionId);
-  if (upload?.artifactUpload) {
-    selectedArtifact(upload);
-    assertArtifactTarget();
-    if (project) assertArtifactProject(project);
-    if (data.gitProvider !== "upload" || data.framework !== "docker" || data.localPath ||
-        data.gitRepo || data.gitOwner || data.composePath || data.releaseSource ||
-        (data.projectType && data.projectType !== "docker") ||
-        data.services?.length || data.monorepoApps?.length || managedDestination(data) ||
-        (upload.serverId && upload.serverId !== (data.serverId ?? project?.serverId)))
-      throw new ConflictError("Choose a single Docker upload project on the selected server.");
-  }
+  const source = prepareProjectUpload(data, organizationId, ctx, project);
+  data = source.data;
   if (project?.providerImport)
     throw new ConflictError(
       "This project is linked to a provider. Choose a different project name.",
@@ -2025,7 +2038,7 @@ export async function ensureProject(data: EnsureProjectBody, organizationId: str
 
   // Compose services, for BOTH branches (createProductionProject handles the
   // monorepo shape internally; this one shape is persisted in one place).
-  await persistComposeServices(project, organizationId, data);
+  await persistComposeServices(project, data, source.upload);
 
   return { success: true, project_id: project.id, created };
 }
@@ -2101,11 +2114,12 @@ export async function createProject(data: EnsureProjectBody, organizationId: str
 
   // installationId is resolved server-side inside createProductionProject, which
   // both creating entry points share — see the comment there.
-  const p = await createProductionProject(data, slug, organizationId, access, ctx);
+  const source = prepareProjectUpload(data, organizationId, ctx, null);
+  const p = await createProductionProject(source.data, slug, organizationId, access, ctx);
   // Keep create and ensure on the same compose persistence helper. Most create
   // callers carry no services and this is a no-op; scanner-backed local imports
   // carry the canonical unmasked rows and must materialize them immediately.
-  await persistComposeServices(p, organizationId, data);
+  await persistComposeServices(p, source.data, source.upload);
 
   return enrichProject(p);
 }

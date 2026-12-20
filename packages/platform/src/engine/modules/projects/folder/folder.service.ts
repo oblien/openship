@@ -23,7 +23,8 @@ import {
   sweepExpiredFolderSessions,
   type FolderSession,
 } from "./session-store";
-import { assertArtifactTarget } from "../../deployments/uploaded-artifact";
+import { assertServerExecution } from "../../system/server-access";
+import { assertArtifactTarget } from "../../deployments/uploaded-source";
 import type { ProjectSourceEnv, ResolveOptions } from "../../deployments/prepare.service";
 
 import { extractSourceArchive, sourceByteLimit } from "../../../../source-archive";
@@ -71,15 +72,19 @@ export async function createFolderSession(
     const project = input.projectId ? await repos.project.findByIdInOrganization(input.projectId, input.orgId) : null;
     if (input.projectId && !project) throw new AppError("Project not found", 404, "PROJECT_NOT_FOUND");
     if (project && input.serverId && project.serverId !== input.serverId) throw new AppError("Upload target differs from this project's server", 409, "CLOUD_WORKSPACE_TARGET_CONFLICT");
-    const selected = project
-      ? project.serverId ? await workspaceForServer(input.orgId, project.serverId) : { workspace: null, server: null }
-      : await resolveCloudProjectServer(input.orgId, input.serverId);
-    const owner = selected.workspace;
-    serverId = selected.server?.id;
-    if (owner) {
-      if (!ctx) throw new AppError("An authenticated workspace context is required", 403, "CLOUD_WORKSPACE_ACCESS_REQUIRED");
-      await authorization.authorize(ctx, { resourceType: "server", resourceId: selected.server!.id, action: "write" });
-      managedWorkspaceId = owner.id;
+    // Explicit targets can be managed or connected. Only a new, unplaced
+    // project should resolve the organization's default Cloud workspace.
+    const targetId = project ? project.serverId : input.serverId;
+    const selected = targetId
+      ? await workspaceForServer(input.orgId, targetId)
+      : project ? null : await resolveCloudProjectServer(input.orgId);
+    serverId = selected?.server?.id;
+    if (selected?.server) {
+      if (ctx?.organizationId !== input.orgId)
+        throw new AppError("An authenticated workspace context is required", 403, "CLOUD_WORKSPACE_ACCESS_REQUIRED");
+      await authorization.authorize(ctx, { resourceType: "server", resourceId: selected.server.id, action: "write" });
+      if (!selected.workspace) await assertServerExecution(selected.server);
+      managedWorkspaceId = selected.workspace?.id ?? null;
     }
   }
 

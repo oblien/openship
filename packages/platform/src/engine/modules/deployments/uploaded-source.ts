@@ -1,9 +1,31 @@
-import { managedDestination, ValidationError } from "@repo/core";
+import { AppError, managedDestination, NotFoundError, ValidationError } from "@repo/core";
 import type { Project } from "@repo/db";
 import type { UploadedArtifact } from "../../../artifacts/prepare";
 import { env } from "../../config/env";
-import type { FolderSession } from "../projects/folder/session-store";
+import type { ExecutionContext } from "../../../context";
+import { matchesUploadDestination, ownedFolderSession, type FolderSession } from "../projects/folder/session-store";
 import type { DeploymentConfigSnapshot } from "./build.service";
+
+/** Use the same source authorization before saving settings and queueing a
+ * build. The job rechecks the target when transferring the staged files. */
+export function projectUploadSession(
+  id: string | undefined,
+  ctx: ExecutionContext | undefined,
+  project: Project | null,
+  serverId: string | undefined,
+) {
+  if (!id) return;
+  const session = ctx && ownedFolderSession(id, ctx);
+  if (!session || (session.projectId && session.projectId !== project?.id))
+    throw new NotFoundError("Upload session");
+  if (!session.uploaded || session.uploading || !session.stagingDir)
+    throw new AppError("Finish uploading the folder before continuing.", 409, "SOURCE_UPLOAD_INCOMPLETE");
+  if (env.CLOUD_MODE && (project
+    ? !matchesUploadDestination(session, project, serverId)
+    : serverId && serverId !== session.serverId))
+    throw new AppError("This source was uploaded for another server. Upload it again for this project.", 409, "CLOUD_WORKSPACE_TARGET_CONFLICT");
+  return session;
+}
 
 /** Selection and recipe are server-owned. An ambiguous ZIP is never a source folder. */
 export function selectedArtifact(session: FolderSession) {

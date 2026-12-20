@@ -17,6 +17,7 @@ import {
 } from "@repo/platform/engine/modules/projects/folder/session-store";
 import type { FolderSessionResult, StagedSource } from "@repo/contracts";
 import { repos } from "@repo/db";
+import { managementNamespace } from "@repo/platform/engine/modules/billing/management.service";
 import { env } from "@repo/platform/engine/config/env";
 
 installFakeRunner();
@@ -127,6 +128,47 @@ it("opens a local upload session with omitted options and rejects malformed opti
     expect(response.status).toBe(body ? 400 : 200);
     if (!body) expect(result.sessionId).toBeTruthy();
   }
+});
+
+it("binds Cloud HTML uploads to an authorized connected server and checks its plan before staging", async () => {
+  env.CLOUD_MODE = true;
+  const { orgId, auth } = await seedOwner();
+  const connected = await repos.server.create({ organizationId: orgId, sshHost: "192.0.2.15" });
+  const submit = (serverId: string) => fetch(origin + "/api/projects/folder/files", {
+    method: "POST", headers: { ...auth, "Content-Type": "application/json" },
+    body: JSON.stringify({ serverId, files: { "index.html": "<h1>Customer site</h1>" } }),
+  });
+  await repos.managementBilling.ensure(orgId, managementNamespace(orgId));
+  await repos.managementBilling.update(orgId, { checkedAt: new Date(), verified: null });
+  expect((await submit(connected.id)).status).toBe(402);
+  await repos.managementBilling.update(orgId, {
+    checkedAt: new Date(),
+    verified: {
+      servers: 1, baseIncluded: false, priceCents: 500, status: "active",
+      cancelAtPeriodEnd: false, periodEnd: new Date(Date.now() + 86_400_000).toISOString(),
+    },
+  });
+  const local = await repos.server.create({ organizationId: orgId, isLocal: true, sshHost: "127.0.0.1" });
+  const migration = await repos.server.create({
+    organizationId: orgId, purpose: "migration_source", sshHost: "192.0.2.20",
+    sshHostKey: "test-host-key", sshAuthMethod: "password", sshPassword: "fixture",
+  });
+  expect((await submit(managedServerId)).status).toBe(404);
+  expect((await submit(local.id)).status).toBe(403);
+  expect((await submit(migration.id)).status).toBe(403);
+  expect(await readdir(scratch)).toEqual([]);
+
+  const response = await submit(connected.id);
+  expect(response.status, await response.clone().text()).toBe(200);
+  const target = await response.json() as StagedSource;
+  sessions.push(target.sessionId);
+  expect(target.serverId).toBe(connected.id);
+  expect(target.workspaceId).toBeUndefined();
+  const scan = await fetch(origin + "/api/projects/folder/scan/" + target.sessionId, {
+    method: "POST", headers: auth,
+  });
+  expect(scan.status).toBe(200);
+  expect(await scan.json()).toMatchObject({ serverId: connected.id, stack: "static" });
 });
 
 describe.each([false, true])("authenticated folder upload over HTTP (Cloud: %s)", (cloudMode) => {

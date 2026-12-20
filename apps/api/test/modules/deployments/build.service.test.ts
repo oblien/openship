@@ -177,7 +177,9 @@ import {
   triggerDeployment,
   type DeploymentConfigSnapshot,
 } from "@repo/platform/engine/modules/deployments/build.service";
-import { createServiceRepo, toComposeSpec, type Database } from "@repo/db";
+import { createServiceRepo, toComposeSpec, type Database, type Project, type Deployment } from "@repo/db";
+import type { CommandExecutor } from "@repo/adapters";
+import { createBuildConfig } from "@repo/platform/engine/modules/deployments/build-config";
 import { ENV_MASK, getAppTemplate, type ReleaseSource, type ResourceValues } from "@repo/core";
 import { cloudDockerResources } from "@repo/platform/engine/lib/resources";
 import {
@@ -3663,11 +3665,57 @@ describe("requestBuildAccess — folder-upload compose services", () => {
     ).rejects.toThrow(/Upload session not found/);
   });
 
-  it("rejects an upload session belonging to another org", async () => {
-    const uploadSessionId = seedSession({ orgId: "org-other" });
+  describe("Cloud upload destinations", () => {
+    beforeEach(async () => {
+      const { env } = await import("@repo/platform/engine/config/env");
+      const original = env.CLOUD_MODE;
+      env.CLOUD_MODE = true;
+      return () => { env.CLOUD_MODE = original; };
+    });
 
-    await expect(
-      requestBuildAccess(ctx, { projectId: "project-1", uploadSessionId }),
-    ).rejects.toThrow(/Upload session not found/);
+    it.each([null, "workspace-1"])("transfers only the selected server's source (workspace %s)", async (workspaceId) => {
+      const project = baseProject({ serverId: "selected", workspaceId, localPath: null }) as Project;
+      const localPath = "/tmp/openship-upload-x";
+      const uploadSessionId = seedSession({
+        projectId: project.id, serverId: project.serverId, managedWorkspaceId: workspaceId, stagingDir: localPath,
+      });
+      const build = (serverId: string) => createBuildConfig({
+        project, dep: { branch: "main" } as Deployment, sessionId: "build-1",
+        snapshot: { ...baseSnapshot(), uploadSessionId, localPath, serverId },
+        envVars: {}, resources: { cpuCores: 1, memoryMb: 512, diskMb: 1024 },
+      });
+      const transferIn = vi.fn();
+      const executor = { transferIn } as unknown as CommandExecutor;
+      const log = vi.fn();
+      await expect(build("other").sourceTransfer!(executor, "/work", log))
+        .rejects.toMatchObject({ code: "SOURCE_UPLOAD_UNAVAILABLE" });
+      expect(transferIn).not.toHaveBeenCalled();
+
+      const selected = build("selected");
+      expect(selected.localPath).toBeUndefined();
+      await selected.sourceTransfer!(executor, "/work", log);
+      expect(transferIn).toHaveBeenCalledExactlyOnceWith(localPath, "/work", log);
+    });
+
+    it("refuses a Cloud destination override before scanning or queueing a connected server upload", async () => {
+      repos.project.findById.mockResolvedValue(baseProject({
+        gitProvider: "upload", localPath: null, serverId: "selected", workspaceId: null,
+      }));
+      const uploadSessionId = seedSession({ serverId: "selected", managedWorkspaceId: null });
+      await expect(requestBuildAccess(ctx, {
+        projectId: "project-1", uploadSessionId, deployTarget: "server", serverId: "srv_remote",
+      })).rejects.toMatchObject({ code: "CLOUD_WORKSPACE_TARGET_CONFLICT" });
+      expect(scanFolderSession).not.toHaveBeenCalled();
+      expect(repos.deployment.create).not.toHaveBeenCalled();
+    });
   });
+
+  it.each([{ orgId: "org-other" }, { userId: "another-member" }, { projectId: "other-project" }])(
+    "rejects an upload session belonging to another scope: %j", async (scope) => {
+      const uploadSessionId = seedSession(scope);
+      await expect(
+        requestBuildAccess(ctx, { projectId: "project-1", uploadSessionId }),
+      ).rejects.toThrow(/Upload session not found/);
+    },
+  );
 });

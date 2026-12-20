@@ -1,4 +1,4 @@
-import { assertArtifactTarget } from "../uploaded-artifact";
+import { assertArtifactTarget } from "../uploaded-source";
 import { envForPhase } from "@repo/core";
 import type { ReleaseExecution } from "../release-executor";
 import { prepareRuntimeArtifact, type buildOnRuntime } from "./build";

@@ -1,5 +1,5 @@
 /**
- * Short-lived upload capabilities, bound to an organization, server and project.
+ * Short-lived uploads are private to their creator, organization, server and project.
  * The upload service owns staging and cleanup; deployment code only reads records.
  * A process restart expires outstanding uploads. Running releases keep their artifacts.
  */
@@ -7,6 +7,7 @@
 import { randomBytes } from "node:crypto";
 // Type-only — keeps this module runtime-dependency-free (see the note above).
 import type { DeployableService } from "../../../lib/deployable-service";
+import type { ExecutionContext } from "../../../../context";
 import type { OpenshipEnv } from "@repo/core";
 
 export type FolderUploadMode = "api-relay";
@@ -67,12 +68,22 @@ export function getFolderSession(sessionId: string): FolderSession | undefined {
   return s;
 }
 
-/** Apply the same project boundary before saving settings and before queueing.
- * An unbound session acquires its project on the first deployment. */
-export function projectUploadSession(id: string | undefined, orgId: string, projectId?: string) {
-  const session = id ? getFolderSession(id) : undefined;
-  if (!session || session.orgId !== orgId || (session.projectId && session.projectId !== projectId)) return;
-  return session;
+/** Session IDs appear in audit records and URLs. They do not grant access
+ * to another member's staged source, unmasked settings or entry selection. */
+export function ownedFolderSession(id: string, ctx: ExecutionContext) {
+  const session = getFolderSession(id);
+  if (session && session.orgId === ctx.organizationId && session.userId === ctx.userId) return session;
+}
+
+/** Check both the persisted project and the actual build target. A deployment
+ * override must never move the staged source onto a different server. */
+export function matchesUploadDestination(
+  session: FolderSession,
+  project: { serverId: string | null; workspaceId: string | null },
+  serverId: string | undefined,
+) {
+  return !!serverId && session.serverId === serverId && project.serverId === serverId &&
+    session.managedWorkspaceId === project.workspaceId;
 }
 
 export function deleteFolderSession(id: string): FolderSession | undefined {

@@ -94,8 +94,7 @@ import {
 import { ComposeConfigurationError } from "./compose-configuration-error";
 import { admitPublish, publishRoot, verifyPublish } from "../../../publish-store";
 import type { PreparedArtifact, UploadedArtifact } from "../../../artifacts/prepare";
-import { applyUploadedArtifact, assertArtifactProject, assertArtifactTarget, selectedArtifact } from "./uploaded-artifact";
-import { projectUploadSession } from "../projects/folder/session-store";
+import { applyUploadedArtifact, assertArtifactProject, assertArtifactTarget, projectUploadSession, selectedArtifact } from "./uploaded-source";
 import {
   hasMaskedValue,
   isMaskedValue,
@@ -2002,17 +2001,9 @@ export async function requestBuildAccess(
   // Folder-upload: resolve the session UP FRONT — its scanned compose services
   // feed the service-mode decision below. The snapshot mutations it drives still
   // happen further down, after target resolution (which the upload mode overrides).
-  const uploadSession = projectUploadSession(input.uploadSessionId, ctx.organizationId, project.id);
-  if (input.uploadSessionId && !uploadSession) {
-    throw new AppError("Upload session not found or expired — re-upload the folder.", 400);
-  }
+  const uploadSession = projectUploadSession(input.uploadSessionId, ctx, project, resolvedTarget.serverId);
   const artifact = uploadSession?.artifactUpload ? selectedArtifact(uploadSession) : undefined;
   if (uploadSession) {
-    if (!uploadSession.uploaded || uploadSession.uploading || !uploadSession.stagingDir)
-      throw new AppError("Finish uploading the folder before deploying.", 409, "SOURCE_UPLOAD_INCOMPLETE");
-    if (env.CLOUD_MODE && (uploadSession.serverId !== project.serverId ||
-        uploadSession.managedWorkspaceId !== project.workspaceId))
-      throw new AppError("This source was uploaded for another server. Upload it again for this project.", 409, "CLOUD_WORKSPACE_TARGET_CONFLICT");
     if (artifact) {
       assertArtifactTarget(resolvedTarget);
       assertArtifactProject(project);
