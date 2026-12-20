@@ -46,13 +46,13 @@ In **Settings → AI & agents**, keep view access enabled and select only the ad
 | Additional permission | Tools |
 | --- | --- |
 | Manage subscriber groups (`mail:newsletter-subscribers`) | `mail_create_subscriber_group`, `mail_import_subscribers`, `mail_unsubscribe_member` |
-| Save newsletter drafts (`mail:newsletter-drafts`) | `mail_save_newsletter_draft` |
+| Manage newsletter drafts (`mail:newsletter-drafts`) | `mail_save_newsletter_draft`, `mail_discard_newsletter_draft` |
 | Send newsletters without approval (`mail:newsletter-send`) | `mail_send_newsletter`, `mail_schedule_newsletter`, `mail_pause_newsletter`, `mail_resume_newsletter`, `mail_cancel_newsletter` |
 
 1. Create a group with `name`. Use its returned `id` as `listId`. Import up to 1,000 addresses per call with `emails` and `consent: true` only after confirming opt-in for this group. Reimports preserve opt-outs. To unsubscribe one member, use the group's membership ID as `memberId` together with `listId`.
 2. Save a draft with `listId`, `subject`, `body` (text or `{ html }`) and an optional `button` with `label` and HTTPS `url`. To replace the draft, include `existing: { id, revision }`. Stop here for owner review in Webmail.
 3. **Delivery permission allows bulk sending without another approval.** Review the saved campaign and the current group. Pass the campaign's `id`, `revision` and `expectedAudience: { active, unsubscribed }` from the matching group. Scheduling also requires a future `scheduledAt` with a time zone, such as `2027-01-05T10:00:00+02:00`. If the draft or audience changed, review it again. After an uncertain response, check campaign status before retrying.
-4. Pause, resume or cancel with `id` and the latest `revision`. Resume queues the remaining recipients immediately unless you provide a new `scheduledAt`. The worker checks the authorizing connection before each submission and pauses if it no longer has access. A mailbox owner can review and resume in Webmail. Already submitted messages cannot be recalled.
+4. Pause, resume or cancel with `id` and the latest `revision`. Resume queues the remaining recipients immediately unless you provide a new `scheduledAt`. Removing delivery access immediately pauses that connection’s campaigns and clears their saved sending credentials. Replacing the token does not restart them. Review and resume each campaign in Webmail or through an authorized connection. The worker also checks access before each submission. Already submitted messages cannot be recalled.
 
 The regular `mail:send` and `mail:send-direct` permissions grant no newsletter access. Webmail and MCP share the same bulk update limit and delivery queue. For the embedded Assistant, configure `MAIL_PUBLIC_URL` to the public HTTPS Webmail origin for unsubscribe links.
 
@@ -79,7 +79,7 @@ For clients with manual headers, choose **Access token → Create token**, name 
 }
 ```
 
-Some clients call the header field `httpHeaders`. Keep all copies out of logs and source control. Both methods default to 30 days and allow up to 90 days. Under **Manage**, removing a sending permission cancels pending mail that used it. Revocation blocks new calls, withholds data from in-flight reads and cancels queued sends and proposals. It cannot recall a message whose SMTP dispatch has already begun.
+Some clients call the header field `httpHeaders`. Keep all copies out of logs and source control. Both methods default to 30 days and allow up to 90 days. Under **Manage**, removing a sending permission cancels affected pending emails and pauses affected newsletters. Revocation blocks new calls, withholds data from in-flight reads, cancels queued emails and proposals, and pauses the connection’s newsletters. It cannot recall a message whose SMTP dispatch has already begun.
 
 Choose **Full access** to select every current mailbox permission, then review and confirm. This includes sending without approval and permanent deletion from Trash. The grant stores each selected permission explicitly. Future permissions require fresh consent. A browser client must request all permissions for this option to appear.
 

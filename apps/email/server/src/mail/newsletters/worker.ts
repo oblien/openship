@@ -14,7 +14,15 @@ import { liveGrant } from "../grants";
 import { mailboxAuth, mailboxId, type MailboxCredentials } from "../identity";
 import { relayWorkspace } from "../sending-settings";
 import { campaignContent, contactEmail } from "./service";
-import { activeCampaign, inQueue, newsletterWrite, retryTime, sendInterval } from "./queue";
+import {
+  activeCampaign,
+  campaignAuthContext,
+  inQueue,
+  lostNewsletterAccess,
+  newsletterWrite,
+  retryTime,
+  sendInterval,
+} from "./queue";
 
 const {
   newsletterList: lists,
@@ -41,6 +49,7 @@ function hasPending(tx: Pick<DB, "select">, id: string) {
 
 const completed = (now: number) => ({
   state: "completed" as const,
+  grantId: null,
   credentials: null,
   issue: null,
   finishedAt: now,
@@ -152,14 +161,13 @@ export async function runNewsletterPass(now = Date.now()) {
   try {
     if (!campaign.credentials || !campaign.origin)
       throw new SendRejected("Resume to confirm your sending credentials.");
-    const mailbox: MailboxCredentials & { grantId?: string } = JSON.parse(
-      decryptSecret(campaign.credentials, "newsletter/auth/" + id),
+    const mailbox: MailboxCredentials = JSON.parse(
+      decryptSecret(campaign.credentials, campaignAuthContext(id, campaign.grantId)),
     );
     const checkGrant = () => {
-      if (mailbox.grantId === undefined) return; // Confirmed in Webmail.
-      const grant = liveGrant(mailbox.grantId, list.owner, "mail:newsletter-send");
-      if (!grant?.scopes.includes("mail:newsletters"))
-        throw new SendRejected("Newsletter access expired or was revoked. Review before resuming.");
+      if (campaign.grantId === null) return; // Confirmed in Webmail.
+      const grant = liveGrant(campaign.grantId, list.owner, "mail:newsletter-send");
+      if (!grant?.scopes.includes("mail:newsletters")) throw new SendRejected(lostNewsletterAccess);
     };
     checkGrant();
     if (mailboxId(mailbox) !== list.owner)
@@ -263,6 +271,7 @@ export async function runNewsletterPass(now = Date.now()) {
         ...(issue &&
           !stopped && {
             state: "paused" as const,
+            grantId: null,
             credentials: null,
             issue,
             revision: campaign.revision + 1,

@@ -109,8 +109,8 @@ export const mailPermissions = [
   {
     scope: "mail:newsletter-drafts",
     group: "Newsletters",
-    name: "Save newsletter drafts",
-    detail: "Create or edit campaigns before sending.",
+    name: "Manage newsletter drafts",
+    detail: "Create, edit or permanently discard unsent campaigns.",
     icon: "pen",
   },
   {
@@ -146,6 +146,7 @@ export const mailToolLabels = {
   mail_import_subscribers: "Import newsletter subscribers",
   mail_unsubscribe_member: "Unsubscribe group member",
   mail_save_newsletter_draft: "Save newsletter draft",
+  mail_discard_newsletter_draft: "Discard newsletter draft",
   mail_send_newsletter: "Send newsletter",
   mail_schedule_newsletter: "Schedule newsletter",
   mail_pause_newsletter: "Pause newsletter",

@@ -6,7 +6,7 @@ import { db, schema } from "../db";
 import { decryptSecret } from "../lib/crypto";
 import { env } from "../env";
 import { authenticateGrant } from "./grants";
-import { safeUrl } from "./agent-origin";
+import { webmailOrigin } from "./agent-origin";
 import { usesEmbeddedAssistant } from "./assistant-hosting";
 import { createMailMcpServer, takeMailMcpRequest } from "./mcp";
 
@@ -109,13 +109,9 @@ export async function runLocalAssistant(input: {
     protocol: provider === "anthropic" ? "anthropic-messages" : "responses",
   };
   const gateway = sdk.createGateway({});
-  // In-process MCP has no HTTP request from which to derive the unsubscribe origin.
-  const url =
-    env.MAIL_PUBLIC_URL && safeUrl(env.MAIL_PUBLIC_URL) ? new URL(env.MAIL_PUBLIC_URL) : null;
-  const server = createMailMcpServer(
-    input.token,
-    url && url.pathname === "/" && !url.search ? url.origin + "/mcp" : undefined,
-  );
+  // In-process clients have no incoming Host. Never guess the unsubscribe origin.
+  const issuer = webmailOrigin(env.MAIL_PUBLIC_URL)?.origin;
+  const server = createMailMcpServer(input.token, issuer && issuer + "/mcp");
   const client = new Client({ name: "webmail", version: "1" });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   let runtime: InstanceType<NativeSdk["Runtime"]> | undefined;

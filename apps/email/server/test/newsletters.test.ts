@@ -8,12 +8,13 @@ import { env } from "../src/env";
 import * as imap from "../src/lib/imap";
 import * as smtp from "../src/lib/smtp";
 import { deliverMailboxMessage, SendingThrottled } from "../src/lib/outbound";
-import { mailboxAuth } from "../src/mail/identity";
+import { mailboxAuth, mailboxId } from "../src/mail/identity";
 import { createGrant, manageAgent, type MailScope } from "../src/mail/grants";
 import { mailMcpRoutes } from "../src/mail/mcp";
 import { configureSending } from "../src/mail/sending-settings";
 import {
   addMembers,
+  bulkWrites,
   campaignDetails,
   changeCampaign,
   createList,
@@ -63,6 +64,8 @@ beforeEach(() => {
   mock = setup();
 });
 afterEach(() => {
+  bulkWrites.reset(mailboxId(mailbox));
+  bulkWrites.reset(mailboxId(other));
   env.MAIL_PUBLIC_URL = originalUrl;
   setSystemTime();
   Object.assign(env, limits);
@@ -70,6 +73,7 @@ afterEach(() => {
   env.DEFAULT_IMAP_HOST = previous.host;
   env.DEFAULT_IMAP_PORT = previous.port;
   for (const table of [
+    schema.mailGrant,
     schema.newsletterDelivery,
     schema.newsletterPacing,
     schema.newsletterCampaign,
@@ -157,6 +161,23 @@ test("MCP separates audience, draft and delivery grants and queues a reviewed sn
   expect(stopped.state).toBe("cancelled");
 });
 
+test("MCP draft removal requires the authoring scope, matching mailbox and latest unsent revision", async () => {
+  const { saved, details, send } = draft();
+  const { call } = agent(["mail:newsletter-drafts"]);
+  const discard = "mail_discard_newsletter_draft";
+  await expect(agent(["mail:newsletter-send"]).call(discard, saved)).rejects.toThrow("not granted");
+  await expect(agent(["mail:newsletter-drafts"], other).call(discard, saved)).rejects.toThrow(
+    "not found",
+  );
+  await expect(call(discard, { ...saved, revision: 2 })).rejects.toThrow("changed");
+  const second = saveDraft(mailbox, { listId: details().listId, subject: "Discard", body: "Test" });
+  await call(discard, second);
+  expect(() => campaignDetails(mailbox, { id: second.id, offset: 0 })).toThrow(/not found/);
+  send();
+  await expect(call(discard, { ...saved, revision: 2 })).rejects.toThrow("unavailable");
+  expect(details().state).toBe("scheduled");
+});
+
 test("MCP checks opt-outs at send time and stops when delivery permission is withdrawn", async () => {
   const { saved, listId, details, members } = draft();
   const { id, call } = agent(["mail:newsletter-send", "mail:newsletter-subscribers"]);
@@ -179,6 +200,117 @@ test("MCP checks opt-outs at send time and stops when delivery permission is wit
   await runNewsletterPass(queued.scheduledAt);
   expect(mock.api).not.toHaveBeenCalled();
   expect(details().state).toBe("paused");
+});
+
+test("replacing a restricted token cannot restart its old campaign", async () => {
+  const { saved, listId, details } = draft();
+  const { id, call } = agent(["mail:newsletter-send"]);
+  const scheduledAt = Date.now() + 60_000;
+  const scheduled = await call("mail_schedule_newsletter", {
+    ...saved,
+    expectedAudience: { active: 2, unsubscribed: 0 },
+    scheduledAt: new Date(scheduledAt).toISOString(),
+  });
+  const ownerSend = schedule(mailbox, listId, scheduledAt + 60_000, 2);
+  manageAgent(mailbox, id, ["mail:newsletters"]);
+  expect(details()).toMatchObject({ state: "paused", revision: scheduled.revision + 1 });
+  expect(campaignDetails(mailbox, { id: ownerSend, offset: 0 }).state).toBe("scheduled");
+  createGrant(mailbox, {
+    replace: { id, previousScopes: ["mail:newsletters"] },
+    scopes: ["mail:newsletters", "mail:newsletter-send"],
+  });
+  await runNewsletterPass(scheduledAt);
+  expect(mock.api).not.toHaveBeenCalled();
+  expect(details().state).toBe("paused");
+  // Only an explicit resume authorizes the remaining recipients again.
+  setSystemTime(scheduledAt);
+  changeCampaign(mailbox, { id: saved.id, revision: details().revision, action: "resume" }, origin);
+  manageAgent(mailbox, id);
+  await runNewsletterPass(scheduledAt + 15_000);
+  expect(mock.api).toHaveBeenCalledTimes(1);
+});
+
+test("revocation clears scheduled credentials immediately and leaves other grants alone", async () => {
+  const { saved, details } = draft();
+  const { id, call } = agent(["mail:newsletter-send"]);
+  await call("mail_schedule_newsletter", {
+    ...saved,
+    expectedAudience: { active: 2, unsubscribed: 0 },
+    scheduledAt: new Date(Date.now() + 60_000).toISOString(),
+  });
+  manageAgent(mailbox, agent(["mail:newsletter-send"]).id);
+  expect(details().state).toBe("scheduled");
+  manageAgent(mailbox, id);
+  expect(db.select().from(schema.newsletterCampaign).get()).toMatchObject({
+    state: "paused",
+    grantId: null,
+    credentials: null,
+    nextAt: null,
+    revision: 3,
+  });
+});
+
+test("an expired connection cannot dispatch an unattended newsletter", async () => {
+  const { saved, details } = draft();
+  const { call } = agent(["mail:newsletter-send"]);
+  const scheduledAt = Date.now() + 2 * 86_400_000;
+  await call("mail_schedule_newsletter", {
+    ...saved,
+    expectedAudience: { active: 2, unsubscribed: 0 },
+    scheduledAt: new Date(scheduledAt).toISOString(),
+  });
+  setSystemTime(scheduledAt);
+  await runNewsletterPass();
+  expect(mock.api).not.toHaveBeenCalled();
+  expect(details()).toMatchObject({ state: "paused", submitted: 0 });
+  expect(db.select().from(schema.newsletterCampaign).get()?.credentials).toBeNull();
+});
+
+test("losing newsletter access during IMAP verification stops the claimed handoff", async () => {
+  const { saved, details } = draft();
+  const { id, call } = agent(["mail:newsletter-send"]);
+  const queued = await call("mail_send_newsletter", {
+    ...saved,
+    expectedAudience: { active: 2, unsubscribed: 0 },
+  });
+  let handoffIssue: unknown;
+  mock.auth.mockImplementationOnce(async () => {
+    manageAgent(mailbox, id);
+    try {
+      changeCampaign(
+        mailbox,
+        {
+          id: saved.id,
+          revision: details().revision,
+          action: "resume",
+        },
+        origin,
+      );
+    } catch (error) {
+      handoffIssue = error;
+    }
+  });
+  await runNewsletterPass(queued.scheduledAt);
+  expect(handoffIssue).toBeInstanceOf(Error);
+  expect(String(handoffIssue)).toMatch(/handoff/);
+  expect(mock.api).not.toHaveBeenCalled();
+  expect(details()).toMatchObject({ state: "paused", submitted: 0, revision: 3 });
+  expect(db.select().from(schema.newsletterCampaign).get()?.lease).toBeNull();
+});
+
+test("Webmail and MCP share bulk write capacity for the selected mailbox", async () => {
+  const { members, saved, details } = draft();
+  const { call } = agent(["mail:newsletter-send", "mail:newsletter-subscribers"]);
+  for (let i = 0; i < 8; i++) addMembers(mailbox, members);
+  await call("mail_import_subscribers", members);
+  await expect(
+    call("mail_send_newsletter", {
+      ...saved,
+      expectedAudience: { active: 2, unsubscribed: 0 },
+    }),
+  ).rejects.toThrow("Too many bulk updates");
+  expect(details()).toMatchObject({ state: "draft", total: 0 });
+  expect(audience(other, 2)).toBeTruthy();
 });
 
 function draft() {
@@ -1037,8 +1169,11 @@ test("Retry-After covers new and resumed campaigns while a different mailbox can
 
 test("queue totals span pages, exclude other mailboxes and future, paused and cancelled work", () => {
   const list = audience(mailbox);
-  const at = Date.now() + 60_000;
-  const ids = Array.from({ length: 28 }, () => schedule(mailbox, list, at));
+  const at = Date.now() + 180_000;
+  const ids = Array.from({ length: 28 }, (_, i) => {
+    if (i && i % 10 === 0) setSystemTime(Date.now() + 60_000);
+    return schedule(mailbox, list, at);
+  });
   schedule(mailbox, list, at + 100_000);
   schedule(other, audience(other), at);
   setSystemTime(at);

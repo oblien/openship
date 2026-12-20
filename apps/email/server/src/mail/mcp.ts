@@ -96,7 +96,10 @@ export function createMailMcpServer(token: string, resource?: string) {
         },
       });
     },
-    (scopes) => permitted(scopes).grant,
+    (scopes) => {
+      const { grant } = permitted(scopes);
+      return grant.parentId ?? grant.id;
+    },
     resource ? new URL(resource).origin : undefined,
   );
 

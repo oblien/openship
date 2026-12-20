@@ -28,6 +28,7 @@ import { mailboxFromAddress, mailboxSender } from "../messages";
 import { scheduledTime } from "../outbox";
 import { isPinnedImapHost, relayWorkspace, usesOpenShipRelay } from "../sending-settings";
 import {
+  campaignAuthContext,
   checkQueueCapacity,
   inQueue,
   newsletterWrite,
@@ -54,8 +55,8 @@ const line = (max: number) =>
     .regex(/^[^\p{Cc}\u2028\u2029]+$/u);
 const id = z.uuid();
 // Both Webmail and MCP perform synchronous imports and audience snapshots.
-const bulkWrites = createRateLimiter({ windowMs: 60_000, max: 10 });
-export function checkBulkWrite(owner: string) {
+export const bulkWrites = createRateLimiter({ windowMs: 60_000, max: 10 });
+function checkBulkWrite(owner: string) {
   if (!bulkWrites.hit(owner).ok)
     throw new TRPCError({
       code: "TOO_MANY_REQUESTS",
@@ -169,6 +170,7 @@ export function addMembers(
   { emails, listId }: z.output<typeof importInput>,
 ) {
   const owner = mailboxId(mailbox);
+  if (emails.length > 1) checkBulkWrite(owner);
   return newsletterWrite((tx) => {
     ownedList(tx, owner, listId);
     const joinedAt = Date.now();
@@ -496,11 +498,14 @@ export function changeCampaign(
   mailbox: MailboxCredentials,
   input: z.output<typeof changeInput>,
   origin?: string,
-  grantId?: string,
+  authorizeDelivery?: () => string,
 ) {
   const { id, revision, action } = input;
   const owner = mailboxId(mailbox);
+  if (action === "send") checkBulkWrite(owner);
   return newsletterWrite((tx) => {
+    // Serialize authorization with grant changes and the queue write.
+    const grantId = authorizeDelivery?.() ?? null;
     const { campaign } = ownedCampaign(tx, owner, id);
     checkVersion(campaign, revision);
     const active = campaign.state === "sending" || campaign.state === "scheduled";
@@ -522,6 +527,7 @@ export function changeCampaign(
       update({
         state: cancel ? "cancelled" : "paused",
         credentials: null,
+        grantId: null,
         issue: null,
         finishedAt: cancel ? Date.now() : null,
         nextAt: campaign.lease ? campaign.nextAt : null,
@@ -582,9 +588,10 @@ export function changeCampaign(
       origin,
       lease: null,
       content,
+      grantId,
       credentials: encryptSecret(
-        JSON.stringify({ ...mailboxCredentials(mailbox), grantId }),
-        "newsletter/auth/" + id,
+        JSON.stringify(mailboxCredentials(mailbox)),
+        campaignAuthContext(id, grantId),
       ),
     });
     return { id, revision: revision + 1, state: "scheduled", scheduledAt };

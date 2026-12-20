@@ -468,8 +468,16 @@ it("upgrades existing SQLite grants without reissuing credentials", () => {
     old.exec("INSERT INTO mail_grant VALUES ('existing','owner','digest',42)");
     old.exec("CREATE TABLE mail_job (mailbox_id TEXT, state TEXT, due_at INTEGER, updated_at INTEGER)");
     old.exec("INSERT INTO mail_job VALUES ('owner', 'approval', 100, 10)");
+    old.exec(`CREATE TABLE newsletter_campaign (
+      id TEXT PRIMARY KEY, list_id TEXT, state TEXT, created_at INTEGER, next_at INTEGER, lease TEXT
+    )`);
+    old.exec("INSERT INTO newsletter_campaign (id, state) VALUES ('original', 'scheduled')");
     bootstrapSchema(old);
     bootstrapSchema(old);
+    expect(old.query("SELECT state, grant_id FROM newsletter_campaign").get()).toEqual({
+      state: "scheduled",
+      grant_id: null,
+    });
     expect(old.query("SELECT state, direct_send FROM mail_job").get()).toEqual({ state: "approval", direct_send: 0 });
     expect(old.query("SELECT token_hash, last_used_at, oauth FROM mail_grant").get()).toEqual({
       token_hash: "digest",

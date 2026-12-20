@@ -17,7 +17,7 @@ import {
 import { userSettingsPatch } from "../lib/schemas";
 import { recordMailSource } from "./assistant-sources";
 import { createDraft, draftInput, deleteDraft, getDraft, listDrafts } from "./drafts";
-import { mailboxAuth, mailboxId, type MailboxCredentials } from "./identity";
+import { mailboxAuth, type MailboxCredentials } from "./identity";
 import { listLabels } from "./labels";
 import * as newsletters from "./newsletters/service";
 import { mailboxSender, prepareMessage, sendInput } from "./messages";
@@ -50,7 +50,8 @@ type Register = <T extends z.ZodType>(
   run: (mailbox: MailboxCredentials, input: z.output<T>, grantId: string) => unknown,
   hints?: Tool["annotations"],
 ) => void;
-type Authorize = (scopes: MailScope[]) => { id: string; parentId: string | null };
+// Resolve the durable consent, even for a short-lived Assistant turn.
+type Authorize = (scopes: MailScope[]) => string;
 const read = { readOnlyHint: true, destructiveHint: false };
 const empty = z.object({});
 const id = z
@@ -103,6 +104,7 @@ const labels = z
 function registerNewsletters(tool: Register, authorize: Authorize, origin?: string) {
   const view = "mail:newsletters";
   const audience: MailScope[] = [view, "mail:newsletter-subscribers"];
+  const drafts: MailScope[] = [view, "mail:newsletter-drafts"];
   const delivery: MailScope[] = [view, "mail:newsletter-send"];
   tool(
     "mail_list_newsletters",
@@ -144,10 +146,7 @@ function registerNewsletters(tool: Register, authorize: Authorize, origin?: stri
     audience,
     "Import up to 1,000 emails into listId. Set consent=true only for people who opted in to this group. Skips duplicates and prior opt-outs.",
     newsletters.importInput.strict(),
-    (mailbox, input) => {
-      if (input.emails.length > 1) newsletters.checkBulkWrite(mailboxId(mailbox));
-      return newsletters.addMembers(mailbox, input);
-    },
+    newsletters.addMembers,
     { destructiveHint: false, idempotentHint: true },
   );
   tool(
@@ -159,21 +158,25 @@ function registerNewsletters(tool: Register, authorize: Authorize, origin?: stri
   );
   tool(
     "mail_save_newsletter_draft",
-    [view, "mail:newsletter-drafts"],
+    drafts,
     "Create a campaign draft or replace one by passing existing with id and revision. Use plain text or an html object and an optional HTTPS button. Does not send.",
     newsletters.saveInput.strict(),
     newsletters.saveDraft,
   );
 
   const version = newsletters.changeInput.pick({ id: true, revision: true }).strict();
+  tool(
+    "mail_discard_newsletter_draft",
+    drafts,
+    "Permanently discard an unsent draft. Use the latest revision from mail_get_newsletter.",
+    version,
+    (mailbox, input) => newsletters.changeCampaign(mailbox, { ...input, action: "discard" }),
+  );
   const reviewed = version.extend({
     expectedAudience: newsletters.changeInput.shape.expectedAudience.unwrap(),
   });
-  const change = (mailbox: MailboxCredentials, input: z.output<typeof newsletters.changeInput>) => {
-    const grant = authorize(delivery);
-    if (input.action === "send") newsletters.checkBulkWrite(mailboxId(mailbox));
-    return newsletters.changeCampaign(mailbox, input, origin, grant.parentId ?? grant.id);
-  };
+  const change = (mailbox: MailboxCredentials, input: z.output<typeof newsletters.changeInput>) =>
+    newsletters.changeCampaign(mailbox, input, origin, () => authorize(delivery));
   const review =
     "Review the draft with mail_get_newsletter and pass its revision and the group's active and unsubscribed counts from mail_list_newsletters as expectedAudience.";
   tool(
@@ -503,9 +506,9 @@ function registerSending(tool: Register, authorize: Authorize) {
     )
       scopes.push("mail:attachments");
     // Forwarding can await IMAP. Recheck the token and parent before persisting the job.
-    const grant = authorize(scopes);
+    const grantId = authorize(scopes);
     return enqueueSend(mailbox, prepared, input.scheduleAt, {
-      grantId: grant.parentId ?? grant.id,
+      grantId,
       requestId: input.requestId,
       directSend,
     });
@@ -581,9 +584,9 @@ function registerSending(tool: Register, authorize: Authorize) {
     "Check a direct send from this connection using its returned messageId.",
     z.object({ messageId: job.shape.id }),
     (mailbox, input) => {
-      const grant = authorize(["mail:send-direct"]);
+      const grantId = authorize(["mail:send-direct"]);
       const row = readJob(mailbox, input.messageId);
-      if (!row.directSend || row.grantId !== (grant.parentId ?? grant.id))
+      if (!row.directSend || row.grantId !== grantId)
         throw new TRPCError({ code: "NOT_FOUND", message: "Scheduled item not found" });
       return { state: row.state, sendAt: row.dueAt, error: row.error };
     },
