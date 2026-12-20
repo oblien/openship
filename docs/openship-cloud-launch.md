@@ -796,13 +796,21 @@ Provider references: [index](https://oblien.com/llms.txt),
 [Pages](https://oblien.com/docs/api/pages),
 [scoped tokens](https://oblien.com/docs/api/scoped-tokens).
 
-## Approve or pause list mail
+## Manage newsletter access
 
-Marketing starts paused. Review the sender's opt-in process, visible unsubscribe link and
-[one-click endpoint](https://www.rfc-editor.org/rfc/rfc8058.html) before approval. Check that the
-provider has enabled one-click delivery and signed the unsubscribe headers with DKIM.
-Approval covers every domain sending key in the organization, including dedicated mail plans.
-SMTP and ordinary API messages remain transactional.
+Cloud enables newsletters once for each workspace with an active sending plan and a verified
+domain ready to send on that plan. The initial limit is one recipient per second. All sending
+domains in the workspace share it, including those on dedicated servers. Each submission still
+requires a ready domain and its own plan allowance. SMTP and ordinary email remain transactional.
+
+The API checks eligibility during sender setup and every 15 minutes during renewal. Existing
+workspaces are included. Setup waits for provider holds to clear, an empty marketing queue
+and the removal of legacy direct sending keys. Switch old senders to the OpenShip API relay
+before revoking those keys. Setup preserves existing rates, operator pauses and provider holds.
+It never starts or resumes a webmail campaign.
+
+Require subscriber opt-in, a visible unsubscribe link and a working [one-click endpoint](https://www.rfc-editor.org/rfc/rfc8058.html).
+Check that the provider signs the unsubscribe headers with DKIM.
 
 Run one command at a time from the repository root with the trusted Cloud API environment.
 Replace `org_ID` with the verified organization ID. The example enables one marketing recipient
@@ -819,16 +827,17 @@ from the application root with the same arguments. Read the status again after a
 Use 30 to 60 whole seconds for the newsletter queue. Omitting the option keeps the current
 duration. Oblien defaults to 45 seconds. The command preserves the transactional reserve and
 plan limits. If another operator or renewal changes the policy concurrently, review the
-latest revision before trying again. Pausing blocks new campaign submissions. Messages
-already handed off for delivery cannot be recalled.
+latest revision before trying again. A pause blocks new newsletter submissions immediately,
+even if the provider is unreachable. Cloud retries the provider pause on renewal. Only an
+explicit enable clears the local pause. Messages already handed off for delivery cannot be recalled.
 
-Approval registers a signed `mail.marketing.paused` subscription for that exact Mail namespace.
+Setup registers a signed `mail.marketing.paused` subscription for that exact Mail namespace.
 Set `DATABASE_URL` to the Cloud Postgres database and configure `OBLIEN_WEBHOOK_SECRET`.
-Approval verifies the installed schema and serializes registration per namespace. It reuses
+The operator command verifies the installed schema and serializes registration per namespace. It reuses
 the existing OpenShip subscription and stops on conflicting registrations. Make the public HTTPS route
 `/api/mail/marketing-webhook/:namespace` reachable alongside the billing callback. The signing
-secret is derived separately for each namespace. Re-run enable with the approved rate for
-existing approved senders and after secret rotation. If registration fails, resolve the
+secret is derived separately for each namespace. After secret rotation, run enable with the
+current rate for each active workspace. If registration fails, resolve the
 webhook error before enabling a new sender. Check **Emails → Sending** for the live hold
 and queue. A marketing hold is recorded in the workspace audit log. Resolve it with Oblien
 before resuming newsletters. Transactional sending remains subject to its own limits.

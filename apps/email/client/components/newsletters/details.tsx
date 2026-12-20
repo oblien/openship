@@ -387,8 +387,8 @@ export function Details({
                   </div>
                 )}
                 <p className={muted}>
-                  Marketing approval is required. People who opt out before their turn will be
-                  skipped.
+                  Only send to people who opted in. Anyone who unsubscribes before their turn
+                  will be skipped.
                 </p>
                 {changed && (
                   <Notice>The draft or group changed. Go back and review it again.</Notice>

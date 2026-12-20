@@ -12,6 +12,7 @@ import { canReplay, type SendingAuthority } from "./sending-access";
 import { getOblienClient } from "../../lib/oblien-client";
 import { createProvisionLock } from "../../lib/provision-lock";
 import { admitPlanSend } from "./sending-rate";
+import { sendingLockKey } from "./sending-policy";
 import { mailEntitlementLimits, sendingNamespace } from "./billing";
 import { sendingEntitlement, sendingOwner, type SendingOwner } from "./sending-owner";
 
@@ -144,23 +145,25 @@ export async function sendingUsage(owner: SendingOwner) {
   };
 }
 
+export async function hasDirectSendingKeys(namespace: string) {
+  const keys = await getOblienClient().mail.keys.list(namespace, { limit: 1 });
+  if (!keys.success) throw new AppError("Unable to verify mail credentials.", 503);
+  return keys.data.length > 0 || !!keys.nextCursor;
+}
+
 /** Hold the same sending lock as key creation, the historical snapshot and reservations. */
 export async function enablePlanAccounting(org: string, namespace: string) {
   const account = await repos.managedMail.account(org);
   if (account?.sendingBaseline) return account.sendingBaseline;
   if (!account) throw new AppError("Enable sending for this mail plan first.", 409);
-  if (account.sendingEnabled) {
-    const keys = await getOblienClient().mail.keys.list(namespace, { limit: 1 });
-    if (!keys.success) throw new AppError("Unable to verify mail credentials.", 503);
-    if (keys.data.length || keys.nextCursor)
-      throw new AppError("Switch to the OpenShip API relay, then revoke existing direct sending keys and mailbox SMTP passwords in Sending before adding a mail plan or sending attachments.", 409, "mail_direct_keys_active");
-  }
+  if (account.sendingEnabled && await hasDirectSendingKeys(namespace))
+    throw new AppError("Switch to the OpenShip API relay, then revoke existing direct sending keys and mailbox SMTP passwords in Sending before adding a mail plan or sending attachments.", 409, "mail_direct_keys_active");
   const sendingBaseline = await captureSendingBaseline(org, namespace, account.sendingEnabled);
   await repos.managedMail.updateAccount(org, { sendingBaseline });
   return sendingBaseline;
 }
 
-export const sendingLock = (org: string) => createProvisionLock("managed-mail:sending:" + org);
+export const sendingLock = (org: string) => createProvisionLock(sendingLockKey(org));
 const replayWindow = 15 * 60_000;
 const clearReplay = { replayEncrypted: null, replayExpiresAt: null };
 
@@ -187,11 +190,15 @@ async function submitLocked(owner: SendingOwner, message: Message, requestId: st
   const provider = getOblienClient().mail.messages;
   const grant = await sendingEntitlement(owner);
   if (!grant) throw new AppError("This mail plan is inactive.", 403);
+  // Operator pauses take effect even when the provider is temporarily unavailable.
+  const account = await repos.managedMail.account(owner.org);
+  if (account?.newsletterSetup === "paused" && (message.category === "marketing" || message.unsubscribeUrl || message.listId))
+    throw new AppError("Newsletters are paused for this workspace.", 403, "mail_marketing_paused");
   // A single-plan workspace normally relies on upstream recipient counts.
   // Its first file needs local monthly accounting before any provider call.
-  const baseline = extraPerRecipient && !owner.serviceId
+  const baseline = extraPerRecipient && !owner.serviceId && !account?.sendingBaseline
     ? await enablePlanAccounting(owner.org, owner.namespace)
-    : (await repos.managedMail.account(owner.org))?.sendingBaseline;
+    : account?.sendingBaseline;
   const payloadHash = createHash("sha256").update(JSON.stringify(message, (_, value) =>
     value && typeof value === "object" && !Array.isArray(value)
       ? Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]]))

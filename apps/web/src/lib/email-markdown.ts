@@ -116,7 +116,7 @@ export function emailMarkdown(pricing: CloudPricing): string {
       "```",
       "",
       "Send from `from` to `to` with a `subject`, `text` or `html`, and an `idempotencyKey`. Transactional mail accepts up to 50 recipients across `to`, `cc` and `bcc`. Optional fields include `fromName`, `replyTo`, `metadata`, `attachments`, `inReplyTo` and `references`. The API doesn't accept arbitrary headers, scheduled sending, templates or batch requests, and has no delivery webhooks.",
-      "Approved workspaces can send [one-click list mail](https://openship.io/docs/api/mail#one-click-unsubscribe) to one subscriber per request with `category` set to `marketing`, a personal `unsubscribeUrl` and an optional `listId`.",
+      "OpenShip Cloud enables newsletters automatically for active plans with a verified sender ready to send. Send [one-click list mail](https://openship.io/docs/api/mail#one-click-unsubscribe) to one subscriber per request with `category` set to `marketing`, a personal `unsubscribeUrl` and an optional `listId`.",
       "",
       `- [Mail API](${SITE_URL}/docs/api/mail.md): fields, errors, sending limits and the TypeScript SDK.`,
       `- [Switch from Resend](${SITE_URL}/docs/guides/email-webmail/switch-from-resend.md): field mapping, side-by-side code and a dated price comparison at each volume.`,

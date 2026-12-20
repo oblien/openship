@@ -61,6 +61,7 @@ describe("email markdown", () => {
     expect(text).toContain("| Scale | $119 | 50 | 50 GB | 100,000 | 360 |");
     expect(text).toContain("mail_prepare_send");
     expect(text).toContain("/docs/guides/email-webmail/switch-from-resend.md");
+    expect(text).toContain("enables newsletters automatically");
     expect(text).toContain("not related to Openship (openship.org)");
   });
 
