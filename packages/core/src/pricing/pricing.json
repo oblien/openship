@@ -514,11 +514,12 @@
   "management": {
     "version": 2,
     "monthlyCents": 500,
-    "includedServers": 2,
+    "includedServers": 3,
+    "priorityIncludedServers": 5,
     "extraServerMonthlyCents": 300,
     "maxServers": 100,
     "includedWithCloud": true,
     "dedicatedContact": "sales@openship.io",
-    "priorityMonthlyCents": 2000
+    "priorityMonthlyCents": 1000
   }
 }

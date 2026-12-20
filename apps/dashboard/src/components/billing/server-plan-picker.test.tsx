@@ -138,7 +138,7 @@ describe("Manage purchase tab", () => {
     await click(copy.purchase.manage);
     expect(panel().hidden).toBe(false);
     expect(panel().textContent).toContain("$5/mo");
-    expect(panel().textContent).toContain("2 connected servers");
+    expect(panel().textContent).toContain("3 connected servers");
     expect(host.querySelector("h1")?.textContent).toBe(copy.purchase.manage);
     expect(h.get.mock.calls.filter(([path]) => path === "/billing/manage")).toHaveLength(1);
     expect(h.create).not.toHaveBeenCalled();
@@ -166,7 +166,7 @@ describe("Manage purchase tab", () => {
     h.post.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
     await click("Continue to checkout");
     expect(h.post).toHaveBeenCalledExactlyOnceWith("/billing/manage/checkout", {
-      servers: 2, plan: "basic", idempotencyKey: expect.any(String),
+      servers: 3, plan: "basic", idempotencyKey: expect.any(String),
     });
     expect(buttons(copy.purchase.monthly)[0]?.closest("fieldset")?.disabled).toBe(true);
     expect(h.create).not.toHaveBeenCalled();

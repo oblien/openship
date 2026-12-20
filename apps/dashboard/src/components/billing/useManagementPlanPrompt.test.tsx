@@ -119,7 +119,7 @@ it("opens checkout on Add and preserves the form with one billing read", async (
   expect(document.querySelector('a[href="https://checkout.stripe.com/inline"]')?.getAttribute("rel")).toBe("noopener noreferrer");
   await act(async () => { window.dispatchEvent(new Event("focus")); });
   expect(form()).not.toBeNull();
-  Object.assign(state, { pendingCheckout: false, active: true, serverLimit: 2 });
+  Object.assign(state, { pendingCheckout: false, active: true, serverLimit: 3 });
   await act(async () => { window.dispatchEvent(new Event("focus")); });
   expect(form()).not.toBeNull();
 });
@@ -140,12 +140,12 @@ it("selects Priority through the shared plan and submits its identity without gr
   expect(document.querySelector<HTMLInputElement>('input[type="radio"][value="basic"]')?.checked).toBe(true);
   expect(document.body.textContent).toContain("Email support");
   expect(document.body.textContent).toContain("Priority support");
-  expect(document.body.textContent).toContain("$20");
+  expect(document.body.textContent).toContain("$10");
   await act(async () => document.querySelector<HTMLInputElement>('input[type="radio"][value="priority"]')!.click());
   vi.stubGlobal("desktop", { isDesktop: true });
-  h.purchase.mockResolvedValue({ url: null, kind: "quote", monthlyCents: 2000, amountDueNow: 1500, quoteId: "priority-quote" });
+  h.purchase.mockResolvedValue({ url: null, kind: "quote", monthlyCents: 1000, amountDueNow: 500, quoteId: "priority-quote" });
   await click("Continue to checkout");
-  expect(h.purchase).toHaveBeenCalledWith({ servers: 2, plan: "priority", returnMode: "desktop", idempotencyKey: expect.any(String) });
+  expect(h.purchase).toHaveBeenCalledWith({ servers: 5, plan: "priority", returnMode: "desktop", idempotencyKey: expect.any(String) });
   expect(form()).not.toBeNull();
 });
 
@@ -191,7 +191,7 @@ it("waits for confirmed payment, then continues setup and stops polling", async 
   state.pendingCheckout = true;
   await open();
   expect(form()).not.toBeNull();
-  Object.assign(state, { pendingCheckout: false, active: true, serverLimit: 2 });
+  Object.assign(state, { pendingCheckout: false, active: true, serverLimit: 3 });
   await act(async () => vi.advanceTimersByTimeAsync(5_000));
   expect(form()).not.toBeNull();
   expect(h.proceed).toHaveBeenCalledTimes(1);

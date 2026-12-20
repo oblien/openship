@@ -3,6 +3,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import type { BillingOperations, ManagementPlanId } from "@repo/contracts";
+import { managementIncludedServers } from "@repo/core";
 import { Icon } from "@repo/ui/icons";
 import { preservedCheckoutMode } from "@/lib/checkout-navigation";
 import { useCheckoutNavigation } from "./useCheckoutNavigation";
@@ -119,7 +120,7 @@ export function ManagementPlan({
   onBusyChange?: (busy: boolean) => void;
 }) {
   const { data, error, loading, refreshing, refresh } = resource;
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const copy = t.billing.managementPlans;
   const supportChoiceId = useId();
   const serverCountId = useId();
@@ -129,7 +130,16 @@ export function ManagementPlan({
     return () => onBusyChange?.(false);
   }, [action.busy, onBusyChange]);
   const [selectedPlan, setSelectedPlan] = useState<ManagementPlanId | null>(initialPlan ?? null);
-  const [servers, setServers] = useState<number | null>(null);
+  const [serverInput, setServerInput] = useState<{ plan: ManagementPlanId; count: number } | null>(null);
+  const servers = serverInput?.count ?? null;
+  const savedPlan = data?.subscription?.plan ?? "basic";
+  const savedServers = data?.subscription?.servers ?? 0;
+  const savedPlanMinimum = data ? managementIncludedServers(data.pricing, savedPlan) : 0;
+  const minimumAddition = Math.max(
+    1,
+    savedPlanMinimum - savedServers,
+    (data?.connectedServers ?? 0) - savedServers,
+  );
   const [quote, setQuote] = useState<Quote | null>(null);
   const [cancel, setCancel] = useState(false);
   const [editing, setEditing] = useState<"plan" | "servers" | null>(null);
@@ -170,7 +180,7 @@ export function ManagementPlan({
     if (
       servers === null ||
       !Number.isInteger(servers) ||
-      servers <= saved.servers ||
+      servers < saved.servers + minimumAddition ||
       servers > data.pricing.maxServers ||
       data.pendingCheckout ||
       data.change
@@ -229,6 +239,8 @@ export function ManagementPlan({
     data?.pricing.priorityMonthlyCents,
     data?.pricing.extraServerMonthlyCents,
     data?.pricing.includedServers,
+    data?.pricing.priorityIncludedServers,
+    minimumAddition,
     data?.pendingCheckout,
     data?.change,
   ]);
@@ -238,21 +250,28 @@ export function ManagementPlan({
   if (loading || !data)
     return <ManagementPlanStatus pending={loading || refreshing} error={error} onRetry={refresh} />;
   const showingDetails = detailView && Boolean(data.subscription || data.pendingCheckout);
-  const count =
-    servers ??
-    Math.max(data.pricing.includedServers, data.subscription?.servers ?? data.connectedServers);
-  const plan = selectedPlan ?? data.subscription?.plan ?? "basic";
+  const plan = selectedPlan ?? savedPlan;
+  const included = (id: ManagementPlanId) => managementIncludedServers(data.pricing, id);
+  const minimum = (id: ManagementPlanId) => Math.max(included(id), data.connectedServers);
+  // Carry over reserved extra slots, but don't bill for unused included slots on a downgrade.
+  const reserved = servers ?? (savedServers > savedPlanMinimum ? savedServers : 0);
+  const planCount = (id: ManagementPlanId) => Math.max(minimum(id), reserved);
+  // Preserve the typed count when switching back from a plan with a higher minimum.
+  const count = serverInput?.plan === plan ? serverInput.count : planCount(plan);
+  const minimumServers = minimum(plan);
+  const serverPriceHint = interpolate(copy.extraServers, {
+    included: String(included(plan)),
+    price: money(data.pricing.extraServerMonthlyCents, locale),
+  });
   const planPrice = (id: ManagementPlanId) =>
     (id === "priority"
       ? (data.pricing.priorityMonthlyCents ?? data.pricing.monthlyCents)
       : data.pricing.monthlyCents) -
     (data.cloudIncluded ? data.pricing.monthlyCents : 0) +
-    Math.max(0, count - data.pricing.includedServers) * data.pricing.extraServerMonthlyCents;
+    (planCount(id) - included(id)) * data.pricing.extraServerMonthlyCents;
   const planAvailable = plan !== "priority" || !!data.pricing.priorityMonthlyCents;
   const validCount =
-    Number.isInteger(count) &&
-    count >= Math.max(data.pricing.includedServers, data.connectedServers) &&
-    count <= data.pricing.maxServers;
+    Number.isInteger(count) && count >= minimumServers && count <= data.pricing.maxServers;
   const monthly = planAvailable && validCount ? planPrice(plan) : null;
   const selectionDisabled = action.busy || data.pendingCheckout || !!data.change;
   const selectedMatches =
@@ -551,7 +570,7 @@ export function ManagementPlan({
                     <span className="text-sm text-muted-foreground">{copy.perMonth}</span>
                   </span>
                   <span className="mt-1 text-xs text-muted-foreground">
-                    {data.cloudIncluded && id === "basic" && count === data.pricing.includedServers
+                    {data.cloudIncluded && id === "basic" && planCount(id) === included(id)
                       ? copy.cloudBasic
                       : copy.billingNote}
                   </span>
@@ -561,7 +580,7 @@ export function ManagementPlan({
                   <span className="mb-5 space-y-2.5 text-sm text-muted-foreground">
                     <span className="flex items-start gap-2">
                       <Icon name="check" className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
-                      {interpolate(copy.serversIncluded, { count: String(count) })}
+                      {interpolate(copy.serversIncluded, { count: String(planCount(id)) })}
                     </span>
                     <span className="flex items-start gap-2">
                       <Icon name="check" className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
@@ -640,10 +659,7 @@ export function ManagementPlan({
                         {copy.serverCount}
                       </label>
                       <p id={`${serverCountId}-hint`} className="text-xs text-muted-foreground">
-                        {interpolate(copy.extraServers, {
-                          included: String(data.pricing.includedServers),
-                          price: money(data.pricing.extraServerMonthlyCents),
-                        })}
+                        {serverPriceHint}
                       </p>
                     </div>
                     <Input
@@ -652,12 +668,12 @@ export function ManagementPlan({
                       className="h-10 w-20 shrink-0 tabular-nums"
                       variant="filled"
                       type="number"
-                      min={Math.max(data.pricing.includedServers, data.connectedServers)}
+                      min={minimumServers}
                       max={data.pricing.maxServers}
                       value={count}
                       disabled={selectionDisabled}
                       onChange={(event) => {
-                        setServers(Number(event.target.value));
+                        setServerInput({ plan, count: Number(event.target.value) });
                         setQuote(null);
                         setRequestKey(crypto.randomUUID());
                       }}
@@ -728,9 +744,7 @@ export function ManagementPlan({
                       selectedMatches ||
                       (data.subscription?.status !== "canceled" &&
                         !!data.subscription?.cancelAtPeriodEnd) ||
-                      !Number.isInteger(count) ||
-                      count < Math.max(data.pricing.includedServers, data.connectedServers) ||
-                      count > data.pricing.maxServers
+                      !validCount
                     }
                     onClick={() => void purchase()}
                   >
@@ -780,8 +794,11 @@ export function ManagementPlan({
   const openEditor = (mode: "plan" | "servers" = "plan") => {
     if (blocked || !saved) return;
     const next = mode === "servers" && saved.status !== "canceled" ? "servers" : "plan";
-    setSelectedPlan(saved.plan ?? "basic");
-    setServers(next === "servers" ? saved.servers + 1 : saved.servers);
+    setSelectedPlan(savedPlan);
+    // A saved contract can predate the current plan's included allowance.
+    setServerInput(
+      next === "servers" ? { plan: savedPlan, count: saved.servers + minimumAddition } : null,
+    );
     setQuote(null);
     setSlotError(null);
     action.setError(null);
@@ -905,13 +922,15 @@ export function ManagementPlan({
           {editing === "servers" ? (
             <ManagementServerSlots
               data={data}
-              additional={(servers ?? saved.servers + 1) - saved.servers}
+              serverPriceHint={serverPriceHint}
+              minimumAddition={minimumAddition}
+              additional={count - saved.servers}
               quote={quote}
               checking={checkingSlots}
               busy={action.busy}
               error={slotError || action.error}
               onChange={(additional) => {
-                setServers(saved.servers + additional);
+                setServerInput({ plan: savedPlan, count: saved.servers + additional });
                 setQuote(null);
                 setSlotError(null);
                 action.setError(null);
