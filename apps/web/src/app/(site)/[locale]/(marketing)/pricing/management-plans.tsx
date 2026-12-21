@@ -52,6 +52,7 @@ function ManagementCards({ management, annual }: {
               : "Per workspace · Billed monthly"}
             href={managePlanHref(plan.id, annual ? "annual" : "monthly")}
             cta={copy("Choose {name}", { name: plan.name })}
+            benefits={["VPS, AWS, Azure & Google Cloud"]}
             support={plan.support}
           >
             <PlanFacts
@@ -127,7 +128,7 @@ export function ManagementPlans({
                 {copy("Manage your own servers")}
               </h2>
               <p>
-                {copy("Connect your VPS over SSH. We run OpenShip for you. Your apps and data stay on your servers.")}
+                {copy("Connect your VPS over SSH or add a VM from your cloud account. We host the dashboard. Your apps run on your servers.")}
               </p>
             </div>
           }
@@ -164,9 +165,14 @@ export function ManagementPlans({
               )}
             </p>
           ) : (
-            <Link className="pp-text-link" href="/docs/guides/custom-servers">
-              {copy("Connect your VPS")} <Icon name="arrow-right" size={14} aria-hidden="true" />
-            </Link>
+            <>
+              <Link className="pp-text-link" href="/docs/guides/custom-servers">
+                {copy("Connect your VPS")} <Icon name="arrow-right" size={14} aria-hidden="true" />
+              </Link>
+              <Link className="pp-text-link" href="/docs/guides/cloud-account-destinations">
+                {copy("Connect a cloud account")} <Icon name="arrow-right" size={14} aria-hidden="true" />
+              </Link>
+            </>
           )}
           {faq}
         </footer>

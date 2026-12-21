@@ -1898,6 +1898,7 @@
 .pp-manage-cards .pp-plan-heading { margin-bottom: 18px; }
 .pp-manage-cards .pp-plan-amt { font-size: clamp(2.5rem, 3.2vw, 3.25rem); }
 .pp-manage-cards .pp-plan-details { padding-block: 0 8px; }
+.pp-manage-cards .pp-plan-support li { text-wrap: balance; }
 .pp-manage-cards .pp-plan-cta { color: var(--th-text-heading); }
 .pp-manage-cards .pp-plan:last-child {
   background: #302b3f;

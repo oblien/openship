@@ -20,7 +20,7 @@ export function PricingHero({ pricing }: { pricing: CloudPricing }) {
       href: "#manage-plans",
       illustration: "server-management",
       title: copy("Manage"),
-      description: copy("Bring your own VPS. We handle deployments, HTTPS and monitoring."),
+      description: copy("Bring your own VPS or cloud account. We deploy and monitor your apps."),
       amount: pricing.management ? money(pricing.management.monthlyCents) : null,
     },
     {

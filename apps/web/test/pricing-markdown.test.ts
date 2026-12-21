@@ -70,6 +70,7 @@ describe("pricing markdown", () => {
     expect(text).toContain("https://openship.io/docs/guides/billing");
     expect(text).toContain("$5/month per workspace, including 3 servers.");
     expect(text).toContain("Manage Priority costs $10/month per workspace, including 5 servers");
+    expect(text).toContain("Both plans support your own VPS and VMs in your AWS, Azure or Google Cloud account");
     expect(text).toContain("$3/month for each additional server.");
     expect(text).toContain("Basic $50, Priority $100, each extra server $30");
     expect(text).toContain("not related to Openship (openship.org)");
