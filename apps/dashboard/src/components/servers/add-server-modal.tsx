@@ -63,12 +63,17 @@ function AddServerDialog({
       aria-label={managed ? t.billing.workspaces.create : t.servers.acquire.connected.label}
       tabIndex={-1}
       onKeyDown={onKeyDown}
-      className="flex max-h-[calc(100dvh-2rem)] min-h-0 flex-col outline-none"
+      className={`flex max-h-[calc(100dvh-2rem)] min-h-0 flex-col outline-none ${
+        managed ? "rounded-2xl bg-linear-to-br from-white/35 via-white/5 to-transparent inset-ring inset-ring-white/40 dark:from-white/8 dim:from-white/8 dark:via-white/2 dim:via-white/2 dark:inset-ring-white/10 dim:inset-ring-white/10" : ""
+      }`}
       style={{ width: `min(${managed ? "1440px" : "720px"}, calc(100vw - 2rem))` }}
     >
       {managed && (
-        <header className="flex shrink-0 items-center justify-between gap-3 px-5 py-3">
-          <h2 className="text-lg font-semibold tracking-tight">{t.billing.workspaces.create}</h2>
+        <header className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 px-5 py-4">
+          <h2 className="me-auto text-lg font-semibold tracking-tight">{t.billing.workspaces.create}</h2>
+          <div className="order-last flex w-full sm:order-none sm:w-auto">
+            <ServerAcquisitionAction value={mode} onChange={setMode} />
+          </div>
           <Button
             type="button"
             variant="ghost"
@@ -81,7 +86,7 @@ function AddServerDialog({
         </header>
       )}
       <div className={`min-h-0 space-y-4 overflow-y-auto ${managed ? "px-5 pb-5" : ""}`}>
-        {!connectedOnly && (
+        {!managed && !connectedOnly && (
           <div className="flex justify-end">
             <ServerAcquisitionAction value={mode} onChange={setMode} />
           </div>
@@ -142,6 +147,7 @@ export function useAddServerModal({
       const isCurrent = () => active && scope === getApiRequestScopeVersion();
       id = showModal({
         width: "auto",
+        surface: connectedOnly ? "default" : "frosted",
         maxWidth: "calc(100vw - 2rem)",
         maxHeight: "calc(100dvh - 2rem)",
         overflow: "hidden",
@@ -172,6 +178,7 @@ export function useAddServerModal({
                 let plansId = "";
                 plansId = showModal({
                   width: "100%",
+                  surface: "frosted",
                   maxWidth: checkoutUrl ? "560px" : "1440px",
                   maxHeight: "calc(100dvh - 2rem)",
                   overflow: "hidden",

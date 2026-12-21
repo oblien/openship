@@ -524,6 +524,7 @@ describe("buying another managed server", () => {
     const dialog = document.querySelector('[role="dialog"]')!;
     expect([...dialog.querySelectorAll("article h3")].map(heading => heading.textContent)).toEqual(["Hobby", "Starter", "Pro", "Scale"]);
     expect(dialog.querySelector("header h2")?.textContent).toBe(copy.workspaces.create);
+    expect(dialog.closest('[data-modal-surface="frosted"]')).toBeTruthy();
     expect(h.create).not.toHaveBeenCalled(); expect(h.post).not.toHaveBeenCalled();
     await act(async () => dialog.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
     expect(document.querySelector('[role="dialog"]')).toBeNull();

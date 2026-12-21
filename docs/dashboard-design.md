@@ -1110,6 +1110,8 @@ check retryable before starting the move.
 - Plan cards respond to their container: one column on phones, two at intermediate widths,
   and four when readable. Offer links to each plan above a stacked comparison; never rely
   on hidden horizontal overflow to reveal additional plans.
+- Add Cloud space uses the shared frosted modal with the server connection action
+  in its header. Wrap the billing and configuration controls on narrow screens.
 - Deployment plan dialogs use compact title and action rows. Keep explanations in the
   scrollable content so the plans receive most of the available viewport height, including
   on short screens. Keep actions side by side on phones, allowing long labels to wrap.
