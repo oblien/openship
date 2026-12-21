@@ -563,6 +563,33 @@
     "hostChannelAuthBody": "OpenShip s'exécute dans un conteneur ici et joint l'hôte via SSH sur {target}. L'hôte a répondu puis a rejeté la clé, les opérations au niveau de l'hôte ne peuvent donc pas s'exécuter. Soit la clé n'plus autorisée pour ce compte, soit sshd n'autorise pas du tout ce compte à se connecter. Les identifiants SSH stockés sur ce serveur ne sont pas utilisés pour cette connexion — le canal possède sa propre clé.",
     "hostChannelReauthorizeFix": "Exécutez ceci sur l'hôte pour réautoriser la clé du canal, puis réessayez :"
   },
+  "usageHistory": {
+    "title": "Historique d’utilisation",
+    "ranges": {
+      "day": "24 heures",
+      "week": "7 jours",
+      "month": "30 jours"
+    },
+    "cpu": "CPU par projet",
+    "memory": "Mémoire par projet",
+    "load": "Charge moyenne",
+    "disk": "Disque utilisé",
+    "network": "Réseau",
+    "diskIo": "E/S disque",
+    "received": "Reçu",
+    "sent": "Envoyé",
+    "read": "Lecture",
+    "written": "Écriture",
+    "otherProjects": "Autres projets",
+    "system": "Système et autres",
+    "processes": "Processus les plus actifs à {time}",
+    "pickHint": "Cliquez sur un graphique pour choisir un autre moment",
+    "processesEmpty": "Aucun détail de processus n’a été enregistré pour ce moment.",
+    "process": "Processus",
+    "pid": "PID",
+    "emptyTitle": "Pas encore d’historique d’utilisation",
+    "empty": "Ce serveur est mesuré toutes les cinq minutes. Les premiers points apparaissent peu après sa connexion."
+  },
   "overview": {
     "cpu": "Processeur",
     "memory": "Mémoire",

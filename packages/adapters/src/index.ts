@@ -422,6 +422,9 @@ export type { Privileged, RootChecked } from "./system/privilege";
 export { privilegedExecutor, rootChecked, rootOrDegrade } from "./system/privilege";
 export { systemCatalog, MIN_DOCKER_VERSION } from "./system/catalog";
 export { SERVER_STATS_COMMAND, readServerStats, type ServerStats } from "./system/server-stats";
+export {
+  SERVER_USAGE_DETAIL_COMMAND, readServerUsageDetail, type ServerUsageDetail, type ServerProcessUsage,
+} from "./system/server-usage-detail";
 export { dockerProjectStorage, type DockerStorageSnapshot } from "./runtime/docker-storage";
 export { deleteCloudWorkspace } from "./runtime/cloud/workspace-delete";
 // Native-module versioning + migration framework (verify → reconcile).

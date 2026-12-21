@@ -54,6 +54,44 @@ export const ResourceUsageSampleSchema = Type.Pick(CloudWorkspaceUsageSchema, [
 ]);
 export type ResourceUsageSample = Static<typeof ResourceUsageSampleSchema>;
 
+/**
+ * Whole-server usage over time, with the share each project took.
+ *
+ * Every CPU figure here is a share of the WHOLE server (0-100), including the
+ * per-project and per-process ones, so they can be stacked under the server total.
+ * `other*` is what remains after the listed projects: the system itself, services no
+ * project owns, and projects the caller cannot read.
+ */
+export const ServerUsageHistorySchema = Type.Object({
+  granularityMinutes: Type.Number(),
+  projects: Type.Array(Type.Object({ id: Type.String(), name: Type.String() })),
+  buckets: Type.Array(Type.Object({
+    /** Bucket start, epoch minutes. */
+    minute: Type.Number(),
+    /** False when no sample landed here, so a chart can draw a gap, not a zero. */
+    hasData: Type.Boolean(),
+    cpuPercent: Type.Number(),
+    load1: Type.Number(),
+    memoryUsedMb: Type.Number(),
+    memoryTotalMb: Type.Number(),
+    diskUsedMb: Type.Number(),
+    diskTotalMb: Type.Number(),
+    /** Bytes moved DURING the bucket. */
+    networkRxBytes: Type.Number(),
+    networkTxBytes: Type.Number(),
+    diskReadBytes: Type.Number(),
+    diskWriteBytes: Type.Number(),
+    projects: Type.Array(Type.Object({ id: Type.String(), cpuPercent: Type.Number(), memoryMb: Type.Number() })),
+    otherCpuPercent: Type.Number(),
+    otherMemoryMb: Type.Number(),
+    /** The heaviest processes at the busiest sample in the bucket. */
+    processes: Type.Array(Type.Object({
+      pid: Type.Number(), name: Type.String(), cpuPercent: Type.Number(), memoryMb: Type.Number(),
+    })),
+  })),
+});
+export type ServerUsageHistory = Static<typeof ServerUsageHistorySchema>;
+
 import { SourceMachineSchema } from "./compute/schemas";
 const nullableString = Type.Union([Type.String(), Type.Null()]);
 export const ServerNetworkSettingsSchema = Type.Object({
@@ -565,6 +603,15 @@ export const ServerResourceSchemas = {
   ...ServerSecuritySchemas,
   ...ManagedServerResourceSchemas,
   usage: { action: "read", output: CloudWorkspaceUsageSchema },
+  usageHistory: {
+    action: "read",
+    input: Type.Object({
+      from: Type.Optional(Type.String({ minLength: 1, maxLength: 64 })),
+      to: Type.Optional(Type.String({ minLength: 1, maxLength: 64 })),
+    }, { additionalProperties: false }),
+    optionalInput: true,
+    output: ServerUsageHistorySchema,
+  },
   getNetworkSettings: {
     action: "read",
     input: Type.Object({ details: Type.Optional(Type.Boolean()) }, { additionalProperties: false }),

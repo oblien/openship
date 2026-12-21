@@ -63,6 +63,15 @@ export async function connectManagedServer(c: Context) {
 export async function serverUsage(c: Context) {
   return c.json(await operationData(c, operations().usage(operationContext(c), param(c, "id"))));
 }
+export async function serverUsageHistory(c: Context) {
+  const from = c.req.query("from");
+  const to = c.req.query("to");
+  const input = parseInput(ServerResourceSchemas.usageHistory.input, {
+    ...(from === undefined ? {} : { from }),
+    ...(to === undefined ? {} : { to }),
+  });
+  return c.json(await operationData(c, operations().usageHistory(operationContext(c), param(c, "id"), input)));
+}
 export async function getServerFirewall(c: Context) {
   return c.json(await operationData(c, operations().getFirewall(operationContext(c), param(c, "id"))));
 }

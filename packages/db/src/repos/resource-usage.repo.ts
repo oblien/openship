@@ -1,4 +1,4 @@
-import { eq, and, gte, lte, lt, asc } from "drizzle-orm";
+import { eq, and, gte, lte, lt, asc, inArray } from "drizzle-orm";
 import type { Database } from "../client";
 import { resourceUsage } from "../schema";
 
@@ -51,6 +51,26 @@ export function createResourceUsageRepo(db: Database) {
             gte(resourceUsage.minute, opts.fromMinute),
             lte(resourceUsage.minute, opts.toMinute),
             ...(opts.serviceKey ? [eq(resourceUsage.serviceKey, opts.serviceKey)] : []),
+          ),
+        )
+        .orderBy(asc(resourceUsage.minute));
+    },
+
+    /** Every sample of several projects in a window, for the per-server breakdown. */
+    async querySamplesForProjects(opts: {
+      projectIds: string[];
+      fromMinute: number;
+      toMinute: number;
+    }): Promise<ResourceUsageRow[]> {
+      if (opts.projectIds.length === 0) return [];
+      return db
+        .select()
+        .from(resourceUsage)
+        .where(
+          and(
+            inArray(resourceUsage.projectId, opts.projectIds),
+            gte(resourceUsage.minute, opts.fromMinute),
+            lte(resourceUsage.minute, opts.toMinute),
           ),
         )
         .orderBy(asc(resourceUsage.minute));

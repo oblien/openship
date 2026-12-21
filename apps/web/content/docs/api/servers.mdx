@@ -66,7 +66,12 @@ before claiming readiness. Reads never create or resume a server.
 
 `servers.usage(id)` returns measured host usage and accessible projects. Missing
 measurements are `null`; purchased disk capacity is never substituted for bytes
-used. `servers.previewResize(id)` returns the current and purchased sizes, affected
+used. `servers.usageHistory(id, { from, to })` returns the stored samples for a
+connected server (last 24 hours by default, kept for 30 days): CPU, memory, load,
+disk, network and disk I/O per interval, each readable project's share, the
+remainder no project explains, and the busiest processes. CPU figures are a share
+of the whole server. Intervals without a sample have `hasData: false`.
+`servers.previewResize(id)` returns the current and purchased sizes, affected
 projects and a revision. After approval, send that revision with
 `confirmRestart: true` and an idempotency key to `servers.resize`.
 
@@ -817,6 +822,7 @@ shared storage before removing the cluster runtime.
 | List servers available through the connected Cloud account without creating resources or copying projects. | `servers.availableManaged()` | `GET /api/system/servers/managed/available`<br />`server:admin` |
 | Link an existing Cloud server to this organization after verifying its administrator and account identity; return the local serverId for deployments. | `servers.connectManaged(input)` | `POST /api/system/servers/managed/connect`<br />`server:admin` |
 | Measure host usage and accessible project disk data separately from provisioned capacity. | `servers.usage(id)` | `GET /api/system/servers/:id/usage`<br />`server:read` |
+| Read stored usage history for a connected server with each project's share and the top processes. | `servers.usageHistory(id, input?)` | `GET /api/system/servers/:id/usage/history`<br />`server:read` |
 | Queue idempotent provisioning or resume of the subscribed Docker host. | `servers.ensure(id)` | `POST /api/system/servers/:id/ensure`<br />`server:write` |
 | Retry a failed server operation using its saved provider identity and recovery checkpoint. | `servers.retry(id)` | `POST /api/system/servers/:id/retry`<br />`server:admin` |
 | Preview purchased capacity and projects that may restart, without changing the host. | `servers.previewResize(id)` | `GET /api/system/servers/:id/resize`<br />`server:read` |

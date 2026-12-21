@@ -6,6 +6,7 @@ import { authorization } from "../../lib/authorization";
 import { audit, operationAuditContext } from "../../lib/audit-emitter";
 import { withServerExecution } from "../../lib/server-execution";
 import { sampleServerUsage, unavailableServerUsage } from "../../lib/server-usage";
+import { getServerUsageHistory } from "../monitoring/server-usage-history";
 import * as managed from "../cloud-workspaces/cloud-workspace.service";
 import { availableCloudServers, connectCloudServer } from "../../lib/cloud/server-link";
 
@@ -46,7 +47,7 @@ export const managedServerCollection: Pick<ServerDependencies["collection"], "cr
 
 export const serverLifecycleResources: Pick<
   ServerDependencies["resources"],
-  "usage" | "ensure" | "previewResize" | "resize" | "retry" | "removeManaged"
+  "usage" | "usageHistory" | "ensure" | "previewResize" | "resize" | "retry" | "removeManaged"
 > = {
   async usage(ctx, id) {
     const server = await repos.server.getInOrganization(id, ctx.organizationId);
@@ -72,6 +73,7 @@ export const serverLifecycleResources: Pick<
     }
     return usage;
   },
+  usageHistory: (ctx, id, input) => getServerUsageHistory(ctx, id, input ?? {}),
   async ensure(ctx, id) {
     const result = await managed.ensure(ctx, await managedId(ctx, id));
     record(ctx, id, "write", "ensure");

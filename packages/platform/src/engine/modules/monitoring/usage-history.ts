@@ -59,14 +59,14 @@ export interface UsageHistoryResult {
 const TARGET_BUCKETS = 180;
 
 /** Roll up to a multiple of the base width so bucket edges always line up. */
-function granularityFor(fromMinute: number, toMinute: number): number {
+export function granularityFor(fromMinute: number, toMinute: number): number {
   const span = Math.max(1, toMinute - fromMinute);
   const ideal = span / TARGET_BUCKETS;
   const steps = Math.max(1, Math.ceil(ideal / RESOURCE_BUCKET_MINUTES));
   return steps * RESOURCE_BUCKET_MINUTES;
 }
 
-function floorTo(minute: number, width: number): number {
+export function floorTo(minute: number, width: number): number {
   return Math.floor(minute / width) * width;
 }
 

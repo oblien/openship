@@ -626,6 +626,33 @@
     "editServer": "Edit server",
     "showRawError": "Show raw error"
   },
+  "usageHistory": {
+    "title": "Usage history",
+    "ranges": {
+      "day": "24 hours",
+      "week": "7 days",
+      "month": "30 days"
+    },
+    "cpu": "CPU by project",
+    "memory": "Memory by project",
+    "load": "Load average",
+    "disk": "Disk used",
+    "network": "Network",
+    "diskIo": "Disk I/O",
+    "received": "Received",
+    "sent": "Sent",
+    "read": "Read",
+    "written": "Written",
+    "otherProjects": "Other projects",
+    "system": "System and other",
+    "processes": "Busiest processes at {time}",
+    "pickHint": "Click a chart to pick another moment",
+    "processesEmpty": "No process detail was recorded for this moment.",
+    "process": "Process",
+    "pid": "PID",
+    "emptyTitle": "No usage history yet",
+    "empty": "This server is sampled every five minutes. The first points appear shortly after it is connected."
+  },
   "overview": {
     "cpu": "CPU",
     "memory": "Memory",

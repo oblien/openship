@@ -58,6 +58,7 @@ export type {
 } from "./schema/incoming-webhook";
 export { INCIDENT_KINDS, type IncidentKind } from "./schema/service-incident";
 export { RESOURCE_BUCKET_MINUTES, SINGLE_APP_SERVICE_KEY } from "./schema/resource-usage";
+export type { ServerUsageProcess } from "./schema/server-usage";
 
 // ─── Dump / restore (team-mode migration + project transfer) ─────────────────
 export {
@@ -252,6 +253,8 @@ export {
   type NewServiceIncident,
   type ResourceUsageRow,
   type NewResourceUsage,
+  type ServerUsageRow,
+  type NewServerUsage,
 } from "./repos";
 
 // ─── Drizzle operators (re-exported for convenience) ─────────────────────────

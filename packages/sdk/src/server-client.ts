@@ -284,6 +284,7 @@ export function createRemoteServerOperations(http: HttpClient): ServerOperations
           `/containers/${encodeURIComponent((input as { component: string }).component)}/apply/session`,
       },
       usage: { method: "GET", path: id => path(id) + "/usage" },
+      usageHistory: { method: "GET", path: id => path(id) + "/usage/history", inputLocation: "query" },
       managedInfo: { method: "GET", path: id => path(id) + "/managed/info" },
       managedOutbound: { method: "GET", path: id => path(id) + "/managed/outbound", redactInvalidResponse: true },
       managedOutboundOptions: { method: "GET", path: id => path(id) + "/managed/outbound/options", redactInvalidResponse: true },

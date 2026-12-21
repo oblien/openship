@@ -832,7 +832,14 @@ const TABLES: ReadonlyArray<TableSpec> = [
     scopes: [{ in: "instance", via: "all-rows" }],
     hasOrganizationId: false,
   },
-  // Project-scoped, unlike the two above (which are keyed by server + domain). So it
+  // Whole-host samples: keyed by server, so they travel with the instance only.
+  {
+    sqlName: "server_usage",
+    table: schema.serverUsage,
+    scopes: [{ in: "instance", via: "all-rows" }],
+    hasOrganizationId: false,
+  },
+  // Project-scoped, unlike the three above (which are keyed by server). So it
   // carries a project scope as well as the instance one, and a project transfer takes
   // its usage history along instead of silently resetting the charts on the receiver.
   {
