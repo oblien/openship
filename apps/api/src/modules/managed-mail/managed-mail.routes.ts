@@ -332,7 +332,7 @@ async function requestSendingOwner(org: string, c: Context) {
 
 cloudRoute("get", "/sending/domains", senderAdmin, async (org, c) => {
   const owner = await requestSendingOwner(org, c);
-  return owner.serviceId && !owner.enabled ? { data: [], nextCursor: null } : ownedSendingDomains(owner);
+  return owner.enabled ? ownedSendingDomains(owner) : { data: [], nextCursor: null };
 });
 cloudRoute("delete", "/sending/domains/:id", { tag: "billing:admin" }, async (org, c) =>
   releaseSendingDomain(await requestSendingOwner(org, c), providerId(c)),
@@ -387,7 +387,7 @@ async function keyIssuer(c: Context) {
 }
 cloudRoute("get", "/sending/keys", senderAdmin, async (org, c) => {
   const owner = await requestSendingOwner(org, c);
-  return owner.serviceId && !owner.enabled ? { data: [] } : listMailApiKeys(owner, await keyIssuer(c));
+  return owner.enabled ? listMailApiKeys(owner, await keyIssuer(c)) : { data: [] };
 });
 const mailboxPasswords = "/managed/services/:serverId/mailboxes/:email/smtp-passwords";
 const mailboxPasswordAccess = { tag: "billing:admin", authorize: requireMailboxSmtpAdmin } as const;

@@ -1387,9 +1387,28 @@ it("enables sending on the first cap only with an active grant and denies read-o
   expect(h.mail.senders.clearCap).not.toHaveBeenCalled();
 });
 
+it("returns empty sender lists before first use of included mail", async () => {
+  const owner = await seedOwner();
+  await coverCompute(owner.orgId, "hobby");
+  const missing = new OblienError("Namespace not found", 404, "namespace_not_found");
+  h.mail.domains.list.mockRejectedValue(missing);
+  h.mail.keys.list.mockRejectedValue(missing);
+
+  const domains = await call(owner, "/sending/domains");
+  const keys = await call(owner, "/sending/keys");
+  expect([domains.status, keys.status]).toEqual([200, 200]);
+  expect(await domains.json()).toEqual({ data: [], nextCursor: null });
+  expect(await keys.json()).toEqual({ data: [] });
+  expect(h.mail.domains.list).not.toHaveBeenCalled();
+  expect(h.mail.keys.list).not.toHaveBeenCalled();
+  expect(await repos.managedMail.account(owner.orgId)).toBeFalsy();
+});
+
 it("lists every page of the organization's sending domains", async () => {
   const owner = await seedOwner();
   const namespace = sendingNamespace(owner.orgId);
+  await repos.managedMail.ensureAccount(owner.orgId, namespace);
+  await repos.managedMail.updateAccount(owner.orgId, { sendingEnabled: true, namespaceReady: true });
   h.mail.domains.list
     .mockResolvedValueOnce({ data: [{ id: "first" }], nextCursor: "next" })
     .mockResolvedValueOnce({ data: [{ id: "last" }], nextCursor: null });
