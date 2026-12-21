@@ -749,7 +749,7 @@ check retryable before starting the move.
   `/billing` with the organization-scoped `/billing/plans` purchase route. Keep the loading
   skeleton during that handoff; plan selection lives only on the plans route. Failed or
   pending reads must never be treated as an empty account or trigger that redirect.
-  Included Basic management is a Cloud benefit, not an additional purchased subscription.
+  Legacy Cloud subscriptions can include Basic without a separate purchase.
   Unscoped `/billing/plans` always starts a new purchase with no Cloud space switcher.
   Omit a Back to billing button from new purchases; an empty overview redirects here.
   Explicit workspace URLs retain scoped upgrades, recovery and checkout verification.
@@ -1005,10 +1005,10 @@ check retryable before starting the move.
   health checks and alerts, resource
   monitoring, domains/HTTPS, scheduled backups and API access. Do not replace these benefits
   with a self-hosting pitch or promise unattended OS/app patching. Basic includes email
-  support and Priority includes priority support. Both use the same server allowance,
-  checkout recovery and paid subscription verification. Keep the selection distinct from
-  the verified paid support level. Paid Cloud includes Basic; Priority retains its support
-  fee. Use existing theme fills, selected checkmarks and controls, with no new product switch.
+  support and Priority includes priority support. Basic covers three servers
+  and Priority covers five. Both use the same checkout recovery and paid subscription
+  verification. Keep the selection distinct from the verified paid support level.
+  Only show a Basic discount when the account has verified legacy coverage. Use existing theme fills, selected checkmarks and controls, with no new product switch.
   Show the infrastructure summary once an allowance is active; an unpaid first visit does
   not need an empty server-usage card. Adapt comparison columns to the available container.
 - Return Cloud, Manage and Mail subscribers to the purchased service in the original

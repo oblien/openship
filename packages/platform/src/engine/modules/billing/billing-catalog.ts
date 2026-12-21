@@ -162,14 +162,25 @@ export async function resolveSubscriptionSelection(tier: PlanTierId, interval: "
   return { offer, customLimits: terms?.limits };
 }
 
+// Capacity subscriptions sold before the split included Manage Basic. Keep
+// their terms on renewals and in-place changes, independent of today's catalog.
+export function includesManageBasic(subscription: OblienSubscription): boolean {
+  const term = subscription?.metadata?.openship_manage_basic;
+  if (!subscription || (term != null && term !== "included" && term !== "separate")) invalidContract();
+  return term !== "separate";
+}
+
 export function subscriptionMetadata(
   tier: PlanTierId,
   organizationId: string,
   namespace: string,
   customLimits?: PlanLimits,
+  previous?: NonNullable<OblienSubscription>,
 ): Record<string, string> {
+  const includeBasic = previous ? includesManageBasic(previous) : PRICING.management.includedWithCloud;
   return {
     openship_plan: tier,
+    openship_manage_basic: includeBasic ? "included" : "separate",
     openship_offer_version: customLimits ? CUSTOM_OFFER_VERSION : OFFER_VERSION,
     openship_organization: organizationId,
     openship_namespace: namespace,

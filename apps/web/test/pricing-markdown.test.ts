@@ -30,9 +30,16 @@ describe("pricing markdown", () => {
     const faqs = pricingFaqs(pricing, copy);
     const text = pricingMarkdown(pricing, copy);
     expect(faqs.compute.some(({ a }) => a.includes("physical CPU cores"))).toBe(true);
-    expect(faqs.manage.some(({ a }) => a.includes("São Paulo"))).toBe(true);
+    expect(faqs.manage[0]?.link?.href).toBe("/docs/guides/custom-servers");
+    const routing = faqs.manage.find(({ q }) => q.includes("traffic"))?.a;
+    expect(routing).toContain("requests go straight to that server");
+    expect(routing).toContain("separately over SSH");
+    const providers = faqs.manage.find(({ link }) => link?.href === "/docs/guides/cloud-account-destinations");
+    expect(providers?.a).toContain("Each VM you add or create uses one server slot");
+    expect(providers?.a).toContain("Cloudflare Worker");
+    expect(text).toContain("https://openship.io/docs/guides/cloud-account-destinations");
     expect(faqs.manage.some(({ a }) => a.includes("passphrases at rest"))).toBe(true);
-    expect(faqs.mail.some(({ a }) => a.includes("500 sends"))).toBe(true);
+    expect(faqs.mail.some(({ a }) => a.includes("10 extra sends per MB"))).toBe(true);
     expect(text).toContain("https://openship.io/privacy#support-access");
     const questions = Object.values(faqs).flat().map(({ q }) => q);
     expect(new Set(questions).size).toBe(questions.length);
@@ -52,7 +59,7 @@ describe("pricing markdown", () => {
         includedServers: 3,
         priorityIncludedServers: 5,
         extraServerMonthlyCents: 300,
-        includedWithCloud: true,
+        includedWithCloud: false,
       } as CloudPricing["management"],
     };
     const text = pricingMarkdown(pricing, copy);
@@ -67,6 +74,8 @@ describe("pricing markdown", () => {
     expect(text).toContain("Basic $50, Priority $100, each extra server $30");
     expect(text).toContain("not related to Openship (openship.org)");
     expect(text).toContain("### How much does OpenShip Cloud cost?");
+    expect(text).toContain("Cloud plans start at $12/month.");
+    expect(text).not.toContain("Paid Cloud Spaces include basic management");
   });
 
   test("prices email separately using the cheapest purchasable tier for each product", () => {

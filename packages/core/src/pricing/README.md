@@ -26,8 +26,9 @@ them.
 OpenShip Manage Basic covers three customer-owned servers with email support for
 $5/month or $50/year. Priority covers five with priority support for $10/month or
 $100/year. Each extra server costs $3/month or $30/year. Manage prices use the
-catalog's `annual.monthsFree` discount. Paid Cloud includes Basic, so Priority
-adds $5/month or $50/year. Manage does not include compute.
+catalog's `annual.monthsFree` discount. New Compute subscriptions exclude Manage.
+Existing subscriptions with Basic keep their allowance and Priority discount
+through renewals and in-place changes. Manage does not include compute.
 
 Manage contracts bind the plan, price and allowance together. Annual contracts
 (v3) store the full prepaid amount for each component. Existing monthly contracts
