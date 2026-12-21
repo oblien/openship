@@ -64,7 +64,7 @@ function AddServerDialog({
       tabIndex={-1}
       onKeyDown={onKeyDown}
       className={`flex max-h-[calc(100dvh-2rem)] min-h-0 flex-col outline-none ${
-        managed ? "rounded-2xl bg-linear-to-br from-white/35 via-white/5 to-transparent inset-ring inset-ring-white/40 dark:from-white/8 dim:from-white/8 dark:via-white/2 dim:via-white/2 dark:inset-ring-white/10 dim:inset-ring-white/10" : ""
+        managed ? "rounded-2xl bg-linear-to-br from-white/35 via-white/5 to-transparent inset-ring inset-ring-white/10 dark:from-white/8 dim:from-white/8 dark:via-white/2 dim:via-white/2 dark:inset-ring-white/3 dim:inset-ring-white/3" : ""
       }`}
       style={{ width: `min(${managed ? "1440px" : "720px"}, calc(100vw - 2rem))` }}
     >
