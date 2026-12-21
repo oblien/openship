@@ -18,7 +18,7 @@ export function pricingFaqs(pricing: CloudPricing, copy: Copy) {
     {
       q: copy("Will my Compute price go up after the first month or year?"),
       a: copy(
-        "No. You pay the regular price from day one. As long as you keep the same plan, it renews at your original price, even if new customers pay more.",
+        "No. As long as you keep the same plan, your regular price stays the same, even if new customers pay more. If you use a temporary discount, you’ll pay that regular price when it ends.",
       ),
     },
     {
