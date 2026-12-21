@@ -354,12 +354,6 @@
     }
   },
   "resourcesGuide": {
-    "freeEmail": "Бесплатная почта",
-    "recipientsPerMonth": "{count} отправок/мес.",
-    "mailboxOne": "{count} почтовый ящик",
-    "mailboxesMany": "Почтовых ящиков: {count}",
-    "mailDomainOne": "{count} почтовый домен",
-    "mailDomainsMany": "Почтовых доменов: {count}",
     "concurrentBuilds": "Параллельные сборки",
     "title": "Как устроено потребление ресурсов",
     "credits": "Кредиты Cloud",

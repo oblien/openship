@@ -51,7 +51,7 @@ export const PRODUCT_ADVANTAGES = {
   mail: {
     title: "A mail server, built in",
     description:
-      "Host mailboxes on OpenShip Cloud, shared or on a dedicated VM, or run a mail server on your own server, with webmail, IMAP and aliases. Send from your app with the Sending API and send-only keys per domain. Paid Cloud plans include mailboxes and a monthly sending allowance.",
+      "Host mailboxes on OpenShip Cloud, shared or on a dedicated VM, or run a mail server on your own server, with webmail, IMAP and aliases. Send from your app with the Sending API and send-only keys per domain.",
     feature: "mail",
   },
   data: {

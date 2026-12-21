@@ -354,12 +354,6 @@
     }
   },
   "resourcesGuide": {
-    "freeEmail": "無料メール",
-    "recipientsPerMonth": "月{count}回の送信",
-    "mailboxOne": "メールボックス{count}個",
-    "mailboxesMany": "メールボックス{count}個",
-    "mailDomainOne": "メールドメイン{count}個",
-    "mailDomainsMany": "メールドメイン{count}個",
     "concurrentBuilds": "同時ビルド数",
     "title": "Cloudの使用量について",
     "credits": "Cloudクレジット",

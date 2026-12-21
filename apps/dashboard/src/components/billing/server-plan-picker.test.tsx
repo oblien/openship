@@ -570,6 +570,17 @@ describe("buying another managed server", () => {
     expect(h.post).toHaveBeenCalledOnce();
   });
 
+  it("ignores retired mail offers in cached Compute catalogs", async () => {
+    const includedMail = { recipients: 3000, recipientsPerMinute: 60, mailboxes: 3, domains: 1 };
+    h.get.mockResolvedValue({ data: { ...catalog.data, plans: plans.map(plan => ({ ...plan, includedMail })) } });
+    await render(<ModalProvider><AddServerFromProject /></ModalProvider>);
+    await click("Add a destination");
+    const dialog = document.querySelector('[role="dialog"]');
+    expect(dialog?.querySelectorAll("article h3")).toHaveLength(4);
+    expect(dialog?.textContent).not.toMatch(/Free email|sends\/mo|mailboxes|recipients\/min/);
+    expect(h.create).not.toHaveBeenCalled();
+  });
+
   it("reopens an existing unpaid purchase without creating another Cloud space", async () => {
     await render(<ModalProvider><AddServerFromProject /></ModalProvider>);
     await click("Add a destination"); await click("Choose Hobby");

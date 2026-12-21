@@ -19,10 +19,9 @@ export function emailMarkdown(pricing: CloudPricing): string {
       "- **Sending API:** send transactional email from your app through a verified domain, with a send-only API key per domain. No inboxes.",
       "- **Shared mailboxes:** inboxes hosted by OpenShip, with webmail, IMAP, aliases and forwarding. The Sending API is included.",
       "- **Dedicated mail server:** a new private VM for your inboxes, with the Sending API included. Mailboxes are limited by the VM's storage, not by a mailbox count.",
-      "- **Mail with paid Cloud compute:** every paid OpenShip Cloud plan includes mailboxes and a monthly sending allowance on one domain.",
       "- **Self-hosted:** free under Apache 2.0. OpenShip installs and manages a mail server with webmail on your own server, sending directly or through an SMTP relay.",
       "",
-      "Every plan has one monthly sending allowance. Each address in `to`, `cc` and `bcc` uses 1 send plus 10 extra sends per MB of attachments, rounded up.",
+      "Every Mail plan has one monthly sending allowance. Each address in `to`, `cc` and `bcc` uses 1 send plus 10 extra sends per MB of attachments, rounded up.",
     ].join("\n"),
   ];
 
@@ -84,24 +83,6 @@ export function emailMarkdown(pricing: CloudPricing): string {
     }
   } else {
     sections.push(`## Prices\n\nCurrent OpenShip Mail prices are listed at ${SITE_URL}/email.`);
-  }
-
-  const withMail = pricing.tiers.filter((plan) => plan.includedMail);
-  if (withMail.length > 0) {
-    sections.push(
-      [
-        "## Mail included with paid Cloud compute",
-        "",
-        "One domain you own. The workspace gets the allowance of its highest paid Cloud plan.",
-        "",
-        "| Cloud plan | Monthly | Mailboxes | Storage | Sends/month | Recipients/min |",
-        "| --- | --- | --- | --- | --- | --- |",
-        ...withMail.map(
-          (plan) =>
-            `| ${plan.name} | ${money(plan.price.monthly)} | ${count(plan.includedMail!.mailboxes)} | ${gb(plan.includedMail!.storageMB)} | ${count(plan.includedMail!.recipients)} | ${rate(plan.includedMail!)} |`,
-        ),
-      ].join("\n"),
-    );
   }
 
   sections.push(

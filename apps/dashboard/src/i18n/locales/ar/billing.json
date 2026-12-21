@@ -354,12 +354,6 @@
     }
   },
   "resourcesGuide": {
-    "freeEmail": "بريد مجاني",
-    "recipientsPerMonth": "{count} إرسال شهريًا",
-    "mailboxOne": "صندوق بريد واحد",
-    "mailboxesMany": "{count} صناديق بريد",
-    "mailDomainOne": "نطاق بريد واحد",
-    "mailDomainsMany": "{count} نطاقات بريد",
     "concurrentBuilds": "عمليات البناء المتزامنة",
     "title": "كيف يُحسب الاستخدام السحابي",
     "credits": "الرصيد السحابي",

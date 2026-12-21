@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { createTranslator } from "next-intl";
 import { APP_LOCALES } from "@repo/core/locale";
-import { includedComputeMail } from "@repo/core";
+import { mailMonthlyCents, PRICING } from "@repo/core";
 import {
   AGENTS_SUMMARY,
   AGENTS_TITLE,
@@ -242,11 +242,10 @@ describe("public product content", () => {
         const text = productMarkdown(`/compare/${item.slug}`, copy, locale)!;
         expect(text).toContain(copy(item.reason));
         if (item.slug === "vercel") {
-          const mail = includedComputeMail("hobby")!;
           const number = new Intl.NumberFormat(locale);
-          expect(text).toContain(number.format(mail.mailboxes));
-          expect(text).toContain(number.format(mail.recipients));
-          expect(text).not.toMatch(/\{(?:mailboxes|sends)\b/);
+          expect(text).toContain(number.format(mailMonthlyCents("solo", "sending") / 100));
+          expect(text).toContain(number.format(PRICING.mail.plans.solo.recipients));
+          expect(text).not.toMatch(/\{(?:price|sends)\b/);
           expect(text).toContain("https://openship.io/docs/api/mail#sending-limits");
         }
         expect(text.indexOf(copy("Why choose OpenShip"))).toBeLessThan(

@@ -354,12 +354,6 @@
     }
   },
   "resourcesGuide": {
-    "freeEmail": "E-mail gratuit",
-    "recipientsPerMonth": "{count} envois/mois",
-    "mailboxOne": "{count} boîte mail",
-    "mailboxesMany": "{count} boîtes mail",
-    "mailDomainOne": "{count} domaine de messagerie",
-    "mailDomainsMany": "{count} domaines de messagerie",
     "concurrentBuilds": "Builds simultanés",
     "title": "Comprendre l’utilisation du Cloud",
     "credits": "Crédits Cloud",

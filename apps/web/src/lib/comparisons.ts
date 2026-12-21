@@ -1,6 +1,6 @@
 /** Editorial comparisons, reviewed against the linked first-party documentation.
  * Keep provider-specific claims here; presentation and translations are shared. */
-import { includedComputeMail } from "@repo/core";
+import { mailMonthlyCents, PRICING } from "@repo/core";
 import type { IconName } from "@repo/ui/icons";
 import type { ProductAdvantage } from "./product";
 
@@ -57,7 +57,6 @@ export type Comparison = {
 };
 
 const manualMigration = { href: "/migrate/from-git", method: "Repository and data migration" };
-const hobbyMail = includedComputeMail("hobby")!;
 const serverMigration = {
   href: "/migrate/from-coolify-dokploy",
   method: "Review a Docker server import",
@@ -139,8 +138,8 @@ export const COMPARISONS: readonly Comparison[] = [
       {
         label: "Email",
         icon: "mail",
-        ours: "Cloud Hobby includes {mailboxes, number} mailboxes and {sends, number} sends a month at no extra cost.",
-        oursValues: { mailboxes: hobbyMail.mailboxes, sends: hobbyMail.recipients },
+        ours: "Send {sends, number} emails a month for {price, number} USD with the OpenShip Mail Sending API.",
+        oursValues: { sends: PRICING.mail.plans.solo.recipients, price: mailMonthlyCents("solo", "sending") / 100 },
         theirs: "Connect a separate email provider to send and receive mail on your domain.",
       },
     ],

@@ -11,7 +11,7 @@ import HomeContent from "./_components/home/HomeContent";
 
 const TITLE = "OpenShip Mail";
 const DESCRIPTION =
-  "Send email from your app with the OpenShip Sending API, host mailboxes on OpenShip Cloud, shared or on a dedicated VM, or run mail on your own server. Paid Cloud plans include mailboxes and sending.";
+  "Send email from your app with the OpenShip Sending API, host mailboxes on OpenShip Cloud, shared or on a dedicated VM, or run mail on your own server.";
 
 const metadata: Metadata = {
   title: { absolute: "OpenShip Mail: Sending API and hosted mailboxes" },
