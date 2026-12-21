@@ -24,7 +24,6 @@ import { CloudBilling } from "./CloudBilling";
 import { cloudPlanHref } from "@/lib/cloud-links";
 
 import { PlanCard, PlanFacts } from "./plan-card";
-import { SavingsTooltip } from "./SavingsTooltip";
 
 const supportLabels: Record<string, string> = {
   community: "Community support",
@@ -32,29 +31,6 @@ const supportLabels: Record<string, string> = {
   priority: "Priority support",
   dedicated: "Dedicated support",
 };
-function PriceComparison({ plan, pricing, interval }: {
-  plan: PricedPlan;
-  pricing: CloudPricing;
-  interval: "monthly" | "annual";
-}) {
-  const copy = useCopy();
-  const { management } = pricing;
-  const price = plan.price[interval];
-  if (price == null || !management?.includedWithCloud || !management.monthlyCents) return null;
-
-  const savings = interval === "annual"
-    ? management.annual?.basicCents ?? management.monthlyCents * 12
-    : management.monthlyCents;
-  return (
-    <SavingsTooltip label={copy("Separately")} amount={money(price + savings)}>
-      <strong>{copy("Included savings")} <bdi>{money(savings)}</bdi></strong>
-      <PlanFacts facts={[
-        { label: copy(plan.name), value: money(price) },
-        { label: copy("Management for {count} servers", { count: management.includedServers }), value: money(savings) },
-      ]} />
-    </SavingsTooltip>
-  );
-}
 
 function PlanResources({ plan }: { plan: PricedPlan }) {
   const copy = useCopy();
@@ -146,7 +122,6 @@ async function CloudPlans({
             description={cloudPlanSummary(plan, copy)}
             amount={price.amount}
             per={copy(price.per)}
-            comparison={<PriceComparison plan={plan} pricing={pricing} interval={interval} />}
             billingNote={
               <>
                 {billing}
@@ -166,15 +141,6 @@ async function CloudPlans({
             cta={copy("Choose {name}", { name: plan.name })}
             popular={plan.popular}
             support={supportLabels[plan.support] ?? "See support options"}
-            benefits={
-              pricing.management?.includedWithCloud
-                ? [
-                    copy("Free management for {count} servers", {
-                      count: pricing.management.includedServers,
-                    }),
-                  ]
-                : []
-            }
           >
             <PlanResources plan={plan} />
           </PlanCard>

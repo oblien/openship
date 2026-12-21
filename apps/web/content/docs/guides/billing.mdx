@@ -24,20 +24,24 @@ apply per workspace (organization). Choose Yearly to pay for ten months up front
 and get twelve months of management. Plan changes and extra servers keep your
 subscription's original billing interval. Review the amount due before confirming.
 
-You rent a Linux server from your provider and connect it to OpenShip over direct SSH.
-Your apps, builds, volumes and HTTPS routes run on that server. You pay your provider
-for compute and storage. OpenShip hosts the dashboard and handles deployments and monitoring.
+### Which servers count toward my plan?
+
+Connect a Linux VPS over SSH or [link a cloud account](/docs/guides/cloud-account-destinations)
+in **Settings → Integrations → Cloud**. In **Servers → Add Server**, select an existing
+AWS EC2 instance, Azure VM or Google Compute Engine VM, or create one in that account.
+Each server you add uses one slot, even if it hosts several projects. Connecting an
+account and deploying Cloudflare Workers use no server slots. Your provider bills you
+directly for the resources you use.
 
 ### Does Manage route visitors through OpenShip Cloud?
 
-With your [domain](/docs/guides/custom-domains) pointing directly at your server's public IP,
-visitors connect to that server. For example, you can rent a VPS in São Paulo, connect it
-to Manage Basic and serve visitors in Brazil without sending their requests through
-OpenShip Cloud. Internet providers and any CDN or proxy you enable determine the actual
-route. Manage cannot guarantee that every request stays within a particular country.
+When you [connect a custom domain](/docs/guides/custom-domains) with an A or AAAA
+record pointing at your server, requests go directly to that server. The proxy on
+your VPS handles HTTPS and forwards requests to your app. OpenShip Cloud stays
+out of that request path.
 
-Management traffic is separate. OpenShip Cloud connects to your VPS over SSH and
-receives operational information such as deployment status and resource usage.
+OpenShip connects separately over SSH to run deployments, renew certificates and
+collect metrics. Your builds, containers and volumes live on your server.
 
 ### How does OpenShip handle SSH credentials?
 
@@ -53,13 +57,14 @@ schedule a smaller allowance at renewal, cancel a pending checkout, or cancel an
 resume renewal. Payment is verified by the server before access is granted.
 Disconnect unused servers before reducing the allowance.
 
-A paid Cloud Space includes Basic management for three of your own servers
-once per organization. Priority adds **$5/month** or **$50/year**. Cloud Spaces do not consume
-these slots. Existing Manage base charges end at
-renewal after Cloud coverage activates. Extra-server charges keep their saved
-terms. If Cloud coverage ends, a discounted Manage renewal stops rather than
-automatically increasing its price. The already-paid period remains available;
-choose a full Manage subscription after it ends.
+New Compute plans cover your OpenShip Cloud VM. You can buy Manage separately for
+your own servers. The Cloud VM uses no Manage slots.
+
+If your existing Cloud subscription includes Basic, you keep three slots per
+organization when you renew or change that subscription. Priority adds **$5/month**
+or **$50/year**. If the last qualifying subscription ends, discounted Manage
+renewal stops. You keep access for the period you paid for and can choose a
+standalone Manage plan to continue.
 
 Canceling or expiring Manage stops hosted management after the paid period. It
 does **not** stop or delete customer apps or data. Disconnecting a server keeps

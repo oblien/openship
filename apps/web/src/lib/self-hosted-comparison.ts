@@ -362,7 +362,7 @@ export const SELF_HOSTED_HOSTED_OPTIONS = [
 ] as const;
 
 export const SELF_HOSTED_HOSTED_NOTE =
-  "Paid OpenShip Cloud plans include management for 3 of your own servers. All six platforms are free to self-host. You pay for the server.";
+  "Compute includes a server. Manage lets you connect servers you already pay for. All six platforms are free to self-host.";
 
 export const SELF_HOSTED_STRENGTHS = [
   {

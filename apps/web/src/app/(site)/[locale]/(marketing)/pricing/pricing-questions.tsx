@@ -10,7 +10,7 @@ export function PlanFaqLink({ plan }: { plan: Exclude<keyof Faqs, "general"> }) 
   const copy = useCopy();
   const links = {
     compute: [copy("Compute FAQ"), copy("VMs, privacy and billing")],
-    manage: [copy("Manage FAQ"), copy("Traffic, SSH credentials and cancellation")],
+    manage: [copy("Manage FAQ"), copy("Cloud accounts, traffic and SSH")],
     mail: [copy("Mail FAQ"), copy("Mailboxes, the Sending API and newsletters")],
   };
   const [title, topics] = links[plan];

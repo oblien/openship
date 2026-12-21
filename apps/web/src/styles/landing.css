@@ -2018,46 +2018,6 @@
   --mail-column-heading: #272a24;
   --mail-column-accent: #cee99c;
 }
-.pp-comparison-price {
-  display: grid;
-  justify-items: start;
-  gap: 3px;
-  padding: 0;
-  color: var(--th-text-body);
-  text-align: start;
-  font-size: .6875rem;
-  line-height: 1.2;
-  cursor: help;
-}
-.pp-comparison-price s {
-  font-size: clamp(1.25rem, 1.65vw, 1.5rem);
-  font-weight: 500;
-  line-height: 1.05;
-  letter-spacing: -.035em;
-  text-decoration-thickness: 1.5px;
-}
-.pp-comparison-price:hover, .pp-comparison-price:focus-visible { color: var(--th-text-title); }
-.pp-comparison-price:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
-.pp-savings-tooltip {
-  position: absolute;
-  z-index: 2;
-  inset-inline: 0;
-  top: 100%;
-  padding-top: 4px;
-}
-.pp-savings-panel {
-  --th-text-body: #d0d1ce;
-  --th-text-title: #f6f6f4;
-  padding: 14px;
-  border-radius: 14px;
-  font-size: .8125rem;
-  line-height: 1.5;
-  color: var(--th-text-title);
-  background: #202322;
-  box-shadow: 0 6px 22px #0003, inset 0 0 0 1px #ffffff26;
-}
-.pp-savings-panel strong { display: flex; justify-content: space-between; gap: 8px; font-size: .875rem; font-weight: 600; }
-.pp-savings-panel .pp-plan-limits { margin-block: 9px; }
 @media (max-width: 1024px) {
   .pp-mail-offering .pp-section-heading { grid-template-columns: minmax(0, 1fr); }
 }
@@ -2135,10 +2095,6 @@
   flex-wrap: wrap;
   align-items: flex-end;
   gap: 6px 12px;
-}
-.pp-plan-price:has(.pp-comparison-price) {
-  flex-wrap: nowrap;
-  column-gap: 8px;
 }
 .pp-plan-charge {
   display: inline-flex;

@@ -1,5 +1,5 @@
 import type { Copy } from "@/i18n/copy";
-import { UI, money, paidLadder, type CloudPricing } from "@/lib/pricing";
+import { cloudFrom, money, type CloudPricing } from "@/lib/pricing";
 import { cloudPlanHref } from "@/lib/cloud-links";
 import { cloudSlaPlanSummary } from "@/lib/cloud-service";
 
@@ -10,7 +10,7 @@ export interface FaqItem {
 }
 
 export function pricingFaqs(pricing: CloudPricing, copy: Copy) {
-  const ladder = paidLadder(pricing);
+  const startingPrice = cloudFrom(pricing);
   const annual = pricing.management?.annual;
 
   const privacy = { href: "/privacy#support-access", label: copy("Read our privacy policy") };
@@ -31,18 +31,10 @@ export function pricingFaqs(pricing: CloudPricing, copy: Copy) {
     {
       q: copy("How much does OpenShip Cloud cost?"),
       a: [
-        ladder
-          ? copy("Plans are {value0}, {value1}.", {
-              value0: String(ladder),
-              value1: String(UI.billedMonthly),
-            })
+        startingPrice
+          ? copy("Cloud plans start at {value0}/month.", { value0: startingPrice })
           : copy("See your dashboard for current Cloud plans and availability."),
-        pricing.annual.enabled
-          ? copy("Choose Yearly to see the full annual price, paid once a year.")
-          : null,
-        copy(
-          "Each subscription includes one Cloud Space for your projects, with no per-seat fees. Share the included CPU, RAM and storage across your projects and builds.",
-        ),
+        copy("You pay per Cloud Space. Adding teammates costs nothing extra. Manage is a separate plan for servers you provide."),
         pricing.customTiers.length > 0
           ? copy("Enterprise limits and pricing are agreed with sales.")
           : null,
@@ -68,16 +60,23 @@ export function pricingFaqs(pricing: CloudPricing, copy: Copy) {
     {
       q: copy("Can I change or cancel my plan?"),
       a: copy(
-        "Cancel renewal from Billing and keep access until the end of your paid period. Upgrades use the provider’s prorated price and apply after payment. Resource reductions and billing-mode changes start at renewal. Review the amount due, effective date and any required restarts before confirming. Retained disks can incur storage charges after coverage ends until they are deleted.",
+        "In Billing, you can upgrade at a prorated price or schedule a smaller plan for renewal. Cancel renewal to keep access until your paid period ends. Storage charges continue for any disks you keep.",
       ),
     },
   ];
 
   const manage: FaqItem[] = [
     {
+      q: copy("Can I connect my cloud accounts to Manage?"),
+      a: copy(
+        "Yes. Connect AWS, Azure or Google Cloud in Settings → Integrations. Each VM you add or create uses one server slot. Connecting an account or deploying a Cloudflare Worker uses none. You pay your provider for usage.",
+      ),
+      link: { href: "/docs/guides/cloud-account-destinations", label: copy("Connect a cloud account") },
+    },
+    {
       q: copy("Does my app’s traffic go through OpenShip Cloud?"),
       a: copy(
-        "Point your domain directly at a VPS in São Paulo and visitors connect to that server. Manage doesn’t require traffic to leave Brazil. Internet providers and any CDN or proxy you enable determine the route.",
+        "When your domain points to your VPS, requests go straight to that server. It handles HTTPS and routes requests to your app. OpenShip Cloud connects separately over SSH to deploy and monitor your app.",
       ),
     },
     {
@@ -90,26 +89,18 @@ export function pricingFaqs(pricing: CloudPricing, copy: Copy) {
     {
       q: copy("Can I use a VPS from my own provider?"),
       a: copy(
-        "Yes. Choose a Linux VPS that OpenShip can reach directly over SSH. You pay your provider for the server and OpenShip for management.",
+        "Yes. Add your Linux server in Servers → Add Server with its public IP and an SSH key or password. You can keep your existing VPS and use Manage without buying Compute.",
       ),
     },
     {
       q: copy("How much does server management cost?"),
       a: pricing.management
         ? copy(
-            "{value0}Standalone management starts at {value1} per workspace per month for {value2} servers. Additional servers cost {value3} each per month. You provide the compute and storage.",
+            "Manage Basic costs {basic} per workspace each month and covers {count} servers. Each additional server costs {extra} per month.",
             {
-              value0: String(
-                pricing.management.includedWithCloud
-                  ? copy(
-                      "Paid Cloud Spaces include basic management for {value0} of your own servers. ",
-                      { value0: String(pricing.management.includedServers) },
-                    )
-                  : "",
-              ),
-              value1: String(money(pricing.management.monthlyCents)),
-              value2: String(pricing.management.includedServers),
-              value3: String(money(pricing.management.extraServerMonthlyCents)),
+              basic: money(pricing.management.monthlyCents),
+              count: pricing.management.includedServers,
+              extra: money(pricing.management.extraServerMonthlyCents),
             },
           ) + (annual
             ? " " + copy(
@@ -121,14 +112,12 @@ export function pricingFaqs(pricing: CloudPricing, copy: Copy) {
                 },
               )
             : "")
-        : copy(
-            "Choose Server management to see the current plans for managing your own infrastructure through OpenShip Cloud.",
-          ),
+        : copy("Management pricing is temporarily unavailable."),
     },
     {
       q: copy("What happens if I cancel Manage?"),
       a: copy(
-        "Management remains available through your paid period. Your apps, databases and files keep running on your servers. Once the allowance ends, OpenShip Cloud stops managing those servers; it does not delete or stop them. You can manage them directly or subscribe again.",
+        "When your paid period ends, OpenShip stops deploying and monitoring your apps. Your apps and databases keep running, and your files stay on your servers.",
       ),
     },
   ];
@@ -148,9 +137,10 @@ export function pricingFaqs(pricing: CloudPricing, copy: Copy) {
     },
     {
       q: copy("Do newsletters count toward my sending limit?"),
-      a: copy(
-        "Yes. Each subscriber you email counts toward your monthly allowance. A newsletter sent to 500 subscribers without attachments uses 500 sends.",
-      ),
+      a: [
+        copy("Yes. Newsletters and emails sent through the API share your monthly sending allowance."),
+        copy("Each recipient uses 1 send plus 10 extra sends per MB of attachments, rounded up."),
+      ].join(" "),
     },
   ];
 
@@ -164,8 +154,9 @@ export function pricingFaqs(pricing: CloudPricing, copy: Copy) {
     {
       q: copy("Can I move between Cloud and my own servers?"),
       a: copy(
-        "Yes. OpenShip uses standard containers and supports migration between Cloud and your own infrastructure. Your apps are portable, so you can choose where they run as your needs change.",
+        "Yes. OpenShip can move Docker images and data between your servers and OpenShip Cloud. Schedule a maintenance window because the source containers stop while OpenShip copies the data.",
       ),
+      link: { href: "/docs/guides/server-to-server-migration", label: copy("Open migration guide") },
     },
   ];
 

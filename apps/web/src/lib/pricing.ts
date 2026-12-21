@@ -149,12 +149,6 @@ export function startingCloudPlan(
     null,
   );
 }
-export function paidLadder(pricing: CloudPricing): string {
-  return pricing.tiers
-    .map((plan) => `${plan.name} at ${money(plan.price.monthly)}${UI.perMonth}`)
-    .join(", ");
-}
-
 /** "Save N%" for the Yearly toggle, from the live plan prices. "Save up to N%"
  * when plans save different amounts; null when no plan is cheaper yearly. */
 export function annualSavingsBadge(pricing: CloudPricing, copy: Copy): string | null {

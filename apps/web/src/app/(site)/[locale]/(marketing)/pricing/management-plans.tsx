@@ -127,7 +127,7 @@ export function ManagementPlans({
                 {copy("Manage your own servers")}
               </h2>
               <p>
-                {copy("We host the dashboard and deploy over SSH. Point your domain at your VPS and visitors connect directly.")}
+                {copy("Bring your VPS or connect a cloud account. We host the dashboard. Your server builds and runs your apps.")}
               </p>
             </div>
           }
@@ -156,13 +156,17 @@ export function ManagementPlans({
           </nav>
         </div>
         <footer className="pp-plan-tools pp-manage-footer">
-          {management?.includedWithCloud && (
+          {management?.includedWithCloud ? (
             <p>
               {copy(
                 "Basic management for {count} of your own servers is also included with paid Cloud Spaces.",
                 { count: management.includedServers },
               )}
             </p>
+          ) : (
+            <Link className="pp-text-link" href="/docs/guides/cloud-account-destinations">
+              {copy("Connect a cloud account")} <Icon name="arrow-right" size={14} aria-hidden="true" />
+            </Link>
           )}
           {faq}
         </footer>
