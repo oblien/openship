@@ -34,11 +34,12 @@ describe("shared authorization", () => {
   const billing = { resourceType: "billing", resourceId: "*", action: "admin" } as const;
 
   it.each(["admin", "member", "restricted"])("explains missing workspace billing access for a %s", async role => {
+    const session = await auth.resolveScope({ ...alice, sessionKind: "cookie" }, "org-a");
     state.members.set("org-a:alice", { id: "member-a", role });
     for (const action of ["read", "admin"] as const) {
       const input = { ...billing, action };
-      expect(await auth.checkPermissionOnResource(context, input)).toBe(false);
-      await expect(auth.authorize(context, input)).rejects.toMatchObject({
+      expect(await auth.checkPermissionOnResource(session, input)).toBe(false);
+      await expect(auth.authorize(session, input)).rejects.toMatchObject({
         code: "BILLING_ACCESS_REQUIRED", statusCode: 403, message: expect.stringContaining("workspace owner"),
       });
     }
@@ -52,18 +53,28 @@ describe("shared authorization", () => {
     await expect(auth.authorize(context, billing)).resolves.toMatchObject({ role: "restricted" });
   });
 
-  it("keeps billing denials opaque outside the current workspace and for credentials", async () => {
+  it("explains a verified workspace selection but masks denials outside the session's scope", async () => {
     const hidden = { code: "NOT_FOUND", statusCode: 404 };
+    const session = await auth.resolveScope({ ...alice, sessionKind: "cookie" }, "org-a");
     state.members.set("org-a:alice", { id: "member-a", role: "admin" });
-    await expect(auth.authorize(context, billing, "org-b")).rejects.toMatchObject(hidden);
-    await expect(auth.authorize({ ...context, scopeMode: "resource" }, billing, "org-b"))
+    await expect(auth.authorize(session, billing, "org-b")).rejects.toMatchObject(hidden);
+    await expect(auth.authorize({ ...session, scopeMode: "resource" }, billing, "org-b"))
       .rejects.toMatchObject({ code: "BILLING_ACCESS_REQUIRED" });
-    await expect(auth.authorize({ ...context, scopeMode: "resource" }, billing, "org-other"))
+    await expect(auth.authorize({ ...session, scopeMode: "resource" }, billing, "org-other"))
       .rejects.toMatchObject(hidden);
-    await expect(auth.authorize(context, { ...billing, resourceId: "org-a" })).rejects.toMatchObject(hidden);
-    await expect(auth.authorize({ ...context, tokenScope: { tokenId: "t" } }, billing)).rejects.toMatchObject(hidden);
+    await expect(auth.authorize(session, { ...billing, resourceId: "org-a" })).rejects.toMatchObject(hidden);
     state.members.delete("org-a:alice");
+    await expect(auth.authorize(session, billing)).rejects.toMatchObject(hidden);
+  });
+
+  it("keeps native and token billing denials opaque", async () => {
+    state.members.set("org-a:alice", { id: "member-a", role: "admin" });
+    const hidden = { code: "NOT_FOUND", statusCode: 404 };
     await expect(auth.authorize(context, billing)).rejects.toMatchObject(hidden);
+    const bearer = { ...context, sessionKind: "bearer" as const };
+    await expect(auth.authorize({ ...bearer, source: "system" }, billing)).rejects.toMatchObject(hidden);
+    await expect(auth.authorize({ ...bearer, principalKind: "pat" }, billing)).rejects.toMatchObject(hidden);
+    await expect(auth.authorize({ ...bearer, tokenScope: { tokenId: "t" } }, billing)).rejects.toMatchObject(hidden);
   });
 
   it("does not grant administration to an ordinary member", async () => {

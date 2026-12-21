@@ -381,11 +381,12 @@ export function createAuthorization(deps: AuthorizationDependencies) {
     }
     const resolved = await decision(ctx, input, scopeOrg);
     if (!resolved?.allowed) {
-      // Billing '*' addresses the workspace selected for this request. Its
-      // verified membership may differ from the session's default workspace.
+      // Explain the selected workspace's billing gate only to signed-in users.
+      // Native SDK, token and background callers keep the opaque denial.
       if (
         resolved && membershipRole(resolved.member) &&
         input.resourceType === "billing" && input.resourceId === "*" &&
+        (ctx.sessionKind === "cookie" || ctx.sessionKind === "bearer") && ctx.source !== "system" &&
         !ctx.tokenScope && !ctx.credential && !ctx.principalKind
       ) {
         throw new AppError(
