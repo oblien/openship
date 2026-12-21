@@ -50,7 +50,9 @@
     "installationPicker": {
       "title": "GitHub erişimini seçin",
       "description": "Bu çalışma alanı için mevcut bir App kurulumunu seçin.",
-      "sharedHint": "Diğer OpenShip bağlantılarınız korunur.",
+      "allRepositories": "Tüm depolar",
+      "selectedRepositories": "Seçilen depolar",
+      "sharedHint": "Bu çalışma alanı, bu kurulumun erişebildiği tüm depoları kullanabilir. Bağlamadan önce GitHub’daki depo izinlerini gözden geçirin.",
       "connect": "Bu hesabı kullan",
       "connected": "Zaten bağlı",
       "installAnother": "Başka bir GitHub hesabına yükle",
@@ -137,9 +139,9 @@
       "stars": "Yıldızlar"
     },
     "addAccount": "{provider} hesabı ekle",
-    "installTitle": "GitHub Uygulamasını Kur",
-    "installDesc": "Depolarınıza erişim izni vermek için GitHub Uygulamasını hesabınıza veya organizasyonunuza kurun.",
-    "installButton": "GitHub Uygulamasını Kur",
+    "installTitle": "Bu çalışma alanında görünen depo yok",
+    "installDesc": "Mevcut bir GitHub App kurulumunu bağlayın veya uygulamayı yükleyin. Zaten bağlıysa çalışma alanı sahibinden ekip ayarlarında deponuza erişim vermesini isteyin.",
+    "installButton": "GitHub App’i bağla",
     "noMatching": "Eşleşen depo yok",
     "noRepos": "Depo bulunamadı",
     "noMatchingDesc": "Farklı bir arama terimi deneyin veya filtrelerinizi ayarlayın",

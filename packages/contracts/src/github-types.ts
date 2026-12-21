@@ -45,6 +45,7 @@ export interface GitHubBranch {
 
 export interface GitHubInstallation {
   id: number;
+  repository_selection?: "all" | "selected";
   account: {
     login: string;
     id: number;

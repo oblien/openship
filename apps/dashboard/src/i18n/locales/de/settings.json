@@ -136,7 +136,6 @@
     "connectPrompt": "Verbinde dein GitHub-Konto, um Repositories zu deployen",
     "checkingConnection": "Verbindung wird geprüft…",
     "addAccount": "Konto hinzufügen",
-    "installApp": "GitHub-App installieren",
     "manageOnGithub": "Auf GitHub verwalten",
     "disconnect": "Trennen",
     "disconnectTitle": "{label} trennen",

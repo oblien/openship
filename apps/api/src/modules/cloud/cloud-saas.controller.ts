@@ -1169,7 +1169,7 @@ async function githubInstallSelection(c: Context) {
       return c.html(
         renderCallbackHtml(
           "Connect GitHub",
-          `Choose the GitHub account to connect to ${result.workspaceName}.`,
+          `Choose the GitHub account to connect to ${result.workspaceName}. This workspace can use every repository granted to the installation. Review repository access on GitHub before connecting.`,
           { selection: result },
         ),
       );
@@ -1218,7 +1218,7 @@ function renderCallbackHtml(
         <input type="hidden" name="setup_action" value="update" />
         <button type="submit">
           <strong>${escapeHtml(installation.login)}</strong>
-          <span>${installation.type === "Organization" ? "Organization" : "Personal account"}</span>
+          <span>${installation.type === "Organization" ? "Organization" : "Personal account"}${installation.repositorySelection === "all" ? " · All repositories" : installation.repositorySelection === "selected" ? " · Selected repositories" : ""}</span>
         </button>
       </form>`,
         )
