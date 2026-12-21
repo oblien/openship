@@ -13,17 +13,33 @@ import { MailIcon } from "@/components/icons/mail-icons";
 import { Dialog, DialogContent, DialogTitle, DialogClose } from "@/components/ui/dialog";
 import useComposeEditor from "@/hooks/use-compose-editor";
 import { useActiveConnection } from "@/hooks/use-connections";
-import { useRef, useState } from "react";
-import { useEditorState } from "@tiptap/react";
+import { useMemo, useRef, useState } from "react";
+import { generateJSON, useEditorState } from "@tiptap/react";
 import { useBeforeUnload, useBlocker } from "react-router";
 import { AudienceDialog } from "./audience";
 import { useMutation } from "@tanstack/react-query";
-import { Eye, FolderPlus, Link2, Monitor, Smartphone, UserPlus, X } from "lucide-react";
+import {
+  CodeXml,
+  Eye,
+  FolderPlus,
+  ImagePlus,
+  Link2,
+  Monitor,
+  MousePointerClick,
+  Smartphone,
+  UserPlus,
+  X,
+} from "lucide-react";
+import { compressImage } from "@/lib/image-compression";
 import { Button } from "@/components/ui/button";
 import { useTRPC } from "@/providers/query-provider";
 import {
+  attachImages,
+  detachImages,
   renderNewsletter,
   messageHtml,
+  newsletterImageUsage,
+  newsletterMarkup,
   newsletterButtonUrl,
   type NewsletterContent,
 } from "../../../server/src/lib/newsletter-content";
@@ -37,6 +53,30 @@ import {
   type Overview,
   type Review,
 } from "./shared";
+
+/** Email layouts use markup that the visual composer would remove, such as linked or sized images. */
+const isDesign = (html: string) =>
+  /<(?:table|div|center)\b|<(?!(?:span|mark)\b)[a-z]\w*\b[^>]*\sstyle="|<img\b[^>]*\s(?:width|height)=|<a\b[^>]*>\s*<img\b/i.test(
+    html,
+  );
+
+const imageTypes = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+
+async function readImage(file: File) {
+  if (!imageTypes.includes(file.type)) throw new Error("Choose a PNG, JPEG, GIF or WebP image.");
+  // Twice the width of the message. Resizing would stop an animated GIF.
+  const resized =
+    file.type === "image/gif"
+      ? file
+      : await compressImage(file, { quality: "medium", maxWidth: 1200 });
+  const smallest = resized.size < file.size ? resized : file;
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error("This image could not be read."));
+    reader.readAsDataURL(smallest);
+  });
+}
 
 export function Preview({
   content,
@@ -103,7 +143,7 @@ export function Preview({
           .replace(/href="[^"]+"/g, 'href="#"')
           .replace(
             '<html lang="en">',
-            '<html lang="en"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'">',
+            '<html lang="en"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src data: https:; style-src \'unsafe-inline\'">',
           )}
         style={{ minHeight: "clamp(320px, 64dvh, 640px)" }}
         className={
@@ -139,34 +179,135 @@ export function Editor({
   const [formatting, setFormatting] = useState(false);
   const [preview, setPreview] = useState(false);
   const [dialog, setDialog] = useState<"new" | "add">();
-  const [original] = useState(() => ({
-    subject,
-    listId,
-    link,
-    markup: draft ? messageHtml(draft) : undefined,
-  }));
+  const [hideHeading, setHideHeading] = useState(draft?.hideHeading ?? false);
+  const [original] = useState(() => {
+    const markup = draft ? messageHtml(draft) : undefined;
+    return {
+      subject,
+      listId,
+      link,
+      hideHeading,
+      markup,
+      design: markup && isDesign(markup) ? detachImages(markup) : undefined,
+    };
+  });
+  // HTML mode shows cid:image-N in place of each encoded file.
+  const [source, setSource] = useState(original.design?.html);
+  const [sourceImages, setSourceImages] = useState(original.design?.images ?? []);
+  const sourceField = useRef<HTMLTextAreaElement>(null);
+  const imageField = useRef<HTMLInputElement>(null);
+  const [insert, setInsert] = useState<{ image?: string; value: string }>();
+  const [imageError, setImageError] = useState<string>();
   const editor = useComposeEditor({
-    initialValue: original.markup,
+    initialValue: original.design ? undefined : original.markup,
     placeholder: "Write your newsletter…",
     ariaLabel: "Newsletter message",
-    formattingOnly: true,
   });
   const [initialDoc] = useState(editor.state.doc);
   // Serialize HTML only for preview and save, never on every keystroke.
-  const { changed, empty, tooLong } = useEditorState({
+  const composed = useEditorState({
     editor,
     selector: ({ editor }) => {
       const doc = editor.state.doc;
       const text = doc.textContent;
-      return { changed: !doc.eq(initialDoc), empty: !text.trim(), tooLong: text.length > 25_000 };
+      const images: string[] = [];
+      doc.descendants((node) => {
+        const src = node.type.name === "image" ? String(node.attrs.src ?? "") : "";
+        if (src.startsWith("data:") && !images.includes(src)) images.push(src);
+      });
+      return {
+        changed: !doc.eq(initialDoc),
+        empty: !text.trim(),
+        tooLong: text.length > 25_000,
+        ...newsletterImageUsage(images),
+      };
     },
   });
+  const written = useMemo(() => {
+    if (source === undefined) return;
+    const markup = newsletterMarkup(attachImages(source, sourceImages));
+    const { html, images } = detachImages(markup);
+    const text = html.replace(/<[^>]*>/g, " ").trim();
+    return {
+      changed: source !== original.design?.html,
+      empty: !text,
+      tooLong: text.length > 25_000 || html.length > 80_000,
+      ...newsletterImageUsage(images),
+    };
+  }, [source, sourceImages, original]);
+  const { changed, empty, tooLong, error: imageLimit, extra } = written ?? composed;
+  const message = () =>
+    source === undefined ? editor.getHTML() : attachImages(source, sourceImages);
+
+  function toggleSource() {
+    setInsert(undefined);
+    if (source === undefined) {
+      const { html, images } = detachImages(newsletterMarkup(editor.getHTML()));
+      setSourceImages(images);
+      setSource(empty ? "" : html);
+      return;
+    }
+    const html = newsletterMarkup(attachImages(source, sourceImages));
+    if (
+      isDesign(html) &&
+      !window.confirm(
+        "The visual composer keeps text, links and images, but removes tables and custom styles. Continue?",
+      )
+    )
+      return;
+    editor.commands.setContent(generateJSON(html, editor.extensionManager.extensions));
+    setSource(undefined);
+  }
+
+  async function chooseImage(file?: File) {
+    setImageError(undefined);
+    if (!file) return;
+    try {
+      setInsert({
+        image: await readImage(file),
+        value: file.name.replace(/\.[^.]+$/, "").replace(/[-_]+/g, " "),
+      });
+    } catch (error) {
+      setImageError(error instanceof Error ? error.message : "This image could not be read.");
+    }
+  }
+
+  function confirmInsert() {
+    if (!insert) return;
+    const { image, value } = insert;
+    const alt = value.trim();
+    if (image && source !== undefined) {
+      const known = sourceImages.indexOf(image);
+      const images = known < 0 ? [...sourceImages, image] : sourceImages;
+      const n = (known < 0 ? images.length : known + 1).toString();
+      const safeAlt = alt.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
+      const at = sourceField.current?.selectionStart ?? source.length;
+      const tag = `<img src="cid:image-${n}" alt="${safeAlt}" style="display:block;max-width:100%;height:auto">`;
+      setSourceImages(images);
+      setSource(source.slice(0, at) + tag + source.slice(at));
+    } else if (image) {
+      editor.chain().focus().setImage({ src: image, alt }).run();
+    } else if (alt) {
+      const href = /^(?:https?:|mailto:|tel:)/i.test(alt) ? alt : "https://" + alt;
+      const chain = editor.chain().focus().extendMarkRange("link");
+      if (editor.state.selection.empty && !editor.isActive("link"))
+        chain
+          .insertContent({ type: "text", text: alt, marks: [{ type: "link", attrs: { href } }] })
+          .run();
+      else chain.setLink({ href }).run();
+    } else {
+      editor.chain().focus().extendMarkRange("link").unsetLink().run();
+    }
+    setInsert(undefined);
+  }
 
   const saving = save.isPending || save.isSuccess;
   const dirty =
     !saving &&
     (original.subject !== subject ||
       changed ||
+      (source === undefined) === !!original.design ||
+      original.hideHeading !== hideHeading ||
       original.listId !== listId ||
       original.link?.url !== link?.url ||
       original.link?.label !== link?.label);
@@ -177,7 +318,13 @@ export function Editor({
   useBlocker(() => !discard());
   const linkOk = !link || newsletterButtonUrl(link.url);
   const valid =
-    !!list && !!subject.trim() && !empty && !tooLong && linkOk && (!link || !!link.label.trim());
+    !!list &&
+    !!subject.trim() &&
+    !empty &&
+    !tooLong &&
+    !imageLimit &&
+    linkOk &&
+    (!link || !!link.label.trim());
   const title = draft ? "Edit draft" : "New campaign";
 
   function persist(review: boolean) {
@@ -187,8 +334,9 @@ export function Editor({
         mailboxId: data.mailboxId,
         listId: list.id,
         subject,
-        body: { html: editor.getHTML() },
+        body: { html: message() },
         button: link,
+        hideHeading,
         existing: draft && { id: draft.id, revision: draft.revision },
       },
       {
@@ -276,10 +424,58 @@ export function Editor({
                 value={subject}
                 onChange={(e) => setSubject(e.target.value)}
               />
-              <ComposerBody
-                editor={editor}
-                className="min-h-[clamp(140px,33dvh,300px)] newsletter-message"
-              />
+              {source === undefined ? (
+                <ComposerBody
+                  editor={editor}
+                  className="min-h-[clamp(140px,33dvh,300px)] newsletter-message"
+                />
+              ) : (
+                <textarea
+                  ref={sourceField}
+                  aria-label="Newsletter HTML"
+                  spellCheck={false}
+                  placeholder="Paste your email HTML…"
+                  value={source}
+                  onChange={(e) => setSource(e.target.value)}
+                  className="min-h-[clamp(140px,33dvh,300px)] flex-1 resize-none bg-white p-3 font-mono text-xs leading-5 outline-none dark:bg-[#202020]"
+                />
+              )}
+              {insert && (
+                <form
+                  className="flex shrink-0 items-center gap-2 border-t px-3 py-2.5"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    confirmInsert();
+                  }}
+                >
+                  {insert.image && (
+                    <img src={insert.image} alt="" className="size-10 rounded-lg object-cover" />
+                  )}
+                  <input
+                    autoFocus
+                    aria-label={insert.image ? "Image description" : "Link address"}
+                    className={field}
+                    maxLength={insert.image ? 200 : 1500}
+                    placeholder={
+                      insert.image ? "Describe the image" : "https://example.com (empty to remove)"
+                    }
+                    value={insert.value}
+                    onChange={(e) => setInsert({ ...insert, value: e.target.value })}
+                  />
+                  <Button type="submit" size="xs">
+                    {insert.image ? "Insert image" : "Apply link"}
+                  </Button>
+                  <Button
+                    type="button"
+                    size="icon"
+                    variant="ghost"
+                    aria-label="Cancel"
+                    onClick={() => setInsert(undefined)}
+                  >
+                    <X />
+                  </Button>
+                </form>
+              )}
               {link && (
                 <div className="flex shrink-0 items-start gap-2 border-t px-3 py-2.5">
                   <div className="flex min-w-0 flex-1 flex-col gap-2 sm:flex-row">
@@ -320,6 +516,8 @@ export function Editor({
               )}
               {link?.url && !linkOk && <Notice>Use an HTTPS link without credentials.</Notice>}
               {tooLong && <Notice>Keep your message under 25,000 characters.</Notice>}
+              {imageError && <Notice>{imageError}</Notice>}
+              {imageLimit && <Notice>{imageLimit}</Notice>}
               {data.issue && <Notice>{data.issue}</Notice>}
               {save.error && (
                 <Notice>
@@ -331,8 +529,22 @@ export function Editor({
               <p className="flex items-center gap-1.5 py-2 text-xs text-muted-foreground">
                 <MailIcon name="shield-check" />
                 Each subscriber gets a private unsubscribe link.
+                {!imageLimit && extra > 0 && (
+                  <span role="status">
+                    Uploaded images use {extra} extra {extra === 1 ? "send" : "sends"} per
+                    subscriber.
+                  </span>
+                )}
               </p>
-              {formatting && <Toolbar editor={editor} />}
+              <label className="flex items-center gap-2 pb-2 text-xs text-muted-foreground">
+                <input
+                  type="checkbox"
+                  checked={!hideHeading}
+                  onChange={(e) => setHideHeading(!e.target.checked)}
+                />
+                Show the group name and subject above the message
+              </label>
+              {formatting && source === undefined && <Toolbar editor={editor} />}
             </div>
             <ComposerActions className="flex-wrap items-center justify-start gap-2">
               <Button
@@ -347,7 +559,51 @@ export function Editor({
                   </span>
                 ) : null}
               </Button>
-              <FormattingButton open={formatting} toggle={() => setFormatting(!formatting)} />
+              {source === undefined && (
+                <>
+                  <FormattingButton open={formatting} toggle={() => setFormatting(!formatting)} />
+                  <Button
+                    aria-label="Add a link"
+                    title="Add a link"
+                    size="xs"
+                    variant="outline"
+                    onClick={() => setInsert({ value: editor.getAttributes("link").href ?? "" })}
+                  >
+                    <Link2 />
+                  </Button>
+                </>
+              )}
+              <Button
+                aria-label="Add an image"
+                title="Add an image"
+                size="xs"
+                variant="outline"
+                onClick={() => imageField.current?.click()}
+              >
+                <ImagePlus />
+              </Button>
+              <input
+                ref={imageField}
+                hidden
+                type="file"
+                aria-label="Image file"
+                accept={imageTypes.join()}
+                onChange={(e) => {
+                  void chooseImage(e.target.files?.[0]);
+                  e.target.value = "";
+                }}
+              />
+              <Button
+                aria-label="Edit HTML"
+                title="Edit HTML"
+                aria-pressed={source !== undefined}
+                size="xs"
+                variant="outline"
+                className="aria-pressed:bg-muted"
+                onClick={toggleSource}
+              >
+                <CodeXml />
+              </Button>
               {!link && (
                 <Button
                   aria-label="Add a button"
@@ -356,7 +612,7 @@ export function Editor({
                   variant="outline"
                   onClick={() => setLink({ label: "", url: "" })}
                 >
-                  <Link2 />
+                  <MousePointerClick />
                   <span className="hidden sm:inline">Add a button</span>
                 </Button>
               )}
@@ -397,8 +653,9 @@ export function Editor({
                 content={{
                   subject,
                   body: "",
-                  formatted: empty ? undefined : editor.getHTML(),
+                  formatted: empty ? undefined : message(),
                   button: link,
+                  hideHeading,
                 }}
                 list={list.name}
               />

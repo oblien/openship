@@ -149,9 +149,6 @@ const starterKit = StarterKit.configure({
 
 const characterCount = CharacterCount.configure();
 
-// Formatting actions in Toolbar, without links, embedded images or uploads.
-export const formattingExtensions = [starterKit, TiptapUnderline];
-
 export const defaultExtensions = [
   starterKit,
   placeholder,

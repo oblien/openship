@@ -392,21 +392,24 @@ test("a swapped subscriber invalidates a review even if the count stays the same
   expect(details()).toMatchObject({ state: "draft", total: 0 });
 });
 
-test("rich drafts keep toolbar formatting and derive a matching text message for scheduled sends", async () => {
+test("rich drafts keep composer formatting and derive a matching text message for scheduled sends", async () => {
   const { listId, saved, details } = draft();
   const subject = "Weekly news";
   const html =
     '<h2 onclick="bad()">Launch</h2><p style="color:red">Hello <strong>Ada</strong> &amp; Ben<br>Today.</p>' +
-    '<svg><script>bad()</script></svg><img src="https://other.example/tracker">' +
+    '<svg><script>bad()</script></svg><img src="http://other.example/insecure">' +
     '<a href="https://other.example/link">Details</a>';
   const edited = saveDraft(
     mailbox,
     saveInput.parse({ existing: saved, listId, subject, body: { html } }),
   );
   const message = details();
-  expect(message.body).toBe("Launch\nHello Ada & Ben\nToday.\nDetails");
+  expect(message.body).toBe(
+    "Launch\nHello Ada & Ben\nToday.\nDetails (https://other.example/link)",
+  );
   expect(message.formatted).toBe(
-    "<h2>Launch</h2><p>Hello <strong>Ada</strong> &amp; Ben<br />Today.</p>Details",
+    '<h2>Launch</h2><p style="color:red">Hello <strong>Ada</strong> &amp; Ben<br />Today.</p>' +
+      '<a href="https://other.example/link">Details</a>',
   );
   changeCampaign(
     mailbox,
@@ -423,11 +426,85 @@ test("rich drafts keep toolbar formatting and derive a matching text message for
   await runNewsletterPass(at);
   const sent = JSON.parse(String(mock.api.mock.calls[0][1]?.body));
   expect(sent.html).toContain(message.formatted);
-  expect(sent.html).not.toContain("other.example");
+  expect(sent.html).not.toContain("insecure");
   expect(sent.html).toContain(sent.unsubscribeUrl);
   expect(sent.text).toContain(message.body);
   expect(sent.text).toContain(sent.unsubscribeUrl);
   expect(mock.native).not.toHaveBeenCalled();
+});
+
+const png = (bytes: number) =>
+  "data:image/png;base64," + Buffer.alloc(bytes, bytes % 251).toString("base64");
+
+test("designed campaigns send layouts and inline images, and always keep the unsubscribe footer", async () => {
+  const { listId, saved, details } = draft();
+  const [banner, icon] = [png(3000), png(200)];
+  const html =
+    '<div style="display:none;max-height:0">Inbox preview</div>' +
+    '<table role="presentation" width="100%" bgcolor="#f3f3f5" style="background:#f3f3f5;position:fixed;inset:0"><tr>' +
+    `<td align="center" style="padding:34px 24px;margin-bottom:-90px"><img src="${banner}" width="600" alt="Thanks for using OpenShip" onerror="bad()"></td></tr>` +
+    `<tr><td style="background:url(https://other.example/open.gif)"><p>Hi there,</p><a href="https://openship.io"><img src="${icon}" alt="Website"></a>` +
+    `<a href="javascript:bad()"><img src="${icon}" alt="Again"></a><img src="data:image/svg+xml;base64,PHN2Zz4="></td></tr></table></div></body>`;
+  const edited = saveDraft(
+    mailbox,
+    saveInput.parse({
+      existing: saved,
+      listId,
+      subject: "Thanks",
+      body: { html },
+      hideHeading: true,
+    }),
+  );
+  expect(details().body).toBe(
+    "Thanks for using OpenShip\nHi there,\nWebsite (https://openship.io) Again",
+  );
+  changeCampaign(
+    mailbox,
+    { ...edited, action: "send", expectedAudience: { active: 2, unsubscribed: 0 } },
+    origin,
+  );
+  await runNewsletterPass(details().scheduledAt!);
+  const sent = JSON.parse(String(mock.api.mock.calls[0][1]?.body));
+  expect(sent.html).toContain('<td align="center" style="padding:34px 24px">');
+  expect(sent.html).toContain(
+    '<img src="cid:image-1" width="600" alt="Thanks for using OpenShip" />',
+  );
+  expect(sent.html.match(/cid:image-2/g)).toHaveLength(2);
+  expect(sent.html).not.toMatch(/data:|position|url\(|javascript|onerror|<h1/);
+  expect(sent.html.indexOf(sent.unsubscribeUrl)).toBeGreaterThan(sent.html.indexOf("</table>"));
+  expect(sent.attachments).toEqual(
+    [banner, icon].map((image, i) => ({
+      filename: `image-${i + 1}.png`,
+      contentType: "image/png",
+      content: image.split(",")[1],
+      disposition: "inline",
+      contentId: "image-" + (i + 1),
+    })),
+  );
+});
+
+test("agents edit a draft with image references instead of the encoded files", async () => {
+  const { listId, saved, details } = draft();
+  const { call } = agent(["mail:newsletter-drafts"]);
+  const save = (existing: { id: string; revision: number }, html: string) =>
+    call("mail_save_newsletter_draft", { existing, listId, subject: "News", body: { html } });
+  const first = await save(saved, `<p>Hello</p><img src="${png(900)}" alt="Banner">`);
+  const { formatted } = await call("mail_get_newsletter", { id: saved.id });
+  expect(formatted).toBe('<p>Hello</p><img src="cid:image-1" alt="Banner" />');
+  const second = await save(first, formatted.replace("Hello", "Hi"));
+  expect(details().formatted).toBe(`<p>Hi</p><img src="${png(900)}" alt="Banner" />`);
+  await expect(save(second, '<p>Hi</p><img src="cid:image-2">')).rejects.toThrow("missing");
+  await expect(
+    save(second, `<p>Hi</p><img src="${png(700_000)}"><img src="${png(700_001)}">`),
+  ).rejects.toThrow();
+  expect(() =>
+    saveDraft(mailbox, {
+      existing: second,
+      listId,
+      subject: "News",
+      body: { html: `<p>Hi</p><img src="${png(600_000)}"><img src="${png(600_001)}">` },
+    }),
+  ).toThrow("1 MiB");
 });
 
 test("rich drafts reject invisible and oversized content, and preserve literal plain text", () => {
