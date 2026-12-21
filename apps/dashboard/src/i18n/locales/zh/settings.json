@@ -136,7 +136,6 @@
     "connectPrompt": "连接你的 GitHub 账户以部署代码仓库",
     "checkingConnection": "正在检查连接…",
     "addAccount": "添加账户",
-    "installApp": "安装 GitHub App",
     "manageOnGithub": "在 GitHub 上管理",
     "disconnect": "断开连接",
     "disconnectTitle": "断开 {label}",

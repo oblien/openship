@@ -59,7 +59,9 @@
     "installationPicker": {
       "title": "GitHubへのアクセスを選択",
       "description": "このワークスペースで使用する既存のAppインストールを選択してください。",
-      "sharedHint": "他のOpenShip接続はそのまま維持されます。",
+      "allRepositories": "すべてのリポジトリ",
+      "selectedRepositories": "選択したリポジトリ",
+      "sharedHint": "このワークスペースは、このインストールに許可されたすべてのリポジトリを利用できます。接続の前に GitHub でアクセス範囲を確認してください。",
       "connect": "このアカウントを使用",
       "connected": "接続済み",
       "installAnother": "別のGitHubアカウントにインストール",
@@ -146,9 +148,9 @@
       "stars": "スター"
     },
     "addAccount": "{provider} アカウントを追加",
-    "installTitle": "GitHub App をインストール",
-    "installDesc": "アカウントまたは組織に GitHub App をインストールして、リポジトリへのアクセスを許可してください。",
-    "installButton": "GitHub App をインストール",
+    "installTitle": "このワークスペースに表示できるリポジトリがありません",
+    "installDesc": "インストール済みの GitHub App を接続するか、新たにインストールしてください。接続済みの場合は、チーム設定でリポジトリへのアクセス権を付与するようワークスペースの所有者に依頼してください。",
+    "installButton": "GitHub App を接続",
     "noMatching": "一致するリポジトリがありません",
     "noRepos": "リポジトリが見つかりません",
     "noMatchingDesc": "別の検索語を試すか、フィルターを調整してください",

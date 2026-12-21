@@ -65,7 +65,9 @@
     "installationPicker": {
       "title": "Choose GitHub access",
       "description": "Select an existing App installation for this workspace.",
-      "sharedHint": "Using it here keeps your other OpenShip connections intact.",
+      "allRepositories": "All repositories",
+      "selectedRepositories": "Selected repositories",
+      "sharedHint": "This workspace can use every repository granted to this installation. Review repository access on GitHub before connecting.",
       "connect": "Use this account",
       "connected": "Already connected",
       "installAnother": "Install on another GitHub account",
@@ -146,9 +148,9 @@
       "stars": "Stars"
     },
     "addAccount": "Add {provider} account",
-    "installTitle": "Install the GitHub App",
-    "installDesc": "Install the GitHub App on your account or organization to grant access to your repositories.",
-    "installButton": "Install GitHub App",
+    "installTitle": "No repositories visible in this workspace",
+    "installDesc": "Connect an existing GitHub App installation or install the App. If it’s already connected, ask the workspace owner to grant access to your repository in Team settings.",
+    "installButton": "Connect GitHub App",
     "noMatching": "No matching repositories",
     "noRepos": "No repositories found",
     "noMatchingDesc": "Try a different search term or adjust your filters",
