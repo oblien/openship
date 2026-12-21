@@ -207,8 +207,7 @@ export function managementServerLimit(
   cloudCoveredUntil: Date | null,
   now = Date.now(),
 ) {
-  const included =
-    PRICING.management.includedWithCloud && (cloudCoveredUntil?.getTime() ?? 0) > now;
+  const included = (cloudCoveredUntil?.getTime() ?? 0) > now;
   const paidLimit = paid && Date.parse(paid.periodEnd) > now ? paid.servers : 0;
   return Math.max(included ? PRICING.management.includedServers : 0, paidLimit);
 }

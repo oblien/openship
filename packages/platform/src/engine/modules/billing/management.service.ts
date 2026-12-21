@@ -1,4 +1,4 @@
-import { paidComputeCoverage } from "./compute-coverage";
+import { includedManageCoverage } from "./compute-coverage";
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { AppError, managementPricing, PRICING } from "@repo/core";
@@ -49,7 +49,6 @@ function assertCloud() {
     );
 }
 
-const cloudCoverage = (org: string) => PRICING.management.includedWithCloud ? paidComputeCoverage(org) : Promise.resolve(null);
 
 async function account(org: string) {
   assertCloud();
@@ -121,7 +120,7 @@ async function refresh(org: string) {
       ? api.getSubscription(row.namespace)
       : Promise.resolve({ subscription: null }),
     row.namespaceReady ? api.getEntitlement(row.namespace) : Promise.resolve(null),
-    cloudCoverage(org),
+    includedManageCoverage(org),
   ]);
   const paid = entitlement ? paidManagement(org, row.namespace, subscription, entitlement) : null;
   if (
@@ -365,7 +364,7 @@ export async function confirmManagementChange(ctx: ExecutionContext, input: { qu
             ctx.organizationId,
             row.namespace,
             terms.servers,
-            !!(await cloudCoverage(ctx.organizationId)),
+            !!(await includedManageCoverage(ctx.organizationId)),
             managementPlan(terms),
             terms.version === 3 ? terms.interval : "monthly",
           ),
@@ -450,7 +449,7 @@ async function renewal(ctx: ExecutionContext, resume: boolean) {
     const terms = managementTerms(ctx.organizationId, row.namespace, subscription);
     if (!terms)
       throw new AppError("No Manage subscription exists", 404, "MANAGEMENT_SUBSCRIPTION_NOT_FOUND");
-    if (resume && terms.baseIncluded !== !!(await cloudCoverage(ctx.organizationId)))
+    if (resume && terms.baseIncluded !== !!(await includedManageCoverage(ctx.organizationId)))
       throw new AppError(
         "Your Cloud coverage changed. Review the current Manage price before renewing.",
         409,

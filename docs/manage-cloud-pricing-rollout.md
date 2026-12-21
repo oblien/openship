@@ -8,9 +8,11 @@ This implements the product split agreed in #1396. The shared pricing catalog is
   email support. Priority costs $10/month for five servers with priority support.
   Additional servers cost $3/month each, up to 100. Annual Basic costs $50,
   Priority costs $100 and each extra server costs $30 per year.
-- Paid Cloud includes Basic management and its three-server allowance once per
-  organization. Priority adds $5/month or $50/year. Cloud Spaces do not consume
-  connected-server slots.
+- New Compute checkouts save `openship_manage_basic: separate`. Older paid
+  subscriptions without this field include Basic once per organization. Plan
+  changes carry the original terms forward. Only a qualifying subscription can
+  extend the three-server allowance and Priority discount. Cloud Spaces use
+  no connected-server slots.
 - New Cloud monthly offers are Hobby $12, Starter $24, Pro $47 and Scale $119.
   Annual charges are $120, $240, $468 and $1,188 upfront; Yearly is the default
   purchase view. Hobby includes email support. Saved prices, resources and
@@ -60,7 +62,7 @@ bounded background reconciliation also covers missed events. Access is refreshed
 at most once per minute, and the paid period is checked on every operation.
 Provider failures are not interpreted as a canceled subscription.
 
-When Cloud starts, the separate base Manage fee ends at renewal. Extra-server
+When qualifying Cloud coverage starts, the base Manage fee ends at renewal. Extra-server
 charges and paid Priority support keep their saved terms. When Cloud coverage ends, an already-paid
 allowance stays valid until its expiry; a discounted renewal is canceled rather
 than silently increasing the charge. The customer explicitly selects the full

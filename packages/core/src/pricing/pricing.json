@@ -518,7 +518,7 @@
     "priorityIncludedServers": 5,
     "extraServerMonthlyCents": 300,
     "maxServers": 100,
-    "includedWithCloud": true,
+    "includedWithCloud": false,
     "dedicatedContact": "sales@openship.io",
     "priorityMonthlyCents": 1000
   }

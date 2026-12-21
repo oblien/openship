@@ -58,6 +58,7 @@ vi.mock("@repo/platform/engine/lib/oblien-client", () => ({
 vi.mock("@repo/platform/engine/lib/oblien-namespace", () => ({ ensureCloudNamespace: h.prepare }));
 import { db, repos, schema } from "@repo/db";
 import { generateId } from "@repo/core";
+import { subscriptionMetadata, subscriptionOffer } from "@repo/platform/engine/modules/billing/billing-catalog";
 import { managementOffer } from "@repo/platform/engine/modules/billing/management-contract";
 import type { ManagementPlanId } from "@repo/contracts";
 import { OperationError } from "@repo/contracts";
@@ -133,6 +134,16 @@ beforeEach(() => {
   h.provider.getEntitlement.mockImplementation(async (ns) => {
     if (ns.startsWith("compute-") && h.rejectCoverage) throw Error("Provider unavailable");
     const sub = h.subscriptions.get(ns);
+    if (sub?.offer?.billingMode === "monthly") {
+      const period = { periodStart: sub.periodStart, periodEnd: sub.periodEnd };
+      return {
+        namespace: ns, tierId: "capacity", billingMode: "monthly", status: "active", computeCovered: true, ...period,
+        capacity: {
+          namespace: ns, provider: "stripe", billingMode: "monthly", computeCovered: true,
+          capacity: sub.offer.capacity, ...period,
+        },
+      };
+    }
     return {
       namespace: ns,
       tierId: sub ? "reseller" : h.covered ? "pro" : "free",
@@ -499,7 +510,50 @@ describe("hosted management lifecycle with real persistence and locks", () => {
     await getManagement(ctx);
     for (const id of included) await expect(assertManagementAccess(ctx.organizationId, id)).resolves.toBeUndefined();
   });
-  it("includes three servers with Cloud, and expires access without modifying any server", async () => {
+  it.each(["monthly", "annual"] as const)("keeps the original Manage terms through %s Compute changes", async interval => {
+    const ctx = await fixture();
+    const org = ctx.organizationId;
+    const namespace = `compute-${org}`;
+    const sub = {
+      tierId: "reseller", status: "active", cancelAtPeriodEnd: false,
+      billingInterval: interval === "annual" ? "yearly" : "monthly",
+      periodStart: new Date(Date.now() - 86400000).toISOString(),
+      periodEnd: new Date(Date.now() + 86400000).toISOString(),
+      offer: subscriptionOffer("hobby", interval),
+      metadata: subscriptionMetadata("hobby", org, namespace),
+    } satisfies NonNullable<OblienSubscription>;
+    h.subscriptions.set(namespace, sub);
+    expect(await getManagement(ctx)).toMatchObject({ cloudIncluded: false, serverLimit: 0 });
+    await expect(assertManagementAccess(org)).rejects.toMatchObject({ code: "MANAGEMENT_PLAN_REQUIRED" });
+    expect(subscriptionMetadata("pro", org, namespace, undefined, sub).openship_manage_basic).toBe("separate");
+    await paidSubscription(ctx);
+    await syncManagementBilling(org);
+    expect(h.provider.cancelSubscription).not.toHaveBeenCalled();
+    expect(await getManagement(ctx)).toMatchObject({ cloudIncluded: false, serverLimit: 3 });
+
+    // A pre-split checkout has no saved marker, even after a renewal.
+    delete sub.metadata.openship_manage_basic;
+    expect(await getManagement(ctx)).toMatchObject({ cloudIncluded: true, serverLimit: 3 });
+    sub.metadata = subscriptionMetadata("pro", org, namespace, undefined, sub);
+    sub.offer = subscriptionOffer("pro", interval);
+    expect(sub.metadata.openship_manage_basic).toBe("included");
+    expect(await getManagement(ctx)).toMatchObject({ cloudIncluded: true, serverLimit: 3 });
+
+    // Another, longer-running Compute subscription must not extend the old discount.
+    const next = await repos.cloudWorkspace.create({ organizationId: org, name: "New space" });
+    const nextNamespace = "new-" + org;
+    await repos.cloudWorkspace.setNamespace(next.id, org, nextNamespace);
+    h.subscriptions.set(nextNamespace, {
+      ...sub,
+      periodEnd: new Date(Date.now() + 7 * 86400000).toISOString(),
+      metadata: subscriptionMetadata("pro", org, nextNamespace),
+    });
+    await getManagement(ctx);
+    expect((await repos.managementBilling.get(org))?.cloudCoveredUntil?.toISOString()).toBe(sub.periodEnd);
+    h.subscriptions.delete(namespace);
+    expect(await getManagement(ctx)).toMatchObject({ cloudIncluded: false, serverLimit: 3 });
+  });
+  it("includes three servers with legacy Cloud, and expires access without modifying any server", async () => {
     const ctx = await fixture();
     h.covered = true;
     expect((await getManagement(ctx)).serverLimit).toBe(3);
