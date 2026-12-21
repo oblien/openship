@@ -3,260 +3,175 @@
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { Icon as UiIcon } from "@repo/ui/icons";
 import { FeatureIllustration } from "@repo/ui/illustrations";
-
-import React, { useState, useRef, useCallback } from "react";
-import { usePlatform } from "@/context/PlatformContext";
-import ServerSelector from "@/components/shared/ServerSelector";
+import { useState, useRef } from "react";
 import { useRouter } from "next/navigation";
-import { buildFolderTarGz, collectFolderFiles } from "@/utils/tarGz";
+import { usePlatform } from "@/context/PlatformContext";
+import { ServerSelectorView, useServerSelection, type ServerOption } from "@/components/shared/ServerSelector";
+import { buildFolderTarGz, collectDroppedFolder, collectFolderFiles, type FolderFile } from "@/utils/tarGz";
 import { encodeUploadSlug } from "@/utils/repoSlug";
 import { folderApi } from "@/lib/api/folder";
-import { frameworks, type FrameworkConfig } from "@/components/import-project/Frameworks";
 import { useI18n, interpolate } from "@/components/i18n-provider";
 import { useCloudDeployPricing } from "@/hooks/useCloudDeployPricing";
 
-type Phase = "idle" | "packing" | "uploading";
+type Phase = "idle" | "reading" | "packing" | "uploading";
 
 interface Picked {
-  files: File[];
+  files: FolderFile[];
   name: string;
-  packageManager: string;
-  fileCount: number;
 }
 
-/** Detect the package manager from lockfiles present in the picked tree. */
-function detectPackageManager(paths: Set<string>): string {
-  if (paths.has("bun.lockb") || paths.has("bun.lock")) return "bun";
-  if (paths.has("pnpm-lock.yaml")) return "pnpm";
-  if (paths.has("yarn.lock")) return "yarn";
-  return "npm";
-}
-
-/**
- * Folder-upload entry: the user first picks the stack (reusing the framework
- * grid — no auto-detection), which fixes the build image up front, then uploads
- * the folder. We pack in the browser, upload through the shared source session,
- * and hand off to the deploy wizard seeded from the chosen stack. Cloud binds
- * the session to the selected server before any build runs.
- */
 export function FolderUpload() {
   const { t } = useI18n();
+  const copy = t.library.folderUpload;
   const router = useRouter();
   const { selfHosted } = usePlatform();
-  const [serverId, setServerId] = useState<string>();
-  const [workspaceId, setWorkspaceId] = useState<string>();
-  const [destinationReady, setDestinationReady] = useState(selfHosted);
-  const showCloudPricing = useCloudDeployPricing(workspaceId);
+  const [server, setServer] = useState<ServerOption | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
-  const [stack, setStack] = useState<FrameworkConfig | null>(null);
   const [picked, setPicked] = useState<Picked | null>(null);
   const [phase, setPhase] = useState<Phase>("idle");
   const [error, setError] = useState("");
   const [dragging, setDragging] = useState(false);
-
   const busy = phase !== "idle";
+  const destination = useServerSelection({
+    value: server?.id,
+    onSelect: setServer,
+    forDeployment: true,
+    disabled: busy,
+  }, !selfHosted && !!picked);
+  const showCloudPricing = useCloudDeployPricing(server?.raw.managed?.id);
+  const canUpload = !busy && (selfHosted || destination.ready);
 
-  const handleFiles = useCallback(async (fileList: FileList | File[]) => {
-    setError("");
-    const entries = collectFolderFiles(fileList);
-    if (entries.length === 0) {
-      setError(t.library.folderUpload.emptyFolder);
+  function selectFolder(name: string, files: FolderFile[]) {
+    setError(files.length ? "" : copy.emptyFolder);
+    if (files.length) setPicked({ name, files });
+  }
+
+  function browse(files: FileList) {
+    const root = files[0]?.webkitRelativePath?.split("/")[0];
+    selectFolder(root || "app", collectFolderFiles(files));
+  }
+
+  async function handleDrop(event: React.DragEvent) {
+    event.preventDefault();
+    setDragging(false);
+    if (busy) return;
+    const { items, files } = event.dataTransfer;
+    const entry = items.length === 1 ? items[0]?.webkitGetAsEntry?.() : null;
+    if (!entry || !entry.isDirectory) {
+      const root = files[0]?.webkitRelativePath?.split("/")[0];
+      if (root && Array.from(files).every((file) => file.webkitRelativePath.startsWith(`${root}/`))) browse(files);
+      else setError(copy.singleFolder);
       return;
     }
-
-    const relPaths = new Set(entries.map((e) => e.path));
-    const files = entries.map((e) => e.file);
-
-    let name = "";
-    const pkgEntry = entries.find((e) => e.path === "package.json");
-    if (pkgEntry) {
-      try {
-        const pkg = JSON.parse(await pkgEntry.file.text());
-        if (typeof pkg?.name === "string") name = pkg.name;
-      } catch (diagnosticFailure) {
-        observeCaughtError(diagnosticFailure, "dashboard/app/(dashboard)/library/components/FolderUpload");
-        /* ignore malformed package.json */
-      }
+    setError("");
+    setPhase("reading");
+    try {
+      selectFolder(entry.name, await collectDroppedFolder(entry as FileSystemDirectoryEntry));
+    } catch (err) {
+      observeCaughtError(err, "dashboard/app/(dashboard)/library/components/FolderUpload");
+      setError(copy.readError);
+    } finally {
+      setPhase("idle");
     }
-    if (!name) {
-      const rel = (files[0] as File & { webkitRelativePath?: string }).webkitRelativePath ?? "";
-      name = rel.split("/")[0] || "app";
-    }
+  }
 
-    setPicked({ files, name, packageManager: detectPackageManager(relPaths), fileCount: entries.length });
-  }, []);
-
-  const handleDeploy = async () => {
-    if (!picked || !stack || busy || (!selfHosted && !destinationReady)) return;
+  async function handleUpload() {
+    if (!picked || !canUpload) return;
     setError("");
     try {
       setPhase("packing");
-      const { blob } = await buildFolderTarGz(picked.files);
-
+      const blob = await buildFolderTarGz(picked.files);
       setPhase("uploading");
-      const session = await folderApi.createSession({
-        serverId,
-        stack: stack.id,
-        packageManager: picked.packageManager,
-        name: picked.name,
-      });
+      const session = await folderApi.createSession({ serverId: server?.id, name: picked.name });
       await folderApi.upload(session, blob);
-
-      const params = new URLSearchParams({ stack: stack.id, name: picked.name });
-      router.push(`/deploy/${encodeUploadSlug(session.sessionId)}?${params.toString()}`);
-    } catch (err: unknown) {
+      router.push(`/deploy/${encodeUploadSlug(session.sessionId)}`);
+    } catch (err) {
       observeCaughtError(err, "dashboard/app/(dashboard)/library/components/FolderUpload");
       setPhase("idle");
       if (!showCloudPricing(err)) {
-        setError(err instanceof Error ? err.message : t.library.folderUpload.uploadError);
+        setError(err instanceof Error ? err.message : copy.uploadError);
       }
     }
-  };
-
-  const handleDrop = (e: React.DragEvent) => {
-    e.preventDefault();
-    setDragging(false);
-    if (e.dataTransfer.files?.length) void handleFiles(e.dataTransfer.files);
-  };
-
-  // ── Step 1: pick the stack ──────────────────────────────────────────────
-  if (!stack) {
-    return (
-      <div className="bg-card rounded-2xl border border-border/50 p-6">
-        <div className="mb-4">
-          <h2 className="font-semibold text-foreground text-[15px]">{t.library.folderUpload.stackTitle}</h2>
-          <p className="text-xs text-muted-foreground mt-0.5">
-            {t.library.folderUpload.stackDesc}
-          </p>
-        </div>
-        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
-          {frameworks.map((fw) => (
-            <button
-              key={fw.id}
-              onClick={() => setStack(fw)}
-              className="flex flex-col items-center gap-3 p-5 rounded-xl border border-border/50 bg-background hover:bg-muted/40 hover:border-border transition-all group"
-            >
-              <div className="w-10 h-10 rounded-xl bg-muted/60 flex items-center justify-center group-hover:scale-105 transition-transform">
-                {fw.icon("var(--foreground)")}
-              </div>
-              <span className="text-sm font-medium text-foreground">{fw.name}</span>
-            </button>
-          ))}
-        </div>
-      </div>
-    );
   }
 
-  // ── Step 2: pick the folder ─────────────────────────────────────────────
   return (
-    <div className="bg-card rounded-2xl border border-border/50">
-      <div className="px-5 py-4 border-b border-border/50 flex items-center gap-3">
-        {!busy && (
+    <div className="space-y-4">
+      {!picked ? (
+        <>
+          <input
+            ref={fileRef}
+            type="file"
+            hidden
+            {...{ webkitdirectory: "" }}
+            multiple
+            onChange={(event) => {
+              const input = event.currentTarget;
+              if (input.files?.length) browse(input.files);
+              input.value = "";
+            }}
+          />
           <button
-            onClick={() => { setStack(null); setPicked(null); setError(""); }}
-            className="p-1.5 rounded-lg text-muted-foreground/60 hover:text-foreground hover:bg-muted transition-colors"
-            aria-label={t.library.folderUpload.backToStack}
-          >
-            <UiIcon name="arrow-left" className="size-4 rtl:rotate-180" />
-          </button>
-        )}
-        <div className="w-9 h-9 bg-muted/60 rounded-xl flex items-center justify-center">
-          {stack.icon("var(--foreground)")}
-        </div>
-        <div>
-          <h2 className="font-semibold text-foreground text-[15px]">{interpolate(t.library.folderUpload.uploadTitle, { stack: stack.name })}</h2>
-          <p className="text-xs text-muted-foreground">{t.library.folderUpload.uploadSubtitle}</p>
-        </div>
-      </div>
-
-      <div className="px-5 py-4">
-        {!selfHosted && (
-          <div className="mb-4">
-            <ServerSelector
-              label={t.billing.workspaces.destination}
-              value={serverId}
-              onSelect={(server) => {
-                setServerId(server?.id);
-                setWorkspaceId(server?.raw.managed?.id);
-              }}
-              onReadyChange={setDestinationReady}
-              forDeployment
-              disabled={busy}
-            />
-          </div>
-        )}
-        {!picked ? (
-          <div
-            onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
+            type="button"
+            disabled={busy}
+            aria-busy={busy}
+            onDragOver={(event) => { event.preventDefault(); setDragging(true); }}
             onDragLeave={() => setDragging(false)}
             onDrop={handleDrop}
             onClick={() => fileRef.current?.click()}
-            className={`border-2 border-dashed rounded-xl p-8 text-center cursor-pointer transition-all ${
-              dragging ? "border-primary bg-primary/5" : "border-border/60 hover:border-border hover:bg-muted/30"
+            className={`flex w-full flex-col items-center rounded-2xl border border-dashed px-6 py-12 text-center transition-colors sm:py-16 ${
+              dragging ? "border-primary bg-primary/5" : "border-border bg-card hover:bg-muted/60"
             }`}
           >
-            <input
-              ref={fileRef}
-              type="file"
-              className="hidden"
-              /* @ts-expect-error webkitdirectory is non-standard */
-              webkitdirectory=""
-              directory=""
-              multiple
-              onChange={(e) => e.target.files && void handleFiles(e.target.files)}
-            />
-            <FeatureIllustration
-              name="local-folder-deploys"
-              className="illustration-color mx-auto mb-3 h-auto w-16"
-            />
-            <p className="text-sm font-medium text-foreground mb-0.5">
-              {t.library.folderUpload.dropTitle}
-            </p>
-            <p className="text-xs text-muted-foreground">
-              {interpolate(t.library.folderUpload.dropSubtitle, { stack: stack.name })}
-            </p>
-          </div>
-        ) : (
-          <div className="space-y-4">
-            <div className="flex items-center gap-3 px-3 py-3 rounded-xl bg-muted/40 border border-border/50">
-              <div className="w-9 h-9 rounded-lg bg-muted flex items-center justify-center shrink-0">
-                <UiIcon name="project" className="size-[18px] text-muted-foreground" />
-              </div>
-              <div className="flex-1 min-w-0">
-                <p className="text-sm font-medium text-foreground truncate">{picked.name}</p>
-                <p className="text-xs text-muted-foreground">
-                  {interpolate(picked.fileCount !== 1 ? t.library.folderUpload.filesPlural : t.library.folderUpload.filesSingular, { count: String(picked.fileCount) })} · {picked.packageManager} · {stack.name}
-                </p>
-              </div>
-              {!busy && (
-                <button
-                  onClick={() => { setPicked(null); setError(""); }}
-                  className="p-1.5 rounded-lg text-muted-foreground/50 hover:text-foreground hover:bg-muted transition-colors"
-                  aria-label={t.library.folderUpload.clearSelection}
-                >
-                  <UiIcon name="close" className="size-4" />
-                </button>
-              )}
+            <FeatureIllustration name="local-folder-deploys" className="illustration-color pointer-events-none mb-4 h-auto w-20" />
+            <span className="pointer-events-none text-[15px] font-medium text-foreground">
+              {phase === "reading" ? copy.reading : copy.dropTitle}
+            </span>
+            <span className="pointer-events-none mt-1 text-sm text-muted-foreground">{copy.dropSubtitle}</span>
+          </button>
+        </>
+      ) : (
+        <div className="space-y-5 rounded-2xl bg-card p-5">
+          <div className="flex items-center gap-3">
+            <FeatureIllustration name="local-folder-deploys" className="illustration-color h-auto w-12 shrink-0" />
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-sm font-medium text-foreground">{picked.name}</p>
+              <p className="text-xs text-muted-foreground">
+                {interpolate(picked.files.length === 1 ? copy.filesSingular : copy.filesPlural, { count: String(picked.files.length) })}
+              </p>
             </div>
-
             <button
-              onClick={handleDeploy}
-              disabled={busy || (!selfHosted && !destinationReady)}
-              className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg text-sm font-medium bg-primary text-primary-foreground hover:bg-primary/90 transition-colors disabled:opacity-50"
+              type="button"
+              disabled={busy}
+              onClick={() => { setPicked(null); setError(""); }}
+              className="rounded-lg p-2 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-50"
+              aria-label={copy.clearSelection}
             >
-              {busy ? <UiIcon name="spinner" className="size-4 animate-spin" /> : <UiIcon name="arrow-right" className="size-4 rtl:rotate-180" />}
-              {phase === "packing" ? t.library.folderUpload.packing : phase === "uploading" ? t.library.folderUpload.uploading : t.library.folderUpload.continue}
+              <UiIcon name="close" className="size-4" />
             </button>
           </div>
-        )}
-
-        {error && (
-          <div className="flex items-center gap-2 px-3 py-2 rounded-lg mt-3 bg-danger-bg border border-danger-border">
-            <UiIcon name="alert-circle" className="size-4 shrink-0 text-danger" />
-            <p className="text-xs text-danger">{error}</p>
+          {!selfHosted && (!destination.automaticCloud || !destination.ready) && (
+            <ServerSelectorView selection={destination} label={t.billing.workspaces.destination} />
+          )}
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <p className="text-xs leading-relaxed text-muted-foreground">{copy.uploadSubtitle}</p>
+            <button
+              type="button"
+              onClick={handleUpload}
+              disabled={!canUpload}
+              className="flex shrink-0 items-center justify-center gap-2 rounded-lg bg-primary px-4 py-2.5 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-50"
+            >
+              {phase === "packing" ? copy.packing : phase === "uploading" ? copy.uploading : copy.continue}
+              {busy ? <UiIcon name="spinner" className="size-4 animate-spin" /> : <UiIcon name="arrow-right" className="size-4 rtl:rotate-180" />}
+            </button>
           </div>
-        )}
-      </div>
+        </div>
+      )}
+      {error && (
+        <div role="alert" className="flex items-center gap-2 rounded-lg bg-danger-bg px-3 py-2 text-xs text-danger">
+          <UiIcon name="alert-circle" className="size-4 shrink-0" />
+          {error}
+        </div>
+      )}
     </div>
   );
 }

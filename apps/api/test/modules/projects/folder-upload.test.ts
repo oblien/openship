@@ -44,6 +44,7 @@ beforeAll(async () => {
   const payload = randomBytes(12 * 1024 * 1024);
   digest = sha256(payload);
   await writeFile(join(source, "payload.bin"), payload);
+  await writeFile(join(source, "index.html"), "<h1>Folder preview</h1>");
   const packed = await archiveSourceDirectory(source, { temporaryRoot: join(root, "archives") });
   try {
     archive = await readFile(packed.path);
@@ -95,7 +96,7 @@ async function open(name?: string) {
   return target;
 }
 
-function upload(target: FolderSessionResult, bytes = archive, chunked = false) {
+function upload(target: FolderSessionResult, bytes = archive, chunked = false, account = owner) {
   const body = chunked
     ? Readable.toWeb(
         Readable.from(
@@ -108,7 +109,7 @@ function upload(target: FolderSessionResult, bytes = archive, chunked = false) {
     : new Blob([new Uint8Array(bytes)]);
   return fetch(target.upload.absoluteUrl, {
     method: "POST",
-    headers: { ...owner.auth, ...target.upload.headers },
+    headers: { ...account.auth, ...target.upload.headers },
     body,
     duplex: "half",
     signal: AbortSignal.timeout(15_000),
@@ -127,6 +128,29 @@ it("opens a local upload session with omitted options and rejects malformed opti
     expect(response.status).toBe(body ? 400 : 200);
     if (!body) expect(result.sessionId).toBeTruthy();
   }
+});
+
+it("lets a new Cloud account upload and detect a folder before choosing a plan", async () => {
+  env.CLOUD_MODE = true;
+  const account = await seedOwner();
+  const headers = { ...account.auth, "Content-Type": "application/json" };
+  const opened = await fetch(`${origin}/api/projects/folder/session`, {
+    method: "POST", headers, body: JSON.stringify({ name: "preview" }),
+  });
+  expect(opened.status, await opened.clone().text()).toBe(200);
+  const target = await opened.json() as FolderSessionResult;
+  sessions.push(target.sessionId);
+  const uploaded = await upload(target, archive, false, account);
+  expect(uploaded.status, await uploaded.clone().text()).toBe(200);
+  const scan = await fetch(`${origin}/api/projects/folder/scan/${target.sessionId}`, {
+    method: "POST", headers, body: JSON.stringify({ includeEnv: true }),
+  });
+  expect(scan.status, await scan.clone().text()).toBe(200);
+  expect(await scan.json()).toMatchObject({
+    name: "preview", stack: "static", serverId: target.serverId, workspaceId: target.workspaceId,
+  });
+  const spaces = await repos.cloudWorkspace.listByOrganization(account.orgId);
+  expect(spaces).toMatchObject([{ id: target.workspaceId, planTierId: "free", operation: null }]);
 });
 
 describe.each([false, true])("authenticated folder upload over HTTP (Cloud: %s)", (cloudMode) => {

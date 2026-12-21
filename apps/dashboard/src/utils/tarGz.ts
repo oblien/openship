@@ -88,6 +88,36 @@ export function collectFolderFiles(files: FileList | File[]): FolderFile[] {
   return out;
 }
 
+/** Dropped directories have no webkitRelativePath. Walk the entries before
+ * packing, pruning the same ignored paths as the directory picker. */
+export async function collectDroppedFolder(root: FileSystemDirectoryEntry): Promise<FolderFile[]> {
+  const files: FolderFile[] = [];
+  async function visit(directory: FileSystemDirectoryEntry, prefix: string) {
+    const reader = directory.createReader();
+    // Chromium returns at most 100 children per read.
+    while (true) {
+      const batch = await new Promise<FileSystemEntry[]>((resolve, reject) =>
+        reader.readEntries(resolve, reject),
+      );
+      if (!batch.length) return;
+      for (const entry of batch) {
+        const path = prefix + entry.name;
+        if (isUploadIgnoredPath(path)) continue;
+        if (entry.isDirectory) {
+          await visit(entry as FileSystemDirectoryEntry, path + "/");
+        } else if (entry.isFile) {
+          const file = await new Promise<File>((resolve, reject) =>
+            (entry as FileSystemFileEntry).file(resolve, reject),
+          );
+          files.push({ path, file });
+        }
+      }
+    }
+  }
+  await visit(root, "");
+  return files;
+}
+
 /** Build the uncompressed tar as an array of byte chunks. */
 async function buildTarParts(entries: FolderFile[]): Promise<Uint8Array[]> {
   const parts: Uint8Array[] = [];
@@ -120,14 +150,8 @@ async function buildTarParts(entries: FolderFile[]): Promise<Uint8Array[]> {
   return parts;
 }
 
-/**
- * Pack the given files into a gzipped tar Blob. Returns the Blob plus the
- * count of files included (after ignore-filtering) for UI feedback.
- */
-export async function buildFolderTarGz(
-  files: FileList | File[],
-): Promise<{ blob: Blob; fileCount: number }> {
-  const entries = collectFolderFiles(files);
+/** Pack the exact entries shown in the upload confirmation. */
+export async function buildFolderTarGz(entries: FolderFile[]): Promise<Blob> {
   if (entries.length === 0) {
     throw new Error("No files to upload after filtering — is the folder empty?");
   }
@@ -137,6 +161,5 @@ export async function buildFolderTarGz(
   // chunk here is ArrayBuffer-backed and valid at runtime.
   const tar = new Blob(parts as unknown as BlobPart[], { type: "application/x-tar" });
   const gz = tar.stream().pipeThrough(new CompressionStream("gzip"));
-  const blob = await new Response(gz).blob();
-  return { blob, fileCount: entries.length };
+  return new Response(gz).blob();
 }

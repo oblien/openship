@@ -82,19 +82,18 @@
   "folderUpload": {
     "emptyFolder": "Dieser Ordner scheint leer zu sein (oder alles wurde ignoriert). Wähle einen Projektordner.",
     "uploadError": "Ordner konnte nicht hochgeladen werden",
-    "stackTitle": "Was möchtest du deployen?",
-    "stackDesc": "Wähle den Stack für deinen Ordner — damit wird die Build-Umgebung festgelegt. Im nächsten Schritt lädst du ihn hoch.",
-    "backToStack": "Zurück zur Stack-Auswahl",
-    "uploadTitle": "Lade deinen {stack}-Ordner hoch",
     "uploadSubtitle": "In deinem Browser gepackt — node_modules, .git und Build-Ausgaben werden übersprungen",
     "dropTitle": "Ziehe deinen Projektordner hierher oder klicke zum Durchsuchen",
-    "dropSubtitle": "Der gesamte Ordner wird hochgeladen und als {stack}-App gebaut",
+    "dropSubtitle": "OpenShip erkennt die Projekteinstellungen. Prüfe sie vor dem Deployment.",
     "filesSingular": "{count} Datei",
     "filesPlural": "{count} Dateien",
     "clearSelection": "Auswahl aufheben",
     "packing": "Ordner wird gepackt…",
     "uploading": "Wird hochgeladen…",
-    "continue": "Weiter"
+    "continue": "Hochladen und prüfen",
+    "reading": "Ordner wird gelesen…",
+    "singleFolder": "Ziehe nur einen Projektordner auf einmal hierher.",
+    "readError": "Der Ordner konnte nicht gelesen werden. Wähle ihn über den Dateidialog aus."
   },
   "localProjects": {
     "title": "Lokale Projekte",

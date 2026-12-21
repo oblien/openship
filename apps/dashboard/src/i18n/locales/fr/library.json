@@ -82,19 +82,18 @@
   "folderUpload": {
     "emptyFolder": "Ce dossier semble vide (ou tout a été ignoré). Choisissez un dossier de projet.",
     "uploadError": "Échec de l'envoi du dossier",
-    "stackTitle": "Que déployez-vous ?",
-    "stackDesc": "Choisissez la stack de votre dossier — cela définit l'environnement de build. Vous l'enverrez ensuite.",
-    "backToStack": "Retour à la sélection de la stack",
-    "uploadTitle": "Envoyer votre dossier {stack}",
     "uploadSubtitle": "Empaqueté dans votre navigateur — node_modules, .git et la sortie de build sont ignorés",
     "dropTitle": "Déposez votre dossier de projet ou cliquez pour parcourir",
-    "dropSubtitle": "Le dossier entier est envoyé et compilé comme une application {stack}",
+    "dropSubtitle": "OpenShip détecte les paramètres du projet. Vérifiez-les avant le déploiement.",
     "filesSingular": "{count} fichier",
     "filesPlural": "{count} fichiers",
     "clearSelection": "Effacer la sélection",
     "packing": "Empaquetage du dossier…",
     "uploading": "Envoi…",
-    "continue": "Continuer"
+    "continue": "Importer et analyser",
+    "reading": "Lecture du dossier…",
+    "singleFolder": "Déposez un seul dossier de projet à la fois.",
+    "readError": "Impossible de lire le dossier. Essayez de le sélectionner avec le bouton Parcourir."
   },
   "localProjects": {
     "title": "Projets locaux",

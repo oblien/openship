@@ -45,7 +45,7 @@ export interface CreateFolderSessionInput {
   userId: string;
   projectId?: string;
   serverId?: string;
-  /** Client-detected stack — picks the workspace image for the cloud path. */
+  /** Legacy client hints. The uploaded files determine the build settings. */
   stack?: string;
   packageManager?: string;
   name?: string;

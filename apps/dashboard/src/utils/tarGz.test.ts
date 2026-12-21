@@ -1,7 +1,7 @@
 import { gunzipSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 
-import { buildFolderTarGz } from "./tarGz";
+import { buildFolderTarGz, collectDroppedFolder, collectFolderFiles } from "./tarGz";
 
 const LONG_PATHS = [
   // >100 bytes, non-ASCII: multi-byte UTF-8 makes bytes != UTF-16 length.
@@ -18,7 +18,7 @@ function folderFile(path: string, body: string): File {
 }
 
 async function buildTar(paths: string[]): Promise<Buffer> {
-  const { blob } = await buildFolderTarGz(paths.map((p) => folderFile(p, `content of ${p}`)));
+  const blob = await buildFolderTarGz(collectFolderFiles(paths.map((p) => folderFile(p, `content of ${p}`))));
   return gunzipSync(Buffer.from(await blob.arrayBuffer()));
 }
 
@@ -35,6 +35,35 @@ function paxRecords(body: Buffer): { declared: number; actual: number }[] {
   }
   return out;
 }
+
+describe("folder collection", () => {
+  it("preserves the same paths for the picker and multi-batch directory drops", async () => {
+    function file(name: string) {
+      return { name, isFile: true, file: (read: (file: File) => void) => read(new File([""], name)) };
+    }
+    function directory(name: string, ...batches: unknown[][]) {
+      return {
+        name,
+        isDirectory: true,
+        createReader: () => ({
+          readEntries: (read: (entries: unknown[]) => void) => read(batches.shift() ?? []),
+        }),
+      } as unknown as FileSystemDirectoryEntry;
+    }
+    const dropped = await collectDroppedFolder(directory("myapp",
+      [file("package.json"), directory("dist", [file("bundle.js")])],
+      [directory("src", [directory("node_modules", [file("pkg.js")]), directory("data", [file("info.json")])])],
+    ));
+    const picked = collectFolderFiles([
+      "package.json", "dist/bundle.js", "src/node_modules/pkg.js", "src/data/info.json",
+    ].map((path) => folderFile(path, "")));
+    const expected = ["package.json", "src/data/info.json"];
+    expect(dropped.map(({ path }) => path)).toEqual(expected);
+    expect(picked.map(({ path }) => path)).toEqual(expected);
+    const archive = gunzipSync(Buffer.from(await (await buildFolderTarGz(dropped)).arrayBuffer()));
+    expect(archive.toString()).toContain("src/data/info.json");
+  });
+});
 
 describe("buildFolderTarGz long paths", () => {
   // The server extracts uploads with node-tar, which skips a PAX record whose

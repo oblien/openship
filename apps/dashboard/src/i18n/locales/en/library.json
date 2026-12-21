@@ -82,19 +82,18 @@
   "folderUpload": {
     "emptyFolder": "That folder looks empty (or everything was ignored). Pick a project folder.",
     "uploadError": "Failed to upload folder",
-    "stackTitle": "What are you deploying?",
-    "stackDesc": "Pick the stack for your folder — this sets the build environment. You'll upload it next.",
-    "backToStack": "Back to stack selection",
-    "uploadTitle": "Upload your {stack} folder",
     "uploadSubtitle": "Packed in your browser — node_modules, .git and build output are skipped",
     "dropTitle": "Drop your project folder or click to browse",
-    "dropSubtitle": "The whole folder is uploaded and built as a {stack} app",
+    "dropSubtitle": "OpenShip detects your project settings. Review them before you deploy.",
     "filesSingular": "{count} file",
     "filesPlural": "{count} files",
     "clearSelection": "Clear selection",
     "packing": "Packing folder…",
     "uploading": "Uploading…",
-    "continue": "Continue"
+    "continue": "Upload and scan",
+    "reading": "Reading folder…",
+    "singleFolder": "Drop one project folder at a time.",
+    "readError": "Unable to read the folder. Try browsing for it instead."
   },
   "localProjects": {
     "title": "Local Projects",

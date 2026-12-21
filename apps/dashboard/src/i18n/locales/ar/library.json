@@ -82,19 +82,18 @@
   "folderUpload": {
     "emptyFolder": "يبدو هذا المجلد فارغًا (أو تم تجاهل كل شيء). اختر مجلد مشروع.",
     "uploadError": "فشل رفع المجلد",
-    "stackTitle": "ماذا تريد أن تنشر؟",
-    "stackDesc": "اختر حزمة التقنيات لمجلدك — يحدد ذلك بيئة البناء. ستقوم برفعه بعد ذلك.",
-    "backToStack": "العودة إلى اختيار الحزمة",
-    "uploadTitle": "ارفع مجلد {stack} الخاص بك",
     "uploadSubtitle": "مُحزَّم في متصفحك — يتم تخطي node_modules و‏.git ومخرجات البناء",
     "dropTitle": "أفلت مجلد مشروعك أو انقر للتصفح",
-    "dropSubtitle": "يُرفع المجلد بأكمله ويُبنى كتطبيق {stack}",
+    "dropSubtitle": "يكتشف OpenShip إعدادات مشروعك تلقائيًا. راجعها قبل النشر.",
     "filesSingular": "ملف واحد",
     "filesPlural": "{count} ملف",
     "clearSelection": "مسح التحديد",
     "packing": "جارٍ حزم المجلد…",
     "uploading": "جارٍ الرفع…",
-    "continue": "متابعة"
+    "continue": "رفع وفحص",
+    "reading": "جارٍ قراءة المجلد…",
+    "singleFolder": "أفلت مجلد مشروع واحدًا في كل مرة.",
+    "readError": "تعذّرت قراءة المجلد. جرّب اختياره من المتصفح."
   },
   "localProjects": {
     "title": "المشاريع المحلية",
