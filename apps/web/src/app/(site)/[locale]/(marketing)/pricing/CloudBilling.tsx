@@ -91,7 +91,7 @@ export function CloudBilling({
           <div>
             <h2 className="pp-offering-title">{copy("Compute plans")}</h2>
             <p>
-              {copy("Share CPU, RAM and storage across projects. Your plan renews at the same rate.")}
+              {copy("Share CPU, RAM and storage across projects. Renew at the same price every month or year.")}
             </p>
           </div>
           {annual && (
