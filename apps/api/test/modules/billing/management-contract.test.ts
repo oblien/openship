@@ -13,14 +13,14 @@ import type {
 } from "@repo/platform/engine/lib/oblien-billing-api";
 import { savedOffer, savedMetadata } from "../../helpers/saved-cloud-offer";
 
-function cycle(servers = 3, cloud = false, plan: ManagementPlanId = "basic") {
-  const terms = managementOffer("org_test", "os-manage-test", servers, cloud, plan);
+function cycle(servers = 3, cloud = false, plan: ManagementPlanId = "basic", interval: "monthly" | "annual" = "monthly") {
+  const terms = managementOffer("org_test", "os-manage-test", servers, cloud, plan, interval);
   const start = new Date(Date.now() - 86400000).toISOString();
   const end = new Date(Date.now() + 86400000).toISOString();
   const subscription: NonNullable<OblienSubscription> = {
     ...terms,
     tierId: "reseller",
-    billingInterval: "monthly",
+    billingInterval: interval === "annual" ? "yearly" : "monthly",
     status: "active",
     periodStart: start,
     periodEnd: end,
@@ -43,6 +43,27 @@ const paid = (c: ReturnType<typeof cycle>) =>
   paidManagement("org_test", "os-manage-test", c.subscription, c.entitlement);
 
 describe("Manage paid contracts", () => {
+  it("binds each annual price, server allowance and Cloud discount to the paid interval", () => {
+    const basic = cycle(3, false, "basic", "annual");
+    expect(paid(basic)).toMatchObject({ plan: "basic", priceCents: 5000, interval: "annual" });
+    expect(managementCloudBenefitOffer("org_test", "os-manage-test", basic.subscription)).toBeNull();
+    expect(paid(cycle(5, false, "priority", "annual"))).toMatchObject({ priceCents: 10000 });
+    const extra = cycle(6, false, "priority", "annual");
+    expect(extra.subscription.offer).toMatchObject({ unitAmount: 13000, credits: 0, billingMode: "service" });
+    const discounted = managementCloudBenefitOffer("org_test", "os-manage-test", extra.subscription);
+    expect(discounted?.offer).toEqual(cycle(6, true, "priority", "annual").subscription.offer);
+    expect(discounted?.offer.unitAmount).toBe(8000);
+    expect(paid(cycle(4, true, "basic", "annual"))).toMatchObject({ priceCents: 3000 });
+    expect(() => cycle(3, true, "basic", "annual")).toThrow(/already includes/);
+    basic.subscription.billingInterval = "monthly";
+    expect(() => paid(basic)).toThrow(/organization/);
+    const monthly = cycle();
+    monthly.subscription.billingInterval = "yearly";
+    expect(() => paid(monthly)).toThrow(/organization/);
+    extra.subscription.offer!.unitAmount = 1300;
+    expect(() => paid(extra)).toThrow(/organization/);
+  });
+
   it("prices the organization allowance and waives only the Cloud base, without granting compute", () => {
     expect(managementOffer("org", "ns", 3, false).offer).toMatchObject({
       unitAmount: 500,

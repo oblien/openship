@@ -1,7 +1,8 @@
 import { paidComputeCoverage } from "./compute-coverage";
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import { AppError, PRICING } from "@repo/core";
+import { AppError, managementPricing, PRICING } from "@repo/core";
+import { reportCaughtError } from "@repo/core/diagnostics";
 import { repos } from "@repo/db";
 import { OperationError, type ManagementPurchase, type ManagementState } from "@repo/contracts";
 import type { ExecutionContext } from "../../../context";
@@ -143,15 +144,29 @@ async function refresh(org: string) {
   return { row: { ...row, verified: paid, cloudCoveredUntil, checkedAt }, subscription, paid };
 }
 
+/** As with Compute, an older provider may only support monthly checkout.
+ * A missing capacity catalog must not interrupt existing management access. */
+async function yearlyAvailable() {
+  if (!PRICING.annual.enabled) return false;
+  try {
+    const catalog = await getOblienBillingApi().getCapacityCatalog();
+    return catalog.resellerSubscriptionIntervals?.includes("yearly") === true;
+  } catch (error) {
+    reportCaughtError(error, "platform/engine/modules/billing/management-yearly-availability");
+    return false;
+  }
+}
+
 async function state(org: string, refreshed = refresh(org)): Promise<ManagementState> {
-  const [{ row, subscription }, servers, catalog] = await Promise.all([
+  const [{ row, subscription }, servers, catalog, yearly] = await Promise.all([
     refreshed,
     repos.server.listManagementSlots(org),
     getOblienBillingApi().getCatalog(),
+    yearlyAvailable(),
   ]);
   const serverLimit = managementServerLimit(row.verified, row.cloudCoveredUntil);
   return {
-    pricing: PRICING.management,
+    pricing: managementPricing(yearly || subscription?.billingInterval === "yearly"),
     purchasesAvailable: env.BILLING_ENABLED && catalog.reseller?.serviceOffers === true,
     cloudIncluded: (row.cloudCoveredUntil?.getTime() ?? 0) > Date.now(),
     active: serverLimit > 0,
@@ -159,6 +174,7 @@ async function state(org: string, refreshed = refresh(org)): Promise<ManagementS
     serverLimit,
     connectedServers: servers.length,
     pendingCheckout: !!row.checkout,
+    ...(row.checkout && { pendingInterval: row.checkout.request.billingInterval === "yearly" ? "annual" as const : "monthly" as const }),
     subscription: managementSubscription(org, row.namespace, subscription),
     change:
       subscription?.pendingChange && unfinished(subscription.pendingChange.status)
@@ -231,12 +247,25 @@ export async function purchaseManagement(ctx: ExecutionContext, input: Managemen
       }
       const { row, subscription } = await refresh(org);
       const savedTerms = managementTerms(org, owner.namespace, subscription);
+      const changing = subscription && subscription.status !== "canceled";
+      const savedInterval = subscription?.billingInterval === "yearly" ? "annual" : "monthly";
+      const interval = input.interval ?? (changing ? savedInterval : "monthly");
+      if (changing && interval !== savedInterval)
+        throw new AppError("Manage changes keep the current billing interval", 409, "MANAGEMENT_INTERVAL_MISMATCH");
+      if (!changing && interval === "annual" && !(await yearlyAvailable()))
+        throw new AppError("Yearly Manage checkout is unavailable", 503, "MANAGEMENT_ANNUAL_UNAVAILABLE");
+      const billingInterval: "yearly" | "monthly" = interval === "annual" ? "yearly" : "monthly";
       const selected = managementOffer(org, owner.namespace, input.servers,
         (row.cloudCoveredUntil?.getTime() ?? 0) > Date.now(),
-        input.plan ?? (savedTerms ? managementPlan(savedTerms) : "basic"));
+        input.plan ?? (savedTerms ? managementPlan(savedTerms) : "basic"), interval);
+      const price = {
+        interval,
+        priceCents: selected.offer.unitAmount,
+        // Retained for pre-interval clients. The recurring debit is priceCents.
+        monthlyCents: interval === "annual" ? Math.round(selected.offer.unitAmount / 12) : selected.offer.unitAmount,
+      };
       const api = getOblienBillingApi();
-      if (subscription && subscription.status !== "canceled") {
-        managementTerms(org, owner.namespace, subscription);
+      if (changing) {
         if (subscription.pendingChange && unfinished(subscription.pendingChange.status))
           throw new AppError(
             "Finish or cancel the pending subscription change first",
@@ -251,7 +280,7 @@ export async function purchaseManagement(ctx: ExecutionContext, input: Managemen
           );
         const request = {
           ...selected,
-          billingInterval: "monthly" as const,
+          billingInterval,
           idempotencyKey: key(org, input.idempotencyKey),
         };
         const { quote } = await api.previewPlanChange(owner.namespace, request);
@@ -265,7 +294,7 @@ export async function purchaseManagement(ctx: ExecutionContext, input: Managemen
           url: null,
           quoteId: quote.id,
           amountDueNow: quote.amountDueNow,
-          monthlyCents: selected.offer.unitAmount,
+          ...price,
           effectiveAt: quote.effectiveAt,
         };
       }
@@ -273,7 +302,7 @@ export async function purchaseManagement(ctx: ExecutionContext, input: Managemen
         ...selected,
         namespace: owner.namespace,
         kind: "subscription" as const,
-        billingInterval: "monthly" as const,
+        billingInterval,
         idempotencyKey: key(org, input.idempotencyKey),
         ...subscriptionReturnUrls(org, { service: "manage" }, input.returnMode),
       }, row.checkout?.request, org);
@@ -309,7 +338,7 @@ export async function purchaseManagement(ctx: ExecutionContext, input: Managemen
         url: result.url,
         quoteId: null,
         amountDueNow: null,
-        monthlyCents: selected.offer.unitAmount,
+        ...price,
         effectiveAt: null,
       };
     }),
@@ -338,8 +367,9 @@ export async function confirmManagementChange(ctx: ExecutionContext, input: { qu
             terms.servers,
             !!(await cloudCoverage(ctx.organizationId)),
             managementPlan(terms),
+            terms.version === 3 ? terms.interval : "monthly",
           ),
-          billingInterval: "monthly",
+          billingInterval: terms.version === 3 ? "yearly" : "monthly",
           idempotencyKey: request.idempotencyKey,
         })
       )
@@ -535,7 +565,7 @@ export async function syncManagementBilling(org: string) {
     } else {
       const request = {
         ...discounted,
-        billingInterval: "monthly" as const,
+        billingInterval: subscription.billingInterval,
         idempotencyKey: key(
           org,
           `included:${row.namespace}:${subscription.periodStart}:${subscription.periodEnd}:${discounted.offer.reference}`,

@@ -2,7 +2,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { PRICING } from "@repo/core";
+import { managementPricing, PRICING } from "@repo/core";
 import type { ManagementState } from "@repo/contracts";
 import ManagePage from "./page";
 import { I18nProvider } from "@/components/i18n-provider";
@@ -122,6 +122,60 @@ afterEach(async () => {
   host.remove();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+it("carries the annual pricing link into checkout and shows the full charge", async () => {
+  state.pricing = managementPricing(true);
+  h.query = "plan=priority&interval=annual";
+  h.purchase.mockRejectedValueOnce(new Error("Connection lost"));
+  await render();
+  const interval = host.querySelector('[role="group"][aria-label="Billing interval"]')!;
+  expect(interval.querySelector('[aria-pressed="true"]')?.textContent).toContain("Save 17%");
+  expect(host.textContent).toContain("$100/year");
+  expect(host.textContent).toContain("$30/year per extra server");
+  expect(h.purchase).not.toHaveBeenCalled();
+  await click("Continue to checkout");
+  expect(h.purchase).toHaveBeenCalledWith(expect.objectContaining({
+    plan: "priority", servers: 5, interval: "annual",
+  }));
+  await click("Monthly");
+  expect(host.textContent).toContain("$10/mo");
+  expect(host.textContent).not.toContain("$100/year");
+});
+
+it("does not silently submit monthly when a stale annual pricing link is opened", async () => {
+  h.query = "plan=basic&interval=annual";
+  await render();
+  expect(button("Continue to checkout").disabled).toBe(true);
+  expect(host.querySelector('[role="alert"]')).not.toBeNull();
+  expect(h.purchase).not.toHaveBeenCalled();
+  await click("Monthly");
+  expect(host.textContent).toContain("$5/mo");
+  expect(button("Continue to checkout").disabled).toBe(false);
+  expect(h.purchase).not.toHaveBeenCalled();
+});
+
+it("uses the yearly quote and prorated charge for extra slots on an existing plan", async () => {
+  activateManagement();
+  state.pricing = managementPricing(true);
+  state.subscription = { ...state.subscription!, priceCents: 10000, interval: "annual" };
+  h.purchase.mockResolvedValue({
+    kind: "quote", quoteId: "annual-slots", interval: "annual",
+    priceCents: 13000, monthlyCents: 1083, amountDueNow: 575,
+  });
+  await render();
+  expect(host.textContent).toContain("$100/year");
+  await click(baseDictionary.billing.managementDetail.addServer);
+  const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+  await act(async () => {
+    await vi.waitFor(() => expect(h.purchase).toHaveBeenCalledWith(expect.objectContaining({
+      plan: "priority", servers: 6, interval: "annual",
+    })));
+  });
+  expect(dialog.textContent).toContain("New yearly total");
+  expect(dialog.textContent).toContain("$130");
+  expect(dialog.textContent).toContain("$5.75");
+  expect(dialog.textContent).not.toContain("$10.83");
 });
 
 it("keeps the purchase key after a lost response and waits for quote confirmation", async () => {

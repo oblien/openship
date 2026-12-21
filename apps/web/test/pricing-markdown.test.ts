@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { createTranslator } from "next-intl";
+import { pricingFaqs } from "../src/app/(site)/[locale]/(marketing)/pricing/_data";
 import { createCopy } from "../src/i18n/copy";
 import { cloudPlanSummary, type CloudPricing, type PricedPlan } from "../src/lib/pricing";
 import { pricingMarkdown } from "../src/lib/pricing-markdown";
@@ -19,6 +20,25 @@ const plan = (name: string, monthly: number, annual: number, projects: number | 
   }) as unknown as PricedPlan;
 
 describe("pricing markdown", () => {
+  test("publishes every plan's questions once, even if pricing is unavailable", () => {
+    const pricing: CloudPricing = {
+      available: false,
+      annual: { enabled: false, monthsFree: 0 },
+      tiers: [],
+      customTiers: [],
+    };
+    const faqs = pricingFaqs(pricing, copy);
+    const text = pricingMarkdown(pricing, copy);
+    expect(faqs.compute.some(({ a }) => a.includes("physical CPU cores"))).toBe(true);
+    expect(faqs.manage.some(({ a }) => a.includes("São Paulo"))).toBe(true);
+    expect(faqs.manage.some(({ a }) => a.includes("passphrases at rest"))).toBe(true);
+    expect(faqs.mail.some(({ a }) => a.includes("500 sends"))).toBe(true);
+    expect(text).toContain("https://openship.io/privacy#support-access");
+    const questions = Object.values(faqs).flat().map(({ q }) => q);
+    expect(new Set(questions).size).toBe(questions.length);
+    expect([...text.matchAll(/^### (.+)$/gm)].map((match) => match[1])).toEqual(questions);
+  });
+
   test("lists live Cloud and management prices and names the right product", () => {
     const pricing: CloudPricing = {
       available: true,
@@ -27,6 +47,7 @@ describe("pricing markdown", () => {
       customTiers: [],
       management: {
         monthlyCents: 500,
+        annual: { basicCents: 5000, priorityCents: 10000, extraServerCents: 3000 },
         priorityMonthlyCents: 1000,
         includedServers: 3,
         priorityIncludedServers: 5,
@@ -43,6 +64,7 @@ describe("pricing markdown", () => {
     expect(text).toContain("$5/month per workspace, including 3 servers.");
     expect(text).toContain("Manage Priority costs $10/month per workspace, including 5 servers");
     expect(text).toContain("$3/month for each additional server.");
+    expect(text).toContain("Basic $50, Priority $100, each extra server $30");
     expect(text).toContain("not related to Openship (openship.org)");
     expect(text).toContain("### How much does OpenShip Cloud cost?");
   });

@@ -14,13 +14,39 @@ For charges from AWS, Azure, Cloudflare and DigitalOcean, open [Billing → Conn
 
 ## Your infrastructure: Openship Manage
 
-Manage Basic covers three servers for **$5/month** with email support.
-Manage Priority covers five servers for **$10/month** with priority support.
-Each additional server costs **$3/month**. These limits apply per workspace (organization).
+| Manage plan | Servers included | Monthly | Yearly | Support |
+| --- | ---: | ---: | ---: | --- |
+| Basic | 3 | $5 | $50 | Email |
+| Priority | 5 | $10 | $100 | Priority |
 
-Connect a server using direct SSH
-with a password or an uploaded private key. Your apps, builds, volumes and edge
-routes run on that server; this plan provides no Cloud compute or storage.
+Each additional server costs **$3/month** or **$30/year**. Prices and allowances
+apply per workspace (organization). Choose Yearly to pay for ten months up front
+and get twelve months of management. Plan changes and extra servers keep your
+subscription's original billing interval. Review the amount due before confirming.
+
+You rent a Linux server from your provider and connect it to OpenShip over direct SSH.
+Your apps, builds, volumes and HTTPS routes run on that server. You pay your provider
+for compute and storage. OpenShip hosts the dashboard and handles deployments and monitoring.
+
+### Does Manage route visitors through OpenShip Cloud?
+
+With your [domain](/docs/guides/custom-domains) pointing directly at your server's public IP,
+visitors connect to that server. For example, you can rent a VPS in São Paulo, connect it
+to Manage Basic and serve visitors in Brazil without sending their requests through
+OpenShip Cloud. Internet providers and any CDN or proxy you enable determine the actual
+route. Manage cannot guarantee that every request stays within a particular country.
+
+Management traffic is separate. OpenShip Cloud connects to your VPS over SSH and
+receives operational information such as deployment status and resource usage.
+
+### How does OpenShip handle SSH credentials?
+
+OpenShip encrypts stored SSH passwords, private keys and passphrases at rest and
+decrypts them when establishing SSH connections. When you request or approve a
+[support review](/privacy#support-access), staff see relevant technical details
+and sanitized diagnostics. The review excludes your credentials and private files.
+
+### Manage your subscription
 
 Open **Billing → Your infrastructure** to subscribe, review a prorated increase,
 schedule a smaller allowance at renewal, cancel a pending checkout, or cancel and
@@ -28,7 +54,7 @@ resume renewal. Payment is verified by the server before access is granted.
 Disconnect unused servers before reducing the allowance.
 
 A paid Cloud Space includes Basic management for three of your own servers
-once per organization. Priority adds **$5/month**. Cloud Spaces do not consume
+once per organization. Priority adds **$5/month** or **$50/year**. Cloud Spaces do not consume
 these slots. Existing Manage base charges end at
 renewal after Cloud coverage activates. Extra-server charges keep their saved
 terms. If Cloud coverage ends, a discounted Manage renewal stops rather than
@@ -73,7 +99,8 @@ converted automatically and continue to show their saved allowance in Billing.
 
 ## Sharing your server
 
-Apps and source builds share your server's vCPUs, RAM and disk. The physical CPU
+Each new Compute subscription gives your Cloud Space its own virtual machine.
+Apps and source builds in that space share the VM's vCPUs, RAM and disk. The physical CPU
 cores are shared. A project can use all available capacity. Leave room for the operating system,
 builds and other projects. Container limits do not reserve another VM or disk. Image-only installs
 do not create a source builder, and undeployed drafts do not use service slots.

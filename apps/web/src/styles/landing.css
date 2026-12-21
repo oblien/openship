@@ -1868,13 +1868,17 @@
   --illustration-accent: var(--th-clr-plum);
   color: var(--th-text-heading);
 }
-.pp-manage-intro {
-  max-width: 31em;
-  font-size: 1rem;
-  line-height: 1.6;
-  text-wrap: pretty;
-  color: var(--th-text-body);
+.pp-manage-panel .pp-section-heading {
+  grid-column: 1 / -1;
+  margin-bottom: 0;
 }
+.pp-manage-panel .pp-section-heading > :first-child { flex: 1 1 28rem; }
+.pp-manage-panel .pp-section-heading p { text-wrap: pretty; }
+.pp-manage-panel .pp-billing-interval {
+  --th-sf-04: #ffffff0f;
+  --th-text-secondary: var(--th-text-body);
+}
+.pp-manage-purchase { align-self: stretch; }
 .pp-manage-panel .pp-manage-cards {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   align-self: stretch;
@@ -1925,22 +1929,24 @@
   line-height: 1.55;
   text-wrap: pretty;
 }
+.pp-manage-support { min-width: 0; }
+.pp-infrastructure-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 24px;
+  margin-block: 18px -8px;
+}
+.pp-infrastructure-links a { min-height: 44px; }
 .pp-manage-footer {
   grid-column: 1 / -1;
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 8px 16px;
+  --th-bd-default: #ffffff20;
   color: var(--th-text-body);
   font-size: .875rem;
   line-height: 1.55;
 }
-.pp-infrastructure-links { display: flex; flex-wrap: wrap; gap: 0 24px; }
-.pp-infrastructure-links a { min-height: 44px; }
+.pp-manage-footer p { flex: 1 1 24rem; text-wrap: pretty; }
 @media (max-width: 1080px) {
   .pp-manage-panel { grid-template-columns: minmax(0, 1fr); }
-  .pp-manage-intro { max-width: none; margin-top: -12px; }
   .pp-manage-benefits { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .pp-manage-benefits li { flex-direction: column; }
 }
@@ -1970,8 +1976,9 @@
 }
 .pp-mail-offering .pp-mail-tabs svg { width: 15px; height: 15px; }
 .pp-mail-plan-footer { display: flex; align-items: baseline; gap: 6px 16px; }
+.pp-mail-offering .pp-mail-plan-footer { display: block; }
 .pp-mail-pack-note { font-size: .875rem; line-height: 1.5; color: var(--th-text-body); }
-.pp-mail-compare-link { margin-inline-start: auto; flex: none; }
+.pp-mail-compare-link { display: flex; margin-inline-start: auto; flex: none; }
 .pp-mail-picker { min-width: 0; }
 /* Reserve the tallest description so switching products never moves the controls. */
 .pp-mail-description { display: grid; text-wrap: pretty; }
@@ -2255,10 +2262,21 @@
   gap: 6px;
   color: var(--th-text-title);
 }
-.pp-included {
-  margin-top: 12px;
-  border-top: 1px solid var(--th-bd-default);
+.pp-plan-tools {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0 24px;
+  margin-block-start: 16px;
+  padding-block-start: 8px;
+  border-block-start: 1px solid var(--th-bd-default);
 }
+.pp-manage-panel .pp-plan-tools { margin-block: 0 -12px; padding-block-start: 16px; }
+.pp-plan-tools > .pp-text-link { min-height: 44px; }
+.pp-plan-tools:has(.pp-included[open]) { display: grid; align-items: start; }
+.pp-included[open], .pp-included[open] + .pp-plan-faq { grid-area: 1 / 1; }
+.pp-included[open] summary { max-width: 44%; }
+.pp-included[open] + .pp-plan-faq { max-width: 54%; }
 .pp-included summary {
   display: inline-flex;
   align-items: center;
@@ -2270,6 +2288,7 @@
   cursor: pointer;
   list-style: none;
 }
+.pp-included summary svg { flex: none; }
 .pp-included summary::-webkit-details-marker {
   display: none;
 }
@@ -2342,61 +2361,125 @@
 .pp-unavailable .pp-solid-cta {
   margin-top: 24px;
 }
+.pp-plan-faq {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  margin-inline-start: auto;
+  color: var(--th-text-title);
+  font-size: .875rem;
+  font-weight: 500;
+}
+.pp-plan-faq > :first-child { white-space: nowrap; }
+.pp-faq-topics { font-weight: 400; color: var(--th-text-body); }
+.pp-plan-faq svg { flex: none; transition: transform .18s ease; }
+.pp-plan-faq:hover svg { transform: translateY(3px); }
+.pp-plan-faq:hover span:first-child { text-decoration: underline; text-underline-offset: 4px; }
 .pp-faq-section {
-  padding: 56px 0 80px;
-  border-top: 1px solid var(--th-bd-default);
+  padding-block: 48px 88px;
+  color: var(--th-text-heading);
+}
+.pp-faq-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  margin-block-end: 36px;
+}
+.pp-faq-head h2 {
+  font-size: clamp(2rem, 3.5vw, 3rem);
+  font-weight: 500;
+  letter-spacing: -.045em;
+  line-height: 1.1;
+}
+.pp-faq-head a {
+  border-radius: 999px;
+  padding: 12px 20px;
+  background: var(--th-sf-04);
 }
 .pp-faq-layout {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr);
-  gap: 80px;
+  grid-template-columns: minmax(14rem, 1fr) minmax(0, 3fr);
+  align-items: start;
+  gap: clamp(40px, 6vw, 96px);
 }
-.pp-faq-head h2 {
-  font-size: clamp(28px, 3vw, 36px);
+.pp-faq-nav {
+  display: grid;
+  gap: 6px;
+}
+.pp-faq-nav a {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 15px 20px;
   font-weight: 500;
-  letter-spacing: -0.035em;
-  line-height: 1.2;
-  color: var(--th-text-heading);
+  color: var(--th-text-body);
+  border-radius: 18px;
 }
-.pp-faq-head a {
-  margin-top: 20px;
-}
-.pp-faq-item {
-  border-bottom: 1px solid var(--th-bd-default);
-}
+.pp-faq-nav a:hover { color: var(--th-text-heading); background: var(--th-sf-04); }
+.pp-faq-nav svg:first-child { width: 36px; height: auto; flex: none; color: var(--th-text-heading); }
+.pp-faq-nav svg:last-child { margin-inline-start: auto; opacity: 0; }
+.pp-faq-nav:dir(rtl) svg:last-child { transform: rotate(180deg); }
+.pp-faq-nav a[href="#faq-compute"] { --illustration-accent: #ccf285; }
+.pp-faq-nav a[href="#faq-manage"] { --illustration-accent: #c0afff; }
+.pp-faq-nav a[href="#faq-mail"] { --illustration-accent: #a5d1ff; }
+.pp-faq-nav a[href="#faq-general"] { --illustration-accent: #ffcd9c; }
+.pp-faq-list { scroll-margin-block-start: 13rem; outline: none; }
+.pp-faq-list h3 { font-size: 1.125rem; font-weight: 500; }
+.pp-faq-item { border-block-end: 1px solid var(--th-bd-default); }
 .pp-faq-item summary {
   display: flex;
   justify-content: space-between;
   align-items: center;
   gap: 20px;
-  padding: 20px 0;
+  padding-block: 20px;
+  padding-inline-end: 4px;
   cursor: pointer;
   list-style: none;
-  font-size: 15px;
+  font-size: clamp(1rem, 1.35vw, 1.1875rem);
   font-weight: 500;
-  line-height: 1.5;
+  letter-spacing: -.018em;
+  line-height: 1.45;
   color: var(--th-text-title);
 }
-.pp-faq-item:first-child summary {
-  padding-top: 0;
-}
-.pp-faq-item summary::-webkit-details-marker {
-  display: none;
-}
-.pp-faq-icon {
-  width: 18px;
-  height: 18px;
-  flex-shrink: 0;
-  color: var(--th-text-body);
-}
-.pp-faq-item[open] .pp-faq-icon {
-  transform: rotate(180deg);
-}
+.pp-faq-item summary::-webkit-details-marker { display: none; }
+.pp-faq-icon { flex: none; color: var(--th-text-body); transition: transform .2s ease; }
+.pp-faq-item[open] .pp-faq-icon { transform: rotate(45deg); }
 .pp-faq-item p {
-  padding: 0 30px 22px 0;
-  font-size: 14px;
-  line-height: 1.75;
+  max-width: 78ch;
+  padding-inline-end: 32px;
+  padding-block-end: 22px;
+  font-size: .975rem;
+  line-height: 1.7;
   color: var(--th-text-strong);
+  text-wrap: pretty;
+}
+.pp-faq-item a { text-decoration: underline; text-underline-offset: .2em; }
+
+/* Fragment links select a question group even before hydration. Older browsers show all groups. */
+@supports selector(:has(:target)) {
+  .pp-faq-list h3 {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .pp-faq-groups:has(:target) .pp-faq-list:not(:target),
+  .pp-faq-groups:not(:has(:target)) .pp-faq-list:not(:first-child) {
+    display: none;
+  }
+  .pp-faq-layout:not(:has(:target)) a[href="#faq-compute"],
+  .pp-faq-layout:has(#faq-compute:target) a[href="#faq-compute"],
+  .pp-faq-layout:has(#faq-manage:target) a[href="#faq-manage"],
+  .pp-faq-layout:has(#faq-mail:target) a[href="#faq-mail"],
+  .pp-faq-layout:has(#faq-general:target) a[href="#faq-general"] {
+    color: var(--th-text-heading);
+    background: var(--th-sf-04);
+    & svg:last-child { opacity: 1; }
+  }
 }
 @media (max-width: 1150px) {
   .pp-plans {
@@ -2404,10 +2487,14 @@
   }
 }
 @media (max-width: 900px) {
-  .pp-faq-layout {
-    grid-template-columns: 1fr;
-    gap: 32px;
-  }
+  .pp-faq-layout { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  .pp-faq-head { margin-block-end: 24px; }
+  .pp-faq-list { scroll-margin-block-start: 17rem; }
+  .pp-faq-nav { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .pp-faq-nav a { padding: 12px 8px; justify-content: center; gap: 8px; font-size: .875rem; }
+  .pp-faq-nav svg:first-child { width: 28px; }
+  .pp-faq-nav svg:last-child { display: none; }
+  .pp-faq-topics { display: none; }
 }
 @media (max-width: 640px) {
   .pp-cloud-benefits {
@@ -2426,17 +2513,28 @@
   .pp-plan-support {
     margin-top: auto;
   }
-  .pp-included ul {
-    grid-template-columns: 1fr;
-  }
+  .pp-included[open] ul { grid-template-columns: 1fr; }
+  .pp-plan-tools { gap: 0 12px; }
+  .pp-plan-faq { gap: 6px; }
+  .pp-plan-faq > :first-child { white-space: normal; text-wrap: balance; }
+  .pp-manage-panel .pp-manage-footer { flex-wrap: wrap; }
+  .pp-manage-footer .pp-plan-faq { margin-inline-start: 0; }
+  .pp-faq-nav { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .pp-faq-nav a { justify-content: start; border-radius: 14px; overflow-wrap: anywhere; }
+  .pp-faq-list { scroll-margin-block-start: 18rem; }
   .pp-enterprise {
     align-items: start;
     flex-direction: column;
     gap: 16px;
   }
   .pp-faq-section {
-    padding: 40px 0 56px;
+    display: flex;
+    flex-direction: column;
+    gap: 24px;
+    padding-block: 40px 56px;
   }
+  .pp-faq-head { display: contents; }
+  .pp-faq-head a { order: 1; align-self: start; }
 }
 @media (prefers-reduced-motion: reduce) {
   .pp-root *,

@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { Icon } from "@repo/ui/icons";
 import { useFormatter } from "next-intl";
 import { getLocale } from "next-intl/server";
@@ -17,7 +18,7 @@ const products = [
   { id: "dedicated", icon: "server" },
 ] as const;
 
-function MailPlanCards({ catalog, compare }: { catalog: MailPricing; compare: boolean }) {
+function MailPlanCards({ catalog, compare, faq }: { catalog: MailPricing; compare: boolean; faq?: ReactNode }) {
   const copy = useCopy();
   const format = useFormatter();
   const usd = (cents: number) =>
@@ -51,13 +52,13 @@ function MailPlanCards({ catalog, compare }: { catalog: MailPricing; compare: bo
             </>
           )}
         </p>
-        <Link
-          className="pp-text-link pp-mail-compare-link"
-          href={compare ? "#compare-features" : "/email#compare-features"}
-        >
-          {copy("Compare features")}{" "}
-          <Icon name="arrow-right" size={16} aria-hidden="true" />
-        </Link>
+        <div className={faq ? "pp-plan-tools" : "pp-mail-compare-link"}>
+          <Link className="pp-text-link" href={compare ? "#compare-features" : "/email#compare-features"}>
+            {copy("Compare features")}{" "}
+            <Icon name="arrow-right" size={16} aria-hidden="true" />
+          </Link>
+          {faq}
+        </div>
       </div>
     </>
   );
@@ -147,7 +148,13 @@ function MailPlanGrid({
   );
 }
 
-export async function PublicMailPlans({ compare = false }: { compare?: boolean }) {
+export async function PublicMailPlans({
+  compare = false,
+  faq,
+}: {
+  compare?: boolean;
+  faq?: ReactNode;
+}) {
   const copy = await getCopy();
   const { mail } = await getCloudPricing(await getLocale());
   const id = compare ? "mail-pricing" : "email-plans";
@@ -211,7 +218,7 @@ export async function PublicMailPlans({ compare = false }: { compare?: boolean }
       </header>
       {catalog ? (
         <>
-          <MailPlanCards catalog={catalog} compare={compare} />
+          <MailPlanCards catalog={catalog} compare={compare} faq={faq} />
           {compare && <MailFeatureComparison choices={choices} includedFeatures={catalog.features} />}
         </>
       ) : (
@@ -222,6 +229,7 @@ export async function PublicMailPlans({ compare = false }: { compare?: boolean }
           </a>
         </div>
       )}
+      {!catalog && faq && <div className="pp-plan-tools">{faq}</div>}
     </section>
   );
 }

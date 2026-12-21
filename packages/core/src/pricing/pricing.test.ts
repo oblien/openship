@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import {
   PRICING,
   managementIncludedServers,
+  managementPricing,
   resolveMailPricing,
   PLANS,
   PLAN_IDS,
@@ -105,6 +106,13 @@ describe("pricing catalog (pricing.json)", () => {
     });
     expect(resolvePlan("hobby").support).toBe("email");
     expect(resolvePlan("hobby").features).toContain("Email support");
+  });
+
+  it("offers two months off Manage plans and extra servers only with yearly checkout", () => {
+    expect(managementPricing(false).annual).toBeUndefined();
+    const { annual, monthlyCents } = managementPricing(true);
+    expect(annual).toEqual({ basicCents: 5000, priorityCents: 10000, extraServerCents: 3000 });
+    expect(annualSavingsPercent(monthlyCents, annual!.basicCents)).toBe(17);
   });
 
   it("uses the shared allowance only for catalogs without a separate Priority allowance", () => {

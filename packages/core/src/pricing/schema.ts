@@ -264,7 +264,7 @@ export const pricingCatalogSchema = z
     annual: z.object({
       /** False hides every annual affordance; annual prices may stay null. */
       enabled: z.boolean(),
-      monthsFree: z.number().int().nonnegative(),
+      monthsFree: z.number().int().min(0).max(11),
     }),
     /** Actual build-machine requests, independent of namespace policy. */
     oblien: z.object({

@@ -44,7 +44,8 @@ export function ManagementServerSlots({
   const valid =
     Number.isInteger(additional) && additional >= minimumAddition && total <= data.pricing.maxServers;
   const money = (cents: number) => managementMoney(cents, locale);
-  const monthly = quote?.monthlyCents ?? null;
+  const yearly = saved.interval === "annual";
+  const recurring = quote?.priceCents ?? quote?.monthlyCents ?? null;
   return (
     <div className="space-y-5">
       <p className="text-sm text-muted-foreground">{copy.slotHint}</p>
@@ -71,12 +72,12 @@ export function ManagementServerSlots({
       </p>
       <dl className="space-y-3 rounded-xl bg-card p-4 text-sm">
         <div className="flex justify-between gap-4">
-          <dt className="text-muted-foreground">{copy.currentTotal}</dt>
+          <dt className="text-muted-foreground">{yearly ? copy.currentAnnualTotal : copy.currentTotal}</dt>
           <dd className="font-medium tabular-nums">{money(saved.priceCents)}</dd>
         </div>
         <div className="flex justify-between gap-4">
-          <dt className="text-muted-foreground">{copy.newTotal}</dt>
-          <dd className="font-medium tabular-nums">{monthly === null ? "—" : money(monthly)}</dd>
+          <dt className="text-muted-foreground">{yearly ? copy.newAnnualTotal : copy.newTotal}</dt>
+          <dd className="font-medium tabular-nums">{recurring === null ? "—" : money(recurring)}</dd>
         </div>
         <div className="flex justify-between gap-4 border-t border-border/50 pt-3">
           <dt className="text-muted-foreground">{copy.dueNow}</dt>

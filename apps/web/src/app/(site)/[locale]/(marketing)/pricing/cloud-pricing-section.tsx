@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { useCopy } from "@/i18n/use-copy";
 import { getLocale } from "next-intl/server";
 import { getCopy } from "@/i18n/copy-server";
@@ -41,7 +42,9 @@ function PriceComparison({ plan, pricing, interval }: {
   const price = plan.price[interval];
   if (price == null || !management?.includedWithCloud || !management.monthlyCents) return null;
 
-  const savings = management.monthlyCents * (interval === "annual" ? 12 : 1);
+  const savings = interval === "annual"
+    ? management.annual?.basicCents ?? management.monthlyCents * 12
+    : management.monthlyCents;
   return (
     <SavingsTooltip label={copy("Separately")} amount={money(price + savings)}>
       <strong>{copy("Included savings")} <bdi>{money(savings)}</bdi></strong>
@@ -230,7 +233,7 @@ async function CloudPlanDetails({ pricing, plans }: { pricing: CloudPricing; pla
   );
 }
 
-export async function CloudPricingSection() {
+export async function CloudPricingSection({ faq }: { faq?: ReactNode }) {
   const copy = await getCopy();
 
   const pricing = await getCloudPricing(await getLocale());
@@ -251,6 +254,7 @@ export async function CloudPricingSection() {
           : undefined
       }
       annualBadge={annualBadge}
+      faq={faq}
     >
       <div
         className="pp-cloud-benefits"
