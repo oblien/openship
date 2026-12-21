@@ -19,6 +19,7 @@
  */
 
 import { TextDecoder } from 'node:util';
+import addresses from 'email-addresses';
 import type { ImapFlow } from 'imapflow';
 import { simpleParser } from 'mailparser';
 import { mailLabel } from './schemas';
@@ -1174,7 +1175,10 @@ function formatReplyTo(
   const emails: string[] = [];
   for (const addr of addrManyParsed(a)) {
     const trimmed = addr.email.trim();
-    if (!trimmed) continue;
+    // Validate each mailbox before joining. One invalid entry would otherwise
+    // make the composer's list parser discard every valid Reply-To recipient.
+    const mailbox = addresses.parseOneAddress({ input: trimmed, rejectTLD: true, rfc6532: true });
+    if (mailbox?.type !== 'mailbox' || mailbox.address !== trimmed) continue;
     const key = trimmed.toLowerCase();
     if (seen.has(key)) continue;
     seen.add(key);

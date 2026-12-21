@@ -47,8 +47,8 @@ import { TextShimmer } from '../ui/text-shimmer';
 import { useThread } from '@/hooks/use-threads';
 import { BimiAvatar } from '../ui/bimi-avatar';
 import { RenderLabels } from './render-labels';
+import { RecipientDetails } from './recipient-details';
 import { printMailMessages } from '@/lib/mail-print';
-import { recipientAddresses } from '@/lib/recipient-addresses';
 import { downloadAttachment, openAttachment, openAttachmentViewer } from '@/lib/attachment-actions';
 import { MailContent } from './mail-content';
 import { m } from '@/paraglide/messages';
@@ -239,21 +239,6 @@ const MailDisplayLabels = ({ labels }: { labels: string[] }) => {
       })}
     </div>
   );
-};
-
-// Helper function to clean email display
-const cleanEmailDisplay = (email?: string) => {
-  if (!email) return '';
-  const match = email.match(/([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/);
-  return match ? match[1] : email;
-};
-
-const formatReplyToDisplay = (replyTo?: string) => {
-  const trimmed = replyTo?.trim();
-  if (!trimmed) return '';
-  const parsed = recipientAddresses(trimmed);
-  if (parsed.length > 0) return parsed.map(cleanEmailDisplay).join(', ');
-  return cleanEmailDisplay(trimmed);
 };
 
 // Helper function to clean name display
@@ -829,11 +814,6 @@ const MailDisplay = ({ emailData, index, totalEmails, demo, threadAttachments }:
     );
   }, [emailData, activeConnection]);
 
-  const replyToDisplay = useMemo(
-    () => formatReplyToDisplay(emailData?.replyTo),
-    [emailData?.replyTo],
-  );
-
   return (
     <div
       className={cn('relative flex-1 overflow-hidden')}
@@ -996,55 +976,27 @@ const MailDisplay = ({ emailData, index, totalEmails, demo, threadAttachments }:
                                     </span>
                                     {emailData?.sender?.name !== emailData?.sender?.email && (
                                       <span className="text-muted-foreground text-nowrap">
-                                        {cleanEmailDisplay(emailData?.sender?.email)}
+                                        {emailData?.sender?.email}
                                       </span>
                                     )}
                                   </div>
                                 </div>
-                                <div className="flex">
-                                  <span className="w-24 text-nowrap text-end text-gray-500">
-                                    {m['common.mailDisplay.to']()}:
-                                  </span>
-                                  <span className="text-muted-foreground ml-3 text-nowrap">
-                                    {emailData?.to
-                                      ?.map((t) => cleanEmailDisplay(t.email))
-                                      .join(', ')}
-                                  </span>
-                                </div>
-                                {replyToDisplay && (
-                                  <div className="flex">
-                                    <span className="w-24 text-nowrap text-end text-gray-500">
-                                      {m['common.mailDisplay.replyTo']()}:
-                                    </span>
-                                    <span className="text-muted-foreground ml-3 text-nowrap">
-                                      {replyToDisplay}
-                                    </span>
-                                  </div>
-                                )}
-                                {emailData?.cc && emailData.cc.length > 0 && (
-                                  <div className="flex">
-                                    <span className="shrink-0text-nowrap w-24 text-end text-gray-500">
-                                      {m['common.mailDisplay.cc']()}:
-                                    </span>
-                                    <span className="text-muted-foreground ml-3 text-nowrap">
-                                      {emailData?.cc
-                                        ?.map((t) => cleanEmailDisplay(t.email))
-                                        .join(', ')}
-                                    </span>
-                                  </div>
-                                )}
-                                {emailData?.bcc && emailData.bcc.length > 0 && (
-                                  <div className="flex">
-                                    <span className="w-24 text-end text-gray-500">
-                                      {m['common.mailDisplay.bcc']()}:
-                                    </span>
-                                    <span className="text-muted-foreground ml-3 text-nowrap">
-                                      {emailData?.bcc
-                                        ?.map((t) => cleanEmailDisplay(t.email))
-                                        .join(', ')}
-                                    </span>
-                                  </div>
-                                )}
+                                <RecipientDetails
+                                  label={m['common.mailDisplay.to']()}
+                                  recipients={emailData?.to}
+                                />
+                                <RecipientDetails
+                                  label={m['common.mailDisplay.replyTo']()}
+                                  recipients={emailData?.replyTo}
+                                />
+                                <RecipientDetails
+                                  label={m['common.mailDisplay.cc']()}
+                                  recipients={emailData?.cc}
+                                />
+                                <RecipientDetails
+                                  label={m['common.mailDisplay.bcc']()}
+                                  recipients={emailData?.bcc}
+                                />
                                 <div className="flex">
                                   <span className="w-24 text-end text-gray-500">
                                     {m['common.mailDisplay.date']()}:
@@ -1061,7 +1013,7 @@ const MailDisplay = ({ emailData, index, totalEmails, demo, threadAttachments }:
                                     {m['common.mailDisplay.mailedBy']()}:
                                   </span>
                                   <span className="text-muted-foreground ml-3 text-nowrap">
-                                    {cleanEmailDisplay(emailData?.sender?.email)}
+                                    {emailData?.sender?.email}
                                   </span>
                                 </div>
                                 <div className="flex">
@@ -1069,7 +1021,7 @@ const MailDisplay = ({ emailData, index, totalEmails, demo, threadAttachments }:
                                     {m['common.mailDisplay.signedBy']()}:
                                   </span>
                                   <span className="text-muted-foreground ml-3 text-nowrap">
-                                    {cleanEmailDisplay(emailData?.sender?.email)}
+                                    {emailData?.sender?.email}
                                   </span>
                                 </div>
                                 {emailData.tls && (
@@ -1171,8 +1123,7 @@ const MailDisplay = ({ emailData, index, totalEmails, demo, threadAttachments }:
                                 <>
                                   {visibleRecipients.map((recipient, index) => (
                                     <span key={recipient.email}>
-                                      {cleanNameDisplay(recipient.name) ||
-                                        cleanEmailDisplay(recipient.email)}
+                                      {cleanNameDisplay(recipient.name) || recipient.email}
                                       {index < visibleRecipients.length - 1 ? ', ' : ''}
                                     </span>
                                   ))}
@@ -1188,8 +1139,7 @@ const MailDisplay = ({ emailData, index, totalEmails, demo, threadAttachments }:
                               Bcc:{' '}
                               {emailData?.bcc?.map((recipient, index) => (
                                 <span key={recipient.email}>
-                                  {cleanNameDisplay(recipient.name) ||
-                                    cleanEmailDisplay(recipient.email)}
+                                  {cleanNameDisplay(recipient.name) || recipient.email}
                                   {index < (emailData?.bcc?.length || 0) - 1 ? ', ' : ''}
                                 </span>
                               ))}

@@ -72,6 +72,29 @@ describe("getThread Reply-To extraction", () => {
     expect(thread?.replyTo).toBe("jane@partner.example, bob@partner.example, ops@partner.example");
   });
 
+  it("keeps complete mailboxes on either side of invalid Reply-To entries", async () => {
+    const thread = await fetchRawMessage(
+      [
+        "From: Form <noreply@example.org>",
+        "Reply-To: Nora O'Neil <nora.o'neil@example.org>, bad@local, bad@@example.org, Team: ops@example.org;",
+        "To: support@example.com",
+        "",
+        "Hello",
+      ].join("\r\n"),
+    );
+
+    expect(thread?.latest.replyTo).toBe("nora.o'neil@example.org, ops@example.org");
+    expect(thread?.replyTo).toBe(thread?.latest.replyTo);
+  });
+
+  it("omits Reply-To when none of the mailboxes can be used", async () => {
+    const thread = await fetchRawMessage(
+      "From: sender@example.org\r\nReply-To: bad@local, bad@@example.org\r\n\r\nHello",
+    );
+    expect(thread?.latest.replyTo).toBeUndefined();
+    expect(thread?.replyTo).toBeUndefined();
+  });
+
   it("omits replyTo when the message has no Reply-To header even if IMAP ENVELOPE mirrors From", async () => {
     const thread = await fetchRawMessage(
       [
