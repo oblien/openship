@@ -97,19 +97,49 @@ describe("backup commands through named SDK operations", () => {
     expect(JSON.parse(result.out)).toEqual({ type: "complete", status: "succeeded" });
   });
 
+  it.each([
+    ["snapshot", "sha256", "SHA-256 verified"],
+    ["snapshot", "size-only", "checked by size only"],
+    ["snapshot", "deferred", "Checksum verification was deferred"],
+    ["transition", "size-only", "checked by size only"],
+    ["transition", "deferred", "Checksum verification was deferred"],
+    ["snapshot", undefined, "waiting for apply confirmation"],
+  ] as const)("reports prepared integrity once from %s (%s)", async (type, integrity, expected) => {
+    const prepared = { status: "prepared", meta: integrity ? { integrity } : null };
+    const events = type === "snapshot"
+      ? [{ type, restore: prepared }]
+      : [
+          { type: "snapshot", restore: { status: "preparing" } },
+          { type: "warning", message: "Transient advisory" },
+          { type, ...prepared },
+        ];
+    fetchStub = stubFetch(request => request.method === "POST"
+      ? { json: { data: { restoreId: "restore-a", confirmationToken: "confirmation-token" } } }
+      : new Response(events.map(event => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join(""), {
+          headers: { "Content-Type": "text/event-stream" },
+        }));
+    const result = await runCommand(backupCommand, ["run", "restore", "run-a", "--follow"]);
+    expect(result.code).toBe(0);
+    expect(result.out).toBe("");
+    expect(result.err.split(expected)).toHaveLength(2);
+    if (integrity !== "sha256") expect(result.err).not.toContain("SHA-256 verified");
+  });
+
   it("stops following preparation at prepared and closes the stream", async () => {
     const cancelled = vi.fn();
     fetchStub = stubFetch(request => request.method === "POST"
       ? { json: { data: { restoreId: "restore-a", confirmationToken: "confirmation-token" } } }
       : new Response(new ReadableStream({
         start(controller) {
-          controller.enqueue(new TextEncoder().encode('event: snapshot\ndata: {"type":"snapshot","restore":{"status":"preparing"}}\n\nevent: transition\ndata: {"type":"transition","status":"prepared"}\n\n'));
+          controller.enqueue(new TextEncoder().encode('event: snapshot\ndata: {"type":"snapshot","restore":{"status":"preparing"}}\n\nevent: transition\ndata: {"type":"transition","status":"prepared","meta":{"integrity":"size-only"}}\n\n'));
         }, cancel: cancelled,
       }), { headers: { "Content-Type": "text/event-stream" } }));
     setJsonMode(true);
     const result = await runCommand(backupCommand, ["run", "restore", "run-a", "--follow"]);
     expect(result.code).toBe(0);
     expect(result.out).toContain('"prepared"');
+    expect(result.out).toContain('"integrity": "size-only"');
+    expect(result.err).toBe("");
     expect(cancelled).toHaveBeenCalledOnce();
     expect(fetchStub.calls.map(call => call.url)).toEqual([
       "http://api.test/api/backup-runs/run-a/restore/prepare", "http://api.test/api/backup-restores/restore-a/stream",
