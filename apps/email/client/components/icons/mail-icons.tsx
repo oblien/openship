@@ -30,20 +30,13 @@ export const AssistantIcon = ({ className }: { className?: string }) => (
   </svg>
 );
 
+// Match the sidebar SVGs' half-opacity currentColor in light mode.
+const sidebarIconClass = "opacity-50 dark:text-iconDark dark:opacity-100";
+
 export function ScheduledIcon({ className }: { className?: string }) {
-  return (
-    <MailIcon
-      name="scheduled"
-      className={cn("size-5 text-iconLight dark:text-iconDark", className)}
-    />
-  );
+  return <MailIcon name="scheduled" className={cn(sidebarIconClass, className)} />;
 }
 
 export function NewslettersIcon({ className }: { className?: string }) {
-  return (
-    <MailIcon
-      name="newsletters"
-      className={cn("size-5 text-iconLight dark:text-iconDark", className)}
-    />
-  );
+  return <MailIcon name="newsletters" className={cn(sidebarIconClass, className)} />;
 }
