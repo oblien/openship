@@ -58,7 +58,7 @@ export function pricingMarkdown(pricing: CloudPricing, copy: Copy): string {
         management.annual
           ? `- Billed yearly per workspace: Basic ${money(management.annual.basicCents)}, Priority ${money(management.annual.priorityCents)}, each extra server ${money(management.annual.extraServerCents)}.`
           : null,
-        "- You supply the servers, compute and storage.",
+        "- Both plans support your own VPS and VMs in your AWS, Azure or Google Cloud account. You pay your provider directly.",
         `- ${money(management.extraServerMonthlyCents)}/month for each additional server.`,
         management.includedWithCloud
           ? `- Paid Cloud Spaces include basic management for ${management.includedServers} of your own servers.`

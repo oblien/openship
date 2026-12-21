@@ -2,6 +2,9 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { createTranslator, NextIntlClientProvider } from "next-intl";
 import { renderToStaticMarkup } from "react-dom/server";
+import { managementPricing } from "@repo/core";
+import { ManagementPlans } from "../src/app/(site)/[locale]/(marketing)/pricing/management-plans";
+import { PricingHero } from "../src/app/(site)/[locale]/(marketing)/pricing/pricing-hero";
 import { pricingFaqs } from "../src/app/(site)/[locale]/(marketing)/pricing/_data";
 import {
   PlanFaqLink,
@@ -12,6 +15,24 @@ import { createCopy } from "../src/i18n/copy";
 const messages = JSON.parse(
   readFileSync(new URL("../src/i18n/messages/en.json", import.meta.url), "utf8"),
 );
+
+test("Manage shows VPS first and cloud support on both plans before opening the FAQ", () => {
+  const management = managementPricing(true);
+  const html = renderToStaticMarkup(
+    <NextIntlClientProvider locale="en" timeZone="UTC" messages={messages}>
+      <PricingHero
+        pricing={{ available: true, tiers: [], customTiers: [], annual: { enabled: true, monthsFree: 2 }, management }}
+      />
+      <ManagementPlans management={management} faq={null} />
+    </NextIntlClientProvider>,
+  );
+  expect(html).toContain("Bring your own VPS or cloud account");
+  const cards = html.match(/<article\b[^>]*>[\s\S]*?<\/article>/g) ?? [];
+  expect(cards).toHaveLength(4);
+  for (const card of cards) expect(card).toMatch(/VPS.*AWS.*Azure.*Google Cloud/);
+  expect(html).toContain('href="/docs/guides/custom-servers"');
+  expect(html).toContain('href="/docs/guides/cloud-account-destinations"');
+});
 
 test("plan links and the FAQ navigation share one server-rendered set of answers", () => {
   const copy = createCopy(createTranslator({ locale: "en", messages, namespace: "Copy" }));
