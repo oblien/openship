@@ -132,6 +132,10 @@ export interface ManagedMailSummary {
   plan: MailPlan | null;
   limits?: { storageMB: number; mailboxes: number | null; domains: number; recipients: number; recipientsPerMinute?: number };
   billingUnavailable?: boolean;
+  /** Mailbox activation, plan changes and management of all senders' credentials. */
+  canManageMailBilling?: boolean;
+  /** Workspace sender setup and personal, domain-scoped application keys. */
+  canManageSenders?: boolean;
   checkoutEnabled?: boolean;
   hostedEnrollmentEnabled?: boolean;
   dedicatedEnrollmentEnabled?: boolean;
