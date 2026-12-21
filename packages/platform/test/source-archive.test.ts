@@ -114,6 +114,13 @@ describe("owned source archives", () => {
     expect(await readdir(destination)).toEqual([]);
   });
 
+  it("reports excessive compression as a validation error during extraction", async () => {
+    const root = await directory(), destination = join(root, "source"), path = join(root, "archive.tar.gz");
+    await mkdir(destination);
+    await writeFile(path, archive([{ path: "image.png", content: "a".repeat(25_000_000) }]));
+    await expect(extractSourceArchive(path, destination)).rejects.toThrow("Invalid source archive");
+  });
+
   it("checks the gzip trailer even after the last valid tar header", async () => {
     const root = await directory(), destination = join(root, "source"), path = join(root, "archive.tar.gz");
     await mkdir(destination);
