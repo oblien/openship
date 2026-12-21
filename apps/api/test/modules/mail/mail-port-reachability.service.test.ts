@@ -288,6 +288,42 @@ describe("mail public-port reachability", () => {
     expect(dependencies.probe).toHaveBeenCalledTimes(1);
   });
 
+  it.each(["172.67.171.199", "2606:4700:3031::6815:37ad"])(
+    "blames a Cloudflare-proxied record, not the firewall, when %s drops the mail ports",
+    async (address) => {
+      const result = await checkMailPortReachability(executor, "mail.example.com", {
+        dependencies: {
+          scan: async () => scan(allListeners),
+          resolvePublicAddress: async () => address,
+          probe: async (_host, ports) => ports.map((port) => ({
+            port, result: { ok: false as const, reason: "timeout" as const, message: "no response" },
+          })),
+        },
+      });
+
+      expect(result.status).toBe("fail");
+      const message = mailReachabilityFailureMessage(result);
+      expect(message).toContain(`mail.example.com resolves to Cloudflare's proxy (${address})`);
+      expect(message).toContain("DNS only");
+      expect(message).not.toMatch(/firewall|security group/i);
+      expect(result.detail).toBe(message);
+      expect(result.ports.every((port) => port.detail === message)).toBe(true);
+    },
+  );
+
+  it("stays quiet about Cloudflare when the proxied address does accept mail", async () => {
+    const result = await checkMailPortReachability(executor, "mail.example.com", {
+      dependencies: {
+        scan: async () => scan(allListeners),
+        resolvePublicAddress: async () => "172.67.171.199",
+        probe: async (_host, ports) => ports.map((port) => ({ port, result: { ok: true as const } })),
+      },
+    });
+
+    expect(result.status).toBe("ok");
+    expect(result.detail).toBeUndefined();
+  });
+
   it("keeps an unavailable public-DNS probe unknown rather than inventing a firewall outage", async () => {
     const result = await checkMailPortReachability(executor, "mail.example.com", {
       dependencies: {
