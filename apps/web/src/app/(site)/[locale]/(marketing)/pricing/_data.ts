@@ -67,11 +67,11 @@ export function pricingFaqs(pricing: CloudPricing, copy: Copy) {
 
   const manage: FaqItem[] = [
     {
-      q: copy("Can I connect my cloud accounts to Manage?"),
+      q: copy("Can I use a VPS from my own provider?"),
       a: copy(
-        "Yes. Connect AWS, Azure or Google Cloud in Settings → Integrations. Each VM you add or create uses one server slot. Connecting an account or deploying a Cloudflare Worker uses none. You pay your provider for usage.",
+        "Yes. Add your Linux server in Servers → Add Server with its public IP and an SSH key or password. You can keep your existing VPS and use Manage without buying Compute.",
       ),
-      link: { href: "/docs/guides/cloud-account-destinations", label: copy("Connect a cloud account") },
+      link: { href: "/docs/guides/custom-servers", label: copy("Connect your VPS") },
     },
     {
       q: copy("Does my app’s traffic go through OpenShip Cloud?"),
@@ -85,12 +85,6 @@ export function pricingFaqs(pricing: CloudPricing, copy: Copy) {
         "We encrypt saved SSH passwords, private keys and passphrases at rest. OpenShip decrypts them to connect to your server. Support staff don’t see these values during a review.",
       ),
       link: privacy,
-    },
-    {
-      q: copy("Can I use a VPS from my own provider?"),
-      a: copy(
-        "Yes. Add your Linux server in Servers → Add Server with its public IP and an SSH key or password. You can keep your existing VPS and use Manage without buying Compute.",
-      ),
     },
     {
       q: copy("How much does server management cost?"),
@@ -113,6 +107,13 @@ export function pricingFaqs(pricing: CloudPricing, copy: Copy) {
               )
             : "")
         : copy("Management pricing is temporarily unavailable."),
+    },
+    {
+      q: copy("Can I connect my cloud accounts to Manage?"),
+      a: copy(
+        "Yes. Connect AWS, Azure or Google Cloud in Settings → Integrations. Each VM you add or create uses one server slot. Connecting an account or deploying a Cloudflare Worker uses none. You pay your provider for usage.",
+      ),
+      link: { href: "/docs/guides/cloud-account-destinations", label: copy("Connect a cloud account") },
     },
     {
       q: copy("What happens if I cancel Manage?"),

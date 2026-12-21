@@ -127,7 +127,7 @@ export function ManagementPlans({
                 {copy("Manage your own servers")}
               </h2>
               <p>
-                {copy("Bring your VPS or connect a cloud account. We host the dashboard. Your server builds and runs your apps.")}
+                {copy("Connect your VPS over SSH. We run OpenShip for you. Your apps and data stay on your servers.")}
               </p>
             </div>
           }
@@ -164,8 +164,8 @@ export function ManagementPlans({
               )}
             </p>
           ) : (
-            <Link className="pp-text-link" href="/docs/guides/cloud-account-destinations">
-              {copy("Connect a cloud account")} <Icon name="arrow-right" size={14} aria-hidden="true" />
+            <Link className="pp-text-link" href="/docs/guides/custom-servers">
+              {copy("Connect your VPS")} <Icon name="arrow-right" size={14} aria-hidden="true" />
             </Link>
           )}
           {faq}

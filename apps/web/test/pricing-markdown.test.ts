@@ -30,6 +30,7 @@ describe("pricing markdown", () => {
     const faqs = pricingFaqs(pricing, copy);
     const text = pricingMarkdown(pricing, copy);
     expect(faqs.compute.some(({ a }) => a.includes("physical CPU cores"))).toBe(true);
+    expect(faqs.manage[0]?.link?.href).toBe("/docs/guides/custom-servers");
     const routing = faqs.manage.find(({ q }) => q.includes("traffic"))?.a;
     expect(routing).toContain("requests go straight to that server");
     expect(routing).toContain("separately over SSH");

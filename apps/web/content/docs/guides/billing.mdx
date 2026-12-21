@@ -26,12 +26,9 @@ subscription's original billing interval. Review the amount due before confirmin
 
 ### Which servers count toward my plan?
 
-Connect a Linux VPS over SSH or [link a cloud account](/docs/guides/cloud-account-destinations)
-in **Settings → Integrations → Cloud**. In **Servers → Add Server**, select an existing
-AWS EC2 instance, Azure VM or Google Compute Engine VM, or create one in that account.
-Each server you add uses one slot, even if it hosts several projects. Connecting an
-account and deploying Cloudflare Workers use no server slots. Your provider bills you
-directly for the resources you use.
+[Connect your Linux VPS](/docs/guides/custom-servers) over SSH in **Servers → Add Server**.
+Each VPS uses one slot, even if it hosts several projects. You keep paying your VPS
+provider directly. You can buy Manage without a Compute plan.
 
 ### Does Manage route visitors through OpenShip Cloud?
 
@@ -49,6 +46,14 @@ OpenShip encrypts stored SSH passwords, private keys and passphrases at rest and
 decrypts them when establishing SSH connections. When you request or approve a
 [support review](/privacy#support-access), staff see relevant technical details
 and sanitized diagnostics. The review excludes your credentials and private files.
+
+### Can I use a cloud account?
+
+[Link a cloud account](/docs/guides/cloud-account-destinations) in **Settings → Integrations → Cloud**.
+In **Servers → Add Server**, select an existing AWS EC2 instance, Azure VM or Google
+Compute Engine VM, or create one in that account. Each VM uses one slot. Connecting
+an account and deploying Cloudflare Workers use no server slots. Your provider bills
+you directly for the resources you use.
 
 ### Manage your subscription
 
