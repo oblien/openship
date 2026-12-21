@@ -296,7 +296,7 @@ function PlanPicker({
   const showIntroduction = !preserveProject && !(canChooseMode && purchase.tabs === "header");
 
   const controls = (
-    <div className="flex flex-wrap items-center justify-end gap-3">
+    <div className={`flex flex-wrap items-center gap-3 ${preserveProject ? "justify-start" : "justify-end"}`}>
       {showRequestedPlan && (
         <Button
           type="button"
@@ -329,7 +329,7 @@ function PlanPicker({
         <div
           role="group"
           aria-label={t.billing.custom.configuration}
-          className="inline-flex gap-1 rounded-xl bg-muted/40 p-1"
+          className="inline-flex max-w-full flex-wrap gap-1 rounded-xl bg-muted/40 p-1"
         >
           {(["plans", "custom"] as const).map((value) => (
             <Button

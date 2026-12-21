@@ -30,6 +30,12 @@ catalog's `annual.monthsFree` discount. New Compute subscriptions exclude Manage
 Existing subscriptions with Basic keep their allowance and Priority discount
 through renewals and in-place changes. Manage does not include compute.
 
+New Compute subscriptions also exclude Mail. The saved `openship_compute_mail`
+term is independent of Manage. Subscriptions sold with Mail retain it through
+renewals and in-place changes, including older contracts without this field.
+Only eligible subscriptions count toward the organization's single shared
+allowance in `mail.legacyCompute`. Standalone Mail plans keep their own limits.
+
 Manage contracts bind the plan, price and allowance together. Annual contracts
 (v3) store the full prepaid amount for each component. Existing monthly contracts
 (v1 and v2) keep their saved price and allowance. Plan and server changes keep the

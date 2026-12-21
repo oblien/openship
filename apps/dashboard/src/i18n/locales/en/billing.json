@@ -354,12 +354,6 @@
     }
   },
   "resourcesGuide": {
-    "freeEmail": "Free email",
-    "recipientsPerMonth": "{count} sends/mo",
-    "mailboxOne": "{count} mailbox",
-    "mailboxesMany": "{count} mailboxes",
-    "mailDomainOne": "{count} mail domain",
-    "mailDomainsMany": "{count} mail domains",
     "concurrentBuilds": "Concurrent builds",
     "title": "How Cloud usage works",
     "credits": "Cloud credits",

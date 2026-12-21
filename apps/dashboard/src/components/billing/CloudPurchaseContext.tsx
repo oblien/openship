@@ -137,7 +137,7 @@ export function CloudPurchaseTabs({ children }: { children?: ReactNode }) {
             <div
               ref={purchase.setControlsTarget}
               hidden={purchase.mode !== "monthly"}
-              className="shrink-0 empty:hidden"
+              className="max-w-full shrink-0 empty:hidden"
             />
           )}
           {children}

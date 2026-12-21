@@ -182,9 +182,11 @@ Each mail plan has one monthly sending allowance. All sender addresses, mailboxe
 
 A plan with 10,000 sends has 8,900 left after 100 single-recipient emails with 1 MB each. Daily limits and individual sender and domain caps count actual recipients. Retrying the same message with the same idempotency key does not use additional sends.
 
-Paid Cloud compute includes shared email at no extra charge on one domain you own. The organization receives the allowance of its highest eligible compute subscription. All included mailboxes share the storage and sending limits below, including when compute is billed yearly. A separate shared mailbox subscription supplies its own limits. A standalone Sending API subscription supplies the sending limit while compute continues to cover the mailboxes.
+New Compute subscriptions do not include email. Choose a [Mail plan](/email#mail-pricing) for hosted mailboxes or the Sending API.
 
-| Compute plan | Free mailboxes | Shared storage | Recipients/min | Recipients per rolling 24 hours | Sends per UTC calendar month |
+**Existing Compute subscriptions with Mail** keep their shared mailboxes and sending allowance for one domain. The organization receives the largest eligible allowance once, even with multiple Cloud spaces. These limits also apply to yearly subscriptions. A separate shared mailbox subscription supplies its own limits. A standalone Sending API subscription replaces only the sending allowance.
+
+| Legacy Compute plan | Included mailboxes | Shared storage | Recipients/min | Recipients per rolling 24 hours | Sends per UTC calendar month |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Hobby | 3 | 3 GB | 60 | 500 | 3,000 |
 | Starter | 10 | 10 GB | 120 | 1,500 | 10,000 |

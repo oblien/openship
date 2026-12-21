@@ -772,7 +772,7 @@ describe("billing through the same SDK and HTTP application operations", () => {
     for (const [input] of provider.checkout.mock.calls) expect(input).toMatchObject({
       namespace: workspace.namespace, kind: "subscription", billingInterval: "yearly",
       offer: { reference: annual.reference, unitAmount: 12000, credits: 0, billingMode: "monthly" },
-      metadata: { openship_organization: owner.orgId, openship_namespace: workspace.namespace },
+      metadata: { openship_organization: owner.orgId, openship_namespace: workspace.namespace, openship_compute_mail: "separate" },
     });
   });
 

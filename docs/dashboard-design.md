@@ -923,8 +923,9 @@ check retryable before starting the move.
   Expired compute coverage never presents an unlimited benefit as active access.
 - Plan comparisons lead with CPU, memory, storage and the offer’s support level. Show
   finite project, service and build-concurrency allowances when the offer defines them.
-  Omit per-service ceilings and repeated unlimited rows. Preserve saved plan terms. Keep build
-  time separate from runtime capacity; show minutes only when the offer defines a time
+  Omit per-service ceilings and repeated unlimited rows. Show included Mail only in the
+  account views for subscriptions that retain it. Keep build time separate from
+  runtime capacity. Show minutes only when the offer defines a time
   allowance. Summarize monthly coverage and shared capacity in the common checklist
   below the comparison, alongside shared capabilities. Keep additional transfer, backup
   and storage terms in a compact disclosure. Follow this with the catalog's Enterprise
@@ -1109,6 +1110,8 @@ check retryable before starting the move.
 - Plan cards respond to their container: one column on phones, two at intermediate widths,
   and four when readable. Offer links to each plan above a stacked comparison; never rely
   on hidden horizontal overflow to reveal additional plans.
+- Add Cloud space uses the shared frosted modal with the server connection action
+  in its header. Wrap the billing and configuration controls on narrow screens.
 - Deployment plan dialogs use compact title and action rows. Keep explanations in the
   scrollable content so the plans receive most of the available viewport height, including
   on short screens. Keep actions side by side on phones, allowing long labels to wrap.
