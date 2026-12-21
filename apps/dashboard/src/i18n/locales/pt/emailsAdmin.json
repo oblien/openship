@@ -207,6 +207,7 @@
     "pendingDescAfter": " assim que estes estiverem ativos. O registro MX aponta de volta para o seu servidor de e-mail existente; o DKIM foi gerado automaticamente quando o domínio foi adicionado. Adicione-os no seu provedor de DNS e clique em ",
     "pendingDescAction": "Configurei os registros - continuar",
     "pendingDescEnd": ".",
+    "pendingRelayNote": "O e-mail de saída é enviado por {provider}. Verifique também {domain} em {provider}, caso contrário os e-mails enviados desse domínio serão rejeitados.",
     "emptyTitle": "Nenhum domínio ainda",
     "emptyDesc": "Adicione um domínio para começar a hospedar caixas de correio nele. Verifique se o registro MX aponta para este servidor de e-mail.",
     "acknowledgeFailed": "Falha ao confirmar os registros DNS",
@@ -221,6 +222,8 @@
       "descLabel": "Descrição",
       "descHint": "Opcional - exibido apenas no painel.",
       "descPlaceholder": "Marketing da Acme Corp",
+      "postmasterLabel": "Encaminhar postmaster@ para",
+      "postmasterHint": "Opcional. Deixe em branco para criar uma caixa postmaster@ separada.",
       "quotaLabel": "Cota padrão da caixa de correio (GB)",
       "quotaHint": "Opcional. Padrão para novas caixas de correio neste domínio; pode ser substituído por caixa de correio. Deixe em branco para ilimitado."
     },

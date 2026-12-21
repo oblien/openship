@@ -207,6 +207,7 @@
     "pendingDescAfter": " once these are live. The MX record points back to your existing mail server; DKIM was generated automatically when the domain was added. Add them at your DNS provider, then click ",
     "pendingDescAction": "I've set the records - continue",
     "pendingDescEnd": ".",
+    "pendingRelayNote": "Outgoing mail is sent through {provider}. Verify {domain} with {provider} as well, or mail sent from it will be rejected.",
     "emptyTitle": "No domains yet",
     "emptyDesc": "Add a domain to start hosting mailboxes under it. Make sure its MX record points to this mail server.",
     "acknowledgeFailed": "Failed to acknowledge DNS records",
@@ -221,6 +222,8 @@
       "descLabel": "Description",
       "descHint": "Optional - shown only in the dashboard.",
       "descPlaceholder": "Acme Corp marketing",
+      "postmasterLabel": "Forward postmaster@ to",
+      "postmasterHint": "Optional. Leave blank to create a separate postmaster@ mailbox.",
       "quotaLabel": "Default mailbox quota (GB)",
       "quotaHint": "Optional. Default for new mailboxes in this domain; can be overridden per mailbox. Leave blank for unlimited."
     },

@@ -218,6 +218,16 @@ its MX/SPF/DKIM/DMARC records before mail flows. Row actions let you **Edit** (d
 active) or **Delete** (with a cascade checkbox when a domain still has mailboxes or aliases). Newly-added
 domains show a reputation warm-up banner.
 
+Each new domain gets its own `postmaster@` mailbox. To keep one admin inbox, open **Advanced** in the
+**Add domain** form and fill in **Forward postmaster@ to**: the address becomes a forwarding alias and no
+mailbox is created.
+
+When a relay in **Sending** carries all senders, the DNS banner also reminds you to verify the new domain
+with that provider. Relay providers reject mail from a domain they have not verified.
+
+Mail sent through this server from a mail app has its `User-Agent`, `X-Mailer` and `X-Android-Message-ID`
+headers removed, so recipients do not see which device or app sent it. Received mail is not changed.
+
 ### Mailboxes
 
 Always scoped to one domain via the picker at the top (defaults to the primary domain; the choice mirrors to

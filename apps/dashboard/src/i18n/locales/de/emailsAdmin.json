@@ -207,6 +207,7 @@
     "pendingDescAfter": " fließen, sobald diese aktiv sind. Der MX-Eintrag verweist auf deinen bestehenden Mailserver; DKIM wurde beim Hinzufügen der Domain automatisch generiert. Füge sie bei deinem DNS-Anbieter hinzu und klicke dann auf ",
     "pendingDescAction": "Ich habe die Einträge gesetzt – fortfahren",
     "pendingDescEnd": ".",
+    "pendingRelayNote": "Ausgehende E-Mails werden über {provider} gesendet. Verifizieren Sie {domain} auch bei {provider}, sonst werden von dort gesendete E-Mails abgelehnt.",
     "emptyTitle": "Noch keine Domains",
     "emptyDesc": "Füge eine Domain hinzu, um darunter Postfächer zu hosten. Stelle sicher, dass ihr MX-Eintrag auf diesen Mailserver zeigt.",
     "acknowledgeFailed": "DNS-Einträge konnten nicht bestätigt werden",
@@ -221,6 +222,8 @@
       "descLabel": "Beschreibung",
       "descHint": "Optional – wird nur im Dashboard angezeigt.",
       "descPlaceholder": "Acme Corp Marketing",
+      "postmasterLabel": "postmaster@ weiterleiten an",
+      "postmasterHint": "Optional. Leer lassen, um ein eigenes postmaster@-Postfach zu erstellen.",
       "quotaLabel": "Standard-Postfachkontingent (GB)",
       "quotaHint": "Optional. Standard für neue Postfächer in dieser Domain; pro Postfach überschreibbar. Für unbegrenzt leer lassen."
     },

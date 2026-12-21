@@ -83,7 +83,7 @@ export const MailRequestSchemas = {
   certificate: Type.Object({ autoRenew: Type.Boolean() }, { additionalProperties: false }),
   domainFilter: Type.Object({ domain: optionalText }),
   logs: Type.Object({ lines: Type.Optional(Type.Integer({ minimum: 1 })) }),
-  createDomain: Type.Object({ senderId: Type.Optional(mailSenderId), createPostmaster: Type.Optional(Type.Boolean()), domain: Type.String({ minLength: 1 }), ...domainFields }),
+  createDomain: Type.Object({ senderId: Type.Optional(mailSenderId), createPostmaster: Type.Optional(Type.Boolean()), postmasterAlias: optionalText, domain: Type.String({ minLength: 1 }), ...domainFields }),
   updateDomain: Type.Object({ ...domainFields, active: Type.Optional(Type.Boolean()) }),
   deleteDomain: Type.Object({ cascade: Type.Optional(Type.Boolean({ default: false })) }),
   createMailbox: Type.Object({

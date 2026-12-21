@@ -60,7 +60,7 @@ function validateEmail(email: string): void {
 }
 
 /** Trim + lowercase an address, then validate it. Returns the normalized form. */
-function normalizeEmail(email: string): string {
+export function normalizeEmail(email: string): string {
   const e = email.trim().toLowerCase();
   if (!EMAIL_RE.test(e) || e.length > 255) {
     throw new Error(`Invalid email: ${email}`);

@@ -154,3 +154,26 @@ describe("persisted mail logs are rotated (issue #1701)", () => {
     expect(DOCKERFILE).toContain("/usr/sbin/logrotate");
   });
 });
+
+describe("submission header scrubbing (issue #818)", () => {
+  const SCRIPT = read("docker/postfix-submission-privacy.sh");
+  const rule = new RegExp(SCRIPT.match(/^\/(.+)\/ IGNORE$/m)![1], "i"); // pcre tables ignore case
+
+  it("drops the client headers and nothing else", () => {
+    for (const header of ["User-Agent: K-9 Mail", "x-mailer: Apple Mail", "X-Android-Message-ID: <1@email.android.com>"])
+      expect(rule.test(header)).toBe(true);
+    for (const header of ["Subject: User-Agent: x", "X-Mailer-Version: 1", "Message-ID: <1@acme.test>"])
+      expect(rule.test(header)).toBe(false);
+  });
+
+  it("applies only to the submission listeners, never to inbound mail", () => {
+    // main.cf header_checks run for port 25 too, which would rewrite received mail.
+    expect(SCRIPT).not.toMatch(/postconf -e/);
+    expect(SCRIPT).toContain("submission/inet/cleanup_service_name=submission-cleanup");
+    expect(SCRIPT).toContain("465/inet/cleanup_service_name=submission-cleanup");
+  });
+
+  it("runs on every boot without being able to stop the mail server", () => {
+    expect(ENTRYPOINT).toMatch(/postfix-submission-privacy\.sh[ \t]*\\\r?\n[ \t]*\|\|/);
+  });
+});

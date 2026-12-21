@@ -76,6 +76,8 @@ export type AdminDomain = Static<typeof MailDomainSchema>;
 export interface CreateDomainPayload {
   domain: string;
   senderId?: string;
+  /** Forward postmaster@ here instead of creating its own mailbox. */
+  postmasterAlias?: string;
   description?: string;
   maxMailboxes?: number;
   maxAliases?: number;

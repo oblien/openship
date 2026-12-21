@@ -2,6 +2,7 @@
 
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { isManagedMailId } from "@repo/contracts/managed-mail";
+import { relayProvider } from "@repo/core";
 import { MailboxSendingButton, useSenderDomains } from "./sender-domain-form";
 import { DomainSetupCard } from "./domain-setup-card";
 import { Button } from "@/components/ui/button";
@@ -88,6 +89,8 @@ export function DomainsTab({
   const [error, setError] = useState<string | null>(null);
   const [pendingDns, setPendingDns] = useState<AdditionalDomainDnsState[]>([]);
   const [acknowledging, setAcknowledging] = useState<string | null>(null);
+  // Name of a relay that carries EVERY domain, so a new one must be verified there too.
+  const [relayName, setRelayName] = useState<string | null>(null);
   // Additional domains currently in their 7-day reputation warm-up window.
   // Seeded from localStorage on mount and updated whenever the operator
   // acks a new domain. Excludes the primary install - its banner lives at
@@ -183,6 +186,12 @@ export function DomainsTab({
       ]);
       setRows(domainsRes.domains);
       setPendingDns(pendingRes.pending);
+      const relay = pendingRes.pending.length
+        ? (await mailAdminApi.relay.get(serverId).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "dashboard/app/(dashboard)/emails/_components/admin/domains-tab"); return ({ relay: null }); })).relay
+        : null;
+      setRelayName(relay?.enabled && relay.scope !== "selected"
+        ? (relay.provider === "custom" ? relay.host : relayProvider(relay.provider).label)
+        : null);
     } catch (err) {
       setError(getApiErrorMessage(err, t.emailsAdmin.domains.loadFailed));
     } finally {
@@ -374,6 +383,7 @@ export function DomainsTab({
                   {t.emailsAdmin.domains.pendingDescAfter}
                   <strong>{t.emailsAdmin.domains.pendingDescAction}</strong>
                   {t.emailsAdmin.domains.pendingDescEnd}
+                  {relayName && <> {interpolate(t.emailsAdmin.domains.pendingRelayNote, { provider: relayName, domain: p.domain })}</>}
                 </>
               }
               acknowledging={acknowledging === p.domain}

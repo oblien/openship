@@ -48,6 +48,7 @@ import {
   createAlias,
   deleteAlias,
   listAliases,
+  normalizeEmail,
   updateAliasActive,
   AliasConflictsWithMailboxError,
   AliasExistsError,
@@ -150,18 +151,41 @@ export async function createDomainHandler(c: Context) {
   }
   const body = await c.req.json();
   const namespace = workerTenant(c);
+  // postmaster@ as a forwarding alias in place of its own mailbox (#818). Checked
+  // before the domain exists so a bad address cannot leave a half-made domain.
+  let postmasterAlias: string | undefined;
+  if (namespace === undefined && body.postmasterAlias) {
+    try {
+      postmasterAlias = normalizeEmail(String(body.postmasterAlias));
+    } catch (err) {
+      observeCaughtError(err, "api/modules/mail/admin/admin.controller");
+      return c.json({ error: safeErrorMessage(err) }, 400);
+    }
+    if (postmasterAlias === `postmaster@${String(body.domain ?? "").trim().toLowerCase()}`) {
+      return c.json({ error: "postmaster@ cannot forward to itself." }, 400);
+    }
+  }
   try {
     const { row, dnsWarning } = await createDomain(serverId, {
-      createPostmaster: body.createPostmaster !== false,
+      createPostmaster: !postmasterAlias && body.createPostmaster !== false,
       domain: String(body.domain ?? ""),
       description: body.description ? String(body.description) : undefined,
       maxMailboxes: body.maxMailboxes != null ? Number(body.maxMailboxes) : undefined,
       maxAliases: body.maxAliases != null ? Number(body.maxAliases) : undefined,
       defaultQuotaMB: body.defaultQuotaMB != null ? Number(body.defaultQuotaMB) : undefined,
     }, namespace);
-    const warning = namespace && dnsWarning
+    let warning = namespace && dnsWarning
       ? "The domain was added, but the mail server could not finish DNS setup."
       : dnsWarning;
+    if (postmasterAlias) {
+      try {
+        await createAlias(serverId, { domain: row.domain, localPart: "postmaster", isCatchAll: false, destination: postmasterAlias });
+      } catch (err) {
+        observeCaughtError(err, "api/modules/mail/admin/admin.controller");
+        warning = [warning, `postmaster@${row.domain} could not be forwarded to ${postmasterAlias} (${safeErrorMessage(err)}). Add it from the Aliases tab.`]
+          .filter(Boolean).join(" ");
+      }
+    }
     return c.json({ domain: row, dnsWarning: warning }, 201);
   } catch (err) {
     observeCaughtError(err, "api/modules/mail/admin/admin.controller");
