@@ -184,6 +184,8 @@
       "receiving": "将收到的邮件送达您的邮箱。",
       "signing": "通过 TXT 或 CNAME 记录验证外发邮件的真实性。"
     },
+    "setupAccessTitle": "请联系工作区所有者设置邮件服务",
+    "setupAccessDescription": "您的套餐包含邮件服务。工作区所有者可以连接发信域名、创建 API 密钥并激活邮箱。",
     "domainSetupHint": "输入用于发送邮件的域名。随后，请在 DNS 服务商处添加 TXT 记录以验证所有权。",
     "manageSending": "管理发信",
     "mailboxSetupHint": "启用邮箱，即可使用自己的域名接收邮件。",

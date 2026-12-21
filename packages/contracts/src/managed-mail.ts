@@ -132,6 +132,8 @@ export interface ManagedMailSummary {
   plan: MailPlan | null;
   limits?: { storageMB: number; mailboxes: number | null; domains: number; recipients: number; recipientsPerMinute?: number };
   billingUnavailable?: boolean;
+  /** Whether the caller can activate hosting and administer sender credentials. */
+  canManageMailSetup?: boolean;
   checkoutEnabled?: boolean;
   hostedEnrollmentEnabled?: boolean;
   dedicatedEnrollmentEnabled?: boolean;

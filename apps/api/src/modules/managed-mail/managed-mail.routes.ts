@@ -141,7 +141,10 @@ async function serviceSummary(org: string, c: Context, scope: "service" | "plans
   if (service?.webmailProjectId && !await checkPermissionOnResource(ctx, {
     resourceType: "project", resourceId: service.webmailProjectId, action: "read",
   })) delete service.webmailProjectId;
-  return summary;
+  const canManageMailSetup = await checkPermissionOnResource(ctx, {
+    resourceType: "billing", resourceId: "*", action: "admin",
+  });
+  return { ...summary, canManageMailSetup };
 }
 cloudRoute("get", "/managed", { tag: "mail_server:list" }, serviceSummary);
 cloudRoute("get", "/managed/plans", { tag: "mail_server:list" }, (org, c) => serviceSummary(org, c, "plans"));

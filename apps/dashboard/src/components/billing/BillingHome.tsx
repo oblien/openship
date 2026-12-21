@@ -20,6 +20,7 @@ import { cloudSpacePlanLabel } from "@/lib/cloud-spaces";
 import { mailDashboardHref, planResourceHref, newServerBillingHref, scopedBillingHref } from "@/lib/billing-links";
 import { hasCheckoutStatus, subscriptionNeedsPayment } from "@/lib/billing-presentation";
 import { BillingHeader } from "@/app/(dashboard)/billing/_components/BillingHeader";
+import { UnavailablePanel } from "@/app/(dashboard)/billing/_components/BillingUnavailable";
 import { useManagementPlan } from "./useManagementPlan";
 import { PendingCheckoutsProvider, usePendingCheckouts } from "./PendingCheckoutsContext";
 
@@ -38,6 +39,14 @@ function BillingHomeContent() {
   const management = useManagementPlan({ refreshIdle: false });
   const pending = usePendingCheckouts()!;
   const mail = useScopedResource(managedMailApi.summary);
+  if (management.errorCode === "BILLING_ACCESS_REQUIRED") {
+    return (
+      <PageContainer className="space-y-6">
+        <BillingHeader />
+        <UnavailablePanel {...t.billing.unavailable.forbidden} />
+      </PageContainer>
+    );
+  }
   const savedMail =
     mail.data?.services?.length || mail.data?.reservedGrant || mail.data?.plan || mail.data?.pendingPlan || mail.data?.hasBillingAccount || mail.data?.service
       ? mail.data

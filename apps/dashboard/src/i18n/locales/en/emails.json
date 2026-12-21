@@ -174,6 +174,8 @@
       "receiving": "Routes incoming mail to your mailboxes.",
       "signing": "A TXT or CNAME record that authenticates outgoing mail."
     },
+    "setupAccessTitle": "Ask your workspace owner to set up mail",
+    "setupAccessDescription": "Your plan includes email. The workspace owner can connect a sender domain, create API keys and activate mailboxes.",
     "domainSetupHint": "Enter the domain you want to send email from. You’ll verify ownership with a TXT record at your DNS provider.",
     "manageSending": "Manage sending",
     "mailboxSetupHint": "Activate your inboxes to start receiving mail on your domain.",

@@ -205,6 +205,21 @@ it.each([
     expect(request).not.toHaveBeenCalled();
 });
 
+it("shows the included plan but directs setup to the owner when the member lacks billing access", async () => {
+  h.query = "tab=domains";
+  h.summary.mockResolvedValue({ plan: "included", service: null, canManageMailSetup: false });
+  await act(async () => root.render(
+    <PlatformProvider selfHosted={false} deployMode="cloud" authMode="cloud">
+      <I18nProvider><MailConsole /></I18nProvider>
+    </PlatformProvider>,
+  ));
+  expect(container.textContent).toContain("Included with compute");
+  expect(container.textContent).toContain("Ask your workspace owner");
+  expect(container.textContent).not.toContain("Activate mailboxes");
+  expect(container.querySelector('input[aria-label="Sender domain"]')).toBeNull();
+  expect(h.sendingDomains).not.toHaveBeenCalled();
+});
+
 it("opens hosted webmail after activation and offers client settings once a mailbox exists", async () => {
   const service = {
     id: "managed-mail-test",

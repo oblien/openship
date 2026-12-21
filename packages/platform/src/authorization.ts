@@ -353,7 +353,8 @@ export function createAuthorization(deps: AuthorizationDependencies) {
     const opts = ctx.tokenScope
       ? { roleOverride: "restricted" as const, grants: deps.grantSourceFor(ctx) }
       : undefined;
-    return (await allowsMember(member, ctx.userId, org, input, opts)) ? { org, member } : null;
+    const allowed = await allowsMember(member, ctx.userId, org, input, opts);
+    return { org, member, allowed };
   }
 
   /**
@@ -365,7 +366,7 @@ export function createAuthorization(deps: AuthorizationDependencies) {
     ctx: ExecutionContext,
     input: PermissionInput,
   ): Promise<boolean> {
-    return !!(await decision(ctx, input, ctx.organizationId));
+    return (await decision(ctx, input, ctx.organizationId))?.allowed ?? false;
   }
 
   /** Return a new authorized context. No request mutation, ambient tenant, or cached role. */
@@ -379,7 +380,22 @@ export function createAuthorization(deps: AuthorizationDependencies) {
       throw new AppError("This access token is read-only", 403, "TOKEN_READ_ONLY");
     }
     const resolved = await decision(ctx, input, scopeOrg);
-    if (!resolved) throw new NotFoundError(input.resourceType, input.resourceId);
+    if (!resolved?.allowed) {
+      // Billing '*' addresses the workspace selected for this request. Its
+      // verified membership may differ from the session's default workspace.
+      if (
+        resolved && membershipRole(resolved.member) &&
+        input.resourceType === "billing" && input.resourceId === "*" &&
+        !ctx.tokenScope && !ctx.credential && !ctx.principalKind
+      ) {
+        throw new AppError(
+          "This action requires billing access. Ask the workspace owner to complete it.",
+          403,
+          "BILLING_ACCESS_REQUIRED",
+        );
+      }
+      throw new NotFoundError(input.resourceType, input.resourceId);
+    }
     // Diagnostics only: authorization still returns its explicit immutable scope.
     enrichErrorContext({ organizationId: resolved.org, userId: ctx.userId,
       resourceType: input.resourceType, resourceId: input.resourceId });

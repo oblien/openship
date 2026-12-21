@@ -184,6 +184,8 @@
       "receiving": "Encaminha as mensagens recebidas para suas caixas de correio.",
       "signing": "Registro TXT ou CNAME que autentica as mensagens enviadas."
     },
+    "setupAccessTitle": "Peça ao proprietário do espaço de trabalho para configurar o e-mail",
+    "setupAccessDescription": "Seu plano inclui e-mail. O proprietário pode conectar um domínio de envio, criar chaves de API e ativar caixas de correio.",
     "domainSetupHint": "Informe o domínio que você quer usar para enviar e-mails. Você confirmará a propriedade com um registro TXT no seu provedor de DNS.",
     "manageSending": "Gerenciar envios",
     "mailboxSetupHint": "Ative suas caixas de e-mail para receber mensagens no seu domínio.",

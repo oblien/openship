@@ -21,6 +21,7 @@ import DropdownMenu from "@/components/ui/DropdownMenu";
 import { PageContainer } from "@/components/ui/PageContainer";
 import { Button } from "@/components/ui/button";
 import { useCheckoutNavigation } from "@/components/billing/useCheckoutNavigation";
+import { UnavailablePanel } from "@/app/(dashboard)/billing/_components/BillingUnavailable";
 import { useI18n } from "@/components/i18n-provider";
 import { MailAdminPanel } from "./admin/admin-panel";
 import { changeMailPlanHref, emailPlansHref, parseMailProduct } from "@repo/core/managed-mail";
@@ -228,6 +229,8 @@ function CloudMailService({ organizationId, instanceHref }: {
   }
   const senderPlan = selectedSending || !!data?.plan && !data.mailboxPlan && (data.product === "sending" || (!data.product && data.mailboxPlan === null));
   const connecting = requestedView === "connect";
+  const setupRestricted = !service && data?.canManageMailSetup === false &&
+    !!(data.plan || data.sendingConfigured || pendingReservedPlan);
   const sending = !service && (
     (senderPlan && requestedView !== "dedicated") ||
     (!data?.plan && data?.sendingConfigured && requestedView === "sending")
@@ -371,7 +374,7 @@ function CloudMailService({ organizationId, instanceHref }: {
             {connecting ? t.emailsAdmin.shared.cancel : copy.plans}
           </Link></Button>
         )}
-        {data && !connecting && !access && !dedicatedSetup && (
+        {data && !connecting && !access && !dedicatedSetup && !setupRestricted && (
           <div className="flex flex-wrap items-center gap-2">
             {webmail && (
               <Button asChild>
@@ -455,6 +458,8 @@ function CloudMailService({ organizationId, instanceHref }: {
       )}
       {connecting ? (
         <ExistingMailConnection />
+      ) : setupRestricted ? (
+        <UnavailablePanel title={copy.setupAccessTitle} description={copy.setupAccessDescription} />
       ) : dedicatedSetup && data && !pendingReservedPlan ? (
         <section className="space-y-4 rounded-2xl bg-card p-5">
           <h2 className="font-medium">{copy.dedicatedTitle}</h2>

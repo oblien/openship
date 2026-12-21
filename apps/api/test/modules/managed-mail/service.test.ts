@@ -3455,6 +3455,28 @@ async function signIn(opts?: Parameters<typeof seedOwner>[0]) {
   return { ...user, auth: { Authorization: "Bearer " + token } };
 }
 
+it("distinguishes an active mail plan from permission to set it up", async () => {
+  const owner = await signIn();
+  const admin = await signIn();
+  const org = owner.orgId;
+  await db.insert(schema.member).values({
+    id: crypto.randomUUID(), organizationId: org, userId: admin.userId, role: "admin", createdAt: new Date(),
+  });
+  const teammate = { ...admin, orgId: org };
+  h.grants = JSON.stringify({ [org]: { plan: "team", until: new Date(Date.now() + 120000).toISOString() } });
+  expect(await (await call(owner, "/managed")).json()).toMatchObject({ plan: "team", canManageMailSetup: true });
+  expect(await (await call(teammate, "/managed")).json()).toMatchObject({ plan: "team", canManageMailSetup: false });
+  for (const response of [
+    await call(teammate, "/sending/domains", { domain: "customer.example" }),
+    await call(teammate, "/managed", { placement: "standard" }),
+    await call(teammate, "/sending/keys"),
+  ]) {
+    expect(response.status).toBe(403);
+    expect(await response.json()).toMatchObject({ code: "BILLING_ACCESS_REQUIRED" });
+  }
+  expect(h.prepare).not.toHaveBeenCalled();
+});
+
 it("forwards mailbox password operations through the signed-in workspace's Cloud link", async () => {
   h.cloud = false;
   const owner = await signIn({ instanceAdmin: true });
