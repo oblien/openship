@@ -205,9 +205,9 @@ it.each([
     expect(request).not.toHaveBeenCalled();
 });
 
-it("shows the included plan but directs setup to the owner when the member lacks billing access", async () => {
+it("shows the included plan but directs setup to the owner when the member lacks sender access", async () => {
   h.query = "tab=domains";
-  h.summary.mockResolvedValue({ plan: "included", service: null, canManageMailSetup: false });
+  h.summary.mockResolvedValue({ plan: "included", service: null, canManageMailBilling: false, canManageSenders: false });
   await act(async () => root.render(
     <PlatformProvider selfHosted={false} deployMode="cloud" authMode="cloud">
       <I18nProvider><MailConsole /></I18nProvider>
@@ -218,6 +218,28 @@ it("shows the included plan but directs setup to the owner when the member lacks
   expect(container.textContent).not.toContain("Activate mailboxes");
   expect(container.querySelector('input[aria-label="Sender domain"]')).toBeNull();
   expect(h.sendingDomains).not.toHaveBeenCalled();
+});
+
+it("lets a workspace admin configure included sending without offering billing or mailbox activation", async () => {
+  const summary = { plan: "included", service: null, canManageMailBilling: false, canManageSenders: true };
+  h.summary.mockResolvedValue(summary);
+  await renderView("tab=domains");
+  expect(container.querySelector('input[aria-label="Sender domain"]')).not.toBeNull();
+  await renderView("tab=mailboxes");
+  expect(container.textContent).toContain("workspace owner can activate mailboxes");
+  expect(container.textContent).not.toContain("Activate mailboxes");
+  const domain = { id: "sender-admin", domain: "app.example", state: "ready", records: [] };
+  h.summary.mockResolvedValue({ ...summary, sendingConfigured: true });
+  h.sendingDomains.mockResolvedValue({ data: [domain] });
+  h.sendingKeys.mockResolvedValue({ data: [] });
+  h.sender.mockResolvedValue(domain);
+  h.identityUsage.mockResolvedValue({ usage: null, canEdit: false });
+  await renderView("tab=sending&senderId=sender-admin");
+  expect(buttonNamed("Create API key").disabled).toBe(false);
+  expect(container.textContent).not.toContain("Change plan");
+  expect(container.textContent).not.toContain("Send test email");
+  expect(h.activate).not.toHaveBeenCalled();
+  expect(h.checkout).not.toHaveBeenCalled();
 });
 
 it("opens hosted webmail after activation and offers client settings once a mailbox exists", async () => {

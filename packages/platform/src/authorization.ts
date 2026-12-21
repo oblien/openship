@@ -165,6 +165,12 @@ function membershipRole(member: PermissionMembership): ContextRole | null {
     : null;
 }
 
+function isUserSession(ctx: ExecutionContext) {
+  return (ctx.sessionKind === "cookie" || ctx.sessionKind === "bearer") &&
+    ctx.source !== "system" && ctx.source !== "webhook" &&
+    !ctx.tokenScope && !ctx.credential && !ctx.principalKind;
+}
+
 /**
  * Does a grant authorize this check? Its coarse level, or — for a resource tree
  * that defines one — the capability the check maps to (`domain`+`admin` ⇒
@@ -279,12 +285,23 @@ export function createAuthorization(deps: AuthorizationDependencies) {
     organizationId: string,
     input: PermissionInput,
     opts?: PermissionOptions,
+    ctx?: ExecutionContext,
   ): Promise<boolean> {
     // Runtime callers cannot rely on the TypeScript union, including callers
     // whose role would otherwise bypass individual grant checks.
     if (!["read", "write", "admin", "create"].includes(input.action)) return false;
     const persistedRole = membershipRole(member);
     if (!persistedRole) return false;
+    // Sender management is workspace-wide. Existing billing grants retain
+    // their scope. Only a signed-in Cloud admin gains additional access,
+    // never a linked instance or a credential acting on the admin's behalf.
+    // Internal key/replay checks revalidate the issuer's membership directly.
+    if (input.resourceType === "mail_sender" && input.resourceId === "*") {
+      if (input.action !== "admin" && input.action !== "read") return false;
+      if (persistedRole === "admin" && deps.cloud?.isCanonical() &&
+          !opts?.roleOverride && (!ctx || isUserSession(ctx))) return true;
+      input = { ...input, resourceType: "billing" };
+    }
     // A token narrows its user's current authority. A previously minted grant
     // must not retain administration after that user is demoted to member.
     if (persistedRole !== "restricted") {
@@ -353,7 +370,7 @@ export function createAuthorization(deps: AuthorizationDependencies) {
     const opts = ctx.tokenScope
       ? { roleOverride: "restricted" as const, grants: deps.grantSourceFor(ctx) }
       : undefined;
-    const allowed = await allowsMember(member, ctx.userId, org, input, opts);
+    const allowed = await allowsMember(member, ctx.userId, org, input, opts, ctx);
     return { org, member, allowed };
   }
 
@@ -386,8 +403,7 @@ export function createAuthorization(deps: AuthorizationDependencies) {
       if (
         resolved && membershipRole(resolved.member) &&
         input.resourceType === "billing" && input.resourceId === "*" &&
-        (ctx.sessionKind === "cookie" || ctx.sessionKind === "bearer") && ctx.source !== "system" &&
-        !ctx.tokenScope && !ctx.credential && !ctx.principalKind
+        isUserSession(ctx)
       ) {
         throw new AppError(
           "This action requires billing access. Ask the workspace owner to complete it.",

@@ -2,6 +2,7 @@ import "../mail/_setup-env";
 import { Hono } from "hono";
 import { createHmac } from "node:crypto";
 import { ensureMarketingWebhook as ensureHook, setNewsletterAccess } from "@repo/platform/engine/modules/managed-mail/marketing-subscription";
+import { canReplay } from "@repo/platform/engine/modules/managed-mail/sending-access";
 import { reconcileSending } from "@repo/platform/engine/modules/managed-mail/sending";
 import { withKeyedMutex } from "@repo/core";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -1580,14 +1581,7 @@ it("routes two Cloud organizations to one shared worker with different sending a
   }
 });
 
-it.each([
-  ["hobby", 3000, 500, 3, 60],
-  ["starter", 10000, 1500, 10, 120],
-  ["pro", 50000, 5000, 25, 240],
-  ["team", 100000, 10000, 50, 360],
-] as const)("enforces the published free email benefit for paid %s compute", async (tier, recipients, dailyRecipients, mailboxes, recipientsPerMinute) => {
-  const owner = await seedOwner(), other = await seedOwner();
-  const org = owner.orgId;
+async function coverCompute(org: string, tier: "hobby" | "starter" | "pro" | "team") {
   const compute = "compute-" + org;
   await db.update(schema.organization).set({ oblienNamespace: compute }).where(eq(schema.organization.id, org));
   const periodStart = new Date(Date.now() - 60000).toISOString(), periodEnd = new Date(Date.now() + 86400000).toISOString();
@@ -1599,6 +1593,18 @@ it.each([
       periodStart, periodEnd, capacity: offer.capacity } };
   h.provider.getSubscription.mockImplementation(async ns => ({ namespace: ns, subscription: ns === compute ? subscription : null }));
   h.provider.getEntitlement.mockResolvedValue(entitlement);
+  return entitlement;
+}
+
+it.each([
+  ["hobby", 3000, 500, 3, 60],
+  ["starter", 10000, 1500, 10, 120],
+  ["pro", 50000, 5000, 25, 240],
+  ["team", 100000, 10000, 50, 360],
+] as const)("enforces the published free email benefit for paid %s compute", async (tier, recipients, dailyRecipients, mailboxes, recipientsPerMinute) => {
+  const owner = await seedOwner(), other = await seedOwner();
+  const org = owner.orgId;
+  const entitlement = await coverCompute(org, tier);
   const limits = { recipients, dailyRecipients, recipientsPerMinute, mailboxes, storageMB: mailboxes * 1024, domains: 1 };
   expect(presentCloudPlans().plans.find(plan => plan.id === tier)?.includedMail).toEqual(limits);
   expect(await (await call(owner, "/managed")).json()).toMatchObject({
@@ -3455,26 +3461,90 @@ async function signIn(opts?: Parameters<typeof seedOwner>[0]) {
   return { ...user, auth: { Authorization: "Bearer " + token } };
 }
 
-it("distinguishes an active mail plan from permission to set it up", async () => {
+it("lets a Cloud admin set up included sending and manage only their own domain keys", async () => {
   const owner = await signIn();
-  const admin = await signIn();
+  const admin = await signIn({ bound: false });
   const org = owner.orgId;
-  await db.insert(schema.member).values({
-    id: crypto.randomUUID(), organizationId: org, userId: admin.userId, role: "admin", createdAt: new Date(),
-  });
+  const membership = crypto.randomUUID();
   const teammate = { ...admin, orgId: org };
-  h.grants = JSON.stringify({ [org]: { plan: "team", until: new Date(Date.now() + 120000).toISOString() } });
-  expect(await (await call(owner, "/managed")).json()).toMatchObject({ plan: "team", canManageMailSetup: true });
-  expect(await (await call(teammate, "/managed")).json()).toMatchObject({ plan: "team", canManageMailSetup: false });
+  const domain = { id: "sender", domain: "customer.example", state: "pending_dns" };
+  const connect = { domain: domain.domain };
+  const path = "/sending/domains/" + domain.id;
+  expect((await call(teammate, "/sending/domains", connect)).status).toBe(404);
+  await db.insert(schema.member).values({
+    id: membership, organizationId: org, userId: admin.userId, role: "admin", createdAt: new Date(),
+  });
+  const setRole = (role: string) => db.update(schema.member).set({ role }).where(eq(schema.member.id, membership));
+  const adminPat = { ...teammate, auth: { Authorization: "Bearer " + admin.token } };
+  expect((await call(adminPat, "/sending/domains", connect)).ok).toBe(false);
+  h.cloud = false;
+  expect((await call(teammate, "/sending/domains", connect)).ok).toBe(false);
+  expect(h.forward).not.toHaveBeenCalled();
+  h.cloud = true;
+  expect((await call(teammate, "/sending/domains", connect)).status).toBe(402);
+  expect(h.prepare).not.toHaveBeenCalled();
+
+  await coverCompute(org, "hobby");
+  expect(await (await call(owner, "/managed")).json()).toMatchObject({
+    plan: "included", canManageMailBilling: true, canManageSenders: true,
+  });
+  expect(await (await call(teammate, "/managed")).json()).toMatchObject({
+    plan: "included", canManageMailBilling: false, canManageSenders: true,
+  });
   for (const response of [
-    await call(teammate, "/sending/domains", { domain: "customer.example" }),
     await call(teammate, "/managed", { placement: "standard" }),
-    await call(teammate, "/sending/keys"),
+    await call(teammate, "/sending/caps/domains", { identity: domain.domain, monthlyCap: 500 }, "PUT"),
+    await call(teammate, path, undefined, "DELETE"),
+    await call(teammate, "/sending/recipient-packs", { thousands: 2, purchaseId: crypto.randomUUID() }),
   ]) {
-    expect(response.status).toBe(403);
+    expect(response.status, await response.clone().text()).toBe(403);
     expect(await response.json()).toMatchObject({ code: "BILLING_ACCESS_REQUIRED" });
   }
-  expect(h.prepare).not.toHaveBeenCalled();
+  const namespace = sendingNamespace(org);
+  h.mail.tenants.ensure.mockResolvedValue({ namespace, holds: [] });
+  h.mail.tenants.getPolicy.mockResolvedValue({ revision: 1 });
+  h.mail.domains.list.mockResolvedValue({ data: [], nextCursor: null });
+  h.mail.domains.add.mockResolvedValue(domain);
+  expect(await (await call(teammate, "/sending/domains", connect)).json()).toEqual(domain);
+  expect(h.mail.domains.add).toHaveBeenCalledWith(namespace, expect.objectContaining(connect));
+  h.mail.domains.get.mockResolvedValue(domain);
+  h.mail.domains.list.mockResolvedValue({ data: [domain], nextCursor: null });
+  expect((await call(teammate, path + "/key", {})).status).toBe(409);
+  expect((await call(teammate, "/sending/domains", { domain: "another.example" })).status).toBe(409);
+  const ready = { ...domain, state: "ready" };
+  h.mail.domains.verify.mockResolvedValue(ready);
+  expect(await (await call(teammate, path + "/verify", {})).json()).toEqual(ready);
+  h.mail.domains.get.mockResolvedValue(ready);
+  const usage = await (await call(teammate, "/sending/usage")).json();
+  expect(usage).toMatchObject({ policy: { recipientsPerMinute: 60 } });
+  expect(usage).not.toHaveProperty("recipientPacks");
+  const ownerKey = await (await call(owner, path + "/key", {})).json();
+  const issue = async () => {
+    const res = await call(teammate, path + "/key", {});
+    expect(res.status).toBe(200);
+    return res.json();
+  };
+  const issued = await issue();
+  const keys = await (await call(teammate, "/sending/keys")).json();
+  expect(keys.data.map((key: { id: string }) => key.id)).toEqual([issued.id]);
+  expect((await call(teammate, "/sending/keys/" + ownerKey.id, undefined, "DELETE")).status).toBe(404);
+  expect((await call(teammate, "/sending/keys/provider", undefined, "DELETE")).status).toBe(404);
+  expect(h.mail.keys.revoke).not.toHaveBeenCalled();
+  expect((await call(teammate, "/sending/keys/" + issued.id, undefined, "DELETE")).ok).toBe(true);
+  const replacement = await issue();
+  const auth = { Authorization: "Bearer " + replacement.key };
+  const message = { from: "hello@customer.example", to: ["inbox@example.test"], subject: "Hi", text: "Hello", idempotencyKey: "test-mail" };
+  h.mail.messages.send.mockResolvedValue({ id: "msg", state: "queued" });
+  expect((await call({ ...teammate, auth }, "/send", message)).status).toBe(202);
+  const replay = () => canReplay({ org, namespace, enabled: true },
+    { userId: admin.userId, domainId: domain.id, tokenId: replacement.id }, message.from);
+  expect(await replay()).toBe(true);
+  await setRole("member");
+  expect(await (await call(teammate, "/managed")).json()).toMatchObject({ canManageSenders: false });
+  expect((await call(teammate, path + "/key", {})).status).toBe(404);
+  expect((await call({ ...teammate, auth }, "/send", { ...message, idempotencyKey: "test-next" })).status).toBe(403);
+  await expect(replay()).rejects.toMatchObject({ code: "MAIL_KEY_SCOPE" });
+  expect(h.mail.messages.send).toHaveBeenCalledTimes(1);
 });
 
 it("forwards mailbox password operations through the signed-in workspace's Cloud link", async () => {

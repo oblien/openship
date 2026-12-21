@@ -53,6 +53,38 @@ describe("shared authorization", () => {
     await expect(auth.authorize(context, billing)).resolves.toMatchObject({ role: "restricted" });
   });
 
+  it("separates Cloud sender management from billing, server grants and credential scopes", async () => {
+    const cloud = createAuthorization({ ...state, cloud: { isCanonical: () => true, isLinked: async () => false } });
+    const session = await cloud.resolveScope({ ...alice, sessionKind: "cookie" }, "org-a");
+    const senders = { resourceType: "mail_sender", resourceId: "*", action: "admin" } as const;
+    const usage = { ...senders, action: "read" } as const;
+    state.members.set("org-a:alice", { id: "member-a", role: "admin" });
+    expect(await cloud.checkPermissionOnResource(session, billing)).toBe(false);
+    expect(await cloud.checkPermissionOnResource(session, senders)).toBe(true);
+    expect(await cloud.checkPermissionOnResource(session, usage)).toBe(true);
+    expect(await cloud.checkPermissionOnResource(session, { ...senders, action: "write" })).toBe(false);
+    expect(await auth.checkPermissionOnResource(session, senders)).toBe(false);
+    for (const denied of [
+      context,
+      { ...session, source: "system" as const },
+      { ...session, principalKind: "oauth" as const },
+      { ...session, credential: { organizationId: "org-a", readOnly: false } },
+      { ...session, tokenScope: { tokenId: "scoped" } },
+    ]) expect(await cloud.checkPermissionOnResource(denied, senders)).toBe(false);
+    await expect(cloud.authorize(session, senders, "org-b")).rejects.toMatchObject({ statusCode: 404 });
+    state.members.set("org-a:alice", { id: "member-a", role: "member" });
+    expect(await cloud.checkPermissionOnResource(session, usage)).toBe(false);
+    state.members.set("org-a:alice", { id: "member-a", role: "restricted" });
+    state.grants.set("org-a:alice:mail_server:*", { permissions: ["admin"] });
+    expect(await cloud.checkPermissionOnResource(session, senders)).toBe(false);
+    state.grants.set("org-a:alice:billing:*", { permissions: ["read"] });
+    expect(await cloud.checkPermissionOnResource(session, usage)).toBe(true);
+    expect(await cloud.checkPermissionOnResource(session, senders)).toBe(false);
+    state.grants.set("org-a:alice:billing:*", { permissions: ["admin"] });
+    expect(await cloud.checkPermissionOnResource(session, senders)).toBe(true);
+    expect(await cloud.checkPermissionOnResource({ ...session, tokenScope: { tokenId: "scoped" } }, senders)).toBe(false);
+  });
+
   it("explains a verified workspace selection but masks denials outside the session's scope", async () => {
     const hidden = { code: "NOT_FOUND", statusCode: 404 };
     const session = await auth.resolveScope({ ...alice, sessionKind: "cookie" }, "org-a");

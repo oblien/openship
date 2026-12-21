@@ -184,6 +184,7 @@
       "receiving": "Dirige el correo entrante a tus buzones.",
       "signing": "Un registro TXT o CNAME que autentica el correo saliente."
     },
+    "mailboxOwnerHint": "El propietario del espacio de trabajo puede activar los buzones. Puedes enviar correos por la API sin un buzón.",
     "setupAccessTitle": "Pide al propietario del espacio de trabajo que configure el correo",
     "setupAccessDescription": "Tu plan incluye correo. El propietario puede conectar un dominio de envío, crear claves de API y activar buzones.",
     "domainSetupHint": "Introduce el dominio desde el que quieres enviar correo. Verificarás su propiedad con un registro TXT en tu proveedor de DNS.",

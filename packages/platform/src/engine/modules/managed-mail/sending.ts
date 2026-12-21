@@ -359,10 +359,11 @@ async function senderAssignments(org: string) {
   return new Map(bindings.map(row => [row.providerId, row.serviceId]));
 }
 
-export async function listMailApiKeys(owner: SendingOwner) {
+export async function listMailApiKeys(owner: SendingOwner, issuerId: string | undefined) {
   const assigned = await senderAssignments(owner.org);
   const [keys, legacy] = await Promise.all([
-    repos.personalAccessToken.listMailSendKeys(owner.org), customerProviderKeys(owner, assigned),
+    repos.personalAccessToken.listMailSendKeys(owner.org, issuerId),
+    issuerId === undefined ? customerProviderKeys(owner, assigned) : [],
   ]);
   const scoped = keys.filter(key => (assigned.get(key.domainId) ?? null) === (owner.serviceId ?? null));
   return { data: [...scoped, ...legacy.map(({ id, domainId, name, prefix, createdAt, lastUsedAt }) => ({
@@ -370,13 +371,13 @@ export async function listMailApiKeys(owner: SendingOwner) {
   }))] };
 }
 
-export async function revokeMailApiKey(owner: SendingOwner, id: string) {
+export async function revokeMailApiKey(owner: SendingOwner, id: string, issuerId: string | undefined) {
   if (id.startsWith("pat_")) {
-    const key = (await repos.personalAccessToken.listMailSendKeys(owner.org)).find(item => item.id === id);
+    const key = (await repos.personalAccessToken.listMailSendKeys(owner.org, issuerId)).find(item => item.id === id);
     if (key) assertOwner(owner, (await repos.managedMail.senderById(owner.org, key.domainId))?.serviceId);
-    if (key && await repos.personalAccessToken.revokeMailSendKeys(owner.org, { id }))
+    if (key && await repos.personalAccessToken.revokeMailSendKeys(owner.org, { id }, issuerId))
       return { revoked: true };
-  } else if ((await customerProviderKeys(owner, await senderAssignments(owner.org))).some(key => key.id === id)) {
+  } else if (issuerId === undefined && (await customerProviderKeys(owner, await senderAssignments(owner.org))).some(key => key.id === id)) {
     await getOblienClient().mail.keys.revoke(owner.namespace, id);
     return { revoked: true };
   }
