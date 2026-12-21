@@ -8,6 +8,7 @@ import {
   resolveStandard,
   type AppLocale,
 } from "@repo/core";
+import { mailTierPrice } from "@repo/core/managed-mail";
 import { BillingPlansSchema, parseInput, type BillingPlans } from "@repo/contracts";
 import type { Copy } from "@/i18n/copy";
 
@@ -120,6 +121,17 @@ export function priceParts(plan: CloudPlan, interval: "monthly" | "annual" = "mo
     per: price !== null && price > 0 ? (interval === "annual" ? UI.perYear : UI.perMonth) : null,
   };
 }
+
+export function mailFrom(
+  mail: MailPricing | undefined,
+  product: "sending" | "mailboxes",
+): string | null {
+  const prices = mail?.tiers
+    .filter((tier) => tier.checkoutPlan)
+    .map((tier) => mailTierPrice(tier, product));
+  return prices?.length ? money(Math.min(...prices)) : null;
+}
+
 export function cloudFrom(pricing: CloudPricing): string | null {
   const plan = startingCloudPlan(pricing);
   return plan ? money(plan.price.monthly) : null;
@@ -137,12 +149,6 @@ export function startingCloudPlan(
     null,
   );
 }
-export function paidLadder(pricing: CloudPricing): string {
-  return pricing.tiers
-    .map((plan) => `${plan.name} at ${money(plan.price.monthly)}${UI.perMonth}`)
-    .join(", ");
-}
-
 /** "Save N%" for the Yearly toggle, from the live plan prices. "Save up to N%"
  * when plans save different amounts; null when no plan is cheaper yearly. */
 export function annualSavingsBadge(pricing: CloudPricing, copy: Copy): string | null {

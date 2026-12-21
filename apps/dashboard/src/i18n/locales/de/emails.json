@@ -184,6 +184,9 @@
       "receiving": "Leitet eingehende E-Mails an deine Postfächer.",
       "signing": "Ein TXT- oder CNAME-Eintrag zur Authentifizierung ausgehender E-Mails."
     },
+    "mailboxOwnerHint": "Der Inhaber des Arbeitsbereichs kann Postfächer aktivieren. Du kannst E-Mails über die API auch ohne Postfach senden.",
+    "setupAccessTitle": "Bitte den Workspace-Inhaber, E-Mail einzurichten",
+    "setupAccessDescription": "Dein Tarif umfasst E-Mail. Der Inhaber des Workspace kann eine Absenderdomain verbinden, API-Schlüssel erstellen und Postfächer aktivieren.",
     "domainSetupHint": "Gib die Domain ein, von der du E-Mails senden möchtest. Bestätige die Inhaberschaft anschließend mit einem TXT-Eintrag bei deinem DNS-Anbieter.",
     "manageSending": "Versand verwalten",
     "mailboxSetupHint": "Aktiviere deine Postfächer, um E-Mails auf deiner Domain zu empfangen.",

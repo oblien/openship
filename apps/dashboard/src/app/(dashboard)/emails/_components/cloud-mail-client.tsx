@@ -21,6 +21,7 @@ import DropdownMenu from "@/components/ui/DropdownMenu";
 import { PageContainer } from "@/components/ui/PageContainer";
 import { Button } from "@/components/ui/button";
 import { useCheckoutNavigation } from "@/components/billing/useCheckoutNavigation";
+import { UnavailablePanel } from "@/app/(dashboard)/billing/_components/BillingUnavailable";
 import { useI18n } from "@/components/i18n-provider";
 import { MailAdminPanel } from "./admin/admin-panel";
 import { changeMailPlanHref, emailPlansHref, parseMailProduct } from "@repo/core/managed-mail";
@@ -228,6 +229,9 @@ function CloudMailService({ organizationId, instanceHref }: {
   }
   const senderPlan = selectedSending || !!data?.plan && !data.mailboxPlan && (data.product === "sending" || (!data.product && data.mailboxPlan === null));
   const connecting = requestedView === "connect";
+  const canManageBilling = data?.canManageMailBilling !== false;
+  const setupRestricted = !service && !!data && (data.canManageSenders === false ||
+    (dedicatedSetup && !canManageBilling)) && !!(data.plan || data.sendingConfigured || pendingReservedPlan);
   const sending = !service && (
     (senderPlan && requestedView !== "dedicated") ||
     (!data?.plan && data?.sendingConfigured && requestedView === "sending")
@@ -371,7 +375,7 @@ function CloudMailService({ organizationId, instanceHref }: {
             {connecting ? t.emailsAdmin.shared.cancel : copy.plans}
           </Link></Button>
         )}
-        {data && !connecting && !access && !dedicatedSetup && (
+        {data && !connecting && !access && !dedicatedSetup && !setupRestricted && (
           <div className="flex flex-wrap items-center gap-2">
             {webmail && (
               <Button asChild>
@@ -387,15 +391,15 @@ function CloudMailService({ organizationId, instanceHref }: {
                 <Link href={projectEnvironmentHref(webmailProject, "overview")}>{copy.manageMailApp}</Link>
               </Button>
             )}
-            {mailboxView && !subscriptionTarget && displayedPlan === "included" && !data.billingUnavailable && (
+            {canManageBilling && mailboxView && !subscriptionTarget && displayedPlan === "included" && !data.billingUnavailable && (
               <Button asChild variant="secondary"><Link href={emailPlansHref(null, organizationId, "mailboxes")}>{copy.moreMailboxesDomains}</Link></Button>
             )}
-            {subscriptionTarget && (
+            {canManageBilling && subscriptionTarget && (
               <Button asChild variant="secondary">
                 <Link href={changeMailPlanHref(subscriptionTarget, organizationId)}>{t.billing.workspaces.changePlan}</Link>
               </Button>
             )}
-            {data.pendingPlan && (
+            {canManageBilling && data.pendingPlan && (
               <Button asChild variant="secondary">
                 <Link href={billingHref}>{copy.resumeCheckout}</Link>
               </Button>
@@ -409,12 +413,12 @@ function CloudMailService({ organizationId, instanceHref }: {
                   icon: <Icon name="mail" />,
                   onClick: () => go(backHref),
                 }] : []),
-                {
+                ...(canManageBilling ? [{
                   id: "plans",
                   label: copy.plans,
                   icon: <Icon name="credit-card" />,
                   onClick: () => go(billingHref),
-                },
+                }] : []),
                 {
                   id: "connect",
                   label: copy.connectAction,
@@ -455,6 +459,8 @@ function CloudMailService({ organizationId, instanceHref }: {
       )}
       {connecting ? (
         <ExistingMailConnection />
+      ) : setupRestricted ? (
+        <UnavailablePanel title={copy.setupAccessTitle} description={copy.setupAccessDescription} />
       ) : dedicatedSetup && data && !pendingReservedPlan ? (
         <section className="space-y-4 rounded-2xl bg-card p-5">
           <h2 className="font-medium">{copy.dedicatedTitle}</h2>
@@ -470,6 +476,7 @@ function CloudMailService({ organizationId, instanceHref }: {
               ? <Button asChild variant="secondary"><Link href={serviceHref()}>{copy.plans}</Link></Button>
               : existingMailHost
               ? <MailRedirect href={serviceHref(existingMailHost.id) + "&tab=mailboxes"} label={copy.openDashboard} />
+              : !canManageBilling ? <MailWelcomeCard title={copy.hostingTitle} description={copy.mailboxOwnerHint} />
               : <MailWelcomeCard title={copy.inboxOfferTitle} description={copy.inboxOfferDescription}>
                   <Button asChild className="mt-6">
                     <Link href={emailPlansHref(null, organizationId, "mailboxes")}>

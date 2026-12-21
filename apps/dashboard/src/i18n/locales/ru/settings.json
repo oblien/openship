@@ -195,7 +195,6 @@
     "connectPrompt": "Подключите свой аккаунт GitHub для деплоя репозиториев",
     "checkingConnection": "Проверка подключения…",
     "addAccount": "Добавить аккаунт",
-    "installApp": "Установить GitHub App",
     "manageOnGithub": "Управление на GitHub",
     "disconnect": "Отключить",
     "disconnectTitle": "Отключить {label}",

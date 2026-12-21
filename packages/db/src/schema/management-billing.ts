@@ -24,6 +24,7 @@ export const managementBilling = pgTable("management_billing", {
     plan?: "basic" | "priority";
     servers: number;
     baseIncluded: boolean;
+    interval?: "monthly" | "annual";
     priceCents: number;
     periodEnd: string;
     cancelAtPeriodEnd: boolean;

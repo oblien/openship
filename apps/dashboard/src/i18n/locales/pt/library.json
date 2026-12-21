@@ -59,7 +59,9 @@
     "installationPicker": {
       "title": "Escolher acesso ao GitHub",
       "description": "Selecione uma instalação existente da App para este espaço de trabalho.",
-      "sharedHint": "As suas outras ligações do OpenShip serão mantidas.",
+      "allRepositories": "Todos os repositórios",
+      "selectedRepositories": "Repositórios selecionados",
+      "sharedHint": "Este espaço de trabalho poderá usar todos os repositórios autorizados para esta instalação. Confira as permissões no GitHub antes de conectar.",
       "connect": "Usar esta conta",
       "connected": "Já ligada",
       "installAnother": "Instalar noutra conta do GitHub",
@@ -146,9 +148,9 @@
       "stars": "Estrelas"
     },
     "addAccount": "Adicionar conta do {provider}",
-    "installTitle": "Instalar o GitHub App",
-    "installDesc": "Instale o GitHub App na sua conta ou organização para conceder acesso aos seus repositórios.",
-    "installButton": "Instalar o GitHub App",
+    "installTitle": "Nenhum repositório visível neste espaço de trabalho",
+    "installDesc": "Conecte uma instalação existente do GitHub App ou instale o aplicativo. Se já estiver conectado, peça ao proprietário que conceda acesso ao repositório nas configurações da equipe.",
+    "installButton": "Conectar GitHub App",
     "noMatching": "Nenhum repositório correspondente",
     "noRepos": "Nenhum repositório encontrado",
     "noMatchingDesc": "Tente um termo de busca diferente ou ajuste seus filtros",

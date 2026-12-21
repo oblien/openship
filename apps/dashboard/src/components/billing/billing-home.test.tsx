@@ -6,6 +6,7 @@ import { PRICING } from "@repo/core";
 import type { BillingPendingCheckout, ManagementState, ServerDetail } from "@repo/contracts";
 import { I18nProvider } from "@/components/i18n-provider";
 import { baseDictionary } from "@/i18n";
+import { ApiError } from "@/lib/api/client";
 import { BillingHome } from "./BillingHome";
 
 const h = vi.hoisted(() => ({
@@ -101,6 +102,16 @@ afterEach(async () => {
   await act(async () => root.unmount());
   host.remove();
   vi.unstubAllGlobals();
+});
+
+it("explains a workspace billing denial without offering retries or purchases", async () => {
+  const denied = new ApiError(403, "Forbidden", { code: "BILLING_ACCESS_REQUIRED" });
+  h.management.mockRejectedValue(denied);
+  h.checkouts.mockRejectedValue(denied);
+  await render();
+  expect(host.textContent).toContain(baseDictionary.billing.unavailable.forbidden.title);
+  expect(host.textContent).not.toContain(baseDictionary.billing.plansRoute.tryAgain);
+  expect(host.textContent).not.toContain(baseDictionary.billing.hub.addPlan);
 });
 
 it("shows one card per Cloud space, a saved Manage subscription and an Add plan card", async () => {

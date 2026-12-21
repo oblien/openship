@@ -1,7 +1,7 @@
 "use client";
 import { useCopy } from "@/i18n/use-copy";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "@/i18n/Link";
 import { usePathname } from "next/navigation";
 import { CLOUD_DASHBOARD_URL } from "@repo/core";
@@ -67,13 +67,11 @@ function Chevron({ open }: { open: boolean }) {
 /** Dropdown inside the pill. Opens on hover with a mouse, on click or Enter otherwise. */
 function NavDropdown({
   group,
-  dark,
   open,
   onOpen,
   onClose,
 }: {
   group: NavGroup;
-  dark: boolean;
   open: boolean;
   onOpen: () => void;
   onClose: () => void;
@@ -103,12 +101,10 @@ function NavDropdown({
     >
       <button
         type="button"
+        aria-current={active || undefined}
         aria-expanded={open}
         onClick={(e) => (canHover() && e.detail > 0 ? onOpen() : open ? onClose() : onOpen())}
-        className={`nav-pill-item flex items-center gap-1 rounded-full py-2 pl-3 pr-2.5 text-[14px] font-medium transition-all ${
-          active || open ? "bg-[var(--th-sf-04)]" : ""
-        }`}
-        style={{ color: dark ? "rgba(255,255,255,.55)" : "var(--th-text-secondary)" }}
+        className="nav-pill-item flex items-center gap-1 rounded-full py-2 pl-3 pr-2.5 text-[14px] font-medium transition-colors"
       >
         {copy(group.label)}
         <Chevron open={open} />
@@ -145,7 +141,11 @@ export function Navbar() {
   const locale = useLocale();
 
   const pathname = withoutLocale(usePathname());
-  const [dark, setDark] = useState(false);
+  const brand = useRef<HTMLAnchorElement>(null);
+  const actions = useRef<HTMLDivElement>(null);
+  const [brandDark, setBrandDark] = useState(false);
+  const [actionsDark, setActionsDark] = useState(false);
+  const dark = brandDark && actionsDark;
   const [mobileOpen, setMobileOpen] = useState(false);
   const [openGroup, setOpenGroup] = useState<string | null>(null);
   const [stars, setStars] = useState<number | null>(null);
@@ -176,18 +176,23 @@ export function Navbar() {
     return () => controller.abort();
   }, []);
 
-  const handleScroll = useCallback(() => {
-    const navBottom = 80;
-    const darkEls = document.querySelectorAll('[data-section="dark"]');
-    let inDark = false;
-    darkEls.forEach((el) => {
-      const rect = el.getBoundingClientRect();
-      if (rect.top <= navBottom && rect.bottom > 0) inDark = true;
-    });
-    setDark(inDark);
-  }, []);
-
   useEffect(() => {
+    // A featured card can pass under just one side of the header.
+    function handleScroll() {
+      const sections = Array.from(document.querySelectorAll('[data-section="dark"]'), (el) =>
+        el.getBoundingClientRect(),
+      );
+      function overDarkSection(element: HTMLElement | null) {
+        if (!element || !sections.length) return false;
+        const rect = element.getBoundingClientRect();
+        const x = rect.left + rect.width / 2;
+        const y = rect.top + rect.height / 2;
+        return sections.some((s) => s.left <= x && s.right > x && s.top <= y && s.bottom > y);
+      }
+      setBrandDark(overDarkSection(brand.current));
+      setActionsDark(overDarkSection(actions.current));
+    }
+
     window.addEventListener("scroll", handleScroll, { passive: true });
     window.addEventListener("resize", handleScroll);
     handleScroll();
@@ -195,21 +200,19 @@ export function Navbar() {
       window.removeEventListener("scroll", handleScroll);
       window.removeEventListener("resize", handleScroll);
     };
-  }, [handleScroll]);
-
-  const linkColor = dark ? "rgba(255,255,255,.55)" : "var(--th-text-secondary)";
+  }, [pathname]);
 
   const header = (
     <header className="site-header fixed top-0 z-50 w-full" data-dark={dark}>
       <div className="site-container site-nav-bar">
         {/* ── Logo ────────────────────────────────────────────── */}
-        <Link href="/" className="relative z-10 flex items-center gap-2.5">
+        <Link href="/" ref={brand} className="relative z-10 flex items-center gap-2.5">
           <div
             className="h-[30px] w-[30px] shrink-0 rounded-full"
             style={{
               borderWidth: "2.5px",
               borderStyle: "solid",
-              borderColor: dark ? "rgba(255,255,255,.9)" : "var(--th-text-heading)",
+              borderColor: brandDark ? "rgba(255,255,255,.9)" : "var(--th-text-heading)",
               transition: "border-color .3s",
             }}
             aria-hidden="true"
@@ -217,7 +220,7 @@ export function Navbar() {
           <span
             className="text-[16px] font-semibold tracking-[-0.01em]"
             style={{
-              color: dark ? "rgba(255,255,255,.95)" : "var(--th-text-heading)",
+              color: brandDark ? "rgba(255,255,255,.95)" : "var(--th-text-heading)",
               transition: "color .3s",
             }}
           >
@@ -228,20 +231,13 @@ export function Navbar() {
         {/* ── Center pill nav (same shape; links grouped into two dropdowns) ── */}
         <nav
           aria-label={copy("Main navigation")}
-          className="hidden items-center gap-0.5 rounded-full border px-1.5 py-1.5 backdrop-blur-xl xl:flex"
-          style={{
-            background: dark ? "rgba(255,255,255,.08)" : "rgba(255,255,255,.72)",
-            borderColor: dark ? "transparent" : "rgba(0,0,0,.04)",
-            boxShadow: dark ? "none" : "0 2px 8px rgba(0,0,0,.04)",
-            transition: "background .3s, border-color .3s, box-shadow .3s",
-          }}
+          className="nav-pill hidden items-center gap-0.5 rounded-full border px-1.5 py-1.5 backdrop-blur-xl xl:flex"
         >
           {NAV.map((entry) =>
             isGroup(entry) ? (
               <NavDropdown
                 key={entry.label}
                 group={entry}
-                dark={dark}
                 open={openGroup === entry.label}
                 onOpen={() => setOpenGroup(entry.label)}
                 onClose={() => setOpenGroup((g) => (g === entry.label ? null : g))}
@@ -255,8 +251,7 @@ export function Navbar() {
                     ? "page"
                     : undefined
                 }
-                className="nav-pill-item rounded-full px-3 py-2 text-[14px] font-medium transition-all aria-[current=page]:bg-[var(--th-sf-04)]"
-                style={{ color: linkColor }}
+                className="nav-pill-item rounded-full px-3 py-2 text-[14px] font-medium transition-colors"
               >
                 {copy(entry.label)}
               </Link>
@@ -268,8 +263,7 @@ export function Navbar() {
             rel="noopener noreferrer"
             aria-label={copy(githubDescription)}
             title={copy(githubDescription)}
-            className="nav-pill-item flex items-center gap-1.5 rounded-full px-3 py-2 text-[14px] font-medium transition-all"
-            style={{ color: linkColor }}
+            className="nav-pill-item flex items-center gap-1.5 rounded-full px-3 py-2 text-[14px] font-medium transition-colors"
           >
             <svg className="h-4 w-4" fill="currentColor" viewBox="0 0 24 24">
               <path d={GITHUB_PATH} />
@@ -281,15 +275,16 @@ export function Navbar() {
 
         {/* ── Download link + Cloud destination ── */}
         <div
+          ref={actions}
           className={`relative flex items-center justify-end gap-3 ${mobileOpen ? "z-50" : "z-10"}`}
         >
           <div className="xl:hidden">
-            <LanguageSwitcher dark={dark && !mobileOpen} />
+            <LanguageSwitcher dark={actionsDark && !mobileOpen} />
           </div>
           <Link
             href="/download"
             className="hidden rounded-full px-5 py-2 text-[14px] font-medium transition-colors sm:inline-block"
-            style={{ color: linkColor }}
+            style={{ color: actionsDark ? "rgba(255,255,255,.8)" : "var(--th-text-strong)" }}
           >
             {copy("Download")}
           </Link>
@@ -297,8 +292,8 @@ export function Navbar() {
             href={CLOUD_HREF}
             className="hidden rounded-full px-5 py-2 text-[14px] font-medium transition-all sm:inline-block"
             style={{
-              background: dark ? "#fff" : "var(--th-btn-bg)",
-              color: dark ? "#000" : "var(--th-btn-text)",
+              background: actionsDark ? "#fff" : "var(--th-btn-bg)",
+              color: actionsDark ? "#000" : "var(--th-btn-text)",
             }}
           >
             {copy("Open Cloud")}
@@ -309,7 +304,7 @@ export function Navbar() {
             onClick={() => setMobileOpen((v) => !v)}
             className="relative z-10 flex h-10 w-10 items-center justify-center rounded-full xl:hidden"
             style={{
-              background: dark && !mobileOpen ? "rgba(255,255,255,.10)" : "var(--th-sf-04)",
+              background: actionsDark && !mobileOpen ? "rgba(255,255,255,.10)" : "var(--th-sf-04)",
             }}
             aria-label={mobileOpen ? copy("Close menu") : copy("Open menu")}
             aria-expanded={mobileOpen}
@@ -318,7 +313,7 @@ export function Navbar() {
               className="h-5 w-5"
               fill="none"
               viewBox="0 0 24 24"
-              stroke={dark && !mobileOpen ? "#fff" : "var(--th-text-heading)"}
+              stroke={actionsDark && !mobileOpen ? "#fff" : "var(--th-text-heading)"}
               strokeWidth={2}
             >
               {mobileOpen ? (

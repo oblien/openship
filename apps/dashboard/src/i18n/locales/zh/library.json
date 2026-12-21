@@ -59,7 +59,9 @@
     "installationPicker": {
       "title": "选择 GitHub 访问权限",
       "description": "为此工作区选择现有的 App 安装。",
-      "sharedHint": "在此使用不会更改其他 OpenShip 连接。",
+      "allRepositories": "所有仓库",
+      "selectedRepositories": "选定的仓库",
+      "sharedHint": "此工作区可以使用授权给该安装实例的所有仓库。连接前请在 GitHub 上确认仓库访问权限。",
       "connect": "使用此账户",
       "connected": "已连接",
       "installAnother": "在其他 GitHub 账户上安装",
@@ -146,9 +148,9 @@
       "stars": "星标"
     },
     "addAccount": "添加 {provider} 账户",
-    "installTitle": "安装 GitHub App",
-    "installDesc": "在你的账户或组织上安装 GitHub App，以授予对你仓库的访问权限。",
-    "installButton": "安装 GitHub App",
+    "installTitle": "此工作区中没有可见的仓库",
+    "installDesc": "请连接已安装的 GitHub App 或安装该应用。如果已连接，请让工作区所有者在团队设置中授予你相应仓库的访问权限。",
+    "installButton": "连接 GitHub App",
     "noMatching": "没有匹配的仓库",
     "noRepos": "未找到仓库",
     "noMatchingDesc": "请尝试其他搜索词或调整筛选条件",

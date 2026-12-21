@@ -27,7 +27,6 @@ export function PlanCard({
   amount,
   per,
   billingNote,
-  comparison,
   href,
   cta,
   popular,
@@ -36,11 +35,10 @@ export function PlanCard({
   children,
 }: {
   name: string;
-  description: string;
+  description?: string;
   amount: string;
   per?: string | null;
   billingNote: ReactNode;
-  comparison?: ReactNode;
   href: string;
   cta: string;
   popular?: boolean;
@@ -53,25 +51,25 @@ export function PlanCard({
   return (
     <article
       className={`pp-plan${popular ? " pp-plan--highlight" : ""}`}
+      data-section={popular ? "dark" : undefined}
       aria-label={copy("{value0} plan", { value0: String(name) })}
     >
       <div className="pp-plan-heading">
         <h3 className="pp-plan-name">{copy(name)}</h3>
         {popular && <span className="pp-plan-ribbon">{copy(UI.mostPopular)}</span>}
       </div>
-      <p className="pp-plan-lead">{copy(description)}</p>
+      {description && <p className="pp-plan-lead">{copy(description)}</p>}
       <div className="pp-plan-price-block">
         <div className="pp-plan-price">
           <span className="pp-plan-charge">
             <bdi className="pp-plan-amt">{copy(amount)}</bdi>
             {per && <span className="pp-plan-per">{copy(per)}</span>}
           </span>
-          {comparison}
         </div>
         <p className="pp-plan-billing">{copy(billingNote)}</p>
       </div>
       <Link href={href} className="pp-plan-cta">
-        {copy(cta)} <Icon name="arrow-right" size={16} aria-hidden="true" className="shrink-0 rtl:rotate-180" />
+        {copy(cta)} <Icon name="arrow-right" size={16} aria-hidden="true" className="shrink-0" />
       </Link>
       <div className="pp-plan-details">{children}</div>
       <ul className="pp-plan-support">

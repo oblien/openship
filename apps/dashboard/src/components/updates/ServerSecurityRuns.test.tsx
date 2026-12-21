@@ -28,7 +28,8 @@ vi.mock("@/lib/auth-client", () => ({
   }),
 }));
 vi.mock("@/components/i18n-provider", () => ({ useI18n: () => ({ t: baseDictionary }) }));
-vi.mock("@/lib/api/client", () => ({
+vi.mock("@/lib/api/client", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/api/client")>(),
   getApiRequestScopeVersion: () => h.version,
   getActiveOrganizationId: () => h.scope,
   subscribeActiveOrganization: () => () => {},

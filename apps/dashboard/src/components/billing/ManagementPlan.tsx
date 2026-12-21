@@ -3,6 +3,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import type { BillingOperations, ManagementPlanId } from "@repo/contracts";
+import { managementIncludedServers } from "@repo/core";
 import { Icon } from "@repo/ui/icons";
 import { preservedCheckoutMode } from "@/lib/checkout-navigation";
 import { useCheckoutNavigation } from "./useCheckoutNavigation";
@@ -13,6 +14,7 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Tabs } from "@/components/ui/Tabs";
 import { interpolate, useI18n } from "@/components/i18n-provider";
+import { BillingIntervalPicker, annualSavingsLabel } from "./BillingIntervalPicker";
 import { PlanChangeModal } from "./PlanChangeModal";
 import { ManagementServers } from "./ManagementServers";
 import { managementMoney as money } from "./management-presentation";
@@ -84,6 +86,7 @@ function ManagementPlanDetails({
       initialPlan={initialPlan}
       onBusyChange={onBusyChange}
       detailView
+      initialInterval={query.get("interval") === "annual" ? "annual" : "monthly"}
       detailTab={
         query.get("tab") === "overview"
           ? "overview"
@@ -104,6 +107,7 @@ function ManagementPlanDetails({
 export function ManagementPlan({
   resource,
   initialPlan,
+  initialInterval = "monthly",
   embedded = false,
   onBusyChange,
   detailView = false,
@@ -115,11 +119,12 @@ export function ManagementPlan({
   onDetailTabChange?: (tab: "overview" | "payment") => void;
   resource: ManagementPlanResource;
   initialPlan?: ManagementPlanId;
+  initialInterval?: "monthly" | "annual";
   embedded?: boolean;
   onBusyChange?: (busy: boolean) => void;
 }) {
   const { data, error, loading, refreshing, refresh } = resource;
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const copy = t.billing.managementPlans;
   const supportChoiceId = useId();
   const serverCountId = useId();
@@ -128,8 +133,18 @@ export function ManagementPlan({
     onBusyChange?.(action.busy);
     return () => onBusyChange?.(false);
   }, [action.busy, onBusyChange]);
+  const [selectedInterval, setSelectedInterval] = useState(initialInterval);
   const [selectedPlan, setSelectedPlan] = useState<ManagementPlanId | null>(initialPlan ?? null);
-  const [servers, setServers] = useState<number | null>(null);
+  const [serverInput, setServerInput] = useState<{ plan: ManagementPlanId; count: number } | null>(null);
+  const servers = serverInput?.count ?? null;
+  const savedPlan = data?.subscription?.plan ?? "basic";
+  const savedServers = data?.subscription?.servers ?? 0;
+  const savedPlanMinimum = data ? managementIncludedServers(data.pricing, savedPlan) : 0;
+  const minimumAddition = Math.max(
+    1,
+    savedPlanMinimum - savedServers,
+    (data?.connectedServers ?? 0) - savedServers,
+  );
   const [quote, setQuote] = useState<Quote | null>(null);
   const [cancel, setCancel] = useState(false);
   const [editing, setEditing] = useState<"plan" | "servers" | null>(null);
@@ -170,7 +185,7 @@ export function ManagementPlan({
     if (
       servers === null ||
       !Number.isInteger(servers) ||
-      servers <= saved.servers ||
+      servers < saved.servers + minimumAddition ||
       servers > data.pricing.maxServers ||
       data.pendingCheckout ||
       data.change
@@ -188,11 +203,14 @@ export function ManagementPlan({
           const result = await managementApi.purchase({
             servers,
             plan: saved.plan ?? "basic",
+            ...(saved.interval === "annual" && { interval: saved.interval }),
             idempotencyKey: requestKey,
           });
           if (
             result.kind !== "quote" ||
             !result.quoteId ||
+            (result.interval ?? "monthly") !== (saved.interval ?? "monthly") ||
+            (saved.interval === "annual" && !Number.isSafeInteger(result.priceCents)) ||
             !Number.isSafeInteger(result.monthlyCents) ||
             result.monthlyCents < 0 ||
             result.amountDueNow === null ||
@@ -222,13 +240,19 @@ export function ManagementPlan({
     data?.subscription?.plan,
     data?.subscription?.servers,
     data?.subscription?.priceCents,
+    data?.subscription?.interval,
     data?.cloudIncluded,
     data?.pricing.version,
+    data?.pricing.annual?.basicCents,
+    data?.pricing.annual?.priorityCents,
+    data?.pricing.annual?.extraServerCents,
     data?.pricing.maxServers,
     data?.pricing.monthlyCents,
     data?.pricing.priorityMonthlyCents,
     data?.pricing.extraServerMonthlyCents,
     data?.pricing.includedServers,
+    data?.pricing.priorityIncludedServers,
+    minimumAddition,
     data?.pendingCheckout,
     data?.change,
   ]);
@@ -238,33 +262,52 @@ export function ManagementPlan({
   if (loading || !data)
     return <ManagementPlanStatus pending={loading || refreshing} error={error} onRetry={refresh} />;
   const showingDetails = detailView && Boolean(data.subscription || data.pendingCheckout);
-  const count =
-    servers ??
-    Math.max(data.pricing.includedServers, data.subscription?.servers ?? data.connectedServers);
-  const plan = selectedPlan ?? data.subscription?.plan ?? "basic";
-  const planPrice = (id: ManagementPlanId) =>
-    (id === "priority"
-      ? (data.pricing.priorityMonthlyCents ?? data.pricing.monthlyCents)
-      : data.pricing.monthlyCents) -
-    (data.cloudIncluded ? data.pricing.monthlyCents : 0) +
-    Math.max(0, count - data.pricing.includedServers) * data.pricing.extraServerMonthlyCents;
-  const planAvailable = plan !== "priority" || !!data.pricing.priorityMonthlyCents;
+  const plan = selectedPlan ?? savedPlan;
+  const included = (id: ManagementPlanId) => managementIncludedServers(data.pricing, id);
+  const minimum = (id: ManagementPlanId) => Math.max(included(id), data.connectedServers);
+  // Carry over reserved extra slots, but don't bill for unused included slots on a downgrade.
+  const reserved = servers ?? (savedServers > savedPlanMinimum ? savedServers : 0);
+  const planCount = (id: ManagementPlanId) => Math.max(minimum(id), reserved);
+  // Preserve the typed count when switching back from a plan with a higher minimum.
+  const count = serverInput?.plan === plan ? serverInput.count : planCount(plan);
+  const minimumServers = minimum(plan);
+  const current = data.subscription && data.subscription.status !== "canceled";
+  const interval = data.pendingInterval ?? (current ? data.subscription?.interval ?? "monthly" : selectedInterval);
+  const yearly = interval === "annual";
+  const annual = data.pricing.annual;
+  const basicPrice = yearly ? annual?.basicCents : data.pricing.monthlyCents;
+  const priorityPrice = yearly ? annual?.priorityCents : data.pricing.priorityMonthlyCents;
+  const extraPrice = yearly ? annual?.extraServerCents : data.pricing.extraServerMonthlyCents;
+  const per = yearly ? t.billing.planChange.yearly : copy.perMonth;
+  const savedPer = data.subscription?.interval === "annual" ? t.billing.planChange.yearly : copy.perMonth;
+  const serverPriceHint = interpolate(yearly ? copy.annualExtraServers : copy.extraServers, {
+    included: String(included(plan)),
+    price: extraPrice == null ? "—" : money(extraPrice, locale),
+  });
+  const planPrice = (id: ManagementPlanId) => {
+    const base = id === "priority" ? priorityPrice : basicPrice;
+    if (base == null || basicPrice == null || extraPrice == null) return null;
+    return base - (data.cloudIncluded ? basicPrice : 0) + (planCount(id) - included(id)) * extraPrice;
+  };
+  const prices = { basic: planPrice("basic"), priority: planPrice("priority") };
+  const planAvailable = prices[plan] !== null;
   const validCount =
-    Number.isInteger(count) &&
-    count >= Math.max(data.pricing.includedServers, data.connectedServers) &&
-    count <= data.pricing.maxServers;
-  const monthly = planAvailable && validCount ? planPrice(plan) : null;
+    Number.isInteger(count) && count >= minimumServers && count <= data.pricing.maxServers;
+  const total = validCount ? prices[plan] : null;
+  const quoted = quote?.priceCents ?? quote?.monthlyCents;
+  const change = (quoted ?? total ?? 0) - (data.subscription?.priceCents ?? 0);
   const selectionDisabled = action.busy || data.pendingCheckout || !!data.change;
   const selectedMatches =
     !!data.subscription &&
     data.subscription.status !== "canceled" &&
     plan === (data.subscription.plan ?? "basic") &&
     count === data.subscription.servers &&
-    monthly === data.subscription.priceCents;
+    total === data.subscription.priceCents;
   const purchase = () =>
     run(
       () => managementApi.purchase({
         servers: count, plan, idempotencyKey: requestKey,
+        ...(yearly && { interval: "annual" }),
         ...(embedded && { returnMode: preservedCheckoutMode() }),
       }),
       (result) => {
@@ -289,7 +332,7 @@ export function ManagementPlan({
       {!showingDetails && (
         <>
           <p className="text-sm">
-            {money(data.subscription.priceCents)} / month ·{" "}
+            {money(data.subscription.priceCents)} {savedPer} ·{" "}
             {data.subscription.status.replaceAll("_", " ")}
           </p>
           {data.subscription.periodEnd && (
@@ -456,7 +499,7 @@ export function ManagementPlan({
             <p className="text-xs text-muted-foreground">{t.billing.pricing.currentPlan}</p>
             <p className="mt-1 font-medium">
               {copy[data.subscription!.plan ?? "basic"]} · {money(data.subscription!.priceCents)}{" "}
-              {copy.perMonth}
+              {savedPer}
             </p>
             <p className="mt-1 text-xs text-muted-foreground">
               {interpolate(t.billing.managementDetail.totalSlots, {
@@ -469,19 +512,18 @@ export function ManagementPlan({
               {t.billing.managementDetail.selectedPlan}
             </p>
             <p className="mt-1 font-medium">
-              {copy[plan]} · {monthly === null ? "—" : money(quote?.monthlyCents ?? monthly)}{" "}
-              {copy.perMonth}
+              {copy[plan]} · {total === null ? "—" : money(quoted ?? total)}{" "}
+              {per}
             </p>
             <p className="mt-1 text-xs text-muted-foreground">
               {interpolate(t.billing.managementDetail.totalSlots, { count: String(count) })}
             </p>
           </div>
-          {monthly !== null && (
+          {total !== null && current && (
             <p className="text-xs text-muted-foreground sm:col-span-2">
-              {t.billing.managementDetail.monthlyChange}:{" "}
-              {(quote?.monthlyCents ?? monthly) - data.subscription!.priceCents > 0 ? "+" : ""}
-              {money((quote?.monthlyCents ?? monthly) - data.subscription!.priceCents)}{" "}
-              {copy.perMonth}
+              {yearly ? t.billing.managementDetail.annualChange : t.billing.managementDetail.monthlyChange}:{" "}
+              {change > 0 ? "+" : ""}{money(change)}{" "}
+              {per}
             </p>
           )}
         </div>
@@ -489,6 +531,20 @@ export function ManagementPlan({
       {!planAvailable && (
         <p role="alert" className="text-sm text-warning">
           {t.billing.plansRoute.requestedPlanUnavailable}
+          {yearly && !annual && !current && !data.pendingCheckout && (
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={selectionDisabled}
+              onClick={() => {
+                setSelectedInterval("monthly");
+                setQuote(null);
+                setRequestKey(crypto.randomUUID());
+              }}
+            >
+              {t.billing.pricing.monthly}
+            </Button>
+          )}
         </p>
       )}
       {embedded && data.active && data.connectedServers >= data.serverLimit && (
@@ -501,6 +557,21 @@ export function ManagementPlan({
           className="@container/manage-plans mt-5 min-w-0 space-y-5 @min-[58rem]/management:mt-0 [@media(max-height:30rem)]:mt-5"
           aria-labelledby={`${supportChoiceId}-title`}
         >
+          {!current && annual && (
+            <BillingIntervalPicker
+              value={interval}
+              disabled={selectionDisabled}
+              annualBadge={annualSavingsLabel([
+                { price: { monthly: data.pricing.monthlyCents, annual: annual.basicCents } },
+                { price: { monthly: data.pricing.priorityMonthlyCents ?? null, annual: annual.priorityCents } },
+              ], t)}
+              onChange={(value) => {
+                setSelectedInterval(value);
+                setQuote(null);
+                setRequestKey(crypto.randomUUID());
+              }}
+            />
+          )}
           <div
             role="radiogroup"
             aria-label={copy.label}
@@ -546,14 +617,14 @@ export function ManagementPlan({
                 <span id={`${supportChoiceId}-${id}-details`} className="flex flex-1 flex-col">
                   <span className="flex flex-wrap items-baseline gap-x-2">
                     <span className="text-2xl font-medium tracking-tight tabular-nums">
-                      {money(planPrice(id))}
+                      {prices[id] == null ? "—" : money(prices[id])}
                     </span>
-                    <span className="text-sm text-muted-foreground">{copy.perMonth}</span>
+                    <span className="text-sm text-muted-foreground">{per}</span>
                   </span>
                   <span className="mt-1 text-xs text-muted-foreground">
-                    {data.cloudIncluded && id === "basic" && count === data.pricing.includedServers
+                    {data.cloudIncluded && id === "basic" && planCount(id) === included(id)
                       ? copy.cloudBasic
-                      : copy.billingNote}
+                      : yearly ? t.billing.pricing.billedAnnually : copy.billingNote}
                   </span>
                   <span className="mb-4 mt-2 min-h-10 text-sm leading-5 text-muted-foreground">
                     {id === "priority" ? copy.priorityDescription : copy.basicDescription}
@@ -561,7 +632,7 @@ export function ManagementPlan({
                   <span className="mb-5 space-y-2.5 text-sm text-muted-foreground">
                     <span className="flex items-start gap-2">
                       <Icon name="check" className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
-                      {interpolate(copy.serversIncluded, { count: String(count) })}
+                      {interpolate(copy.serversIncluded, { count: String(planCount(id)) })}
                     </span>
                     <span className="flex items-start gap-2">
                       <Icon name="check" className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
@@ -624,11 +695,8 @@ export function ManagementPlan({
               )}
               {data.cloudIncluded && (
                 <p className="text-sm text-muted-foreground">
-                  {interpolate(copy.cloudIncluded, {
-                    price: money(
-                      (data.pricing.priorityMonthlyCents ?? data.pricing.monthlyCents) -
-                        data.pricing.monthlyCents,
-                    ),
+                  {interpolate(yearly ? copy.annualCloudIncluded : copy.cloudIncluded, {
+                    price: priorityPrice == null || basicPrice == null ? "—" : money(priorityPrice - basicPrice),
                   })}
                 </p>
               )}
@@ -640,10 +708,7 @@ export function ManagementPlan({
                         {copy.serverCount}
                       </label>
                       <p id={`${serverCountId}-hint`} className="text-xs text-muted-foreground">
-                        {interpolate(copy.extraServers, {
-                          included: String(data.pricing.includedServers),
-                          price: money(data.pricing.extraServerMonthlyCents),
-                        })}
+                        {serverPriceHint}
                       </p>
                     </div>
                     <Input
@@ -652,12 +717,12 @@ export function ManagementPlan({
                       className="h-10 w-20 shrink-0 tabular-nums"
                       variant="filled"
                       type="number"
-                      min={Math.max(data.pricing.includedServers, data.connectedServers)}
+                      min={minimumServers}
                       max={data.pricing.maxServers}
                       value={count}
                       disabled={selectionDisabled}
                       onChange={(event) => {
-                        setServers(Number(event.target.value));
+                        setServerInput({ plan, count: Number(event.target.value) });
                         setQuote(null);
                         setRequestKey(crypto.randomUUID());
                       }}
@@ -668,7 +733,7 @@ export function ManagementPlan({
                   <div className="space-y-3 rounded-xl bg-muted/50 p-4">
                     <p className="font-medium">Review your change</p>
                     <p className="text-sm">
-                      {money(quote.monthlyCents)} / month · {money(quote.amountDueNow ?? 0)} due now
+                      {money(quote.priceCents ?? quote.monthlyCents)} {per} · {money(quote.amountDueNow ?? 0)} due now
                     </p>
                     <p className="text-sm text-muted-foreground">
                       Effective{" "}
@@ -707,18 +772,18 @@ export function ManagementPlan({
               style={{ backgroundImage: "linear-gradient(var(--card), var(--card))" }}
             >
               <div className="flex flex-wrap items-baseline justify-between gap-2">
-                <p className="text-xs text-muted-foreground">{copy.monthlyTotal}</p>
+                <p className="text-xs text-muted-foreground">{yearly ? t.billing.custom.yearlyTotal : copy.monthlyTotal}</p>
                 <p className="text-lg font-medium tabular-nums text-foreground">
-                  {monthly === null ? "—" : money(monthly)}
+                  {total === null ? "—" : money(total)}
                   <span className="ms-1 text-sm font-normal text-muted-foreground">
-                    {copy.perMonth}
+                    {per}
                   </span>
                 </p>
               </div>
               {!quote &&
                 !data.pendingCheckout &&
                 !data.change &&
-                (monthly === null || monthly > 0) && (
+                (total === null || total > 0) && (
                   <Button
                     className="w-full"
                     disabled={
@@ -728,9 +793,7 @@ export function ManagementPlan({
                       selectedMatches ||
                       (data.subscription?.status !== "canceled" &&
                         !!data.subscription?.cancelAtPeriodEnd) ||
-                      !Number.isInteger(count) ||
-                      count < Math.max(data.pricing.includedServers, data.connectedServers) ||
-                      count > data.pricing.maxServers
+                      !validCount
                     }
                     onClick={() => void purchase()}
                   >
@@ -780,8 +843,11 @@ export function ManagementPlan({
   const openEditor = (mode: "plan" | "servers" = "plan") => {
     if (blocked || !saved) return;
     const next = mode === "servers" && saved.status !== "canceled" ? "servers" : "plan";
-    setSelectedPlan(saved.plan ?? "basic");
-    setServers(next === "servers" ? saved.servers + 1 : saved.servers);
+    setSelectedPlan(savedPlan);
+    // A saved contract can predate the current plan's included allowance.
+    setServerInput(
+      next === "servers" ? { plan: savedPlan, count: saved.servers + minimumAddition } : null,
+    );
     setQuote(null);
     setSlotError(null);
     action.setError(null);
@@ -865,7 +931,7 @@ export function ManagementPlan({
               <div>
                 <p className="flex flex-wrap items-baseline gap-2">
                   <span className="text-xl font-medium">{money(saved.priceCents)}</span>
-                  <span className="text-xs text-muted-foreground">{copy.perMonth}</span>
+                  <span className="text-xs text-muted-foreground">{savedPer}</span>
                 </p>
                 {saved.periodEnd && (
                   <p className="mt-2 text-xs text-muted-foreground">
@@ -905,13 +971,15 @@ export function ManagementPlan({
           {editing === "servers" ? (
             <ManagementServerSlots
               data={data}
-              additional={(servers ?? saved.servers + 1) - saved.servers}
+              serverPriceHint={serverPriceHint}
+              minimumAddition={minimumAddition}
+              additional={count - saved.servers}
               quote={quote}
               checking={checkingSlots}
               busy={action.busy}
               error={slotError || action.error}
               onChange={(additional) => {
-                setServers(saved.servers + additional);
+                setServerInput({ plan: savedPlan, count: saved.servers + additional });
                 setQuote(null);
                 setSlotError(null);
                 action.setError(null);

@@ -264,7 +264,7 @@ export const pricingCatalogSchema = z
     annual: z.object({
       /** False hides every annual affordance; annual prices may stay null. */
       enabled: z.boolean(),
-      monthsFree: z.number().int().nonnegative(),
+      monthsFree: z.number().int().min(0).max(11),
     }),
     /** Actual build-machine requests, independent of namespace policy. */
     oblien: z.object({
@@ -284,6 +284,7 @@ export const pricingCatalogSchema = z
       monthlyCents: z.number().int().min(100),
       priorityMonthlyCents: z.number().int().min(100),
       includedServers: z.number().int().positive(),
+      priorityIncludedServers: z.number().int().positive(),
       extraServerMonthlyCents: z.number().int().min(100),
       maxServers: z.number().int().positive(),
       includedWithCloud: z.boolean(),
@@ -318,6 +319,14 @@ export const pricingCatalogSchema = z
 
     if (data.management.priorityMonthlyCents <= data.management.monthlyCents) {
       ctx.addIssue({ code: "custom", path: ["management", "priorityMonthlyCents"], message: "Priority must include the Basic price and an additional support fee" });
+    }
+    const { includedServers, priorityIncludedServers, maxServers } = data.management;
+    if (priorityIncludedServers < includedServers || priorityIncludedServers > maxServers) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["management", "priorityIncludedServers"],
+        message: "Priority must cover at least the Basic allowance and stay within the server limit",
+      });
     }
     const ids = new Set<string>();
     if (data.mail.plans.included.checkoutAvailable)
