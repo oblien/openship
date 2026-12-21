@@ -136,3 +136,4 @@ export * from "./oauth-provider";
 export { managedMailService, managedMailAccount, managedMailPack, managedMailSender, managedMailSubmission, managedMailHost, mailTenantAccess } from "./managed-mail";
 export * from "./compute-destination";
 export * from "./provider-billing";
+export { staticSite } from "./static-site";

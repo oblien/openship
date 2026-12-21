@@ -1,5 +1,39 @@
 # Openship Cloud release gate
 
+## Free static hosting
+
+This Cloud-only path publishes a snapshot to Pages. It does not allocate tenant compute
+or execute project code. Enabling it requires one dedicated operator VM, shared only
+for transferring static files. Leave the two publisher settings unset to keep it off.
+
+1. Apply migration `0270_static_site` before updating the API. The free hostname
+   quota and organization deletion checks read this table even when publishing is off.
+2. Use a dedicated namespace such as `os-static-publisher` under the OpenShip account
+   authorized for `opsh.io`. Configure a running VM with runtime API access enabled.
+   Keep the VM isolated from customer networks, builds, public ingress and credentials.
+   Check provider limits for Pages storage, routes and bandwidth and set usage alerts.
+3. In the Cloud API environment set `OBLIEN_STATIC_PUBLISHER_NAMESPACE` (prefix
+   `os-static-`) and `OBLIEN_STATIC_PUBLISHER_VM_ID`. The existing provider client
+   issues a five-minute namespace token. Set neither variable on the dashboard.
+4. With a verified owner on a free staging account, check that
+   `GET /api/projects/folder/site` reports `available`. Publish a small folder from
+   **Library → Folder**, fetch its HTTPS URL and a nested asset, replace it at the
+   same URL, then remove it and confirm the route disappears. Check the hostname
+   count returns to baseline and no compute operation or checkout was created.
+5. Monitor export failures and disk use. Each upload uses a separate directory under
+   `/tmp/openship-sites` that the API removes after export. Sweep abandoned directories
+   older than a day on this VM in case an API process exits during publication.
+
+Each organization has one slot, 25 MB of uncompressed files, up to 1,000 files and
+10 publish attempts per hour. The hostname also uses a free subdomain slot. A failed
+first export reserves its address until retry or removal. Disable abusive Pages at
+the provider. The publisher refuses to redeploy to a disabled site.
+
+To pause the feature, unset the publisher settings and restart the Cloud API.
+Existing snapshots remain public and their records are preserved. Restore the same
+namespace and VM to allow replacement or removal. Keep the records and provider
+resources together when moving the publisher.
+
 ## Current contract — monthly servers, 2026-10-04
 
 New v9 offers keep $5 / $20 / $39 / $99 retail prices and cover one managed

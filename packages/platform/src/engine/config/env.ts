@@ -391,6 +391,9 @@ const envSchema = z.object({
   OPENSHIP_SYSTEM_MAIL_API_KEY: z.string().min(1).optional(),
   OBLIEN_CLIENT_ID: z.string().optional(),
   OBLIEN_CLIENT_SECRET: z.string().optional(),
+  /** Existing operator-owned export VM, isolated from subscriber workspaces. */
+  OBLIEN_STATIC_PUBLISHER_VM_ID: z.string().trim().min(1).optional(),
+  OBLIEN_STATIC_PUBLISHER_NAMESPACE: z.string().trim().min(1).optional(),
   /** Control-plane endpoint. Override only for an Oblien staging installation. */
   OBLIEN_API_URL: z.url().optional(),
   OBLIEN_RUNTIME_URL: z.url().default("https://vm.oblien.com"),

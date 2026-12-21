@@ -1,0 +1,251 @@
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { randomBytes } from "node:crypto";
+import { Hono } from "hono";
+import { mkdtemp, readFile, rm, symlink, truncate, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import type { FolderSessionResult } from "@repo/contracts";
+import { archiveSourceDirectory } from "@repo/platform/source-files";
+import { gunzipSync } from "node:zlib";
+import { installFakeRunner, seedOwner, type SeededOwner } from "../jobs/_harness";
+import { projectRoutes } from "../../../src/modules/projects/project.routes";
+import { handleApiError } from "../../../src/middleware/error-handler";
+import { env } from "@repo/platform/engine/config/env";
+import { deleteFolderSession, getFolderSession } from "@repo/platform/engine/modules/projects/folder/session-store";
+import { getFreeSubdomainUsage, listFreeSubdomains } from "@repo/platform/engine/lib/plan-guard";
+import { OblienError } from "@repo/adapters";
+import { repos } from "@repo/db";
+import { STATIC_SITE_MAX_BYTES, type StaticSite } from "@repo/core";
+
+const h = vi.hoisted(() => ({
+  token: vi.fn(), get: vi.fn(), create: vi.fn(), deploy: vi.fn(), remove: vi.fn(),
+  upload: vi.fn(), mkdir: vi.fn(), cleanup: vi.fn(), vm: vi.fn(), access: vi.fn(),
+}));
+vi.mock("@repo/platform/engine/lib/oblien-client", () => ({
+  getOblienClient: () => ({ tokens: { create: h.token } }),
+}));
+vi.mock("@repo/adapters", async original => ({
+  ...(await original<typeof import("@repo/adapters")>()),
+  Oblien: class {
+    constructor(opts: { token: string }) { expect(opts.token).toBe("exporter-only"); }
+    pages = { get: h.get, create: h.create, deploy: h.deploy, delete: h.remove };
+    vms = { get: h.vm, apiAccess: { getToken: h.access } };
+  },
+  OblienRuntime: class {
+    constructor(opts: { token: string }) { expect(opts.token).toBe("runtime-only"); }
+    transfer = { upload: h.upload };
+    files = { mkdir: h.mkdir, delete: h.cleanup };
+  },
+}));
+
+installFakeRunner();
+const app = new Hono().onError(handleApiError).route("/api/projects", projectRoutes);
+const sessions: string[] = [];
+let owner: SeededOwner;
+const configuration = {
+  CLOUD_MODE: true, OBLIEN_CLIENT_ID: "test", OBLIEN_CLIENT_SECRET: "test",
+  OBLIEN_STATIC_PUBLISHER_VM_ID: "publisher", OBLIEN_STATIC_PUBLISHER_NAMESPACE: "os-static-publisher",
+};
+const initial = Object.fromEntries(Object.keys(configuration).map(key => [key, Reflect.get(env, key)]));
+
+beforeEach(async () => {
+  vi.resetAllMocks();
+  Object.assign(env, configuration);
+  owner = await seedOwner();
+  h.token.mockResolvedValue({ success: true, scope: "namespace", token: "exporter-only" });
+  h.access.mockResolvedValue({ success: true, token: "runtime-only" });
+  h.vm.mockResolvedValue({ id: "publisher", namespace: "os-static-publisher" });
+  h.mkdir.mockResolvedValue({ success: true });
+  h.upload.mockResolvedValue({ success: true, files_extracted: 1 });
+  h.cleanup.mockResolvedValue({ success: true });
+  h.get.mockRejectedValue(new OblienError("Absent", 404));
+  h.create.mockImplementation(({ slug, domain, path, namespace, vm_id }) => {
+    const page = { slug, domain, namespace, source_vm_id: vm_id, exported_path: path, status: "active" };
+    h.get.mockResolvedValue({ page });
+    return { success: true, page: { ...page, namespace: undefined } };
+  });
+  h.deploy.mockImplementation(async (slug, { path }) => {
+    const { page } = await h.get(slug);
+    const next = { ...page, exported_path: path };
+    h.get.mockResolvedValue({ page: next });
+    return { success: true, page: next };
+  });
+  h.remove.mockResolvedValue({ success: true });
+});
+
+afterEach(async () => {
+  Object.assign(env, initial);
+  for (const id of sessions.splice(0)) {
+    const session = deleteFolderSession(id);
+    if (session?.stagingDir) await rm(session.stagingDir, { recursive: true, force: true });
+  }
+});
+
+function request(path = "", method = "GET", account = owner) {
+  return app.request("/api/projects/folder/site" + path, { method, headers: account.auth });
+}
+
+async function stage(files: Record<string, string> = { "index.html": "<h1>First version</h1>" }) {
+  const response = await app.request("/api/projects/folder/files", {
+    method: "POST", headers: { ...owner.auth, "Content-Type": "application/json" },
+    body: JSON.stringify({ files }),
+  });
+  expect(response.status, await response.clone().text()).toBe(200);
+  const { sessionId } = await response.json() as { sessionId: string };
+  sessions.push(sessionId);
+  return sessionId;
+}
+
+it("accepts an authenticated folder archive up to the exact 25 MB uncompressed limit", async () => {
+  const opened = await app.request("/api/projects/folder/session", {
+    method: "POST", headers: { ...owner.auth, "Content-Type": "application/json" },
+    body: JSON.stringify({ name: "dist" }),
+  });
+  expect(opened.status).toBe(200);
+  const session = await opened.json() as FolderSessionResult;
+  sessions.push(session.sessionId);
+  const root = await mkdtemp(join(tmpdir(), "openship-static-"));
+  try {
+    const index = "<h1>Site</h1>";
+    await writeFile(join(root, "index.html"), index);
+    await writeFile(join(root, "image.jpg"), randomBytes(STATIC_SITE_MAX_BYTES - index.length));
+    const packed = await archiveSourceDirectory(root);
+    try {
+      const uploaded = await app.request("/api/" + session.upload.url, {
+        method: "POST", headers: { ...owner.auth, ...session.upload.headers },
+        body: new Uint8Array(await readFile(packed.path)),
+      });
+      expect(uploaded.status, await uploaded.clone().text()).toBe(200);
+    } finally {
+      await packed.dispose();
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+  h.upload.mockResolvedValueOnce({ success: true, files_extracted: 2 });
+  const response = await request(`/${session.sessionId}/new`, "POST");
+  expect(response.status, await response.clone().text()).toBe(200);
+  expect(await response.json()).toMatchObject({ bytes: STATIC_SITE_MAX_BYTES, files: 2, published: true });
+}, 20_000);
+
+it("publishes a private upload to one stable hostname without provisioning compute, then releases the slot", async () => {
+  const status = await request();
+  expect(await status.json()).toEqual({ available: true, site: null });
+  const sessionId = await stage();
+  const published = await request(`/${sessionId}/new`, "POST");
+  expect(published.status, await published.clone().text()).toBe(200);
+  const site = await published.json() as StaticSite;
+  expect(site).toMatchObject({ hostname: expect.stringMatching(/^site-[a-f0-9]+\.opsh\.io$/), published: true, files: 1 });
+  expect(h.token).toHaveBeenCalledWith({ scope: "namespace", namespace: "os-static-publisher", ttl: 300 });
+  expect(gunzipSync(h.upload.mock.calls[0]![0].body).toString()).toContain("<h1>First version</h1>");
+  expect(h.cleanup).toHaveBeenCalledWith({ path: h.upload.mock.calls[0]![0].dest });
+  expect(await repos.cloudWorkspace.listByOrganization(owner.orgId)).toMatchObject([{ planTierId: "free", operation: null }]);
+  expect(await getFreeSubdomainUsage(owner.orgId)).toMatchObject({ used: 1 });
+  expect(await listFreeSubdomains(owner.orgId)).toMatchObject([{ hostname: site.hostname, projectId: null }]);
+  expect((await request(`/${sessionId}/new`, "POST")).status).toBe(409);
+  const next = await stage({ "index.html": "<h1>Updated</h1>" });
+  const edit = await request(`/${next}/${site.revision}`, "POST");
+  expect(edit.status, await edit.clone().text()).toBe(200);
+  const updated = await edit.json() as StaticSite;
+  expect(updated.hostname).toBe(site.hostname);
+  expect(updated.revision).not.toBe(site.revision);
+  expect(h.create).toHaveBeenCalledTimes(1);
+  expect((await request("/" + site.revision, "DELETE")).status).toBe(409);
+  expect((await request("/" + updated.revision, "DELETE")).status).toBe(200);
+  expect(h.remove).toHaveBeenCalledWith(site.hostname.split(".")[0]);
+  expect(await getFreeSubdomainUsage(owner.orgId)).toMatchObject({ used: 0 });
+});
+
+it("rejects cross-account, project-bound and expired sessions", async () => {
+  const id = await stage();
+  expect((await request(`/${id}/new`, "POST", await seedOwner())).status).toBe(404);
+  const session = getFolderSession(id)!;
+  session.projectId = "other";
+  expect((await request(`/${id}/new`, "POST")).status).toBe(404);
+  session.projectId = undefined;
+  session.expiresAt = 1;
+  expect((await request(`/${id}/new`, "POST")).status).toBe(404);
+  expect(h.token).not.toHaveBeenCalled();
+});
+
+it("refuses source trees, hidden files and oversize content before talking to Pages", async () => {
+  for (const file of ["package.json", "server.js", "vite.config.js", "server.php", ".env", "src/.secret.js"]) {
+    const id = await stage({ "index.html": "ok", [file]: "private" });
+    expect((await request(`/${id}/new`, "POST")).status).toBe(400);
+  }
+  const id = await stage();
+  const path = join(getFolderSession(id)!.stagingDir!, "large.png");
+  await symlink("index.html", path);
+  expect((await request(`/${id}/new`, "POST")).status).toBe(400);
+  await rm(path);
+  await writeFile(path, "");
+  await truncate(path, STATIC_SITE_MAX_BYTES + 1);
+  expect((await request(`/${id}/new`, "POST")).status).toBe(413);
+  expect(await repos.staticSite.find(owner.orgId)).toBeUndefined();
+  expect(h.upload).not.toHaveBeenCalled();
+});
+
+it("serializes creates, refuses foreign routes and keeps the prior revision on transfer failure", async () => {
+  const id = await stage();
+  const results = await Promise.all([request(`/${id}/new`, "POST"), request(`/${id}/new`, "POST")]);
+  expect(results.map(r => r.status).sort()).toEqual([200, 409]);
+  const site = await repos.staticSite.find(owner.orgId);
+  h.upload.mockResolvedValueOnce({ success: true, files_extracted: 0 });
+  expect((await request(`/${id}/${site!.revision}`, "POST")).status).toBe(503);
+  expect(h.cleanup).toHaveBeenCalledTimes(2);
+  expect(h.deploy).not.toHaveBeenCalled();
+  expect(await repos.staticSite.find(owner.orgId)).toEqual(site);
+  h.get.mockResolvedValue({ page: { namespace: "another" } });
+  expect((await request("/" + site!.revision, "DELETE")).status).toBe(409);
+  expect(h.remove).not.toHaveBeenCalled();
+});
+
+it("reconciles a lost reply and retries an interrupted first publish on the same reservation", async () => {
+  const id = await stage();
+  h.create.mockRejectedValueOnce(new Error("export unavailable"));
+  expect((await request(`/${id}/new`, "POST")).status).toBe(503);
+  const pending = (await request().then(res => res.json()) as { site: StaticSite }).site;
+  expect(pending.published).toBe(false);
+  h.create.mockImplementationOnce(({ slug, domain, path, namespace, vm_id }) => {
+    h.get.mockResolvedValue({ page: { slug, domain, namespace, source_vm_id: vm_id, exported_path: path, status: "active" } });
+    throw new Error("reply lost");
+  });
+  const res = await request(`/${id}/${pending.revision}`, "POST");
+  expect(res.status).toBe(200);
+  expect(await res.json()).toMatchObject({ hostname: pending.hostname, published: true });
+  expect(h.cleanup).toHaveBeenCalledTimes(2);
+});
+
+it("requires verified ownership and a dedicated exporter with preconfigured API access", async () => {
+  const id = await stage();
+  await repos.user.update(owner.userId, { emailVerified: false });
+  expect((await request(`/${id}/new`, "POST")).status).toBe(403);
+  await repos.user.update(owner.userId, { emailVerified: true });
+  env.OBLIEN_STATIC_PUBLISHER_NAMESPACE = "os-w-customer";
+  expect((await request(`/${id}/new`, "POST")).status).toBe(503);
+  expect(h.token).not.toHaveBeenCalled();
+  Object.assign(env, configuration);
+  h.access.mockResolvedValueOnce({ success: false });
+  expect((await request(`/${id}/new`, "POST")).status).toBe(503);
+  expect(h.upload).not.toHaveBeenCalled();
+});
+
+it("throttles publication per account while keeping site status and removal accessible", async () => {
+  const id = await stage();
+  const site = await (await request(`/${id}/new`, "POST")).json() as StaticSite;
+  for (let i = 1; i < 10; i++) expect((await request(`/${id}/new`, "POST")).status).toBe(409);
+  expect((await request(`/${id}/${site.revision}`, "POST")).status).toBe(429);
+  expect((await request()).status).toBe(200);
+  expect((await request("/" + site.revision, "DELETE")).status).toBe(200);
+  expect((await request(`/${id}/new`, "POST", await seedOwner())).status).toBe(404);
+});
+
+it("never offers publication on self-hosted or unconfigured instances", async () => {
+  const id = await stage();
+  env.OBLIEN_STATIC_PUBLISHER_VM_ID = undefined;
+  expect(await (await request()).json()).toMatchObject({ available: false });
+  expect((await request(`/${id}/new`, "POST")).status).toBe(503);
+  env.CLOUD_MODE = false;
+  expect((await request(`/${id}/new`, "POST")).status).toBe(403);
+  expect(h.token).not.toHaveBeenCalled();
+});
