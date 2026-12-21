@@ -120,36 +120,32 @@ export function ManagementPlans({
       aria-labelledby="management-title"
     >
       <div className="pp-manage-panel" data-section="dark">
-        <h2 id="management-title" className="pp-offering-title">
-          {copy("Manage your own servers")}
-        </h2>
-        <p className="pp-manage-intro">
-          {copy("We host the dashboard and deploy over SSH. Point your domain at your VPS and visitors connect directly.")}
-        </p>
-        {management ? (
-          <ManageBilling
-            monthly={<ManagementCards management={management} />}
-            annual={management.annual && <ManagementCards management={management} annual={management.annual} />}
-            annualBadge={discount ? copy("Save {percent}%", { percent: discount }) : null}
-          />
-        ) : (
-          <div className="pp-unavailable" role="status">
-            <h3>{copy("Management pricing is temporarily unavailable.")}</h3>
-            <a className="pp-solid-cta" href={managePlanHref()}>
-              {copy("View management plans")}
-            </a>
-          </div>
-        )}
-        <ManagementBenefits />
-        <footer className="pp-manage-footer">
-          {management?.includedWithCloud && (
-            <p>
-              {copy(
-                "Basic management for {count} of your own servers is also included with paid Cloud Spaces.",
-                { count: management.includedServers },
-              )}
-            </p>
+        <ManageBilling
+          heading={
+            <div>
+              <h2 id="management-title" className="pp-offering-title">
+                {copy("Manage your own servers")}
+              </h2>
+              <p>
+                {copy("We host the dashboard and deploy over SSH. Point your domain at your VPS and visitors connect directly.")}
+              </p>
+            </div>
+          }
+          monthly={management ? (
+            <ManagementCards management={management} />
+          ) : (
+            <div className="pp-unavailable" role="status">
+              <h3>{copy("Management pricing is temporarily unavailable.")}</h3>
+              <a className="pp-solid-cta" href={managePlanHref()}>
+                {copy("View management plans")}
+              </a>
+            </div>
           )}
+          annual={management?.annual && <ManagementCards management={management} annual={management.annual} />}
+          annualBadge={discount ? copy("Save {percent}%", { percent: discount }) : null}
+        />
+        <div className="pp-manage-support">
+          <ManagementBenefits />
           <nav className="pp-infrastructure-links" aria-label={copy("Self-hosted or dedicated")}>
             <Link className="pp-text-link" href={SELF_HOST_CTA_HREF}>
               {copy("Self-host for free")} <Icon name="arrow-right" size={14} aria-hidden="true" />
@@ -158,8 +154,18 @@ export function ManagementPlans({
               {copy("Get a dedicated server quote")} <Icon name="arrow-right" size={14} aria-hidden="true" />
             </Link>
           </nav>
+        </div>
+        <footer className="pp-plan-tools pp-manage-footer">
+          {management?.includedWithCloud && (
+            <p>
+              {copy(
+                "Basic management for {count} of your own servers is also included with paid Cloud Spaces.",
+                { count: management.includedServers },
+              )}
+            </p>
+          )}
+          {faq}
         </footer>
-        {faq}
       </div>
     </section>
   );

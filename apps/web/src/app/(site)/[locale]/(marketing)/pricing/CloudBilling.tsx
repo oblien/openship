@@ -32,19 +32,27 @@ function IntervalPicker({ interval, setInterval, annualBadge }: {
   );
 }
 
-export function ManageBilling({ monthly, annual, annualBadge }: {
+export function ManageBilling({ heading, monthly, annual, annualBadge }: {
+  heading: ReactNode;
   monthly: ReactNode;
   annual: ReactNode;
   annualBadge: string | null;
 }) {
   const [interval, setInterval] = useState<Interval>("monthly");
-  if (!annual) return monthly;
+  const annualSelected = Boolean(annual) && interval === "annual";
   return (
-    <div className="pp-manage-purchase">
-      <IntervalPicker interval={interval} setInterval={setInterval} annualBadge={annualBadge} />
-      <div hidden={interval === "annual"}>{monthly}</div>
-      <div hidden={interval === "monthly"}>{annual}</div>
-    </div>
+    <>
+      <header className="pp-section-heading">
+        {heading}
+        {annual && (
+          <IntervalPicker interval={interval} setInterval={setInterval} annualBadge={annualBadge} />
+        )}
+      </header>
+      <div className="pp-manage-purchase">
+        <div hidden={annualSelected}>{monthly}</div>
+        {annual && <div hidden={!annualSelected}>{annual}</div>}
+      </div>
+    </>
   );
 }
 
@@ -93,8 +101,10 @@ export function CloudBilling({
         <div hidden={annualSelected}>{monthly.plans}</div>
         {annual && <div hidden={!annualSelected}>{annual.plans}</div>}
         {children}
-        {selected.details}
-        {faq}
+        <div className="pp-plan-tools">
+          {selected.details}
+          {faq}
+        </div>
       </div>
     </section>
   );
