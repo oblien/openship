@@ -71,6 +71,23 @@
     }
   },
   "folderUpload": {
+    "hosting": {
+      "hint": "Bir ücretsiz statik site · 25 MB · .opsh.io adresi · Kart gerekmez",
+      "public": "Bağlantıya sahip herkes dosyaları görebilir. Yalnızca herkese açık dosyaları yayımlayın.",
+      "publish": "Ücretsiz yayımla",
+      "replace": "Siteyi değiştir",
+      "confirmReplace": "Yayındaki tüm dosyalar değiştirilsin mi? Bağlantı aynı kalacak.",
+      "advanced": "Dağıtım sihirbazı",
+      "live": "Ücretsiz siteniz yayında",
+      "pending": "Adres ayrıldı. Yayını tamamlamak için klasörü tekrar yükleyin.",
+      "remove": "Siteyi kaldır",
+      "confirmRemove": "Site kaldırılsın ve adres serbest bırakılsın mı?",
+      "removeError": "Site kaldırılamadı. Tekrar deneyin.",
+      "publishing": "Site yayımlanıyor…",
+      "tooLarge": "Ücretsiz siteler en fazla 25 MB olabilir. Daha küçük bir klasör seçin veya dağıtıma devam edin.",
+      "tooMany": "Ücretsiz siteler en fazla 1.000 dosya içerebilir. Daha küçük bir klasör seçin veya dağıtıma devam edin.",
+      "unsupported": "Ücretsiz barındırma için yalnızca index.html ve herkese açık dosyalar içeren derlenmiş klasörü seçin."
+    },
     "emptyFolder": "Bu klasör boş görünüyor (veya her şey yoksayıldı). Bir proje klasörü seçin.",
     "uploadError": "Klasör yüklenemedi",
     "uploadSubtitle": "Tarayıcınızda paketlenir — node_modules, .git ve derleme çıktıları atlanır",

@@ -5,13 +5,13 @@ description: Put an app online straight from a folder on your computer — no Gi
 
 import { Step, Steps } from 'fumadocs-ui/components/steps';
 
-Deploy source files from your machine without a Git remote. Use Desktop to select a folder, upload
-through the browser, or submit it with the CLI. OpenShip builds the uploaded source on the selected build path.
+Publish a static site from your browser or deploy an app from source without a Git remote.
+You can also use Desktop or the CLI to deploy a local project.
 
 <Callout title="What you need first">
 - Openship up and running (you can see the dashboard). If not, start with [Installation](/docs/getting-started/installation).
 - A folder on disk with your app in it — a website, an API, anything.
-- A deployment destination with the runtime components and capacity your app requires.
+- For apps that need a build or a running server, a destination with enough capacity.
 </Callout>
 
 ## What actually gets uploaded
@@ -82,6 +82,26 @@ online. 🎉
 
 <Tab value="Web browser">
 
+### Publish a free static site
+
+When free hosting is enabled on OpenShip Cloud, a verified account owner can publish
+one static site across all Cloud spaces. You get an HTTPS address ending in `.opsh.io`.
+No payment card or compute plan is required.
+
+1. Choose the folder that contains `index.html` and the files a browser needs. For a Vite app,
+   run `npm run build` locally and select the resulting `dist` folder itself.
+2. Check the file count. The limit is 1,000 files and 25 MB before compression.
+   Remove private files first. Anyone with the URL can read the published files.
+3. Select **Publish for free**. OpenShip shows the link in **Library → Folder** once published.
+
+To update the site, open **Folder** again and confirm **Replace site**. This replaces all
+files and keeps the same URL. **Remove site** takes it offline and releases the address.
+
+Free hosting serves HTML, styles, browser scripts, images, fonts and other public assets.
+It cannot run a build command, API or server. If your folder contains source files,
+a package manifest or server configuration, choose your built output instead.
+For a server app or a custom deployment, use **Deployment wizard** or **Upload and scan**.
+
 <Steps>
 
 <Step>
@@ -111,8 +131,7 @@ Review the detected settings and adjust anything your app needs. Select **Deploy
 start the build and follow the logs.
 
 On OpenShip Cloud, you can upload and review a folder without a payment card.
-Publishing to managed compute requires a paid Cloud space. A free `.opsh.io`
-address covers the hostname only.
+Running an app on managed compute requires a paid Cloud space.
 
 </Step>
 

@@ -80,6 +80,23 @@
     }
   },
   "folderUpload": {
+    "hosting": {
+      "hint": "Un sitio estático gratis · 25 MB · Dirección .opsh.io · Sin tarjeta",
+      "public": "Cualquiera con el enlace puede ver estos archivos. Publica solo archivos públicos.",
+      "publish": "Publicar gratis",
+      "replace": "Reemplazar sitio",
+      "confirmReplace": "¿Reemplazar todos los archivos publicados? El enlace seguirá siendo el mismo.",
+      "advanced": "Asistente de despliegue",
+      "live": "Tu sitio gratuito está en línea",
+      "pending": "Dirección reservada. Vuelve a subir la carpeta para terminar de publicar.",
+      "remove": "Eliminar sitio",
+      "confirmRemove": "¿Eliminar el sitio y liberar la dirección?",
+      "removeError": "No se pudo eliminar el sitio. Inténtalo de nuevo.",
+      "publishing": "Publicando sitio…",
+      "tooLarge": "El límite gratuito es de 25 MB. Elige una carpeta más pequeña o continúa con el despliegue.",
+      "tooMany": "El límite gratuito es de 1000 archivos. Elige una carpeta más pequeña o continúa con el despliegue.",
+      "unsupported": "Para el alojamiento gratuito, elige la carpeta compilada con index.html y solo archivos públicos."
+    },
     "emptyFolder": "Esa carpeta parece vacía (o todo quedó ignorado). Elige una carpeta de proyecto.",
     "uploadError": "No se pudo subir la carpeta",
     "uploadSubtitle": "Empaquetada en tu navegador: se omiten node_modules, .git y la salida de compilación",

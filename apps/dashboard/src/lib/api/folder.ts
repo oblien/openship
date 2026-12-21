@@ -1,3 +1,4 @@
+import type { StaticSite, StaticSiteStatus } from "@repo/core";
 import type { FolderSessionResult } from "@repo/contracts";
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { api, getApiBaseUrl } from "./client";
@@ -12,6 +13,11 @@ export type FolderScanResponse = Omit<PrepareProjectResponse, "repository"> & {
 };
 
 export const folderApi = {
+  site: () => api.get<StaticSiteStatus>(endpoints.projects.folderSite, { dedupe: false }),
+  publish: (sessionId: string, revision?: string) =>
+    api.post<StaticSite>(`${endpoints.projects.folderSite}/${sessionId}/${revision ?? "new"}`, undefined, { timeout: 120_000 }),
+  unpublish: (revision: string) => api.delete(`${endpoints.projects.folderSite}/${revision}`),
+
   /** Open an upload session; server returns an opaque upload target. */
   createSession: (body: { serverId?: string; name?: string }) =>
     api.post<FolderSessionResult>(endpoints.projects.folderSession, body),

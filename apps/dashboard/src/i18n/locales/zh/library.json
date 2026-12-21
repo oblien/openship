@@ -80,6 +80,23 @@
     }
   },
   "folderUpload": {
+    "hosting": {
+      "hint": "一个免费静态网站 · 25 MB · .opsh.io 地址 · 无需银行卡",
+      "public": "任何拥有链接的人都能查看这些文件。请仅发布公开文件。",
+      "publish": "免费发布",
+      "replace": "替换网站",
+      "confirmReplace": "替换在线网站的所有文件？链接保持不变。",
+      "advanced": "部署向导",
+      "live": "免费站点已上线",
+      "pending": "已预留地址。请重新上传以完成发布。",
+      "remove": "移除网站",
+      "confirmRemove": "移除网站并释放此地址？",
+      "removeError": "无法移除网站，请重试。",
+      "publishing": "正在发布网站…",
+      "tooLarge": "免费网站最大为 25 MB。请选择更小的文件夹或继续部署。",
+      "tooMany": "免费网站最多可包含 1,000 个文件。请选择更小的文件夹或继续部署。",
+      "unsupported": "如需免费托管，请选择仅含 index.html 和公开资源的构建输出文件夹。"
+    },
     "emptyFolder": "该文件夹看起来是空的（或所有内容都被忽略了）。请选择一个项目文件夹。",
     "uploadError": "文件夹上传失败",
     "uploadSubtitle": "在浏览器中打包——node_modules、.git 和构建输出将被跳过",

@@ -10,6 +10,9 @@ const mock = vi.hoisted(() => ({
   pricing: vi.fn(),
   createSession: vi.fn(),
   upload: vi.fn(),
+  site: vi.fn(),
+  publish: vi.fn(),
+  unpublish: vi.fn(),
   pack: vi.fn(),
   selfHosted: false,
   loading: false,
@@ -40,6 +43,7 @@ const blob = new Blob(["archive"]);
 beforeEach(() => {
   vi.clearAllMocks();
   mock.selfHosted = false;
+  mock.site.mockResolvedValue({ available: false, site: null });
   mock.loading = false;
   mock.servers = [];
   mock.pack.mockResolvedValue(blob);
@@ -61,7 +65,7 @@ function button(text: string) {
 async function select(...paths: string[]) {
   const input = host.querySelector("input[type=file]")!;
   const files = paths.map((path) => {
-    const file = new File([""], path.split("/").at(-1)!);
+    const file = new File(["contents"], path.split("/").at(-1)!);
     return Object.defineProperty(file, "webkitRelativePath", { value: `storefront/${path}` });
   });
   Object.defineProperty(input, "files", { value: files, configurable: true });
@@ -69,6 +73,45 @@ async function select(...paths: string[]) {
 }
 
 describe("FolderUpload", () => {
+  it("publishes, confirms replacement and removes a site without checkout or a build", async () => {
+    mock.site.mockResolvedValue({ available: true, site: null });
+    const site = { revision: "v1", published: true, hostname: "site-preview.opsh.io" };
+    mock.publish.mockResolvedValueOnce(site).mockResolvedValueOnce({ ...site, revision: "v2" });
+    await act(async () => root.render(<FolderUpload />));
+    expect(host.textContent).toContain("No card required");
+    await select("index.html", "assets/main.js");
+    expect(host.textContent).not.toContain("Server picker");
+    expect(button("Deployment wizard")).toBeTruthy();
+    await act(async () => button("Publish for free").click());
+    expect(mock.upload).toHaveBeenCalledWith(session, blob);
+    expect(mock.publish).toHaveBeenCalledWith(session.sessionId, undefined);
+    expect(host.querySelector("a")?.href).toBe("https://site-preview.opsh.io/");
+    mock.servers = [{ id: "free", name: "Production" }];
+    await select("index.html");
+    expect(host.textContent).not.toContain("Server picker");
+    await act(async () => button("Replace site").click());
+    expect(mock.publish).toHaveBeenCalledTimes(1);
+    await act(async () => button("Replace site").click());
+    expect(mock.publish).toHaveBeenLastCalledWith(session.sessionId, "v1");
+    await act(async () => button("Remove site").click());
+    expect(mock.unpublish).not.toHaveBeenCalled();
+    await act(async () => button("Remove site").click());
+    expect(mock.unpublish).toHaveBeenCalledWith("v2");
+    expect(host.querySelector("a")).toBeNull();
+    expect(mock.push).not.toHaveBeenCalled();
+    expect(mock.pricing).not.toHaveBeenCalled();
+  });
+
+  it("keeps source projects on the regular scan path even when hosting is available", async () => {
+    mock.site.mockResolvedValue({ available: true, site: null });
+    await act(async () => root.render(<FolderUpload />));
+    await select("index.html", "package.json", "src/main.js");
+    expect(button("Publish for free")).toBeUndefined();
+    await act(async () => button("Upload and scan").click());
+    expect(mock.publish).not.toHaveBeenCalled();
+    expect(mock.push).toHaveBeenCalledWith(`/deploy/${encodeUploadSlug(session.sessionId)}`);
+  });
+
   it.each([
     { target: "Automatic", serverId: undefined },
     { target: "Existing", serverId: "selected" },

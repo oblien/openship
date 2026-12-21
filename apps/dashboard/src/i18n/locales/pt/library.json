@@ -80,6 +80,23 @@
     }
   },
   "folderUpload": {
+    "hosting": {
+      "hint": "Um site estático grátis · 25 MB · Endereço .opsh.io · Sem cartão",
+      "public": "Qualquer pessoa com o link pode ver esses arquivos. Publique apenas arquivos públicos.",
+      "publish": "Publicar grátis",
+      "replace": "Substituir site",
+      "confirmReplace": "Substituir todos os arquivos publicados? O link continuará igual.",
+      "advanced": "Assistente de implantação",
+      "live": "Seu site gratuito está no ar",
+      "pending": "Endereço reservado. Envie a pasta novamente para concluir a publicação.",
+      "remove": "Remover site",
+      "confirmRemove": "Remover o site e liberar o endereço?",
+      "removeError": "Não foi possível remover o site. Tente novamente.",
+      "publishing": "Publicando site…",
+      "tooLarge": "Sites gratuitos podem ter até 25 MB. Escolha uma pasta menor ou continue com a implantação.",
+      "tooMany": "Sites gratuitos podem ter até 1.000 arquivos. Escolha uma pasta menor ou continue com a implantação.",
+      "unsupported": "Para hospedagem gratuita, selecione a pasta compilada com index.html e apenas arquivos públicos."
+    },
     "emptyFolder": "Essa pasta parece vazia (ou tudo foi ignorado). Escolha uma pasta de projeto.",
     "uploadError": "Falha ao enviar a pasta",
     "uploadSubtitle": "Empacotado no seu navegador — node_modules, .git e a saída de build são ignorados",

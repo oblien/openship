@@ -80,6 +80,23 @@
     }
   },
   "folderUpload": {
+    "hosting": {
+      "hint": "Un site statique gratuit · 25 Mo · Adresse .opsh.io · Sans carte bancaire",
+      "public": "Toute personne disposant du lien peut consulter ces fichiers. Publiez uniquement des fichiers publics.",
+      "publish": "Publier gratuitement",
+      "replace": "Remplacer le site",
+      "confirmReplace": "Remplacer tous les fichiers du site en ligne ? Le lien restera le même.",
+      "advanced": "Assistant de déploiement",
+      "live": "Votre site gratuit est en ligne",
+      "pending": "Adresse réservée. Renvoyez le dossier pour terminer la publication.",
+      "remove": "Supprimer le site",
+      "confirmRemove": "Supprimer le site et libérer cette adresse ?",
+      "removeError": "Impossible de supprimer le site. Réessayez.",
+      "publishing": "Publication du site…",
+      "tooLarge": "Les sites gratuits sont limités à 25 Mo. Choisissez un dossier plus petit ou poursuivez le déploiement.",
+      "tooMany": "Les sites gratuits sont limités à 1 000 fichiers. Choisissez un dossier plus petit ou poursuivez le déploiement.",
+      "unsupported": "Pour un hébergement gratuit, choisissez le dossier prêt à publier avec index.html et les fichiers publics uniquement."
+    },
     "emptyFolder": "Ce dossier semble vide (ou tout a été ignoré). Choisissez un dossier de projet.",
     "uploadError": "Échec de l'envoi du dossier",
     "uploadSubtitle": "Empaqueté dans votre navigateur — node_modules, .git et la sortie de build sont ignorés",
