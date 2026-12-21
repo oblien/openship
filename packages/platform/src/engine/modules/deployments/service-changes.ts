@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
-import { hasRelativeVolumeMounts, isFullCommitSha, normalizeRepoPath } from "@repo/core";
+import { hasRelativeVolumeMounts, isFullCommitSha } from "@repo/core";
 import { reportCaughtError } from "@repo/core/diagnostics";
 import type { Project, Service } from "@repo/db";
-import { classifyChangedFiles, routeServicesByChanges } from "../git/changed-files";
+import { routeServicesByChanges } from "../git/changed-files";
 import type { GitRepository } from "../git/types";
 import { sharedContextUsesChanges } from "./compose/build-inputs";
 import {
@@ -13,21 +13,17 @@ import {
 
 type RoutingService = Pick<
   Service,
-  "enabled" | "id" | "kind" | "name" | "build" | "dockerfile" | "image" | "rootDirectory"
+  "id" | "name" | "build" | "dockerfile" | "image" | "rootDirectory"
 > &
   Partial<Pick<Service, "volumes">>;
-type RoutingProject = Pick<Project, "rootDirectory" | "composePath" | "monorepoSharedPaths">;
-
-export function isRoutableService(service: RoutingService) {
-  return service.enabled && (service.kind === "compose" || service.kind === "monorepo");
-}
+type RoutingProject = Pick<Project, "rootDirectory" | "composePath">;
 
 type ChangeRoute =
   | { mode: "all" }
   | { mode: "skip" }
   | { mode: "services"; serviceIds: string[]; builds: string[]; revision?: string };
 
-/** One decision for the commit banner, deployment admission and provider pushes.
+/** Match enabled build targets after the project policy has ruled out global inputs.
  * A revision is an optimistic precondition, never authority to pick service IDs. */
 export async function routeProjectChanges(
   project: RoutingProject,
@@ -37,26 +33,13 @@ export async function routeProjectChanges(
   head: string,
   files: string[],
 ): Promise<ChangeRoute> {
-  // File-specific Compose paths can name arbitrary YAML files. A folder
-  // points at a standard Compose filename, not every file under that folder.
-  const declaredFile = /\.ya?ml$/i.test(project.composePath?.trim() ?? "")
-    ? project.composePath
-    : null;
-  if (
-    !files.length ||
-    files.some((file) => !file || normalizeRepoPath(file) !== file) ||
-    classifyChangedFiles(files, {
-      isMonorepo: true,
-      monorepoSharedPaths: project.monorepoSharedPaths,
-    }).forceAll ||
-    composeCouldHaveChanged(declaredFile, files)
-  )
-    return { mode: "all" };
+  if (composeCouldHaveChanged(project.composePath, files)) return { mode: "all" };
 
   const external: string[] = [];
   const sources: Array<{ service: RoutingService; id: string; rootDirectory: string }> = [];
   try {
-    for (const service of services.filter(isRoutableService)) {
+    const directory = composeBuildDirectory(project);
+    for (const service of services) {
       // Bind-mounted repository files can affect a service outside its build context.
       if (hasRelativeVolumeMounts(service.volumes)) return { mode: "all" };
       if (service.image && !service.build) {
@@ -67,7 +50,7 @@ export async function routeProjectChanges(
       }
       const rootDirectory =
         service.build != null
-          ? resolveComposeBuildContext(composeBuildDirectory(project), service.build)
+          ? resolveComposeBuildContext(directory, service.build)
           : (service.rootDirectory ?? project.rootDirectory ?? "");
       sources.push({ service, id: service.id, rootDirectory });
     }

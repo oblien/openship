@@ -5,21 +5,34 @@ import type { ExecutionContext as RequestContext } from "@repo/platform";
 import { findActiveDeployment } from "../../lib/active-deployment";
 import { projectRepository } from "../git/provider";
 import type { GitRepository } from "../git/types";
+import { resolveProjectChangeImpact } from "../git/project-change-impact";
 import { routeProjectChanges } from "./service-changes";
 
-/** The comparison is already available when checking for a newer commit. */
+/** Preview, admission and provider pushes share one decision for a complete live diff. */
 export async function planCommitChanges(
+  ctx: RequestContext,
   project: Project,
   repository: GitRepository,
   base: string,
   head: string,
   files: string[],
 ) {
-  const services = await repos.service.listByProject(project.id);
-  return routeProjectChanges(project, services, repository, base, head, files);
+  const services = (await repos.service.listByProject(project.id)).filter(
+    (s) => s.enabled && (s.kind === "compose" || s.kind === "monorepo"),
+  );
+  const impact = await resolveProjectChangeImpact(ctx, project, files, head, services);
+  if (!impact.affected) return { impact, route: { mode: "skip" as const } };
+  // Global inputs, workspace dependencies and uncertain analysis must never
+  // be downgraded to a partial build (or a skip) by service path matching.
+  const route = impact.servicePaths
+    ? await routeProjectChanges(project, services, repository, base, head, impact.servicePaths)
+    : { mode: "all" as const };
+  // A single app already builds in full. Keep normal webhook deduplication.
+  if (route.mode === "all") return { impact, route: { ...route, forceAll: services.length > 0 } };
+  return { impact, route };
 }
 
-export async function compareForRouting(repository: GitRepository, base: string, head: string) {
+export async function compareForRouting(repository: Pick<GitRepository, "compare">, base: string, head: string) {
   const diff = await repository.compare(base, head).catch((error) => {
     reportCaughtError(error, "platform/engine/modules/deployments/smart-route");
     return null;
@@ -67,7 +80,7 @@ export async function resolveSmartRoute(
     const repository = projectRepository(ctx, project);
     changedPaths = (await compareForRouting(repository, base, head)) ?? undefined;
     if (changedPaths) {
-      const route = await planCommitChanges(project, repository, base, head, changedPaths);
+      const { route } = await planCommitChanges(ctx, project, repository, base, head, changedPaths);
       if (
         route.mode === "services" &&
         (!opts.updateRevision || opts.updateRevision === route.revision)

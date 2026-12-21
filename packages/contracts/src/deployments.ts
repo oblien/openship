@@ -4,6 +4,11 @@ import { Value } from "@sinclair/typebox/value";
 import { ValidationError } from "@repo/core";
 import type { DeploymentResourceOperations } from "./deployment-resources";
 
+export const UpdateRevisionSchema = Type.String({
+  pattern: "^[a-f0-9]{64}$",
+  description: "Reject a smart update if the previewed service selection has changed.",
+});
+
 /** Public command shared by HTTP, native callers, and the remote client. */
 export const CreateDeploymentSchema = Type.Object({
   projectId: Type.String({ minLength: 1 }),
@@ -23,10 +28,7 @@ export const CreateDeploymentSchema = Type.Object({
   smartRoute: Type.Optional(
     Type.Boolean({ description: "Rebuild services changed since the active deployment." }),
   ),
-  updateRevision: Type.Optional(Type.String({
-    pattern: "^[a-f0-9]{64}$",
-    description: "Reject a smart update if the previewed service selection has changed.",
-  })),
+  updateRevision: Type.Optional(UpdateRevisionSchema),
   refresh: Type.Optional(
     Type.Boolean({ description: "Re-apply environment without pulling source or rebuilding." }),
   ),

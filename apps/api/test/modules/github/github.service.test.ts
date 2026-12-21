@@ -147,6 +147,15 @@ describe("compareCommits", () => {
     expect(githubFetch).toHaveBeenCalledTimes(1);
   });
 
+  it("rejects a partial file list after the deployed history diverges", async () => {
+    githubFetch.mockResolvedValue({
+      behind_by: 1,
+      files: [{ filename: "apps/web/new.ts" }],
+    });
+    await expect(compareCommits(ctx, "oblien", "openship", "a".repeat(40), "b".repeat(40)))
+      .resolves.toBeNull();
+  });
+
   it("marks GitHub's 300-file response cap as truncated", async () => {
     githubFetch.mockResolvedValue({
       files: Array.from({ length: 300 }, (_, i) => ({ filename: `sibling/file-${i}.ts` })),

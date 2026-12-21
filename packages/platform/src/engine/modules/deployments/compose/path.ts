@@ -39,7 +39,7 @@ export function parseDeclaredComposePath(composePath: string): DeclaredComposeTa
   }
 
   const basename = segments.at(-1) ?? "";
-  if (/\.ya?ml$/i.test(basename)) {
+  if (isComposeFilePath(basename)) {
     return { directory: segments.slice(0, -1).join("/"), candidates: [basename] };
   }
   return { directory: normalized, candidates: [...COMPOSE_FILES] };
@@ -103,7 +103,11 @@ export function composeBuildDirectory(snapshot: {
     : (snapshot.rootDirectory ?? "");
 }
 
-/** Match webhook paths using the same directory separators as the repository scan. */
+function isComposeFilePath(path: string): boolean {
+  return /\.ya?ml$/i.test(path);
+}
+
+/** A declared folder selects a standard Compose file, not every file below it. */
 export function composeCouldHaveChanged(composePath: string | null | undefined, changedPaths: string[]): boolean {
   const declared = normalizeProjectRootDirectory(composePath ?? undefined);
   return changedPaths.some((rawPath) => {
@@ -111,6 +115,6 @@ export function composeCouldHaveChanged(composePath: string | null | undefined, 
     // openship.json can declare the complete native service set and its build args.
     const filename = changed.slice(changed.lastIndexOf("/") + 1).toLowerCase();
     if (filename === "openship.json" || COMPOSE_FILES.some((name) => name === filename)) return true;
-    return !!declared && (changed === declared || changed.startsWith(`${declared}/`));
+    return isComposeFilePath(declared) && changed === declared;
   });
 }

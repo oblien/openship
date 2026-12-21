@@ -1,14 +1,5 @@
 import { COMPOSE_FILES, normalizeProjectRootDirectory } from "@repo/core";
 
-export interface ChangedFilesResult {
-  files: Set<string>;
-  forceAll: boolean;
-  /** Why forceAll was set, when it was. */
-  reason?: string;
-  /** Whether the file set was truncated and could not be recovered. */
-  truncated?: boolean;
-}
-
 /** Shared path routing for manual deployments and provider webhook events. */
 const ROOT_CONFIG_FILES = new Set([
   "Dockerfile",
@@ -56,11 +47,7 @@ function normalizeSharedPrefix(p: string): string {
 }
 
 /**
- * Decide whether a changed-files SET forces a full rebuild — independent of the
- * push payload, so it's shared by the webhook (payload path) and the manual
- * smart-redeploy path (compareCommits path). Mirrors steps 4–5 of
- * extractChangedFiles: a root-config file (Dockerfile/compose/package.json/…)
- * or a configured monorepo shared-path affects every service.
+ * Root configuration and declared shared paths affect every service.
  */
 export function classifyChangedFiles(
   files: Iterable<string>,

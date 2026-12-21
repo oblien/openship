@@ -89,6 +89,7 @@ beforeEach(() => {
   serviceRepo.listByDeployment.mockResolvedValue([]);
   compareCommits.mockReset();
   const manifests: Record<string, unknown> = {
+    "turbo.json": { globalDependencies: ["config/**"] },
     "package.json": { workspaces: ["services/*"] },
     "services/backend/package.json": { name: "backend" },
     "services/client/package.json": { name: "client" },
@@ -107,6 +108,7 @@ describe("commit drift — the deployed side is live", () => {
     deploymentRepo.findById.mockResolvedValue(active);
     serviceRepo.listByProject.mockResolvedValue([
       { id: "1", name: "web", enabled: true, kind: "compose", build: "../web" },
+      { id: "disabled", name: "disabled", enabled: false, kind: "compose", build: "../web" },
       { id: "2", name: "api", enabled: true, kind: "compose", build: "../api" },
       { id: "3", name: "db", enabled: true, kind: "compose", image: "postgres:16" },
     ]);
@@ -141,6 +143,37 @@ describe("commit drift — the deployed side is live", () => {
       .resolves.toMatchObject({ forceAll: true });
     expect(compareCommits).not.toHaveBeenCalled();
   });
+
+  it.each(["services/backend", ""])(
+    "honors Turbo global inputs in the preview and manual update at root '%s'",
+    async (rootDirectory) => {
+      const project = gitProject({ framework: "monorepo", rootDirectory });
+      deploymentRepo.findById.mockResolvedValue({
+        id: "dep_live", projectId: project.id, organizationId: project.organizationId, commitSha: SHIPPED,
+      });
+      serviceRepo.listByProject.mockResolvedValue(["backend", "client"].map(name => ({
+        id: name, name, enabled: true, kind: "monorepo", rootDirectory: "services/" + name,
+      })));
+      const preview = () => evaluateDrift(project, commitUpstream(project, NEWER), {} as never, true);
+      const app = "services/backend/index.ts";
+      compareCommits.mockResolvedValue({ files: [app], truncated: false });
+      const status = await preview();
+      if (!status.supported || status.mode !== "commit") throw new Error("Expected commit status");
+      expect(status.changes?.builds).toEqual(["backend"]);
+      const updateRevision = status.changes?.updateRevision;
+      expect(updateRevision).toBeDefined();
+      const request = { smartRoute: true, commitSha: NEWER };
+      for (const files of [["config/app.json"], ["config/app.json", app]]) {
+        compareCommits.mockResolvedValue({ files, truncated: false });
+        const global = await preview();
+        expect(global).toMatchObject({ behind: true, changes: { scope: "all", builds: [] } });
+        await expect(resolveSmartRoute({} as never, project, { ...request, updateRevision }))
+          .rejects.toMatchObject({ code: "UPDATE_SCOPE_CHANGED" });
+        await expect(resolveSmartRoute({} as never, project, request))
+          .resolves.toMatchObject({ forceAll: true, changedPaths: files });
+      }
+    },
+  );
 
   it("ignores commits outside the project root (#637)", async () => {
     const p = gitProject({ rootDirectory: "services/backend" });

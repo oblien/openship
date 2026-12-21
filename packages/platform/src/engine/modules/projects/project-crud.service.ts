@@ -2922,11 +2922,14 @@ export async function evaluateDrift(
       const repository = projectRepository(ctx, p);
       const files = await compareForRouting(repository, deployedSha, latestSha);
       if (files) {
-        behind = (await resolveProjectChangeImpact(ctx, p, files, latestSha)).affected;
         // The feed only needs drift. Plan builds for the project view, using
         // this same authorized diff without returning paths or source content.
-        if (behind && includeChanges && !active) {
-          const route = await planCommitChanges(p, repository, deployedSha, latestSha, files);
+        const plan = includeChanges && !active
+          ? await planCommitChanges(ctx, p, repository, deployedSha, latestSha, files)
+          : undefined;
+        behind = (plan?.impact ?? await resolveProjectChangeImpact(ctx, p, files, latestSha)).affected;
+        if (behind && plan) {
+          const { route } = plan;
           changes = {
             fileCount: files.length,
             scope: route.mode,

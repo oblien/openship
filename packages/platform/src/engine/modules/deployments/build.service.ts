@@ -3068,7 +3068,7 @@ export interface DeploymentTriggerInput {
      */
     forceAll?: boolean;
     /**
-     * Repo-root-relative paths changed in this push (webhook only). Passed to
+     * Paths since the live release (webhook only), or null for an unknown diff. Passed to
      * the compose-source reconciler so it can skip the GitHub scan when the compose
      * file wasn't among them. Absent on manual triggers → reconcile runs.
      */
@@ -3179,6 +3179,9 @@ async function triggerDeploymentNow(ctx: RequestContext, data: DeploymentTrigger
     throw new NotFoundError("Project", data.projectId);
   }
   await assertProjectSourceAccess(ctx, project, data.reuseSnapshot?.meta);
+  if (data.updateRevision && data.refresh) {
+    throw new AppError("A scoped update cannot be combined with a configuration refresh.", 400);
+  }
   if (project.providerImport) throw new AppError("This project is linked to an external deployment.", 409, "PROJECT_LINKED");
   if (data.previewAdmission && data.commitSha) {
     const existing = await repos.pullRequestPreview.admittedDeployment(data.previewAdmission.id, data.previewAdmission.token, data.commitSha);
@@ -3641,7 +3644,10 @@ async function triggerDeploymentNow(ctx: RequestContext, data: DeploymentTrigger
         ? true
         : undefined,
     resourceChanges: data.resourceChanges,
-    changedPaths: resolvedChangedPaths ?? null,
+    // Store the exact comparison used for routing in the original admission.
+    // A deduplicated push must never rewrite a previous deployment's history.
+    changedPaths: resolvedChangedPaths ?? data.changedPaths ?? null,
+    changedPathsTruncated: data.changedPaths === null,
   });
 
   const buildSessionId = await kickoffBuild(project, dep);

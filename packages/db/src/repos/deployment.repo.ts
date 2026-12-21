@@ -1816,23 +1816,6 @@ export function createDeploymentRepo(db: Database, encryption: ConfigurationEncr
       return rows.map((row) => codec.openDeployment(row)!);
     },
 
-    /**
-     * Persist the smart-deploy changed-files snapshot onto an existing
-     * deployment row. Called by the GitHub webhook after the deployment
-     * is created — the path set + truncation flag are forensic data,
-     * not deploy-gating, so they're written post-hoc.
-     */
-    async setChangedPaths(
-      id: string,
-      changedPaths: string[] | null,
-      changedPathsTruncated: boolean,
-    ) {
-      await db
-        .update(deployment)
-        .set({ changedPaths, changedPathsTruncated, updatedAt: new Date() })
-        .where(eq(deployment.id, id));
-    },
-
     /** Find the most recent deployment for a project (any status) */
     async findLatestByProject(projectId: string) {
       return codec.openDeployment(await db.query.deployment.findFirst({

@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { Service } from "@repo/db";
 import { routeProjectChanges } from "@repo/platform/engine/modules/deployments/service-changes";
 
-const project = { composePath: null, rootDirectory: null, monorepoSharedPaths: null };
+const project = { composePath: null, rootDirectory: null };
 const head = "b".repeat(40);
 const service = (name: string, fields: Partial<Service>) => ({
   id: name,
@@ -27,7 +27,6 @@ describe("changed service targets (#2115)", () => {
       [
         service("web", { build: "../web" }),
         service("api", { build: "./api" }),
-        service("disabled", { build: "../web", enabled: false }),
         db,
       ],
       { file },
@@ -64,12 +63,12 @@ describe("changed service targets (#2115)", () => {
     expect(await route(["apps/api/index.ts"])).toMatchObject({ mode: "services", builds: ["api"] });
   });
 
-  it.each(["bun.lock", "infra/stack.yml", "packages/ui/button.ts", "apps/web/openship.json"])(
+  it.each(["infra/stack.yml", "apps/web/openship.json"])(
     "retains full scope for shared configuration %s",
     async (path) => {
       expect(
         await routeProjectChanges(
-          { ...project, composePath: "infra/stack.yml", monorepoSharedPaths: ["packages/**"] },
+          { ...project, composePath: "infra/stack.yml" },
           [app("web"), app("api"), db],
           { file: vi.fn() },
           "base",

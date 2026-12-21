@@ -4,6 +4,7 @@
 import { diagnostics } from "@repo/core/diagnostics";
 import {
   DEFAULT_GIT_PROVIDER,
+  isFullCommitSha,
   matchesAny,
   normalizeRepoPath,
   normalizeRepoPattern,
@@ -11,7 +12,7 @@ import {
   parseWorkspaceManifest,
   parseOpenshipConfigJson,
 } from "@repo/core";
-import type { Project } from "@repo/db";
+import type { Project, Service } from "@repo/db";
 import type { ExecutionContext } from "../../../context";
 import { requestMemo } from "../../lib/request-store";
 import { projectRepository } from "./provider";
@@ -20,6 +21,8 @@ import { classifyChangedFiles, serviceMatchesChanges } from "./changed-files";
 export interface ProjectChangeImpact {
   affected: boolean;
   reason: string;
+  /** Only direct file matches can be narrowed to service build contexts. */
+  servicePaths?: string[];
 }
 type Manifest = Record<string, unknown>;
 interface Workspace {
@@ -95,6 +98,37 @@ function dependencyNames(manifest: Manifest): string[] {
   return [...names];
 }
 
+function collectTurboInputs(text: string, globalPaths: string[], taskDependencies = new Set<string>()) {
+  const turbo = jsonObject(text); // JSONC/other unsupported forms safely rebuild.
+  if (turbo.extends && JSON.stringify(turbo.extends) !== '["//"]')
+    throw new Error("Turbo extends external configuration");
+  if (turbo.globalDependencies !== undefined)
+    globalPaths.push(...patterns(turbo.globalDependencies));
+  const tasks = turbo.tasks ?? turbo.pipeline ?? {};
+  if (!tasks || typeof tasks !== "object" || Array.isArray(tasks))
+    throw new Error("Invalid Turbo task map");
+  for (const task of Object.values(tasks as Manifest)) {
+    if (!task || typeof task !== "object") throw new Error("Invalid Turbo task");
+    const definition = task as Manifest;
+    if (
+      (definition.dependsOn !== undefined && !Array.isArray(definition.dependsOn)) ||
+      (definition.inputs !== undefined && !Array.isArray(definition.inputs))
+    )
+      throw new Error("Invalid Turbo task dependencies or inputs");
+    for (const dependency of (definition.dependsOn ?? []) as unknown[]) {
+      if (typeof dependency !== "string") throw new Error("Invalid Turbo dependency");
+      if (dependency.includes("#")) taskDependencies.add(dependency.split("#")[0]!);
+    }
+    for (const input of (definition.inputs ?? []) as unknown[]) {
+      if (typeof input !== "string") throw new Error("Invalid Turbo input");
+      if (input.split("/").includes(".."))
+        throw new Error("Turbo inputs cross a package boundary");
+      if (input === "$TURBO_ROOT$") globalPaths.push("**");
+      if (input.startsWith("$TURBO_ROOT$/")) globalPaths.push(...patterns([input.slice(13)]));
+    }
+  }
+}
+
 /** A fresh immutable commit and a complete file list are prerequisites for
  * skipping. Callers already handle forced deploys and incomplete push diffs. */
 export async function resolveProjectChangeImpact(
@@ -103,6 +137,7 @@ export async function resolveProjectChangeImpact(
     Partial<Pick<Project, "framework" | "buildKind" | "gitProvider">>,
   files: readonly string[],
   commitSha?: string | null,
+  services?: readonly Pick<Service, "kind" | "rootDirectory">[],
 ): Promise<ProjectChangeImpact> {
   const root = normalizeProjectRootDirectory(project.rootDirectory ?? undefined);
   if (!files.length || files.some((file) => !file || normalizeRepoPath(file) !== file))
@@ -113,7 +148,7 @@ export async function resolveProjectChangeImpact(
   });
   if (global.forceAll) return { affected: true, reason: global.reason! };
   if (files.includes(`${root}/openship.json`)) return { affected: true, reason: "project-config" };
-  if (!project.gitOwner || !project.gitRepo || !commitSha || !/^[a-f\d]{40}$/i.test(commitSha))
+  if (!project.gitOwner || !project.gitRepo || !commitSha || !isFullCommitSha(commitSha))
     return { affected: true, reason: "unknown-revision" };
 
   const signal = AbortSignal.timeout(10_000);
@@ -161,14 +196,28 @@ export async function resolveProjectChangeImpact(
         reason: included ? "explicitly-included" : "outside-explicit-includes",
       };
     }
-    if (serviceMatchesChanges(root, remaining)) return { affected: true, reason: "project-files" };
-
-    if (
+    const direct =
+      serviceMatchesChanges(root, remaining) ||
+      services?.some((s) => s.kind === "monorepo" && serviceMatchesChanges(s.rootDirectory ?? root, remaining));
+    const custom =
       project.framework === "docker" ||
       project.framework === "docker-compose" ||
-      project.buildKind === "dockerfile"
-    )
-      return { affected: true, reason: "custom-build-context" };
+      project.buildKind === "dockerfile";
+    if (direct || custom) {
+      const reason = direct ? "project-files" : "custom-build-context";
+      if (!services?.length) return { affected: true, reason };
+
+      // A direct match proves the project needs a build. It cannot rule out
+      // shared inputs in the same diff, even when the project root is ".".
+      const globalPaths: string[] = [];
+      const configs = await Promise.all([read("turbo.json"), read("turbo.jsonc")]);
+      for (const text of configs) {
+        if (text !== null) collectTurboInputs(text, globalPaths);
+      }
+      if (remaining.some((file) => matchesPatterns(file, globalPaths)))
+        return { affected: true, reason: "turbo-global-input" };
+      return { affected: true, reason, servicePaths: remaining };
+    }
 
     const catalog = await requestMemo(`impact:workspace:${key}`, async () => {
       const tree = await projectRepository(ctx, project).tree(commitSha, {
@@ -243,34 +292,7 @@ export async function resolveProjectChangeImpact(
       )) {
         const text = await read(path);
         if (text === null) throw new Error("Turbo configuration disappeared");
-        const turbo = jsonObject(text); // JSONC/other unsupported forms safely rebuild.
-        if (turbo.extends && JSON.stringify(turbo.extends) !== '["//"]')
-          throw new Error("Turbo extends external configuration");
-        if (turbo.globalDependencies !== undefined)
-          globalPaths.push(...patterns(turbo.globalDependencies));
-        const tasks = turbo.tasks ?? turbo.pipeline ?? {};
-        if (!tasks || typeof tasks !== "object" || Array.isArray(tasks))
-          throw new Error("Invalid Turbo task map");
-        for (const task of Object.values(tasks as Manifest)) {
-          if (!task || typeof task !== "object") throw new Error("Invalid Turbo task");
-          const definition = task as Manifest;
-          if (
-            (definition.dependsOn !== undefined && !Array.isArray(definition.dependsOn)) ||
-            (definition.inputs !== undefined && !Array.isArray(definition.inputs))
-          )
-            throw new Error("Invalid Turbo task dependencies or inputs");
-          for (const dependency of (definition.dependsOn ?? []) as unknown[]) {
-            if (typeof dependency !== "string") throw new Error("Invalid Turbo dependency");
-            if (dependency.includes("#")) taskDependencies.add(dependency.split("#")[0]!);
-          }
-          for (const input of (definition.inputs ?? []) as unknown[]) {
-            if (typeof input !== "string") throw new Error("Invalid Turbo input");
-            if (input.split("/").includes(".."))
-              throw new Error("Turbo inputs cross a package boundary");
-            if (input === "$TURBO_ROOT$") globalPaths.push("**");
-            if (input.startsWith("$TURBO_ROOT$/")) globalPaths.push(...patterns([input.slice(13)]));
-          }
-        }
+        collectTurboInputs(text, globalPaths, taskDependencies);
       }
       if ([...taskDependencies].some((name) => !packages.some((pkg) => pkg.name === name)))
         throw new Error("Unresolved Turbo task dependency");

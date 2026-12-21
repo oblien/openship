@@ -324,6 +324,7 @@ describe("pushes queued by deployment admission", () => {
 
 describe("single-root workspace push decisions (#1339)", () => {
   const manifests: Record<string, unknown> = {
+    "turbo.json": { globalDependencies: ["config/**"] },
     "package.json": { workspaces: ["apps/*", "packages/*"] },
     "apps/storefront/package.json": { name: "storefront", dependencies: { ui: "workspace:*" } },
     "apps/admin/package.json": { name: "admin" },
@@ -389,6 +390,58 @@ describe("single-root workspace push decisions (#1339)", () => {
     expect((await f.send(f.deliveryId)).status).toBe(200);
     expect(dispatch).toHaveBeenCalledTimes(deploy ? 1 : 0);
   });
+  it.each([
+    { files: ["config/app.json"] },
+    { files: ["config/app.json", "apps/storefront/page.tsx"] },
+    { files: ["config/app.json", "apps/admin/page.tsx"] },
+  ])("includes every service when the live diff touches a Turbo global input: %j", async ({ files }) => {
+    const f = await workspace();
+    for (const name of ["storefront", "admin"]) {
+      await seedService(f.project.id, { name, kind: "monorepo", enabled: true, rootDirectory: "apps/" + name });
+    }
+    impactIO.compare.mockResolvedValue({ files, truncated: false });
+    expect((await f.send(f.deliveryId)).status).toBe(200);
+    expect(dispatch).toHaveBeenCalledOnce();
+    const options = dispatch.mock.calls[0]![1];
+    expect(options).toMatchObject({ forceAll: true, changedPaths: files });
+    expect(options.serviceIds).toBeUndefined();
+  });
+
+  it.each([
+    { path: "bun.lock" },
+    { path: "packages/ui/button.ts" },
+  ])("keeps a shared change in the live diff even when absent from the push: $path", async ({ path }) => {
+    const f = await workspace();
+    await repos.project.update(f.project.id, { monorepoSharedPaths: ["packages/**"] });
+    await seedService(f.project.id, { name: "storefront", kind: "monorepo", rootDirectory: "apps/storefront" });
+    const files = [path, "apps/admin/page.tsx"];
+    impactIO.compare.mockResolvedValue({ files, truncated: false });
+    expect((await f.send(f.deliveryId)).status).toBe(200);
+    expect(dispatch.mock.calls[0]![1]).toMatchObject({ forceAll: true, changedPaths: files });
+  });
+
+  it("compares a long push once and uses the live diff even when the payload is incomplete", async () => {
+    const f = await workspace();
+    f.body.commits = Array.from({ length: 20 }, () => f.body.commits[0]!);
+    f.body.before = "3".repeat(40);
+    const files = ["apps/storefront/app.tsx"];
+    impactIO.compare.mockResolvedValue({ files, truncated: false });
+    expect((await f.send(f.deliveryId)).status).toBe(200);
+    expect(impactIO.compare).toHaveBeenCalledOnce();
+    expect(impactIO.compare.mock.calls[0]!.slice(-2)).toEqual(["1".repeat(40), "2".repeat(40)]);
+    expect(dispatch.mock.calls[0]![1]).toMatchObject({ changedPaths: files });
+  });
+
+  it("keeps outstanding Compose changes in a forced deployment", async () => {
+    const f = await workspace();
+    await repos.project.update(f.project.id, { forceDeployNext: true });
+    const files = ["compose.yaml", "apps/admin/page.tsx"];
+    impactIO.compare.mockResolvedValue({ files, truncated: false });
+    expect((await f.send(f.deliveryId)).status).toBe(200);
+    expect(dispatch).toHaveBeenCalledOnce();
+    expect(dispatch.mock.calls[0]![1]).toMatchObject({ forceAll: true, changedPaths: files });
+  });
+
   it("builds a dependent shared package", async () => {
     const f = await workspace();
     impactIO.compare.mockResolvedValue({ files: ["packages/ui/index.ts"], truncated: false });
@@ -441,7 +494,7 @@ describe("single-root workspace push decisions (#1339)", () => {
     );
     expect(dispatch).toHaveBeenCalledOnce();
   });
-  it.each(["first-deploy", "unknown-diff", "truncated-diff", "force-token", "force-next"])(
+  it.each(["first-deploy", "unknown-diff", "truncated-diff", "force-token", "force-next", "force-push"])(
     "does not suppress %s",
     async (reason) => {
       const f = await workspace();
@@ -450,13 +503,15 @@ describe("single-root workspace push decisions (#1339)", () => {
       if (reason === "unknown-diff") impactIO.compare.mockResolvedValue(null);
       if (reason === "truncated-diff")
         impactIO.compare.mockResolvedValue({ files: ["apps/admin/page.tsx"], truncated: true });
+      if (reason === "force-push") Object.assign(f.body, { forced: true });
       if (reason === "force-token") f.body.head_commit.message = "[force-deploy]";
       if (reason === "force-next")
         await repos.project.update(f.project.id, { forceDeployNext: true });
       expect((await f.send(f.deliveryId)).status).toBe(200);
       expect(dispatch).toHaveBeenCalledOnce();
-      if (reason.startsWith("force"))
-        expect(dispatch.mock.calls[0]![1]).toMatchObject({ forceAll: true });
+      const options = dispatch.mock.calls[0]![1];
+      expect(options.forceAll).toBe(true);
+      if (!reason.startsWith("force")) expect(options.changedPaths).toBeNull();
     },
   );
 });

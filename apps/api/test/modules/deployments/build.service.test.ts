@@ -1475,15 +1475,25 @@ describe("triggerDeployment", () => {
   ] as const)("preserves carry checks for routed targets only ($trigger, smart=$smartRoute)", async ({ trigger, smartRoute, routed }) => {
     const targets = ["svc-web", "svc-db"];
     repos.service.listByProject.mockResolvedValue(targets.map(id => ({ id, name: id, enabled: true, advanced: null })));
-    resolveSmartRoute.mockResolvedValue({ forceAll: false, serviceIds: targets, changedPaths: ["web/index.ts"] });
+    const paths = ["web/index.ts"];
+    resolveSmartRoute.mockResolvedValue({ forceAll: false, serviceIds: targets, changedPaths: smartRoute ? paths : undefined });
     await triggerDeployment(ctx, {
       projectId: "project-1", trigger, smartRoute,
       ...(!smartRoute && { serviceIds: targets }),
-      ...(trigger === "webhook" && { keepUnchangedTargets: true }),
+      ...(trigger === "webhook" && { keepUnchangedTargets: true, changedPaths: paths }),
     });
-    const { meta } = repos.deployment.create.mock.calls.at(-1)![0];
+    const { meta, changedPaths, changedPathsTruncated } = repos.deployment.create.mock.calls.at(-1)![0];
+    expect(changedPaths).toEqual(routed ? paths : null);
+    expect(changedPathsTruncated).toBe(false);
     expect(meta.targetServiceIds).toEqual(targets);
     expect(meta.keepUnchangedTargets).toBe(routed ? true : undefined);
+  });
+
+  it("rejects a scoped update combined with a config refresh before reconciliation", async () => {
+    await expect(triggerDeployment(ctx, {
+      projectId: "project-1", smartRoute: true, refresh: true, updateRevision: "a".repeat(64),
+    })).rejects.toThrow("cannot be combined");
+    expect(repos.deployment.create).not.toHaveBeenCalled();
   });
 
   it.each(["webhook", "update"])("persists the exact service scope for an %s deployment", async (trigger) => {

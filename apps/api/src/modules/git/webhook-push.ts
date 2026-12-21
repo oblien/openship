@@ -7,15 +7,12 @@ import { repos, type Project } from "@repo/db";
 import { env } from "@repo/platform/engine/config/env";
 import { triggerDeployment } from "@repo/platform/engine/modules/deployments/build.service";
 import { gitRepository } from "@repo/platform/engine/modules/git/provider";
-import type { GitRepository } from "@repo/platform/engine/modules/git/types";
 import { cloudFetchAsOrgOwner } from "@repo/platform/engine/lib/cloud/transport";
 import { fetchOrgCloudProjects } from "@repo/platform/engine/lib/cloud/projects";
 import { type GitRepositoryRef, matchesProjectRepository, safeErrorMessage } from "@repo/core";
 import { findActiveDeployment } from "@repo/platform/engine/lib/active-deployment";
-import { isRoutableService, routeProjectChanges } from "@repo/platform/engine/modules/deployments/service-changes";
-import { compareForRouting } from "@repo/platform/engine/modules/deployments/smart-route";
-import type { ChangedFilesResult } from "@repo/platform/engine/modules/git/changed-files";
-import { resolveProjectChangeImpact } from "@repo/platform/engine/modules/git/project-change-impact";
+import { compareForRouting, planCommitChanges } from "@repo/platform/engine/modules/deployments/smart-route";
+import { FORCE_DEPLOY_MESSAGE } from "@repo/platform/engine/modules/git/changed-files";
 import { webhookActorCtx } from "./webhook-shared";
 import { resolveOrgOwner } from "@repo/platform/engine/lib/org-actor";
 import { notifyAutoDeployFailed } from "@repo/platform/engine/modules/git/queued-pushes";
@@ -66,9 +63,7 @@ interface BranchDeploymentTrigger {
   organizationIds?: readonly string[];
   matchesProject?(project: Project): boolean;
   actionEvent: Record<string, unknown>;
-  changes(repository: GitRepository, options: {
-    isMonorepo: boolean; monorepoSharedPaths: string[] | null;
-  }): Promise<ChangedFilesResult>;
+  forced?: boolean;
 }
 
 async function deployProjectFromPush(
@@ -86,85 +81,34 @@ async function deployProjectFromPush(
   }
   const actor = webhookActorCtx(owner.userId, p.organizationId, "webhook:push");
 
-  // ── Smart per-service routing ────────────────────────────────
-  // Load services so we can answer "what changed in this push,
-  // and which services does it affect?". For force-deploy paths
-  // (forceAll / forceDeployNext / single-service projects with
-  // no affected services) we just deploy everything.
-  const services = await repos.service.listByProject(p.id).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "api/modules/git/webhook-push"); return []; });
-  const hasRoutableServices = services.some(isRoutableService);
-
-  let serviceIds: string[] | undefined;
-  let changeReason: string | undefined;
-
+  // Always compare with the live release. A push's before SHA can be a failed
+  // deployment, and even a forced rebuild needs the full diff for Compose drift.
   const repository = gitRepository(actor, input.repository);
-  const extracted = await input.changes(repository, {
-    isMonorepo: p.framework === "monorepo" || hasRoutableServices,
-    monorepoSharedPaths: p.monorepoSharedPaths,
-  });
+  const active = await findActiveDeployment(p);
+  const base = active?.commitSha;
+  const head = input.commitSha;
+  const changedPaths = base && head ? await compareForRouting(repository, base, head) : null;
 
-  let forceAll = extracted.forceAll;
-  let routingReason = extracted.reason;
-  let changedPathsTruncated = extracted.truncated ?? false;
-  let changedPaths = Array.from(extracted.files);
-  if (changedPathsTruncated) {
-    // Full changed set unknown → deploy everything; under-deploy would ship stale code.
-    forceAll = true;
-    routingReason = routingReason ?? "changed-files-truncated";
-    errorDiagnostics.warn("api/modules/git/webhook-push",
-      `[Git Webhook] ${input.repository.namespace}/${input.repository.name}#${input.branch} project ${p.id}: changed-files set is truncated — deploying all services (forceAll).`,
-    );
-  }
-
-  // Honor the project-level one-shot "rebuild everything next
-  // time" flag and clear it in the same tick. Atomic compare-and-set
-  // so two concurrent webhooks can't both observe `true` and
-  // double-fire force.
+  // Atomically consume the one-shot override, even if the push also forces a build.
   const consumed = await repos.project
     .consumeForceDeployNext(p.id)
     .catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "api/modules/git/webhook-push"); return false; });
-  if (consumed) {
-    forceAll = true;
-    routingReason = routingReason ?? "force-deploy-next";
+  let changeReason: string | undefined;
+  if (input.forced) changeReason = "force-push";
+  else if (FORCE_DEPLOY_MESSAGE.test(input.commitMessage ?? "")) changeReason = "commit-token";
+  else if (consumed) changeReason = "force-deploy-next";
+  else if (!changedPaths) changeReason = active ? "unknown-deployed-diff" : "first-deployment";
+
+  let serviceIds: string[] | undefined;
+  let forceAll = Boolean(changeReason);
+  if (!forceAll && changedPaths && base && head) {
+    const { impact, route } = await planCommitChanges(actor, p, repository, base, head, changedPaths);
+    changeReason = impact.reason;
+    if (route.mode === "skip")
+      return { skipped: true as const, projectId: p.id, reason: changeReason };
+    if (route.mode === "services") serviceIds = route.serviceIds;
+    else forceAll = route.forceAll;
   }
-
-  if (!forceAll) {
-    // Compare with the deployed release, not just this push's before SHA: a
-    // previous failed deployment may contain app changes still waiting to ship.
-    const active = await findActiveDeployment(p);
-    const base = active?.commitSha;
-    const head = input.commitSha;
-    const files = base && head ? await compareForRouting(repository, base, head) : null;
-    if (files && base && head) {
-      changedPaths = files;
-      const impact = await resolveProjectChangeImpact(actor, p, changedPaths, head);
-      changeReason = impact.reason;
-      if (!impact.affected) return { skipped: true as const, projectId: p.id, reason: impact.reason };
-
-      if (hasRoutableServices) {
-        const routed = await routeProjectChanges(p, services, repository, base, head, changedPaths);
-        if (routed.mode === "skip") return { skipped: true as const, projectId: p.id };
-        if (routed.mode === "services") {
-          serviceIds = routed.serviceIds;
-        } else {
-          forceAll = true;
-        }
-      }
-    } else {
-      // A push payload alone cannot describe every change since the live release.
-      changeReason = active ? "unknown-deployed-diff" : "first-deployment";
-      changedPathsTruncated = true;
-      forceAll = true;
-    }
-  }
-
-  if (routingReason) {
-    console.log(
-      `[Git Webhook] ${input.repository.namespace}/${input.repository.name}#${input.branch} project ${p.id}: forceAll=true (${routingReason})`,
-    );
-  }
-
-  changeReason ??= routingReason;
 
   // Rollback context (strategy + commit_sha_before anchor) is resolved inside
   // triggerDeployment via the shared resolveRollbackContext helper — no need to
@@ -183,30 +127,10 @@ async function deployProjectFromPush(
       forceAll,
       // Let the compose-drift reconciler skip its repo scan when this push
       // didn't touch a compose file. Truncated → pass null (unknown → reconcile).
-      changedPaths: changedPathsTruncated ? null : changedPaths,
+      changedPaths,
     },
   );
   if ("queuedPush" in triggered) return { queued: true as const };
-
-
-  // Persist changed-files onto the deployment row for the dashboard. Best-effort.
-  // Skip when deduped — `triggered.deployment` is the already-live one, not ours.
-  if (!triggered?.skipped && triggered?.deployment?.id) {
-    const deploymentId = triggered.deployment.id;
-    await repos.deployment
-      .setChangedPaths(
-        deploymentId,
-        changedPaths.length > 0 ? changedPaths : null,
-        changedPathsTruncated,
-      )
-      .catch((err: unknown) => {
-        errorDiagnostics.warn("api/modules/git/webhook-push",
-          `[Git Webhook] failed to persist changedPaths for ${deploymentId}:`,
-          err,
-        );
-      });
-  }
-
   return { ...triggered, ...(changeReason && !triggered?.skipped ? { reason: changeReason } : {}) };
 }
 
