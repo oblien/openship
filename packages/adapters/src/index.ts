@@ -209,7 +209,6 @@ export { NginxProvider, type NginxProviderOptions, type RateLimitConfig } from "
 // For the upstream-down e2e in apps/api: it asserts on the real marker rather than a copy of
 // the string, which could drift from the page it is checking for.
 export { EDGE_UPSTREAM_DOWN_SENTINEL } from "./infra/edge-upstream-down";
-export { CLOUDFLARE_IPV4, CLOUDFLARE_IPV6 } from "./infra/cloudflare-ips.generated";
 export {
   compileVercelRouting,
   sourceToLocation,

@@ -13,7 +13,9 @@
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { BlockList, isIPv6 } from "node:net";
 import { networkInterfaces } from "node:os";
-import { CLOUDFLARE_IPV4, CLOUDFLARE_IPV6, scanPorts, type CommandExecutor, type TcpProbeFailure } from "@repo/adapters";
+import { scanPorts, type CommandExecutor, type TcpProbeFailure } from "@repo/adapters";
+// Own subpath, not the barrel: suites that mock `@repo/adapters` wholesale must still load this module.
+import { CLOUDFLARE_IPV4, CLOUDFLARE_IPV6 } from "@repo/adapters/cloudflare-ips";
 import { isSyntheticDnsAddress } from "../../lib/dns-address";
 import { probePortsFromControlPlane } from "../../lib/port-reachability";
 import { createPublicDnsResolver } from "../../lib/public-dns";
