@@ -13,7 +13,7 @@
 
 import { createHash } from "node:crypto";
 import { user } from "../schema/auth";
-import { and, desc, eq, inArray, lte, or, sql } from "drizzle-orm";
+import { and, desc, eq, getTableColumns, inArray, lte, or, sql } from "drizzle-orm";
 import { generateId } from "@repo/core";
 import type { Database } from "../client";
 import {
@@ -231,15 +231,21 @@ export function createNotificationSubscriptionRepo(db: Database) {
      */
     async listEnabledForDispatch(
       organizationId: string,
-      category: string,
+      category: string | string[],
     ): Promise<NotificationSubscription[]> {
       return db
-        .select()
+        .select(getTableColumns(notificationSubscription))
         .from(notificationSubscription)
+        .innerJoin(notificationChannel, and(
+          eq(notificationChannel.id, notificationSubscription.channelId),
+          eq(notificationChannel.userId, notificationSubscription.userId),
+          eq(notificationChannel.enabled, true),
+          eq(notificationChannel.verified, true),
+        ))
         .where(
           and(
             eq(notificationSubscription.organizationId, organizationId),
-            eq(notificationSubscription.category, category),
+            Array.isArray(category) ? inArray(notificationSubscription.category, category) : eq(notificationSubscription.category, category),
             eq(notificationSubscription.enabled, true),
           ),
         );
@@ -254,7 +260,7 @@ export function createNotificationSubscriptionRepo(db: Database) {
      */
     async listUserIdsWithSubscription(
       organizationId: string,
-      category: string,
+      category: string | string[],
     ): Promise<string[]> {
       const rows = await db
         .selectDistinct({ userId: notificationSubscription.userId })
@@ -262,7 +268,7 @@ export function createNotificationSubscriptionRepo(db: Database) {
         .where(
           and(
             eq(notificationSubscription.organizationId, organizationId),
-            eq(notificationSubscription.category, category),
+            Array.isArray(category) ? inArray(notificationSubscription.category, category) : eq(notificationSubscription.category, category),
           ),
         );
       return rows.map((r) => r.userId);
