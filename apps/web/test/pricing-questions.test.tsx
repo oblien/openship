@@ -16,7 +16,7 @@ const messages = JSON.parse(
   readFileSync(new URL("../src/i18n/messages/en.json", import.meta.url), "utf8"),
 );
 
-test("Manage shows VPS first and cloud support on both plans before opening the FAQ", () => {
+test("pricing shows the Compute renewal promise and Manage destinations before opening the FAQ", () => {
   const management = managementPricing(true);
   const html = renderToStaticMarkup(
     <NextIntlClientProvider locale="en" timeZone="UTC" messages={messages}>
@@ -26,6 +26,7 @@ test("Manage shows VPS first and cloud support on both plans before opening the 
       <ManagementPlans management={management} faq={null} />
     </NextIntlClientProvider>,
   );
+  expect(html).toContain("Same price at renewal");
   expect(html).toContain("Bring your own VPS or cloud account");
   const cards = html.match(/<article\b[^>]*>[\s\S]*?<\/article>/g) ?? [];
   expect(cards).toHaveLength(4);

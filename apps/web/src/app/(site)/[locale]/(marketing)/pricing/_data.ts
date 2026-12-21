@@ -16,6 +16,12 @@ export function pricingFaqs(pricing: CloudPricing, copy: Copy) {
   const privacy = { href: "/privacy#support-access", label: copy("Read our privacy policy") };
   const compute: FaqItem[] = [
     {
+      q: copy("Will my Compute price go up after the first month or year?"),
+      a: copy(
+        "No. You pay the regular price from day one. As long as you keep the same plan, it renews at your original price, even if new customers pay more.",
+      ),
+    },
+    {
       q: copy("Do I get a dedicated virtual machine?"),
       a: copy(
         "Yes. Each new Compute plan comes with a VM dedicated to your Cloud Space. Your apps and builds share its memory, disk and vCPUs. Other customers can share the physical CPU cores.",

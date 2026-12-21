@@ -29,6 +29,8 @@ describe("pricing markdown", () => {
     };
     const faqs = pricingFaqs(pricing, copy);
     const text = pricingMarkdown(pricing, copy);
+    expect(faqs.compute[0]?.q).toContain("after the first month or year");
+    expect(text).toContain("keep the same plan");
     expect(faqs.compute.some(({ a }) => a.includes("physical CPU cores"))).toBe(true);
     expect(faqs.manage[0]?.link?.href).toBe("/docs/guides/custom-servers");
     const routing = faqs.manage.find(({ q }) => q.includes("traffic"))?.a;

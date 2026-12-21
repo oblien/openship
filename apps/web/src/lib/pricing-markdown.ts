@@ -25,7 +25,7 @@ export function pricingMarkdown(pricing: CloudPricing, copy: Copy): string {
       [
         "## OpenShip Cloud",
         "",
-        "Each paid Cloud Space includes one managed server. Its projects and builds share the listed capacity. Your plan renews at the same rate.",
+        "Each paid Cloud Space includes one managed server. Its projects and builds share the listed capacity. Your monthly or yearly Compute plan renews at the price you signed up for.",
         "",
         "| Plan | Monthly | Yearly | vCPU | RAM | Storage | Projects | Monthly uptime SLA |",
         "| --- | --- | --- | --- | --- | --- | --- | --- |",
