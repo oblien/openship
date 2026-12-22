@@ -2,29 +2,33 @@
 
 ## Free static hosting
 
-A prebuilt folder goes from the browser directly to Oblien Pages. OpenShip receives
-a manifest of public file paths and sizes, checks ownership and quota, and reserves
-a normal project and its free hostname. The browser has ten minutes to upload the
-files and confirm publication. Only the API can publish a revision or remove a Page.
+A prebuilt folder goes from the browser directly to Oblien. OpenShip checks
+ownership, quota and the submitted list of public files, then reserves a project
+and its free hostname. The browser uses `oblien/uploads` to create a ZIP, hash it
+and transfer it in chunks. Start within five minutes and request publication
+within ten minutes of receiving the permit. Only the API can publish a revision or remove a Page.
 A failed first upload leaves the project and address available for a retry.
 
 Apps that require a build keep the normal source upload and scan. Managed static
 builds run on the destination VM and use the native Pages export of the build
 directory, including the existing rollback process. Self-hosted uploads are unchanged.
 
-1. Install Oblien's direct Pages API and provision its upload storage and read-only
-   edge mount. Check the ingress limit of 25,000,000 bytes on the binary endpoint.
-   Use a dedicated namespace such as `os-static-publisher` under the OpenShip account
+1. Verify that the provider supports private uploads and Pages releases by
+   `uploadId` with Oblien SDK 5.3.0. Use a dedicated namespace such as
+   `os-static-publisher` under the OpenShip account
    authorized for `opsh.io`. Check limits for Pages storage, routes and bandwidth.
 2. Apply migration `0270_project_static_publisher`. It adds an optional publisher
    binding to the project and limits the free upload to one project per organization.
 3. Set `OBLIEN_STATIC_PUBLISHER_NAMESPACE` (prefix `os-static-`) in the Cloud API.
    The API uses its existing provider client to issue a five-minute namespace token.
-   The dashboard receives only a single-use write token and a signed receipt.
-   The configured Oblien API origin must be reachable from the user's browser.
+   The dashboard receives a permit for one upload and a signed receipt. Allow
+   browser transfers to `https://cdn.oblien.com`. The API checks the upload ID,
+   purpose, namespace, ready status, SHA-256, ZIP size, extracted count and byte
+   total against the receipt. Oblien validates the ZIP contents. OpenShip sees
+   the submitted paths and aggregate measurements, without access to the staged files.
 4. With a verified owner on a free staging account, check that
    `GET /api/projects/folder/static` reports `available`. Publish a site from
-   **Library → Folder**. Check that only the PUT to Oblien contains file bytes.
+   **Library → Folder**. Check that only the chunk PUTs to Oblien contain file bytes.
    Fetch the HTTPS URL and a nested asset, then replace the site at the same URL.
    Check both deployments in the project history. Delete the project and verify
    the route and free hostname are released. No VM or checkout should be created.

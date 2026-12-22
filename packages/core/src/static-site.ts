@@ -9,9 +9,14 @@ export interface StaticUploadProject {
   activeDeploymentId: string | null;
 }
 
+export interface StaticUploadArchive {
+  size: number;
+  sha256: string;
+}
+
 export interface StaticUploadTicket {
   sessionId: string;
-  upload: { url: string; token: string };
+  permit: { token: string; upload: { id: string } };
 }
 
 export interface StaticUploadStatus {
@@ -60,11 +65,14 @@ const privateScriptNames = new Set(["server", "credential", "credentials", "secr
 
 const utf8 = new TextEncoder();
 
+// Match the Pages ZIP limits before offering publication. Source uploads
+// have their own path rules and still use the normal deployment wizard.
 export function isPublicAssetPath(path: string): boolean {
   const segments = path.split("/");
-  return path.length <= 512 && segments.length <= 64 && !path.startsWith("~") && segments.every(segment =>
-    !!segment && utf8.encode(segment).length <= 255 && !segment.startsWith(".") && segment.toLowerCase() !== "node_modules" &&
-    !/[\\\x00-\x1f\x7f:*?"<>|#%]/.test(segment),
+  return utf8.encode(path).length <= 480 && segments.length <= 32 && !path.startsWith("~") && segments.every(segment =>
+    !!segment && utf8.encode(segment).length <= 240 && !segment.startsWith(".") &&
+    !/^(?:node_modules|__MACOSX|id_(?:rsa|dsa|ecdsa|ed25519)|credentials)$/i.test(segment) &&
+    !/[\\\x00-\x1f\x7f\ufffd:*?"<>|#%]/.test(segment),
   );
 }
 
@@ -107,14 +115,17 @@ function isNextRouteData(path: string, paths: ReadonlySet<string>): boolean {
 
 export function staticSiteIssue(files: Iterable<{ path: string; size: number }>): StaticSiteIssue | null {
   const paths = new Set<string>();
+  const archivePaths = new Set<string>();
   let bytes = 0;
   let index = false;
   let nextExport = false;
   for (const { path, size } of files) {
     if (paths.size >= STATIC_SITE_MAX_FILES) return { kind: "tooMany" };
-    if (!Number.isSafeInteger(size) || size < 0 || !isPublicAssetPath(path) || paths.has(path))
+    const key = path.normalize("NFC").toLowerCase();
+    if (!Number.isSafeInteger(size) || size < 0 || !isPublicAssetPath(path) || archivePaths.has(key))
       return { kind: "unsupported", path };
     paths.add(path);
+    archivePaths.add(key);
     bytes += size;
     if (bytes > STATIC_SITE_MAX_BYTES) return { kind: "tooLarge" };
     if (path === "index.html" && size > 0) index = true;
@@ -124,7 +135,7 @@ export function staticSiteIssue(files: Iterable<{ path: string; size: number }>)
   // Validate related paths after collecting the complete manifest.
   for (const path of paths) {
     for (let i = path.indexOf("/"); i !== -1; i = path.indexOf("/", i + 1)) {
-      if (paths.has(path.slice(0, i))) return { kind: "unsupported", path };
+      if (archivePaths.has(path.slice(0, i).normalize("NFC").toLowerCase())) return { kind: "unsupported", path };
     }
     if (!isBrowserAsset(path) && !(nextExport && isNextRouteData(path, paths)))
       return { kind: "unsupported", path };

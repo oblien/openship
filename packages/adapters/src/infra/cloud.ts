@@ -352,7 +352,7 @@ export class CloudInfraProvider implements RoutingProvider, SslProvider {
     const publisher = this.projectPage(slug);
     const previous = await publisher.current();
     const path = publisher.exportPath();
-    const publish = () => publisher.publish({ previous, path, name: `Route ${hostname}` });
+    const publish = () => publisher.publish({ previous, name: `Route ${hostname}` });
     let staged: { next: string; previous: string } | undefined;
     let published = false;
     try {

@@ -1,24 +1,27 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cloudPageUploads } from "./infra/cloud-page";
 import { Oblien, cloudWorkspaceCreationFailure } from "./oblien";
 afterEach(() => vi.unstubAllGlobals());
 describe("Oblien SDK transport", () => {
-  it("uses the configured v2 API mount for Pages upload credentials and publication only", async () => {
+  it("uses the native upload and Pages methods with the configured v2 mount and namespace token", async () => {
     const api = "https://cloud.example.org/v2";
     const client = new Oblien({ baseUrl: api, token: "namespace-token" });
     const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => Response.json({ success: true }));
     vi.stubGlobal("fetch", fetcher);
-    const pages = cloudPageUploads(client);
-    const target = { namespace: "os-static-test", domain: "opsh.io", slug: "app", previous_upload_id: null };
-    const request = { ...target, files: [{ path: "index.html", size: 20 }] };
-    const publish = { ...target, upload_id: "00000000-0000-4000-8000-000000000000" };
-    await pages.createUpload(request);
-    await pages.publishUpload(publish);
+    const namespace = "os-static-test";
+    const uploadId = "00000000-0000-4000-8000-000000000000";
+    const request = { namespace, purpose: "pages" as const, filename: "site.zip", size: 2048, sha256: "a".repeat(64) };
+    const create = { namespace, domain: "opsh.io", name: "Site", slug: "app", uploadId };
+    await client.uploads.create(request);
+    await client.uploads.get(uploadId);
+    await client.pages.create(create);
+    await client.pages.deploy("app", { uploadId });
     expect(fetcher.mock.calls.map(([url, options]) => [
-      String(url), options?.method, new Headers(options?.headers).get("Authorization"), JSON.parse(String(options?.body)),
+      String(url), options?.method, new Headers(options?.headers).get("Authorization"), options?.body && JSON.parse(String(options.body)),
     ])).toEqual([
-      [api + "/pages/uploads", "POST", "Bearer namespace-token", request],
-      [api + "/pages/uploads/publish", "POST", "Bearer namespace-token", publish],
+      [api + "/uploads", "POST", "Bearer namespace-token", request],
+      [api + "/uploads/" + uploadId, "GET", "Bearer namespace-token", undefined],
+      [api + "/pages", "POST", "Bearer namespace-token", create],
+      [api + "/pages/app/deploy", "POST", "Bearer namespace-token", { uploadId }],
     ]);
   });
 

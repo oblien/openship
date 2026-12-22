@@ -1,14 +1,25 @@
 import {
-  CloudPageOwnershipError, createCloudPagePublisher, cloudPageUploads, Oblien, oblienApiUrl, oblienApiBaseUrl,
+  CloudPageOwnershipError, createCloudPagePublisher, Oblien, oblienApiBaseUrl,
 } from "@repo/adapters";
-import { AppError, SYSTEM } from "@repo/core";
+import { AppError, SYSTEM, type StaticUploadArchive } from "@repo/core";
 import { reportCaughtError } from "@repo/core/diagnostics";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import { z } from "zod";
 import { repos, type Project } from "@repo/db";
 import { env } from "../../config/env";
 import { getOblienClient } from "../../lib/oblien-client";
 
 type PublisherConfig = { namespace: string };
+export const STATIC_UPLOAD_TTL_SECONDS = 600;
+const uploadIdentifier = z.uuidv4();
+
+type StaticRelease = {
+  uploadId: string;
+  previousId: string | null;
+  archive: StaticUploadArchive;
+  files: number;
+  bytes: number;
+};
 
 /** Bind the hostname to a specific Pages account namespace and API origin. */
 export function staticPublisherKey(config: PublisherConfig, hostname: string) {
@@ -61,34 +72,38 @@ function staticPublisher(client: Oblien, config: PublisherConfig, hostname: stri
   const domain = SYSTEM.DOMAINS.CLOUD_DOMAIN;
   const slug = hostname.split(".")[0]!;
   if (!/^site-[a-f0-9]{20}$/.test(slug) || hostname !== `${slug}.${domain}`) throw conflict();
-  const target = { slug, domain, namespace };
-  const uploads = cloudPageUploads(client);
   const publisher = createCloudPagePublisher(client.pages, {
-    ...target,
-    source: {
-      kind: "upload",
-      publish: (upload_id, previous_upload_id) => uploads.publishUpload({ ...target, upload_id, previous_upload_id }),
-    },
+    slug, domain, namespace, source: { kind: "upload" },
   });
   async function current() {
     const page = await publisher.current();
-    if ((page && page.status !== "active") || (!page && published)) throw conflict();
+    if (page ? page.status !== "active" || !uploadIdentifier.safeParse(page.uploadId).success : published) throw conflict();
     return page;
   }
   return {
     hostname,
-    async open(files: { path: string; size: number }[]) {
+    async open(archive: StaticUploadArchive) {
       const previous = await current();
-      const previousId = previous?.exported_path?.slice("upload:".length) ?? null;
-      const ticket = await uploads.createUpload({ ...target, previous_upload_id: previousId, files });
-      if (!ticket.success || !/^[a-f0-9-]{36}$/.test(ticket.upload_id) || !/^[A-Za-z0-9_-]{43}$/.test(ticket.token)) throw unavailable();
-      const url = oblienApiUrl(oblienApiBaseUrl(env.OBLIEN_API_URL), `pages/uploads/${ticket.upload_id}/content`);
-      return { uploadId: ticket.upload_id, previousId, upload: { url: url.href, token: ticket.token } };
+      const { success, token, upload } = await client.uploads.create({
+        purpose: "pages", namespace, filename: "site.zip", contentType: "application/zip",
+        size: archive.size, sha256: archive.sha256, expiresIn: STATIC_UPLOAD_TTL_SECONDS, idempotencyKey: randomUUID(),
+      });
+      if (!success || !token || !uploadIdentifier.safeParse(upload.id).success || upload.status !== "issued" ||
+          upload.purpose !== "pages" || upload.namespace !== namespace || upload.size !== archive.size) throw unavailable();
+      return { previousId: previous?.uploadId ?? null, permit: { token, upload: { id: upload.id } } };
     },
-    async publish(uploadId: string, previousId: string | null) {
+    async publish({ uploadId, previousId, archive, files, bytes }: StaticRelease) {
       const previous = await current();
-      if ((previous?.exported_path ?? null) !== (previousId ? `upload:${previousId}` : null)) throw conflict();
-      await publisher.publish({ previous, name: hostname, path: `upload:${uploadId}` });
+      if ((previous?.uploadId ?? null) !== previousId) throw conflict();
+      // Only Oblien sees the ZIP. Require the provider's measured totals, even
+      // if the browser already confirmed completion or supplied a smaller manifest.
+      const staged = await client.uploads.get(uploadId);
+      if (staged.id !== uploadId || staged.status !== "ready" || staged.purpose !== "pages" ||
+          staged.namespace !== namespace || staged.size !== archive.size || staged.sha256 !== archive.sha256 ||
+          staged.files !== files || staged.unpackedBytes !== bytes) {
+        throw new AppError("The uploaded site could not be verified. Upload the folder again.", 409, "STATIC_UPLOAD_MISMATCH");
+      }
+      await publisher.publish({ previous, name: hostname, uploadId });
     },
     async remove() { await publisher.remove(); },
   };

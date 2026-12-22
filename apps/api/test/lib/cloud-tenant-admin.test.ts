@@ -21,6 +21,15 @@ beforeEach(() => {
   ] });
 });
 describe("admin-only cloud delegation", () => {
+  it("keeps sealed uploads out of the VM export relay", async () => {
+    const pages = createTenantCloudAdmin("org-one", "ns-own").pages!;
+    const uploadId = "11111111-1111-4111-8111-111111111111";
+    await expect(pages.create({ name: "Site", uploadId })).rejects.toMatchObject({ statusCode: 404 });
+    await expect(pages.deploy("own-page", { uploadId })).rejects.toMatchObject({ statusCode: 404 });
+    expect(h.workspaceGet).not.toHaveBeenCalled();
+    expect(h.pageCreate).not.toHaveBeenCalled();
+    expect(h.pageDeploy).not.toHaveBeenCalled();
+  });
   it("lists only this customer's Pages, resolving summaries before returning them", async () => {
     h.pageList.mockResolvedValue({ success: true, pages: [{ slug: "own-page" },
       { slug: "foreign-summary" }, { slug: "other-page", namespace: "ns-other" }] });

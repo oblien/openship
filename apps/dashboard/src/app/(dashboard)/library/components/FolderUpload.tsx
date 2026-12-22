@@ -133,13 +133,16 @@ export function FolderUpload() {
     setError("");
     try {
       const serverId = boundServerId ?? server?.id;
+      setPhase("packing");
       if (publish) {
+        const { archive, zip } = await folderApi.prepareStatic(files);
+        if (!current()) return;
         setPhase("uploading");
         const ticket = await folderApi.openStatic({
-          name: picked.name, serverId, files: files.map(({ path, file }) => ({ path, size: file.size })),
+          name: picked.name, serverId, archive, files: files.map(({ path, file }) => ({ path, size: file.size })),
         }, project);
         if (!current()) return;
-        await folderApi.uploadStatic(ticket, files.map(({ file }) => file));
+        await folderApi.uploadStatic(ticket, zip);
         if (!current()) return;
         setPhase("publishing");
         const deployed = await folderApi.deployStatic(ticket.sessionId);
@@ -150,7 +153,6 @@ export function FolderUpload() {
         setPhase("idle");
         return;
       }
-      setPhase("packing");
       const blob = await buildFolderTarGz(files);
       if (!current()) return;
       setPhase("uploading");

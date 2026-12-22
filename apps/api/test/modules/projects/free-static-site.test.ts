@@ -16,7 +16,8 @@ import { repos } from "@repo/db";
 import { STATIC_SITE_MAX_BYTES, type StaticUploadTicket, type StaticUploadProject } from "@repo/core";
 
 const h = vi.hoisted(() => ({
-  token: vi.fn(), get: vi.fn(), open: vi.fn(), publish: vi.fn(), remove: vi.fn(),
+  token: vi.fn(), open: vi.fn(), staged: vi.fn(),
+  get: vi.fn(), create: vi.fn(), deploy: vi.fn(), remove: vi.fn(),
 }));
 vi.mock("@repo/platform/engine/lib/oblien-client", () => ({
   getOblienClient: () => ({ tokens: { create: h.token } }),
@@ -25,7 +26,8 @@ vi.mock("@repo/adapters", async original => ({
   ...(await original<typeof import("@repo/adapters")>()),
   Oblien: class {
     constructor(opts: { token: string }) { expect(opts.token).toBe("publisher-only"); }
-    pages = { get: h.get, createUpload: h.open, publishUpload: h.publish, delete: h.remove };
+    uploads = { create: h.open, get: h.staged };
+    pages = { get: h.get, create: h.create, deploy: h.deploy, delete: h.remove };
   },
 }));
 
@@ -36,6 +38,7 @@ const configuration = {
   CLOUD_MODE: true, OBLIEN_CLIENT_ID: "test", OBLIEN_CLIENT_SECRET: "test",
   OBLIEN_STATIC_PUBLISHER_NAMESPACE: "os-static-publisher",
 };
+const archive = { size: 256, sha256: "a".repeat(64) };
 const initial = Object.fromEntries(Object.keys(configuration).map(key => [key, Reflect.get(env, key)]));
 
 beforeEach(async () => {
@@ -43,13 +46,17 @@ beforeEach(async () => {
   Object.assign(env, configuration);
   owner = await seedOwner();
   h.token.mockResolvedValue({ success: true, scope: "namespace", token: "publisher-only" });
-  h.open.mockImplementation(() => ({ success: true, upload_id: randomUUID(), token: "u".repeat(43) }));
+  h.open.mockImplementation(({ purpose, namespace, size }) => ({
+    success: true, token: "transfer-only", upload: { id: randomUUID(), purpose, namespace, size, status: "issued" },
+  }));
   h.get.mockRejectedValue(new OblienError("Absent", 404));
-  h.publish.mockImplementation(({ slug, domain, namespace, upload_id }) => {
-    const page = { slug, domain, namespace, source_vm_id: null, exported_path: "upload:" + upload_id, status: "active" };
+  function serve(input: object) {
+    const page = { ...input, source_vm_id: null, exported_path: null, status: "active" };
     h.get.mockResolvedValue({ page });
     return { success: true, page };
-  });
+  }
+  h.create.mockImplementation(serve);
+  h.deploy.mockImplementation(async (slug, { uploadId }) => serve({ ...(await h.get()).page, slug, uploadId }));
   h.remove.mockResolvedValue({ success: true });
 });
 
@@ -71,14 +78,19 @@ function removeProject(id: string, account = owner) {
 }
 
 const open = (files: Record<string, number>, expected = "new", serverId?: string) =>
-  request("/session", { name: "dist", serverId, expected, files: Object.entries(files).map(([path, size]) => ({ path, size })) });
+  request("/session", { name: "dist", serverId, expected, archive, files: Object.entries(files).map(([path, size]) => ({ path, size })) });
 
 async function stage(expected = "new", files = { "index.html": 22 } as Record<string, number>) {
   const response = await open(files, expected);
   expect(response.status, await response.clone().text()).toBe(200);
   const ticket = await response.json() as StaticUploadTicket;
-  expect(ticket.upload.url).toMatch(/^https:\/\/api\.oblien\.com\/v2\/pages\/uploads\/[a-f0-9-]+\/content$/);
-  expect(ticket.upload.token).toBe("u".repeat(43));
+  expect(response.headers.get("Cache-Control")).toContain("no-store");
+  expect(ticket.permit).toEqual({ upload: { id: expect.any(String) }, token: "transfer-only" });
+  const id = ticket.permit.upload.id;
+  h.staged.mockResolvedValue({
+    ...archive, id, status: "ready", purpose: "pages", namespace: configuration.OBLIEN_STATIC_PUBLISHER_NAMESPACE,
+    files: Object.keys(files).length, unpackedBytes: Object.values(files).reduce((n, size) => n + size, 0),
+  });
   expect(JSON.stringify(ticket)).not.toContain("publisher-only");
   return ticket.sessionId;
 }
@@ -119,7 +131,14 @@ it("deploys the upload as a project, keeps version history and releases the doma
   const site = await published.json() as StaticUploadProject;
   expect(site).toMatchObject({ hostname: expect.stringMatching(/^site-[a-f0-9]+\.opsh\.io$/), projectId: expect.any(String), activeDeploymentId: expect.any(String) });
   expect(h.token).toHaveBeenCalledWith({ scope: "namespace", namespace: "os-static-publisher", ttl: 300 });
-  expect(h.open).toHaveBeenCalledWith(expect.objectContaining({ files: [{ path: "index.html", size: 22 }], previous_upload_id: null }));
+  expect(h.open).toHaveBeenCalledWith({
+    ...archive, purpose: "pages", namespace: "os-static-publisher", filename: "site.zip", contentType: "application/zip",
+    expiresIn: 600, idempotencyKey: expect.any(String),
+  });
+  expect(h.create).toHaveBeenCalledWith({
+    slug: site.hostname.split(".")[0], domain: "opsh.io", name: site.hostname, namespace: "os-static-publisher",
+    uploadId: h.staged.mock.calls[0]![0],
+  });
   expect(await repos.cloudWorkspace.listByOrganization(owner.orgId)).toMatchObject([{ planTierId: "free", operation: null }]);
   const project = await repos.project.findById(site.projectId);
   expect(project).toMatchObject({
@@ -148,7 +167,9 @@ it("deploys the upload as a project, keeps version history and releases the doma
   const updated = await edit.json() as StaticUploadProject;
   expect(updated.hostname).toBe(site.hostname);
   expect(updated.activeDeploymentId).not.toBe(site.activeDeploymentId);
-  expect(h.publish.mock.calls[1]![0].previous_upload_id).toBe(h.publish.mock.calls[0]![0].upload_id);
+  expect(h.create).toHaveBeenCalledOnce();
+  expect(h.deploy).toHaveBeenCalledWith(site.hostname.split(".")[0], { uploadId: h.staged.mock.calls[1]![0] });
+  expect(h.staged.mock.calls[1]![0]).not.toBe(h.staged.mock.calls[0]![0]);
   expect(updated.projectId).toBe(site.projectId);
   expect((await publish(next)).status).toBe(409);
   expect((await repos.deployment.listReadyOrderedDesc(site.projectId)).map(row => row.version)).toEqual([2, 1]);
@@ -180,11 +201,13 @@ it("allows renames but rejects runtime and source changes before overwriting the
 it("rejects cross-account, forged and expired publication receipts", async () => {
   const id = await stage();
   expect((await publish(id, await seedOwner())).status).toBe(404);
+  expect((await publish("not-a-receipt")).status).toBe(404);
+  expect((await request("/publish", { sessionId: id, uploadId: randomUUID() })).status).toBe(404);
   expect((await publish("forged" + id)).status).toBe(404);
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(Date.now() + 601_000);
   expect((await publish(id)).status).toBe(404);
-  expect(h.publish).not.toHaveBeenCalled();
+  expect(h.create).not.toHaveBeenCalled();
 });
 
 it("publishes every Next route payload and public asset, including source-excluded paths", async () => {
@@ -206,7 +229,7 @@ it("publishes every Next route payload and public asset, including source-exclud
   const count = Object.keys(files).length;
   const published = await publish(id);
   expect(published.status, await published.clone().text()).toBe(200);
-  expect(h.open.mock.calls[0]![0].files.map((file: { path: string }) => file.path)).toEqual(Object.keys(files));
+  expect(h.open.mock.calls[0]![0]).not.toHaveProperty("files");
   const result = await published.json() as StaticUploadProject;
   expect((await repos.deployment.findById(result.activeDeploymentId!))?.meta)
     .toMatchObject({ pagesPublication: { files: count } });
@@ -228,9 +251,47 @@ it("refuses source trees, hidden files and oversize content before talking to Pa
   }
   expect((await open({ "index.html": STATIC_SITE_MAX_BYTES + 1 })).status).toBe(413);
   expect((await open(Object.fromEntries(Array.from({ length: 1001 }, (_, i) => [i + ".js", 1])))).status).toBe(413);
-  expect((await request("/session", { files: [{ path: "index.html", size: 1, content: "x" }], expected: "new" })).status).toBe(400);
+  expect((await request("/session", { archive, files: [{ path: "index.html", size: 1, content: "x" }], expected: "new" })).status).toBe(400);
   expect(await repos.project.findStaticUpload(owner.orgId)).toBeUndefined();
   expect(h.open).not.toHaveBeenCalled();
+});
+
+it("requires a valid archive size and digest before reserving a project", async () => {
+  for (const invalid of [undefined, { ...archive, size: 0 }, { ...archive, size: 64_000_000 }, { ...archive, sha256: "invalid" }]) {
+    const response = await request("/session", { archive: invalid, expected: "new", files: [{ path: "index.html", size: 1 }] });
+    expect(response.status).toBe(400);
+  }
+  expect(h.open).not.toHaveBeenCalled();
+  expect(await repos.project.findStaticUpload(owner.orgId)).toBeUndefined();
+});
+
+it.each([
+  { namespace: "another" }, { purpose: "cdn" }, { size: 42 }, { id: "invalid" }, { status: "published" },
+])("withholds the transfer permit for an invalid reservation (%j)", async change => {
+  h.open.mockResolvedValueOnce({
+    success: true, token: "private-token",
+    upload: { id: randomUUID(), namespace: configuration.OBLIEN_STATIC_PUBLISHER_NAMESPACE,
+      purpose: "pages", size: archive.size, status: "issued", ...change },
+  });
+  const response = await open({ "index.html": 20 });
+  expect(response.status).toBe(503);
+  expect(await response.text()).not.toContain("private-token");
+  expect(h.create).not.toHaveBeenCalled();
+});
+
+it.each([
+  { status: "receiving" }, { status: "published" }, { purpose: "vm" }, { namespace: "os-static-foreign" },
+  { id: randomUUID() }, { size: archive.size + 1 }, { sha256: "b".repeat(64) }, { files: 1001 },
+  { unpackedBytes: STATIC_SITE_MAX_BYTES + 1 }, { files: undefined }, { unpackedBytes: undefined },
+])("refuses an unverified provider upload (%j) without changing the live site", async change => {
+  const site = await (await publish(await stage())).json() as StaticUploadProject;
+  const next = await stage(site.activeDeploymentId!);
+  h.staged.mockResolvedValueOnce({ ...await h.staged(), ...change });
+  const response = await publish(next);
+  expect(response.status).toBe(409);
+  expect(await response.json()).toMatchObject({ code: "STATIC_UPLOAD_MISMATCH" });
+  expect(h.deploy).not.toHaveBeenCalled();
+  expect((await repos.project.findById(site.projectId))?.activeDeploymentId).toBe(site.activeDeploymentId);
 });
 
 it("serializes creates, refuses foreign routes and keeps the prior revision on transfer failure", async () => {
@@ -239,7 +300,7 @@ it("serializes creates, refuses foreign routes and keeps the prior revision on t
   expect(results.map(r => r.status).sort()).toEqual([200, 409]);
   const site = await repos.project.findStaticUpload(owner.orgId);
   const next = await stage(site!.activeDeploymentId!);
-  h.publish.mockRejectedValueOnce(new Error("incomplete upload"));
+  h.deploy.mockRejectedValueOnce(new Error("incomplete upload"));
   expect((await publish(next)).status).toBe(503);
   expect((await repos.project.findById(site!.id))?.activeDeploymentId).toBe(site!.activeDeploymentId);
   expect(await repos.deployment.findLatestByProject(site!.id)).toMatchObject({ status: "failed" });
@@ -251,13 +312,13 @@ it("serializes creates, refuses foreign routes and keeps the prior revision on t
 
 it("reconciles a lost reply and retries an interrupted first publish on the same reservation", async () => {
   const id = await stage();
-  h.publish.mockRejectedValueOnce(new Error("export unavailable"));
+  h.create.mockRejectedValueOnce(new Error("export unavailable"));
   expect((await publish(id)).status).toBe(503);
   const pending = (await request().then(res => res.json()) as { project: StaticUploadProject }).project;
   expect(pending.activeDeploymentId).toBeNull();
   const next = await stage(pending.projectId);
-  const send = h.publish.getMockImplementation()!;
-  h.publish.mockImplementationOnce(async input => { await send(input); throw new Error("reply lost"); });
+  const send = h.create.getMockImplementation()!;
+  h.create.mockImplementationOnce(async input => { await send(input); throw new Error("reply lost"); });
   const res = await publish(next);
   expect(res.status).toBe(200);
   expect(await res.json()).toMatchObject({ hostname: pending.hostname, projectId: pending.projectId, activeDeploymentId: expect.any(String) });
@@ -265,25 +326,25 @@ it("reconciles a lost reply and retries an interrupted first publish on the same
 
 it.each([
   { namespace: "different-publisher" }, { source_vm_id: "foreign" }, { status: "disabled" },
-  { custom_domain: "company.example.org" }, { exported_path: "upload:" + randomUUID() },
+  { custom_domain: "company.example.org" }, { uploadId: randomUUID() }, { uploadId: null },
 ])("blocks replacement when the Page changes during upload (%j)", async change => {
   const site = await (await publish(await stage())).json() as StaticUploadProject;
   const next = await stage(site.activeDeploymentId!);
   const { page } = await h.get();
   h.get.mockResolvedValue({ page: { ...page, ...change } });
   expect((await publish(next)).status).toBe(409);
-  expect(h.publish).toHaveBeenCalledOnce();
+  expect(h.deploy).not.toHaveBeenCalled();
   expect((await repos.project.findStaticUpload(owner.orgId))?.activeDeploymentId).toBe(site.activeDeploymentId);
 });
 
 it("reconciles a lost replacement reply only when Pages serves the new snapshot", async () => {
   const site = await (await publish(await stage())).json() as StaticUploadProject;
   const replace = async () => publish(await stage(site.activeDeploymentId!));
-  h.publish.mockRejectedValueOnce(new Error("lost before write"));
+  h.deploy.mockRejectedValueOnce(new Error("lost before write"));
   expect((await replace()).status).toBe(503);
   expect((await repos.project.findStaticUpload(owner.orgId))?.activeDeploymentId).toBe(site.activeDeploymentId);
-  const send = h.publish.getMockImplementation()!;
-  h.publish.mockImplementationOnce(async input => { await send(input); throw new Error("lost after write"); });
+  const send = h.deploy.getMockImplementation()!;
+  h.deploy.mockImplementationOnce(async (slug, input) => { await send(slug, input); throw new Error("lost after write"); });
   const result = await replace();
   expect(result.status).toBe(200);
   expect((await result.json() as StaticUploadProject).activeDeploymentId).not.toBe(site.activeDeploymentId);
@@ -306,8 +367,8 @@ it("retains the reservation on a refused removal and releases it when the Page i
 it("protects a publishing deployment against build cancellation during publication", async () => {
   const id = await stage();
   let checked = false;
-  const send = h.publish.getMockImplementation()!;
-  h.publish.mockImplementationOnce(async input => {
+  const send = h.create.getMockImplementation()!;
+  h.create.mockImplementationOnce(async input => {
     const project = await repos.project.findStaticUpload(owner.orgId);
     const [deployment] = await repos.deployment.listInFlightByProject(project!.id);
     await expect(cancelBuildSession(deployment!.id)).rejects.toMatchObject({ code: "MANAGED_RELEASE_PUBLISHING" });
@@ -341,7 +402,7 @@ it("requires verified ownership when issuing a ticket and again at publication",
   await repos.user.update(owner.userId, { emailVerified: true });
   env.OBLIEN_STATIC_PUBLISHER_NAMESPACE = "os-w-customer";
   expect((await publish(id)).status).toBe(503);
-  expect(h.publish).not.toHaveBeenCalled();
+  expect(h.create).not.toHaveBeenCalled();
 });
 
 it("throttles publications per account while keeping site status and removal accessible", async () => {
@@ -369,14 +430,14 @@ it("rejects a changed receipt before contacting the publisher or creating a depl
   const payload = JSON.parse(Buffer.from(body!, "base64url").toString());
   const tampered = Buffer.from(JSON.stringify({ ...payload, uploadId: randomUUID() })).toString("base64url");
   expect((await publish([header, tampered, signature].join("."))).status).toBe(404);
-  expect(h.publish).not.toHaveBeenCalled();
+  expect(h.create).not.toHaveBeenCalled();
   expect((await publish(id)).status).toBe(200);
 });
 
-it("preserves the live deployment when another publisher wins the final compare and swap", async () => {
+it("preserves the live deployment when Pages rejects a replacement", async () => {
   const site = await (await publish(await stage())).json() as StaticUploadProject;
   const next = await stage(site.activeDeploymentId!);
-  h.publish.mockRejectedValueOnce(new OblienError("Page changed", 409));
+  h.deploy.mockRejectedValueOnce(new OblienError("Page changed", 409));
   expect((await publish(next)).status).toBe(409);
   expect((await repos.project.findById(site.projectId))?.activeDeploymentId).toBe(site.activeDeploymentId);
 });

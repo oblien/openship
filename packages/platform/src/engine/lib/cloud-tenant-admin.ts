@@ -46,12 +46,15 @@ export function createTenantCloudAdmin(organizationId: string, namespace: string
     },
     get: requirePage,
     create: async (input) => {
+      // This relay authorizes VM exports only. Uploads require a verified release receipt.
+      if (!input.vm_id || input.uploadId !== undefined) throw deny();
       if (input.slug) validateId(input.slug);
       await requireWorkspace(input.vm_id);
       await assertCloudCanSpend(organizationId, workspaceId);
       return admin.pages.create({ ...input, namespace });
     },
     deploy: async (slug, input) => {
+      if (!input.vm_id || input.uploadId !== undefined) throw deny();
       const { page } = await requirePage(slug);
       await requireWorkspace(input.vm_id);
       if (page.source_vm_id === input.vm_id) await assertCloudCanDeploy(organizationId, workspaceId, input.vm_id);

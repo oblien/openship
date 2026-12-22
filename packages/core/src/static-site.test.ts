@@ -50,6 +50,8 @@ describe("static site publication", () => {
 
   it("rejects duplicate paths", () => {
     expect(staticSiteIssue([index, index])).toEqual({ kind: "unsupported", path: "index.html" });
+    expect(staticSiteIssue(entries("index.html", "INDEX.HTML"))).toEqual({ kind: "unsupported", path: "INDEX.HTML" });
+    expect(staticSiteIssue(entries("index.html", "café.js", "cafe\u0301.js"))).toEqual({ kind: "unsupported", path: "cafe\u0301.js" });
   });
 
   it.each([".env", "assets/.git/config.js", "src/../index.js", "/absolute.js", "package.json",
@@ -57,7 +59,8 @@ describe("static site publication", () => {
     "app.php", "private.pem", "backup.tar.gz", "service/secret.mjs",
     "assets/robots.txt", "src/manifest.json", "index.html.bak", "src/APP.CONFIG.JS", "FILES/Server.MJS",
     "file.constructor", "html", "assets/NODE_MODULES/library.js", "folder/%2e%2e/file.js", "~user/app.js",
-    "index.html/file.js", "a/".repeat(64) + "a.js", "é".repeat(128) + ".js",
+    "index.html/file.js", "INDEX.HTML/file.js", "a/".repeat(32) + "a.js", "é".repeat(119) + ".js",
+    "é".repeat(120) + "/" + "b".repeat(237) + ".js", "__MACOSX/main.js",
     "index.txt", "__next._tree.txt", "_next/data/abc/index.json"])("rejects %s", path => {
     expect(staticSiteIssue([index, { path, size: 1 }])).toEqual({ kind: "unsupported", path });
   });

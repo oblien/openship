@@ -1,14 +1,17 @@
 import { hkdfSync, randomBytes } from "node:crypto";
-import { AppError, SYSTEM, slugify, staticSiteIssue, STATIC_SITE_MAX_FILES, type StaticUploadTicket, type StaticUploadProject, type StaticUploadStatus } from "@repo/core";
+import {
+  AppError, SYSTEM, slugify, staticSiteIssue, STATIC_SITE_MAX_BYTES, STATIC_SITE_MAX_FILES,
+  type StaticUploadTicket, type StaticUploadProject, type StaticUploadStatus,
+} from "@repo/core";
 import { repos, type Project } from "@repo/db";
 import type { ExecutionContext } from "../../../context";
 import { env } from "../../config/env";
 import { assertFreeSubdomainQuota, assertPlanAllowsDeployShape } from "../../lib/plan-guard";
 import { withProjectRuntimeLock } from "../../lib/project-runtime-lock";
-import { staticPublisherConfig, staticPublisherKey, withStaticPublisher } from "../cloud/static-publisher";
+import { STATIC_UPLOAD_TTL_SECONDS, staticPublisherConfig, staticPublisherKey, withStaticPublisher } from "../cloud/static-publisher";
 import { assertProjectQuota, uniqueProjectSlug, withProjectCreationLock } from "../projects/project-crud.service";
 import { resolveFolderDestination } from "../projects/folder/folder.service";
-import { SignJWT, jwtVerify } from "jose";
+import { SignJWT, errors as joseErrors, jwtVerify } from "jose";
 import { z } from "zod";
 import { buildConfigSnapshot } from "./build.service";
 
@@ -71,17 +74,25 @@ async function resolveProject(
   });
 }
 
+const archiveMetadata = z.strictObject({
+  // Allow ZIP headers, duplicate path names and deflate overhead at the raw site limit.
+  size: z.number().int().positive().max(STATIC_SITE_MAX_BYTES + 2 * 1024 * 1024),
+  sha256: z.string().regex(/^[a-f0-9]{64}$/),
+});
+
 const Manifest = z.strictObject({
   name: z.string().max(255).optional(),
   serverId: z.string().min(1).max(128).optional(),
   expected: z.string().min(1).max(128),
+  archive: archiveMetadata,
   files: z.array(z.strictObject({ path: z.string().min(1).max(512), size: z.number().int().nonnegative() })).max(STATIC_SITE_MAX_FILES),
 });
 
 const receipt = z.object({
   projectId: z.string(), organizationId: z.string(), serverId: z.string(), workspaceId: z.string(),
-  expected: z.string().nullable(), uploadId: z.string().uuid(), previousId: z.string().uuid().nullable(),
-  files: z.number().int().positive(), bytes: z.number().int().positive(),
+  expected: z.string().nullable(), uploadId: z.uuidv4(), previousId: z.uuidv4().nullable(),
+  archive: archiveMetadata,
+  files: z.number().int().positive().max(STATIC_SITE_MAX_FILES), bytes: z.number().int().positive().max(STATIC_SITE_MAX_BYTES),
 });
 type Receipt = z.infer<typeof receipt>;
 const audience = "openship:pages:publish";
@@ -103,8 +114,7 @@ async function destination(ctx: ExecutionContext, requested?: string) {
   return { serverId, workspaceId };
 }
 
-/** Only the manifest passes through OpenShip. Oblien enforces the same file
- * boundaries during the single-use PUT and publishes exactly that revision. */
+/** Only metadata passes through OpenShip. The browser stages the ZIP directly with Oblien. */
 export async function openStaticUpload(ctx: ExecutionContext, input: unknown): Promise<StaticUploadTicket> {
   const publisher = await requirePublisher(ctx);
   const parsed = Manifest.safeParse(input);
@@ -113,7 +123,7 @@ export async function openStaticUpload(ctx: ExecutionContext, input: unknown): P
       throw new AppError("Static sites can contain up to 1,000 files.", 413, "STATIC_SITE_FILE_LIMIT");
     throw new AppError("Invalid site manifest.", 400, "STATIC_SITE_INVALID");
   }
-  const { files, expected, name } = parsed.data;
+  const { files, expected, name, archive } = parsed.data;
   const issue = staticSiteIssue(files);
   if (issue?.kind === "tooLarge") throw new AppError("Static sites can be up to 25 MB.", 413, "STATIC_SITE_SIZE_LIMIT");
   if (issue) throw new AppError(issue.kind === "unsupported"
@@ -123,28 +133,36 @@ export async function openStaticUpload(ctx: ExecutionContext, input: unknown): P
   const { serverId, workspaceId } = await destination(ctx, parsed.data.serverId);
   const project = await resolveProject(organizationId, serverId, workspaceId, name?.trim().slice(0, 100) || "Static site", expected, publisher);
   if (project.deletionInProgress || project.disabledAt || !project.staticPublisherKey) throw changed();
-  const { uploadId, previousId, upload } = await withStaticPublisher(project, p => p.open(files));
+  const { previousId, permit } = await withStaticPublisher(project, p => p.open(archive));
   // No process-local state or sticky sessions. The issuer and audience separate
   // this receipt from login credentials. Oblien consumes the upload exactly once.
   const payload: Receipt = {
     projectId: project.id, organizationId, serverId, workspaceId, expected: project.activeDeploymentId,
-    uploadId, previousId, files: files.length, bytes: files.reduce((n, file) => n + file.size, 0),
+    uploadId: permit.upload.id, previousId, archive, files: files.length, bytes: files.reduce((n, file) => n + file.size, 0),
   };
   const sessionId = await new SignJWT(payload).setProtectedHeader({ alg: "HS256" }).setIssuer(audience)
-    .setSubject(ctx.userId).setAudience(audience).setIssuedAt().setExpirationTime("10m").sign(signingKey());
-  return { sessionId, upload };
+    .setSubject(ctx.userId).setAudience(audience).setIssuedAt().setExpirationTime(`${STATIC_UPLOAD_TTL_SECONDS}s`).sign(signingKey());
+  return { sessionId, permit };
+}
+
+async function verifyReceipt(ctx: ExecutionContext, input: unknown): Promise<Receipt> {
+  const invalid = () => new AppError("Upload a new site folder to continue.", 404, "STATIC_SITE_SOURCE_REQUIRED");
+  const request = z.strictObject({ sessionId: z.string().max(4096) }).safeParse(input);
+  if (!request.success) throw invalid();
+  const { payload } = await jwtVerify(request.data.sessionId, signingKey(), {
+    issuer: audience, audience, subject: ctx.userId, algorithms: ["HS256"], maxTokenAge: STATIC_UPLOAD_TTL_SECONDS,
+  }).catch((error: unknown) => {
+    if (error instanceof joseErrors.JOSEError) throw invalid();
+    throw error;
+  });
+  const claim = receipt.safeParse(payload);
+  if (!claim.success || claim.data.organizationId !== ctx.organizationId) throw invalid();
+  return claim.data;
 }
 
 export async function deployStaticUpload(ctx: ExecutionContext, input: unknown): Promise<StaticUploadProject> {
   await requirePublisher(ctx);
-  const request = z.strictObject({ sessionId: z.string().max(4096) }).safeParse(input);
-  const verified = request.success && await jwtVerify(request.data.sessionId, signingKey(), {
-    issuer: audience, audience, subject: ctx.userId, algorithms: ["HS256"], maxTokenAge: "10m",
-  }).catch(() => null);
-  const data = receipt.safeParse(verified && verified.payload);
-  if (!data.success || data.data.organizationId !== ctx.organizationId)
-    throw new AppError("Upload a new site folder to continue.", 404, "STATIC_SITE_SOURCE_REQUIRED");
-  const claim = data.data;
+  const claim = await verifyReceipt(ctx, input);
   const { workspaceId, serverId } = await destination(ctx, claim.serverId);
   if (workspaceId !== claim.workspaceId || serverId !== claim.serverId) throw changed();
   return withProjectRuntimeLock(claim.projectId, async () => {
@@ -169,7 +187,7 @@ async function publish(project: Project, serverId: string, claim: Receipt) {
   if (!deployment) throw new AppError("A deployment is already in progress.", 409, "DEPLOYMENT_IN_PROGRESS");
   try {
     const hostname = await withStaticPublisher(project, async publisher => {
-      await publisher.publish(claim.uploadId, claim.previousId);
+      await publisher.publish(claim);
       return publisher.hostname;
     });
     const url = `https://${hostname}`;

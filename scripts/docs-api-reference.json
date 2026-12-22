@@ -4758,7 +4758,7 @@
     },
     "POST /api/projects/folder/static/session": {
       "page": "sources",
-      "description": "Reserve the project and request a single-use upload URL for a public file manifest."
+      "description": "Reserve the project and get a private upload permit for a built site."
     },
     "POST /api/projects/folder/static/publish": {
       "page": "sources",

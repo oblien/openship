@@ -1,5 +1,6 @@
-import type { StaticUploadProject, StaticUploadStatus, StaticUploadTicket } from "@repo/core";
+import type { StaticUploadArchive, StaticUploadProject, StaticUploadStatus, StaticUploadTicket } from "@repo/core";
 import type { FolderSessionResult } from "@repo/contracts";
+import type { FolderFile } from "@/utils/tarGz";
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { api, getApiBaseUrl } from "./client";
 import { endpoints } from "./endpoints";
@@ -14,19 +15,20 @@ export type FolderScanResponse = Omit<PrepareProjectResponse, "repository"> & {
 
 export const folderApi = {
   staticUpload: () => api.get<StaticUploadStatus>(endpoints.projects.folderStatic, { dedupe: false }),
-  openStatic: (input: { name: string; serverId?: string; files: { path: string; size: number }[] }, project?: StaticUploadProject | null) =>
+  async prepareStatic(files: FolderFile[]) {
+    const { zipFolder, uploadDigest } = await import("oblien/uploads");
+    const zip = await zipFolder(files.map(({ path, file }) => ({ path, data: file })));
+    return { zip, archive: { size: zip.size, sha256: await uploadDigest(zip) } };
+  },
+  openStatic: (input: {
+    name: string; serverId?: string; files: { path: string; size: number }[]; archive: StaticUploadArchive;
+  }, project?: StaticUploadProject | null) =>
     api.post<StaticUploadTicket>(`${endpoints.projects.folderStatic}/session`, {
       ...input, expected: project?.activeDeploymentId ?? project?.projectId ?? "new",
     }),
-  async uploadStatic({ upload }: StaticUploadTicket, files: File[]) {
-    // Manifest order defines file boundaries. Never pass cookies or OpenShip
-    // credentials to the binary endpoint, including across a redirect.
-    const response = await fetch(upload.url, {
-      method: "PUT", credentials: "omit", redirect: "error", referrerPolicy: "no-referrer",
-      headers: { Authorization: `Bearer ${upload.token}`, "Content-Type": "application/octet-stream" },
-      signal: AbortSignal.timeout(120_000), body: new Blob(files),
-    });
-    if (response.status !== 204) throw new Error("Could not upload site files. Please try again.");
+  async uploadStatic({ permit }: StaticUploadTicket, zip: Blob) {
+    const { uploadFile } = await import("oblien/uploads");
+    await uploadFile(permit, zip, { timeoutMs: 120_000 });
   },
   deployStatic: (sessionId: string) =>
     api.post<StaticUploadProject>(`${endpoints.projects.folderStatic}/publish`, { sessionId }, { timeout: 120_000 }),
