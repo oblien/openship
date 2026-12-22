@@ -4752,6 +4752,18 @@
       "page": "sources",
       "description": "Stage UTF-8 source files through JSON or MCP without Git (4 MB JSON limit)."
     },
+    "GET /api/projects/folder/site": {
+      "page": "sources",
+      "description": "Check free hosting availability and read the organization's static site and current revision."
+    },
+    "POST /api/projects/folder/site/:sessionId/:revision": {
+      "page": "sources",
+      "description": "Publish a staged static folder with `new` or replace the site using its current revision."
+    },
+    "DELETE /api/projects/folder/site/:revision": {
+      "page": "sources",
+      "description": "Remove the current static site and release its .opsh.io address."
+    },
     "POST /api/projects/folder/upload/:sessionId": {
       "page": "sources",
       "description": "Upload the gzipped source archive (Cloud and self-hosted, 300 MB limit)."

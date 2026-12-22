@@ -247,7 +247,7 @@ r.post(
 // Account-wide publishing is separate from creating a compute project.
 const siteAccess = {
   collection: true,
-  mcpExcluded: "Owner-managed public static site. Requires explicit confirmation in the Folder tab.",
+  mcpExcluded: "Verified Cloud owners manage public static sites through the dashboard or HTTP API.",
 } as const;
 r.get("/folder/site", { ...siteAccess, tag: "project:read" }, folder.getSite);
 r.post("/folder/site/:sessionId/:revision", {
