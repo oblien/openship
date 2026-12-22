@@ -40,8 +40,18 @@ export function FolderUpload() {
   const [error, setError] = useState("");
   const [dragging, setDragging] = useState(false);
   const busy = phase !== "idle";
+  const project = status?.project;
+  const issue = useMemo(() => {
+    if (!picked?.files.some(({ path }) => path === "index.html")) return "missingIndex";
+    return staticSiteIssue(picked.files.map(({ path, file }) => ({ path, size: file.size })));
+  }, [picked]);
+  const canPublish = status?.available && picked && !issue;
+  // A replacement already has a Cloud Space, even on accounts with multiple destinations.
+  const boundServerId = canPublish ? project?.serverId : undefined;
   const destination = useServerSelection({
-    value: server?.id,
+    value: boundServerId ?? server?.id,
+    readOnly: !!boundServerId,
+    destinationKind: "cloud",
     onSelect: setServer,
     forDeployment: true,
     disabled: busy,
@@ -67,15 +77,8 @@ export function FolderUpload() {
     return () => { generation.current++; };
   }, [selfHosted, organizationId, destination.resourceKey]);
 
-  const project = status?.project;
-  const issue = useMemo(() => {
-    if (!picked?.files.some(({ path }) => path === "index.html")) return "missingIndex";
-    return staticSiteIssue(picked.files.map(({ path, file }) => ({ path, size: file.size })));
-  }, [picked]);
-  const canPublish = status?.available && picked && !issue;
-  // Replacement always targets the original project, including on multi-space accounts.
-  const showDestination = !selfHosted && (!destination.ready ||
-    (!destination.automaticCloud && (!canPublish || (!project && destination.rows.length > 1))));
+  const showDestination = !selfHosted && !boundServerId && (!destination.ready ||
+    (!destination.automaticCloud && (!canPublish || destination.rows.length > 1)));
   const showCloudPricing = useCloudDeployPricing(server?.raw.managed?.id);
   const canUpload = !busy && (selfHosted || destination.ready);
 
@@ -129,7 +132,7 @@ export function FolderUpload() {
       const blob = await buildFolderTarGz(picked.files);
       if (!current()) return;
       setPhase("uploading");
-      const serverId = publish && project ? project.serverId : server?.id;
+      const serverId = boundServerId ?? server?.id;
       const session = await folderApi.createSession({ serverId, name: picked.name });
       if (!current()) return;
       await folderApi.upload(session, blob);

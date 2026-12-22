@@ -17,7 +17,7 @@ const mock = vi.hoisted(() => ({
   resourceKey: "org",
   selfHosted: false,
   loading: false,
-  servers: [] as { id: string; name: string }[],
+  servers: [] as { id: string; name: string; managed?: { id: string; state: string } }[],
 }));
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: mock.push }) }));
@@ -91,7 +91,10 @@ describe("FolderUpload", () => {
     expect(mock.upload).toHaveBeenCalledWith(session, blob);
     expect(mock.deployStatic).toHaveBeenCalledWith(session.sessionId, null);
     expect(host.querySelector("a")?.href).toBe("https://site-preview.opsh.io/");
-    mock.servers = [{ id: "free", name: "Production" }];
+    mock.servers = [
+      { id: "other", name: "Another Space", managed: { id: "a", state: "ready" } },
+      { id: "free", name: "Production", managed: { id: "b", state: "needs_plan" } },
+    ];
     await select("index.html");
     expect(host.textContent).not.toContain("Server picker");
     await act(async () => button("Replace site").click());
@@ -102,6 +105,18 @@ describe("FolderUpload", () => {
     await act(async () => button("Open project").click());
     expect(mock.push).toHaveBeenCalledWith("/projects/proj_1");
     expect(mock.pricing).not.toHaveBeenCalled();
+  });
+
+  it.each([undefined, "space"])("ignores SSH servers when placing a new free upload (Cloud Space %s)", async (serverId) => {
+    mock.staticUpload.mockResolvedValue({ available: true, project: null });
+    mock.servers = [{ id: "vps", name: "My VPS" }];
+    if (serverId) mock.servers.push({ id: serverId, name: "Production", managed: { id: "a", state: "needs_plan" } });
+    await act(async () => root.render(<FolderUpload />));
+    await select("index.html");
+    expect(host.textContent).not.toContain("Server picker");
+    await act(async () => button("Publish for free").click());
+    expect(mock.createSession).toHaveBeenCalledWith({ name: "storefront", serverId });
+    expect(mock.deployStatic).toHaveBeenCalledWith(session.sessionId, null);
   });
 
   it("refreshes a stale project and requires another confirmation", async () => {
@@ -176,7 +191,7 @@ describe("FolderUpload", () => {
     expect(mock.createSession).not.toHaveBeenCalled();
     expect(button("Upload and scan").disabled).toBe(true);
     mock.loading = false;
-    if (serverId) mock.servers = [{ id: serverId, name: "Production" }];
+    if (serverId) mock.servers = [{ id: serverId, name: "Production", managed: { id: "a", state: "ready" } }];
     await act(async () => root.render(<FolderUpload />));
     expect(host.textContent?.includes("Server picker")).toBe(!!serverId);
     expect(host.textContent).not.toContain("Choose a plan");
