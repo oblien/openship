@@ -33,7 +33,9 @@ export function pricingMarkdown(pricing: CloudPricing, copy: Copy): string {
         "",
         `[Cloud SLA](${SITE_URL}${CLOUD_SLA.termsHref}) · [Billing and plan changes](${SITE_URL}/docs/guides/billing)`,
         "",
-        pricing.freeTier ? `A ${pricing.freeTier.name} tier is also available.` : null,
+        pricing.freeTier
+          ? `${pricing.freeTier.name} plan: $0, no payment card. Upload a built folder and get one static site at an HTTPS .opsh.io address, up to 25 MB and 1,000 files. It runs no builds or servers. [How to publish](${SITE_URL}/docs/guides/free-static-hosting.md)`
+          : null,
         pricing.customTiers.length > 0
           ? "Enterprise limits and pricing are agreed with sales."
           : null,

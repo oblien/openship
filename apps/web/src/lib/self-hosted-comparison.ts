@@ -212,6 +212,10 @@ export const SELF_HOSTED_FEATURE_GROUPS: readonly { title: string; rows: readonl
         ],
       },
       {
+        label: "Free hosted static site",
+        cells: [yes("One site on OpenShip Cloud, uploaded as a folder"), no(), no(), no(), no(), no()],
+      },
+      {
         label: "Adopt Docker containers already running",
         cells: [
           yes("Scan, then adopt in place"),
@@ -319,6 +323,11 @@ export const SELF_HOSTED_FEATURE_GROUPS: readonly { title: string; rows: readonl
 
 /** Prices are monthly, in US dollars, as published on the review date. */
 export const SELF_HOSTED_HOSTED_OPTIONS = [
+  {
+    option: "OpenShip Cloud Free",
+    what: "One static site from a built folder: up to 25 MB and 1,000 files, no payment card",
+    price: "$0",
+  },
   {
     option: "OpenShip Cloud Hobby",
     what: "Server included: 1 vCPU, 4 GB RAM, 50 GB storage, up to 3 projects",
@@ -463,6 +472,11 @@ export const SELF_HOSTED_FAQ = [
       "OpenShip Cloud and Dokploy Cloud include the server. OpenShip Manage, Coolify Cloud and Dokploy Connect host only the dashboard for your own servers. CapRover, Dokku and Kamal are self-hosted only.",
   },
   {
+    question: "Which can host a static site for free?",
+    answer:
+      "OpenShip Cloud hosts one static site for free. Upload a built folder, up to 25 MB and 1,000 files, and it goes live at an HTTPS .opsh.io address with no payment card. We found no free hosted plan for the other five. All six are free to self-host on a server you provide.",
+  },
+  {
     question: "Which deploy Docker Compose files?",
     answer:
       "OpenShip, Coolify and Dokploy, natively. CapRover supports an experimental subset. We found no Compose deployment in Dokku's or Kamal's docs.",
@@ -492,6 +506,7 @@ export const SELF_HOSTED_SOURCES: readonly { tool: string; links: readonly strin
       "https://openship.io/docs/guides/teams-members",
       "https://openship.io/docs/guides/email-webmail",
       "https://openship.io/docs/api/mail",
+      "https://openship.io/docs/guides/free-static-hosting",
       "https://openship.io/docs/guides/migrate-from-coolify-dokploy-dokku",
       "https://openship.io/docs/mcp",
       "https://github.com/oblien/openship",
