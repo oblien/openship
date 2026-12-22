@@ -24,7 +24,10 @@ export function PlanCapacity({ plan, workspaceScoped = false, compact = false }:
 export function PlanResources({ plan, compact = false, workspaceScoped = false }: { plan: ApiPlan; compact?: boolean; workspaceScoped?: boolean }) {
   const { t, locale } = useI18n();
   const copy = t.billing.resourcesGuide;
-  const feature = (key: string) => plan.features[plan.featureKeys?.indexOf(key) ?? -1];
+  const feature = (key: string) => {
+    const index = plan.featureKeys?.indexOf(key) ?? -1;
+    return index < 0 ? undefined : plan.features?.[index];
+  };
   if (plan.id === "free") {
     const included = plan.limits.maxProjects === 0 ? undefined : feature("staticOnly");
     return <p className="text-xs leading-relaxed text-muted-foreground">{included ?? copy.setupHint}</p>;
