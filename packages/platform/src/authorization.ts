@@ -43,8 +43,8 @@ export interface PermissionInput {
   /** "all" requires a wildcard grant. Only project listings that authorize rows before
    * aggregation may opt into "filtered-project-list" to admit individual read grants. */
   scope?: "list" | "all" | "filtered-project-list";
-  /** Only when creating a new project. Never for writes to an existing project. */
-  projectCreate?: boolean;
+  /** Only on creation. A combined deploy also needs ongoing access to the new project. */
+  projectCreate?: boolean | "and-deploy";
   /**
    * The fine-grained capability that also satisfies this check, for a check on a
    * ROOT made on behalf of one of its children (list a project's domains, trigger
@@ -69,9 +69,10 @@ export function deploymentPermission(projectId: string): PermissionInput {
 
 /** For a combined create and deploy, only a scoped creator receives a grant
  * on the new project in the insert transaction. Other callers need write access. */
-export function publishProjectPermission(ctx: Pick<ExecutionContext, "tokenScope">, projectId?: string) {
-  if (projectId !== undefined) return deploymentPermission(projectId);
-  return ctx.tokenScope ? PROJECT_CREATE : projectWritePermission("*");
+export function publishProjectPermission(projectId?: string): PermissionInput {
+  return projectId === undefined
+    ? { ...PROJECT_CREATE, projectCreate: "and-deploy" }
+    : deploymentPermission(projectId);
 }
 
 export function serverWritePermission(serverId: string): PermissionInput {
@@ -131,9 +132,10 @@ export interface AuthorizationDependencies {
 }
 
 export interface PermissionOptions {
-  /** A credential may narrow membership authority to its own grants. */
+  /** Without an override, grants supplies the member lookup for legacy callers.
+   * A scoped credential supplies a second constraint alongside the member. */
   roleOverride?: "restricted";
-  grants?: PermissionGrantSource;
+  grants: PermissionGrantSource;
 }
 
 interface ResolvedResource {
@@ -206,6 +208,18 @@ export function grantPermits(permissions: readonly GrantPermission[], input: Per
   if (permitsAction(permissions, input.action)) return true;
   const capability = input.capability ?? capabilityFor(input.resourceType, input.action);
   return !!capability && permissions.includes(capability);
+}
+
+export function credentialExpired(ctx: Pick<ExecutionContext, "credential">, now = Date.now): boolean {
+  const expiresAt = ctx.credential?.expiresAt;
+  return expiresAt != null && (!Number.isFinite(expiresAt) || expiresAt <= now());
+}
+
+export function withinOrganizationScope(ctx: ExecutionContext, org: string): boolean {
+  if (ctx.scopeMode === "fixed" && ctx.organizationId !== org) return false;
+  if (ctx.tokenScope && !ctx.tokenScope.tokenId) return false;
+  const bound = ctx.credential?.organizationId ?? (ctx.tokenScope ? ctx.organizationId : null);
+  return !bound || bound === org;
 }
 
 /** The existing API policy, with persistence and cloud linkage supplied by its owner. */
@@ -320,6 +334,8 @@ export function createAuthorization(deps: AuthorizationDependencies) {
     if (!["read", "write", "admin", "create"].includes(input.action)) return false;
     const persistedRole = membershipRole(member);
     if (!persistedRole) return false;
+    const scoped = opts?.roleOverride === "restricted";
+    if (scoped && !opts.grants) return false;
     // Sender management is workspace-wide. Existing billing grants retain
     // their scope. Only a signed-in Cloud admin gains additional access,
     // never a linked instance or a credential acting on the admin's behalf.
@@ -327,36 +343,21 @@ export function createAuthorization(deps: AuthorizationDependencies) {
     if (input.resourceType === "mail_sender" && input.resourceId === "*") {
       if (input.action !== "admin" && input.action !== "read") return false;
       if (persistedRole === "admin" && deps.cloud?.isCanonical() &&
-          !opts?.roleOverride && (!ctx || isUserSession(ctx))) return true;
+          !scoped && (!ctx || isUserSession(ctx))) return true;
       input = { ...input, resourceType: "billing" };
     }
     // A token narrows its user's current authority. A previously minted grant
     // must not retain administration after that user is demoted to member.
     if (persistedRole !== "restricted") {
       if (!roleAllowsResourceType(persistedRole, input.resourceType, input.action)) return false;
-      if (opts?.roleOverride !== "restricted") return true;
+      if (!scoped) return true;
     }
-    const source = opts?.grants ?? repos.resourceGrant;
-
+    let root = resolvedRoot;
     if (input.resourceId === "*") {
-      const grant = await source.findForResource(
-        organizationId, userId, input.resourceType as ResourceType, "*",
-      );
-      if (input.resourceType === "project" && grant?.permissions.includes("create")) {
-        if (input.action === "write" && input.projectCreate === true) return true;
-        if (input.action === "read" && input.scope !== "all") return true;
-      }
-      if (grant && grantPermits(grant.permissions, input)) return true;
-      if (input.resourceType === "project" && input.action === "read" && input.scope === "filtered-project-list") {
-        const grants = await source.listByMember?.(organizationId, userId);
-        return grants?.some(g => g.resourceType === "project" && g.resourceId !== "*" && grantPermits(g.permissions, input)) ?? false;
-      }
-      return false;
+      root = { orgId: organizationId, rootType: input.resourceType as ResourceType, rootId: "*" };
+    } else if (root === undefined) {
+      root = await resolveResourceOrg(input.resourceType, input.resourceId);
     }
-
-    let root = resolvedRoot === undefined
-      ? await resolveResourceOrg(input.resourceType, input.resourceId)
-      : resolvedRoot;
     if (!root) {
       // Cloud sub-resources cannot be traced to a project locally. Only a
       // project itself can use its upstream id as the directly granted root.
@@ -364,8 +365,35 @@ export function createAuthorization(deps: AuthorizationDependencies) {
         root = { orgId: organizationId, rootType: "project", rootId: input.resourceId };
       } else return false;
     }
-    const grant = await source.findForResource(organizationId, userId, root.rootType, root.rootId);
-    return grant ? grantPermits(grant.permissions, input) : false;
+    if (root.orgId !== organizationId) return false;
+    // A restricted member and their scoped credential have independent grants.
+    // Check both against the same resolved target, including for collections.
+    if (persistedRole === "restricted") {
+      const memberGrants = scoped ? repos.resourceGrant : opts?.grants ?? repos.resourceGrant;
+      if (!await grantAllows(memberGrants, root, userId, input, "member")) return false;
+    }
+    return scoped ? grantAllows(opts.grants, root, userId, input, "credential") : true;
+  }
+
+  async function grantAllows(
+    source: PermissionGrantSource, root: ResolvedResource, userId: string, input: PermissionInput,
+    principal: "member" | "credential",
+  ): Promise<boolean> {
+    const { orgId, rootType, rootId } = root;
+    const grant = await source.findForResource(orgId, userId, rootType, rootId);
+    if (grant && grantPermits(grant.permissions, input)) return true;
+    if (input.resourceId !== "*" || input.resourceType !== "project") return false;
+    if (grant?.permissions.includes("create")) {
+      // Only the credential receives an exact project grant in the insert transaction.
+      const canCreate = input.projectCreate === true || (input.projectCreate === "and-deploy" && principal === "credential");
+      if (input.action === "write" && canCreate) return true;
+      if (input.action === "read" && input.scope !== "all") return true;
+    }
+    if (input.action === "read" && input.scope === "filtered-project-list") {
+      const grants = await source.listByMember?.(orgId, userId);
+      return grants?.some(g => g.resourceType === "project" && g.resourceId !== "*" && grantPermits(g.permissions, input)) ?? false;
+    }
+    return false;
   }
 
   /** Internal compatibility helper. The caller must already have verified resource ownership. */
@@ -379,22 +407,11 @@ export function createAuthorization(deps: AuthorizationDependencies) {
     return member ? allowsMember(member, userId, organizationId, input, opts) : false;
   }
 
-  function credentialExpired(ctx: Pick<ExecutionContext, "credential">): boolean {
-    const expiresAt = ctx.credential?.expiresAt;
-    return expiresAt != null && (!Number.isFinite(expiresAt) || expiresAt <= now());
-  }
-
-  function withinScope(ctx: ExecutionContext, org: string): boolean {
-    if (ctx.scopeMode === "fixed" && ctx.organizationId !== org) return false;
-    const bound = ctx.credential?.organizationId ?? (ctx.tokenScope ? ctx.organizationId : null);
-    return !bound || bound === org;
-  }
-
   async function decision(ctx: ExecutionContext, input: PermissionInput, scopeOrg: string | null) {
-    if (credentialExpired(ctx) || (ctx.credential?.readOnly && input.action !== "read"))
+    if (credentialExpired(ctx, now) || (ctx.credential?.readOnly && input.action !== "read"))
       return null;
     const target = await resolveTarget(input, scopeOrg);
-    if (!target || !withinScope(ctx, target.orgId)) return null;
+    if (!target || !withinOrganizationScope(ctx, target.orgId)) return null;
     const org = target.orgId;
     const member = await repos.member.find(org, ctx.userId);
     if (!member) return null;
@@ -423,7 +440,7 @@ export function createAuthorization(deps: AuthorizationDependencies) {
     input: PermissionInput,
     scopeOrg: string | null = ctx.organizationId,
   ): Promise<ExecutionContext> {
-    if (credentialExpired(ctx)) throw new UnauthorizedError("Identity has expired");
+    if (credentialExpired(ctx, now)) throw new UnauthorizedError("Identity has expired");
     if (ctx.credential?.readOnly && input.action !== "read") {
       throw new AppError("This access token is read-only", 403, "TOKEN_READ_ONLY");
     }
@@ -460,7 +477,7 @@ export function createAuthorization(deps: AuthorizationDependencies) {
     identity: VerifiedIdentity,
     organizationId: string,
   ): Promise<ExecutionContext> {
-    if (!identity?.user?.id || !identity.sessionId || credentialExpired(identity))
+    if (!identity?.user?.id || !identity.sessionId || credentialExpired(identity, now))
       throw new UnauthorizedError("Invalid or expired identity");
     if (identity.tokenScope && !identity.tokenScope.tokenId)
       throw new UnauthorizedError("Invalid scoped credential");

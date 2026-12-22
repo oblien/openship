@@ -72,7 +72,7 @@ describe("auth middleware stale-session boundary", () => {
       session: { id: "session_old", activeOrganizationId: "org_old" },
     });
     const app = new Hono();
-    app.use("*", (c, next) => authMiddleware(c, next, true));
+    app.use("*", (c, next) => authMiddleware(c, next, { freshSession: true }));
     app.get("/", c => c.json(c.get("ctx").user));
     const response = await app.request("/");
     expect(await response.json()).toEqual({

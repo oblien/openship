@@ -5,6 +5,7 @@ import { installFakeRunner, seedOwner, type SeededOwner } from "../jobs/_harness
 import { projectRoutes } from "../../../src/modules/projects/project.routes";
 import { handleApiError } from "../../../src/middleware/error-handler";
 import { env } from "@repo/platform/engine/config/env";
+import { auth } from "@repo/platform/engine/lib/auth";
 import { takeAllFolderSessions } from "@repo/platform/engine/modules/projects/folder/session-store";
 import {
   assertBuildMinutesAvailable, assertCloudProjectQuota, assertPlanAllowsServices,
@@ -108,13 +109,15 @@ async function teammate(role: "admin" | "member" | "restricted") {
     auth: { ...account.auth, [SDK_SCOPE_HEADER]: "fixed", "X-Organization-Id": owner.orgId } };
 }
 
-async function scopedAccount(grants: Parameters<typeof repos.personalAccessToken.createWithGrants>[1], readOnly = false) {
+async function scopedAccount(
+  grants: Parameters<typeof repos.personalAccessToken.createWithGrants>[1], readOnly = false, account = owner,
+) {
   const pat = mintPatToken();
   const token = await repos.personalAccessToken.createWithGrants({
-    userId: owner.userId, organizationId: owner.orgId, name: "Site publisher", tokenPrefix: pat.tokenPrefix,
+    userId: account.userId, organizationId: account.orgId, name: "Site publisher", tokenPrefix: pat.tokenPrefix,
     tokenHash: pat.tokenHash, scoped: true, readOnly, expiresAt: null,
   }, grants);
-  return { ...owner, token: pat.token, tokenId: token.id, auth: { Authorization: `Bearer ${pat.token}` } };
+  return { ...account, token: pat.token, tokenId: token.id, auth: { Authorization: `Bearer ${pat.token}` } };
 }
 
 it.each(["admin", "member"] as const)("allows a verified %s to create and replace a site", async role => {
@@ -128,6 +131,24 @@ it.each(["admin", "member"] as const)("allows a verified %s to create and replac
   const next = await stage(site.activeDeploymentId!, undefined, user);
   expect((await publish(next, user)).status).toBe(200);
   expect(h.deploy).toHaveBeenCalledOnce();
+});
+
+it("enforces the route's cookie policy and stops before publication if authentication fails", async () => {
+  const session = vi.spyOn(auth.api, "getSession").mockRejectedValue(new Error("Session store unavailable"));
+  try {
+    for (const [path, method] of [["/static", "GET"], ["/static/session", "POST"], ["/static/publish", "POST"], ["/session", "POST"]] as const) {
+      session.mockClear();
+      const res = await app.request("/api/projects/folder" + path, { method });
+      expect(res.status).toBe(503);
+      expect(await res.json()).toMatchObject({ code: "AUTH_UNAVAILABLE" });
+      expect(session).toHaveBeenCalledOnce();
+      expect(session.mock.calls[0]![0]?.query?.disableCookieCache).toBe(path === "/session" ? undefined : true);
+    }
+    expect(h.token).not.toHaveBeenCalled();
+    expect(await repos.cloudWorkspace.listByOrganization(owner.orgId)).toEqual([]);
+  } finally {
+    session.mockRestore();
+  }
 });
 
 it("resolves the account once per request and gets verification from the authenticated identity", async () => {
@@ -151,6 +172,23 @@ it("denies an ungranted creation before reserving a project or provisioning a Sp
   expect(await repos.cloudWorkspace.listByOrganization(owner.orgId)).toEqual([]);
   expect(await repos.project.findStaticUpload(owner.orgId)).toBeUndefined();
   expect(h.token).not.toHaveBeenCalled();
+});
+
+it("reserves a site only when the issuing member can also deploy it", async () => {
+  const member = await teammate("restricted");
+  const target = { organizationId: owner.orgId, userId: member.userId, grantedByUserId: owner.userId, resourceId: "*" };
+  await repos.resourceGrant.upsert({ ...target, resourceType: "server", permissions: ["write"] });
+  await repos.resourceGrant.upsert({ ...target, resourceType: "project", permissions: ["create"] });
+  const user = await scopedAccount([
+    { resourceType: "server", resourceId: "*", permissions: ["write"] },
+    { resourceType: "project", resourceId: "*", permissions: ["create"] },
+  ], false, member);
+  expect((await open({ "index.html": 1 }, "new", undefined, user)).status).toBe(404);
+  expect(await repos.cloudWorkspace.listByOrganization(owner.orgId)).toEqual([]);
+  expect(await repos.project.findStaticUpload(owner.orgId)).toBeUndefined();
+  expect(h.token).not.toHaveBeenCalled();
+  await repos.resourceGrant.upsert({ ...target, resourceType: "project", permissions: ["write"] });
+  expect((await publish(await stage("new", undefined, user), user)).status).toBe(200);
 });
 
 it("requires server access before provisioning an initial Cloud Space", async () => {
@@ -194,9 +232,15 @@ it("rolls back the reservation if the creator token was revoked before insert", 
   }
 });
 
-it.each(["project", "server"] as const)("checks both grants and honors a revoked %s grant at publish time", async revoked => {
+it.each([
+  ["project", "session"], ["server", "session"], ["project", "token"], ["server", "token"],
+] as const)("honors a revoked %s grant at publish time with a %s", async (revoked, credential) => {
   const site = await (await publish(await stage())).json() as StaticUploadProject;
-  const user = await teammate("restricted");
+  const member = await teammate("restricted");
+  const user = credential === "session" ? member : await scopedAccount([
+    { resourceType: "project", resourceId: site.projectId, permissions: ["deployments:trigger"] },
+    { resourceType: "server", resourceId: site.serverId, permissions: ["write"] },
+  ], false, member);
   const grant = (resourceType: "project" | "server", permission: "read" | "write") =>
     repos.resourceGrant.upsert({
       organizationId: owner.orgId, userId: user.userId, grantedByUserId: owner.userId,

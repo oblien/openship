@@ -167,8 +167,10 @@ export function secureRouter<T extends Hono>(
     if (mergedSpec.localOnly) {
       chain.push(localOnly);
     }
-    if (!isPublicSpec(mergedSpec) && !(mergedSpec as PermissionSpec).skipAuth) {
-      chain.push(mergedSpec.freshSession ? (c, next) => authMiddleware(c, next, true) : authMiddleware);
+    const authed = !isPublicSpec(mergedSpec) && !mergedSpec.skipAuth;
+    if (authed) {
+      const sessionPolicy = { freshSession: mergedSpec.freshSession };
+      chain.push((c, next) => authMiddleware(c, next, sessionPolicy));
     }
     // Every route is rate-limited (fixes #123): the explicit spec policy if set,
     // else per-user `default-authed` for permission-tagged routes (authMiddleware
@@ -176,7 +178,6 @@ export function secureRouter<T extends Hono>(
     // `default-anon` for public / self-auth routes (no ctx). Placed AFTER auth and
     // BEFORE the permission check. The independent app-level flood guard uses
     // its own bucket and does not choose or suppress this route's policy.
-    const authed = !isPublicSpec(mergedSpec) && !(mergedSpec as PermissionSpec).skipAuth;
     const rateLimitPolicy = mergedSpec.rateLimit ?? (authed ? "default-authed" : "default-anon");
     chain.push(rateLimiterFor(rateLimitPolicy));
     if (!isPublicSpec(mergedSpec) && mergedSpec.instanceAdmin && !mergedSpec.authorizationHandledByOperation) {

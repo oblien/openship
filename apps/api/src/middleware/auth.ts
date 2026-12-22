@@ -344,7 +344,7 @@ async function tryBearerAuth(
   );
 }
 
-export async function authMiddleware(c: Context, next: Next, freshSession = false) {
+export async function authMiddleware(c: Context, next: Next, policy?: { freshSession?: boolean }) {
   // ── 0. Bearer credential (PAT `opsh_pat_…` or OAuth MCP token) ──────
   // Handled before Better Auth so a bearer is never mis-parsed as a cookie
   // session. Both kinds resolve through one path (resolveBearerIdentity);
@@ -357,7 +357,7 @@ export async function authMiddleware(c: Context, next: Next, freshSession = fals
   try {
     session = await auth.api.getSession({
       headers: c.req.raw.headers,
-      ...(freshSession && { query: { disableCookieCache: true } }),
+      ...(policy?.freshSession && { query: { disableCookieCache: true } }),
     });
   } catch (err) {
     // HIGH F2: a thrown error from getSession (DB outage, decryption

@@ -31,7 +31,7 @@ export async function staticUploadStatus(ctx: ExecutionContext): Promise<Operati
   const unavailable = { context: ctx, data: { available: false, project: null } };
   if (!eligible(ctx)) return unavailable;
   const project = await repos.project.findStaticUpload(ctx.organizationId);
-  if (!await authorization.checkPermissionOnResource(ctx, publishProjectPermission(ctx, project?.id))) return unavailable;
+  if (!await authorization.checkPermissionOnResource(ctx, publishProjectPermission(project?.id))) return unavailable;
   const available = !!staticPublisherConfig() && !project?.deletionInProgress && !project?.disabledAt;
   if (!project) {
     if (!available || !await hasCloudDeployTarget(ctx)) return unavailable;
@@ -59,7 +59,7 @@ async function resolveProject(
   const { organizationId } = ctx;
   return withProjectCreationLock(organizationId, async () => {
     const existing = await repos.project.findStaticUpload(organizationId);
-    const context = await authorization.authorize(ctx, publishProjectPermission(ctx, existing?.id));
+    const context = await authorization.authorize(ctx, publishProjectPermission(existing?.id));
     if (input.expected !== (existing?.activeDeploymentId ?? existing?.id ?? "new")) throw changed();
     const { serverId, workspaceId } = await destination(context, input.serverId ?? existing?.serverId ?? undefined);
     if (existing) {
