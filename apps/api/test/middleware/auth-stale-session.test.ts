@@ -63,6 +63,27 @@ beforeEach(() => {
 });
 
 describe("auth middleware stale-session boundary", () => {
+  it("can request fresh account claims without a second user query", async () => {
+    const member = { id: "member_1", userId: "user_old", organizationId: "org_old", role: "member" };
+    h.listByUser.mockResolvedValue([member]);
+    h.findMembership.mockResolvedValue(member);
+    h.getSession.mockResolvedValueOnce({
+      user: { id: "user_old", email: "old@example.com", emailVerified: true, role: "admin" },
+      session: { id: "session_old", activeOrganizationId: "org_old" },
+    });
+    const app = new Hono();
+    app.use("*", (c, next) => authMiddleware(c, next, true));
+    app.get("/", c => c.json(c.get("ctx").user));
+    const response = await app.request("/");
+    expect(await response.json()).toEqual({
+      id: "user_old", email: "old@example.com", name: null, emailVerified: true,
+    });
+    expect(h.getSession).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      query: { disableCookieCache: true },
+    }));
+    expect(h.findUser).not.toHaveBeenCalled();
+  });
+
   it("returns 401 instead of running handlers without a RequestContext when memberships are gone", async () => {
     h.listByUser.mockResolvedValue([]);
     const { app, handler } = appWithProtectedHandler();

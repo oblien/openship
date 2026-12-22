@@ -29,7 +29,7 @@ import {
   type ServerLogsInput,
   type ProjectRuntimeLogsInput,
 } from "@repo/contracts";
-import { FILTERED_PROJECT_LIST, type Authorization } from "./authorization";
+import { FILTERED_PROJECT_LIST, PROJECT_CREATE, type Authorization } from "./authorization";
 import type { ExecutionContext } from "./context";
 import type { OperationResult } from "./deployments";
 import { createResourceOperations, type ResourceServices } from "./resource-operations";
@@ -150,13 +150,11 @@ export function createProjectOperations(
     ctx: ExecutionContext,
     id: string,
     action: "read" | "write",
-    projectCreate = false,
   ) =>
     authorization.authorize(ctx, {
       resourceType: "project",
       resourceId: id,
       action,
-      projectCreate,
     });
   function audit(ctx: ExecutionContext, id: string, created: boolean, after: unknown) {
     resources().recordAudit(ctx, {
@@ -303,7 +301,7 @@ export function createProjectOperations(
     },
     async importLocal(ctx, value) {
       const input = parseInput(ImportLocalProjectBody, value);
-      const context = await authorize(ctx, "*", "write", true);
+      const context = await authorization.authorize(ctx, PROJECT_CREATE);
       const result = await local().import(context, input);
       const data = presentProject(result.project);
       audit(context, data.id, true, {
@@ -327,7 +325,7 @@ export function createProjectOperations(
     },
     async create(ctx, value) {
       const input = parseInput(CreateProjectBody, value);
-      const context = await authorize(ctx, "*", "write", true);
+      const context = await authorization.authorize(ctx, PROJECT_CREATE);
       const data = presentProject(await resources().create(context, input));
       audit(context, data.id, true, {
         name: data.name,

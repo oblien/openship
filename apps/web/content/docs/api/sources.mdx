@@ -162,17 +162,23 @@ To finish a custom flow, use `projects.ensure()` to record the chosen configurat
 
 ## Publish a static folder on Cloud
 
-A verified organization owner can publish [a built folder](/docs/guides/deploy-local-folder)
+You can publish [a built folder](/docs/guides/deploy-local-folder)
 directly to an HTTPS `.opsh.io` address. The folder must have a nonempty `index.html` at its
 root and contain only public assets. Each organization gets one site across all Cloud spaces,
 up to 25 MB before compression and 1,000 files. Publishing runs no build or server process.
 
-Use the owner's signed-in session for both upload and publication. Scoped tokens
-cannot publish a free site.
+Verify your account email and use the same account and scoped token, if any, for
+both requests. OpenShip checks permissions again before publishing.
 
-1. Read `GET /api/projects/folder/static`. Check `available` and show the owner
+- The first upload needs permission to create and deploy a project. A scoped token
+  with the **Projects it creates** grant gets access to the project it creates.
+- To replace a site, grant project `write` or the `deployments:trigger` capability
+  on that project. A create-only grant cannot replace another project.
+- Both operations require `write` on the selected Cloud server.
+
+1. Read `GET /api/projects/folder/static`. Check `available` and show the user
    `project.hostname` if the organization already has a project here.
-2. After the owner confirms publication, use `zipFolder` from `oblien/uploads`
+2. After the user confirms publication, use `zipFolder` from `oblien/uploads`
    (Oblien SDK 5.3.0) to pack the public files in the browser. Compute the ZIP's
    lowercase SHA-256 digest with `uploadDigest(zip)`.
 3. Send `POST /api/projects/folder/static/session` with `name`, optional `serverId`,
@@ -194,7 +200,7 @@ cannot publish a free site.
 If a request times out, read the project again before retrying. On a deployment
 conflict (`409 STATIC_UPLOAD_CHANGED`), show the latest version and ask for confirmation
 again. The limit of 10 publication attempts per organization per hour applies to
-creation and replacement. Owners can still check status and remove the project.
+creation and replacement. Checking status and deleting a project have separate permissions and limits.
 
 ## Operations
 

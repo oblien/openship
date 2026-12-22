@@ -13,6 +13,7 @@ import {
 import { managedReleaseUrls } from "../../lib/managed-release-urls";
 import { isCustomerServer } from "../billing/management.service";
 import { attachedProviderAccount } from "../system/server-view";
+import { serverWritePermission } from "../../../authorization";
 /**
  * Project CRUD service - create, read, update, list, ensure.
  */
@@ -1167,13 +1168,9 @@ async function createProductionProject(
   // Workspace ownership is always derived from the selected server.
   data = { ...data, workspaceId: undefined };
   if ((!hosting && env.CLOUD_MODE && !await isCustomerServer(organizationId, selectedServer?.id)) || selectedServer?.workspaceId) {
-    const { workspace, server } = await resolveCloudProjectServer(organizationId, data.serverId);
+    const { workspace, server } = await resolveCloudProjectServer(organizationId, data.serverId, ctx);
     if (workspace) {
-      if (!ctx) throw new AppError("Workspace placement requires an authenticated execution context", 403, "CLOUD_WORKSPACE_ACCESS_REQUIRED");
-      const { authorization } = await import("../../lib/authorization");
-      await authorization.authorize(ctx, { resourceType: "server", resourceId: server!.id, action: "write" });
-      if (workspace.deletionInProgress) throw new AppError("Cloud workspace is unavailable for this project", 409, "CLOUD_WORKSPACE_UNAVAILABLE");
-      data = { ...data, workspaceId: workspace.id, serverId: server!.id };
+      data = { ...data, workspaceId: workspace.id, serverId: server.id };
     }
   }
 
@@ -2420,7 +2417,7 @@ export async function createProjectEnvironment(
     const { authorization } = await import("../../lib/authorization");
     const { requireWorkspaceServer } = await import("../../lib/cloud-workspace-scope");
     const server = await requireWorkspaceServer(organizationId, base.workspaceId);
-    await authorization.authorize(ctx, { resourceType: "server", resourceId: server.id, action: "write" });
+    await authorization.authorize(ctx, serverWritePermission(server.id));
   }
 
   const environmentSlug = normalizeEnvironmentSlug(

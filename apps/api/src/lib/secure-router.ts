@@ -168,7 +168,7 @@ export function secureRouter<T extends Hono>(
       chain.push(localOnly);
     }
     if (!isPublicSpec(mergedSpec) && !(mergedSpec as PermissionSpec).skipAuth) {
-      chain.push(authMiddleware);
+      chain.push(mergedSpec.freshSession ? (c, next) => authMiddleware(c, next, true) : authMiddleware);
     }
     // Every route is rate-limited (fixes #123): the explicit spec policy if set,
     // else per-user `default-authed` for permission-tagged routes (authMiddleware

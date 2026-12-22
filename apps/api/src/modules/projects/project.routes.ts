@@ -246,7 +246,9 @@ r.post(
 );
 const staticUploadAccess = {
   collection: true,
-  mcpExcluded: "Verified Cloud owners deploy public folders through the dashboard or HTTP API.",
+  freshSession: true,
+  authorizationHandledByOperation: true,
+  mcpExcluded: "Publish a built folder through the dashboard or HTTP API using a verified Cloud account with project and server access.",
 } as const;
 r.get("/folder/static", { ...staticUploadAccess, tag: "project:read" }, folder.getStaticUpload);
 r.post("/folder/static/session", {

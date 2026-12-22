@@ -12,7 +12,9 @@ import {
 } from "@repo/platform/engine/lib/plan-guard";
 import { cancelBuildSession } from "@repo/platform/engine/modules/deployments/build.service";
 import { OblienError } from "@repo/adapters";
-import { repos } from "@repo/db";
+import { db, repos, schema } from "@repo/db";
+import { SDK_SCOPE_HEADER } from "@repo/contracts";
+import { mintPatToken } from "@repo/platform/engine/lib/pat";
 import { STATIC_SITE_MAX_BYTES, type StaticUploadTicket, type StaticUploadProject } from "@repo/core";
 
 const h = vi.hoisted(() => ({
@@ -77,11 +79,11 @@ function removeProject(id: string, account = owner) {
   return app.request("/api/projects/" + id, { method: "DELETE", headers: account.auth });
 }
 
-const open = (files: Record<string, number>, expected = "new", serverId?: string) =>
-  request("/session", { name: "dist", serverId, expected, archive, files: Object.entries(files).map(([path, size]) => ({ path, size })) });
+const open = (files: Record<string, number>, expected = "new", serverId?: string, account = owner) =>
+  request("/session", { name: "dist", serverId, expected, archive, files: Object.entries(files).map(([path, size]) => ({ path, size })) }, account);
 
-async function stage(expected = "new", files = { "index.html": 22 } as Record<string, number>) {
-  const response = await open(files, expected);
+async function stage(expected = "new", files = { "index.html": 22 } as Record<string, number>, account = owner) {
+  const response = await open(files, expected, undefined, account);
   expect(response.status, await response.clone().text()).toBe(200);
   const ticket = await response.json() as StaticUploadTicket;
   expect(response.headers.get("Cache-Control")).toContain("no-store");
@@ -96,6 +98,161 @@ async function stage(expected = "new", files = { "index.html": 22 } as Record<st
 }
 
 const publish = (sessionId: string, account = owner) => request("/publish", { sessionId }, account);
+
+async function teammate(role: "admin" | "member" | "restricted") {
+  const account = await seedOwner({ bound: false });
+  await db.insert(schema.member).values({
+    id: randomUUID(), organizationId: owner.orgId, userId: account.userId, role, createdAt: new Date(),
+  });
+  return { ...account, orgId: owner.orgId,
+    auth: { ...account.auth, [SDK_SCOPE_HEADER]: "fixed", "X-Organization-Id": owner.orgId } };
+}
+
+async function scopedAccount(grants: Parameters<typeof repos.personalAccessToken.createWithGrants>[1], readOnly = false) {
+  const pat = mintPatToken();
+  const token = await repos.personalAccessToken.createWithGrants({
+    userId: owner.userId, organizationId: owner.orgId, name: "Site publisher", tokenPrefix: pat.tokenPrefix,
+    tokenHash: pat.tokenHash, scoped: true, readOnly, expiresAt: null,
+  }, grants);
+  return { ...owner, token: pat.token, tokenId: token.id, auth: { Authorization: `Bearer ${pat.token}` } };
+}
+
+it.each(["admin", "member"] as const)("allows a verified %s to create and replace a site", async role => {
+  const user = await teammate(role);
+  expect(await (await request("", undefined, user)).json()).toEqual({ available: true, project: null });
+  const id = await stage("new", undefined, user);
+  expect((await publish(id)).status).toBe(404); // Same organization, different actor.
+  const result = await publish(id, user);
+  expect(result.status).toBe(200);
+  const site = await result.json() as StaticUploadProject;
+  const next = await stage(site.activeDeploymentId!, undefined, user);
+  expect((await publish(next, user)).status).toBe(200);
+  expect(h.deploy).toHaveBeenCalledOnce();
+});
+
+it("resolves the account once per request and gets verification from the authenticated identity", async () => {
+  const lookup = vi.spyOn(repos.user, "findById");
+  try {
+    await request();
+    expect(lookup).toHaveBeenCalledTimes(1);
+    const id = await stage();
+    expect(lookup).toHaveBeenCalledTimes(2);
+    expect((await publish(id)).status).toBe(200);
+    expect(lookup).toHaveBeenCalledTimes(3);
+  } finally {
+    lookup.mockRestore();
+  }
+});
+
+it("denies an ungranted creation before reserving a project or provisioning a Space", async () => {
+  const user = await teammate("restricted");
+  expect(await (await request("", undefined, user)).json()).toEqual({ available: false, project: null });
+  expect((await open({ "index.html": 1 }, "new", undefined, user)).status).toBe(404);
+  expect(await repos.cloudWorkspace.listByOrganization(owner.orgId)).toEqual([]);
+  expect(await repos.project.findStaticUpload(owner.orgId)).toBeUndefined();
+  expect(h.token).not.toHaveBeenCalled();
+});
+
+it("requires server access before provisioning an initial Cloud Space", async () => {
+  const user = await scopedAccount([{ resourceType: "project", resourceId: "*", permissions: ["create"] }]);
+  expect(await (await request("", undefined, user)).json()).toEqual({ available: false, project: null });
+  expect((await open({ "index.html": 1 }, "new", undefined, user)).status).toBe(404);
+  expect(await repos.cloudWorkspace.listByOrganization(owner.orgId)).toEqual([]);
+  expect(await repos.project.findStaticUpload(owner.orgId)).toBeUndefined();
+  expect(h.token).not.toHaveBeenCalled();
+});
+
+it("keeps read-only credentials read-only even with project and server grants", async () => {
+  const user = await scopedAccount([
+    { resourceType: "server", resourceId: "*", permissions: ["write"] },
+    { resourceType: "project", resourceId: "*", permissions: ["write"] },
+  ], true);
+  expect(await (await request("", undefined, user)).json()).toEqual({ available: false, project: null });
+  expect((await open({ "index.html": 1 }, "new", undefined, user)).status).toBe(403);
+  expect(await repos.cloudWorkspace.listByOrganization(owner.orgId)).toEqual([]);
+  expect(h.token).not.toHaveBeenCalled();
+});
+
+it("rolls back the reservation if the creator token was revoked before insert", async () => {
+  const user = await scopedAccount([
+    { resourceType: "server", resourceId: "*", permissions: ["write"] },
+    { resourceType: "project", resourceId: "*", permissions: ["create"] },
+  ]);
+  const save = repos.project.createProjectWithRecords;
+  const reservation = vi.spyOn(repos.project, "createProjectWithRecords").mockImplementationOnce(async input => {
+    expect(await repos.personalAccessToken.revoke(user.tokenId, user.userId)).toBe(true);
+    return save(input);
+  });
+  try {
+    expect((await open({ "index.html": 1 }, "new", undefined, user)).status).toBe(401);
+    expect(reservation).toHaveBeenCalledOnce();
+    expect(await repos.projectGroup.findBySlugInOrg(owner.orgId, "dist")).toBeUndefined();
+    expect(await repos.project.findStaticUpload(owner.orgId)).toBeUndefined();
+    expect(h.token).not.toHaveBeenCalled();
+  } finally {
+    reservation.mockRestore();
+  }
+});
+
+it.each(["project", "server"] as const)("checks both grants and honors a revoked %s grant at publish time", async revoked => {
+  const site = await (await publish(await stage())).json() as StaticUploadProject;
+  const user = await teammate("restricted");
+  const grant = (resourceType: "project" | "server", permission: "read" | "write") =>
+    repos.resourceGrant.upsert({
+      organizationId: owner.orgId, userId: user.userId, grantedByUserId: owner.userId,
+      resourceType, resourceId: resourceType === "project" ? site.projectId : site.serverId, permissions: [permission],
+    });
+  await grant("project", "read");
+  await grant("server", "write");
+  expect(await (await request("", undefined, user)).json()).toEqual({ available: false, project: null });
+  expect((await open({ "index.html": 2 }, site.activeDeploymentId!, site.serverId, user)).status).toBe(404);
+  await grant("project", "write");
+  expect(await (await request("", undefined, user)).json()).toEqual({ available: true, project: site });
+  const id = await stage(site.activeDeploymentId!, undefined, user);
+  await grant(revoked, "read");
+  expect((await publish(id, user)).status).toBe(404);
+  expect(await (await request("", undefined, user)).json()).toEqual({ available: false, project: null });
+  expect(h.deploy).not.toHaveBeenCalled();
+  expect((await repos.project.findById(site.projectId))?.activeDeploymentId).toBe(site.activeDeploymentId);
+  await grant(revoked, "write");
+  expect((await publish(id, user)).status).toBe(200);
+});
+
+it("accepts the normal deployment capability on the exact project and binds the receipt to the scoped token", async () => {
+  const site = await (await publish(await stage())).json() as StaticUploadProject;
+  const server = { resourceType: "server" as const, resourceId: site.serverId, permissions: ["write" as const] };
+  const other = await scopedAccount([server, { resourceType: "project", resourceId: "*", permissions: ["create"] }]);
+  expect(await (await request("", undefined, other)).json()).toEqual({ available: false, project: null });
+  expect((await open({ "index.html": 2 }, site.activeDeploymentId!, undefined, other)).status).toBe(404);
+  const grants: Parameters<typeof scopedAccount>[0] = [
+    server, { resourceType: "project", resourceId: site.projectId, permissions: ["deployments:trigger"] },
+  ];
+  const user = await scopedAccount(grants);
+  const id = await stage(site.activeDeploymentId!, undefined, user);
+  expect((await publish(id)).status).toBe(404);
+  expect((await publish(id, await scopedAccount(grants))).status).toBe(404);
+  expect(h.deploy).not.toHaveBeenCalled();
+  expect((await publish(id, user)).status).toBe(200);
+});
+
+it("grants a create-only token its new project atomically, then rechecks its grants", async () => {
+  const workspace = await repos.cloudWorkspace.create({ organizationId: owner.orgId, name: "Free" });
+  const server = (await repos.server.findByWorkspace(workspace.id, owner.orgId))!;
+  const user = await scopedAccount([
+    { resourceType: "server", resourceId: server.id, permissions: ["write"] },
+    { resourceType: "project", resourceId: "*", permissions: ["create"] },
+  ]);
+  expect(await (await request("", undefined, user)).json()).toEqual({ available: true, project: null });
+  const id = await stage("new", undefined, user);
+  const project = (await repos.project.findStaticUpload(owner.orgId))!;
+  expect(await repos.patGrant.findForResource(user.tokenId, "project", project.id))
+    .toMatchObject({ resourceId: project.id, permissions: ["read", "write", "admin"] });
+  expect((await publish(id, user)).status).toBe(200);
+  const next = await stage((await repos.project.findById(project.id))!.activeDeploymentId!, undefined, user);
+  await repos.patGrant.deleteByToken(user.tokenId);
+  expect((await publish(next, user)).status).toBe(404);
+  expect(h.deploy).not.toHaveBeenCalled();
+});
 
 it("reserves one free project and leaves compute, builds and service stacks closed", async () => {
   const id = await stage();
@@ -379,7 +536,7 @@ it("protects a publishing deployment against build cancellation during publicati
   expect(checked).toBe(true);
 });
 
-it("keeps the project tied to its owner, Space and publisher across replacements", async () => {
+it("keeps the project tied to its organization, Space and publisher across replacements", async () => {
   const id = await stage();
   const site = await (await publish(id)).json() as StaticUploadProject;
   const other = await seedOwner();
@@ -394,7 +551,7 @@ it("keeps the project tied to its owner, Space and publisher across replacements
   expect((await repos.project.findById(site.projectId))?.activeDeploymentId).toBe(site.activeDeploymentId);
 });
 
-it("requires verified ownership when issuing a ticket and again at publication", async () => {
+it("requires verified email when issuing a ticket and again at publication", async () => {
   const id = await stage();
   await repos.user.update(owner.userId, { emailVerified: false });
   expect((await publish(id)).status).toBe(403);

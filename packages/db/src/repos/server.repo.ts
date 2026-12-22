@@ -68,6 +68,14 @@ export function createServerRepo(db: Database) {
         .where(inArray(servers.id, ids));
     },
 
+    /** Managed deployment targets only. Availability checks need no credentials. */
+    async listManagedIds(organizationId: string): Promise<string[]> {
+      const rows = await db.select({ id: servers.id }).from(servers).where(and(
+        eq(servers.organizationId, organizationId), eq(servers.purpose, "deployment"), isNotNull(servers.workspaceId),
+      ));
+      return rows.map(row => row.id);
+    },
+
     /** Ids of servers in an org whose name or SSH host matches a search term. */
     async searchIdsByName(organizationId: string, term: string, limit = 200): Promise<string[]> {
       const pattern = `%${term}%`;

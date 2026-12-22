@@ -43,7 +43,7 @@ export interface PermissionInput {
   /** "all" requires a wildcard grant. Only project listings that authorize rows before
    * aggregation may opt into "filtered-project-list" to admit individual read grants. */
   scope?: "list" | "all" | "filtered-project-list";
-  /** Only the dedicated project-create operation may enable create-only grants. */
+  /** Only when creating a new project. Never for writes to an existing project. */
   projectCreate?: boolean;
   /**
    * The fine-grained capability that also satisfies this check, for a check on a
@@ -56,6 +56,27 @@ export interface PermissionInput {
 export const FILTERED_PROJECT_LIST = {
   resourceType: "project", resourceId: "*", action: "read", scope: "filtered-project-list",
 } as const satisfies PermissionInput;
+
+export function projectWritePermission(resourceId: string): PermissionInput {
+  return { resourceType: "project", resourceId, action: "write" };
+}
+
+export const PROJECT_CREATE = { ...projectWritePermission("*"), projectCreate: true } as const;
+
+export function deploymentPermission(projectId: string): PermissionInput {
+  return { ...projectWritePermission(projectId), capability: "deployments:trigger" };
+}
+
+/** For a combined create and deploy, only a scoped creator receives a grant
+ * on the new project in the insert transaction. Other callers need write access. */
+export function publishProjectPermission(ctx: Pick<ExecutionContext, "tokenScope">, projectId?: string) {
+  if (projectId !== undefined) return deploymentPermission(projectId);
+  return ctx.tokenScope ? PROJECT_CREATE : projectWritePermission("*");
+}
+
+export function serverWritePermission(serverId: string): PermissionInput {
+  return { resourceType: "server", resourceId: serverId, action: "write" };
+}
 
 export interface PermissionGrantSource {
   findForResource(
@@ -259,24 +280,30 @@ export function createAuthorization(deps: AuthorizationDependencies) {
     return orgId ? { orgId, rootType, rootId } : null;
   }
 
-  async function resolveInputOrg(
+  /** Resolve tenancy and the grant root together. A decision must use the same
+   * resource it checked for ownership, even if a child is reassigned concurrently. */
+  async function resolveTarget(
     input: PermissionInput,
     scopeOrg: string | null,
-  ): Promise<string | null> {
-    if (input.scope === "list" || input.resourceId === "*") return scopeOrg;
+  ): Promise<{ orgId: string; root?: ResolvedResource | null } | null> {
+    if (input.scope === "list" || input.resourceId === "*") return scopeOrg ? { orgId: scopeOrg } : null;
     // Imported deployments are observations. No project mutation may treat
     // their missing server binding as permission to use the local runtime.
     if (input.resourceType === "project" && input.action !== "read") {
       const project = await repos.project.findById(input.resourceId);
-      if (project?.providerImport) return null;
-      if (project) return project.organizationId;
+      if (project) {
+        if (project.providerImport || !project.organizationId) return null;
+        const orgId = project.organizationId;
+        return { orgId, root: { orgId, rootType: "project", rootId: input.resourceId } };
+      }
     } else {
       const resource = await resolveResourceOrg(input.resourceType, input.resourceId);
-      if (resource) return resource.orgId;
+      if (resource) return { orgId: resource.orgId, root: resource };
     }
     const cloudMail = input.resourceType === "mail_server" && isManagedMailId(input.resourceId);
     if (!canForward() || (!PROJECT_ROOTED.has(input.resourceType) && input.resourceType !== "server" && !cloudMail) || !scopeOrg) return null;
-    return (await deps.cloud!.isLinked(scopeOrg).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/authorization"); return false; })) ? scopeOrg : null;
+    return (await deps.cloud!.isLinked(scopeOrg).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/authorization"); return false; }))
+      ? { orgId: scopeOrg, root: null } : null;
   }
 
   async function allowsMember(
@@ -286,6 +313,7 @@ export function createAuthorization(deps: AuthorizationDependencies) {
     input: PermissionInput,
     opts?: PermissionOptions,
     ctx?: ExecutionContext,
+    resolvedRoot?: ResolvedResource | null,
   ): Promise<boolean> {
     // Runtime callers cannot rely on the TypeScript union, including callers
     // whose role would otherwise bypass individual grant checks.
@@ -326,7 +354,9 @@ export function createAuthorization(deps: AuthorizationDependencies) {
       return false;
     }
 
-    let root = await resolveResourceOrg(input.resourceType, input.resourceId);
+    let root = resolvedRoot === undefined
+      ? await resolveResourceOrg(input.resourceType, input.resourceId)
+      : resolvedRoot;
     if (!root) {
       // Cloud sub-resources cannot be traced to a project locally. Only a
       // project itself can use its upstream id as the directly granted root.
@@ -363,14 +393,15 @@ export function createAuthorization(deps: AuthorizationDependencies) {
   async function decision(ctx: ExecutionContext, input: PermissionInput, scopeOrg: string | null) {
     if (credentialExpired(ctx) || (ctx.credential?.readOnly && input.action !== "read"))
       return null;
-    const org = await resolveInputOrg(input, scopeOrg);
-    if (!org || !withinScope(ctx, org)) return null;
+    const target = await resolveTarget(input, scopeOrg);
+    if (!target || !withinScope(ctx, target.orgId)) return null;
+    const org = target.orgId;
     const member = await repos.member.find(org, ctx.userId);
     if (!member) return null;
     const opts = ctx.tokenScope
       ? { roleOverride: "restricted" as const, grants: deps.grantSourceFor(ctx) }
       : undefined;
-    const allowed = await allowsMember(member, ctx.userId, org, input, opts, ctx);
+    const allowed = await allowsMember(member, ctx.userId, org, input, opts, ctx, target.root);
     return { org, member, allowed };
   }
 
@@ -416,9 +447,8 @@ export function createAuthorization(deps: AuthorizationDependencies) {
     // Diagnostics only: authorization still returns its explicit immutable scope.
     enrichErrorContext({ organizationId: resolved.org, userId: ctx.userId,
       resourceType: input.resourceType, resourceId: input.resourceId });
-    const base = freezeContext(ctx);
     return freezeContext({
-      ...base,
+      ...ctx,
       organizationId: resolved.org,
       membershipId: resolved.member.id,
       role: ctx.tokenScope ? "restricted" : membershipRole(resolved.member)!,

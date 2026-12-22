@@ -3,7 +3,7 @@
 ## Free static hosting
 
 A prebuilt folder goes from the browser directly to Oblien. OpenShip checks
-ownership, quota and the submitted list of public files, then reserves a project
+email verification, project and server permissions, quota and the submitted list of public files, then reserves a project
 and its free hostname. The browser uses `oblien/uploads` to create a ZIP, hash it
 and transfer it in chunks. Start within five minutes and request publication
 within ten minutes of receiving the permit. Only the API can publish a revision or remove a Page.
@@ -26,7 +26,7 @@ directory, including the existing rollback process. Self-hosted uploads are unch
    purpose, namespace, ready status, SHA-256, ZIP size, extracted count and byte
    total against the receipt. Oblien validates the ZIP contents. OpenShip sees
    the submitted paths and aggregate measurements, without access to the staged files.
-4. With a verified owner on a free staging account, check that
+4. With a verified member who can create projects and deploy to the staging server, check that
    `GET /api/projects/folder/static` reports `available`. Publish a site from
    **Library → Folder**. Check that only the chunk PUTs to Oblien contain file bytes.
    Fetch the HTTPS URL and a nested asset, then replace the site at the same URL.

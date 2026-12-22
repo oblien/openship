@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, expectTypeOf, it } from "vitest";
+import { beforeEach, describe, expect, expectTypeOf, it, vi } from "vitest";
 import { RESOURCE_TYPES, isGrantableResourceType, type ResourceType } from "@repo/core";
 import {
   CHECKED_RESOURCE_TYPES,
@@ -31,6 +31,31 @@ beforeEach(async () => {
 });
 
 describe("shared authorization", () => {
+  it("preserves only trusted verification through scope changes and fails closed when absent", async () => {
+    const user = { ...alice.user, emailVerified: true, extra: "not an identity field" };
+    const verified = await auth.resolveScope({ ...alice, user }, "org-a");
+    user.emailVerified = false;
+    const result = await auth.authorize(verified, writeProject());
+    expect(result.user).toEqual({ ...alice.user, emailVerified: true });
+    expect(Object.isFrozen(result.user)).toBe(true);
+    expect(context.user.emailVerified).toBe(false);
+  });
+
+  it("uses one ownership lookup for the grant root per decision and rechecks on the next call", async () => {
+    state.members.set("org-a:alice", { id: "member-a", role: "restricted" });
+    state.grants.set("org-a:alice:project:project-a", { permissions: ["write"] });
+    state.deployments.set("release-a", { projectId: "project-a" });
+    const projects = vi.spyOn(state.repos.project, "findById");
+    const deployments = vi.spyOn(state.repos.deployment, "findById");
+    const release = { resourceType: "deployment", resourceId: "release-a", action: "write" } as const;
+    await auth.authorize(context, release);
+    expect(projects).toHaveBeenCalledOnce();
+    expect(deployments).toHaveBeenCalledOnce();
+    state.deployments.set("release-a", { projectId: "project-b" });
+    expect(await auth.checkPermissionOnResource(context, release)).toBe(false);
+    expect(projects).toHaveBeenCalledTimes(2);
+    expect(deployments).toHaveBeenCalledTimes(2);
+  });
   const billing = { resourceType: "billing", resourceId: "*", action: "admin" } as const;
 
   it.each(["admin", "member", "restricted"])("explains missing workspace billing access for a %s", async role => {
