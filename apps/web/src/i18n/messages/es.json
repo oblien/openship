@@ -3544,7 +3544,6 @@
     "msbajzk": "¿Cuál deberías elegir?",
     "mzq1jae": "Comparación de funciones",
     "mqy2sne": "✅ integrado · ◐ parcial, limitado o complemento de pago · ❌ no disponible · «No documentado» significa que no lo encontramos en la documentación de esa herramienta, no que le falte.",
-    "m1hf4h3w": "Estrellas de GitHub a fecha de {date}.",
     "m1gwmo2g": "Opciones administradas y alojadas",
     "mpfdmz5": "Precios mensuales publicados a fecha de {date}.",
     "m6f5qk4": "Opción",
@@ -3559,8 +3558,7 @@
     "m195ydw1": "Fuentes",
     "m4syyoa": "La documentación, página de precios o repositorio de cada herramienta.",
     "m5ecckb": "Compara OpenShip, Coolify, Dokploy, CapRover, Dokku y Kamal en una tabla",
-    "m1agvgnh": "Soporte nativo",
-    "mkg3vt2": "Estrellas en GitHub"
+    "m1agvgnh": "Soporte nativo"
   },
   "ReleaseNotes": {
     "m1005a3f": "— el asistente solía inventar un nombre de host a partir del nombre del proyecto cada vez que un paso no tenía una ruta elegida, etiquetando campos de puerto, obteniendo una vista previa de los hosts de la sub-aplicación monorepo e incluso conectando el botón \"Visitar sitio\" a un host que nunca existiría. Ahora muestra solo los hosts con los nombres reales de su configuración y oculta \"Visitar sitio\" por completo cuando la implementación no tiene dominio público.",

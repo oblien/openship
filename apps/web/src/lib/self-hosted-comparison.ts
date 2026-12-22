@@ -19,7 +19,7 @@ export const SELF_HOSTED_TOOLS = [
   "Kamal",
 ] as const;
 
-export const SELF_HOSTED_TITLE = `${SELF_HOSTED_TOOLS.join(" vs ")} (2026)`;
+export const SELF_HOSTED_TITLE = SELF_HOSTED_TOOLS.join(" vs ");
 
 export type Mark = "yes" | "partial" | "no" | "undocumented" | "text";
 /** `raw` notes are product names, versions or numbers and stay untranslated. */
@@ -315,17 +315,6 @@ export const SELF_HOSTED_FEATURE_GROUPS: readonly { title: string; rows: readonl
           text("MIT", true),
         ],
       },
-      {
-        label: "Stars on GitHub",
-        cells: [
-          text("15,500", true),
-          text("68,037", true),
-          text("38,952", true),
-          text("15,209", true),
-          text("32,258", true),
-          text("14,797", true),
-        ],
-      },
     ],
   },
 ];
@@ -607,7 +596,6 @@ export const SELF_HOSTED_LABELS = {
   feature: "Feature",
   legend:
     "✅ built in · ◐ partial, limited or paid add-on · ❌ not available · “Not documented” means we did not find it in that tool's docs, not that the tool lacks it.",
-  starsDate: "GitHub stars as of {date}.",
   hosted: "Managed and hosted options",
   hostedDescription: "Monthly prices, as published on {date}.",
   option: "Option",

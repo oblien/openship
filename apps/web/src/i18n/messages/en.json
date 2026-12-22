@@ -3544,7 +3544,6 @@
     "msbajzk": "Which should you pick?",
     "mzq1jae": "Feature comparison",
     "mqy2sne": "✅ built in · ◐ partial, limited or paid add-on · ❌ not available · “Not documented” means we did not find it in that tool's docs, not that the tool lacks it.",
-    "m1hf4h3w": "GitHub stars as of {date}.",
     "m1gwmo2g": "Managed and hosted options",
     "mpfdmz5": "Monthly prices, as published on {date}.",
     "m6f5qk4": "Option",
@@ -3559,8 +3558,7 @@
     "m195ydw1": "Sources",
     "m4syyoa": "Each tool's own documentation, pricing page or repository.",
     "m5ecckb": "Compare OpenShip, Coolify, Dokploy, CapRover, Dokku and Kamal in one table",
-    "m1agvgnh": "Native support",
-    "mkg3vt2": "Stars on GitHub"
+    "m1agvgnh": "Native support"
   },
   "ReleaseNotes": {
     "m1005a3f": "— the wizard used to invent a hostname from the project name whenever a step had no route chosen, labelling port fields, previewing monorepo sub-app hosts, and even wiring the \"Visit Site\" button to a host that would never exist. It now shows only hosts your config actually names, and hides \"Visit Site\" entirely when the deployment has no public domain.",

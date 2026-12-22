@@ -3544,7 +3544,6 @@
     "msbajzk": "Welches sollten Sie wählen?",
     "mzq1jae": "Funktionsvergleich",
     "mqy2sne": "✅ integriert · ◐ teilweise, eingeschränkt oder kostenpflichtiges Add-on · ❌ nicht verfügbar · „Nicht dokumentiert“ heißt, dass wir es in der Dokumentation des Tools nicht gefunden haben, nicht dass es fehlt.",
-    "m1hf4h3w": "GitHub-Sterne, Stand {date}.",
     "m1gwmo2g": "Verwaltete und gehostete Optionen",
     "mpfdmz5": "Monatspreise, wie am {date} veröffentlicht.",
     "m6f5qk4": "Option",
@@ -3559,8 +3558,7 @@
     "m195ydw1": "Quellen",
     "m4syyoa": "Die eigene Dokumentation, Preisseite oder das Repository jedes Tools.",
     "m5ecckb": "OpenShip, Coolify, Dokploy, CapRover, Dokku und Kamal in einer Tabelle vergleichen",
-    "m1agvgnh": "Native Unterstützung",
-    "mkg3vt2": "Sterne auf GitHub"
+    "m1agvgnh": "Native Unterstützung"
   },
   "ReleaseNotes": {
     "m1005a3f": "– Der Assistent erfand einen Hostnamen aus dem Projektnamen, wenn für einen Schritt keine Route ausgewählt wurde, beschriftete Portfelder, zeigte eine Vorschau der Monorepo-Sub-App-Hosts an und verknüpfte sogar die Schaltfläche „Site besuchen“ mit einem Host, der nie existieren würde. Es werden jetzt nur die tatsächlichen Hostnamen Ihrer Konfiguration angezeigt und „Site besuchen“ wird vollständig ausgeblendet, wenn die Bereitstellung keine öffentliche Domäne hat.",

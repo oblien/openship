@@ -3544,7 +3544,6 @@
     "msbajzk": "Lequel choisir ?",
     "mzq1jae": "Comparaison des fonctionnalités",
     "mqy2sne": "✅ intégré · ◐ partiel, limité ou module payant · ❌ non disponible · « Non documenté » signifie que nous ne l'avons pas trouvé dans la documentation de l'outil, pas que l'outil ne l'a pas.",
-    "m1hf4h3w": "Étoiles GitHub au {date}.",
     "m1gwmo2g": "Options gérées et hébergées",
     "mpfdmz5": "Prix mensuels, tels que publiés le {date}.",
     "m6f5qk4": "Option",
@@ -3559,8 +3558,7 @@
     "m195ydw1": "Sources",
     "m4syyoa": "La documentation, la page de tarifs ou le dépôt de chaque outil.",
     "m5ecckb": "Comparer OpenShip, Coolify, Dokploy, CapRover, Dokku et Kamal dans un seul tableau",
-    "m1agvgnh": "Prise en charge native",
-    "mkg3vt2": "Étoiles sur GitHub"
+    "m1agvgnh": "Prise en charge native"
   },
   "ReleaseNotes": {
     "m1005a3f": "- l'assistant utilisé pour inventer un nom d'hôte à partir du nom du projet chaque fois qu'une étape n'avait pas choisi d'itinéraire, étiquetant les champs de port, prévisualisant les hôtes de sous-application monorepo et même câblant le bouton \"Visiter le site\" à un hôte qui n'existerait jamais. Il affiche désormais uniquement les hôtes que votre configuration nomme réellement et masque entièrement « Visiter le site » lorsque le déploiement n'a pas de domaine public.",
