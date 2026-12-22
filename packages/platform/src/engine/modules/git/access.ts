@@ -7,21 +7,26 @@ import {
   WHOLE_REPO,
   entryVisible,
   grantsWholeRepo,
+  hasOrganizationRole,
   matchesAny,
   type ResolvedSourceAccess,
 } from "@repo/core";
 import type { ExecutionContext as RequestContext } from "@repo/platform";
+import { permitsAction } from "../../../authorization";
 import { grantSourceFor, isScoped } from "../../lib/grant-source";
 
 import type { GitAccessTarget, GitAccessOperation, GitSourceTier } from "./capabilities";
-function permits(perms: string[], op: GitAccessOperation): boolean {
-  switch (op) {
-    case "list":
-    case "read":
-      return perms.some((p) => p === "read" || p === "write" || p === "admin");
-    case "write":
-      return perms.some((p) => p === "write" || p === "admin");
-  }
+function permits(permissions: ResourceGrant["permissions"], op: GitAccessOperation) {
+  return permitsAction(permissions, op === "list" ? "read" : op);
+}
+
+/** All Git surfaces use the same membership, token and source-grant resolution. */
+async function gitGrants(ctx: RequestContext): Promise<"all" | ResourceGrant[]> {
+  if (!ctx.organizationId) return isScoped(ctx) ? [] : "all";
+  const member = await repos.member.find(ctx.organizationId, ctx.userId);
+  if (!member) return [];
+  if (!isScoped(ctx) && hasOrganizationRole(member, "owner")) return "all";
+  return grantSourceFor(ctx).listByMember(ctx.organizationId, ctx.userId);
 }
 
 const fullSourceAccess: ResolvedSourceAccess = {
@@ -48,16 +53,9 @@ export function createGitAccess(grantTypes: GitProviderDefinition["grantTypes"])
     op: GitAccessOperation,
     opts?: { ownerLevel?: "reach" | "authority" },
   ): Promise<boolean> {
-    const organizationId = ctx.organizationId || undefined;
-    if (!organizationId) return !isScoped(ctx);
-
     try {
-      const member = await repos.member.find(organizationId, ctx.userId);
-      if (!member) return false;
-      // A scoped token never gets owner auto-access — it's limited to its grants.
-      if (!isScoped(ctx) && member.role === "owner") return true;
-
-      const grants = await grantSourceFor(ctx).listByMember(organizationId, ctx.userId);
+      const grants = await gitGrants(ctx);
+      if (grants === "all") return true;
 
       const ownerLevel = opts?.ownerLevel ?? "reach";
       const ownerLc = target.owner.toLowerCase();
@@ -137,22 +135,9 @@ export function createGitAccess(grantTypes: GitProviderDefinition["grantTypes"])
     ctx: RequestContext,
     target: GitAccessTarget,
   ): Promise<ResolvedSourceAccess> {
-    const organizationId = ctx.organizationId || undefined;
-    if (!organizationId) {
-      // Same contract as canUse: no org context means a system/background
-      // job with no membership to scope against. A scoped token gets nothing.
-      return isScoped(ctx) ? NO_SOURCE_ACCESS : fullSourceAccess;
-    }
-
     try {
-      const member = await repos.member.find(organizationId, ctx.userId);
-      if (!member) return NO_SOURCE_ACCESS;
-      // A scoped token never inherits owner auto-access — it is limited to its grants.
-      if (!isScoped(ctx) && member.role === "owner") {
-        return fullSourceAccess;
-      }
-
-      const grants = await grantSourceFor(ctx).listByMember(organizationId, ctx.userId);
+      const grants = await gitGrants(ctx);
+      if (grants === "all") return fullSourceAccess;
       const grant = governingGrant(grants, target);
       if (!grant) return NO_SOURCE_ACCESS;
 
@@ -265,15 +250,9 @@ export function createGitAccess(grantTypes: GitProviderDefinition["grantTypes"])
     list: T[],
     keyOf: (item: T) => { owner: string; repo: string },
   ): Promise<T[]> {
-    const organizationId = ctx.organizationId || undefined;
-    if (!organizationId) return isScoped(ctx) ? [] : list;
-
     try {
-      const member = await repos.member.find(organizationId, ctx.userId);
-      if (!member) return [];
-      if (!isScoped(ctx) && member.role === "owner") return list;
-
-      const grants = await grantSourceFor(ctx).listByMember(organizationId, ctx.userId);
+      const grants = await gitGrants(ctx);
+      if (grants === "all") return list;
       if (grants.length === 0) return [];
 
       // A provider-wide grant short-circuits to full visibility.
@@ -312,15 +291,9 @@ export function createGitAccess(grantTypes: GitProviderDefinition["grantTypes"])
     accounts: T[],
     loginOf: (item: T) => string,
   ): Promise<T[]> {
-    const organizationId = ctx.organizationId || undefined;
-    if (!organizationId) return isScoped(ctx) ? [] : accounts;
-
     try {
-      const member = await repos.member.find(organizationId, ctx.userId);
-      if (!member) return [];
-      if (!isScoped(ctx) && member.role === "owner") return accounts;
-
-      const grants = await grantSourceFor(ctx).listByMember(organizationId, ctx.userId);
+      const grants = await gitGrants(ctx);
+      if (grants === "all") return accounts;
       if (grants.length === 0) return [];
       if (
         grants.some((g) => g.resourceType === grantTypes.root && permits(g.permissions, "list"))
