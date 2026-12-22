@@ -946,6 +946,8 @@ export const EXCLUDED_TABLES: Record<string, string> = {
   instance_controller:
     "installation-local control-plane authority and device connection; never copied or wiped",
   instance_handoff: "durable installation-local handoff journal; never copied or wiped",
+  static_site:
+    "Live hostname reservations and publisher revisions belong to the Cloud installation serving the site",
   cloud_server_deletion:
     "Provider deletion receipts belong to the installation that confirmed cleanup",
   cloud_support_ticket:
