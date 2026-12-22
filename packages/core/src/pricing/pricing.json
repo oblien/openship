@@ -95,7 +95,7 @@
         ],
         "services": false,
         "runningServices": 0,
-        "maxProjects": 0,
+        "maxProjects": 1,
         "maxResourceTier": "low",
         "computeMinutesPerMonth": 0,
         "buildMinutesPerMonth": 0,
@@ -107,7 +107,6 @@
       "features": [
         "staticOnly",
         "buildMinutes",
-        "projects",
         "freeSubdomains",
         "communitySupport"
       ],

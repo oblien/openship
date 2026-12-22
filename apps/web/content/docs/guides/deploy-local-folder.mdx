@@ -92,10 +92,13 @@ No payment card or compute plan is required.
    run `npm run build` locally and select the resulting `dist` folder itself.
 2. Check the file count. The limit is 1,000 files and 25 MB before compression.
    Remove private files first. Anyone with the URL can read the published files.
-3. Select **Publish for free**. OpenShip shows the link in **Library → Folder** once published.
+3. Select **Publish for free**. OpenShip creates a project and shows its HTTPS address.
+   Choose **Open project** to see its deployment history.
 
-To update the site, open **Folder** again and confirm **Replace site**. This replaces all
-files and keeps the same URL. **Remove site** takes it offline and releases the address.
+To update the project, open **Library → Folder** again and confirm **Replace site**.
+Each upload creates a deployment and keeps the same URL. A failed upload leaves
+your previous deployment live. To take the site offline and release its address,
+delete the project from its settings.
 
 Free hosting serves HTML, styles, browser scripts, images, fonts and other public assets.
 It cannot run a build command, API or server. If your folder contains source files,

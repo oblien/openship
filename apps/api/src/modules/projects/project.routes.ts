@@ -244,16 +244,14 @@ r.post(
   }),
   folder.stageFiles,
 );
-// Account-wide publishing is separate from creating a compute project.
-const siteAccess = {
+const staticUploadAccess = {
   collection: true,
-  mcpExcluded: "Verified Cloud owners manage public static sites through the dashboard or HTTP API.",
+  mcpExcluded: "Verified Cloud owners deploy public folders through the dashboard or HTTP API.",
 } as const;
-r.get("/folder/site", { ...siteAccess, tag: "project:read" }, folder.getSite);
-r.post("/folder/site/:sessionId/:revision", {
-  ...siteAccess, tag: "project:write", rateLimit: "static-publish",
-}, folder.publishSite);
-r.delete("/folder/site/:revision", { ...siteAccess, tag: "project:admin" }, folder.removeSite);
+r.get("/folder/static", { ...staticUploadAccess, tag: "project:read" }, folder.getStaticUpload);
+r.post("/folder/static/:sessionId/:expected", {
+  ...staticUploadAccess, tag: "project:write", rateLimit: "static-publish",
+}, folder.deployStatic);
 
 r.post(
   "/folder/session",

@@ -12,8 +12,9 @@ compute. If a reply is lost, the publisher checks that Pages serves the exact ne
 snapshot before reporting success. Leaving the two publisher settings unset disables
 free publication. Managed projects can still publish to Pages.
 
-1. Apply migration `0270_static_site` before updating the API. The free hostname
-   quota and organization deletion checks read this table even when publishing is off.
+1. Apply migration `0270_project_static_publisher` before updating the API.
+   It adds an optional publisher binding to the project and limits the free upload
+   to one active project per organization. Existing projects retain their placement.
 2. Use a dedicated namespace such as `os-static-publisher` under the OpenShip account
    authorized for `opsh.io`. Configure a running VM with runtime API access enabled.
    Keep the VM isolated from customer networks, builds, public ingress and credentials.
@@ -22,17 +23,19 @@ free publication. Managed projects can still publish to Pages.
    `os-static-`) and `OBLIEN_STATIC_PUBLISHER_VM_ID`. The existing provider client
    issues a five-minute namespace token. Set neither variable on the dashboard.
 4. With a verified owner on a free staging account, check that
-   `GET /api/projects/folder/site` reports `available`. Publish a small folder from
-   **Library → Folder**, fetch its HTTPS URL and a nested asset, replace it at the
-   same URL, then remove it and confirm the route disappears. Check the hostname
-   count returns to baseline and no compute operation or checkout was created.
+   `GET /api/projects/folder/static` reports `available`. Publish a small folder from
+   **Library → Folder**, fetch its HTTPS URL and a nested asset, then replace it at
+   the same URL. Check both deployments in the project history. Delete the project
+   and confirm that the route disappears and the hostname count returns to baseline.
+   No compute operation or checkout should be created.
 5. Monitor export failures and disk use. Each upload uses a separate directory under
    `/tmp/openship-sites` that the API removes after export. Sweep abandoned directories
    older than a day on this VM in case an API process exits during publication.
 
-Each organization has one slot, 25 MB of uncompressed files, up to 1,000 files and
-10 publish attempts per hour. The hostname also uses a free subdomain slot. A failed
-first export reserves its address until retry or removal. Disable abusive Pages at
+Each organization can deploy one prebuilt project with up to 25 MB of uncompressed
+files, 1,000 files and 10 publish attempts per hour. It counts toward the selected
+space’s project and free subdomain limits. A failed first export retains the project
+and address for a retry. Disable abusive Pages at
 the provider. The publisher refuses to redeploy to a disabled site.
 
 To pause the feature, unset the publisher settings and restart the Cloud API.

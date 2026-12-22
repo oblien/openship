@@ -11,9 +11,8 @@ const mock = vi.hoisted(() => ({
   pricing: vi.fn(),
   createSession: vi.fn(),
   upload: vi.fn(),
-  site: vi.fn(),
-  publish: vi.fn(),
-  unpublish: vi.fn(),
+  staticUpload: vi.fn(),
+  deployStatic: vi.fn(),
   pack: vi.fn(),
   resourceKey: "org",
   selfHosted: false,
@@ -47,7 +46,7 @@ beforeEach(() => {
   mock.resourceKey = "org";
   setApiResourceScope(mock.resourceKey);
   mock.selfHosted = false;
-  mock.site.mockResolvedValue({ available: false, site: null });
+  mock.staticUpload.mockResolvedValue({ available: false, project: null });
   mock.loading = false;
   mock.servers = [];
   mock.pack.mockResolvedValue(blob);
@@ -79,10 +78,10 @@ async function select(...paths: string[]) {
 }
 
 describe("FolderUpload", () => {
-  it("publishes, confirms replacement and removes a site without checkout or a build", async () => {
-    mock.site.mockResolvedValue({ available: true, site: null });
-    const site = { revision: "v1", published: true, hostname: "site-preview.opsh.io" };
-    mock.publish.mockResolvedValueOnce(site).mockResolvedValueOnce({ ...site, revision: "v2" });
+  it("publishes, confirms replacement and opens the project without checkout or a build", async () => {
+    mock.staticUpload.mockResolvedValue({ available: true, project: null });
+    const site = { projectId: "proj_1", serverId: "free", activeDeploymentId: "v1", hostname: "site-preview.opsh.io" };
+    mock.deployStatic.mockResolvedValueOnce(site).mockResolvedValueOnce({ ...site, activeDeploymentId: "v2" });
     await act(async () => root.render(<FolderUpload />));
     expect(host.textContent).toContain("No card required");
     await select("index.html", "assets/main.js");
@@ -90,59 +89,55 @@ describe("FolderUpload", () => {
     expect(button("Deployment wizard")).toBeTruthy();
     await act(async () => button("Publish for free").click());
     expect(mock.upload).toHaveBeenCalledWith(session, blob);
-    expect(mock.publish).toHaveBeenCalledWith(session.sessionId, undefined);
+    expect(mock.deployStatic).toHaveBeenCalledWith(session.sessionId, null);
     expect(host.querySelector("a")?.href).toBe("https://site-preview.opsh.io/");
     mock.servers = [{ id: "free", name: "Production" }];
     await select("index.html");
     expect(host.textContent).not.toContain("Server picker");
     await act(async () => button("Replace site").click());
-    expect(mock.publish).toHaveBeenCalledTimes(1);
+    expect(mock.deployStatic).toHaveBeenCalledTimes(1);
     await act(async () => button("Replace site").click());
-    expect(mock.publish).toHaveBeenLastCalledWith(session.sessionId, "v1");
-    await act(async () => button("Remove site").click());
-    expect(mock.unpublish).not.toHaveBeenCalled();
-    await act(async () => button("Remove site").click());
-    expect(mock.unpublish).toHaveBeenCalledWith("v2");
-    expect(host.querySelector("a")).toBeNull();
-    expect(mock.push).not.toHaveBeenCalled();
+    expect(mock.deployStatic).toHaveBeenLastCalledWith(session.sessionId, site);
+    expect(mock.createSession).toHaveBeenLastCalledWith(expect.objectContaining({ serverId: "free" }));
+    await act(async () => button("Open project").click());
+    expect(mock.push).toHaveBeenCalledWith("/projects/proj_1");
     expect(mock.pricing).not.toHaveBeenCalled();
   });
 
-  it("shows the removal failure, refreshes the revision and requires a fresh confirmation", async () => {
-    const site = { revision: "v1", published: true, hostname: "site-preview.opsh.io" };
-    mock.site.mockResolvedValueOnce({ available: true, site })
-      .mockResolvedValue({ available: true, site: { ...site, revision: "v2" } });
-    mock.unpublish.mockRejectedValueOnce(new ApiError(409, "Conflict", { error: "This site changed." }));
+  it("refreshes a stale project and requires another confirmation", async () => {
+    const project = { projectId: "proj_1", serverId: "free", activeDeploymentId: "v1", hostname: "site-preview.opsh.io" };
+    mock.staticUpload.mockResolvedValueOnce({ available: true, project })
+      .mockResolvedValue({ available: true, project: { ...project, activeDeploymentId: "v2" } });
+    mock.deployStatic.mockRejectedValueOnce(new ApiError(409, "Conflict", { error: "This project changed." }));
     await act(async () => root.render(<FolderUpload />));
-    await act(async () => button("Remove site").click());
-    await act(async () => button("Remove site").click());
-    expect(host.querySelector('[role="alert"]')?.textContent).toContain("This site changed.");
-    expect(host.querySelector("a")?.textContent).toContain(site.hostname);
-    await act(async () => button("Remove site").click());
-    expect(mock.unpublish).toHaveBeenCalledTimes(1);
-    await act(async () => button("Remove site").click());
-    expect(mock.unpublish).toHaveBeenLastCalledWith("v2");
-    expect(host.querySelector('[role="alert"]')).toBeNull();
+    await select("index.html");
+    await act(async () => button("Replace site").click());
+    await act(async () => button("Replace site").click());
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("This project changed.");
+    await act(async () => button("Replace site").click());
+    expect(mock.deployStatic).toHaveBeenCalledTimes(1);
+    await act(async () => button("Replace site").click());
+    expect(mock.deployStatic).toHaveBeenLastCalledWith(session.sessionId, { ...project, activeDeploymentId: "v2" });
   });
 
   it("clears the previous organization's site and files when the active header changes before the session", async () => {
     setActiveOrganizationId("first");
-    mock.site.mockResolvedValueOnce({
-      available: true, site: { revision: "r1", published: true, hostname: "first.opsh.io" },
-    }).mockResolvedValue({ available: true, site: null });
+    mock.staticUpload.mockResolvedValueOnce({
+      available: true, project: { projectId: "proj_first", serverId: "free", activeDeploymentId: "r1", hostname: "first.opsh.io" },
+    }).mockResolvedValue({ available: true, project: null });
     await act(async () => root.render(<FolderUpload />));
     await select("index.html");
     expect(host.textContent).toContain("first.opsh.io");
     await act(async () => setActiveOrganizationId("second"));
     expect(host.textContent).not.toContain("first.opsh.io");
     expect(host.querySelector("input[webkitdirectory]")).toBeTruthy();
-    expect(mock.site).toHaveBeenCalledTimes(2);
+    expect(mock.staticUpload).toHaveBeenCalledTimes(2);
   });
 
   it("discards the selected folder if the account changes while packing", async () => {
     let finishPacking!: (archive: Blob) => void;
     const packing = new Promise<Blob>(resolve => { finishPacking = resolve; });
-    mock.site.mockResolvedValue({ available: true, site: null });
+    mock.staticUpload.mockResolvedValue({ available: true, project: null });
     mock.pack.mockReturnValueOnce(packing);
     await act(async () => root.render(<FolderUpload />));
     await select("index.html");
@@ -154,17 +149,17 @@ describe("FolderUpload", () => {
     await act(async () => finishPacking(blob));
     expect(mock.createSession).not.toHaveBeenCalled();
     expect(mock.upload).not.toHaveBeenCalled();
-    expect(mock.publish).not.toHaveBeenCalled();
+    expect(mock.deployStatic).not.toHaveBeenCalled();
     expect(host.querySelector("input[webkitdirectory]")).toBeTruthy();
   });
 
   it("keeps source projects on the regular scan path even when hosting is available", async () => {
-    mock.site.mockResolvedValue({ available: true, site: null });
+    mock.staticUpload.mockResolvedValue({ available: true, project: null });
     await act(async () => root.render(<FolderUpload />));
     await select("index.html", "package.json", "src/main.js");
     expect(button("Publish for free")).toBeUndefined();
     await act(async () => button("Upload and scan").click());
-    expect(mock.publish).not.toHaveBeenCalled();
+    expect(mock.deployStatic).not.toHaveBeenCalled();
     expect(mock.push).toHaveBeenCalledWith(`/deploy/${encodeUploadSlug(session.sessionId)}`);
   });
 

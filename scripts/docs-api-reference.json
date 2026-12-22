@@ -4752,17 +4752,13 @@
       "page": "sources",
       "description": "Stage UTF-8 source files through JSON or MCP without Git (4 MB JSON limit)."
     },
-    "GET /api/projects/folder/site": {
+    "GET /api/projects/folder/static": {
       "page": "sources",
-      "description": "Check free hosting availability and read the organization's static site and current revision."
+      "description": "Check free upload availability and read the project, primary address and active deployment."
     },
-    "POST /api/projects/folder/site/:sessionId/:revision": {
+    "POST /api/projects/folder/static/:sessionId/:expected": {
       "page": "sources",
-      "description": "Publish a staged static folder with `new` or replace the site using its current revision."
-    },
-    "DELETE /api/projects/folder/site/:revision": {
-      "page": "sources",
-      "description": "Remove the current static site and release its .opsh.io address."
+      "description": "Deploy a built folder to a project. Pass `new` for the first upload, the active deployment ID to replace it or the project ID to retry a failed first deployment."
     },
     "POST /api/projects/folder/upload/:sessionId": {
       "page": "sources",

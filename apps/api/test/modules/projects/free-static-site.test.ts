@@ -12,10 +12,14 @@ import { projectRoutes } from "../../../src/modules/projects/project.routes";
 import { handleApiError } from "../../../src/middleware/error-handler";
 import { env } from "@repo/platform/engine/config/env";
 import { deleteFolderSession, getFolderSession } from "@repo/platform/engine/modules/projects/folder/session-store";
-import { getFreeSubdomainUsage, listFreeSubdomains } from "@repo/platform/engine/lib/plan-guard";
+import {
+  assertBuildMinutesAvailable, assertCloudProjectQuota, assertPlanAllowsServices,
+  getFreeSubdomainUsage, listFreeSubdomains,
+} from "@repo/platform/engine/lib/plan-guard";
+import { cancelBuildSession } from "@repo/platform/engine/modules/deployments/build.service";
 import { OblienError } from "@repo/adapters";
 import { repos } from "@repo/db";
-import { STATIC_SITE_MAX_BYTES, type StaticSite } from "@repo/core";
+import { STATIC_SITE_MAX_BYTES, type StaticUploadProject } from "@repo/core";
 
 const h = vi.hoisted(() => ({
   token: vi.fn(), get: vi.fn(), create: vi.fn(), deploy: vi.fn(), remove: vi.fn(),
@@ -82,7 +86,11 @@ afterEach(async () => {
 });
 
 function request(path = "", method = "GET", account = owner) {
-  return app.request("/api/projects/folder/site" + path, { method, headers: account.auth });
+  return app.request("/api/projects/folder/static" + path, { method, headers: account.auth });
+}
+
+function removeProject(id: string, account = owner) {
+  return app.request("/api/projects/" + id, { method: "DELETE", headers: account.auth });
 }
 
 async function stage(files: Record<string, string> = { "index.html": "<h1>First version</h1>" }) {
@@ -95,6 +103,23 @@ async function stage(files: Record<string, string> = { "index.html": "<h1>First 
   sessions.push(sessionId);
   return sessionId;
 }
+
+it("uses the plan's project allowance while keeping free compute, builds and service stacks closed", async () => {
+  const id = await stage();
+  const { managedWorkspaceId: space, serverId } = getFolderSession(id)!;
+  const org = owner.orgId;
+  await expect(assertCloudProjectQuota(org, space, "static-upload")).resolves.toBeUndefined();
+  await expect(assertCloudProjectQuota(org, space, "compute")).rejects.toMatchObject({ reason: "project-limit" });
+  await expect(assertBuildMinutesAvailable(org, space, serverId)).rejects.toMatchObject({ reason: "build-minutes-exhausted" });
+  await expect(assertPlanAllowsServices(org, space, serverId)).rejects.toMatchObject({ reason: "static-only" });
+  const result = await request(`/${id}/new`, "POST");
+  expect(result.status, await result.clone().text()).toBe(200);
+  const project = await result.json() as StaticUploadProject;
+  expect(await repos.project.countGroupsForOrganization(org, space)).toBe(1);
+  await expect(assertCloudProjectQuota(org, space, "static-upload")).rejects.toMatchObject({ reason: "project-limit" });
+  expect((await removeProject(project.projectId)).status).toBe(200);
+  await expect(assertCloudProjectQuota(org, space, "static-upload")).resolves.toBeUndefined();
+});
 
 it("accepts an authenticated folder archive up to the exact 25 MB uncompressed limit", async () => {
   const opened = await app.request("/api/projects/folder/session", {
@@ -125,35 +150,77 @@ it("accepts an authenticated folder archive up to the exact 25 MB uncompressed l
   h.upload.mockResolvedValueOnce({ success: true, files_extracted: 2 });
   const response = await request(`/${session.sessionId}/new`, "POST");
   expect(response.status, await response.clone().text()).toBe(200);
-  expect(await response.json()).toMatchObject({ bytes: STATIC_SITE_MAX_BYTES, files: 2, published: true });
+  const result = await response.json() as StaticUploadProject;
+  expect((await repos.deployment.findById(result.activeDeploymentId!))?.meta)
+    .toMatchObject({ pagesPublication: { bytes: STATIC_SITE_MAX_BYTES, files: 2 } });
 }, 20_000);
 
-it("publishes a private upload to one stable hostname without provisioning compute, then releases the slot", async () => {
+it("deploys the upload as a project, keeps version history and releases the domain on normal project deletion", async () => {
   const status = await request();
-  expect(await status.json()).toEqual({ available: true, site: null });
+  expect(await status.json()).toEqual({ available: true, project: null });
   const sessionId = await stage();
   const published = await request(`/${sessionId}/new`, "POST");
   expect(published.status, await published.clone().text()).toBe(200);
-  const site = await published.json() as StaticSite;
-  expect(site).toMatchObject({ hostname: expect.stringMatching(/^site-[a-f0-9]+\.opsh\.io$/), published: true, files: 1 });
+  const site = await published.json() as StaticUploadProject;
+  expect(site).toMatchObject({ hostname: expect.stringMatching(/^site-[a-f0-9]+\.opsh\.io$/), projectId: expect.any(String), activeDeploymentId: expect.any(String) });
   expect(h.token).toHaveBeenCalledWith({ scope: "namespace", namespace: "os-static-publisher", ttl: 300 });
   expect(gunzipSync(h.upload.mock.calls[0]![0].body).toString()).toContain("<h1>First version</h1>");
   expect(h.cleanup).toHaveBeenCalledWith({ path: h.upload.mock.calls[0]![0].dest });
   expect(await repos.cloudWorkspace.listByOrganization(owner.orgId)).toMatchObject([{ planTierId: "free", operation: null }]);
+  const project = await repos.project.findById(site.projectId);
+  expect(project).toMatchObject({
+    organizationId: owner.orgId, gitProvider: "upload", framework: "static", cloudStaticHosting: "pages",
+    hasBuild: false, hasServer: false, workloadType: "static", activeDeploymentId: site.activeDeploymentId,
+    serverId: site.serverId, groupId: expect.any(String),
+  });
+  expect(await repos.deployment.findById(site.activeDeploymentId!)).toMatchObject({
+    projectId: site.projectId, status: "ready", version: 1, url: `https://${site.hostname}`,
+    meta: { source: "upload", workload: "static", hasBuild: false, deployTarget: "cloud" },
+  });
+  expect(await repos.domain.getPrimaryByProject(site.projectId)).toMatchObject({
+    hostname: site.hostname, isPrimary: true, verified: true, status: "active",
+  });
   expect(await getFreeSubdomainUsage(owner.orgId)).toMatchObject({ used: 1 });
-  expect(await listFreeSubdomains(owner.orgId)).toMatchObject([{ hostname: site.hostname, projectId: null }]);
+  expect(await listFreeSubdomains(owner.orgId)).toMatchObject([{ hostname: site.hostname, projectId: site.projectId, projectName: project!.name }]);
   expect((await request(`/${sessionId}/new`, "POST")).status).toBe(409);
+  const home = await app.request("/api/projects/home", { headers: owner.auth });
+  expect(home.status, await home.clone().text()).toBe(200);
+  expect(await home.json()).toMatchObject({
+    projects: [{ id: site.projectId, primaryDomain: site.hostname, latestDeploymentId: site.activeDeploymentId, latestDeploymentStatus: "ready" }],
+  });
   const next = await stage({ "index.html": "<h1>Updated</h1>" });
-  const edit = await request(`/${next}/${site.revision}`, "POST");
+  const edit = await request(`/${next}/${site.activeDeploymentId}`, "POST");
   expect(edit.status, await edit.clone().text()).toBe(200);
-  const updated = await edit.json() as StaticSite;
+  const updated = await edit.json() as StaticUploadProject;
   expect(updated.hostname).toBe(site.hostname);
-  expect(updated.revision).not.toBe(site.revision);
+  expect(updated.activeDeploymentId).not.toBe(site.activeDeploymentId);
   expect(h.create).toHaveBeenCalledTimes(1);
-  expect((await request("/" + site.revision, "DELETE")).status).toBe(409);
-  expect((await request("/" + updated.revision, "DELETE")).status).toBe(200);
+  expect(updated.projectId).toBe(site.projectId);
+  expect((await request(`/${next}/${site.activeDeploymentId}`, "POST")).status).toBe(409);
+  expect((await repos.deployment.listReadyOrderedDesc(site.projectId)).map(row => row.version)).toEqual([2, 1]);
+  const deleted = await removeProject(site.projectId);
+  expect(deleted.status, await deleted.clone().text()).toBe(200);
+  expect(await repos.project.findById(site.projectId)).toBeUndefined();
   expect(h.remove).toHaveBeenCalledWith(site.hostname.split(".")[0]);
   expect(await getFreeSubdomainUsage(owner.orgId)).toMatchObject({ used: 0 });
+});
+
+it("allows renames but rejects runtime and source changes before overwriting the uploaded project", async () => {
+  const site = await (await request(`/${await stage()}/new`, "POST")).json() as StaticUploadProject;
+  const edit = (fields: object, ensure = false) => app.request("/api/projects/" + (ensure ? "ensure" : site.projectId), {
+    method: ensure ? "POST" : "PATCH", headers: { ...owner.auth, "Content-Type": "application/json" },
+    body: JSON.stringify(fields),
+  });
+  const rename = await edit({ name: "Portfolio" });
+  expect(rename.status, await rename.clone().text()).toBe(200);
+  const routes = await edit({ publicEndpoints: [] });
+  expect(routes.status, await routes.clone().text()).toBe(409);
+  const source = await edit({ projectId: site.projectId, name: "New project", framework: "node" }, true);
+  expect(source.status, await source.clone().text()).toBe(409);
+  expect(await repos.project.findById(site.projectId)).toMatchObject({ name: "Portfolio", framework: "static" });
+  expect(await repos.domain.getPrimaryByProject(site.projectId)).toMatchObject({ hostname: site.hostname });
+  expect((await request(`/${await stage()}/${site.activeDeploymentId}`, "POST")).status).toBe(200);
+  expect((await removeProject(site.projectId)).status).toBe(200);
 });
 
 it("rejects cross-account, project-bound and expired sessions", async () => {
@@ -181,7 +248,7 @@ it("refuses source trees, hidden files and oversize content before talking to Pa
   await writeFile(path, "");
   await truncate(path, STATIC_SITE_MAX_BYTES + 1);
   expect((await request(`/${id}/new`, "POST")).status).toBe(413);
-  expect(await repos.staticSite.find(owner.orgId)).toBeUndefined();
+  expect(await repos.project.findStaticUpload(owner.orgId)).toBeUndefined();
   expect(h.upload).not.toHaveBeenCalled();
 });
 
@@ -189,14 +256,16 @@ it("serializes creates, refuses foreign routes and keeps the prior revision on t
   const id = await stage();
   const results = await Promise.all([request(`/${id}/new`, "POST"), request(`/${id}/new`, "POST")]);
   expect(results.map(r => r.status).sort()).toEqual([200, 409]);
-  const site = await repos.staticSite.find(owner.orgId);
+  const site = await repos.project.findStaticUpload(owner.orgId);
   h.upload.mockResolvedValueOnce({ success: true, files_extracted: 0 });
-  expect((await request(`/${id}/${site!.revision}`, "POST")).status).toBe(503);
+  expect((await request(`/${id}/${site!.activeDeploymentId}`, "POST")).status).toBe(503);
   expect(h.cleanup).toHaveBeenCalledTimes(2);
   expect(h.deploy).not.toHaveBeenCalled();
-  expect(await repos.staticSite.find(owner.orgId)).toEqual(site);
+  expect((await repos.project.findById(site!.id))?.activeDeploymentId).toBe(site!.activeDeploymentId);
+  expect(await repos.deployment.findLatestByProject(site!.id)).toMatchObject({ status: "failed" });
+  expect(await repos.deployment.findById(site!.activeDeploymentId!)).toMatchObject({ status: "ready" });
   h.get.mockResolvedValue({ page: { namespace: "another" } });
-  expect((await request("/" + site!.revision, "DELETE")).status).toBe(409);
+  expect((await removeProject(site!.id)).status).toBe(409);
   expect(h.remove).not.toHaveBeenCalled();
 });
 
@@ -204,15 +273,15 @@ it("reconciles a lost reply and retries an interrupted first publish on the same
   const id = await stage();
   h.create.mockRejectedValueOnce(new Error("export unavailable"));
   expect((await request(`/${id}/new`, "POST")).status).toBe(503);
-  const pending = (await request().then(res => res.json()) as { site: StaticSite }).site;
-  expect(pending.published).toBe(false);
+  const pending = (await request().then(res => res.json()) as { project: StaticUploadProject }).project;
+  expect(pending.activeDeploymentId).toBeNull();
   h.create.mockImplementationOnce(({ slug, domain, path, namespace, vm_id }) => {
     h.get.mockResolvedValue({ page: { slug, domain, namespace, source_vm_id: vm_id, exported_path: path, status: "active" } });
     throw new Error("reply lost");
   });
-  const res = await request(`/${id}/${pending.revision}`, "POST");
+  const res = await request(`/${id}/${pending.projectId}`, "POST");
   expect(res.status).toBe(200);
-  expect(await res.json()).toMatchObject({ hostname: pending.hostname, published: true });
+  expect(await res.json()).toMatchObject({ hostname: pending.hostname, projectId: pending.projectId, activeDeploymentId: expect.any(String) });
   expect(h.cleanup).toHaveBeenCalledTimes(2);
 });
 
@@ -222,25 +291,25 @@ it.each([
   { custom_domain: "company.example.org" },
 ])("blocks replacement when the Page changes during upload (%j)", async change => {
   const id = await stage();
-  const site = await (await request(`/${id}/new`, "POST")).json() as StaticSite;
+  const site = await (await request(`/${id}/new`, "POST")).json() as StaticUploadProject;
   const { page } = await h.get();
   h.upload.mockImplementationOnce(async () => {
     h.get.mockResolvedValue({ page: { ...page, ...change } });
     return { success: true, files_extracted: 1 };
   });
-  expect((await request(`/${id}/${site.revision}`, "POST")).status).toBe(409);
+  expect((await request(`/${id}/${site.activeDeploymentId}`, "POST")).status).toBe(409);
   expect(h.deploy).not.toHaveBeenCalled();
   expect(h.cleanup).toHaveBeenCalledTimes(2);
-  expect((await repos.staticSite.find(owner.orgId))?.revision).toBe(site.revision);
+  expect((await repos.project.findStaticUpload(owner.orgId))?.activeDeploymentId).toBe(site.activeDeploymentId);
 });
 
 it("reconciles a lost replacement reply only when Pages serves the new snapshot", async () => {
   const id = await stage();
-  const site = await (await request(`/${id}/new`, "POST")).json() as StaticSite;
-  const replace = () => request(`/${id}/${site.revision}`, "POST");
+  const site = await (await request(`/${id}/new`, "POST")).json() as StaticUploadProject;
+  const replace = () => request(`/${id}/${site.activeDeploymentId}`, "POST");
   h.deploy.mockRejectedValueOnce(new Error("lost before write"));
   expect((await replace()).status).toBe(503);
-  expect((await repos.staticSite.find(owner.orgId))?.revision).toBe(site.revision);
+  expect((await repos.project.findStaticUpload(owner.orgId))?.activeDeploymentId).toBe(site.activeDeploymentId);
 
   const deploy = h.deploy.getMockImplementation()!;
   h.deploy.mockImplementationOnce(async (slug, source) => {
@@ -249,23 +318,57 @@ it("reconciles a lost replacement reply only when Pages serves the new snapshot"
   });
   const result = await replace();
   expect(result.status).toBe(200);
-  expect((await result.json() as StaticSite).revision).not.toBe(site.revision);
+  expect((await result.json() as StaticUploadProject).activeDeploymentId).not.toBe(site.activeDeploymentId);
   expect(h.create).toHaveBeenCalledOnce();
   expect(h.cleanup).toHaveBeenCalledTimes(3);
 });
 
 it("retains the reservation on a refused removal and releases it when the Page is gone", async () => {
   const id = await stage();
-  const site = await (await request(`/${id}/new`, "POST")).json() as StaticSite;
-  const remove = () => request("/" + site.revision, "DELETE");
+  const site = await (await request(`/${id}/new`, "POST")).json() as StaticUploadProject;
+  const remove = () => removeProject(site.projectId);
   h.remove.mockResolvedValueOnce({ success: false });
   expect((await remove()).status).toBe(503);
-  expect((await repos.staticSite.find(owner.orgId))?.revision).toBe(site.revision);
+  expect((await repos.project.findStaticUpload(owner.orgId))?.activeDeploymentId).toBe(site.activeDeploymentId);
 
   h.get.mockRejectedValueOnce(new OblienError("Absent", 404));
   expect((await remove()).status).toBe(200);
   expect(h.remove).toHaveBeenCalledOnce();
-  expect(await repos.staticSite.find(owner.orgId)).toBeUndefined();
+  expect(await repos.project.findStaticUpload(owner.orgId)).toBeUndefined();
+});
+
+it("protects a publishing deployment against build cancellation during export", async () => {
+  const id = await stage();
+  let checked = false;
+  h.upload.mockImplementationOnce(async () => {
+    const project = await repos.project.findStaticUpload(owner.orgId);
+    const [deployment] = await repos.deployment.listInFlightByProject(project!.id);
+    await expect(cancelBuildSession(deployment!.id)).rejects.toMatchObject({ code: "MANAGED_RELEASE_PUBLISHING" });
+    checked = true;
+    return { success: true, files_extracted: 1 };
+  });
+  expect((await request(`/${id}/new`, "POST")).status).toBe(200);
+  expect(checked).toBe(true);
+});
+
+it("keeps the project tied to its owner, Space and publisher across replacements", async () => {
+  const id = await stage();
+  const site = await (await request(`/${id}/new`, "POST")).json() as StaticUploadProject;
+  const other = await seedOwner();
+  expect(await (await request("", "GET", other)).json()).toEqual({ available: true, project: null });
+  expect((await removeProject(site.projectId, other)).status).toBeGreaterThanOrEqual(400);
+  const session = getFolderSession(id)!;
+  const { serverId, managedWorkspaceId } = session;
+  const second = await repos.cloudWorkspace.create({ organizationId: owner.orgId, name: "Second" });
+  session.managedWorkspaceId = second.id;
+  session.serverId = (await repos.server.findByWorkspace(second.id, owner.orgId))!.id;
+  expect((await request(`/${id}/${site.activeDeploymentId}`, "POST")).status).toBe(409);
+  Object.assign(session, { serverId, managedWorkspaceId });
+  env.OBLIEN_STATIC_PUBLISHER_VM_ID = "reconfigured";
+  expect((await request(`/${id}/${site.activeDeploymentId}`, "POST")).status).toBe(409);
+  expect(h.token).toHaveBeenCalledTimes(1);
+  expect(h.remove).not.toHaveBeenCalled();
+  expect((await repos.project.findById(site.projectId))?.activeDeploymentId).toBe(site.activeDeploymentId);
 });
 
 it("requires verified ownership and a dedicated exporter with preconfigured API access", async () => {
@@ -284,11 +387,11 @@ it("requires verified ownership and a dedicated exporter with preconfigured API 
 
 it("throttles publication per account while keeping site status and removal accessible", async () => {
   const id = await stage();
-  const site = await (await request(`/${id}/new`, "POST")).json() as StaticSite;
+  const site = await (await request(`/${id}/new`, "POST")).json() as StaticUploadProject;
   for (let i = 1; i < 10; i++) expect((await request(`/${id}/new`, "POST")).status).toBe(409);
-  expect((await request(`/${id}/${site.revision}`, "POST")).status).toBe(429);
+  expect((await request(`/${id}/${site.activeDeploymentId}`, "POST")).status).toBe(429);
   expect((await request()).status).toBe(200);
-  expect((await request("/" + site.revision, "DELETE")).status).toBe(200);
+  expect((await removeProject(site.projectId)).status).toBe(200);
   expect((await request(`/${id}/new`, "POST", await seedOwner())).status).toBe(404);
 });
 

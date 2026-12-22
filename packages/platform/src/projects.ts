@@ -131,6 +131,7 @@ export function presentProject(row: unknown): Project {
   delete data.cloneTokenEncrypted;
   delete data.webhookSecret;
   delete data.cloudPromotion;
+  delete data.staticPublisherKey;
   if (!isProject(data))
     throw new AppError("Invalid project presentation", 500, "INVALID_PROJECT_RESPONSE");
   return data;

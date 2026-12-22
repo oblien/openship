@@ -379,12 +379,18 @@ export function createProjectRepo(db: Database, encryption: ConfigurationEncrypt
       };
     },
 
+    async findStaticUpload(organizationId: string) {
+      return db.query.project.findFirst({
+        where: and(eq(project.organizationId, organizationId), isNotNull(project.staticPublisherKey), isNull(project.deletedAt)),
+      });
+    },
+
     /** Teardown needs both the project and its credential, including after a partial release. */
     async hasHostedDestinations(organizationId: string): Promise<boolean> {
       const rows = await db.select({ id: project.id }).from(project).where(and(
         eq(project.organizationId, organizationId),
         isNull(project.deletedAt),
-        or(isNotNull(project.awsRelease), isNotNull(project.cloudflareRelease)),
+        or(isNotNull(project.awsRelease), isNotNull(project.cloudflareRelease), isNotNull(project.staticPublisherKey)),
       )).limit(1);
       return rows.length > 0;
     },
@@ -725,6 +731,8 @@ export function createProjectRepo(db: Database, encryption: ConfigurationEncrypt
     async createProjectWithRecords(input: {
       importCredential?: ImportCredential;
       group: Omit<NewProjectGroup, "id">;
+      /** Reserve the public address atomically with its owning project. */
+      primaryDomain?: Pick<typeof domain.$inferInsert, "hostname" | "domainType">;
       /** Project row minus the two ids this method owns. */
       project: Omit<NewProject, "id" | "groupId">;
       /** `sourceId` is only used to key the returned map (and the env rows below). */
@@ -776,6 +784,11 @@ export function createProjectRepo(db: Database, encryption: ConfigurationEncrypt
         await assertCloudWorkspacePlacement(tx, projectRow);
         await tx.insert(projectGroup).values({ id: groupId, ...input.group });
         [inserted] = await tx.insert(project).values(projectRow).returning();
+        if (input.primaryDomain) {
+          await tx.insert(domain).values({
+            id: generateId("dom"), projectId, isPrimary: true, ...input.primaryDomain,
+          });
+        }
         if (input.services.length > 0) {
           await tx.insert(service).values(
             input.services.map((svc) => ({

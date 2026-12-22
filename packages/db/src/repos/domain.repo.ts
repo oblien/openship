@@ -23,7 +23,7 @@ import {
   resolveRedirectStatus,
 } from "@repo/core";
 import type { Database } from "../client";
-import { domain, staticSite, hostedDnsRecord, orphanedResource, project, service, ingressConnection, ingressHostname } from "../schema";
+import { domain, hostedDnsRecord, orphanedResource, project, service, ingressConnection, ingressHostname } from "../schema";
 import { assertProjectConfigurationWritable, withProjectConfigurationWrite } from "./project-work-admission";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
@@ -35,16 +35,6 @@ type RepoTransaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
 // ─── Repository ──────────────────────────────────────────────────────────────
 
 export function createDomainRepo(db: Database) {
-  // Free static sites reserve a hostname but do not create a compute project.
-  async function staticSlot(organizationId: string, workspaceId?: string | null) {
-    const [site] = await db.select({
-      hostname: staticSite.hostname, createdAt: staticSite.createdAt,
-    }).from(staticSite).where(and(eq(staticSite.organizationId, organizationId),
-      workspaceId === undefined ? undefined : workspaceId === null
-        ? isNull(staticSite.workspaceId) : eq(staticSite.workspaceId, workspaceId)));
-    return site;
-  }
-
   const ownerPredicate = (id: string) => inArray(project.id,
     db.select({ id: domain.projectId }).from(domain).where(eq(domain.id, id)));
 
@@ -468,8 +458,7 @@ export function createDomainRepo(db: Database) {
         .from(domain)
         .innerJoin(project, eq(domain.projectId, project.id))
         .where(and(eq(project.organizationId, organizationId), sql`${project.deletedAt} IS NULL`, projectWorkspaceScope(workspaceId)));
-      const site = await staticSlot(organizationId, workspaceId);
-      return [...rows.map((r) => r.hostname), ...(site ? [site.hostname] : [])];
+      return rows.map((r) => r.hostname);
     },
 
     /**
@@ -498,7 +487,7 @@ export function createDomainRepo(db: Database) {
         createdAt: Date;
       }[]
     > {
-      const rows = await db
+      return db
         .select({
           id: domain.id,
           hostname: domain.hostname,
@@ -514,12 +503,6 @@ export function createDomainRepo(db: Database) {
         .innerJoin(project, eq(domain.projectId, project.id))
         .where(and(eq(project.organizationId, organizationId), sql`${project.deletedAt} IS NULL`, projectWorkspaceScope(workspaceId)))
         .orderBy(asc(project.name), asc(domain.hostname));
-      const site = await staticSlot(organizationId, workspaceId);
-      if (!site) return rows;
-      return [...rows, {
-        ...site, id: "static-site", domainType: "free", isPrimary: true, projectId: null,
-        projectName: "Free static site", projectSlug: site.hostname.split(".")[0]!, serviceId: null,
-      }];
     },
 
     async listByIds(ids: string[]) {

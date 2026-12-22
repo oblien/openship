@@ -3,11 +3,17 @@ import {
 } from "@repo/adapters";
 import { AppError, SYSTEM } from "@repo/core";
 import { reportCaughtError } from "@repo/core/diagnostics";
-import type { staticSite } from "@repo/db/schema";
+import { createHash } from "node:crypto";
+import { repos, type Project } from "@repo/db";
 import { env } from "../../config/env";
 import { getOblienClient } from "../../lib/oblien-client";
 
-type Site = typeof staticSite.$inferSelect;
+type PublisherConfig = { publisherId: string; namespace: string };
+
+/** Pin the placement without exposing operator VM details in project responses. */
+export function staticPublisherKey(config: PublisherConfig, hostname: string) {
+  return createHash("sha256").update(JSON.stringify([config.namespace, config.publisherId, hostname])).digest("hex");
+}
 
 export function staticPublisherConfig() {
   const publisherId = env.OBLIEN_STATIC_PUBLISHER_VM_ID;
@@ -29,16 +35,21 @@ function conflict() {
 
 /** Only the SaaS backend can acquire this short-lived credential. Neither the
  * caller nor the source session chooses a namespace, a VM or an export path. */
-export async function withStaticPublisher<T>(site: Site, action: (publisher: ReturnType<typeof staticPublisher>) => Promise<T>) {
+export async function withStaticPublisher<T>(
+  project: Project, action: (publisher: ReturnType<typeof staticPublisher>) => Promise<T>,
+) {
   const config = staticPublisherConfig();
-  if (!config || config.publisherId !== site.publisherId || config.namespace !== site.namespace) throw unavailable();
+  if (!config) throw unavailable();
+  const domain = await repos.domain.getPrimaryByProject(project.id);
+  if (!domain || domain.domainType !== "free" ||
+      project.staticPublisherKey !== staticPublisherKey(config, domain.hostname)) throw conflict();
   try {
     const { success, scope, token } = await getOblienClient().tokens.create({
       scope: "namespace", namespace: config.namespace, ttl: 300,
     });
     if (!success || scope !== "namespace" || !token) throw unavailable();
     const client = new Oblien({ token, baseUrl: oblienApiBaseUrl(env.OBLIEN_API_URL).toString() });
-    return await action(staticPublisher(client, site));
+    return await action(staticPublisher(client, config, domain.hostname, !!project.activeDeploymentId));
   } catch (error) {
     if (error instanceof CloudPageOwnershipError) throw conflict();
     if (error instanceof AppError) throw error;
@@ -47,8 +58,8 @@ export async function withStaticPublisher<T>(site: Site, action: (publisher: Ret
   }
 }
 
-function staticPublisher(client: Oblien, site: Site) {
-  const { publisherId, namespace, hostname } = site;
+function staticPublisher(client: Oblien, config: PublisherConfig, hostname: string, published: boolean) {
+  const { publisherId, namespace } = config;
   const domain = SYSTEM.DOMAINS.CLOUD_DOMAIN;
   const slug = hostname.split(".")[0]!;
   if (!/^site-[a-f0-9]{20}$/.test(slug) || hostname !== `${slug}.${domain}`) throw conflict();
@@ -58,9 +69,10 @@ function staticPublisher(client: Oblien, site: Site) {
   });
 
   return {
+    hostname,
     async publish(archive: { body: Uint8Array; files: number }) {
       const existing = await publisher.current();
-      if (existing?.status === "disabled" || (!existing && site.publishedAt)) throw conflict();
+      if (existing?.status === "disabled" || (!existing && published)) throw conflict();
       const vm = await client.vms.get(publisherId);
       if (vm.id !== publisherId || vm.namespace !== namespace) throw conflict();
       // The convenience runtime() handle can enable a disabled guest API.

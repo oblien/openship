@@ -26,7 +26,6 @@ import { createCloudSupportRepo } from "./cloud-support.repo";
 import { createCloudCustomerEmailRepo } from "./cloud-customer-email.repo";
 import { createRateLimitRepo } from "./rate-limit.repo";
 export { createCloudCustomerEmailRepo, type CloudCustomerEmailRepo, type CustomerEmail, type CustomerEmailInput, type CustomerPaymentEmail, type CustomerCancellationEmail } from "./cloud-customer-email.repo";
-import { createStaticSiteRepo } from "./static-site.repo";
 import { createCloudWorkspaceRepo } from "./cloud-workspace.repo";
 export { createCloudWorkspaceRepo, type CloudWorkspace } from "./cloud-workspace.repo";
 export {
@@ -450,7 +449,6 @@ export function createRepositories(db: Database, encryption: ConfigurationEncryp
     cloudWebhookBinding: createCloudWebhookBindingRepo(db),
     cloudDockerWorkspace: createCloudDockerWorkspaceRepo(db),
     cloudWorkspace: createCloudWorkspaceRepo(db),
-    staticSite: createStaticSiteRepo(db),
     cloudBuildActivity: createCloudBuildActivityRepo(db),
     projectConnection: createProjectConnectionRepo(db),
     customAppTemplate: createCustomAppTemplateRepo(db),

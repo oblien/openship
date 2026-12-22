@@ -201,9 +201,8 @@ replacement. Owners can still check status and remove the site after reaching it
 | Operation | SDK | REST API |
 | --- | --- | --- |
 | Stage UTF-8 source files through JSON or MCP without Git (4 MB JSON limit). | HTTP only | `POST /api/projects/folder/files`<br />`project:write` |
-| Check free hosting availability and read the organization's static site and current revision. | HTTP only | `GET /api/projects/folder/site`<br />`project:read` |
-| Publish a staged static folder with `new` or replace the site using its current revision. | HTTP only | `POST /api/projects/folder/site/:sessionId/:revision`<br />`project:write` |
-| Remove the current static site and release its .opsh.io address. | HTTP only | `DELETE /api/projects/folder/site/:revision`<br />`project:admin` |
+| Check free upload availability and read the project, primary address and active deployment. | HTTP only | `GET /api/projects/folder/static`<br />`project:read` |
+| Deploy a built folder to a project. Pass `new` for the first upload, the active deployment ID to replace it or the project ID to retry a failed first deployment. | HTTP only | `POST /api/projects/folder/static/:sessionId/:expected`<br />`project:write` |
 | Upload the gzipped source archive (Cloud and self-hosted, 300 MB limit). | HTTP only | `POST /api/projects/folder/upload/:sessionId`<br />`project:write` |
 
 {/* api-operations:end */}

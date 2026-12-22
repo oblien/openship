@@ -24,7 +24,9 @@ describe("static site publication", () => {
 
   it.each([".env", "assets/.git/config.js", "src/../index.js", "/absolute.js", "package.json",
     "server.js", "app.js.map", "credentials.js", "app.config.js", "node_modules/module.js",
-    "app.php", "private.pem", "backup.tar.gz", "service/secret.mjs"])("rejects %s", path => {
+    "app.php", "private.pem", "backup.tar.gz", "service/secret.mjs",
+    "assets/robots.txt", "src/manifest.json", "index.html.bak", "src/APP.CONFIG.JS", "FILES/Server.MJS",
+    "file.constructor", "html", "assets/NODE_MODULES/library.js", "folder/%2e%2e/file.js"])("rejects %s", path => {
     expect(staticSiteIssue([index, { path, size: 1 }])).toBe("unsupported");
   });
 });

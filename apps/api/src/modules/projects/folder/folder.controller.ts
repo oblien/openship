@@ -3,22 +3,16 @@ import { SourceFilesBody, parseInput } from "@repo/contracts";
 import { getPlatformKernel } from "@repo/platform/engine/lib/platform";
 import { requestApiPublicUrl } from "@repo/platform/engine/lib/public-url";
 import { operationContext, applyOperationContext } from "../../../lib/operation-context";
-import { publishStaticSite, removeStaticSite, staticSiteStatus } from "@repo/platform/engine/modules/projects/folder/static-site.service";
+import { deployStaticUpload, staticUploadStatus } from "@repo/platform/engine/modules/deployments/static-upload";
 import { readOptionalJsonBody } from "../../../lib/request-body";
 
-export async function getSite(c: Context) {
+export async function getStaticUpload(c: Context) {
   c.header("Cache-Control", "private, no-store");
-  return c.json(await staticSiteStatus(operationContext(c)));
+  return c.json(await staticUploadStatus(operationContext(c)));
 }
 
-export async function publishSite(c: Context) {
-  const site = await publishStaticSite(operationContext(c), c.req.param("sessionId")!, c.req.param("revision")!);
-  return c.json(site);
-}
-
-export async function removeSite(c: Context) {
-  await removeStaticSite(operationContext(c), c.req.param("revision")!);
-  return c.json({ success: true });
+export async function deployStatic(c: Context) {
+  return c.json(await deployStaticUpload(operationContext(c), c.req.param("sessionId")!, c.req.param("expected")!));
 }
 
 export async function createSession(c: Context) {

@@ -2,7 +2,7 @@ import { lstat, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { buffer } from "node:stream/consumers";
 import { create } from "tar";
-import { AppError, STATIC_SITE_MAX_FILES, staticSiteIssue } from "@repo/core";
+import { AppError, isPublicAssetPath, STATIC_SITE_MAX_FILES, staticSiteIssue } from "@repo/core";
 
 const invalid = () => new AppError(
   "Choose a built site with index.html at the root and only public browser assets.",
@@ -16,8 +16,7 @@ export async function staticArchive(root: string) {
   async function walk(prefix: string) {
     for (const entry of await readdir(join(root, prefix), { withFileTypes: true })) {
       const path = prefix + entry.name;
-      if (++visited > STATIC_SITE_MAX_FILES * 3 || path.length > 512 ||
-          entry.name.startsWith(".") || entry.name === "node_modules") throw invalid();
+      if (++visited > STATIC_SITE_MAX_FILES * 3 || !isPublicAssetPath(path)) throw invalid();
       if (entry.isDirectory()) {
         await walk(path + "/");
         continue;

@@ -401,18 +401,34 @@ export async function assertCloudRuntimeLimits(organizationId: string,
 
 /* ─── Projects ───────────────────────────────────────────────────────────── */
 
-/**
- * The tier's project ceiling, or null when the plan doesn't cap them.
- *
- * Openship owns this outright — Oblien has no project concept. Returned rather
- * than asserted because the existing `assertProjectQuota` already counts project
- * groups and raises its own error; it just had no idea a plan existed (every
- * cloud org, free or enterprise, got the same `CLOUD_MAX_PROJECTS_PER_USER` of 2,
- * so a $99 customer was capped at two projects).
- */
-export async function planProjectLimit(organizationId: string, workspaceId?: CloudWorkspaceScope): Promise<number | null> {
-  if (!env.CLOUD_MODE) return null;
-  return (await planFor(organizationId, workspaceId)).limits.maxProjects;
+export type ProjectPlacement = "compute" | "static-upload";
+
+/** Evaluate hosting and project capacity against the same plan snapshot.
+ * Call under the organization project-creation lock before reserving a group. */
+export async function assertCloudProjectQuota(
+  organizationId: string,
+  workspaceId: CloudWorkspaceScope,
+  placement: ProjectPlacement,
+): Promise<void> {
+  if (!env.CLOUD_MODE) return;
+  const { tier, limits, resourceLimits } = await planFor(organizationId, workspaceId);
+  // A prebuilt upload uses Pages directly. Only a compute placement needs
+  // the plan to allow a tenant VM, even when a project slot is available.
+  if (placement === "compute" && resourceLimits.max_workspaces === 0) {
+    throw new PlanUpgradeRequiredError(
+      "Choose a Cloud compute plan for projects that need a build or a server.",
+      "project-limit", tier, workspaceId,
+    );
+  }
+  const cap = limits.maxProjects;
+  if (cap === null) return;
+  const used = await repos.project.countGroupsForOrganization(organizationId, workspaceId);
+  if (used >= cap) {
+    throw new PlanUpgradeRequiredError(
+      `Your plan includes ${cap} ${cap === 1 ? "project" : "projects"} and you're using ${used}. Upgrade to add more.`,
+      "project-limit", tier, workspaceId,
+    );
+  }
 }
 
 /* ─── Application service allowance ─────────────────────────────────────── */

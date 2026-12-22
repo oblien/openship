@@ -1,6 +1,6 @@
 "use client";
 
-import { staticSiteIssue, type StaticSiteStatus } from "@repo/core";
+import { staticSiteIssue, type StaticUploadStatus } from "@repo/core";
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { Icon as UiIcon } from "@repo/ui/icons";
 import { FeatureIllustration } from "@repo/ui/illustrations";
@@ -17,7 +17,7 @@ import { folderApi } from "@/lib/api/folder";
 import { useI18n, interpolate } from "@/components/i18n-provider";
 import { useCloudDeployPricing } from "@/hooks/useCloudDeployPricing";
 
-type Phase = "idle" | "reading" | "packing" | "uploading" | "publishing" | "removing";
+type Phase = "idle" | "reading" | "packing" | "uploading" | "publishing";
 
 interface Picked {
   files: FolderFile[];
@@ -28,8 +28,8 @@ export function FolderUpload() {
   const { t } = useI18n();
   const copy = t.library.folderUpload;
   const hosting = copy.hosting;
-  const [status, setStatus] = useState<StaticSiteStatus>();
-  const [confirm, setConfirm] = useState<"replace" | "remove" | null>(null);
+  const [status, setStatus] = useState<StaticUploadStatus>();
+  const [confirm, setConfirm] = useState<"replace" | null>(null);
   const router = useRouter();
   const { selfHosted } = usePlatform();
   const organizationId = useSyncExternalStore(subscribeActiveOrganization, getActiveOrganizationId, () => null);
@@ -63,20 +63,19 @@ export function FolderUpload() {
     setConfirm(null);
     setPhase("idle");
     setError("");
-    if (!selfHosted) void refreshSite(captureScope());
+    if (!selfHosted) void refreshStaticUpload(captureScope());
     return () => { generation.current++; };
   }, [selfHosted, organizationId, destination.resourceKey]);
 
-  const site = status?.site;
+  const project = status?.project;
   const issue = useMemo(() => {
     if (!picked?.files.some(({ path }) => path === "index.html")) return "missingIndex";
     return staticSiteIssue(picked.files.map(({ path, file }) => ({ path, size: file.size })));
   }, [picked]);
   const canPublish = status?.available && picked && !issue;
-  // A static snapshot needs no compute selection. Only ask which space
-  // owns the hostname quota when the account has multiple destinations.
+  // Replacement always targets the original project, including on multi-space accounts.
   const showDestination = !selfHosted && (!destination.ready ||
-    (!destination.automaticCloud && (!canPublish || destination.rows.length > 1)));
+    (!destination.automaticCloud && (!canPublish || (!project && destination.rows.length > 1))));
   const showCloudPricing = useCloudDeployPricing(server?.raw.managed?.id);
   const canUpload = !busy && (selfHosted || destination.ready);
 
@@ -119,7 +118,7 @@ export function FolderUpload() {
 
   async function handleUpload(publish: boolean) {
     if (!picked || !canUpload || (publish && !canPublish)) return;
-    if (publish && site && confirm !== "replace") {
+    if (publish && project && confirm !== "replace") {
       setConfirm("replace");
       return;
     }
@@ -130,15 +129,16 @@ export function FolderUpload() {
       const blob = await buildFolderTarGz(picked.files);
       if (!current()) return;
       setPhase("uploading");
-      const session = await folderApi.createSession({ serverId: server?.id, name: picked.name });
+      const serverId = publish && project ? project.serverId : server?.id;
+      const session = await folderApi.createSession({ serverId, name: picked.name });
       if (!current()) return;
       await folderApi.upload(session, blob);
       if (!current()) return;
       if (publish) {
         setPhase("publishing");
-        const published = await folderApi.publish(session.sessionId, site?.revision);
+        const deployed = await folderApi.deployStatic(session.sessionId, project);
         if (!current()) return;
-        setStatus({ available: true, site: published });
+        setStatus({ available: true, project: deployed });
         setPicked(null);
         setConfirm(null);
         setPhase("idle");
@@ -150,42 +150,18 @@ export function FolderUpload() {
       if (publish || !showCloudPricing(err)) setError(getApiErrorMessage(err, copy.uploadError));
       if (publish) {
         setConfirm(null);
-        await refreshSite(current);
+        await refreshStaticUpload(current);
       }
       if (current()) setPhase("idle");
     }
   }
 
-  async function refreshSite(current: () => boolean) {
+  async function refreshStaticUpload(current: () => boolean) {
     try {
-      const result = await folderApi.site();
+      const result = await folderApi.staticUpload();
       if (current()) setStatus(result);
     } catch (err) {
-      observeCaughtError(err, "dashboard/folder/site");
-    }
-  }
-
-  async function unpublish() {
-    if (!site || busy) return;
-    if (confirm !== "remove") {
-      setConfirm("remove");
-      return;
-    }
-    setError("");
-    setPhase("removing");
-    const current = captureScope();
-    try {
-      await folderApi.unpublish(site.revision);
-      if (current()) setStatus({ available: true, site: null });
-    } catch (err) {
-      if (!current()) return;
-      setError(getApiErrorMessage(err, hosting.removeError));
-      await refreshSite(current);
-    } finally {
-      if (current()) {
-        setConfirm(null);
-        setPhase("idle");
-      }
+      observeCaughtError(err, "dashboard/folder/static");
     }
   }
 
@@ -194,25 +170,20 @@ export function FolderUpload() {
 
   return (
     <div className="space-y-4">
-      {site && (
+      {project && (
         <div className="flex flex-wrap items-center gap-3 rounded-2xl bg-card p-4" aria-live="polite">
           <UiIcon name="globe" className="size-5 text-muted-foreground" />
           <div className="min-w-0 flex-1 space-y-1">
-            <p className="text-xs text-muted-foreground">{confirm === "remove" ? hosting.confirmRemove : site.published ? hosting.live : hosting.pending}</p>
-            {site.published ? (
-              <a href={`https://${site.hostname}`} target="_blank" rel="noopener noreferrer" className="inline-flex max-w-full items-center gap-2 text-sm font-medium text-foreground hover:underline">
-                <span className="break-all" dir="ltr">{site.hostname}</span><UiIcon name="external-link" className="size-3.5 shrink-0" />
+            <p className="text-xs text-muted-foreground">{project.activeDeploymentId ? hosting.live : hosting.pending}</p>
+            {project.activeDeploymentId ? (
+              <a href={`https://${project.hostname}`} target="_blank" rel="noopener noreferrer" className="inline-flex max-w-full items-center gap-2 text-sm font-medium text-foreground hover:underline">
+                <span className="break-all" dir="ltr">{project.hostname}</span><UiIcon name="external-link" className="size-3.5 shrink-0" />
               </a>
-            ) : <p className="break-all text-sm text-foreground" dir="ltr">{site.hostname}</p>}
+            ) : <p className="break-all text-sm text-foreground" dir="ltr">{project.hostname}</p>}
           </div>
-          {status?.available && !picked && (
-            <div className="flex items-center gap-1">
-              {confirm === "remove" && <button type="button" className={secondary} disabled={busy} onClick={() => setConfirm(null)}>{t.actions.cancel}</button>}
-              <button type="button" className={confirm === "remove" ? "rounded-lg bg-danger-bg px-3 py-2 text-sm font-medium text-danger" : secondary} disabled={busy} onClick={unpublish}>
-                {hosting.remove}
-              </button>
-            </div>
-          )}
+          <button type="button" className={secondary} disabled={busy} onClick={() => router.push(`/projects/${project.projectId}`)}>
+            {hosting.openProject}
+          </button>
         </div>
       )}
       {!picked ? (
@@ -247,7 +218,7 @@ export function FolderUpload() {
             </span>
             <span className="pointer-events-none mt-1 text-sm text-muted-foreground">{copy.dropSubtitle}</span>
           </button>
-          {status?.available && !site && (
+          {status?.available && !project && (
             <p className="flex items-center justify-center gap-2 px-2 text-xs leading-relaxed text-muted-foreground">
               <UiIcon name="globe" className="size-4 shrink-0" />{hosting.hint}
             </p>
@@ -292,7 +263,7 @@ export function FolderUpload() {
               )}
               {canPublish && (
                 <button type="button" onClick={() => handleUpload(true)} disabled={!canUpload} className={primary}>
-                  {site ? hosting.replace : hosting.publish}
+                  {project ? hosting.replace : hosting.publish}
                   <UiIcon name="arrow-right" className="size-4 rtl:rotate-180" />
                 </button>
               )}
