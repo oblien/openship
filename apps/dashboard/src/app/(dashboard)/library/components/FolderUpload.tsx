@@ -10,6 +10,7 @@ import { usePlatform } from "@/context/PlatformContext";
 import { ServerSelectorView, useServerSelection, type ServerOption } from "@/components/shared/ServerSelector";
 import { buildFolderTarGz, collectDroppedFolder, collectFolderFiles, type FolderFile } from "@/utils/tarGz";
 import { encodeUploadSlug } from "@/utils/repoSlug";
+import { getApiErrorMessage, getApiRequestScopeVersion } from "@/lib/api/client";
 import { folderApi } from "@/lib/api/folder";
 import { useI18n, interpolate } from "@/components/i18n-provider";
 import { useCloudDeployPricing } from "@/hooks/useCloudDeployPricing";
@@ -42,15 +43,25 @@ export function FolderUpload() {
     forDeployment: true,
     disabled: busy,
   }, !selfHosted && !!picked);
+
+  // Packing and uploading can span an account change. Never start the next
+  // request with a different organization or apply an old response to this view.
+  const generation = useRef(0);
+  function captureScope() {
+    const view = generation.current;
+    const version = getApiRequestScopeVersion();
+    return () => view === generation.current && version === getApiRequestScopeVersion();
+  }
+
   useEffect(() => {
-    if (selfHosted) return;
-    let active = true;
+    setPicked(null);
+    setServer(null);
     setStatus(undefined);
     setConfirm(null);
-    folderApi.site().then(result => {
-      if (active) setStatus(result);
-    }).catch(err => observeCaughtError(err, "dashboard/folder/site"));
-    return () => { active = false; };
+    setPhase("idle");
+    setError("");
+    if (!selfHosted) void refreshSite(captureScope());
+    return () => { generation.current++; };
   }, [selfHosted, destination.resourceKey]);
 
   const site = status?.site;
@@ -91,13 +102,15 @@ export function FolderUpload() {
     }
     setError("");
     setPhase("reading");
+    const current = captureScope();
     try {
-      selectFolder(entry.name, await collectDroppedFolder(entry as FileSystemDirectoryEntry));
+      const files = await collectDroppedFolder(entry as FileSystemDirectoryEntry);
+      if (current()) selectFolder(entry.name, files);
     } catch (err) {
       observeCaughtError(err, "dashboard/app/(dashboard)/library/components/FolderUpload");
-      setError(copy.readError);
+      if (current()) setError(copy.readError);
     } finally {
-      setPhase("idle");
+      if (current()) setPhase("idle");
     }
   }
 
@@ -107,16 +120,21 @@ export function FolderUpload() {
       setConfirm("replace");
       return;
     }
+    const current = captureScope();
     setError("");
     try {
       setPhase("packing");
       const blob = await buildFolderTarGz(picked.files);
+      if (!current()) return;
       setPhase("uploading");
       const session = await folderApi.createSession({ serverId: server?.id, name: picked.name });
+      if (!current()) return;
       await folderApi.upload(session, blob);
+      if (!current()) return;
       if (publish) {
         setPhase("publishing");
         const published = await folderApi.publish(session.sessionId, site?.revision);
+        if (!current()) return;
         setStatus({ available: true, site: published });
         setPicked(null);
         setConfirm(null);
@@ -125,21 +143,20 @@ export function FolderUpload() {
       }
       router.push(`/deploy/${encodeUploadSlug(session.sessionId)}`);
     } catch (err) {
-      observeCaughtError(err, "dashboard/app/(dashboard)/library/components/FolderUpload");
+      if (!current()) return;
+      if (publish || !showCloudPricing(err)) setError(getApiErrorMessage(err, copy.uploadError));
       if (publish) {
         setConfirm(null);
-        await refreshSite();
+        await refreshSite(current);
       }
-      setPhase("idle");
-      if (publish || !showCloudPricing(err)) {
-        setError(err instanceof Error ? err.message : copy.uploadError);
-      }
+      if (current()) setPhase("idle");
     }
   }
 
-  async function refreshSite() {
+  async function refreshSite(current: () => boolean) {
     try {
-      setStatus(await folderApi.site());
+      const result = await folderApi.site();
+      if (current()) setStatus(result);
     } catch (err) {
       observeCaughtError(err, "dashboard/folder/site");
     }
@@ -153,15 +170,19 @@ export function FolderUpload() {
     }
     setError("");
     setPhase("removing");
+    const current = captureScope();
     try {
       await folderApi.unpublish(site.revision);
-      setStatus({ available: true, site: null });
+      if (current()) setStatus({ available: true, site: null });
     } catch (err) {
-      await refreshSite();
-      setError(err instanceof Error ? err.message : hosting.removeError);
+      if (!current()) return;
+      setError(getApiErrorMessage(err, hosting.removeError));
+      await refreshSite(current);
     } finally {
-      setConfirm(null);
-      setPhase("idle");
+      if (current()) {
+        setConfirm(null);
+        setPhase("idle");
+      }
     }
   }
 

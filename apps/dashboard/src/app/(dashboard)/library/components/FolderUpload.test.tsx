@@ -2,6 +2,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ApiError, setApiResourceScope } from "@/lib/api/client";
 import { encodeUploadSlug } from "@/utils/repoSlug";
 import { FolderUpload } from "./FolderUpload";
 
@@ -14,6 +15,7 @@ const mock = vi.hoisted(() => ({
   publish: vi.fn(),
   unpublish: vi.fn(),
   pack: vi.fn(),
+  resourceKey: "org",
   selfHosted: false,
   loading: false,
   servers: [] as { id: string; name: string }[],
@@ -29,7 +31,7 @@ vi.mock("@/utils/tarGz", async (original) => ({
 }));
 vi.mock("@/hooks/useServerDestinations", () => ({
   useServerDestinations: () => ({
-    data: { servers: mock.servers }, loading: mock.loading, contextKey: "org", resourceKey: "org",
+    data: { servers: mock.servers }, loading: mock.loading, contextKey: mock.resourceKey, resourceKey: mock.resourceKey,
   }),
 }));
 vi.mock("@/components/servers/add-server-modal", () => ({ useAddServerModal: () => vi.fn() }));
@@ -42,6 +44,8 @@ const blob = new Blob(["archive"]);
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mock.resourceKey = "org";
+  setApiResourceScope(mock.resourceKey);
   mock.selfHosted = false;
   mock.site.mockResolvedValue({ available: false, site: null });
   mock.loading = false;
@@ -55,6 +59,7 @@ beforeEach(() => {
 
 afterEach(async () => {
   await act(async () => root.unmount());
+  setApiResourceScope("");
   host.remove();
 });
 
@@ -100,6 +105,42 @@ describe("FolderUpload", () => {
     expect(host.querySelector("a")).toBeNull();
     expect(mock.push).not.toHaveBeenCalled();
     expect(mock.pricing).not.toHaveBeenCalled();
+  });
+
+  it("shows the removal failure, refreshes the revision and requires a fresh confirmation", async () => {
+    const site = { revision: "v1", published: true, hostname: "site-preview.opsh.io" };
+    mock.site.mockResolvedValueOnce({ available: true, site })
+      .mockResolvedValue({ available: true, site: { ...site, revision: "v2" } });
+    mock.unpublish.mockRejectedValueOnce(new ApiError(409, "Conflict", { error: "This site changed." }));
+    await act(async () => root.render(<FolderUpload />));
+    await act(async () => button("Remove site").click());
+    await act(async () => button("Remove site").click());
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("This site changed.");
+    expect(host.querySelector("a")?.textContent).toContain(site.hostname);
+    await act(async () => button("Remove site").click());
+    expect(mock.unpublish).toHaveBeenCalledTimes(1);
+    await act(async () => button("Remove site").click());
+    expect(mock.unpublish).toHaveBeenLastCalledWith("v2");
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it("discards the selected folder if the account changes while packing", async () => {
+    let finishPacking!: (archive: Blob) => void;
+    const packing = new Promise<Blob>(resolve => { finishPacking = resolve; });
+    mock.site.mockResolvedValue({ available: true, site: null });
+    mock.pack.mockReturnValueOnce(packing);
+    await act(async () => root.render(<FolderUpload />));
+    await select("index.html");
+    await act(async () => button("Publish for free").click());
+    expect(mock.pack).toHaveBeenCalledTimes(1);
+    mock.resourceKey = "other-account";
+    setApiResourceScope(mock.resourceKey);
+    await act(async () => root.render(<FolderUpload />));
+    await act(async () => finishPacking(blob));
+    expect(mock.createSession).not.toHaveBeenCalled();
+    expect(mock.upload).not.toHaveBeenCalled();
+    expect(mock.publish).not.toHaveBeenCalled();
+    expect(host.querySelector("input[webkitdirectory]")).toBeTruthy();
   });
 
   it("keeps source projects on the regular scan path even when hosting is available", async () => {

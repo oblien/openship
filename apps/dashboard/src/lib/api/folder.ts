@@ -29,6 +29,12 @@ export const folderApi = {
   /** Upload the gzipped tarball to the session's target. Destination-agnostic. */
   async upload(session: FolderSessionResult, gz: Blob): Promise<void> {
     const { url, method, headers, withCredentials } = session.upload;
+    // The API relay must use the same active organization as the session.
+    // Keep external upload targets separate from OpenShip's request headers.
+    if (withCredentials && url === endpoints.projects.folderUpload(session.sessionId)) {
+      await api.post(url, gz, { headers, timeout: 15 * 60_000 });
+      return;
+    }
     // Absolute URL → use as-is; relative path → resolve against the API base.
     const target = /^https?:\/\//i.test(url)
       ? url
