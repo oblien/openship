@@ -32,7 +32,7 @@ Open **Mail → Newsletters → Subscribers**. **All groups** lists each person 
 
 Use **New group** and **Add subscribers** to import up to 1,000 opted-in addresses at a time. Each group is a separate mailing list. **New campaign** opens the mail composer. Choose a group in **To**. The sender is fixed to the current mailbox. The message uses the same editor as regular mail, with formatting, links and images. **Add a button** adds an HTTPS link below the message. File attachments are unavailable for campaigns.
 
-Use **Edit HTML** for a ready-made design with tables and inline styles. Drafts that contain a design reopen in this mode, because the visual composer cannot keep tables. Clear **Show the group name and subject above the message** if the design has its own header. Webmail removes scripts, forms, stylesheets, CSS images and positioning, and always adds the unsubscribe footer.
+In both **Compose** and **New campaign**, open **Formatting options → Edit HTML** to paste a design with tables and inline styles. Use **Preview** to check it before sending. Drafts that contain a design reopen in this mode, because the visual composer cannot keep tables. Clear **Show the group name and subject above the message** if the design has its own header. Webmail removes scripts, forms, stylesheets, CSS images and positioning, and always adds the unsubscribe footer.
 
 Uploaded PNG, JPEG, GIF and WebP images are sent inline with every message. A campaign can include up to 10, with a combined limit of 1 MiB, and they count toward the sending allowance like regular attachments. The editor shows the extra sends per subscriber. Images linked by HTTPS URL use none.
 

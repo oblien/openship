@@ -502,9 +502,12 @@ test("agents edit a draft with image references instead of the encoded files", a
       existing: second,
       listId,
       subject: "News",
-      body: { html: `<p>Hi</p><img src="${png(600_000)}"><img src="${png(600_001)}">` },
+      body: { html: `<p>Hi</p><img src="${png(550_000)}"><img src="${png(550_001)}">` },
     }),
   ).toThrow("1 MiB");
+  const oversized = '<img src="cid:image-1">'.repeat(1_500);
+  await expect(save(second, "<p>Hi</p>" + oversized)).rejects.toThrow("too large");
+  expect(details().formatted).toBe(`<p>Hi</p><img src="${png(900)}" alt="Banner" />`);
 });
 
 test("rich drafts reject invisible and oversized content, and preserve literal plain text", () => {

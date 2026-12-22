@@ -2,7 +2,8 @@ import { randomUUID } from "node:crypto";
 import { and, asc, eq, isNull, lte, or, sql } from "drizzle-orm";
 import { db, schema, type DB } from "../../db";
 import { decryptSecret } from "../../lib/crypto";
-import { detachImages, newsletterImages, renderNewsletter } from "../../lib/newsletter-content";
+import { prepareInlineImages } from "../../lib/compose-content";
+import { renderNewsletter } from "../../lib/newsletter-content";
 import { decodeAttachments } from "../../lib/smtp";
 import {
   deliverMailboxMessage,
@@ -179,7 +180,7 @@ export async function runNewsletterPass(now = Date.now()) {
     const content = campaignContent(campaign);
     if (!content.from) throw new SendRejected("This newsletter has no confirmed sender.");
     const { text, html: rendered } = renderNewsletter(content, list.name, url);
-    const { html, images } = detachImages(rendered);
+    const { html, attachments } = prepareInlineImages(rendered);
     const result = await deliverMailboxMessage(
       auth.smtp,
       auth.imap,
@@ -189,7 +190,7 @@ export async function runNewsletterPass(now = Date.now()) {
         subject: content.subject,
         text,
         html,
-        attachments: decodeAttachments(newsletterImages(images)),
+        attachments: decodeAttachments(attachments),
         messageId: `<newsletter-${id}-${member.id}@${domain}>`,
       },
       {

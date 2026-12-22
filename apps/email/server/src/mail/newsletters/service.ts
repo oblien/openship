@@ -19,12 +19,10 @@ import { env } from "../../env";
 import { createRateLimiter } from "../../lib/rate-limit";
 import { decryptSecret, encryptSecret, newsletterDigest } from "../../lib/crypto";
 import { escapeHtml } from "../../lib/escape-html";
+import { detachImages, maxDesignLength, resolveDesign } from "../../lib/compose-content";
 import {
-  attachImages,
-  detachImages,
   newsletterButtonUrl,
   newsletterImageUsage,
-  newsletterMarkup,
   type NewsletterContent,
 } from "../../lib/newsletter-content";
 import { mailboxCredentials, mailboxId, type MailboxCredentials } from "../identity";
@@ -96,7 +94,7 @@ export const saveInput = z.object({
   subject: line(160),
   body: z.union([
     z.string().trim().min(1).max(25_000),
-    z.object({ html: z.string().max(1_500_000) }),
+    z.object({ html: z.string().max(maxDesignLength) }),
   ]),
   button: z
     .object({
@@ -476,13 +474,9 @@ function checkVersion(campaign: Campaign, revision: number) {
 // get the same content as the HTML preview.
 function messageBody(value: z.output<typeof saveInput>["body"], savedImages: () => string[]) {
   if (typeof value === "string") return { body: value };
-  const reference = /\ssrc\s*=\s*["']?cid:/i;
-  const html = reference.test(value.html) ? attachImages(value.html, savedImages()) : value.html;
-  if (reference.test(html))
-    throw invalid(
-      "An image is missing from this draft. Upload it again or use an HTTPS image URL.",
-    );
-  const formatted = newsletterMarkup(html);
+  const design = resolveDesign(value.html, /cid:/i.test(value.html) ? savedImages() : []);
+  if (design.html === undefined) throw invalid(design.error);
+  const formatted = design.html;
   const { html: markup, images } = detachImages(formatted);
   const { error } = newsletterImageUsage(images);
   if (error) throw invalid(error);
