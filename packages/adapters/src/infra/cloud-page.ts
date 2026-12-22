@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import { AppError } from "@repo/core";
 import { reportCaughtError } from "@repo/core/diagnostics";
 import { OblienError, type Oblien, type PageData } from "oblien";
@@ -10,9 +9,30 @@ interface PageTarget {
   slug: string;
   domain: string;
   namespace: string;
-  vmId: string;
-  source: { kind: "route"; path: string } | { kind: "snapshot"; directory: string };
+  source: { kind: "route"; vmId: string; path: string } | {
+    kind: "upload";
+    publish: (uploadId: string, previousId: string | null) => Promise<{ success: boolean }>;
+  };
 }
+
+type UploadTarget = { slug: string; domain: string; namespace: string; previous_upload_id: string | null };
+type Uploads = {
+  createUpload(input: UploadTarget & { files: { path: string; size: number }[] }): Promise<{ success: boolean; upload_id: string; token: string }>;
+  publishUpload(input: UploadTarget & { upload_id: string }): Promise<{ success: boolean }>;
+};
+
+// The pinned 5.1 SDK can call the new v2 endpoints through its authenticated
+// transport until the typed Pages methods ship. Never fall back to VM access.
+export function cloudPageUploads(client: Oblien): Uploads {
+  const pages = client.pages as Oblien["pages"] & Partial<Uploads>;
+  if (pages.createUpload && pages.publishUpload) return pages as Uploads;
+  return {
+    createUpload: body => client._http.request({ method: "POST", path: "/pages/uploads", body }),
+    publishUpload: body => client._http.request({ method: "POST", path: "/pages/uploads/publish", body }),
+  };
+}
+
+const uploadId = /^upload:([a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12})$/;
 
 export class CloudPageOwnershipError extends Error {
   constructor() {
@@ -40,26 +60,24 @@ export async function getCloudPage(pages: Pick<Pages, "get">, slug: string) {
   }
 }
 
-/** A Page is bound to one VM and one export location. Callers hold the owning
+/** A Page has either a fixed VM route or immutable direct uploads. Callers hold the owning
  * lock and handle staging, route activation and rollback on their own runtime. */
 export function createCloudPagePublisher(pages: Pages, target: PageTarget) {
-  const { slug, domain, namespace, vmId, source } = target;
+  const { slug, domain, namespace, source } = target;
 
   function exportPath() {
-    return source.kind === "route" ? source.path : `${source.directory}/${randomUUID()}`;
+    if (source.kind !== "route") throw new CloudPageOwnershipError();
+    return source.path;
   }
 
   function ownsPath(path: string) {
-    if (source.kind === "route") return path === source.path;
-    const prefix = `${source.directory}/`;
-    return path.startsWith(prefix) &&
-      /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(path.slice(prefix.length));
+    return source.kind === "route" ? path === source.path : uploadId.test(path);
   }
 
   function owns(page: PageData) {
     return page.slug === slug && page.domain === domain && page.namespace === namespace &&
-      page.source_vm_id === vmId && typeof page.exported_path === "string" && ownsPath(page.exported_path) &&
-      (source.kind === "route" || !page.custom_domain);
+      typeof page.exported_path === "string" && ownsPath(page.exported_path) &&
+      (source.kind === "route" ? page.source_vm_id === source.vmId : page.source_vm_id === null && !page.custom_domain);
   }
 
   async function current() {
@@ -79,34 +97,31 @@ export function createCloudPagePublisher(pages: Pages, target: PageTarget) {
     if (previous) {
       const live = await current();
       if (!live || live.exported_path !== previous.exported_path ||
-          (source.kind === "snapshot" && (live.status !== "active" || path === live.exported_path))) {
+          (source.kind === "upload" && (live.status !== "active" || path === live.exported_path))) {
         throw new CloudPageOwnershipError();
       }
     }
 
-    const input = { vm_id: vmId, path };
     try {
-      if (previous) {
-        const result = await pages.deploy(slug, input);
-        if (!result.success) throw new Error("Could not publish the static release");
+      if (source.kind === "upload") {
+        const result = await source.publish(path.slice(7), previous?.exported_path?.slice(7) ?? null);
+        if (!result.success) throw new Error("Could not publish the uploaded Page");
       } else {
-        // Managed routes inherit the VM namespace or use the authorized relay.
-        const created = await pages.create({
-          ...input, slug, name, domain,
-          ...(source.kind === "snapshot" ? { namespace } : {}),
-        });
-        if (created.success === false) throw new Error("Could not create the Cloud Page");
+        const input = { vm_id: source.vmId, path };
+        const result = previous ? await pages.deploy(slug, input) : await pages.create({ ...input, slug, name, domain });
+        if (previous ? !result.success : result.success === false) throw new Error("Could not publish the static release");
       }
     } catch (error) {
       // A stable directory cannot prove which version was copied. Only a
       // competing create can be recovered there. A fresh snapshot has a unique path.
-      if (source.kind === "route" && (previous || !providerStatus(error, 409))) throw error;
+      if (error instanceof CloudPageOwnershipError || (source.kind === "route" && (previous || !providerStatus(error, 409)))) throw error;
+      if (source.kind === "upload" && providerStatus(error, 409)) throw new CloudPageOwnershipError();
       reportCaughtError(error, "adapters/infra/cloud-page/publish");
     }
     // The create reply can omit the namespace. Verify the authoritative
     // record before activating routes or acknowledging a new snapshot.
     const page = await current();
-    if (page?.exported_path !== path || (source.kind === "snapshot" && page.status !== "active"))
+    if (page?.exported_path !== path || (source.kind === "upload" && page.status !== "active"))
       throw new Error("Could not verify the published Cloud Page");
     return page;
   }

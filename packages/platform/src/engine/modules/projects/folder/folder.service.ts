@@ -95,20 +95,7 @@ export interface FolderSessionResult {
   upload: UploadTarget;
 }
 
-/**
- * Open a private staging directory and single-use upload ticket. Cloud placement
- * is authorized through the same server resource used by deployments.
- */
-export async function createFolderSession(
-  input: CreateFolderSessionInput,
-  ctx?: ExecutionContext,
-): Promise<FolderSessionResult> {
-  const now = Date.now();
-  sweepExpired(now);
-
-  const id = newFolderSessionId();
-  const expiresAt = now + SESSION_TTL_MS;
-
+export async function resolveFolderDestination(input: CreateFolderSessionInput, ctx?: ExecutionContext) {
   let managedWorkspaceId: string | null = null;
   let serverId = input.serverId;
   if (env.CLOUD_MODE) {
@@ -126,6 +113,25 @@ export async function createFolderSession(
       managedWorkspaceId = owner.id;
     }
   }
+
+  return { managedWorkspaceId, serverId };
+}
+
+/**
+ * Open a private staging directory and single-use upload ticket. Cloud placement
+ * is authorized through the same server resource used by deployments.
+ */
+export async function createFolderSession(
+  input: CreateFolderSessionInput,
+  ctx?: ExecutionContext,
+): Promise<FolderSessionResult> {
+  const now = Date.now();
+  sweepExpired(now);
+
+  const id = newFolderSessionId();
+  const expiresAt = now + SESSION_TTL_MS;
+
+  const { managedWorkspaceId, serverId } = await resolveFolderDestination(input, ctx);
 
   // Store only uploaded bytes on the control plane; builds run on the destination.
   const stagingRoot = process.env.OPENSHIP_NATIVE === "true" ? join(process.env.OPENSHIP_DATA_DIR!, "sources") : tmpdir();

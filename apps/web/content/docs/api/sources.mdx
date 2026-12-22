@@ -172,15 +172,19 @@ cannot publish a free site.
 
 1. Read `GET /api/projects/folder/static`. Check `available` and show the owner
    `project.hostname` if the organization already has a project here.
-2. Upload the complete built folder in a fresh session without a `projectId`. For
-   a replacement, use the existing `project.serverId`. Keep all files that the
-   site needs, including public assets under `data/`, `build/`, `dist/` and `vendor/`.
-3. After the owner confirms publication, send
-   `POST /api/projects/folder/static/:sessionId/:expected`. Use `new` when `project`
-   is null, `project.activeDeploymentId` to replace a live version, or
-   `project.projectId` to retry a reserved project with no active deployment.
-   The response includes `projectId`, `serverId`, `hostname` and `activeDeploymentId`.
-4. To take the site offline and release its address, delete the project with
+2. After the owner confirms publication, send `POST /api/projects/folder/static/session`
+   with `name`, optional `serverId`, `expected` and an ordered `files` array of
+   `{ path, size }` pairs. Use relative paths and byte counts. Set `expected` to
+   `new` for a first upload, `project.activeDeploymentId` for a replacement or
+   `project.projectId` to retry a reserved project. Reuse the project's server.
+3. Within ten minutes, send one `PUT` to the returned `upload.url`. Set
+   `Authorization: Bearer <upload.token>` and `Content-Type: application/octet-stream`.
+   Concatenate the raw files in manifest order, for example with `new Blob(files)`.
+   Omit cookies and reject redirects. Never send your OpenShip session to this URL.
+4. On HTTP 204, send `POST /api/projects/folder/static/publish` to OpenShip with
+   `{ sessionId }` from step 2. The response includes `projectId`, `serverId`,
+   `hostname` and `activeDeploymentId`. For an interrupted PUT, request a new session.
+5. To take the site offline and release its address, delete the project with
    [`DELETE /api/projects/:id`](/docs/api/projects).
 
 If a request times out, read the project again before retrying. On a deployment
@@ -207,7 +211,8 @@ creation and replacement. Owners can still check status and remove the project.
 | --- | --- | --- |
 | Stage UTF-8 source files through JSON or MCP without Git (4 MB JSON limit). | HTTP only | `POST /api/projects/folder/files`<br />`project:write` |
 | Check free upload availability and read the project, primary address and active deployment. | HTTP only | `GET /api/projects/folder/static`<br />`project:read` |
-| Deploy a built folder to a project. Pass `new` for the first upload, the active deployment ID to replace it or the project ID to retry a failed first deployment. | HTTP only | `POST /api/projects/folder/static/:sessionId/:expected`<br />`project:write` |
+| Reserve the project and request a single-use upload URL for a public file manifest. | HTTP only | `POST /api/projects/folder/static/session`<br />`project:write` |
+| Publish the completed upload with its signed session ID. | HTTP only | `POST /api/projects/folder/static/publish`<br />`project:write` |
 | Upload the gzipped source archive (Cloud and self-hosted, 300 MB limit). | HTTP only | `POST /api/projects/folder/upload/:sessionId`<br />`project:write` |
 
 {/* api-operations:end */}

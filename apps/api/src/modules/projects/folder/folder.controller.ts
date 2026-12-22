@@ -3,7 +3,7 @@ import { SourceFilesBody, parseInput } from "@repo/contracts";
 import { getPlatformKernel } from "@repo/platform/engine/lib/platform";
 import { requestApiPublicUrl } from "@repo/platform/engine/lib/public-url";
 import { operationContext, applyOperationContext } from "../../../lib/operation-context";
-import { deployStaticUpload, staticUploadStatus } from "@repo/platform/engine/modules/deployments/static-upload";
+import { deployStaticUpload, openStaticUpload, staticUploadStatus } from "@repo/platform/engine/modules/deployments/static-upload";
 import { readOptionalJsonBody } from "../../../lib/request-body";
 
 export async function getStaticUpload(c: Context) {
@@ -11,8 +11,13 @@ export async function getStaticUpload(c: Context) {
   return c.json(await staticUploadStatus(operationContext(c)));
 }
 
+export async function openStatic(c: Context) {
+  c.header("Cache-Control", "private, no-store");
+  return c.json(await openStaticUpload(operationContext(c), await c.req.json()));
+}
+
 export async function deployStatic(c: Context) {
-  return c.json(await deployStaticUpload(operationContext(c), c.req.param("sessionId")!, c.req.param("expected")!));
+  return c.json(await deployStaticUpload(operationContext(c), await c.req.json()));
 }
 
 export async function createSession(c: Context) {

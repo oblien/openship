@@ -132,18 +132,17 @@ export function FolderUpload() {
     const current = captureScope();
     setError("");
     try {
-      setPhase("packing");
-      const blob = await buildFolderTarGz(files);
-      if (!current()) return;
-      setPhase("uploading");
       const serverId = boundServerId ?? server?.id;
-      const session = await folderApi.createSession({ serverId, name: picked.name });
-      if (!current()) return;
-      await folderApi.upload(session, blob);
-      if (!current()) return;
       if (publish) {
+        setPhase("uploading");
+        const ticket = await folderApi.openStatic({
+          name: picked.name, serverId, files: files.map(({ path, file }) => ({ path, size: file.size })),
+        }, project);
+        if (!current()) return;
+        await folderApi.uploadStatic(ticket, files.map(({ file }) => file));
+        if (!current()) return;
         setPhase("publishing");
-        const deployed = await folderApi.deployStatic(session.sessionId, project);
+        const deployed = await folderApi.deployStatic(ticket.sessionId);
         if (!current()) return;
         setStatus({ available: true, project: deployed });
         setPicked(null);
@@ -151,6 +150,14 @@ export function FolderUpload() {
         setPhase("idle");
         return;
       }
+      setPhase("packing");
+      const blob = await buildFolderTarGz(files);
+      if (!current()) return;
+      setPhase("uploading");
+      const session = await folderApi.createSession({ serverId, name: picked.name });
+      if (!current()) return;
+      await folderApi.upload(session, blob);
+      if (!current()) return;
       router.push(`/deploy/${encodeUploadSlug(session.sessionId)}`);
     } catch (err) {
       if (!current()) return;

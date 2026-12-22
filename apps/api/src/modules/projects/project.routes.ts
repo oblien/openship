@@ -249,9 +249,12 @@ const staticUploadAccess = {
   mcpExcluded: "Verified Cloud owners deploy public folders through the dashboard or HTTP API.",
 } as const;
 r.get("/folder/static", { ...staticUploadAccess, tag: "project:read" }, folder.getStaticUpload);
-r.post("/folder/static/:sessionId/:expected", {
+r.post("/folder/static/session", {
+  ...staticUploadAccess, tag: "project:write", rateLimit: "static-ticket",
+}, bodyLimit({ maxSize: 1024 * 1024 }), folder.openStatic);
+r.post("/folder/static/publish", {
   ...staticUploadAccess, tag: "project:write", rateLimit: "static-publish",
-}, folder.deployStatic);
+}, bodyLimit({ maxSize: 8192 }), folder.deployStatic);
 
 r.post(
   "/folder/session",

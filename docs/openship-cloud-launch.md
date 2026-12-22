@@ -2,46 +2,41 @@
 
 ## Free static hosting
 
-Free folder uploads and managed static builds use the same Pages publisher. It
-checks the namespace, VM, hostname and export path before replacing or removing
-a Page. Managed projects keep their existing route directory and rollback process.
+A prebuilt folder goes from the browser directly to Oblien Pages. OpenShip receives
+a manifest of public file paths and sizes, checks ownership and quota, and reserves
+a normal project and its free hostname. The browser has ten minutes to upload the
+files and confirm publication. Only the API can publish a revision or remove a Page.
+A failed first upload leaves the project and address available for a retry.
 
-Free uploads use a unique directory per snapshot on a dedicated operator VM. The
-VM only transfers files. Publishing runs no customer code and allocates no tenant
-compute. If a reply is lost, the publisher checks that Pages serves the exact new
-snapshot before reporting success. Leaving the two publisher settings unset disables
-free publication. Managed projects can still publish to Pages.
+Apps that require a build keep the normal source upload and scan. Managed static
+builds run on the destination VM and use the native Pages export of the build
+directory, including the existing rollback process. Self-hosted uploads are unchanged.
 
-1. Apply migration `0270_project_static_publisher` before updating the API.
-   It adds an optional publisher binding to the project and limits the free upload
-   to one active project per organization. Existing projects retain their placement.
-2. Use a dedicated namespace such as `os-static-publisher` under the OpenShip account
-   authorized for `opsh.io`. Configure a running VM with runtime API access enabled.
-   Keep the VM isolated from customer networks, builds, public ingress and credentials.
-   Check provider limits for Pages storage, routes and bandwidth and set usage alerts.
-3. In the Cloud API environment set `OBLIEN_STATIC_PUBLISHER_NAMESPACE` (prefix
-   `os-static-`) and `OBLIEN_STATIC_PUBLISHER_VM_ID`. The existing provider client
-   issues a five-minute namespace token. Set neither variable on the dashboard.
+1. Install Oblien's direct Pages API and provision its upload storage and read-only
+   edge mount. Check the ingress limit of 25,000,000 bytes on the binary endpoint.
+   Use a dedicated namespace such as `os-static-publisher` under the OpenShip account
+   authorized for `opsh.io`. Check limits for Pages storage, routes and bandwidth.
+2. Apply migration `0270_project_static_publisher`. It adds an optional publisher
+   binding to the project and limits the free upload to one project per organization.
+3. Set `OBLIEN_STATIC_PUBLISHER_NAMESPACE` (prefix `os-static-`) in the Cloud API.
+   The API uses its existing provider client to issue a five-minute namespace token.
+   The dashboard receives only a single-use write token and a signed receipt.
+   The configured Oblien API origin must be reachable from the user's browser.
 4. With a verified owner on a free staging account, check that
-   `GET /api/projects/folder/static` reports `available`. Publish a small folder from
-   **Library → Folder**, fetch its HTTPS URL and a nested asset, then replace it at
-   the same URL. Check both deployments in the project history. Delete the project
-   and confirm that the route disappears and the hostname count returns to baseline.
-   No compute operation or checkout should be created.
-5. Monitor export failures and disk use. Each upload uses a separate directory under
-   `/tmp/openship-sites` that the API removes after export. Sweep abandoned directories
-   older than a day on this VM in case an API process exits during publication.
+   `GET /api/projects/folder/static` reports `available`. Publish a site from
+   **Library → Folder**. Check that only the PUT to Oblien contains file bytes.
+   Fetch the HTTPS URL and a nested asset, then replace the site at the same URL.
+   Check both deployments in the project history. Delete the project and verify
+   the route and free hostname are released. No VM or checkout should be created.
 
-Each organization can deploy one prebuilt project with up to 25 MB of uncompressed
-files, 1,000 files and 10 publish attempts per hour. It counts toward the selected
-space’s project and free subdomain limits. A failed first export retains the project
-and address for a retry. Disable abusive Pages at
+Each organization can publish one prebuilt project with up to 25 MB of files,
+1,000 files, 15 upload tickets and 10 publish attempts per hour. It counts toward
+the selected space’s project and free subdomain limits. Disable abusive Pages at
 the provider. The publisher refuses to redeploy to a disabled site.
 
-To pause the feature, unset the publisher settings and restart the Cloud API.
-Existing snapshots remain public and their records are preserved. Restore the same
-namespace and VM to allow replacement or removal. Keep the records and provider
-resources together when moving the publisher.
+To pause the feature, unset the namespace and restart the Cloud API. Existing
+snapshots remain public. Restore the same namespace and API origin to allow
+replacement or removal.
 
 ## Current contract — monthly servers, 2026-10-04
 

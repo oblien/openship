@@ -39,3 +39,18 @@ it("scopes archive uploads to the selected organization without forwarding its I
   expect(external.credentials).toBe("omit");
   expect(new Headers(external.headers).has("X-Organization-Id")).toBe(false);
 });
+
+it("sends the exact ordered file bytes directly, without OpenShip credentials or redirects", async () => {
+  const fetch = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
+  vi.stubGlobal("fetch", fetch);
+  setActiveOrganizationId("active-org");
+  const ticket = { sessionId: "private-receipt", upload: { url: "https://api.oblien.com/v2/pages/uploads/id/content", token: "once" } };
+  await folderApi.uploadStatic(ticket, [new File(["one"], "index.html"), new File(["two"], "main.js")]);
+  const [url, init] = fetch.mock.calls[0]!;
+  expect(url).toBe(ticket.upload.url);
+  expect(init).toMatchObject({ method: "PUT", credentials: "omit", redirect: "error", referrerPolicy: "no-referrer" });
+  expect(init.headers).toEqual({ Authorization: "Bearer once", "Content-Type": "application/octet-stream" });
+  expect(await init.body.text()).toBe("onetwo");
+  fetch.mockResolvedValueOnce(new Response(null, { status: 403 }));
+  await expect(folderApi.uploadStatic(ticket, [])).rejects.toThrow();
+});

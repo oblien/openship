@@ -4756,9 +4756,13 @@
       "page": "sources",
       "description": "Check free upload availability and read the project, primary address and active deployment."
     },
-    "POST /api/projects/folder/static/:sessionId/:expected": {
+    "POST /api/projects/folder/static/session": {
       "page": "sources",
-      "description": "Deploy a built folder to a project. Pass `new` for the first upload, the active deployment ID to replace it or the project ID to retry a failed first deployment."
+      "description": "Reserve the project and request a single-use upload URL for a public file manifest."
+    },
+    "POST /api/projects/folder/static/publish": {
+      "page": "sources",
+      "description": "Publish the completed upload with its signed session ID."
     },
     "POST /api/projects/folder/upload/:sessionId": {
       "page": "sources",

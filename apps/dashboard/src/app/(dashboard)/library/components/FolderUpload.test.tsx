@@ -12,6 +12,8 @@ const mock = vi.hoisted(() => ({
   createSession: vi.fn(),
   upload: vi.fn(),
   staticUpload: vi.fn(),
+  openStatic: vi.fn(),
+  uploadStatic: vi.fn(),
   deployStatic: vi.fn(),
   pack: vi.fn(),
   resourceKey: "org",
@@ -51,6 +53,7 @@ beforeEach(() => {
   mock.servers = [];
   mock.pack.mockResolvedValue(blob);
   mock.createSession.mockResolvedValue(session);
+  mock.openStatic.mockResolvedValue(session);
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -93,7 +96,11 @@ describe("FolderUpload", () => {
     expect(Array.from(host.querySelectorAll("details li"), item => item.textContent)).toEqual(files);
     expect(mock.pack).not.toHaveBeenCalled();
     await act(async () => button("Publish for free").click());
-    expect(mock.pack).toHaveBeenCalledWith(files.map(path => expect.objectContaining({ path })));
+    expect(mock.openStatic).toHaveBeenCalledWith(expect.objectContaining({
+      files: files.map(path => ({ path, size: 8 })),
+    }), null);
+    expect(mock.pack).not.toHaveBeenCalled();
+    expect(mock.uploadStatic).toHaveBeenCalledTimes(1);
   });
 
   it.each([true, false])("keeps the source archive unchanged when selfHosted is %s", async selfHosted => {
@@ -135,8 +142,10 @@ describe("FolderUpload", () => {
     expect(host.textContent).not.toContain("Server picker");
     expect(button("Deployment wizard")).toBeTruthy();
     await act(async () => button("Publish for free").click());
-    expect(mock.upload).toHaveBeenCalledWith(session, blob);
-    expect(mock.deployStatic).toHaveBeenCalledWith(session.sessionId, null);
+    expect(mock.uploadStatic).toHaveBeenCalledWith(session, [expect.any(File), expect.any(File)]);
+    expect(mock.createSession).not.toHaveBeenCalled();
+    expect(mock.pack).not.toHaveBeenCalled();
+    expect(mock.deployStatic).toHaveBeenCalledWith(session.sessionId);
     expect(host.querySelector("a")?.href).toBe("https://site-preview.opsh.io/");
     mock.servers = [
       { id: "other", name: "Another Space", managed: { id: "a", state: "ready" } },
@@ -147,8 +156,8 @@ describe("FolderUpload", () => {
     await act(async () => button("Replace site").click());
     expect(mock.deployStatic).toHaveBeenCalledTimes(1);
     await act(async () => button("Replace site").click());
-    expect(mock.deployStatic).toHaveBeenLastCalledWith(session.sessionId, site);
-    expect(mock.createSession).toHaveBeenLastCalledWith(expect.objectContaining({ serverId: "free" }));
+    expect(mock.deployStatic).toHaveBeenLastCalledWith(session.sessionId);
+    expect(mock.openStatic).toHaveBeenLastCalledWith(expect.objectContaining({ serverId: "free" }), site);
     await act(async () => button("Open project").click());
     expect(mock.push).toHaveBeenCalledWith("/projects/proj_1");
     expect(mock.pricing).not.toHaveBeenCalled();
@@ -162,8 +171,8 @@ describe("FolderUpload", () => {
     await select("index.html");
     expect(host.textContent).not.toContain("Server picker");
     await act(async () => button("Publish for free").click());
-    expect(mock.createSession).toHaveBeenCalledWith({ name: "storefront", serverId });
-    expect(mock.deployStatic).toHaveBeenCalledWith(session.sessionId, null);
+    expect(mock.openStatic).toHaveBeenCalledWith(expect.objectContaining({ name: "storefront", serverId }), null);
+    expect(mock.deployStatic).toHaveBeenCalledWith(session.sessionId);
   });
 
   it("refreshes a stale project and requires another confirmation", async () => {
@@ -179,7 +188,7 @@ describe("FolderUpload", () => {
     await act(async () => button("Replace site").click());
     expect(mock.deployStatic).toHaveBeenCalledTimes(1);
     await act(async () => button("Replace site").click());
-    expect(mock.deployStatic).toHaveBeenLastCalledWith(session.sessionId, { ...project, activeDeploymentId: "v2" });
+    expect(mock.openStatic).toHaveBeenLastCalledWith(expect.objectContaining({ serverId: "free" }), { ...project, activeDeploymentId: "v2" });
   });
 
   it("clears the previous organization's site and files when the active header changes before the session", async () => {
@@ -196,21 +205,21 @@ describe("FolderUpload", () => {
     expect(mock.staticUpload).toHaveBeenCalledTimes(2);
   });
 
-  it("discards the selected folder if the account changes while packing", async () => {
-    let finishPacking!: (archive: Blob) => void;
-    const packing = new Promise<Blob>(resolve => { finishPacking = resolve; });
+  it("discards the selected folder if the account changes while authorizing the upload", async () => {
+    let finishTicket!: (ticket: typeof session) => void;
+    const packing = new Promise<typeof session>(resolve => { finishTicket = resolve; });
     mock.staticUpload.mockResolvedValue({ available: true, project: null });
-    mock.pack.mockReturnValueOnce(packing);
+    mock.openStatic.mockReturnValueOnce(packing);
     await act(async () => root.render(<FolderUpload />));
     await select("index.html");
     await act(async () => button("Publish for free").click());
-    expect(mock.pack).toHaveBeenCalledTimes(1);
+    expect(mock.openStatic).toHaveBeenCalledTimes(1);
     mock.resourceKey = "other-account";
     setApiResourceScope(mock.resourceKey);
     await act(async () => root.render(<FolderUpload />));
-    await act(async () => finishPacking(blob));
+    await act(async () => finishTicket(session));
     expect(mock.createSession).not.toHaveBeenCalled();
-    expect(mock.upload).not.toHaveBeenCalled();
+    expect(mock.uploadStatic).not.toHaveBeenCalled();
     expect(mock.deployStatic).not.toHaveBeenCalled();
     expect(host.querySelector("input[webkitdirectory]")).toBeTruthy();
   });

@@ -1,5 +1,5 @@
 import {
-  CloudPageOwnershipError, createCloudPagePublisher, Oblien, OblienRuntime, oblienApiBaseUrl,
+  CloudPageOwnershipError, createCloudPagePublisher, cloudPageUploads, Oblien, oblienApiUrl, oblienApiBaseUrl,
 } from "@repo/adapters";
 import { AppError, SYSTEM } from "@repo/core";
 import { reportCaughtError } from "@repo/core/diagnostics";
@@ -8,21 +8,19 @@ import { repos, type Project } from "@repo/db";
 import { env } from "../../config/env";
 import { getOblienClient } from "../../lib/oblien-client";
 
-type PublisherConfig = { publisherId: string; namespace: string };
+type PublisherConfig = { namespace: string };
 
-/** Pin the placement without exposing operator VM details in project responses. */
+/** Bind the hostname to a specific Pages account namespace and API origin. */
 export function staticPublisherKey(config: PublisherConfig, hostname: string) {
-  return createHash("sha256").update(JSON.stringify([config.namespace, config.publisherId, hostname])).digest("hex");
+  return createHash("sha256").update(JSON.stringify(["direct", config.namespace, oblienApiBaseUrl(env.OBLIEN_API_URL).href, hostname])).digest("hex");
 }
 
 export function staticPublisherConfig() {
-  const publisherId = env.OBLIEN_STATIC_PUBLISHER_VM_ID;
   const namespace = env.OBLIEN_STATIC_PUBLISHER_NAMESPACE;
-  if (!env.CLOUD_MODE || !publisherId || !namespace || !env.OBLIEN_CLIENT_ID || !env.OBLIEN_CLIENT_SECRET) return null;
-  // Workspace namespaces are user-accessible. Only a dedicated publisher
-  // namespace can be used, even if an operator accidentally supplies a tenant VM.
+  if (!env.CLOUD_MODE || !namespace || !env.OBLIEN_CLIENT_ID || !env.OBLIEN_CLIENT_SECRET) return null;
+  // Subscriber namespaces are user-accessible. Direct uploads require a dedicated namespace.
   if (!/^os-static-[a-z0-9-]+$/.test(namespace)) return null;
-  return { publisherId, namespace };
+  return { namespace };
 }
 
 function unavailable() {
@@ -34,7 +32,7 @@ function conflict() {
 }
 
 /** Only the SaaS backend can acquire this short-lived credential. Neither the
- * caller nor the source session chooses a namespace, a VM or an export path. */
+ * browser nor the upload credential can select a namespace or publish a Page. */
 export async function withStaticPublisher<T>(
   project: Project, action: (publisher: ReturnType<typeof staticPublisher>) => Promise<T>,
 ) {
@@ -59,49 +57,39 @@ export async function withStaticPublisher<T>(
 }
 
 function staticPublisher(client: Oblien, config: PublisherConfig, hostname: string, published: boolean) {
-  const { publisherId, namespace } = config;
+  const { namespace } = config;
   const domain = SYSTEM.DOMAINS.CLOUD_DOMAIN;
   const slug = hostname.split(".")[0]!;
   if (!/^site-[a-f0-9]{20}$/.test(slug) || hostname !== `${slug}.${domain}`) throw conflict();
+  const target = { slug, domain, namespace };
+  const uploads = cloudPageUploads(client);
   const publisher = createCloudPagePublisher(client.pages, {
-    slug, domain, namespace, vmId: publisherId,
-    source: { kind: "snapshot", directory: `/tmp/openship-sites/${slug}` },
+    ...target,
+    source: {
+      kind: "upload",
+      publish: (upload_id, previous_upload_id) => uploads.publishUpload({ ...target, upload_id, previous_upload_id }),
+    },
   });
-
+  async function current() {
+    const page = await publisher.current();
+    if ((page && page.status !== "active") || (!page && published)) throw conflict();
+    return page;
+  }
   return {
     hostname,
-    async publish(archive: { body: Uint8Array; files: number }) {
-      const existing = await publisher.current();
-      if (existing?.status === "disabled" || (!existing && published)) throw conflict();
-      const vm = await client.vms.get(publisherId);
-      if (vm.id !== publisherId || vm.namespace !== namespace) throw conflict();
-      // The convenience runtime() handle can enable a disabled guest API.
-      // Read an existing token so publishing never changes VM settings.
-      const access = await client.vms.apiAccess.getToken(publisherId);
-      if (!access.success || !access.token) throw unavailable();
-      const runtime = new OblienRuntime({
-        token: access.token, baseUrl: oblienApiBaseUrl(env.OBLIEN_RUNTIME_URL).toString(),
-      });
-      const path = publisher.exportPath();
-      try {
-        if (!(await runtime.files.mkdir({ path })).success) throw unavailable();
-        const upload = await runtime.transfer.upload({ dest: path, body: archive.body });
-        if (!upload.success || upload.files_extracted !== archive.files) throw unavailable();
-        // Pages snapshots the directory. No shell, package installer, build,
-        // route rules or user processes run on the shared exporter.
-        await publisher.publish({ previous: existing, name: hostname, path });
-      } finally {
-        // An export acknowledgement is authoritative even if temp cleanup fails.
-        try {
-          const result = await runtime.files.delete({ path });
-          if (!result.success) throw new Error("Failed to remove static export staging directory");
-        } catch (error) {
-          reportCaughtError(error, "platform/static-publisher/cleanup");
-        }
-      }
+    async open(files: { path: string; size: number }[]) {
+      const previous = await current();
+      const previousId = previous?.exported_path?.slice("upload:".length) ?? null;
+      const ticket = await uploads.createUpload({ ...target, previous_upload_id: previousId, files });
+      if (!ticket.success || !/^[a-f0-9-]{36}$/.test(ticket.upload_id) || !/^[A-Za-z0-9_-]{43}$/.test(ticket.token)) throw unavailable();
+      const url = oblienApiUrl(oblienApiBaseUrl(env.OBLIEN_API_URL), `pages/uploads/${ticket.upload_id}/content`);
+      return { uploadId: ticket.upload_id, previousId, upload: { url: url.href, token: ticket.token } };
     },
-    async remove() {
-      await publisher.remove();
+    async publish(uploadId: string, previousId: string | null) {
+      const previous = await current();
+      if ((previous?.exported_path ?? null) !== (previousId ? `upload:${previousId}` : null)) throw conflict();
+      await publisher.publish({ previous, name: hostname, path: `upload:${uploadId}` });
     },
+    async remove() { await publisher.remove(); },
   };
 }

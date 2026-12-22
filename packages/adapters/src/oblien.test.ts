@@ -1,7 +1,27 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { cloudPageUploads } from "./infra/cloud-page";
 import { Oblien, cloudWorkspaceCreationFailure } from "./oblien";
 afterEach(() => vi.unstubAllGlobals());
 describe("Oblien SDK transport", () => {
+  it("uses the configured v2 API mount for Pages upload credentials and publication only", async () => {
+    const api = "https://cloud.example.org/v2";
+    const client = new Oblien({ baseUrl: api, token: "namespace-token" });
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => Response.json({ success: true }));
+    vi.stubGlobal("fetch", fetcher);
+    const pages = cloudPageUploads(client);
+    const target = { namespace: "os-static-test", domain: "opsh.io", slug: "app", previous_upload_id: null };
+    const request = { ...target, files: [{ path: "index.html", size: 20 }] };
+    const publish = { ...target, upload_id: "00000000-0000-4000-8000-000000000000" };
+    await pages.createUpload(request);
+    await pages.publishUpload(publish);
+    expect(fetcher.mock.calls.map(([url, options]) => [
+      String(url), options?.method, new Headers(options?.headers).get("Authorization"), JSON.parse(String(options?.body)),
+    ])).toEqual([
+      [api + "/pages/uploads", "POST", "Bearer namespace-token", request],
+      [api + "/pages/uploads/publish", "POST", "Bearer namespace-token", publish],
+    ]);
+  });
+
   it("retries one throttled mail send with exactly the same request and key", async () => {
     const message = {
       from: "hello@example.org", to: ["user@example.org"], subject: "Test", text: "Message",

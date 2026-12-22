@@ -57,6 +57,7 @@ describe("static site publication", () => {
     "app.php", "private.pem", "backup.tar.gz", "service/secret.mjs",
     "assets/robots.txt", "src/manifest.json", "index.html.bak", "src/APP.CONFIG.JS", "FILES/Server.MJS",
     "file.constructor", "html", "assets/NODE_MODULES/library.js", "folder/%2e%2e/file.js", "~user/app.js",
+    "index.html/file.js", "a/".repeat(64) + "a.js", "é".repeat(128) + ".js",
     "index.txt", "__next._tree.txt", "_next/data/abc/index.json"])("rejects %s", path => {
     expect(staticSiteIssue([index, { path, size: 1 }])).toEqual({ kind: "unsupported", path });
   });

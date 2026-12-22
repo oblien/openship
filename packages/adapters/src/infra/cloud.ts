@@ -159,8 +159,8 @@ export class CloudInfraProvider implements RoutingProvider, SslProvider {
     if (!workspaceId || !routeRoot || !namespace)
       throw new Error("A managed Page requires an owning project and server");
     return createCloudPagePublisher(this.pages, {
-      slug, domain: this.publicDomain, namespace, vmId: workspaceId,
-      source: { kind: "route", path: `${routeRoot}/${slug}` },
+      slug, domain: this.publicDomain, namespace,
+      source: { kind: "route", vmId: workspaceId, path: `${routeRoot}/${slug}` },
     });
   }
 

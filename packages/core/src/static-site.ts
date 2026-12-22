@@ -1,4 +1,4 @@
-/** Limits for already-built public files. No builds run on the shared publisher. */
+/** Limits for already-built public files. Direct uploads contain no source archive. */
 export const STATIC_SITE_MAX_BYTES = 25_000_000;
 export const STATIC_SITE_MAX_FILES = 1_000;
 
@@ -7,6 +7,11 @@ export interface StaticUploadProject {
   serverId: string;
   hostname: string;
   activeDeploymentId: string | null;
+}
+
+export interface StaticUploadTicket {
+  sessionId: string;
+  upload: { url: string; token: string };
 }
 
 export interface StaticUploadStatus {
@@ -53,9 +58,12 @@ export const PUBLIC_ASSET_TYPES = {
 const rootMetadata = new Set(["robots.txt", "sitemap.xml", "manifest.json"]);
 const privateScriptNames = new Set(["server", "credential", "credentials", "secret", "secrets"]);
 
+const utf8 = new TextEncoder();
+
 export function isPublicAssetPath(path: string): boolean {
-  return path.length <= 512 && !path.startsWith("~") && path.split("/").every(segment =>
-    !!segment && !segment.startsWith(".") && segment.toLowerCase() !== "node_modules" &&
+  const segments = path.split("/");
+  return path.length <= 512 && segments.length <= 64 && !path.startsWith("~") && segments.every(segment =>
+    !!segment && utf8.encode(segment).length <= 255 && !segment.startsWith(".") && segment.toLowerCase() !== "node_modules" &&
     !/[\\\x00-\x1f\x7f:*?"<>|#%]/.test(segment),
   );
 }
@@ -113,8 +121,11 @@ export function staticSiteIssue(files: Iterable<{ path: string; size: number }>)
     if (/^_next\/static\/[^/]+\/_buildManifest\.js$/.test(path)) nextExport = true;
   }
   if (!index) return { kind: "missingIndex" };
-  // Directory order differs across browsers and the staging filesystem.
+  // Validate related paths after collecting the complete manifest.
   for (const path of paths) {
+    for (let i = path.indexOf("/"); i !== -1; i = path.indexOf("/", i + 1)) {
+      if (paths.has(path.slice(0, i))) return { kind: "unsupported", path };
+    }
     if (!isBrowserAsset(path) && !(nextExport && isNextRouteData(path, paths)))
       return { kind: "unsupported", path };
   }

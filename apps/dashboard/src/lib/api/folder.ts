@@ -1,4 +1,4 @@
-import type { StaticUploadProject, StaticUploadStatus } from "@repo/core";
+import type { StaticUploadProject, StaticUploadStatus, StaticUploadTicket } from "@repo/core";
 import type { FolderSessionResult } from "@repo/contracts";
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { api, getApiBaseUrl } from "./client";
@@ -14,10 +14,22 @@ export type FolderScanResponse = Omit<PrepareProjectResponse, "repository"> & {
 
 export const folderApi = {
   staticUpload: () => api.get<StaticUploadStatus>(endpoints.projects.folderStatic, { dedupe: false }),
-  deployStatic: (sessionId: string, project?: StaticUploadProject | null) => {
-    const expected = project?.activeDeploymentId ?? project?.projectId ?? "new";
-    return api.post<StaticUploadProject>(`${endpoints.projects.folderStatic}/${sessionId}/${expected}`, undefined, { timeout: 120_000 });
+  openStatic: (input: { name: string; serverId?: string; files: { path: string; size: number }[] }, project?: StaticUploadProject | null) =>
+    api.post<StaticUploadTicket>(`${endpoints.projects.folderStatic}/session`, {
+      ...input, expected: project?.activeDeploymentId ?? project?.projectId ?? "new",
+    }),
+  async uploadStatic({ upload }: StaticUploadTicket, files: File[]) {
+    // Manifest order defines file boundaries. Never pass cookies or OpenShip
+    // credentials to the binary endpoint, including across a redirect.
+    const response = await fetch(upload.url, {
+      method: "PUT", credentials: "omit", redirect: "error", referrerPolicy: "no-referrer",
+      headers: { Authorization: `Bearer ${upload.token}`, "Content-Type": "application/octet-stream" },
+      signal: AbortSignal.timeout(120_000), body: new Blob(files),
+    });
+    if (response.status !== 204) throw new Error("Could not upload site files. Please try again.");
   },
+  deployStatic: (sessionId: string) =>
+    api.post<StaticUploadProject>(`${endpoints.projects.folderStatic}/publish`, { sessionId }, { timeout: 120_000 }),
 
   /** Open an upload session; server returns an opaque upload target. */
   createSession: (body: { serverId?: string; name?: string }) =>
