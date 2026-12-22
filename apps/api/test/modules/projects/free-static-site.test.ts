@@ -216,6 +216,58 @@ it("reconciles a lost reply and retries an interrupted first publish on the same
   expect(h.cleanup).toHaveBeenCalledTimes(2);
 });
 
+it.each([
+  { namespace: "different-publisher" },
+  { status: "disabled" },
+  { custom_domain: "company.example.org" },
+])("blocks replacement when the Page changes during upload (%j)", async change => {
+  const id = await stage();
+  const site = await (await request(`/${id}/new`, "POST")).json() as StaticSite;
+  const { page } = await h.get();
+  h.upload.mockImplementationOnce(async () => {
+    h.get.mockResolvedValue({ page: { ...page, ...change } });
+    return { success: true, files_extracted: 1 };
+  });
+  expect((await request(`/${id}/${site.revision}`, "POST")).status).toBe(409);
+  expect(h.deploy).not.toHaveBeenCalled();
+  expect(h.cleanup).toHaveBeenCalledTimes(2);
+  expect((await repos.staticSite.find(owner.orgId))?.revision).toBe(site.revision);
+});
+
+it("reconciles a lost replacement reply only when Pages serves the new snapshot", async () => {
+  const id = await stage();
+  const site = await (await request(`/${id}/new`, "POST")).json() as StaticSite;
+  const replace = () => request(`/${id}/${site.revision}`, "POST");
+  h.deploy.mockRejectedValueOnce(new Error("lost before write"));
+  expect((await replace()).status).toBe(503);
+  expect((await repos.staticSite.find(owner.orgId))?.revision).toBe(site.revision);
+
+  const deploy = h.deploy.getMockImplementation()!;
+  h.deploy.mockImplementationOnce(async (slug, source) => {
+    await deploy(slug, source);
+    throw new Error("lost after write");
+  });
+  const result = await replace();
+  expect(result.status).toBe(200);
+  expect((await result.json() as StaticSite).revision).not.toBe(site.revision);
+  expect(h.create).toHaveBeenCalledOnce();
+  expect(h.cleanup).toHaveBeenCalledTimes(3);
+});
+
+it("retains the reservation on a refused removal and releases it when the Page is gone", async () => {
+  const id = await stage();
+  const site = await (await request(`/${id}/new`, "POST")).json() as StaticSite;
+  const remove = () => request("/" + site.revision, "DELETE");
+  h.remove.mockResolvedValueOnce({ success: false });
+  expect((await remove()).status).toBe(503);
+  expect((await repos.staticSite.find(owner.orgId))?.revision).toBe(site.revision);
+
+  h.get.mockRejectedValueOnce(new OblienError("Absent", 404));
+  expect((await remove()).status).toBe(200);
+  expect(h.remove).toHaveBeenCalledOnce();
+  expect(await repos.staticSite.find(owner.orgId)).toBeUndefined();
+});
+
 it("requires verified ownership and a dedicated exporter with preconfigured API access", async () => {
   const id = await stage();
   await repos.user.update(owner.userId, { emailVerified: false });

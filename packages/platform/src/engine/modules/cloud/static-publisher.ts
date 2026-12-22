@@ -1,5 +1,6 @@
-import { randomUUID } from "node:crypto";
-import { Oblien, OblienError, OblienRuntime, oblienApiBaseUrl } from "@repo/adapters";
+import {
+  CloudPageOwnershipError, createCloudPagePublisher, Oblien, OblienRuntime, oblienApiBaseUrl,
+} from "@repo/adapters";
 import { AppError, SYSTEM } from "@repo/core";
 import { reportCaughtError } from "@repo/core/diagnostics";
 import type { staticSite } from "@repo/db/schema";
@@ -7,7 +8,6 @@ import { env } from "../../config/env";
 import { getOblienClient } from "../../lib/oblien-client";
 
 type Site = typeof staticSite.$inferSelect;
-type Page = Awaited<ReturnType<Oblien["pages"]["get"]>>["page"];
 
 export function staticPublisherConfig() {
   const publisherId = env.OBLIEN_STATIC_PUBLISHER_VM_ID;
@@ -40,6 +40,7 @@ export async function withStaticPublisher<T>(site: Site, action: (publisher: Ret
     const client = new Oblien({ token, baseUrl: oblienApiBaseUrl(env.OBLIEN_API_URL).toString() });
     return await action(staticPublisher(client, site));
   } catch (error) {
+    if (error instanceof CloudPageOwnershipError) throw conflict();
     if (error instanceof AppError) throw error;
     reportCaughtError(error, "platform/static-publisher");
     throw unavailable();
@@ -51,28 +52,14 @@ function staticPublisher(client: Oblien, site: Site) {
   const domain = SYSTEM.DOMAINS.CLOUD_DOMAIN;
   const slug = hostname.split(".")[0]!;
   if (!/^site-[a-f0-9]{20}$/.test(slug) || hostname !== `${slug}.${domain}`) throw conflict();
-  const prefix = `/tmp/openship-sites/${slug}/`;
-
-  function owned(page: Page) {
-    if (page.slug !== slug || page.domain !== domain || page.namespace !== namespace ||
-        page.source_vm_id !== publisherId || page.custom_domain ||
-        !page.exported_path?.startsWith(prefix) ||
-        !/^[a-f0-9-]{36}$/.test(page.exported_path.slice(prefix.length))) throw conflict();
-    return page;
-  }
-
-  async function current() {
-    try {
-      return owned((await client.pages.get(slug)).page);
-    } catch (error) {
-      if (error instanceof OblienError && error.status === 404) return null;
-      throw error;
-    }
-  }
+  const publisher = createCloudPagePublisher(client.pages, {
+    slug, domain, namespace, vmId: publisherId,
+    source: { kind: "snapshot", directory: `/tmp/openship-sites/${slug}` },
+  });
 
   return {
     async publish(archive: { body: Uint8Array; files: number }) {
-      const existing = await current();
+      const existing = await publisher.current();
       if (existing?.status === "disabled" || (!existing && site.publishedAt)) throw conflict();
       const vm = await client.vms.get(publisherId);
       if (vm.id !== publisherId || vm.namespace !== namespace) throw conflict();
@@ -83,25 +70,14 @@ function staticPublisher(client: Oblien, site: Site) {
       const runtime = new OblienRuntime({
         token: access.token, baseUrl: oblienApiBaseUrl(env.OBLIEN_RUNTIME_URL).toString(),
       });
-      const path = prefix + randomUUID();
+      const path = publisher.exportPath();
       try {
         if (!(await runtime.files.mkdir({ path })).success) throw unavailable();
         const upload = await runtime.transfer.upload({ dest: path, body: archive.body });
         if (!upload.success || upload.files_extracted !== archive.files) throw unavailable();
         // Pages snapshots the directory. No shell, package installer, build,
         // route rules or user processes run on the shared exporter.
-        const source = { vm_id: publisherId, path };
-        try {
-          if (existing) await client.pages.deploy(slug, source);
-          else await client.pages.create({ ...source, slug, name: hostname, domain, namespace });
-        } catch (error) {
-          // The write may have succeeded before the connection dropped.
-          reportCaughtError(error, "platform/static-publisher/export");
-        }
-        // Create can omit the namespace. Require the authoritative record to
-        // confirm both ownership and this exact snapshot, even on a retry.
-        const published = await current();
-        if (published?.exported_path !== path || published.status !== "active") throw unavailable();
+        await publisher.publish({ previous: existing, name: hostname, path });
       } finally {
         // An export acknowledgement is authoritative even if temp cleanup fails.
         try {
@@ -113,10 +89,7 @@ function staticPublisher(client: Oblien, site: Site) {
       }
     },
     async remove() {
-      if (await current()) {
-        const removed = await client.pages.delete(slug);
-        if (!removed.success) throw unavailable();
-      }
+      await publisher.remove();
     },
   };
 }

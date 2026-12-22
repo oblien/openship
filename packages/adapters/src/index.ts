@@ -220,6 +220,7 @@ export {
 } from "./infra/vercel-routing";
 export { compileRoutingToOblien, type OblienRoutingContext } from "./runtime/oblien-routing";
 export { CloudInfraProvider } from "./infra/cloud";
+export { CloudPageOwnershipError, createCloudPagePublisher } from "./infra/cloud-page";
 export { NoopInfraProvider } from "./infra/noop";
 export {
   ACME_HTTP01_PORT,

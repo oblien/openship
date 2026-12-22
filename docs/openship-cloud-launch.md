@@ -2,9 +2,15 @@
 
 ## Free static hosting
 
-This Cloud-only path publishes a snapshot to Pages. It does not allocate tenant compute
-or execute project code. Enabling it requires one dedicated operator VM, shared only
-for transferring static files. Leave the two publisher settings unset to keep it off.
+Free folder uploads and managed static builds use the same Pages publisher. It
+checks the namespace, VM, hostname and export path before replacing or removing
+a Page. Managed projects keep their existing route directory and rollback process.
+
+Free uploads use a unique directory per snapshot on a dedicated operator VM. The
+VM only transfers files. Publishing runs no customer code and allocates no tenant
+compute. If a reply is lost, the publisher checks that Pages serves the exact new
+snapshot before reporting success. Leaving the two publisher settings unset disables
+free publication. Managed projects can still publish to Pages.
 
 1. Apply migration `0270_static_site` before updating the API. The free hostname
    quota and organization deletion checks read this table even when publishing is off.
