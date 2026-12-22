@@ -371,7 +371,7 @@
       "remediation": "服务器正在监听，但一个或多个公网端口不可用。请在主机防火墙以及云服务商防火墙/安全组/NSG 中同时允许 TCP 25、465、587 和 993。",
       "reachableHint": "主机正在监听，且可从控制平面访问。",
       "blockedHint": "主机正在监听，但公网连接被拒绝。",
-      "blockedTimeoutHint": "主机正在监听，但公网连接超时——通常是云服务商防火墙导致。",
+      "blockedTimeoutHint": "主机正在监听，但公网连接超时。",
       "notListeningHint": "没有进程监听此端口。",
       "notExposedHint": "仅监听回环地址，远程客户端无法连接。",
       "unknownHint": "无法验证公网可达性。",
