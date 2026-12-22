@@ -18,11 +18,11 @@ export function PlanDetailHeader({
 }) {
   return (
     <header className="mb-6 flex flex-wrap items-start justify-between gap-4">
-      <div>
+      <div className="min-w-0 flex-1 basis-96">
         <h1 className="text-2xl font-medium text-foreground">{title}</h1>
         {description && <p className="mt-1 text-sm text-muted-foreground">{description}</p>}
       </div>
-      <div className="flex items-center gap-2">
+      <div className="flex max-w-full flex-wrap items-center gap-3">
         {actions}
         <BillingSupportLink />
       </div>

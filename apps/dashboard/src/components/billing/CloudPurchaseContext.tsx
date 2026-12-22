@@ -3,6 +3,7 @@
 import { createContext, useCallback, useContext, useId, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useI18n } from "@/components/i18n-provider";
+import { cn } from "@/lib/utils";
 import { Tabs } from "@/components/ui/Tabs";
 
 export type PurchaseMode = "monthly" | "manage" | "email";
@@ -68,7 +69,7 @@ export function CloudPurchaseProvider({
         email: !!navigateProduct,
         intro:
           mode === "email" ? { title: t.emails.cloudClient.plans, description: t.emails.cloudClient.pricingIntro } : mode === "manage"
-            ? { title: t.billing.purchase.manage, description: t.billing.purchase.manageDescription }
+            ? { title: t.billing.purchase.manage, description: t.billing.managementPlans.description }
             : {
                 title: t.billing.onboarding.compareTitle,
                 description: t.billing.workspaces.description,
@@ -112,14 +113,20 @@ export function useCloudPurchase() {
 export function CloudPurchaseTabs({ children }: { children?: ReactNode }) {
   const { t } = useI18n();
   const purchase = useCloudPurchase();
+  const tabControls = purchase.tabs === "header" && purchase.mode !== "monthly";
   return (
     <div className="space-y-4">
       {purchase.tabs === "inline" && (
         <div ref={purchase.setDetailsTarget} hidden={purchase.mode === "manage"} className="empty:hidden" />
       )}
-      <fieldset disabled={purchase.busy} aria-busy={purchase.busy} className="min-w-0">
+      <fieldset disabled={purchase.busy} aria-busy={purchase.busy} className="@container/purchase min-w-0">
         <div
-          className={`flex min-w-0 items-center gap-3 ${purchase.management ? "border-b border-border/50" : "justify-between"} ${children ? "flex-wrap" : ""}`}
+          className={cn(
+            "flex min-w-0 items-center gap-3",
+            purchase.management ? "border-b border-border/50" : "justify-between",
+            children && "flex-wrap",
+            tabControls && "@max-[52rem]/purchase:flex-col @max-[52rem]/purchase:items-stretch @max-[52rem]/purchase:border-b-0",
+          )}
         >
           {purchase.management && <Tabs
             tabs={[
@@ -128,16 +135,22 @@ export function CloudPurchaseTabs({ children }: { children?: ReactNode }) {
               ...(purchase.email ? [{ key: "email" as const, label: t.emails.cloudClient.plans }] : []),
             ]}
             value={purchase.mode}
+            size={purchase.email ? "sm" : "md"}
             onChange={purchase.selectMode}
             idPrefix={purchase.id}
             ariaLabel={t.billing.purchase.mode}
-            className={`flex-1 border-b-0 ${children ? "basis-64" : ""}`}
+            className={cn(
+              "flex-1",
+              children && "basis-64",
+              tabControls ? "@min-[52rem]/purchase:border-b-0" : "border-b-0",
+            )}
           />}
-          {purchase.tabs === "inline" && (
+          {(purchase.tabs === "inline" || tabControls) && (
             <div
               ref={purchase.setControlsTarget}
-              hidden={purchase.mode !== "monthly"}
-              className="max-w-full shrink-0 empty:hidden"
+              className={tabControls
+                ? "flex min-w-0 justify-end empty:hidden @min-[52rem]/purchase:max-w-[60%] @min-[52rem]/purchase:pb-1.5"
+                : "max-w-full shrink-0 empty:hidden"}
             />
           )}
           {children}
@@ -149,16 +162,21 @@ export function CloudPurchaseTabs({ children }: { children?: ReactNode }) {
 
 /** Keep the picker and its form state in one place while sharing the page's purchase header. */
 export function CloudPurchaseHeaderContent({
+  mode,
   details,
   controls,
 }: {
-  details: ReactNode;
+  mode: PurchaseMode;
+  details?: ReactNode;
   controls: ReactNode;
 }) {
-  const purchase = useCloudPurchase();
+  const purchase = useOptionalCloudPurchase();
+  if (!purchase || purchase.tabs === "none") return controls;
+  // Compute stays mounted to preserve drafts while Manage owns the header.
+  if (purchase.mode !== mode) return null;
   return (
     <>
-      {purchase.detailsTarget && createPortal(details, purchase.detailsTarget)}
+      {details && purchase.detailsTarget && createPortal(details, purchase.detailsTarget)}
       {purchase.controlsTarget && createPortal(controls, purchase.controlsTarget)}
     </>
   );

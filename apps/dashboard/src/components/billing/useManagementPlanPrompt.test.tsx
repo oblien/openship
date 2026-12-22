@@ -102,7 +102,7 @@ it("opens checkout on Add and preserves the form with one billing read", async (
   expect(form()).not.toBeNull();
   expect(document.querySelector('a[href="/billing/manage"]')).toBeNull();
   expect(document.body.textContent).toContain("OpenShip Manage");
-  expect(document.body.textContent).not.toContain("Need dedicated hardware?");
+  expect(document.querySelector('a[href^="/billing/plans"]')).toBeNull();
   const openWindow = vi.spyOn(window, "open").mockReturnValue(null);
   h.purchase.mockImplementation(async () => {
     state.pendingCheckout = true;

@@ -986,21 +986,29 @@ check retryable before starting the move.
   Yearly cards display the full annual price per year, with the catalog's free-month savings below;
   checkout charges that full year. Custom totals, breakdowns and extra-resource rates use the
   same selected period. Custom resets its quote
-  on interval changes. Existing subscriptions keep their saved interval; Manage remains
-  monthly. Disable interval changes during checkout and never reuse a quote from another
-  interval. Do not add another product navigation or price calculator.
+  on interval changes. Existing subscriptions keep their saved interval. Manage offers
+  yearly billing when the catalog includes annual rates. Disable interval changes during
+  checkout and never reuse a quote from another interval. Do not add another product
+  navigation or price calculator.
   Keep referral entry in a quiet footer below the plans, using a small label,
   the shared filled input and a secondary Apply button. Do not place a native
   disclosure above the purchase header; keep applied terms and errors in that footer.
-- Manage uses standalone Basic and Priority pricing cards matching Cloud's card spacing,
-  icons and typography. Keep the native radio selection, with a neutral filled action
-  and checkmark inside each card; reserve the primary fill for checkout. Do not wrap the
-  comparison in another large card. Place the introduction above the comparison grid so
-  the right card starts level with the plan cards. Keep shared benefits, server count,
-  monthly total and the full-width checkout button together in that right card, stacking
+- Compute and Mail use the same plan cards. Align the illustration, description, price,
+  action and limits across each row. Use the catalog to determine the popular plan,
+  resource limits, available billing periods and support level. Use the shared currency
+  formatter for Manage, Compute, custom quotes and Mail. Keep legacy allowances on the
+  subscription that purchased them.
+- The Manage page and the purchase tab each own their heading and introduction. Show the
+  picker's introduction only in the Add server dialog. Place the Manage interval beside
+  the product tabs below Support, in the same position as the Mail switch. On the standalone
+  Manage page, keep it beside the heading. Give Basic and Priority their own cards with the
+  server and health check illustrations. Keep native radio selection and the neutral
+  filled action with a checkmark. Reserve the primary fill for checkout.
+  Align both cards with the summary. Group the shared benefits by deployment, monitoring
+  and backups. Put the server count, total and full-width checkout button in the summary, stacking
   it below the plans on narrow containers. Keep the total and checkout action in a sticky
   footer while the details scroll. On mobile, pin that one footer above the safe area and
-  reserve room below the content; short desktop windows use the stacked comparison so the
+  reserve room below the content. Short desktop windows use the stacked comparison so the
   footer remains visible. Keep checkout validation and pending-payment restrictions intact.
   Explain app deployments and image updates,
   health checks and alerts, resource
@@ -1010,8 +1018,10 @@ check retryable before starting the move.
   and Priority covers five. Both use the same checkout recovery and paid subscription
   verification. Keep the selection distinct from the verified paid support level.
   Only show a Basic discount when the account has verified legacy coverage. Use existing theme fills, selected checkmarks and controls, with no new product switch.
-  Show the infrastructure summary once an allowance is active; an unpaid first visit does
-  not need an empty server-usage card. Adapt comparison columns to the available container.
+  Place the Compute link and the dedicated server quote together in a full-width card
+  below the comparison. Omit it inside forms and subscription change dialogs.
+  Show the infrastructure summary once an allowance is active. Omit the empty server usage
+  card on the first visit. Adapt comparison columns to the available container.
 - Return Cloud, Manage and Mail subscribers to the purchased service in the original
   workspace. When checkout starts inside a form, open a separate tab and leave the
   form in place. Desktop offers a fixed link back to the app. Keep credentials and
@@ -1459,8 +1469,11 @@ Use filled inputs without borders and a compact server summary with the next act
 Stack the summary below the form on narrow screens. Show provider credentials only for **Custom SMTP**.
 Keep **Direct delivery** available without linking a Cloud account.
 
-Use three product cards in Billing and on the public pricing pages. Shared mailboxes, dedicated
-mail servers and the Sending API use the compute pricing-card layout and the catalog’s popular tier.
+Use the shared pricing card skeleton while the Mail catalog loads in Billing and mail setup.
+Keep existing offers visible during a refresh. Use a compact switch for Shared mailboxes, Sending API and Dedicated mail server in Billing.
+Place it at the end of the product tabs below Support. On narrow screens, move the switch
+below the tabs and let the labels wrap. Keep the same order as public pricing. Use the selected product’s sending allowance and rate. Show mailbox and
+storage limits for inbox products. Dedicated mailbox capacity depends on the VM.
 Keep the pricing catalog focused on product selection and tier cards. Show the current tier on its card and keep dashboard and billing management actions in the plan detail view.
 Dedicated checkout reviews one monthly total, itemizing the new VM, usable mailbox storage and
 sending allowance. Each dedicated purchase opens an independent service in the same Emails panel.

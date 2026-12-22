@@ -296,7 +296,7 @@ function PlanPicker({
   const showIntroduction = !preserveProject && !(canChooseMode && purchase.tabs === "header");
 
   const controls = (
-    <div className={`flex flex-wrap items-center gap-3 ${preserveProject ? "justify-start" : "justify-end"}`}>
+    <div className={`flex flex-wrap items-center gap-3 ${preserveProject ? "justify-start" : "sm:justify-end"}`}>
       {showRequestedPlan && (
         <Button
           type="button"
@@ -391,7 +391,7 @@ function PlanPicker({
         >
           {canChooseMode && purchase.tabs === "inline" && !purchase.management && <CloudPurchaseTabs />}
           {canChooseMode ? (
-            <CloudPurchaseHeaderContent details={details} controls={controls} />
+            <CloudPurchaseHeaderContent mode="monthly" details={details} controls={controls} />
           ) : (
             details
           )}

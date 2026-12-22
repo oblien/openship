@@ -206,7 +206,7 @@
     "createKey": "Criar chave de API",
     "recipients24h": "Destinatários · últimas 24 h",
     "dailyRemaining": "Cota diária restante",
-    "planRate": "Limite do plano",
+    "planRate": "Taxa de envio",
     "minuteRate": "{amount} destinatários/min",
     "workspaceRate": "Limite do espaço de trabalho",
     "newsletterRate": "Limite de newsletters",
