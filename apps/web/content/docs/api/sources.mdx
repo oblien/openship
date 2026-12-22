@@ -167,21 +167,26 @@ directly to an HTTPS `.opsh.io` address. The folder must have a nonempty `index.
 root and contain only public assets. Each organization gets one site across all Cloud spaces,
 up to 25 MB before compression and 1,000 files. Publishing runs no build or server process.
 
-1. Read `GET /api/projects/folder/site`. Check `available` and show the owner the existing
-   `site.hostname` if there is a site.
-2. Upload the folder using a fresh session without a `projectId`. Use the same owner
-   and organization for the upload and publication.
-3. After the owner confirms publication, send `POST /api/projects/folder/site/:sessionId/new`
-   for the first upload. To replace all files at the same address or retry a reserved site,
-   substitute the current `site.revision` for `new`. The response includes `hostname`,
-   `revision`, `published`, `bytes` and `files`.
-4. To take the site offline and release its address, send
-   `DELETE /api/projects/folder/site/:revision` with the current revision.
+Use the owner's signed-in session for both upload and publication. Scoped tokens
+cannot publish a free site.
 
-If the request times out, read the site again before retrying. On a revision conflict
-(`409 STATIC_SITE_CHANGED`), show the latest state and ask for confirmation again.
-The limit of 10 publication attempts per organization per hour applies to creation and
-replacement. Owners can still check status and remove the site after reaching it.
+1. Read `GET /api/projects/folder/static`. Check `available` and show the owner
+   `project.hostname` if the organization already has a project here.
+2. Upload the complete built folder in a fresh session without a `projectId`. For
+   a replacement, use the existing `project.serverId`. Keep all files that the
+   site needs, including public assets under `data/`, `build/`, `dist/` and `vendor/`.
+3. After the owner confirms publication, send
+   `POST /api/projects/folder/static/:sessionId/:expected`. Use `new` when `project`
+   is null, `project.activeDeploymentId` to replace a live version, or
+   `project.projectId` to retry a reserved project with no active deployment.
+   The response includes `projectId`, `serverId`, `hostname` and `activeDeploymentId`.
+4. To take the site offline and release its address, delete the project with
+   [`DELETE /api/projects/:id`](/docs/api/projects).
+
+If a request times out, read the project again before retrying. On a deployment
+conflict (`409 STATIC_UPLOAD_CHANGED`), show the latest version and ask for confirmation
+again. The limit of 10 publication attempts per organization per hour applies to
+creation and replacement. Owners can still check status and remove the project.
 
 ## Operations
 

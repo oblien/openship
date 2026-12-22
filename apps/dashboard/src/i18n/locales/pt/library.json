@@ -93,7 +93,7 @@
       "publishing": "Publicando site…",
       "tooLarge": "Sites gratuitos podem ter até 25 MB. Escolha uma pasta menor ou continue com a implantação.",
       "tooMany": "Sites gratuitos podem ter até 1.000 arquivos. Escolha uma pasta menor ou continue com a implantação.",
-      "unsupported": "Para hospedagem gratuita, selecione a pasta compilada com index.html e apenas arquivos públicos."
+      "unsupported": "A hospedagem gratuita não aceita este caminho. Selecione a pasta do site pronto para publicar."
     },
     "emptyFolder": "Essa pasta parece vazia (ou tudo foi ignorado). Escolha uma pasta de projeto.",
     "uploadError": "Falha ao enviar a pasta",

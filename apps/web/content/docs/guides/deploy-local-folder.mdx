@@ -88,8 +88,9 @@ When free hosting is enabled on OpenShip Cloud, a verified account owner can pub
 one static site across all Cloud spaces. You get an HTTPS address ending in `.opsh.io`.
 No payment card or compute plan is required.
 
-1. Choose the folder that contains `index.html` and the files a browser needs. For a Vite app,
-   run `npm run build` locally and select the resulting `dist` folder itself.
+1. Choose the folder that contains `index.html` and the files a browser needs.
+   For Vite, run `npm run build` locally and select `dist`. For a Next.js app
+   configured with `output: 'export'`, run `next build` and select `out`.
 2. Check the file count. The limit is 1,000 files and 25 MB before compression.
    Remove private files first. Anyone with the URL can read the published files.
 3. Select **Publish for free**. OpenShip creates a project and shows its HTTPS address.
@@ -100,10 +101,16 @@ Each upload creates a deployment and keeps the same URL. A failed upload leaves
 your previous deployment live. To take the site offline and release its address,
 delete the project from its settings.
 
-Free hosting serves HTML, styles, browser scripts, images, fonts and other public assets.
-It cannot run a build command, API or server. If your folder contains source files,
-a package manifest or server configuration, choose your built output instead.
-For a server app or a custom deployment, use **Deployment wizard** or **Upload and scan**.
+Free hosting serves the whole selected site, including public assets inside
+`data/`, `vendor/`, `dist/` and `build/`. Keep the generated Next.js route files
+alongside the exported pages so links work after the first page loads.
+
+If OpenShip finds an unsupported path, it shows you which path blocked publication.
+Check that you selected the built output. Keep secrets, source maps, package manifests
+and unrelated text or JSON files outside that folder. For apps that need a build,
+API or server, use **Deployment wizard** or **Upload and scan**.
+
+### Upload a source project
 
 <Steps>
 
@@ -112,7 +119,7 @@ For a server app or a custom deployment, use **Deployment wizard** or **Upload a
 ### Choose your project folder
 
 Drag one folder onto the drop zone or click to browse. Check the folder name and file count.
-OpenShip skips `node_modules`, `.git`, and build output when it prepares the upload.
+For a source upload, OpenShip skips dependencies, Git metadata and build output.
 
 </Step>
 

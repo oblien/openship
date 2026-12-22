@@ -1,14 +1,14 @@
 "use client";
 
-import { staticSiteIssue, type StaticUploadStatus } from "@repo/core";
+import type { StaticUploadStatus } from "@repo/core";
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { Icon as UiIcon } from "@repo/ui/icons";
 import { FeatureIllustration } from "@repo/ui/illustrations";
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
 import { usePlatform } from "@/context/PlatformContext";
 import { ServerSelectorView, useServerSelection, type ServerOption } from "@/components/shared/ServerSelector";
-import { buildFolderTarGz, collectDroppedFolder, collectFolderFiles, type FolderFile } from "@/utils/tarGz";
+import { buildFolderTarGz, collectDroppedFolder, collectFolderFiles, type FolderSelection } from "@/utils/tarGz";
 import { encodeUploadSlug } from "@/utils/repoSlug";
 import {
   getActiveOrganizationId, getApiErrorMessage, getApiRequestScopeVersion, subscribeActiveOrganization,
@@ -19,8 +19,7 @@ import { useCloudDeployPricing } from "@/hooks/useCloudDeployPricing";
 
 type Phase = "idle" | "reading" | "packing" | "uploading" | "publishing";
 
-interface Picked {
-  files: FolderFile[];
+interface Picked extends FolderSelection {
   name: string;
 }
 
@@ -41,11 +40,11 @@ export function FolderUpload() {
   const [dragging, setDragging] = useState(false);
   const busy = phase !== "idle";
   const project = status?.project;
-  const issue = useMemo(() => {
-    if (!picked?.files.some(({ path }) => path === "index.html")) return "missingIndex";
-    return staticSiteIssue(picked.files.map(({ path, file }) => ({ path, size: file.size })));
-  }, [picked]);
-  const canPublish = status?.available && picked && !issue;
+  // The availability request can finish after the user picks a folder.
+  const checkSite = !selfHosted && status?.available !== false;
+  const site = status?.available ? picked?.site : undefined;
+  const issue = status?.available ? picked?.issue : undefined;
+  const canPublish = !!site;
   // A replacement already has a Cloud Space, even on accounts with multiple destinations.
   const boundServerId = canPublish ? project?.serverId : undefined;
   const destination = useServerSelection({
@@ -82,15 +81,19 @@ export function FolderUpload() {
   const showCloudPricing = useCloudDeployPricing(server?.raw.managed?.id);
   const canUpload = !busy && (selfHosted || destination.ready);
 
-  function selectFolder(name: string, files: FolderFile[]) {
+  function fileCount(count: number) {
+    return interpolate(count === 1 ? copy.filesSingular : copy.filesPlural, { count: String(count) });
+  }
+
+  function selectFolder(name: string, selection: FolderSelection) {
     setConfirm(null);
-    setError(files.length ? "" : copy.emptyFolder);
-    if (files.length) setPicked({ name, files });
+    setError(selection.source.length ? "" : copy.emptyFolder);
+    if (selection.source.length) setPicked({ name, ...selection });
   }
 
   function browse(files: FileList) {
     const root = files[0]?.webkitRelativePath?.split("/")[0];
-    selectFolder(root || "app", collectFolderFiles(files));
+    selectFolder(root || "app", collectFolderFiles(files, checkSite));
   }
 
   async function handleDrop(event: React.DragEvent) {
@@ -109,8 +112,8 @@ export function FolderUpload() {
     setPhase("reading");
     const current = captureScope();
     try {
-      const files = await collectDroppedFolder(entry as FileSystemDirectoryEntry);
-      if (current()) selectFolder(entry.name, files);
+      const selection = await collectDroppedFolder(entry as FileSystemDirectoryEntry, checkSite);
+      if (current()) selectFolder(entry.name, selection);
     } catch (err) {
       observeCaughtError(err, "dashboard/app/(dashboard)/library/components/FolderUpload");
       if (current()) setError(copy.readError);
@@ -120,7 +123,8 @@ export function FolderUpload() {
   }
 
   async function handleUpload(publish: boolean) {
-    if (!picked || !canUpload || (publish && !canPublish)) return;
+    const files = publish ? site : picked?.source;
+    if (!picked || !canUpload || !files) return;
     if (publish && project && confirm !== "replace") {
       setConfirm("replace");
       return;
@@ -129,7 +133,7 @@ export function FolderUpload() {
     setError("");
     try {
       setPhase("packing");
-      const blob = await buildFolderTarGz(picked.files);
+      const blob = await buildFolderTarGz(files);
       if (!current()) return;
       setPhase("uploading");
       const serverId = boundServerId ?? server?.id;
@@ -229,13 +233,20 @@ export function FolderUpload() {
         </>
       ) : (
         <div className="space-y-5 rounded-2xl bg-card p-5">
-          <div className="flex items-center gap-3">
+          <div className="flex items-start gap-3">
             <FeatureIllustration name="local-folder-deploys" className="illustration-color h-auto w-12 shrink-0" />
-            <div className="min-w-0 flex-1">
+            <div className="min-w-0 flex-1 pt-1">
               <p className="truncate text-sm font-medium text-foreground">{picked.name}</p>
-              <p className="text-xs text-muted-foreground">
-                {interpolate(picked.files.length === 1 ? copy.filesSingular : copy.filesPlural, { count: String(picked.files.length) })}
-              </p>
+              {site ? (
+                <details className="text-xs text-muted-foreground">
+                  <summary className="w-fit cursor-pointer hover:text-foreground">{fileCount(site.length)}</summary>
+                  <ul dir="ltr" className="mt-2 max-h-36 space-y-1 overflow-y-auto break-all rounded-lg bg-muted p-3 font-mono">
+                    {site.map(({ path }) => <li key={path}>{path}</li>)}
+                  </ul>
+                </details>
+              ) : (
+                <p className="text-xs text-muted-foreground">{fileCount(picked.source.length)}</p>
+              )}
             </div>
             <button
               type="button"
@@ -251,17 +262,21 @@ export function FolderUpload() {
             <ServerSelectorView selection={destination} label={t.billing.workspaces.destination} />
           )}
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <p className="min-w-[12rem] flex-1 text-xs leading-relaxed text-muted-foreground">
+            <div className="min-w-0 basis-full text-xs leading-relaxed text-muted-foreground sm:min-w-48 sm:flex-1">
               {canPublish
                 ? confirm === "replace" ? hosting.confirmReplace : hosting.public
-                : status?.available && issue && issue !== "missingIndex" ? hosting[issue] : copy.uploadSubtitle}
-            </p>
+                : issue && issue.kind !== "missingIndex" ? hosting[issue.kind] : copy.uploadSubtitle}
+              {issue?.kind === "unsupported" && (
+                <code dir="ltr" className="mt-1 block break-all text-foreground">{issue.path}</code>
+              )}
+            </div>
             <div className="flex flex-wrap items-center gap-2">
               {confirm === "replace" ? (
                 <button type="button" disabled={busy} className={secondary} onClick={() => setConfirm(null)}>{t.actions.cancel}</button>
               ) : (
                 <button type="button" onClick={() => handleUpload(false)} disabled={!canUpload} className={canPublish ? secondary : primary}>
                   {canPublish ? hosting.advanced : copy.continue}
+                  {site && site.length !== picked.source.length && ` · ${fileCount(picked.source.length)}`}
                 </button>
               )}
               {canPublish && (

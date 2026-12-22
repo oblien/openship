@@ -78,6 +78,53 @@ async function select(...paths: string[]) {
 }
 
 describe("FolderUpload", () => {
+  it("publishes the complete site even when hosting availability resolves after selection", async () => {
+    let ready!: (status: { available: boolean; project: null }) => void;
+    mock.staticUpload.mockReturnValueOnce(new Promise(resolve => { ready = resolve; }));
+    mock.deployStatic.mockResolvedValueOnce({ projectId: "proj", hostname: "sample.opsh.io", activeDeploymentId: "v1", serverId: "free" });
+    await act(async () => root.render(<FolderUpload />));
+    const files = ["index.html", "data/chart.js", "assets/vendor/theme.css", "dist/main.js", "build/base.css"];
+    await select(...files);
+    expect(button("Publish for free")).toBeUndefined();
+    await act(async () => ready({ available: true, project: null }));
+    const summary = host.querySelector("summary")!;
+    expect(summary.textContent).toBe("5 files");
+    await act(async () => summary.click());
+    expect(Array.from(host.querySelectorAll("details li"), item => item.textContent)).toEqual(files);
+    expect(mock.pack).not.toHaveBeenCalled();
+    await act(async () => button("Publish for free").click());
+    expect(mock.pack).toHaveBeenCalledWith(files.map(path => expect.objectContaining({ path })));
+  });
+
+  it.each([true, false])("keeps the source archive unchanged when selfHosted is %s", async selfHosted => {
+    mock.selfHosted = selfHosted;
+    mock.staticUpload.mockResolvedValue({ available: true, project: null });
+    await act(async () => root.render(<FolderUpload />));
+    await select("index.html", "assets/app.js", "data/chart.js", "assets/vendor/theme.css");
+    if (selfHosted) {
+      expect(mock.staticUpload).not.toHaveBeenCalled();
+      expect(button("Publish for free")).toBeUndefined();
+    }
+    await act(async () => button(selfHosted ? "Upload and scan" : "Deployment wizard").click());
+    expect(mock.pack).toHaveBeenCalledWith([
+      expect.objectContaining({ path: "index.html" }), expect.objectContaining({ path: "assets/app.js" }),
+    ]);
+    expect(mock.deployStatic).not.toHaveBeenCalled();
+    expect(mock.push).toHaveBeenCalledWith(`/deploy/${encodeUploadSlug(session.sessionId)}`);
+  });
+
+  it.each(["data/backup.db", "assets/vendor/private.json", "secrets.txt", "dist/.env"])(
+    "names the file preventing publication and keeps upload and scan available for %s", async path => {
+      mock.staticUpload.mockResolvedValue({ available: true, project: null });
+      await act(async () => root.render(<FolderUpload />));
+      await select("index.html", path);
+      expect(host.textContent).toContain(path);
+      expect(button("Publish for free")).toBeUndefined();
+      expect(button("Upload and scan")).toBeTruthy();
+      expect(mock.createSession).not.toHaveBeenCalled();
+    },
+  );
+
   it("publishes, confirms replacement and opens the project without checkout or a build", async () => {
     mock.staticUpload.mockResolvedValue({ available: true, project: null });
     const site = { projectId: "proj_1", serverId: "free", activeDeploymentId: "v1", hostname: "site-preview.opsh.io" };

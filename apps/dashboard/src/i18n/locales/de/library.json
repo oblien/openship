@@ -93,7 +93,7 @@
       "publishing": "Website wird veröffentlicht…",
       "tooLarge": "Kostenlose Websites dürfen bis zu 25 MB groß sein. Wähle einen kleineren Ordner oder fahre mit der Bereitstellung fort.",
       "tooMany": "Kostenlose Websites dürfen bis zu 1.000 Dateien enthalten. Wähle einen kleineren Ordner oder fahre mit der Bereitstellung fort.",
-      "unsupported": "Wähle für kostenloses Hosting den fertigen Ordner mit index.html und ausschließlich öffentlichen Dateien."
+      "unsupported": "Dieser Pfad ist beim kostenlosen Hosting nicht zulässig. Wähle den fertigen Website-Ordner."
     },
     "emptyFolder": "Dieser Ordner scheint leer zu sein (oder alles wurde ignoriert). Wähle einen Projektordner.",
     "uploadError": "Ordner konnte nicht hochgeladen werden",

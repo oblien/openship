@@ -84,7 +84,7 @@
       "publishing": "Site yayımlanıyor…",
       "tooLarge": "Ücretsiz siteler en fazla 25 MB olabilir. Daha küçük bir klasör seçin veya dağıtıma devam edin.",
       "tooMany": "Ücretsiz siteler en fazla 1.000 dosya içerebilir. Daha küçük bir klasör seçin veya dağıtıma devam edin.",
-      "unsupported": "Ücretsiz barındırma için yalnızca index.html ve herkese açık dosyalar içeren derlenmiş klasörü seçin."
+      "unsupported": "Ücretsiz barındırmada bu yol yayımlanamaz. Sitenizin yayına hazır klasörünü seçin."
     },
     "emptyFolder": "Bu klasör boş görünüyor (veya her şey yoksayıldı). Bir proje klasörü seçin.",
     "uploadError": "Klasör yüklenemedi",

@@ -235,6 +235,46 @@ it("rejects cross-account, project-bound and expired sessions", async () => {
   expect(h.token).not.toHaveBeenCalled();
 });
 
+it("publishes every Next route payload and public asset, including source-excluded paths", async () => {
+  const files = {
+    "index.html": "<script src='/data/chart.js'></script>",
+    "data/chart.js": "renderChart()",
+    "assets/vendor/theme.css": "main { color: navy }",
+    "dist/main.js": "boot()",
+    "build/app.css": "p { margin: 0 }",
+    "index.txt": "navigation payload",
+    "__next._tree.txt": "segment tree",
+    "guide/start.html": "<h1>Start</h1>",
+    "guide/start.txt": "start route",
+    "guide/start/__next._full.txt": "start segment",
+    "_next/static/demo/_buildManifest.js": "self.__BUILD_MANIFEST = {}",
+    "_next/data/demo/index.json": "{}",
+  };
+  const id = await stage(files);
+  const count = Object.keys(files).length;
+  h.upload.mockResolvedValueOnce({ success: true, files_extracted: count });
+  const published = await request(`/${id}/new`, "POST");
+  expect(published.status, await published.clone().text()).toBe(200);
+  const tar = gunzipSync(h.upload.mock.calls[0]![0].body).toString();
+  for (const path of Object.keys(files)) expect(tar).toContain(path);
+  const result = await published.json() as StaticUploadProject;
+  expect((await repos.deployment.findById(result.activeDeploymentId!))?.meta)
+    .toMatchObject({ pagesPublication: { files: count } });
+});
+
+it("rejects unrelated text and JSON in a Next export before reserving a project", async () => {
+  for (const path of ["data/backup.txt", "settings.json", "_next/data/wrong/index.json", "admin/__next._tree.txt"]) {
+    const id = await stage({
+      "index.html": "ok", "index.txt": "route", "_next/static/demo/_buildManifest.js": "manifest", [path]: "private",
+    });
+    const response = await request(`/${id}/new`, "POST");
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ code: "STATIC_SITE_INVALID", error: expect.stringContaining(path) });
+  }
+  expect(await repos.project.findStaticUpload(owner.orgId)).toBeUndefined();
+  expect(h.upload).not.toHaveBeenCalled();
+});
+
 it("refuses source trees, hidden files and oversize content before talking to Pages", async () => {
   for (const file of ["package.json", "server.js", "vite.config.js", "server.php", ".env", "src/.secret.js"]) {
     const id = await stage({ "index.html": "ok", [file]: "private" });

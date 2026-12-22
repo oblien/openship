@@ -4,8 +4,10 @@ import { buffer } from "node:stream/consumers";
 import { create } from "tar";
 import { AppError, isPublicAssetPath, STATIC_SITE_MAX_FILES, staticSiteIssue } from "@repo/core";
 
-const invalid = () => new AppError(
-  "Choose a built site with index.html at the root and only public browser assets.",
+const invalid = (path?: string) => new AppError(
+  path && isPublicAssetPath(path)
+    ? `Free hosting cannot publish "${path}". Choose a folder containing only public site files.`
+    : "Choose a built site with index.html at the root and only public browser assets.",
   400, "STATIC_SITE_INVALID",
 );
 
@@ -21,9 +23,9 @@ export async function staticArchive(root: string) {
         await walk(path + "/");
         continue;
       }
-      if (!entry.isFile()) throw invalid();
+      if (!entry.isFile()) throw invalid(path);
       const stat = await lstat(join(root, path));
-      if (!stat.isFile() || stat.nlink !== 1) throw invalid();
+      if (!stat.isFile() || stat.nlink !== 1) throw invalid(path);
       entries.push({ path, size: stat.size });
       if (entries.length > STATIC_SITE_MAX_FILES)
         throw new AppError("Static sites can contain up to 1,000 files.", 413, "STATIC_SITE_FILE_LIMIT");
@@ -31,8 +33,8 @@ export async function staticArchive(root: string) {
   }
   await walk("");
   const issue = staticSiteIssue(entries);
-  if (issue === "tooLarge") throw new AppError("Static sites can be up to 25 MB.", 413, "STATIC_SITE_SIZE_LIMIT");
-  if (issue) throw invalid();
+  if (issue?.kind === "tooLarge") throw new AppError("Static sites can be up to 25 MB.", 413, "STATIC_SITE_SIZE_LIMIT");
+  if (issue) throw invalid(issue.kind === "unsupported" ? issue.path : undefined);
 
   const body = await buffer(create({
     cwd: root, gzip: true, portable: true, strict: true, follow: false, noDirRecurse: true,

@@ -93,7 +93,7 @@
       "publishing": "Publicando sitio…",
       "tooLarge": "El límite gratuito es de 25 MB. Elige una carpeta más pequeña o continúa con el despliegue.",
       "tooMany": "El límite gratuito es de 1000 archivos. Elige una carpeta más pequeña o continúa con el despliegue.",
-      "unsupported": "Para el alojamiento gratuito, elige la carpeta compilada con index.html y solo archivos públicos."
+      "unsupported": "El alojamiento gratuito no admite esta ruta. Selecciona la carpeta del sitio listo para publicar."
     },
     "emptyFolder": "Esa carpeta parece vacía (o todo quedó ignorado). Elige una carpeta de proyecto.",
     "uploadError": "No se pudo subir la carpeta",

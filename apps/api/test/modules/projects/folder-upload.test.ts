@@ -166,14 +166,17 @@ describe.each([false, true])("authenticated folder upload over HTTP (Cloud: %s)"
     expect(await response.json()).toMatchObject({ name: name ?? "app" });
   });
 
-  it("stages JSON source files without Git and scans the same uploaded bytes", async () => {
+  it("scans staged source files without applying the free publisher's file policy", async () => {
     const response = await fetch(`${origin}/api/projects/folder/files`, {
       method: "POST",
       headers: { ...owner.auth, "Content-Type": "application/json" },
       body: JSON.stringify({
         ...(cloudMode ? { serverId: managedServerId } : {}),
         name: "generated-site",
-        files: { "index.html": "<h1>مرحبا</h1>", "assets/style.css": "body { margin: 0 }" },
+        files: {
+          "index.html": "<h1>مرحبا</h1>", "assets/style.css": "body { margin: 0 }",
+          "assets/labels.json": "{}", "notes.txt": "for the build",
+        },
       }),
     });
     expect(response.status, await response.clone().text()).toBe(200);
@@ -184,6 +187,8 @@ describe.each([false, true])("authenticated folder upload over HTTP (Cloud: %s)"
     expect(session.serverId).toBe(cloudMode ? managedServerId : undefined);
     expect(await readFile(join(session.stagingDir!, "index.html"), "utf8")).toBe("<h1>مرحبا</h1>");
     expect(await readFile(join(session.stagingDir!, "assets/style.css"), "utf8")).toBe("body { margin: 0 }");
+    expect(await readFile(join(session.stagingDir!, "assets/labels.json"), "utf8")).toBe("{}");
+    expect(await readFile(join(session.stagingDir!, "notes.txt"), "utf8")).toBe("for the build");
     const scan = await fetch(`${origin}/api/projects/folder/scan/${target.sessionId}`, {
       method: "POST", headers: { ...owner.auth, "Content-Type": "application/json" }, body: "{}",
     });

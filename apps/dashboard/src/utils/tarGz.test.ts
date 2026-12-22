@@ -18,7 +18,8 @@ function folderFile(path: string, body: string): File {
 }
 
 async function buildTar(paths: string[]): Promise<Buffer> {
-  const blob = await buildFolderTarGz(collectFolderFiles(paths.map((p) => folderFile(p, `content of ${p}`))));
+  const { source } = collectFolderFiles(paths.map((p) => folderFile(p, `content of ${p}`)));
+  const blob = await buildFolderTarGz(source);
   return gunzipSync(Buffer.from(await blob.arrayBuffer()));
 }
 
@@ -36,20 +37,22 @@ function paxRecords(body: Buffer): { declared: number; actual: number }[] {
   return out;
 }
 
+function file(name: string) {
+  return { name, isFile: true, file: (read: (file: File) => void) => read(new File([name], name)) };
+}
+
+function directory(name: string, ...batches: unknown[][]) {
+  return {
+    name,
+    isDirectory: true,
+    createReader: () => ({
+      readEntries: (read: (entries: unknown[]) => void) => read(batches.shift() ?? []),
+    }),
+  } as unknown as FileSystemDirectoryEntry;
+}
+
 describe("folder collection", () => {
   it("preserves the same paths for the picker and multi-batch directory drops", async () => {
-    function file(name: string) {
-      return { name, isFile: true, file: (read: (file: File) => void) => read(new File([""], name)) };
-    }
-    function directory(name: string, ...batches: unknown[][]) {
-      return {
-        name,
-        isDirectory: true,
-        createReader: () => ({
-          readEntries: (read: (entries: unknown[]) => void) => read(batches.shift() ?? []),
-        }),
-      } as unknown as FileSystemDirectoryEntry;
-    }
     const dropped = await collectDroppedFolder(directory("myapp",
       [file("package.json"), directory("dist", [file("bundle.js")])],
       [directory("src", [directory("node_modules", [file("pkg.js")]), directory("data", [file("info.json")])])],
@@ -58,10 +61,48 @@ describe("folder collection", () => {
       "package.json", "dist/bundle.js", "src/node_modules/pkg.js", "src/data/info.json",
     ].map((path) => folderFile(path, "")));
     const expected = ["package.json", "src/data/info.json"];
-    expect(dropped.map(({ path }) => path)).toEqual(expected);
-    expect(picked.map(({ path }) => path)).toEqual(expected);
-    const archive = gunzipSync(Buffer.from(await (await buildFolderTarGz(dropped)).arrayBuffer()));
+    expect(dropped.source.map(({ path }) => path)).toEqual(expected);
+    expect(picked.source.map(({ path }) => path)).toEqual(expected);
+    const archive = gunzipSync(Buffer.from(await (await buildFolderTarGz(dropped.source)).arrayBuffer()));
     expect(archive.toString()).toContain("src/data/info.json");
+  });
+
+  it("packs all public assets from either picker without changing the source archive", async () => {
+    const paths = ["index.html", "data/chart.js", "assets/vendor/theme.css", "build/base.css", "dist/main.js"];
+    const picked = collectFolderFiles(paths.map(path => folderFile(path, path)), true);
+    const dropped = await collectDroppedFolder(directory("site",
+      [file("index.html"), directory("data", [file("chart.js")])],
+      [directory("assets", [directory("vendor", [file("theme.css")])])],
+      [directory("build", [file("base.css")]), directory("dist", [file("main.js")])],
+    ), true);
+    for (const selection of [picked, dropped]) {
+      expect(selection.source.map(f => f.path)).toEqual(["index.html"]);
+      expect(selection.site?.map(f => f.path)).toEqual(paths);
+      const archive = await buildFolderTarGz(selection.site!);
+      const tar = gunzipSync(Buffer.from(await archive.arrayBuffer())).toString();
+      for (const path of paths) expect(tar).toContain(path);
+    }
+  });
+
+  it("prunes hidden and dependency directories without offering a partial publication", async () => {
+    for (const name of ["node_modules", ".git", ".next"]) {
+      const forbidden = { name, isDirectory: true, createReader() { throw new Error("must not descend"); } };
+      const dropped = await collectDroppedFolder(directory("site", [forbidden, file("index.html")]), true);
+      expect(dropped.issue).toEqual({ kind: "unsupported", path: name });
+      expect(dropped.site).toBeUndefined();
+      expect(dropped.source.map(f => f.path)).toEqual(["index.html"]);
+      const picked = collectFolderFiles([folderFile("index.html", "home"), folderFile(name + "/a.js", "")], true);
+      expect(picked.issue).toEqual({ kind: "unsupported", path: name + "/a.js" });
+      expect(picked.site).toBeUndefined();
+    }
+  });
+
+  it("counts assets in source-excluded directories against the site limits", () => {
+    const items = Array.from({ length: 1000 }, (_, i) => folderFile(`data/${i}.js`, "x"));
+    const picked = collectFolderFiles([...items, folderFile("index.html", "ok")], true);
+    expect(picked.issue).toEqual({ kind: "tooMany" });
+    expect(picked.site).toBeUndefined();
+    expect(picked.source).toHaveLength(1);
   });
 });
 

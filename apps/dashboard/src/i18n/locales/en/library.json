@@ -93,7 +93,7 @@
       "publishing": "Publishing site…",
       "tooLarge": "Free sites can be up to 25 MB. Choose a smaller folder or continue to deployment.",
       "tooMany": "Free sites can have up to 1,000 files. Choose a smaller folder or continue to deployment.",
-      "unsupported": "For free hosting, select the built folder with index.html and public assets only."
+      "unsupported": "Free hosting can’t publish this path. Choose the folder with your finished site."
     },
     "emptyFolder": "That folder looks empty (or everything was ignored). Pick a project folder.",
     "uploadError": "Failed to upload folder",

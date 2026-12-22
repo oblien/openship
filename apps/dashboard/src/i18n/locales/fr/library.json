@@ -93,7 +93,7 @@
       "publishing": "Publication du site…",
       "tooLarge": "Les sites gratuits sont limités à 25 Mo. Choisissez un dossier plus petit ou poursuivez le déploiement.",
       "tooMany": "Les sites gratuits sont limités à 1 000 fichiers. Choisissez un dossier plus petit ou poursuivez le déploiement.",
-      "unsupported": "Pour un hébergement gratuit, choisissez le dossier prêt à publier avec index.html et les fichiers publics uniquement."
+      "unsupported": "Ce chemin est incompatible avec l’hébergement gratuit. Choisissez le dossier du site prêt à publier."
     },
     "emptyFolder": "Ce dossier semble vide (ou tout a été ignoré). Choisissez un dossier de projet.",
     "uploadError": "Échec de l'envoi du dossier",
