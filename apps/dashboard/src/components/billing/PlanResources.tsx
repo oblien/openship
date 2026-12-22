@@ -24,8 +24,11 @@ export function PlanCapacity({ plan, workspaceScoped = false, compact = false }:
 export function PlanResources({ plan, compact = false, workspaceScoped = false }: { plan: ApiPlan; compact?: boolean; workspaceScoped?: boolean }) {
   const { t, locale } = useI18n();
   const copy = t.billing.resourcesGuide;
-  if (plan.id === "free")
-    return <p className="text-xs leading-relaxed text-muted-foreground">{copy.setupHint}</p>;
+  const feature = (key: string) => plan.features[plan.featureKeys?.indexOf(key) ?? -1];
+  if (plan.id === "free") {
+    const included = plan.limits.maxProjects === 0 ? undefined : feature("staticOnly");
+    return <p className="text-xs leading-relaxed text-muted-foreground">{included ?? copy.setupHint}</p>;
+  }
   const buildMinutes = plan.limits.buildMinutesPerMonth;
   const facts = [
     ...(plan.limits.maxProjects != null ? [{ label: copy.projects, value: formatBillingNumber(plan.limits.maxProjects, locale) }] : []),
@@ -45,8 +48,7 @@ export function PlanResources({ plan, compact = false, workspaceScoped = false }
     }] : []),
   ];
   // Use the offer's localized support feature, not a guessed benefit for its tier name.
-  const supportIndex = plan.featureKeys?.indexOf(`${plan.support}Support`) ?? -1;
-  const support = supportIndex >= 0 ? plan.features[supportIndex] : undefined;
+  const support = feature(`${plan.support}Support`);
 
   if (compact) return <PlanCapacity plan={plan} />;
 
