@@ -63,6 +63,10 @@ export const SELF_HOSTED_SUMMARY = {
 
 export const SELF_HOSTED_PICKS = [
   {
+    tool: "OpenShip",
+    text: "You want apps, databases, k3s or Swarm clusters and domain mail in one project dashboard. AI agents (Claude Code, Cursor, Codex) can deploy and roll back through the built-in MCP server with scoped tokens. Run it on your own servers, keep the control plane private on your laptop with Desktop, or use managed OpenShip Cloud with the server included from $12/month.",
+  },
+  {
     tool: "Coolify",
     text: "You want the largest community (68k GitHub stars), 360+ one-click services, previews from GitHub, GitLab, Bitbucket and Gitea, and per-resource member access with an audit log.",
   },
@@ -81,10 +85,6 @@ export const SELF_HOSTED_PICKS = [
   {
     tool: "Kamal",
     text: "You want zero-downtime deploys from your laptop or CI to one or many servers, with no dashboard or control plane on them.",
-  },
-  {
-    tool: "OpenShip",
-    text: "You want apps, databases, k3s or Swarm clusters and domain mail in one project dashboard. AI agents (Claude Code, Cursor, Codex) can deploy and roll back through the built-in MCP server with scoped tokens. Run it on your own servers, keep the control plane private on your laptop with Desktop, or use managed OpenShip Cloud with the server included from $12/month.",
   },
 ] as const;
 
