@@ -408,7 +408,8 @@
     "usageNote": "À propos de l’utilisation.",
     "planUsageNote": "Les builds et les apps en cours partagent un quota. Sa durée dépend des ressources utilisées. Les apps sont suspendues à épuisement ; ajoutez du crédit d’utilisation pour continuer.",
     "poolNote": "Le processeur, la RAM et le stockage sont partagés entre les espaces, y compris ceux arrêtés et les modifications en attente.",
-    "creditAllowances": "Crédits inclus par cycle de facturation"
+    "creditAllowances": "Crédits inclus par cycle de facturation",
+    "freeSubdomains": "Sous-domaines {suffix} gratuits"
   },
   "onboarding": {
     "workspaceDescription": "Choisissez une offre pour compiler et exécuter vos applications.",
@@ -438,7 +439,7 @@
     "paymentDescription": "Les informations de paiement et les factures seront disponibles après votre premier achat.",
     "topupsTitle": "Commencez avec un forfait Cloud",
     "topupsDescription": "Votre offre inclut de l’utilisation pour les builds et les apps. Ajoutez-en une fois l’abonnement actif.",
-    "compareTitle": "Trouvez le bon forfait",
+    "compareTitle": "Offres de calcul",
     "compareDescription": "Comparez projets, services, temps de build, processeur et mémoire disponibles pour chaque app.",
     "savedProjects": "Projets enregistrés dans cet espace de travail : {count}. Abonnez-vous pour en ajouter."
   },
@@ -733,7 +734,7 @@
     "manage": "Gérer votre serveur",
     "manageDescription": "Connectez vos serveurs pour gérer les déploiements, domaines, la surveillance et les sauvegardes.",
     "mode": "Mode de facturation",
-    "monthly": "Offres Cloud"
+    "monthly": "Calcul"
   },
   "compute": {
     "title": "Couverture mensuelle",
@@ -826,9 +827,9 @@
     "priority": "Priorité",
     "email": "Support par e-mail",
     "prioritySupport": "Support prioritaire",
-    "description": "Déployez et mettez à jour vos applications, surveillez leur état et sauvegardez vos données. Vos serveurs, gérés depuis OpenShip.",
-    "basicDescription": "Pour les applications du quotidien et les projets personnels.",
-    "priorityDescription": "Pour les applications en production qui nécessitent un support prioritaire.",
+    "description": "Déployez et surveillez vos applications sur votre VPS ou une machine virtuelle AWS, Azure ou Google Cloud.",
+    "basicDescription": "Déployez vos projets personnels depuis Git et obtenez de l’aide par e-mail pour la configuration.",
+    "priorityDescription": "Bénéficiez d’une assistance prioritaire si un déploiement échoue ou si un service tombe en panne en production.",
     "serversIncluded": "{count} serveurs connectés",
     "serverCount": "Serveurs",
     "extraServers": "{included} inclus · {price}/mois par serveur supplémentaire",
@@ -843,13 +844,25 @@
     "cloudBasic": "Inclus avec Cloud",
     "perMonth": "/mois",
     "features": {
-      "updates": "Déploiements et mises à jour des images",
-      "health": "Contrôles de santé et alertes",
-      "monitoring": "Surveillance du processeur, de la mémoire et du stockage",
-      "domains": "Domaines et HTTPS automatique",
-      "backups": "Sauvegardes planifiées et restauration",
-      "automation": "Accès par API, SDK et CLI"
-    }
+      "deployments": {
+        "title": "Déploiements et HTTPS",
+        "description": "Déployez depuis Git ou une image Docker. OpenShip active HTTPS sur vos domaines."
+      },
+      "monitoring": {
+        "title": "Surveillance et alertes",
+        "description": "Suivez le processeur, la mémoire et le disque. Recevez une alerte en cas de panne."
+      },
+      "backups": {
+        "title": "Sauvegardes et automatisation",
+        "description": "Planifiez des sauvegardes et restaurez vos données. Automatisez vos tâches avec l’API, le SDK ou la CLI."
+      }
+    },
+    "included": "Inclus",
+    "additionalServer": "Serveur supplémentaire",
+    "computeTitle": "Besoin d’un serveur ?",
+    "computeDescription": "Avec OpenShip Compute, profitez d’un serveur géré et déployez directement depuis Git.",
+    "computeAction": "Voir les offres Compute",
+    "dedicatedQuote": "Devis pour un serveur dédié"
   },
   "hub": {
     "addPlan": "Ajouter une offre",
@@ -954,5 +967,13 @@
     "monthly": "Mois",
     "resource": "Service",
     "value": "Quantité"
+  },
+  "mailPricing": {
+    "webmail": "Accès webmail et IMAP",
+    "assistant": "Résumés et brouillons de réponse par IA",
+    "usage": "Suivi du volume d’envoi",
+    "sendingDomains": "Domaines d’envoi",
+    "mailDomains": "Domaines de messagerie",
+    "vmCapacity": "Capacité de la VM"
   }
 }

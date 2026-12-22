@@ -206,7 +206,7 @@
     "createKey": "إنشاء مفتاح API",
     "recipients24h": "المستلمون خلال آخر 24 ساعة",
     "dailyRemaining": "المتبقي من الحصة اليومية",
-    "planRate": "حد الخطة",
+    "planRate": "معدل الإرسال",
     "minuteRate": "{amount} مستلم في الدقيقة",
     "workspaceRate": "حد مساحة العمل",
     "newsletterRate": "حد النشرات البريدية",

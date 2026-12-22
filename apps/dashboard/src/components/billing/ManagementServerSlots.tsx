@@ -6,7 +6,7 @@ import { Icon } from "@repo/ui/icons";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { useI18n, interpolate } from "@/components/i18n-provider";
-import { managementMoney } from "./management-presentation";
+import { formatPlanMoney } from "./plan-presentation";
 
 type Quote = Awaited<ReturnType<BillingOperations["purchaseManagement"]>>;
 
@@ -43,7 +43,7 @@ export function ManagementServerSlots({
   const total = saved.servers + additional;
   const valid =
     Number.isInteger(additional) && additional >= minimumAddition && total <= data.pricing.maxServers;
-  const money = (cents: number) => managementMoney(cents, locale);
+  const money = (cents: number) => formatPlanMoney(cents, locale);
   const yearly = saved.interval === "annual";
   const recurring = quote?.priceCents ?? quote?.monthlyCents ?? null;
   return (

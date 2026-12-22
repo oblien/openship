@@ -408,7 +408,8 @@
     "usageNote": "用量说明。",
     "planUsageNote": "构建和运行中的应用共用同一额度。可用时长取决于资源消耗。额度用尽后应用会暂停，追加用量即可继续。",
     "poolNote": "所有工作空间共享 CPU、内存和存储，包括已停止的工作空间和待完成的变更。",
-    "creditAllowances": "每个账单周期包含的积分"
+    "creditAllowances": "每个账单周期包含的积分",
+    "freeSubdomains": "免费 {suffix} 子域名"
   },
   "onboarding": {
     "workspaceDescription": "选择套餐，开始构建和运行应用。",
@@ -438,7 +439,7 @@
     "paymentDescription": "首次购买后即可查看付款信息和发票。",
     "topupsTitle": "从 Cloud 计划开始",
     "topupsDescription": "套餐包含构建和应用用量。订阅激活后可追加用量。",
-    "compareTitle": "选择合适的计划",
+    "compareTitle": "计算套餐",
     "compareDescription": "比较项目数、服务数、构建时间，以及每个应用可用的 CPU 和内存。",
     "savedProjects": "工作区中保留了 {count} 个已保存的项目。订阅后可添加更多。"
   },
@@ -733,7 +734,7 @@
     "manage": "管理你的服务器",
     "manageDescription": "连接自己的服务器，管理部署、域名、监控和备份。",
     "mode": "计费方式",
-    "monthly": "云套餐"
+    "monthly": "计算"
   },
   "compute": {
     "title": "月度保障",
@@ -826,9 +827,9 @@
     "priority": "优先",
     "email": "电子邮件支持",
     "prioritySupport": "优先支持",
-    "description": "部署和更新应用、监控运行状态并备份数据。通过 OpenShip 管理您自己的服务器。",
-    "basicDescription": "适合日常应用和个人项目。",
-    "priorityDescription": "适合需要优先支持的生产应用。",
+    "description": "在自己的 VPS 或 AWS、Azure、Google Cloud 上的虚拟机中部署和监控应用。",
+    "basicDescription": "从 Git 部署个人应用，并通过电子邮件获取配置帮助。",
+    "priorityDescription": "生产环境中出现部署失败或服务中断时，可优先获得支持。",
     "serversIncluded": "{count} 台已连接服务器",
     "serverCount": "服务器数量",
     "extraServers": "包含 {included} 台 · 每增加一台 {price}/月",
@@ -843,13 +844,25 @@
     "cloudBasic": "Cloud 已包含",
     "perMonth": "/月",
     "features": {
-      "updates": "应用部署和镜像更新",
-      "health": "应用健康检查和告警",
-      "monitoring": "CPU、内存和存储监控",
-      "domains": "域名和自动 HTTPS",
-      "backups": "定时备份和恢复",
-      "automation": "API、SDK 和 CLI 访问"
-    }
+      "deployments": {
+        "title": "部署和 HTTPS",
+        "description": "从 Git 或 Docker 镜像部署，OpenShip 会自动为域名配置 HTTPS。"
+      },
+      "monitoring": {
+        "title": "监控和告警",
+        "description": "跟踪 CPU、内存和磁盘使用情况，应用停止运行时及时收到告警。"
+      },
+      "backups": {
+        "title": "备份和自动化",
+        "description": "定期备份并按需恢复数据。使用 API、SDK 或 CLI 自动执行任务。"
+      }
+    },
+    "included": "套餐包含",
+    "additionalServer": "每台额外服务器",
+    "computeTitle": "需要服务器？",
+    "computeDescription": "使用 OpenShip Compute 提供的托管服务器，直接从 Git 部署应用。",
+    "computeAction": "查看 Compute 套餐",
+    "dedicatedQuote": "获取独立服务器报价"
   },
   "hub": {
     "addPlan": "添加套餐",
@@ -954,5 +967,13 @@
     "monthly": "月份",
     "resource": "服务",
     "value": "数量"
+  },
+  "mailPricing": {
+    "webmail": "网页邮箱和 IMAP 访问",
+    "assistant": "AI 摘要和回复草稿",
+    "usage": "跟踪发送用量",
+    "sendingDomains": "发信域名",
+    "mailDomains": "邮件域名",
+    "vmCapacity": "取决于虚拟机容量"
   }
 }

@@ -22,6 +22,7 @@ import { managedMailApi } from "@/lib/api/managed-mail";
 import { mailDashboardHref, planResourceHref, type PlanResource, type PlanDetailTab } from "@/lib/billing-links";
 import { PlanDetailColumns, PlanDetailHeader, PlanDetailTabs } from "./PlanDetailLayout";
 import { OpenStripePortalButton } from "@/app/(dashboard)/billing/_components/OpenStripePortalButton";
+import { PricingFacts } from "./PricingCard";
 import { mailAccountProduct, mailPlanFacts, mailPlanLabel, mailServiceLabel } from "./plan-presentation";
 
 export function MailPlanDetails({
@@ -92,16 +93,7 @@ export function MailPlanDetails({
                       {plan ? t.billing.hub.active : t.billing.hub.inactive}
                     </span>
                   </div>
-                  {facts.length > 0 && (
-                    <dl className="space-y-3 text-sm">
-                      {facts.map(([label, value]) => (
-                        <div key={label} className="flex items-baseline justify-between gap-4">
-                          <dt className="text-muted-foreground">{label}</dt>
-                          <dd className="tabular-nums">{value}</dd>
-                        </div>
-                      ))}
-                    </dl>
-                  )}
+                  {facts.length > 0 && <PricingFacts facts={facts} />}
                 </section>
                 <Button asChild className="w-full">
                   <Link
