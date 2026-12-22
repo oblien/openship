@@ -4,13 +4,15 @@ import { staticSiteIssue, type StaticSiteStatus } from "@repo/core";
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { Icon as UiIcon } from "@repo/ui/icons";
 import { FeatureIllustration } from "@repo/ui/illustrations";
-import { useEffect, useMemo, useState, useRef } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
 import { usePlatform } from "@/context/PlatformContext";
 import { ServerSelectorView, useServerSelection, type ServerOption } from "@/components/shared/ServerSelector";
 import { buildFolderTarGz, collectDroppedFolder, collectFolderFiles, type FolderFile } from "@/utils/tarGz";
 import { encodeUploadSlug } from "@/utils/repoSlug";
-import { getApiErrorMessage, getApiRequestScopeVersion } from "@/lib/api/client";
+import {
+  getActiveOrganizationId, getApiErrorMessage, getApiRequestScopeVersion, subscribeActiveOrganization,
+} from "@/lib/api/client";
 import { folderApi } from "@/lib/api/folder";
 import { useI18n, interpolate } from "@/components/i18n-provider";
 import { useCloudDeployPricing } from "@/hooks/useCloudDeployPricing";
@@ -30,6 +32,7 @@ export function FolderUpload() {
   const [confirm, setConfirm] = useState<"replace" | "remove" | null>(null);
   const router = useRouter();
   const { selfHosted } = usePlatform();
+  const organizationId = useSyncExternalStore(subscribeActiveOrganization, getActiveOrganizationId, () => null);
   const [server, setServer] = useState<ServerOption | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const [picked, setPicked] = useState<Picked | null>(null);
@@ -62,7 +65,7 @@ export function FolderUpload() {
     setError("");
     if (!selfHosted) void refreshSite(captureScope());
     return () => { generation.current++; };
-  }, [selfHosted, destination.resourceKey]);
+  }, [selfHosted, organizationId, destination.resourceKey]);
 
   const site = status?.site;
   const issue = useMemo(() => {

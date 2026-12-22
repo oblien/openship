@@ -2,7 +2,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ApiError, setApiResourceScope } from "@/lib/api/client";
+import { ApiError, setActiveOrganizationId, setApiResourceScope } from "@/lib/api/client";
 import { encodeUploadSlug } from "@/utils/repoSlug";
 import { FolderUpload } from "./FolderUpload";
 
@@ -60,6 +60,7 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount());
   setApiResourceScope("");
+  setActiveOrganizationId(null);
   host.remove();
 });
 
@@ -122,6 +123,20 @@ describe("FolderUpload", () => {
     await act(async () => button("Remove site").click());
     expect(mock.unpublish).toHaveBeenLastCalledWith("v2");
     expect(host.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it("clears the previous organization's site and files when the active header changes before the session", async () => {
+    setActiveOrganizationId("first");
+    mock.site.mockResolvedValueOnce({
+      available: true, site: { revision: "r1", published: true, hostname: "first.opsh.io" },
+    }).mockResolvedValue({ available: true, site: null });
+    await act(async () => root.render(<FolderUpload />));
+    await select("index.html");
+    expect(host.textContent).toContain("first.opsh.io");
+    await act(async () => setActiveOrganizationId("second"));
+    expect(host.textContent).not.toContain("first.opsh.io");
+    expect(host.querySelector("input[webkitdirectory]")).toBeTruthy();
+    expect(mock.site).toHaveBeenCalledTimes(2);
   });
 
   it("discards the selected folder if the account changes while packing", async () => {
