@@ -1076,6 +1076,9 @@ export function useDeploymentConfig() {
           // the scan just observed in the repo, not a value the operator owns, so a
           // config edit on an existing project must show the file's CURRENT state.
           configDiagnostics: response.configDiagnostics ?? undefined,
+          // Same rule: the Compose file's current state, so a rescan that no longer
+          // reports a key clears the notice.
+          unsupportedCompose: response.unsupportedCompose ?? undefined,
           workerPlan: response.workerPlan,
           workerPreviewKey: undefined,
           ...(!projectId &&
@@ -1710,6 +1713,7 @@ export function useDeploymentConfig() {
             // The upload scan reads the tarball's openship.json too, so a refused
             // field has to reach the wizard from here as well (#641).
             configDiagnostics: scan.configDiagnostics,
+            unsupportedCompose: scan.unsupportedCompose,
             workerPlan: scan.workerPlan,
           } as unknown as PrepareProjectResponse;
         }

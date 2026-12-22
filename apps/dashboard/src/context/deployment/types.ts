@@ -540,6 +540,11 @@ export interface DeploymentConfig {
    */
   configDiagnostics?: { errors: string[]; warnings: string[]; wholeFile?: true };
   /**
+   * Compose keys the scan found that OpenShip does not apply. Like
+   * `configDiagnostics` this is an observation of the file, never a saved setting.
+   */
+  unsupportedCompose?: import("@/lib/api/deploy").PrepareComposeUnsupportedField[];
+  /**
    * Container resource tier for Cloud deployments. Presets come from
    * @repo/core; custom values use cloudResourceCustom. The selection is
    * independent of the managed server's subscription and is bounded by
