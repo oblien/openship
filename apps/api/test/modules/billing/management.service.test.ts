@@ -212,15 +212,18 @@ describe("no-card Manage Basic trial", () => {
     expect(managementTrialEnd(new Date(from + time)).toISOString()).toBe(to + time);
   });
 
-  it("opts in once, enforces Basic slots and expires even with a fresh access cache", async () => {
+  it("expires at the calendar deadline and restores the same servers after payment", async ({ onTestFinished }) => {
     const ctx = await trialFixture();
     const org = ctx.organizationId;
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2028-01-31T17:31:01.123Z") });
+    onTestFinished(() => { vi.useRealTimers(); });
+    const deadline = "2028-02-29T17:31:01.123Z";
     expect(await getManagement(ctx)).toMatchObject({ active: false, trial: { status: "eligible" } });
     await expect(assertManagementActive(org)).rejects.toMatchObject({ code: "MANAGEMENT_PLAN_REQUIRED" });
     const [trial, retry] = await Promise.all([startManagementTrial(ctx), startManagementTrial(ctx)]);
     expect(retry).toEqual(trial);
     expect(trial).toMatchObject({
-      active: true, trial: { status: "active" }, support: "email", serverLimit: 3,
+      active: true, trial: { status: "active", endsAt: deadline }, support: "email", serverLimit: 3,
       cloudIncluded: false, subscription: null, pendingCheckout: false,
     });
     expect(h.prepare).not.toHaveBeenCalled();
@@ -236,11 +239,28 @@ describe("no-card Manage Basic trial", () => {
     }
     await expect(assertManagementAccess(org)).rejects.toMatchObject({ code: "MANAGEMENT_PLAN_REQUIRED" });
     const [first] = await repos.server.listManagementSlots(org);
+    // Warm the access cache just before expiry. It must not extend the trial.
+    vi.setSystemTime(Date.parse(deadline) - 1);
     await assertManagementAccess(org, first!.id);
-    await repos.managementBilling.update(org, { trialEndsAt: new Date(Date.now() - 1) });
-    await expect(assertManagementAccess(org, first!.id)).rejects.toMatchObject({ code: "MANAGEMENT_PLAN_REQUIRED" });
-    expect(await getManagement(ctx)).toMatchObject({ active: false, connectedServers: 3, trial: { status: "expired" } });
+    vi.setSystemTime(Date.parse(deadline));
+    await expect(assertManagementAccess(org, first!.id)).rejects.toMatchObject({
+      statusCode: 402, code: "MANAGEMENT_PLAN_REQUIRED",
+    });
+    expect(await getManagement(ctx)).toMatchObject({
+      active: false, serverLimit: 0, connectedServers: 3, trial: { status: "expired", endsAt: deadline },
+      subscription: null, pendingCheckout: false,
+    });
     await expect(startManagementTrial(ctx)).rejects.toMatchObject({ code: "MANAGEMENT_TRIAL_UNAVAILABLE" });
+    expect(h.provider.createCheckout).not.toHaveBeenCalled();
+
+    await purchaseManagement(ctx, { servers: 3, idempotencyKey: "basic-after-expiry" });
+    await expect(assertManagementAccess(org, first!.id)).rejects.toMatchObject({ code: "MANAGEMENT_PLAN_REQUIRED" });
+    const [checkout] = h.checkouts.values();
+    checkout!.fulfilled = true;
+    await paidSubscription(ctx);
+    await syncManagementBilling(org);
+    await assertManagementAccess(org, first!.id);
+    expect(await getManagement(ctx)).toMatchObject({ active: true, serverLimit: 3, connectedServers: 3 });
   });
 
   it("rolls back the claim if saving the reminders fails", async () => {
@@ -323,15 +343,24 @@ describe("no-card Manage Basic trial", () => {
     expect(h.checkouts.size).toBe(1);
   });
 
-  it("charges the normal price and only retires the trial on confirmed coverage", async () => {
+  it("keeps an early upgrade active past the original trial deadline", async ({ onTestFinished }) => {
     const ctx = await trialFixture();
     const trial = await startManagementTrial(ctx);
+    if (trial.trial?.status !== "active") throw new Error("Expected an active trial");
+    const deadline = Date.parse(trial.trial.endsAt);
+    vi.useFakeTimers({ toFake: ["Date"], now: deadline - 3_600_000 });
+    onTestFinished(() => { vi.useRealTimers(); });
     expect(await purchaseManagement(ctx, { servers: 3, idempotencyKey: "trial-paid-upgrade" }))
       .toMatchObject({ priceCents: 500 });
     expect((await getManagement(ctx)).trial).toEqual(trial.trial);
     expect((await cancelManagementCheckout(ctx)).trial).toEqual(trial.trial);
+    await purchaseManagement(ctx, { plan: "priority", servers: 5, idempotencyKey: "trial-paid-priority" });
+    const pending = [...h.checkouts.values()].find(checkout => !checkout.expired);
+    pending!.fulfilled = true;
     await paidSubscription(ctx, 5, false, "priority");
     await syncManagementBilling(ctx.organizationId);
+    expect((await repos.managementBilling.get(ctx.organizationId))?.trialEndsAt).toBeNull();
+    vi.setSystemTime(deadline + 1);
     const paid = await getManagement(ctx);
     expect(paid).toMatchObject({ active: true, support: "priority", serverLimit: 5 });
     expect(paid.trial).toBeUndefined();

@@ -59,8 +59,8 @@ export function manageTrialReminder(name: string, endsAt: Date, billingUrl: stri
     : "Your OpenShip Manage Basic trial ends soon";
   const notice = `Your free trial ends on ${end} UTC. Your apps will keep running on your servers, and you won’t be charged automatically.`;
   const next = "To keep deploying and monitoring through OpenShip, choose Basic or upgrade to Priority before your trial ends. Your paid term starts as soon as payment is confirmed.";
-  const support = "If you’re unsure which plan fits your servers, reply to this email and I’ll help you choose.";
-  const signoff = "Osama from OpenShip";
+  const support = "Reply to this email if you’d like help choosing a plan.";
+  const signoff = "OpenShip Support";
   return {
     subject,
     text: [hello(name), notice, next, billingUrl, support, signoff].join("\n\n"),

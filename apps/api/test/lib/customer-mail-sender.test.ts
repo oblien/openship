@@ -55,7 +55,7 @@ it("submits welcomes and no-reply mail through the configured plan with a stable
   await expect(sendMail(welcome)).resolves.toBe(true);
   await sendMail(welcome);
   await sendMail({ ...message, fromName: "OpenShip Billing", messageId: "<invoice>" });
-  await sendMail({ ...welcome, fromName: "Osama from OpenShip", messageId: "<manage-reminder>" });
+  await sendMail({ ...welcome, messageId: "<manage-reminder>" });
   const [url, options] = submit.mock.calls[0]!;
   expect(url).toBe("http://127.0.0.1:4051/api/mail/send");
   expect(options).toMatchObject({
@@ -70,8 +70,9 @@ it("submits welcomes and no-reply mail through the configured plan with a stable
   expect(invoice.idempotencyKey).not.toBe(first.idempotencyKey);
   expect(invoice).not.toHaveProperty("replyTo");
   expect(reminder).toMatchObject({
-    from: "support@openship.io", fromName: "Osama from OpenShip", replyTo: ["support@openship.io"],
+    from: "support@openship.io", fromName: "OpenShip Support", replyTo: ["support@openship.io"],
   });
+  expect(reminder.idempotencyKey).not.toBe(first.idempotencyKey);
 });
 
 it.each([

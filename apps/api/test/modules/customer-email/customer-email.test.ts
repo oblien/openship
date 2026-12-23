@@ -79,15 +79,16 @@ describe("Cloud customer email delivery with real SQL", () => {
     expect((await worker().flush()).sent).toBe(1);
     expect(send).toHaveBeenCalledWith(expect.objectContaining({
       sender: "support",
-      fromName: "Osama from OpenShip",
       replyTo: "support@openship.io",
       subject: "Your OpenShip Manage Basic trial ends soon",
       text: expect.stringContaining("/billing/manage?organizationId=" + orgId),
     }));
-    for (const part of [send.mock.calls[0]![0].text, send.mock.calls[0]![0].html]) {
+    const reminder = send.mock.calls[0]![0];
+    expect(reminder.fromName).toBeUndefined();
+    for (const part of [reminder.text, reminder.html]) {
       expect(part).toContain("won’t be charged automatically");
       expect(part).toContain("paid term starts as soon as payment is confirmed");
-      expect(part).toContain("Osama from OpenShip");
+      expect(part).toContain("OpenShip Support");
     }
     await repos.managementBilling.update(orgId, { trialEndsAt: null });
     now = new Date(+now + 6 * 86_400_000);
