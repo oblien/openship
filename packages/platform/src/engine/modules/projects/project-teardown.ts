@@ -963,8 +963,8 @@ async function stepRuntimeCleanup(
 ): Promise<RuntimeCleanupOutcome> {
   if (project.staticPublisherKey) {
     // Only the project owns this Page. The workspace has no runtime to destroy.
-    const { withStaticPublisher } = await import("../cloud/static-publisher");
-    await withStaticPublisher(project, publisher => publisher.remove());
+    const { removeStaticPage } = await import("../cloud/static-publisher");
+    await removeStaticPage(project);
     push({ step: "runtime_cleanup", status: "ok", details: "Removed the uploaded Page." });
     return { orphans: [], forceOrphanEligible: false };
   }

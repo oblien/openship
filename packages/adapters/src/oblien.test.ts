@@ -7,7 +7,7 @@ describe("Oblien SDK transport", () => {
     const client = new Oblien({ baseUrl: api, token: "namespace-token" });
     const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => Response.json({ success: true }));
     vi.stubGlobal("fetch", fetcher);
-    const namespace = "os-static-test";
+    const namespace = "os-w-test";
     const uploadId = "00000000-0000-4000-8000-000000000000";
     const request = { namespace, purpose: "pages" as const, filename: "site.zip", size: 2048, sha256: "a".repeat(64) };
     const create = { namespace, domain: "opsh.io", name: "Site", slug: "app", uploadId };
@@ -22,6 +22,26 @@ describe("Oblien SDK transport", () => {
       [api + "/uploads/" + uploadId, "GET", "Bearer namespace-token", undefined],
       [api + "/pages", "POST", "Bearer namespace-token", create],
       [api + "/pages/app/deploy", "POST", "Bearer namespace-token", { uploadId }],
+    ]);
+  });
+
+  it("sends the Pages policy and reads publishing usage through the namespace SDK", async () => {
+    const client = new Oblien({ clientId: "test", clientSecret: "fixture" });
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => Response.json({ success: true }));
+    vi.stubGlobal("fetch", fetcher);
+    const limits = {
+      max_pages: 1, pages_max_storage_bytes: 25_000_000, pages_max_upload_bytes: 27_097_152,
+      pages_monthly_deployments: 100, uploads_max_pending: 2, uploads_monthly_bytes: 1_000_000_000,
+    };
+    await client.namespaces.ensure({ slug: "os-w-test", resource_limits: { max_vms: 0, ...limits } });
+    await client.namespaces.update("ns-1", { resource_limits: { max_pages: null } });
+    await client.namespaces.publishingUsage("os-w-test");
+    expect(fetcher.mock.calls.map(([url, init]) => [
+      new URL(String(url)).pathname, init?.method, init?.body && JSON.parse(String(init.body)),
+    ])).toEqual([
+      ["/v2/namespaces/ensure", "POST", { slug: "os-w-test", resource_limits: { max_vms: 0, ...limits } }],
+      ["/v2/namespaces/ns-1", "PUT", { resource_limits: { max_pages: null } }],
+      ["/v2/namespaces/os-w-test/publishing-usage", "GET", undefined],
     ]);
   });
 

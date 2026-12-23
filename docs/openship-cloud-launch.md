@@ -2,45 +2,62 @@
 
 ## Free static hosting
 
-A prebuilt folder goes from the browser directly to Oblien. OpenShip checks
-email verification, project and server permissions, quota and the submitted list of public files, then reserves a project
-and its free hostname. The browser uses `oblien/uploads` to create a ZIP, hash it
-and transfer it in chunks. Start within five minutes and request publication
-within ten minutes of receiving the permit. Only the API can publish a revision or remove a Page.
-A failed first upload leaves the project and address available for a retry.
+A verified member with permission to deploy can publish a prebuilt folder from
+**Library → Folder**. OpenShip reserves a normal project and free hostname in
+the selected Cloud space. The browser uploads directly to Oblien using a permit
+for one ZIP. The API keeps the namespace token and verifies the staged upload’s
+namespace, purpose, status, digest, compressed size, file count and unpacked
+bytes against the signed receipt. Oblien validates the ZIP contents.
 
-Apps that require a build keep the normal source upload and scan. Managed static
-builds run on the destination VM and use the native Pages export of the build
-directory, including the existing rollback process. Self-hosted uploads are unchanged.
+The project uses the space’s own namespace. No VM, compute credits or payment
+card are required. Source uploads keep their usual scan and build process.
+Managed static builds export the build directory from the VM to Pages.
+Self-hosted folder deployments keep their existing path.
 
-1. Verify that the provider supports private uploads and Pages releases by
-   `uploadId` with Oblien SDK 5.3.0. Use a dedicated namespace such as
-   `os-static-publisher` under the OpenShip account
-   authorized for `opsh.io`. Check limits for Pages storage, routes and bandwidth.
-2. Apply migration `0270_project_static_publisher`. It adds an optional publisher
-   binding to the project and limits the free upload to one project per organization.
-3. Set `OBLIEN_STATIC_PUBLISHER_NAMESPACE` (prefix `os-static-`) in the Cloud API.
-   The API uses its existing provider client to issue a five-minute namespace token.
-   The dashboard receives a permit for one upload and a signed receipt. Allow
-   browser transfers to `https://cdn.oblien.com`. The API checks the upload ID,
-   purpose, namespace, ready status, SHA-256, ZIP size, extracted count and byte
-   total against the receipt. Oblien validates the ZIP contents. OpenShip sees
-   the submitted paths and aggregate measurements, without access to the staged files.
-4. With a verified member who can create projects and deploy to the staging server, check that
-   `GET /api/projects/folder/static` reports `available`. Publish a site from
-   **Library → Folder**. Check that only the chunk PUTs to Oblien contain file bytes.
-   Fetch the HTTPS URL and a nested asset, then replace the site at the same URL.
-   Check both deployments in the project history. Delete the project and verify
-   the route and free hostname are released. No VM or checkout should be created.
+### Limits
 
-Each organization can publish one prebuilt project with up to 25 MB of files,
-1,000 files, 15 upload tickets and 10 publish attempts per hour. It counts toward
-the selected space’s project and free subdomain limits. Disable abusive Pages at
-the provider. The publisher refuses to redeploy to a disabled site.
+- OpenShip allows one prebuilt site per organization across all spaces. It
+  consumes a project slot and a free subdomain. Each revision can contain up to
+  1,000 public files and 25,000,000 bytes before compression. The ZIP limit is
+  27,097,152 bytes including overhead. Each organization can request up to 15
+  upload tickets and 10 publication attempts per hour.
+- In a free namespace, OpenShip sets a limit of one Page, 25 MB of Pages storage,
+  100 successful deployments, two pending uploads and 1 GB of sealed uploads.
+  Deployment and sealed upload counters reset each UTC calendar month. A
+  replacement counts as a deployment. Upload limits cover all staged transfers
+  in the namespace, even if a sealed upload is never published.
+- Stricter operator settings, including zero, take precedence. On a paid upgrade,
+  OpenShip clears the free publishing limits only if the full set still matches
+  its defaults. Review customized caps on upgrade. Shared account and platform
+  limits still apply.
 
-To pause the feature, unset the namespace and restart the Cloud API. Existing
-snapshots remain public. Restore the same namespace and API origin to allow
-replacement or removal.
+### Rollout
+
+1. Apply migration `0270_project_static_publisher`. Check the Oblien account’s
+   access to `opsh.io`, private uploads and namespace publishing limits with
+   SDK 5.6.0. Allow browser uploads to `https://cdn.oblien.com`. Reconcile any
+   test sites from the earlier shared publisher before switching. An existing
+   binding cannot automatically move to another namespace, hostname or API origin.
+2. Set `OPENSHIP_STATIC_UPLOADS_ENABLED=true` on the Cloud API. The feature is
+   off by default. The API reads usage before issuing a permit and Oblien
+   enforces capacity during upload and publication. Free spaces cannot request
+   a raw namespace token through the linked server relay.
+3. In staging, use a verified member with project creation and server deployment
+   grants in a free space with zero compute balance. Check that
+   `GET /api/projects/folder/static` reports `available`. Publish a folder,
+   starting the upload within five minutes and requesting publication within
+   ten minutes. Check that only Oblien receives file bytes and that the Page
+   belongs to this space. Verify the public HTTPS URL and a nested asset.
+4. Replace the site at the same URL, check both releases in project history
+   and confirm that no VM or checkout was created. Check the counters. Pause
+   uploads and delete the project, then verify the route and hostname are
+   released. Repeat on a paid space with an existing VM export.
+
+To pause uploads and publishing, unset the flag and restart the Cloud API.
+Existing sites remain live and project deletion stays available with the same
+Oblien credentials and API origin. A failed first upload leaves the project
+and address available for a retry. Disable abusive Pages at the provider.
+OpenShip refuses to publish over a disabled Page.
 
 ## Current contract — monthly servers, 2026-10-04
 

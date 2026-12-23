@@ -22,7 +22,6 @@ import type { Context } from "hono";
 import { AppError, validateGitHubInstallationScope } from "@repo/core";
 import { getRequestContext } from "../../lib/request-context";
 import { auth } from "@repo/platform/engine/lib/auth";
-import { issueNamespaceToken } from "@repo/platform/engine/lib/openship-cloud";
 import {
   exchangeHandoffCode,
   validateDesktopRedirect,
@@ -158,9 +157,8 @@ export async function analyticsProxy(c: Context) {
 
 export async function getToken(c: Context) {
   const ctx = getRequestContext(c);
-  const { authorizeCloudRelayWorkspace } = await import("./cloud-relay-access");
-  const workspaceId = await authorizeCloudRelayWorkspace(ctx);
-  const result = await issueNamespaceToken(ctx.organizationId, workspaceId);
+  const { issueCloudRelayToken } = await import("./cloud-relay-access");
+  const result = await issueCloudRelayToken(ctx);
   c.header("Cache-Control", "no-store");
   return c.json({ data: result });
 }

@@ -10,9 +10,11 @@ import { deploymentPermission, publishProjectPermission } from "../../../authori
 import { hasCloudDeployTarget, resolveCloudProjectServer } from "../../lib/cloud-workspace-scope";
 import { authorization } from "../../lib/authorization";
 import { env } from "../../config/env";
-import { assertFreeSubdomainQuota, assertPlanAllowsDeployShape } from "../../lib/plan-guard";
+import { assertFreeSubdomainQuota } from "../../lib/plan-guard";
 import { withProjectRuntimeLock } from "../../lib/project-runtime-lock";
-import { staticPublisherConfig, staticPublisherKey, withStaticPublisher } from "../cloud/static-publisher";
+import { ensureNamespace } from "../../lib/openship-cloud";
+import { isDedicatedMailNamespace } from "../managed-mail/dedicated-contract";
+import { openStaticPageUpload, publishStaticPage, staticUploadsEnabled, staticPublisherKey } from "../cloud/static-publisher";
 import { assertProjectQuota, uniqueProjectSlug, withProjectCreationLock } from "../projects/project-crud.service";
 import {
   parseUploadManifest, signUploadReceipt, verifyUploadReceipt, type UploadManifest, type UploadReceipt,
@@ -32,7 +34,7 @@ export async function staticUploadStatus(ctx: ExecutionContext): Promise<Operati
   if (!eligible(ctx)) return unavailable;
   const project = await repos.project.findStaticUpload(ctx.organizationId);
   if (!await authorization.checkPermissionOnResource(ctx, publishProjectPermission(project?.id))) return unavailable;
-  const available = !!staticPublisherConfig() && !project?.deletionInProgress && !project?.disabledAt;
+  const available = staticUploadsEnabled() && !project?.deletionInProgress && !project?.disabledAt;
   if (!project) {
     if (!available || !await hasCloudDeployTarget(ctx)) return unavailable;
     return { context: ctx, data: { available, project: null } };
@@ -52,10 +54,7 @@ export async function staticUploadStatus(ctx: ExecutionContext): Promise<Operati
 
 /** Resolve access under the quota lock so a concurrent reservation cannot turn
  * permission to create into permission to replace someone else's deployment. */
-async function resolveProject(
-  ctx: ExecutionContext, input: UploadManifest,
-  publisher: NonNullable<ReturnType<typeof staticPublisherConfig>>,
-) {
+async function resolveProject(ctx: ExecutionContext, input: UploadManifest) {
   const { organizationId } = ctx;
   return withProjectCreationLock(organizationId, async () => {
     const existing = await repos.project.findStaticUpload(organizationId);
@@ -70,6 +69,7 @@ async function resolveProject(
     await assertProjectQuota(organizationId, workspaceId, serverId, "static-upload");
     const hostname = `site-${randomBytes(10).toString("hex")}.${SYSTEM.DOMAINS.CLOUD_DOMAIN}`;
     await assertFreeSubdomainQuota(organizationId, [hostname], workspaceId);
+    const namespace = await ensureNamespace(organizationId, workspaceId);
     const slug = await uniqueProjectSlug(organizationId, slugify(name) || "static-site");
     const group = { organizationId, name, slug, gitProvider: "upload" };
     const { project } = await repos.project.createProjectWithRecords({
@@ -78,7 +78,7 @@ async function resolveProject(
         ...group, workspaceId, serverId, autoDeploy: false, framework: "static",
         sourceKind: "upload", buildKind: "static", workloadType: "static",
         hasBuild: false, hasServer: false, productionMode: "static", cloudStaticHosting: "pages",
-        staticPublisherKey: staticPublisherKey(publisher, hostname),
+        staticPublisherKey: staticPublisherKey(namespace, hostname),
       },
       primaryDomain: { hostname, domainType: "free" },
       services: [], envVars: [],
@@ -94,30 +94,26 @@ function assertTarget(project: Project, serverId: string, workspaceId: string) {
 
 function requirePublisher(ctx: ExecutionContext) {
   if (!eligible(ctx)) throw new AppError("Verify your OpenShip Cloud email before publishing.", 403, "STATIC_SITE_FORBIDDEN");
-  const publisher = staticPublisherConfig();
-  if (!publisher) throw new AppError("Static hosting is unavailable", 503, "STATIC_PUBLISHER_UNAVAILABLE");
-  return publisher;
+  if (!staticUploadsEnabled()) throw new AppError("Static hosting is unavailable", 503, "STATIC_PUBLISHER_UNAVAILABLE");
 }
 
 async function destination(ctx: ExecutionContext, requested?: string) {
   const { server, workspace } = await resolveCloudProjectServer(ctx.organizationId, requested, ctx);
-  if (!workspace) throw changed();
-  const { id: serverId } = server;
-  const { id: workspaceId } = workspace;
-  await assertPlanAllowsDeployShape(ctx.organizationId, { serverId, workload: "static" }, workspaceId);
-  return { serverId, workspaceId };
+  if (!workspace || workspace.remote || isDedicatedMailNamespace(workspace.namespace)) throw changed();
+  return { serverId: server.id, workspaceId: workspace.id };
 }
 
 /** Only metadata passes through OpenShip. The browser stages the ZIP directly with Oblien. */
 export async function openStaticUpload(ctx: ExecutionContext, input: unknown): Promise<OperationResult<StaticUploadTicket>> {
-  const publisher = requirePublisher(ctx);
+  requirePublisher(ctx);
   const manifest = parseUploadManifest(input);
-  const { context, project, serverId, workspaceId } = await resolveProject(ctx, manifest, publisher);
+  const { context, project, serverId, workspaceId } = await resolveProject(ctx, manifest);
   const { files, archive } = manifest;
-  const { previousId, permit } = await withStaticPublisher(project, p => p.open(archive));
+  const bytes = files.reduce((n, file) => n + file.size, 0);
+  const { previousId, permit } = await openStaticPageUpload(project, archive, bytes);
   const sessionId = await signUploadReceipt(context, {
     projectId: project.id, serverId, workspaceId, expected: project.activeDeploymentId,
-    uploadId: permit.upload.id, previousId, archive, files: files.length, bytes: files.reduce((n, file) => n + file.size, 0),
+    uploadId: permit.upload.id, previousId, archive, files: files.length, bytes,
   });
   return { context, data: { sessionId, permit } };
 }
@@ -151,10 +147,7 @@ async function publish(project: Project, claim: UploadReceipt) {
   });
   if (!deployment) throw new AppError("A deployment is already in progress.", 409, "DEPLOYMENT_IN_PROGRESS");
   try {
-    const hostname = await withStaticPublisher(project, async publisher => {
-      await publisher.publish(claim);
-      return publisher.hostname;
-    });
+    const hostname = await publishStaticPage(project, claim);
     const url = `https://${hostname}`;
     const version = await readReleaseVersion(projectId, deployment.commitSha);
     await repos.deployment.recordManagedPublication({

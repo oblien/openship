@@ -179,7 +179,7 @@ both requests. OpenShip checks permissions again before publishing.
 1. Read `GET /api/projects/folder/static`. Check `available` and show the user
    `project.hostname` if the organization already has a project here.
 2. After the user confirms publication, use `zipFolder` from `oblien/uploads`
-   (Oblien SDK 5.3.0) to pack the public files in the browser. Compute the ZIP's
+   (Oblien SDK 5.6.0) to pack the public files in the browser. Compute the ZIP's
    lowercase SHA-256 digest with `uploadDigest(zip)`.
 3. Send `POST /api/projects/folder/static/session` with `name`, optional `serverId`,
    `expected`, `archive: { size: zip.size, sha256 }` and a `files` array of
@@ -199,8 +199,10 @@ both requests. OpenShip checks permissions again before publishing.
 
 If a request times out, read the project again before retrying. On a deployment
 conflict (`409 STATIC_UPLOAD_CHANGED`), show the latest version and ask for confirmation
-again. The limit of 10 publication attempts per organization per hour applies to
-creation and replacement. Checking status and deleting a project have separate permissions and limits.
+again. Each organization can request 15 upload tickets and 10 publication attempts
+per hour. Free spaces allow two pending uploads, 100 successful Pages deployments
+and 1 GB of completed uploads per UTC calendar month. Replacements count toward
+the deployment limit. A completed upload counts even if you never publish it.
 
 ## Operations
 

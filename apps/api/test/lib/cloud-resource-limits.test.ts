@@ -5,18 +5,50 @@ vi.mock("@repo/platform/engine/lib/oblien-client", () => ({
   getOblienClient: () => ({ vms: { getQuota: h.quota }, namespaces: { get: h.get, update: h.update } }),
 }));
 import { toOblienVmLimits } from "@repo/adapters";
-import { cloudNamespaceLimits, initialCloudNamespaceLimits, readCloudCapacity, readCloudCapacityPool, syncCloudResourceLimits } from "@repo/platform/engine/lib/cloud-resource-limits";
+import {
+  cloudNamespaceLimits, initialCloudNamespaceLimits, readCloudCapacity, readCloudCapacityPool,
+  syncCloudResourceLimits, syncCloudPublishingLimits,
+} from "@repo/platform/engine/lib/cloud-resource-limits";
 
 beforeEach(() => {
   vi.resetAllMocks();
   h.quota.mockImplementation(() => { throw new Error("Openship must not calculate provider capacity"); });
-  h.get.mockResolvedValue({ data: { id: "ns-a", slug: "tenant-a", resource_limits: null } });
+  h.get.mockResolvedValue({ success: true, data: { id: "ns-a", slug: "tenant-a", status: "active", resource_limits: null } });
   h.update.mockImplementation(async (_id, input) => ({ data: { id: "ns-a", slug: "tenant-a", ...input,
     effective_resource_limits: { max_vms: 52, max_vcpus: 32, max_ram_mb: 65536, max_disk_gb: 1024 },
   } }));
 });
 
 describe("Oblien-owned namespace capacity", () => {
+  it("reconciles a legacy free namespace without touching VM policy or relaxing operator limits", async () => {
+    h.get.mockResolvedValue({ success: true, data: { id: "ns-a", slug: "tenant-a", status: "active", resource_limits: {
+      max_vms: 0, max_pages: 0, pages_max_storage_bytes: 1024, uploads_max_pending: 1,
+      uploads_monthly_bytes: 2_000_000_000, uploads_max_file_bytes: 4096,
+    } } });
+    await syncCloudPublishingLimits("tenant-a", "free");
+    expect(h.update).toHaveBeenCalledWith("ns-a", { resource_limits: {
+      pages_max_upload_bytes: 27_097_152, pages_monthly_deployments: 100, uploads_monthly_bytes: 1_000_000_000,
+    } });
+  });
+
+  it("restores inheritance on a paid upgrade and leaves unrelated limits alone", async () => {
+    await syncCloudPublishingLimits("tenant-a", "free");
+    const free = h.update.mock.calls[0]![1].resource_limits;
+    expect(free).toEqual({
+      max_pages: 1, pages_max_storage_bytes: 25_000_000, pages_max_upload_bytes: 27_097_152,
+      pages_monthly_deployments: 100, uploads_max_pending: 2, uploads_monthly_bytes: 1_000_000_000,
+    });
+    h.get.mockResolvedValue({ data: { id: "ns-a", slug: "tenant-a", resource_limits: { ...free, uploads_max_file_bytes: 4096 } } });
+    await syncCloudResourceLimits("tenant-a", "pro");
+    expect(h.update).toHaveBeenLastCalledWith("ns-a", { resource_limits: {
+      ...toOblienVmLimits(cloudNamespaceLimits("pro")), ...Object.fromEntries(Object.keys(free).map(key => [key, null])),
+    } });
+    h.update.mockClear();
+    h.get.mockResolvedValue({ success: true, data: { id: "ns-a", slug: "tenant-a", status: "active", resource_limits: { max_pages: 1, pages_monthly_deployments: 20 } } });
+    await syncCloudPublishingLimits("tenant-a", "pro");
+    expect(h.update).not.toHaveBeenCalled();
+  });
+
   it("displays provider allocations in their real units without using credit balances or owner limits", async () => {
     h.get.mockResolvedValue({ success: true, data: { slug: "tenant-a",
       effective_resource_limits: toOblienVmLimits(cloudNamespaceLimits("pro")),

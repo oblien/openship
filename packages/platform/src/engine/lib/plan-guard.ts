@@ -173,8 +173,14 @@ export async function assertPlanAllowsDeployShape(
 ): Promise<void> {
   if (!env.CLOUD_MODE || await isCustomerServer(organizationId, shape.serverId)) return;
 
-  const { tier, limits } = await planFor(organizationId, workspaceId);
+  return assertDeployShapeForPlan(await planFor(organizationId, workspaceId), shape);
+}
 
+/** Also used when a locked Cloud operation already loaded the verified plan. */
+export async function assertDeployShapeForPlan(
+  { tier, limits }: { tier: PlanTierId; limits: PlanLimits },
+  shape: DeployShape,
+) {
   if (!limits.services) {
     const runsServices =
       (shape.targetServiceIds?.length ?? 0) > 0 || (await shape.usesServicePipeline?.()) === true;

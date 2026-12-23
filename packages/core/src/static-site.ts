@@ -1,6 +1,8 @@
-/** Limits for already-built public files. Direct uploads contain no source archive. */
-export const STATIC_SITE_MAX_BYTES = 25_000_000;
-export const STATIC_SITE_MAX_FILES = 1_000;
+import { PRICING } from "./pricing";
+
+/** Public files are measured after extraction. The ZIP also contains path names and headers. */
+export const STATIC_SITE_MAX_BYTES = PRICING.oblien.freeStaticHosting.maxBytes;
+export const STATIC_SITE_MAX_FILES = PRICING.oblien.freeStaticHosting.maxFiles;
 
 export interface StaticUploadProject {
   projectId: string;

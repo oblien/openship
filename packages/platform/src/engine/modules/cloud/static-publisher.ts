@@ -1,5 +1,5 @@
 import {
-  CloudPageOwnershipError, createCloudPagePublisher, Oblien, oblienApiBaseUrl,
+  CloudPageOwnershipError, createCloudPagePublisher, Oblien, OblienError, oblienApiBaseUrl,
 } from "@repo/adapters";
 import { AppError, SYSTEM, type StaticUploadArchive } from "@repo/core";
 import { reportCaughtError } from "@repo/core/diagnostics";
@@ -8,8 +8,12 @@ import { z } from "zod";
 import { repos, type Project } from "@repo/db";
 import { env } from "../../config/env";
 import { getOblienClient } from "../../lib/oblien-client";
+import { requireCloudWorkspace } from "../../lib/cloud-workspace-scope";
+import { syncCloudPublishingLimits } from "../../lib/cloud-resource-limits";
+import { assertDeployShapeForPlan } from "../../lib/plan-guard";
+import { withCloudBillingLock } from "../billing/billing-oblien-quota";
+import { isDedicatedMailNamespace } from "../managed-mail/dedicated-contract";
 
-type PublisherConfig = { namespace: string };
 export const STATIC_UPLOAD_TTL_SECONDS = 600;
 const uploadIdentifier = z.uuidv4();
 
@@ -22,16 +26,16 @@ type StaticRelease = {
 };
 
 /** Bind the hostname to a specific Pages account namespace and API origin. */
-export function staticPublisherKey(config: PublisherConfig, hostname: string) {
-  return createHash("sha256").update(JSON.stringify(["direct", config.namespace, oblienApiBaseUrl(env.OBLIEN_API_URL).href, hostname])).digest("hex");
+export function staticPublisherKey(namespace: string, hostname: string) {
+  return createHash("sha256").update(JSON.stringify(["direct", namespace, oblienApiBaseUrl(env.OBLIEN_API_URL).href, hostname])).digest("hex");
 }
 
-export function staticPublisherConfig() {
-  const namespace = env.OBLIEN_STATIC_PUBLISHER_NAMESPACE;
-  if (!env.CLOUD_MODE || !namespace || !env.OBLIEN_CLIENT_ID || !env.OBLIEN_CLIENT_SECRET) return null;
-  // Subscriber namespaces are user-accessible. Direct uploads require a dedicated namespace.
-  if (!/^os-static-[a-z0-9-]+$/.test(namespace)) return null;
-  return { namespace };
+function configured() {
+  return env.CLOUD_MODE && !!env.OBLIEN_CLIENT_ID && !!env.OBLIEN_CLIENT_SECRET;
+}
+
+export function staticUploadsEnabled() {
+  return env.OPENSHIP_STATIC_UPLOADS_ENABLED && configured();
 }
 
 function unavailable() {
@@ -42,33 +46,99 @@ function conflict() {
   return new AppError("The static site could not be verified. Contact support.", 409, "STATIC_SITE_OWNERSHIP");
 }
 
-/** Only the SaaS backend can acquire this short-lived credential. Neither the
- * browser nor the upload credential can select a namespace or publish a Page. */
-export async function withStaticPublisher<T>(
-  project: Project, action: (publisher: ReturnType<typeof staticPublisher>) => Promise<T>,
+/** Admit a static deployment under the same lock as renewals and plan changes.
+ * A free workspace normally has a zero compute balance, even while Pages is usable. */
+async function preparePublishing(organizationId: string, workspaceId: string, namespace: string) {
+  await withCloudBillingLock(organizationId, async sync => {
+    const plan = await sync({ syncResourceLimits: false });
+    if (plan.workspaceId !== workspaceId || plan.entitlement.namespace !== namespace) throw conflict();
+    if (plan.drift.quotaMissing) throw unavailable();
+    const { status } = plan.entitlement;
+    if (status !== "active" && !(plan.tier === "free" && status === "credit_exhausted" && !plan.subscription))
+      throw new AppError("Static publishing is unavailable for this Cloud space.", 403, "STATIC_PUBLISHING_INACTIVE");
+    await assertDeployShapeForPlan(plan, { workload: "static" });
+    await syncCloudPublishingLimits(namespace, plan.tier);
+  }, workspaceId);
+}
+
+export function openStaticPageUpload(project: Project, archive: StaticUploadArchive, bytes: number) {
+  return withStaticPublisher(project, "publish", publisher => publisher.open(archive, bytes));
+}
+
+export function publishStaticPage(project: Project, release: StaticRelease) {
+  return withStaticPublisher(project, "publish", publisher => publisher.publish(release));
+}
+
+export function removeStaticPage(project: Project) {
+  return withStaticPublisher(project, "cleanup", publisher => publisher.remove());
+}
+
+/** Use the project's stored binding even for cleanup. Never provision a namespace
+ * or fall back to another workspace while opening, replacing or deleting a Page. */
+async function withStaticPublisher<T>(
+  project: Project, purpose: "publish" | "cleanup", action: (publisher: ReturnType<typeof staticPublisher>) => Promise<T>,
 ) {
-  const config = staticPublisherConfig();
-  if (!config) throw unavailable();
-  const domain = await repos.domain.getPrimaryByProject(project.id);
-  if (!domain || domain.domainType !== "free" ||
-      project.staticPublisherKey !== staticPublisherKey(config, domain.hostname)) throw conflict();
+  if (!configured()) throw unavailable();
+  if (!project.workspaceId) throw conflict();
+  const [workspace, domain] = await Promise.all([
+    requireCloudWorkspace(project.organizationId, project.workspaceId),
+    repos.domain.getPrimaryByProject(project.id),
+  ]);
+  const { namespace } = workspace;
+  if (!namespace || workspace.remote || isDedicatedMailNamespace(namespace) ||
+      !domain || domain.domainType !== "free" ||
+      project.staticPublisherKey !== staticPublisherKey(namespace, domain.hostname)) throw conflict();
   try {
+    if (purpose === "publish") {
+      if (!staticUploadsEnabled() || workspace.deletionInProgress) throw unavailable();
+      await preparePublishing(project.organizationId, workspace.id, namespace);
+    }
     const { success, scope, token } = await getOblienClient().tokens.create({
-      scope: "namespace", namespace: config.namespace, ttl: 300,
+      scope: "namespace", namespace, ttl: 300,
     });
     if (!success || scope !== "namespace" || !token) throw unavailable();
     const client = new Oblien({ token, baseUrl: oblienApiBaseUrl(env.OBLIEN_API_URL).toString() });
-    return await action(staticPublisher(client, config, domain.hostname, !!project.activeDeploymentId));
+    return await action(staticPublisher(client, namespace, domain.hostname, !!project.activeDeploymentId));
   } catch (error) {
     if (error instanceof CloudPageOwnershipError) throw conflict();
     if (error instanceof AppError) throw error;
+    if (error instanceof OblienError && error.status === 413) throw sizeLimit();
+    if (error instanceof OblienError && error.status === 429) throw uploadLimit();
     reportCaughtError(error, "platform/static-publisher");
     throw unavailable();
   }
 }
 
-function staticPublisher(client: Oblien, config: PublisherConfig, hostname: string, published: boolean) {
-  const { namespace } = config;
+function sizeLimit() {
+  return new AppError("This site exceeds the Cloud space's size limit.", 413, "STATIC_SITE_SIZE_LIMIT");
+}
+
+function uploadLimit() {
+  return new AppError("The Cloud upload limit has been reached. Try again later.", 429, "STATIC_UPLOAD_LIMIT");
+}
+
+/** Give feedback before transferring bytes. Oblien reserves capacity atomically
+ * when issuing the upload and again on publication, including replacements. */
+async function checkPublishingUsage(namespace: string, archive: StaticUploadArchive, bytes: number, replacing: boolean) {
+  const { success, data } = await getOblienClient().namespaces.publishingUsage(namespace);
+  if (!success || data.namespace !== namespace) throw unavailable();
+  const { pages, uploads } = data;
+  if (pages.unmeasured > 0 && pages.storageBytes.limit !== null)
+    throw new AppError("This space has a site with unknown storage usage. Contact support.", 503, "STATIC_STORAGE_UNMEASURED");
+  if (archive.size > Math.min(pages.maxUploadBytes, uploads.maxFileBytes) ||
+      (pages.storageBytes.limit !== null && bytes > pages.storageBytes.limit)) throw sizeLimit();
+  if (pages.monthlyDeployments.remaining === 0)
+    throw new AppError("This Cloud space has reached its monthly deployment limit.", 429, "STATIC_DEPLOYMENT_LIMIT");
+  if (uploads.pending.remaining === 0 ||
+      (uploads.pendingBytes.remaining !== null && archive.size > uploads.pendingBytes.remaining) ||
+      (uploads.monthlyBytes.remaining !== null && archive.size > uploads.monthlyBytes.remaining)) throw uploadLimit();
+  // A replacement only needs the growth over its old revision, measured by Oblien.
+  if (!replacing && (pages.count.remaining === 0 ||
+      (pages.storageBytes.remaining !== null && bytes > pages.storageBytes.remaining)))
+    throw new AppError("This Cloud space has no room for another site.", 409, "STATIC_SITE_CAPACITY");
+}
+
+function staticPublisher(client: Oblien, namespace: string, hostname: string, published: boolean) {
   const domain = SYSTEM.DOMAINS.CLOUD_DOMAIN;
   const slug = hostname.split(".")[0]!;
   if (!/^site-[a-f0-9]{20}$/.test(slug) || hostname !== `${slug}.${domain}`) throw conflict();
@@ -81,9 +151,9 @@ function staticPublisher(client: Oblien, config: PublisherConfig, hostname: stri
     return page;
   }
   return {
-    hostname,
-    async open(archive: StaticUploadArchive) {
+    async open(archive: StaticUploadArchive, bytes: number) {
       const previous = await current();
+      await checkPublishingUsage(namespace, archive, bytes, !!previous);
       const { success, token, upload } = await client.uploads.create({
         purpose: "pages", namespace, filename: "site.zip", contentType: "application/zip",
         size: archive.size, sha256: archive.sha256, expiresIn: STATIC_UPLOAD_TTL_SECONDS, idempotencyKey: randomUUID(),
@@ -104,6 +174,7 @@ function staticPublisher(client: Oblien, config: PublisherConfig, hostname: stri
         throw new AppError("The uploaded site could not be verified. Upload the folder again.", 409, "STATIC_UPLOAD_MISMATCH");
       }
       await publisher.publish({ previous, name: hostname, uploadId });
+      return hostname;
     },
     async remove() { await publisher.remove(); },
   };

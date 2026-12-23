@@ -91,7 +91,12 @@ export function createCloudPagePublisher(pages: Pages, target: PageTarget) {
       // A stable VM directory cannot identify a release after a lost reply.
       // An upload has a unique ID that can be checked against the live Page.
       if (error instanceof CloudPageOwnershipError || (source.kind === "route" && (previous || !providerStatus(error, 409)))) throw error;
-      if (source.kind === "upload" && providerStatus(error, 409)) throw new CloudPageOwnershipError();
+      if (source.kind === "upload") {
+        if (providerStatus(error, 409)) throw new CloudPageOwnershipError();
+        // A rejected quota reservation is definitive. Reconciliation would
+        // mask the actionable error when the prior release is still live.
+        if (providerStatus(error, 413) || providerStatus(error, 429)) throw error;
+      }
       reportCaughtError(error, "adapters/infra/cloud-page/publish");
     }
     // The create reply can omit the namespace. Verify the authoritative record.

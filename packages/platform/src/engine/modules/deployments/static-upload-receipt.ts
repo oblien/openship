@@ -1,14 +1,13 @@
 import { hkdfSync } from "node:crypto";
 import { SignJWT, errors as joseErrors, jwtVerify } from "jose";
 import { z } from "zod";
-import { AppError, staticSiteIssue, STATIC_SITE_MAX_BYTES, STATIC_SITE_MAX_FILES } from "@repo/core";
+import { AppError, PRICING, staticSiteIssue, STATIC_SITE_MAX_BYTES, STATIC_SITE_MAX_FILES } from "@repo/core";
 import type { ExecutionContext } from "../../../context";
 import { env } from "../../config/env";
 import { STATIC_UPLOAD_TTL_SECONDS } from "../cloud/static-publisher";
 
 const archiveMetadata = z.strictObject({
-  // Allow ZIP headers, duplicate path names and deflate overhead at the raw site limit.
-  size: z.number().int().positive().max(STATIC_SITE_MAX_BYTES + 2 * 1024 * 1024),
+  size: z.number().int().positive().max(PRICING.oblien.freeStaticHosting.maxArchiveBytes),
   sha256: z.string().regex(/^[a-f0-9]{64}$/),
 });
 

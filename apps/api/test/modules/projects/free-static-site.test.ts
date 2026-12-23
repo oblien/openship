@@ -12,18 +12,28 @@ import {
   getFreeSubdomainUsage, listFreeSubdomains,
 } from "@repo/platform/engine/lib/plan-guard";
 import { cancelBuildSession } from "@repo/platform/engine/modules/deployments/build.service";
-import { OblienError } from "@repo/adapters";
-import { db, repos, schema } from "@repo/db";
+import { OblienError, type NamespaceResourceLimits } from "@repo/adapters";
+import { db, eq, repos, schema } from "@repo/db";
 import { SDK_SCOPE_HEADER } from "@repo/contracts";
 import { mintPatToken } from "@repo/platform/engine/lib/pat";
 import { STATIC_SITE_MAX_BYTES, type StaticUploadTicket, type StaticUploadProject } from "@repo/core";
 
 const h = vi.hoisted(() => ({
-  token: vi.fn(), open: vi.fn(), staged: vi.fn(),
+  read: vi.fn(), update: vi.fn(), usage: vi.fn(), entitlement: vi.fn(),
+  ensure: vi.fn(), token: vi.fn(), open: vi.fn(), staged: vi.fn(),
   get: vi.fn(), create: vi.fn(), deploy: vi.fn(), remove: vi.fn(),
 }));
 vi.mock("@repo/platform/engine/lib/oblien-client", () => ({
-  getOblienClient: () => ({ tokens: { create: h.token } }),
+  getOblienClient: () => ({
+    namespaces: { ensure: h.ensure, get: h.read, update: h.update, publishingUsage: h.usage }, tokens: { create: h.token },
+  }),
+  getOblienBillingApi: () => ({
+    getDefaults: async () => ({
+      autoApply: true, quotaLimit: 0, overdraft: 0, suspendThreshold: 0, onOverdraftAction: "stop_workspaces",
+    }),
+    getEntitlement: h.entitlement,
+    getSubscription: async (namespace: string) => ({ success: true, namespace, subscription: null }),
+  }),
 }));
 vi.mock("@repo/adapters", async original => ({
   ...(await original<typeof import("@repo/adapters")>()),
@@ -39,7 +49,7 @@ const app = new Hono().onError(handleApiError).route("/api/projects", projectRou
 let owner: SeededOwner;
 const configuration = {
   CLOUD_MODE: true, OBLIEN_CLIENT_ID: "test", OBLIEN_CLIENT_SECRET: "test",
-  OBLIEN_STATIC_PUBLISHER_NAMESPACE: "os-static-publisher",
+  OPENSHIP_STATIC_UPLOADS_ENABLED: true,
 };
 const archive = { size: 256, sha256: "a".repeat(64) };
 const initial = Object.fromEntries(Object.keys(configuration).map(key => [key, Reflect.get(env, key)]));
@@ -48,6 +58,30 @@ beforeEach(async () => {
   vi.resetAllMocks();
   Object.assign(env, configuration);
   owner = await seedOwner();
+  const policies = new Map<string, NamespaceResourceLimits>();
+  const read = (slug: string) => ({ success: true, data: { id: slug, slug, status: "active", resource_limits: policies.get(slug) } });
+  h.ensure.mockImplementation(({ slug, resource_limits }) => {
+    if (!policies.has(slug)) policies.set(slug, resource_limits);
+    return read(slug);
+  });
+  h.read.mockImplementation(read);
+  h.update.mockImplementation((slug, { resource_limits }) => {
+    policies.set(slug, { ...policies.get(slug), ...resource_limits });
+    return read(slug);
+  });
+  h.entitlement.mockImplementation(namespace => ({
+    success: true, namespace, tierId: null, status: "credit_exhausted", periodStart: null, periodEnd: null,
+    quota: { limit: 0, used: 0, balance: 0 },
+  }));
+  h.usage.mockImplementation(namespace => ({
+    success: true, data: {
+      namespace,
+      pages: { unmeasured: 0, count: { remaining: 1 }, monthlyDeployments: { remaining: 100 }, maxUploadBytes: 27_097_152,
+        storageBytes: { limit: STATIC_SITE_MAX_BYTES, remaining: STATIC_SITE_MAX_BYTES } },
+      uploads: { maxFileBytes: 128 * 1024 * 1024, pending: { remaining: 2 }, pendingBytes: { remaining: 256 * 1024 * 1024 },
+        monthlyBytes: { remaining: 1_000_000_000 } },
+    },
+  }));
   h.token.mockResolvedValue({ success: true, scope: "namespace", token: "publisher-only" });
   h.open.mockImplementation(({ purpose, namespace, size }) => ({
     success: true, token: "transfer-only", upload: { id: randomUUID(), purpose, namespace, size, status: "issued" },
@@ -91,7 +125,7 @@ async function stage(expected = "new", files = { "index.html": 22 } as Record<st
   expect(ticket.permit).toEqual({ upload: { id: expect.any(String) }, token: "transfer-only" });
   const id = ticket.permit.upload.id;
   h.staged.mockResolvedValue({
-    ...archive, id, status: "ready", purpose: "pages", namespace: configuration.OBLIEN_STATIC_PUBLISHER_NAMESPACE,
+    ...archive, id, status: "ready", purpose: "pages", namespace: h.open.mock.calls.at(-1)![0].namespace,
     files: Object.keys(files).length, unpackedBytes: Object.values(files).reduce((n, size) => n + size, 0),
   });
   expect(JSON.stringify(ticket)).not.toContain("publisher-only");
@@ -314,6 +348,120 @@ it("reserves one free project and leaves compute, builds and service stacks clos
   await expect(assertCloudProjectQuota(org, space, "static-upload")).resolves.toBeUndefined();
 });
 
+it("uses different workspace namespaces for different organizations and never accepts a namespace from a client", async () => {
+  const other = await seedOwner();
+  const attempted = await request("/session", {
+    namespace: "someone-else", archive, expected: "new", files: [{ path: "index.html", size: 1 }],
+  });
+  expect(attempted.status).toBe(400);
+  expect(h.ensure).not.toHaveBeenCalled();
+  await stage();
+  await stage("new", undefined, other);
+  const [one] = await repos.cloudWorkspace.listByOrganization(owner.orgId);
+  const [two] = await repos.cloudWorkspace.listByOrganization(other.orgId);
+  expect(one!.namespace).not.toBe(two!.namespace);
+  for (const mock of [h.open, h.token])
+    expect(mock.mock.calls.map(([input]) => input.namespace)).toEqual([one!.namespace, two!.namespace]);
+  expect(h.ensure).toHaveBeenCalledTimes(2);
+});
+
+it("uses the selected existing namespace and confirms its policy before issuing a permit", async () => {
+  await repos.cloudWorkspace.create({ organizationId: owner.orgId, name: "First" });
+  const workspace = await repos.cloudWorkspace.create({ organizationId: owner.orgId, name: "Second" });
+  await repos.cloudWorkspace.setNamespace(workspace.id, owner.orgId, "existing-team");
+  const server = (await repos.server.findByWorkspace(workspace.id, owner.orgId))!;
+  const response = await open({ "index.html": 10 }, "new", server.id);
+  expect(response.status, await response.clone().text()).toBe(200);
+  expect(h.ensure).not.toHaveBeenCalled();
+  expect(h.update).toHaveBeenCalledWith("existing-team", { resource_limits: expect.objectContaining({ max_pages: 1 }) });
+  expect(h.update.mock.invocationCallOrder[0]).toBeLessThan(h.token.mock.invocationCallOrder[0]!);
+  expect(h.open).toHaveBeenCalledWith(expect.objectContaining({ namespace: "existing-team" }));
+});
+
+it("refuses a namespace mismatch or an unconfirmed limit change before minting credentials", async () => {
+  h.ensure.mockResolvedValueOnce({ data: { slug: "wrong" } });
+  expect((await open({ "index.html": 1 })).status).toBe(502);
+  expect(await repos.project.findStaticUpload(owner.orgId)).toBeUndefined();
+  h.read.mockImplementationOnce(slug => ({ success: true, data: { id: slug, slug, status: "active", resource_limits: {} } }));
+  h.update.mockImplementationOnce(slug => ({ data: { id: slug, slug, resource_limits: {} } }));
+  expect((await open({ "index.html": 1 })).status).toBe(502);
+  expect(h.token).not.toHaveBeenCalled();
+  expect(h.open).not.toHaveBeenCalled();
+});
+
+it.each(["inactive", "suspended"])("blocks a %s namespace even with a valid free entitlement", async status => {
+  h.read.mockImplementation(slug => ({ success: true, data: { id: slug, slug, status, resource_limits: {} } }));
+  expect((await open({ "index.html": 10 })).status).toBe(403);
+  expect(h.update).not.toHaveBeenCalled();
+  expect(h.token).not.toHaveBeenCalled();
+});
+
+it.each([413, 429])("preserves an Oblien %s at publication after the upload was admitted", async status => {
+  const session = await stage();
+  h.create.mockRejectedValueOnce(new OblienError("upstream detail", status));
+  const response = await publish(session);
+  expect(response.status).toBe(status);
+  expect(await response.text()).not.toContain("upstream detail");
+  expect((await repos.project.findStaticUpload(owner.orgId))?.activeDeploymentId).toBeNull();
+});
+
+it.each([
+  ["pages", "count", 0, 409], ["pages", "storageBytes", 5, 409], ["pages", "monthlyDeployments", 0, 429],
+  ["uploads", "pending", 0, 429], ["uploads", "pendingBytes", 255, 429], ["uploads", "monthlyBytes", 255, 429],
+] as const)("stops before transfer when %s.%s is exhausted", async (section, limit, remaining, status) => {
+  const usage = h.usage.getMockImplementation()!;
+  h.usage.mockImplementationOnce(namespace => {
+    const result = usage(namespace);
+    result.data[section][limit].remaining = remaining;
+    return result;
+  });
+  expect((await open({ "index.html": 10 })).status).toBe(status);
+  expect(h.open).not.toHaveBeenCalled();
+});
+
+it("does not treat unknown storage usage as free capacity in a capped space", async () => {
+  const usage = h.usage.getMockImplementation()!;
+  h.usage.mockImplementationOnce(namespace => {
+    const result = usage(namespace);
+    result.data.pages.unmeasured = 1;
+    result.data.pages.storageBytes.remaining = null;
+    return result;
+  });
+  expect((await open({ "index.html": 10 })).status).toBe(503);
+  expect(h.open).not.toHaveBeenCalled();
+});
+
+it("keeps a replacement eligible when its own Page occupies the last slot and all storage", async () => {
+  const site = await (await publish(await stage())).json() as StaticUploadProject;
+  const usage = h.usage.getMockImplementation()!;
+  h.usage.mockImplementationOnce(namespace => {
+    const result = usage(namespace);
+    result.data.pages.count.remaining = 0;
+    result.data.pages.storageBytes.remaining = 0;
+    return result;
+  });
+  expect((await publish(await stage(site.activeDeploymentId!))).status).toBe(200);
+  expect(h.ensure).toHaveBeenCalledOnce();
+  expect(h.deploy).toHaveBeenCalledOnce();
+});
+
+it("refuses cross-namespace usage and rechecks billing after upload without blocking cleanup", async () => {
+  h.usage.mockResolvedValueOnce({ success: true, data: { namespace: "foreign" } });
+  expect((await open({ "index.html": 1 })).status).toBe(503);
+  expect(h.open).not.toHaveBeenCalled();
+  const project = (await repos.project.findStaticUpload(owner.orgId))!;
+  const id = await stage(project.id);
+  const original = h.entitlement.getMockImplementation()!;
+  h.entitlement.mockImplementation(namespace => ({ ...original(namespace), status: "past_due" }));
+  expect((await publish(id)).status).toBe(403);
+  expect(h.create).not.toHaveBeenCalled();
+  h.entitlement.mockClear();
+  env.OPENSHIP_STATIC_UPLOADS_ENABLED = false;
+  expect((await removeProject(project.id)).status).toBe(200);
+  expect(h.entitlement).not.toHaveBeenCalled();
+  expect(h.ensure).toHaveBeenCalledOnce();
+});
+
 it("accepts a 25 MB manifest and records its exact sizes without receiving a file", async () => {
   const sessionId = await stage("new", { "index.html": 14, "image.jpg": STATIC_SITE_MAX_BYTES - 14 });
   const response = await publish(sessionId);
@@ -326,18 +474,30 @@ it("accepts a 25 MB manifest and records its exact sizes without receiving a fil
 it("deploys the upload as a project, keeps version history and releases the domain on normal project deletion", async () => {
   const status = await request();
   expect(await status.json()).toEqual({ available: true, project: null });
+  expect(h.ensure).not.toHaveBeenCalled();
   const sessionId = await stage();
   const published = await publish(sessionId);
   expect(published.status, await published.clone().text()).toBe(200);
   const site = await published.json() as StaticUploadProject;
   expect(site).toMatchObject({ hostname: expect.stringMatching(/^site-[a-f0-9]+\.opsh\.io$/), projectId: expect.any(String), activeDeploymentId: expect.any(String) });
-  expect(h.token).toHaveBeenCalledWith({ scope: "namespace", namespace: "os-static-publisher", ttl: 300 });
+  const [workspace] = await repos.cloudWorkspace.listByOrganization(owner.orgId);
+  const namespace = workspace!.namespace;
+  expect(namespace).toMatch(/^os-w-[0-9a-f]{40}$/);
+  expect(h.ensure).toHaveBeenCalledWith(expect.objectContaining({
+    slug: namespace, resource_limits: expect.objectContaining({
+      max_vms: 0, max_pages: 1, pages_max_storage_bytes: 25_000_000, pages_max_upload_bytes: 27_097_152,
+      pages_monthly_deployments: 100, uploads_max_pending: 2, uploads_monthly_bytes: 1_000_000_000,
+    }),
+  }));
+  expect(h.update).not.toHaveBeenCalled();
+  expect(h.usage).toHaveBeenCalledWith(namespace);
+  expect(h.token).toHaveBeenCalledWith({ scope: "namespace", namespace, ttl: 300 });
   expect(h.open).toHaveBeenCalledWith({
-    ...archive, purpose: "pages", namespace: "os-static-publisher", filename: "site.zip", contentType: "application/zip",
+    ...archive, purpose: "pages", namespace, filename: "site.zip", contentType: "application/zip",
     expiresIn: 600, idempotencyKey: expect.any(String),
   });
   expect(h.create).toHaveBeenCalledWith({
-    slug: site.hostname.split(".")[0], domain: "opsh.io", name: site.hostname, namespace: "os-static-publisher",
+    slug: site.hostname.split(".")[0], domain: "opsh.io", name: site.hostname, namespace,
     uploadId: h.staged.mock.calls[0]![0],
   });
   expect(await repos.cloudWorkspace.listByOrganization(owner.orgId)).toMatchObject([{ planTierId: "free", operation: null }]);
@@ -378,6 +538,7 @@ it("deploys the upload as a project, keeps version history and releases the doma
   expect(deleted.status, await deleted.clone().text()).toBe(200);
   expect(await repos.project.findById(site.projectId)).toBeUndefined();
   expect(h.remove).toHaveBeenCalledWith(site.hostname.split(".")[0]);
+  expect(h.ensure).toHaveBeenCalledOnce();
   expect(await getFreeSubdomainUsage(owner.orgId)).toMatchObject({ used: 0 });
 });
 
@@ -469,11 +630,11 @@ it("requires a valid archive size and digest before reserving a project", async 
 it.each([
   { namespace: "another" }, { purpose: "cdn" }, { size: 42 }, { id: "invalid" }, { status: "published" },
 ])("withholds the transfer permit for an invalid reservation (%j)", async change => {
-  h.open.mockResolvedValueOnce({
+  h.open.mockImplementationOnce(({ namespace }) => ({
     success: true, token: "private-token",
-    upload: { id: randomUUID(), namespace: configuration.OBLIEN_STATIC_PUBLISHER_NAMESPACE,
+    upload: { id: randomUUID(), namespace,
       purpose: "pages", size: archive.size, status: "issued", ...change },
-  });
+  }));
   const response = await open({ "index.html": 20 });
   expect(response.status).toBe(503);
   expect(await response.text()).not.toContain("private-token");
@@ -481,7 +642,7 @@ it.each([
 });
 
 it.each([
-  { status: "receiving" }, { status: "published" }, { purpose: "vm" }, { namespace: "os-static-foreign" },
+  { status: "receiving" }, { status: "published" }, { purpose: "vm" }, { namespace: "os-w-foreign" },
   { id: randomUUID() }, { size: archive.size + 1 }, { sha256: "b".repeat(64) }, { files: 1001 },
   { unpackedBytes: STATIC_SITE_MAX_BYTES + 1 }, { files: undefined }, { unpackedBytes: undefined },
 ])("refuses an unverified provider upload (%j) without changing the live site", async change => {
@@ -589,8 +750,11 @@ it("keeps the project tied to its organization, Space and publisher across repla
   const second = await repos.cloudWorkspace.create({ organizationId: owner.orgId, name: "Second" });
   const secondServer = (await repos.server.findByWorkspace(second.id, owner.orgId))!;
   expect((await open({ "index.html": 10 }, site.activeDeploymentId!, secondServer.id)).status).toBe(409);
-  env.OBLIEN_STATIC_PUBLISHER_NAMESPACE = "os-static-another";
+  const { workspaceId } = (await repos.project.findById(site.projectId))!;
+  await db.update(schema.cloudWorkspace).set({ namespace: "os-w-another" }).where(eq(schema.cloudWorkspace.id, workspaceId!));
+  h.token.mockClear();
   expect((await open({ "index.html": 10 }, site.activeDeploymentId!, site.serverId)).status).toBe(409);
+  expect(h.token).not.toHaveBeenCalled();
   expect(h.remove).not.toHaveBeenCalled();
   expect((await repos.project.findById(site.projectId))?.activeDeploymentId).toBe(site.activeDeploymentId);
 });
@@ -601,7 +765,7 @@ it("requires verified email when issuing a ticket and again at publication", asy
   expect((await publish(id)).status).toBe(403);
   expect((await open({ "index.html": 1 })).status).toBe(403);
   await repos.user.update(owner.userId, { emailVerified: true });
-  env.OBLIEN_STATIC_PUBLISHER_NAMESPACE = "os-w-customer";
+  env.OPENSHIP_STATIC_UPLOADS_ENABLED = false;
   expect((await publish(id)).status).toBe(503);
   expect(h.create).not.toHaveBeenCalled();
 });
@@ -617,12 +781,14 @@ it("throttles publications per account while keeping site status and removal acc
 });
 
 it("never offers publication on self-hosted or unconfigured instances", async () => {
-  env.OBLIEN_STATIC_PUBLISHER_NAMESPACE = undefined;
+  env.OBLIEN_CLIENT_SECRET = undefined;
   expect(await (await request()).json()).toMatchObject({ available: false });
   expect((await open({ "index.html": 2 })).status).toBe(503);
+  env.OBLIEN_CLIENT_SECRET = "test";
   env.CLOUD_MODE = false;
   expect((await open({ "index.html": 2 })).status).toBe(403);
   expect(h.token).not.toHaveBeenCalled();
+  expect(h.ensure).not.toHaveBeenCalled();
 });
 
 it("rejects a changed receipt before contacting the publisher or creating a deployment", async () => {

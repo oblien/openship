@@ -21,6 +21,25 @@ beforeEach(() => {
   ] });
 });
 describe("admin-only cloud delegation", () => {
+  it("keeps uploaded Pages in the same namespace out of the VM relay and its route updates", async () => {
+    const proxy = createTenantCloudAdmin("org-one", "ns-own");
+    const pages = proxy.pages!;
+    const site = { slug: "portfolio", namespace: "ns-own", uploadId: "upload-one" };
+    const exported = { slug: "docs", namespace: "ns-own", source_vm_id: "ws-own" };
+    h.pageGet.mockResolvedValue({ page: site });
+    h.pageList.mockResolvedValue({ pages: [site, { slug: site.slug, namespace: site.namespace }, exported] });
+    h.routes.mockResolvedValue({ data: [{ hostname: "portfolio.opsh.io", owner_type: "page", slug: site.slug, namespace: site.namespace }] });
+    expect((await pages.list()).pages).toEqual([exported]);
+    await expect(pages.deploy(site.slug, { vm_id: "ws-own", path: "/dist" })).rejects.toMatchObject({ statusCode: 404 });
+    await expect(pages.delete(site.slug)).rejects.toMatchObject({ statusCode: 404 });
+    await expect(pages.disable(site.slug)).rejects.toMatchObject({ statusCode: 404 });
+    await expect(proxy.setRoutes!("portfolio.opsh.io", { routes: [] })).rejects.toMatchObject({ statusCode: 404 });
+    expect(h.pageDeploy).not.toHaveBeenCalled();
+    expect(h.pageDelete).not.toHaveBeenCalled();
+    expect(h.pageDisable).not.toHaveBeenCalled();
+    expect(h.setRoutes).not.toHaveBeenCalled();
+  });
+
   it("keeps sealed uploads out of the VM export relay", async () => {
     const pages = createTenantCloudAdmin("org-one", "ns-own").pages!;
     const uploadId = "11111111-1111-4111-8111-111111111111";
