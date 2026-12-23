@@ -1,4 +1,4 @@
--- Only uploaded, prebuilt projects use the shared Pages exporter.
+-- Only uploaded, prebuilt projects have a direct Pages binding.
 ALTER TABLE "project" ADD COLUMN "static_publisher_key" text;
 --> statement-breakpoint
 CREATE UNIQUE INDEX "uq_project_static_publisher_active" ON "project" ("organization_id")

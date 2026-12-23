@@ -10,7 +10,7 @@ import { env } from "../../config/env";
 import { getOblienClient } from "../../lib/oblien-client";
 import { requireCloudWorkspace } from "../../lib/cloud-workspace-scope";
 import { syncCloudPublishingLimits } from "../../lib/cloud-resource-limits";
-import { assertDeployShapeForPlan } from "../../lib/plan-guard";
+import { assertCloudProjectQuota, assertDeployShapeForPlan, assertFreeSubdomainQuota } from "../../lib/plan-guard";
 import { withCloudBillingLock } from "../billing/billing-oblien-quota";
 import { isDedicatedMailNamespace } from "../managed-mail/dedicated-contract";
 
@@ -48,7 +48,7 @@ function conflict() {
 
 /** Admit a static deployment under the same lock as renewals and plan changes.
  * A free workspace normally has a zero compute balance, even while Pages is usable. */
-async function preparePublishing(organizationId: string, workspaceId: string, namespace: string) {
+async function preparePublishing(organizationId: string, workspaceId: string, namespace: string, newHostname?: string) {
   await withCloudBillingLock(organizationId, async sync => {
     const plan = await sync({ syncResourceLimits: false });
     if (plan.workspaceId !== workspaceId || plan.entitlement.namespace !== namespace) throw conflict();
@@ -57,12 +57,35 @@ async function preparePublishing(organizationId: string, workspaceId: string, na
     if (status !== "active" && !(plan.tier === "free" && status === "credit_exhausted" && !plan.subscription))
       throw new AppError("Static publishing is unavailable for this Cloud space.", 403, "STATIC_PUBLISHING_INACTIVE");
     await assertDeployShapeForPlan(plan, { workload: "static" });
+    if (newHostname) {
+      await assertCloudProjectQuota(organizationId, workspaceId, "static-upload", plan);
+      await assertFreeSubdomainQuota(organizationId, [newHostname], workspaceId, plan);
+    }
     await syncCloudPublishingLimits(namespace, plan.tier);
   }, workspaceId);
 }
 
-export function openStaticPageUpload(project: Project, archive: StaticUploadArchive, bytes: number) {
-  return withStaticPublisher(project, "publish", publisher => publisher.open(archive, bytes));
+type NewPage = {
+  organizationId: string;
+  workspaceId: string;
+  hostname: string;
+  reserve: (publisherKey: string) => Promise<Project>;
+};
+
+/** The caller holds the project creation lock. A refused permit must never
+ * consume a project slot. Only return the permit after the reservation commits. */
+export function openStaticPageUpload(target: Project | NewPage, archive: StaticUploadArchive, bytes: number) {
+  return withStaticPublisher(target, "publish", async publisher => {
+    const ticket = await publisher.open(archive, bytes, "reserve" in target);
+    if (!("reserve" in target)) return { ...ticket, project: target };
+    try {
+      const project = await target.reserve(publisher.key);
+      return { ...ticket, project };
+    } catch (error) {
+      await publisher.cancel(ticket.permit.upload.id).catch(cause => reportCaughtError(cause, "platform/static-upload-cancel"));
+      throw error;
+    }
+  });
 }
 
 export function publishStaticPage(project: Project, release: StaticRelease) {
@@ -76,29 +99,29 @@ export function removeStaticPage(project: Project) {
 /** Use the project's stored binding even for cleanup. Never provision a namespace
  * or fall back to another workspace while opening, replacing or deleting a Page. */
 async function withStaticPublisher<T>(
-  project: Project, purpose: "publish" | "cleanup", action: (publisher: ReturnType<typeof staticPublisher>) => Promise<T>,
+  target: Project | NewPage, purpose: "publish" | "cleanup", action: (publisher: ReturnType<typeof staticPublisher>) => Promise<T>,
 ) {
   if (!configured()) throw unavailable();
-  if (!project.workspaceId) throw conflict();
+  if (!target.workspaceId) throw conflict();
   const [workspace, domain] = await Promise.all([
-    requireCloudWorkspace(project.organizationId, project.workspaceId),
-    repos.domain.getPrimaryByProject(project.id),
+    requireCloudWorkspace(target.organizationId, target.workspaceId),
+    "reserve" in target ? { hostname: target.hostname, domainType: "free" } : repos.domain.getPrimaryByProject(target.id),
   ]);
   const { namespace } = workspace;
   if (!namespace || workspace.remote || isDedicatedMailNamespace(namespace) ||
       !domain || domain.domainType !== "free" ||
-      project.staticPublisherKey !== staticPublisherKey(namespace, domain.hostname)) throw conflict();
+      ("id" in target && target.staticPublisherKey !== staticPublisherKey(namespace, domain.hostname))) throw conflict();
   try {
     if (purpose === "publish") {
       if (!staticUploadsEnabled() || workspace.deletionInProgress) throw unavailable();
-      await preparePublishing(project.organizationId, workspace.id, namespace);
+      await preparePublishing(target.organizationId, workspace.id, namespace, "reserve" in target ? target.hostname : undefined);
     }
     const { success, scope, token } = await getOblienClient().tokens.create({
       scope: "namespace", namespace, ttl: 300,
     });
     if (!success || scope !== "namespace" || !token) throw unavailable();
     const client = new Oblien({ token, baseUrl: oblienApiBaseUrl(env.OBLIEN_API_URL).toString() });
-    return await action(staticPublisher(client, namespace, domain.hostname, !!project.activeDeploymentId));
+    return await action(staticPublisher(client, namespace, domain.hostname, "id" in target && !!target.activeDeploymentId));
   } catch (error) {
     if (error instanceof CloudPageOwnershipError) throw conflict();
     if (error instanceof AppError) throw error;
@@ -151,8 +174,11 @@ function staticPublisher(client: Oblien, namespace: string, hostname: string, pu
     return page;
   }
   return {
-    async open(archive: StaticUploadArchive, bytes: number) {
+    key: staticPublisherKey(namespace, hostname),
+    cancel: (id: string) => client.uploads.cancel(id),
+    async open(archive: StaticUploadArchive, bytes: number, creating: boolean) {
       const previous = await current();
+      if (creating && previous) throw conflict();
       await checkPublishingUsage(namespace, archive, bytes, !!previous);
       const { success, token, upload } = await client.uploads.create({
         purpose: "pages", namespace, filename: "site.zip", contentType: "application/zip",

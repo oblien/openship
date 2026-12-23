@@ -19,7 +19,7 @@ import { mintPatToken } from "@repo/platform/engine/lib/pat";
 import { STATIC_SITE_MAX_BYTES, type StaticUploadTicket, type StaticUploadProject } from "@repo/core";
 
 const h = vi.hoisted(() => ({
-  read: vi.fn(), update: vi.fn(), usage: vi.fn(), entitlement: vi.fn(),
+  read: vi.fn(), update: vi.fn(), usage: vi.fn(), entitlement: vi.fn(), subscription: vi.fn(), cancel: vi.fn(),
   ensure: vi.fn(), token: vi.fn(), open: vi.fn(), staged: vi.fn(),
   get: vi.fn(), create: vi.fn(), deploy: vi.fn(), remove: vi.fn(),
 }));
@@ -32,14 +32,14 @@ vi.mock("@repo/platform/engine/lib/oblien-client", () => ({
       autoApply: true, quotaLimit: 0, overdraft: 0, suspendThreshold: 0, onOverdraftAction: "stop_workspaces",
     }),
     getEntitlement: h.entitlement,
-    getSubscription: async (namespace: string) => ({ success: true, namespace, subscription: null }),
+    getSubscription: h.subscription,
   }),
 }));
 vi.mock("@repo/adapters", async original => ({
   ...(await original<typeof import("@repo/adapters")>()),
   Oblien: class {
     constructor(opts: { token: string }) { expect(opts.token).toBe("publisher-only"); }
-    uploads = { create: h.open, get: h.staged };
+    uploads = { create: h.open, get: h.staged, cancel: h.cancel };
     pages = { get: h.get, create: h.create, deploy: h.deploy, delete: h.remove };
   },
 }));
@@ -58,17 +58,20 @@ beforeEach(async () => {
   vi.resetAllMocks();
   Object.assign(env, configuration);
   owner = await seedOwner();
-  const policies = new Map<string, NamespaceResourceLimits>();
-  const read = (slug: string) => ({ success: true, data: { id: slug, slug, status: "active", resource_limits: policies.get(slug) } });
-  h.ensure.mockImplementation(({ slug, resource_limits }) => {
-    if (!policies.has(slug)) policies.set(slug, resource_limits);
+  const policies = new Map<string, { resource_limits: NamespaceResourceLimits; metadata?: Record<string, unknown> }>();
+  const read = (slug: string) => ({ success: true, data: { id: slug, slug, status: "active", ...policies.get(slug) } });
+  h.ensure.mockImplementation(({ slug, resource_limits, metadata }) => {
+    if (!policies.has(slug)) policies.set(slug, { resource_limits, metadata });
     return read(slug);
   });
   h.read.mockImplementation(read);
-  h.update.mockImplementation((slug, { resource_limits }) => {
-    policies.set(slug, { ...policies.get(slug), ...resource_limits });
+  h.update.mockImplementation((slug, { resource_limits, metadata }) => {
+    const previous = policies.get(slug);
+    policies.set(slug, { resource_limits: { ...previous?.resource_limits, ...resource_limits }, metadata: metadata ?? previous?.metadata });
     return read(slug);
   });
+  h.cancel.mockResolvedValue({});
+  h.subscription.mockImplementation(namespace => ({ success: true, namespace, subscription: null }));
   h.entitlement.mockImplementation(namespace => ({
     success: true, namespace, tierId: null, status: "credit_exhausted", periodStart: null, periodEnd: null,
     quota: { limit: 0, used: 0, balance: 0 },
@@ -260,7 +263,7 @@ it("rolls back the reservation if the creator token was revoked before insert", 
     expect(reservation).toHaveBeenCalledOnce();
     expect(await repos.projectGroup.findBySlugInOrg(owner.orgId, "dist")).toBeUndefined();
     expect(await repos.project.findStaticUpload(owner.orgId)).toBeUndefined();
-    expect(h.token).not.toHaveBeenCalled();
+    expect(h.cancel).toHaveBeenCalledWith(h.open.mock.results[0]!.value.upload.id);
   } finally {
     reservation.mockRestore();
   }
@@ -373,9 +376,26 @@ it("uses the selected existing namespace and confirms its policy before issuing 
   const response = await open({ "index.html": 10 }, "new", server.id);
   expect(response.status, await response.clone().text()).toBe(200);
   expect(h.ensure).not.toHaveBeenCalled();
-  expect(h.update).toHaveBeenCalledWith("existing-team", { resource_limits: expect.objectContaining({ max_pages: 1 }) });
+  expect(h.entitlement).toHaveBeenCalledOnce();
+  expect(h.subscription).toHaveBeenCalledOnce();
+  expect(h.update).toHaveBeenCalledWith("existing-team", expect.objectContaining({ resource_limits: expect.objectContaining({ max_pages: 1 }) }));
   expect(h.update.mock.invocationCallOrder[0]).toBeLessThan(h.token.mock.invocationCallOrder[0]!);
   expect(h.open).toHaveBeenCalledWith(expect.objectContaining({ namespace: "existing-team" }));
+});
+
+it.each(["suspended", "refused"])("keeps the project slot available in another workspace after a %s upload", async failure => {
+  const first = await repos.cloudWorkspace.create({ organizationId: owner.orgId, name: "First" });
+  const second = await repos.cloudWorkspace.create({ organizationId: owner.orgId, name: "Second" });
+  const server = (await repos.server.findByWorkspace(first.id, owner.orgId))!;
+  const retry = (await repos.server.findByWorkspace(second.id, owner.orgId))!;
+  if (failure === "suspended")
+    h.read.mockImplementationOnce(slug => ({ success: true, data: { id: slug, slug, status: "suspended" } }));
+  else h.open.mockRejectedValueOnce(new OblienError("provider refused", 429));
+  expect((await open({ "index.html": 1 }, "new", server.id)).status).toBe(failure === "suspended" ? 403 : 429);
+  expect(await repos.project.findStaticUpload(owner.orgId)).toBeUndefined();
+  expect(await repos.projectGroup.findBySlugInOrg(owner.orgId, "dist")).toBeUndefined();
+  expect((await open({ "index.html": 1 }, "new", retry.id)).status).toBe(200);
+  expect(await repos.project.findStaticUpload(owner.orgId)).toMatchObject({ workspaceId: second.id });
 });
 
 it("refuses a namespace mismatch or an unconfirmed limit change before minting credentials", async () => {
@@ -449,8 +469,9 @@ it("refuses cross-namespace usage and rechecks billing after upload without bloc
   h.usage.mockResolvedValueOnce({ success: true, data: { namespace: "foreign" } });
   expect((await open({ "index.html": 1 })).status).toBe(503);
   expect(h.open).not.toHaveBeenCalled();
+  expect(await repos.project.findStaticUpload(owner.orgId)).toBeUndefined();
+  const id = await stage();
   const project = (await repos.project.findStaticUpload(owner.orgId))!;
-  const id = await stage(project.id);
   const original = h.entitlement.getMockImplementation()!;
   h.entitlement.mockImplementation(namespace => ({ ...original(namespace), status: "past_due" }));
   expect((await publish(id)).status).toBe(403);

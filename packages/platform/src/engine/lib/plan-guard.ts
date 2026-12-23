@@ -96,8 +96,10 @@ export class FreeSubdomainLimitError extends PlanUpgradeRequiredError {
   }
 }
 
+type PlanSnapshot = { tier: PlanTierId; limits: PlanLimits; resourceLimits: OblienLimits };
+
 /** The org's current tier. Unknown/missing → the catalog's most restrictive. */
-async function planFor(organizationId: string, workspaceId?: CloudWorkspaceScope): Promise<{ tier: PlanTierId; limits: PlanLimits; resourceLimits: OblienLimits }> {
+async function planFor(organizationId: string, workspaceId?: CloudWorkspaceScope): Promise<PlanSnapshot> {
   const org = await repos.organization.findById(organizationId);
   const owner = env.CLOUD_MODE ? await cloudBillingOwner(organizationId, workspaceId) : null;
   if (owner?.namespace) {
@@ -415,9 +417,10 @@ export async function assertCloudProjectQuota(
   organizationId: string,
   workspaceId: CloudWorkspaceScope,
   placement: ProjectPlacement,
+  snapshot?: PlanSnapshot,
 ): Promise<void> {
   if (!env.CLOUD_MODE) return;
-  const { tier, limits, resourceLimits } = await planFor(organizationId, workspaceId);
+  const { tier, limits, resourceLimits } = snapshot ?? await planFor(organizationId, workspaceId);
   // A prebuilt upload uses Pages directly. Only a compute placement needs
   // the plan to allow a tenant VM, even when a project slot is available.
   if (placement === "compute" && resourceLimits.max_workspaces === 0) {
@@ -694,6 +697,7 @@ export async function assertFreeSubdomainQuota(
   organizationId: string,
   candidateHostnames: readonly (string | null | undefined)[],
   workspaceId?: CloudWorkspaceScope,
+  snapshot?: Pick<PlanSnapshot, "tier" | "limits">,
 ): Promise<void> {
   if (!env.CLOUD_MODE) return;
 
@@ -702,7 +706,7 @@ export async function assertFreeSubdomainQuota(
     .map((h) => h.trim().toLowerCase());
   if (candidates.length === 0) return;
 
-  const { tier, limits } = await planFor(organizationId, workspaceId);
+  const { tier, limits } = snapshot ?? await planFor(organizationId, workspaceId);
   const limit = limits.freeSubdomains;
   if (limit === null) return;
 

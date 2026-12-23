@@ -10,12 +10,11 @@ import { deploymentPermission, publishProjectPermission } from "../../../authori
 import { hasCloudDeployTarget, resolveCloudProjectServer } from "../../lib/cloud-workspace-scope";
 import { authorization } from "../../lib/authorization";
 import { env } from "../../config/env";
-import { assertFreeSubdomainQuota } from "../../lib/plan-guard";
 import { withProjectRuntimeLock } from "../../lib/project-runtime-lock";
 import { ensureNamespace } from "../../lib/openship-cloud";
 import { isDedicatedMailNamespace } from "../managed-mail/dedicated-contract";
-import { openStaticPageUpload, publishStaticPage, staticUploadsEnabled, staticPublisherKey } from "../cloud/static-publisher";
-import { assertProjectQuota, uniqueProjectSlug, withProjectCreationLock } from "../projects/project-crud.service";
+import { openStaticPageUpload, publishStaticPage, staticUploadsEnabled } from "../cloud/static-publisher";
+import { uniqueProjectSlug, withProjectCreationLock } from "../projects/project-crud.service";
 import {
   parseUploadManifest, signUploadReceipt, verifyUploadReceipt, type UploadManifest, type UploadReceipt,
 } from "./static-upload-receipt";
@@ -54,7 +53,7 @@ export async function staticUploadStatus(ctx: ExecutionContext): Promise<Operati
 
 /** Resolve access under the quota lock so a concurrent reservation cannot turn
  * permission to create into permission to replace someone else's deployment. */
-async function resolveProject(ctx: ExecutionContext, input: UploadManifest) {
+async function reserveUpload(ctx: ExecutionContext, input: UploadManifest, bytes: number) {
   const { organizationId } = ctx;
   return withProjectCreationLock(organizationId, async () => {
     const existing = await repos.project.findStaticUpload(organizationId);
@@ -63,27 +62,31 @@ async function resolveProject(ctx: ExecutionContext, input: UploadManifest) {
     const { serverId, workspaceId } = await destination(context, input.serverId ?? existing?.serverId ?? undefined);
     if (existing) {
       assertTarget(existing, serverId, workspaceId);
-      return { context, project: existing, serverId, workspaceId };
+      return { context, serverId, workspaceId, ...await openStaticPageUpload(existing, input.archive, bytes) };
     }
     const name = input.name?.trim().slice(0, 100) || "Static site";
-    await assertProjectQuota(organizationId, workspaceId, serverId, "static-upload");
     const hostname = `site-${randomBytes(10).toString("hex")}.${SYSTEM.DOMAINS.CLOUD_DOMAIN}`;
-    await assertFreeSubdomainQuota(organizationId, [hostname], workspaceId);
-    const namespace = await ensureNamespace(organizationId, workspaceId);
+    await ensureNamespace(organizationId, workspaceId);
     const slug = await uniqueProjectSlug(organizationId, slugify(name) || "static-site");
     const group = { organizationId, name, slug, gitProvider: "upload" };
-    const { project } = await repos.project.createProjectWithRecords({
-      group, access: context.tokenScope ?? undefined,
-      project: {
-        ...group, workspaceId, serverId, autoDeploy: false, framework: "static",
-        sourceKind: "upload", buildKind: "static", workloadType: "static",
-        hasBuild: false, hasServer: false, productionMode: "static", cloudStaticHosting: "pages",
-        staticPublisherKey: staticPublisherKey(namespace, hostname),
+    const ticket = await openStaticPageUpload({
+      organizationId, workspaceId, hostname,
+      async reserve(staticPublisherKey) {
+        const { project } = await repos.project.createProjectWithRecords({
+          group, access: context.tokenScope ?? undefined,
+          project: {
+            ...group, workspaceId, serverId, autoDeploy: false, framework: "static",
+            sourceKind: "upload", buildKind: "static", workloadType: "static",
+            hasBuild: false, hasServer: false, productionMode: "static", cloudStaticHosting: "pages",
+            staticPublisherKey,
+          },
+          primaryDomain: { hostname, domainType: "free" },
+          services: [], envVars: [],
+        });
+        return project;
       },
-      primaryDomain: { hostname, domainType: "free" },
-      services: [], envVars: [],
-    });
-    return { context, project, serverId, workspaceId };
+    }, input.archive, bytes);
+    return { context, serverId, workspaceId, ...ticket };
   });
 }
 
@@ -107,10 +110,9 @@ async function destination(ctx: ExecutionContext, requested?: string) {
 export async function openStaticUpload(ctx: ExecutionContext, input: unknown): Promise<OperationResult<StaticUploadTicket>> {
   requirePublisher(ctx);
   const manifest = parseUploadManifest(input);
-  const { context, project, serverId, workspaceId } = await resolveProject(ctx, manifest);
   const { files, archive } = manifest;
   const bytes = files.reduce((n, file) => n + file.size, 0);
-  const { previousId, permit } = await openStaticPageUpload(project, archive, bytes);
+  const { context, project, serverId, workspaceId, previousId, permit } = await reserveUpload(ctx, manifest, bytes);
   const sessionId = await signUploadReceipt(context, {
     projectId: project.id, serverId, workspaceId, expected: project.activeDeploymentId,
     uploadId: permit.upload.id, previousId, archive, files: files.length, bytes,

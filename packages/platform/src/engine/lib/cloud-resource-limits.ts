@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { AppError, PRICING, planLimits, resolvePlan, type CloudCapacityPool, type PlanTierId } from "@repo/core";
 import { getOblienClient } from "./oblien-client";
 import { env } from "../config/env";
@@ -22,29 +23,42 @@ const freePublishingLimits = {
   uploads_monthly_bytes: hosting.monthlyUploadBytes,
 } satisfies NamespaceResourceLimits;
 
-export async function initialCloudNamespaceLimits(): Promise<NamespaceResourceLimits> {
-  return {
-    ...toOblienVmLimits(cloudNamespaceLimits("free")),
-    ...(env.OPENSHIP_STATIC_UPLOADS_ENABLED && freePublishingLimits),
-  };
+type NamespacePolicy = { resource_limits: NamespaceResourceLimits; metadata?: Record<string, unknown> };
+const savedCap = z.object({ applied: z.int().nonnegative(), previous: z.int().nonnegative().nullable() });
+const publishingKeys = Object.keys(freePublishingLimits) as (keyof typeof freePublishingLimits)[];
+
+/** Save the original value alongside each cap we actually change. A matching
+ * number alone never proves OpenShip owns a limit. Operator edits win. */
+function publishingPolicy(tier: PlanTierId, current: NamespacePolicy): NamespacePolicy {
+  const limits: NamespaceResourceLimits = {};
+  const stored = current.metadata?.openshipFreePublishing;
+  const saved = z.record(z.string(), z.unknown()).safeParse(stored).data ?? {};
+  const next: Record<string, z.infer<typeof savedCap>> = {};
+  for (const key of publishingKeys) {
+    const value = current.resource_limits[key] ?? null;
+    const entry = savedCap.safeParse(saved[key]).data;
+    const owned = entry && entry.applied === value;
+    const original = owned ? entry.previous : value;
+    const cap = freePublishingLimits[key];
+    if (tier === "free" && cap != null && (original === null || original > cap)) {
+      next[key] = { applied: cap, previous: original };
+      if (value !== cap) limits[key] = cap;
+    } else if (owned) {
+      limits[key] = original;
+    }
+  }
+  if (isDeepStrictEqual(next, saved)) return { resource_limits: limits };
+  return { resource_limits: limits, metadata: { ...current.metadata, openshipFreePublishing: next } };
 }
 
-function publishingPolicy(tier: PlanTierId, current: NamespaceResourceLimits): NamespaceResourceLimits {
-  const keys = Object.keys(freePublishingLimits) as (keyof typeof freePublishingLimits)[];
-  const limits: NamespaceResourceLimits = {};
-  if (tier === "free") {
-    // A provider operator can tighten a cap or stop new use with zero.
-    for (const key of keys) {
-      const cap = freePublishingLimits[key];
-      const existing = current[key];
-      if (cap != null && (existing == null || existing > cap)) limits[key] = cap;
-    }
-  } else if (keys.every(key => current[key] === freePublishingLimits[key])) {
-    // Oblien merges partial updates. Return only our complete free policy to
-    // inheritance on upgrade. Never clear a custom paid namespace's limits.
-    for (const key of keys) limits[key] = null;
-  }
-  return limits;
+function cloudPolicy(tier: PlanTierId, desired: NamespaceLimits, current: NamespacePolicy): NamespacePolicy {
+  const publishing = tier !== "free" || env.OPENSHIP_STATIC_UPLOADS_ENABLED
+    ? publishingPolicy(tier, current) : undefined;
+  return { ...publishing, resource_limits: { ...toOblienVmLimits(desired), ...publishing?.resource_limits } };
+}
+
+export function initialCloudNamespacePolicy(): NamespacePolicy {
+  return cloudPolicy("free", cloudNamespaceLimits("free"), { resource_limits: {} });
 }
 
 /** Publishing is independent of VM allocation, credit top-ups and checkout. */
@@ -65,33 +79,32 @@ export async function syncCloudResourceLimits(
   tier: PlanTierId,
   desired: NamespaceLimits = cloudNamespaceLimits(tier),
 ): Promise<void> {
-  return applyNamespaceLimits(namespace, current => ({
-    ...toOblienVmLimits(desired),
-    ...(tier !== "free" || env.OPENSHIP_STATIC_UPLOADS_ENABLED ? publishingPolicy(tier, current) : {}),
-  }));
+  return applyNamespaceLimits(namespace, current => cloudPolicy(tier, desired, current));
 }
 
 export async function syncNamespaceResourceLimits(namespace: string, desired: NamespaceLimits): Promise<void> {
-  return applyNamespaceLimits(namespace, () => toOblienVmLimits(desired));
+  return applyNamespaceLimits(namespace, () => ({ resource_limits: toOblienVmLimits(desired) }));
 }
 
 async function applyNamespaceLimits(
   namespace: string,
-  policy: (current: NamespaceResourceLimits, status: string) => NamespaceResourceLimits,
+  policy: (current: NamespacePolicy, status: string) => NamespacePolicy,
 ): Promise<void> {
   const client = getOblienClient();
   const { success, data: current } = await client.namespaces.get(namespace);
   if (success === false || !current)
     throw new AppError("Cloud resource limits could not be read", 502, "CLOUD_RESOURCE_LIMITS_UNCONFIRMED");
   if (current.slug !== namespace) throw new AppError("Cloud namespace ownership changed", 502, "CLOUD_NAMESPACE_MISMATCH");
-  const providerLimits = policy(current.resource_limits ?? {}, current.status);
-  // Compare declared policy, never Oblien's effective_resource_limits: account
-  // capacity may change without changing the customer's purchase contract.
-  const matches = (limits: NamespaceResourceLimits | null | undefined) =>
-    (Object.keys(providerLimits) as Array<keyof typeof providerLimits>).every(key => (limits?.[key] ?? null) === providerLimits[key]);
-  if (matches(current.resource_limits)) return;
-  const { success: confirmed, data: updated } = await client.namespaces.update(current.id, { resource_limits: providerLimits });
-  if (confirmed === false || updated?.slug !== namespace || !matches(updated.resource_limits)) {
+  const patch = policy({ resource_limits: current.resource_limits ?? {}, metadata: current.metadata }, current.status);
+  // Compare declared policy, never Oblien's effective_resource_limits. Confirm
+  // ownership in the same write so an upgrade can safely restore each field.
+  const keys = Object.keys(patch.resource_limits) as (keyof NamespaceResourceLimits)[];
+  const matches = (data: typeof current) =>
+    keys.every(key => (data.resource_limits?.[key] ?? null) === patch.resource_limits[key]) &&
+    (!patch.metadata || isDeepStrictEqual(data.metadata?.openshipFreePublishing, patch.metadata.openshipFreePublishing));
+  if (matches(current)) return;
+  const { success: confirmed, data: updated } = await client.namespaces.update(current.id, patch);
+  if (confirmed === false || updated?.slug !== namespace || !matches(updated)) {
     throw new AppError("Cloud resource limits were not confirmed", 502, "CLOUD_RESOURCE_LIMITS_UNCONFIRMED");
   }
 }

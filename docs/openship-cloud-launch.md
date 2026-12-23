@@ -27,9 +27,9 @@ Self-hosted folder deployments keep their existing path.
   replacement counts as a deployment. Upload limits cover all staged transfers
   in the namespace, even if a sealed upload is never published.
 - Stricter operator settings, including zero, take precedence. On a paid upgrade,
-  OpenShip clears the free publishing limits only if the full set still matches
-  its defaults. Review customized caps on upgrade. Shared account and platform
-  limits still apply.
+  OpenShip restores the prior value of each unchanged cap it set. Namespace
+  metadata records these changes alongside the limits. Operator edits and
+  untracked caps stay in place. Shared account and platform limits still apply.
 
 ### Rollout
 
