@@ -22,6 +22,7 @@ import { formatPlanMoney as money } from "./plan-presentation";
 import { ManagementServerSlots } from "./ManagementServerSlots";
 import { ManagementPlanLayout } from "./ManagementPlanLayout";
 import { ComputePlansCard, ManagementBenefits, ManagementPlanCard, ManagementPlanIcon } from "./ManagementPlanCard";
+import { ManagementTrialTitle } from "./ManagementTrial";
 import { ManagementPlanStatus } from "./ManagementPlanStatus";
 import { subscriptionNeedsPayment } from "@/lib/billing-presentation";
 import { getApiErrorMessage } from "@/lib/api/client";
@@ -503,6 +504,30 @@ export function ManagementPlan({
       }}
     />
   );
+  const trialNotice = data.trial && (
+    <section className="flex flex-wrap items-center justify-between gap-4 rounded-2xl bg-card p-5">
+      <div className="min-w-0 flex-1 basis-72" role="status">
+        <h3 className="font-medium text-foreground">
+          <ManagementTrialTitle trial={data.trial} />
+        </h3>
+        <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
+          {data.trial.status === "eligible"
+            ? interpolate(copy.trialDescription, { count: String(included("basic")) })
+            : copy.trialHint}
+        </p>
+      </div>
+      {data.trial.status === "eligible" && (
+        <Button disabled={selectionDisabled || refreshing} onClick={() => void run(managementApi.startTrial)}>
+          {copy.startTrial}
+        </Button>
+      )}
+      {data.trial.status === "active" && !embedded && data.connectedServers < data.serverLimit && (
+        <Button asChild>
+          <Link href="/servers/new">{t.servers.list.addServer}</Link>
+        </Button>
+      )}
+    </section>
+  );
   const purchaseContent = (
     <div className="@container/management min-w-0 space-y-5 max-md:pb-[calc(9rem+env(safe-area-inset-bottom))]">
       {(error || action.error) && (
@@ -522,6 +547,7 @@ export function ManagementPlan({
       {embedded || showingDetails ? intervalPicker : !detailView && (
         <CloudPurchaseHeaderContent mode="manage" controls={intervalPicker} />
       )}
+      {!showingDetails && trialNotice}
       {showingDetails && data.subscription && editing === "plan" && (
         <div className="grid gap-3 rounded-xl bg-muted/30 p-4 text-sm sm:grid-cols-2">
           <div>
@@ -734,7 +760,7 @@ export function ManagementPlan({
             </div>
           </section>
           {!showingDetails && recoveryControls}
-          {!showingDetails && !embedded && data.active && (
+          {!showingDetails && !embedded && data.active && !data.trial && (
             <section className="space-y-4 rounded-2xl bg-card p-5">
               <h3 className="font-medium">Your infrastructure</h3>
               <p>
@@ -793,6 +819,7 @@ export function ManagementPlan({
         onChange={(tab) => onDetailTabChange?.(tab)}
         ariaLabel={t.billing.layout.title}
       />
+      {trialNotice}
       {data.change && !data.change.paymentUrl && detailTab === "overview" && (
         <section
           role="status"

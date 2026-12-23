@@ -821,6 +821,12 @@
   "managementPlans": {
     "checkingAccess": "サーバー管理の利用権限を確認しています…",
     "accessUnavailable": "サーバー管理の利用権限を確認できませんでした",
+    "trialOffer": "1か月無料 · カード不要",
+    "startTrial": "Basic を無料で試す",
+    "trialDescription": "Basic ではご自身のサーバーを最大 {count} 台管理できます。体験期間は自動的に終了します。",
+    "trialEnds": "Basic の無料体験は {date} に終了します",
+    "trialEnded": "Basic の無料体験は {date} に終了しました",
+    "trialHint": "無料体験後もアプリは稼働し続けます。有料プランは購入手続きが完了したときにのみ開始されます。",
     "externalSlotsFull": "SSH サーバーの枠 {count} 件はすべて使用中です。別の SSH サーバーを追加するには上限を増やしてください。",
     "label": "サポートプラン",
     "basic": "ベーシック",

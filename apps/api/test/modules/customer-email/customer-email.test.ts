@@ -66,6 +66,26 @@ beforeEach(async () => {
 afterAll(() => closeDb());
 
 describe("Cloud customer email delivery with real SQL", () => {
+  it("sends trial reminders only while the original owner has an active trial", async () => {
+    const { userId, orgId } = await seedOwner();
+    await repos.managementBilling.ensure(orgId, "trial-" + orgId);
+    const end = new Date(+now + 7 * 86_400_000);
+    const tomorrow = new Date(+now + 86_400_000);
+    await repos.managementBilling.startTrial(orgId, userId, end, [
+      { id: randomUUID(), nextAttemptAt: now },
+      { id: randomUUID(), nextAttemptAt: tomorrow },
+    ]);
+    expect((await worker().flush()).sent).toBe(1);
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({
+      subject: expect.stringContaining("Manage Basic trial"),
+      text: expect.stringContaining("/billing/manage?organizationId=" + orgId),
+    }));
+    await repos.managementBilling.update(orgId, { trialEndsAt: null });
+    now = tomorrow;
+    expect((await worker().flush()).canceled).toBe(1);
+    expect(send).toHaveBeenCalledOnce();
+  });
+
   it("queues signup atomically, waits for verification and sends only once across restarts", async () => {
     const id = randomUUID();
     const signup = {

@@ -821,6 +821,12 @@
   "managementPlans": {
     "checkingAccess": "Checking management access…",
     "accessUnavailable": "Couldn’t check management access",
+    "trialOffer": "One month free · No card required",
+    "startTrial": "Try Basic free",
+    "trialDescription": "Manage up to {count} of your own servers with Basic. The trial ends automatically.",
+    "trialEnds": "Basic trial ends {date}",
+    "trialEnded": "Basic trial ended {date}",
+    "trialHint": "Your apps keep running after the trial. A paid plan starts only when you complete checkout.",
     "externalSlotsFull": "All {count} SSH server slots are in use. Increase your allowance to add another SSH server.",
     "label": "Support plan",
     "basic": "Basic",

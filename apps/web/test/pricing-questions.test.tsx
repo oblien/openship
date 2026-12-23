@@ -30,6 +30,12 @@ test("pricing shows the Compute renewal promise and Manage destinations before o
   expect(html).toContain("Bring your own VPS or cloud account");
   const cards = html.match(/<article\b[^>]*>[\s\S]*?<\/article>/g) ?? [];
   expect(cards).toHaveLength(4);
+  const trials = cards.filter(card => card.includes("Try Basic free"));
+  expect(trials).toHaveLength(2);
+  for (const card of trials) {
+    expect(card).toContain("One month free · No card required");
+    expect(card).toContain("plan=basic");
+  }
   for (const card of cards) expect(card).toMatch(/VPS.*AWS.*Azure.*Google Cloud/);
   expect(html).toContain('href="/docs/guides/custom-servers"');
   expect(html).toContain('href="/docs/guides/cloud-account-destinations"');

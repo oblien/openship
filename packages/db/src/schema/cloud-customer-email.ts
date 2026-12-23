@@ -30,7 +30,7 @@ export const cloudCustomerEmail = pgTable(
   "cloud_customer_email",
   {
     id: text("id").primaryKey(),
-    kind: text("kind").$type<"signup" | "purchase" | "invoice" | "cancellation">().notNull(),
+    kind: text("kind").$type<"signup" | "purchase" | "invoice" | "cancellation" | "manage_trial">().notNull(),
     userId: text("user_id")
       .notNull()
       .references(() => user.id, { onDelete: "cascade" }),
@@ -53,7 +53,7 @@ export const cloudCustomerEmail = pgTable(
   (t) => [
     check(
       "cloud_customer_email_kind",
-      sql`${t.kind} IN ('signup', 'purchase', 'invoice', 'cancellation')`,
+      sql`${t.kind} IN ('signup', 'purchase', 'invoice', 'cancellation', 'manage_trial')`,
     ),
     check(
       "cloud_customer_email_status",

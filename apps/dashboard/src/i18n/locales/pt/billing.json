@@ -821,6 +821,12 @@
   "managementPlans": {
     "checkingAccess": "Verificando o acesso ao gerenciamento…",
     "accessUnavailable": "Não foi possível verificar o acesso ao gerenciamento",
+    "trialOffer": "Um mês grátis · Sem cartão",
+    "startTrial": "Testar Basic grátis",
+    "trialDescription": "Gerencie até {count} servidores próprios com o Basic. O período de teste termina automaticamente.",
+    "trialEnds": "O teste do Basic termina em {date}",
+    "trialEnded": "O teste do Basic terminou em {date}",
+    "trialHint": "Seus aplicativos continuam funcionando após o teste. O plano pago só começa quando você conclui a compra.",
     "externalSlotsFull": "As {count} vagas para servidores SSH estão em uso. Aumente o limite para adicionar outro servidor SSH.",
     "label": "Plano de suporte",
     "basic": "Básico",

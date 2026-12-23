@@ -821,6 +821,12 @@
   "managementPlans": {
     "checkingAccess": "جارٍ التحقق من إمكانية إدارة الخوادم…",
     "accessUnavailable": "تعذّر التحقق من إمكانية إدارة الخوادم",
+    "trialOffer": "شهر مجاني · لا حاجة لبطاقة دفع",
+    "startTrial": "جرّب Basic مجانًا",
+    "trialDescription": "أدِر ما يصل إلى {count} من خوادمك مع Basic. تنتهي التجربة تلقائيًا.",
+    "trialEnds": "تنتهي تجربة Basic في {date}",
+    "trialEnded": "انتهت تجربة Basic في {date}",
+    "trialHint": "تستمر تطبيقاتك في العمل بعد انتهاء التجربة. تبدأ الخطة المدفوعة فقط عند إتمام الدفع.",
     "externalSlotsFull": "جميع خانات خوادم SSH البالغ عددها {count} قيد الاستخدام. ارفع الحد لإضافة خادم SSH آخر.",
     "label": "خطة الدعم",
     "basic": "الأساسية",

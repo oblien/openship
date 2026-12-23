@@ -180,6 +180,28 @@ describe("Manage purchase tab", () => {
     expect(buttons(copy.custom.name)[0]?.closest("[hidden]")).toBeNull();
   });
 
+  it("only starts a Basic trial on request and keeps paid checkout separate", async () => {
+    management.trial = { status: "eligible" };
+    await render(billing());
+    await click(copy.purchase.manage);
+    expect(panel().textContent).toContain(copy.managementPlans.trialOffer);
+    expect(h.post).not.toHaveBeenCalled();
+    const endsAt = "2027-01-23T11:20:00Z";
+    h.post.mockImplementationOnce(async () => {
+      management = { ...management, active: true, serverLimit: 3, trial: { status: "active", endsAt } };
+      return { data: management };
+    });
+    await click(copy.managementPlans.startTrial);
+    expect(h.post).toHaveBeenCalledExactlyOnceWith("/billing/manage/trial", undefined);
+    expect(buttons(copy.managementPlans.startTrial)).toHaveLength(0);
+    expect(panel().textContent).toContain(copy.managementPlans.trialHint);
+    expect(panel().textContent).toContain("2027");
+    expect(panel().textContent).toContain("Continue to checkout");
+    expect(panel().querySelector('a[href="/servers/new"]')).not.toBeNull();
+    expect(h.create).not.toHaveBeenCalled();
+    expect(window.open).not.toHaveBeenCalled();
+  });
+
   it("uses the existing management checkout and blocks switching until it settles", async () => {
     await render(billing()); await click(copy.purchase.manage);
     let finish!: (value: unknown) => void;

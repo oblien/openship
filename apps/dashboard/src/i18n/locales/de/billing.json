@@ -821,6 +821,12 @@
   "managementPlans": {
     "checkingAccess": "Zugriff auf die Serververwaltung wird geprüft…",
     "accessUnavailable": "Zugriff auf die Serververwaltung konnte nicht geprüft werden",
+    "trialOffer": "Ein Monat gratis · Keine Karte erforderlich",
+    "startTrial": "Basic gratis testen",
+    "trialDescription": "Verwalte mit Basic bis zu {count} eigene Server. Der Testzeitraum endet automatisch.",
+    "trialEnds": "Basic-Test endet am {date}",
+    "trialEnded": "Basic-Test endete am {date}",
+    "trialHint": "Deine Apps laufen danach weiter. Ein kostenpflichtiger Tarif beginnt erst mit Abschluss der Zahlung.",
     "externalSlotsFull": "Alle {count} SSH-Serverplätze sind belegt. Erhöhe dein Limit, um einen weiteren SSH-Server hinzuzufügen.",
     "label": "Supportplan",
     "basic": "Basic",

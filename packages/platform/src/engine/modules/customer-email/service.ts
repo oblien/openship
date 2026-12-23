@@ -9,7 +9,13 @@ import type {
 } from "@repo/db/repos";
 import type { OblienSubscription } from "../../lib/oblien-billing-api";
 import type { SendMailOptions } from "../../lib/mail";
-import { signupWelcome, purchaseWelcome, invoiceEmail, cancellationEmail } from "./templates";
+import {
+  signupWelcome,
+  purchaseWelcome,
+  invoiceEmail,
+  cancellationEmail,
+  manageTrialReminder,
+} from "./templates";
 import { subscriptionCancellation } from "./cancellation";
 
 export const customerEmailId = (key: string) => createHash("sha256").update(key).digest("hex");
@@ -81,6 +87,20 @@ export class CustomerEmailService {
           ),
         ),
       };
+    if (row.kind === "manage_trial") {
+      const endsAt = await this.options.repo.managementTrialEnd(row.organizationId, row.userId);
+      if (!endsAt || endsAt <= this.now()) return null;
+      return {
+        ...base,
+        fromName: "OpenShip Billing",
+        replyTo: SUPPORT_EMAIL,
+        ...manageTrialReminder(
+          recipient.name,
+          endsAt,
+          this.url("/billing/manage?organizationId=" + encodeURIComponent(row.organizationId)),
+        ),
+      };
+    }
     if (row.kind === "cancellation") {
       if (!row.cancellation || !this.options.readSubscription)
         throw new Error("Cancellation email verification is unavailable");

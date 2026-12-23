@@ -1,18 +1,34 @@
 import { and, eq, lte, asc, sql } from "drizzle-orm";
 import type { Database } from "../connection";
 import { cloudCustomerEmail as mail } from "../schema/cloud-customer-email";
+import { managementBilling } from "../schema/management-billing";
 import { user } from "../schema/auth";
 import { member } from "../schema/organization";
 
 export type CustomerEmail = typeof mail.$inferSelect;
 export type CustomerEmailInput = Pick<CustomerEmail, "id" | "kind" | "userId" | "organizationId"> &
   Partial<Pick<CustomerEmail, "payment" | "cancellation">>;
-export type { CustomerPaymentEmail, CustomerCancellationEmail } from "../schema/cloud-customer-email";
+export type {
+  CustomerPaymentEmail,
+  CustomerCancellationEmail,
+} from "../schema/cloud-customer-email";
 
 export function createCloudCustomerEmailRepo(db: Database) {
   return {
     async enqueue(input: CustomerEmailInput) {
       await db.insert(mail).values(input).onConflictDoNothing();
+    },
+    async managementTrialEnd(organizationId: string, userId: string) {
+      const [row] = await db
+        .select({ end: managementBilling.trialEndsAt })
+        .from(managementBilling)
+        .where(
+          and(
+            eq(managementBilling.organizationId, organizationId),
+            eq(managementBilling.trialOwnerId, userId),
+          ),
+        );
+      return row?.end;
     },
     async recipient(userId: string, organizationId: string) {
       return (

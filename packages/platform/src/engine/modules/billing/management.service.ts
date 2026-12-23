@@ -139,8 +139,14 @@ async function refresh(org: string) {
     });
   }
   const checkedAt = new Date();
-  await repos.managementBilling.update(org, { verified: paid, cloudCoveredUntil, checkedAt });
-  return { row: { ...row, verified: paid, cloudCoveredUntil, checkedAt }, subscription, paid };
+  // Only confirmed coverage replaces a trial. Opening or abandoning checkout
+  // must leave the deadline intact. Never clear the owner's one-time claim.
+  const coverage = {
+    verified: paid, cloudCoveredUntil, checkedAt,
+    ...((paid || cloudCoveredUntil) && row.trialEndsAt && { trialEndsAt: null }),
+  };
+  await repos.managementBilling.update(org, coverage);
+  return { row: { ...row, ...coverage }, subscription, paid };
 }
 
 /** As with Compute, an older provider may only support monthly checkout.
@@ -156,21 +162,47 @@ async function yearlyAvailable() {
   }
 }
 
-async function state(org: string, refreshed = refresh(org)): Promise<ManagementState> {
+function access(
+  row: Pick<Account, "verified" | "cloudCoveredUntil" | "trialEndsAt">,
+): Pick<ManagementState, "serverLimit" | "active" | "cloudIncluded" | "support" | "trial"> {
+  const now = Date.now();
+  const coveredLimit = managementServerLimit(row.verified, row.cloudCoveredUntil, now);
+  const trialActive = (row.trialEndsAt?.getTime() ?? 0) > now;
+  const serverLimit = coveredLimit || (trialActive ? PRICING.management.includedServers : 0);
+  const priority = row.verified?.plan === "priority" && Date.parse(row.verified.periodEnd) > now;
+  return {
+    serverLimit,
+    active: serverLimit > 0,
+    cloudIncluded: (row.cloudCoveredUntil?.getTime() ?? 0) > now,
+    support: !serverLimit ? null : priority ? "priority" : "email",
+    ...(row.trialEndsAt && {
+      trial: {
+        status: trialActive ? "active" : "expired",
+        endsAt: row.trialEndsAt.toISOString(),
+      },
+    }),
+  };
+}
+
+async function state(ctx: ExecutionContext, refreshed = refresh(ctx.organizationId)): Promise<ManagementState> {
+  const org = ctx.organizationId;
   const [{ row, subscription }, servers, catalog, yearly] = await Promise.all([
     refreshed,
     repos.server.listManagementSlots(org),
     getOblienBillingApi().getCatalog(),
     yearlyAvailable(),
   ]);
-  const serverLimit = managementServerLimit(row.verified, row.cloudCoveredUntil);
+  const purchasesAvailable = env.BILLING_ENABLED && catalog.reseller?.serviceOffers === true;
+  const allowance = access(row);
+  const eligible = purchasesAvailable && ctx.role === "owner" && !row.trialOwnerId &&
+    !allowance.active && !subscription && !row.checkout && !row.change &&
+    servers.length <= PRICING.management.includedServers &&
+    await repos.managementBilling.canStartTrial(org, ctx.userId);
   return {
     pricing: managementPricing(yearly || subscription?.billingInterval === "yearly"),
-    purchasesAvailable: env.BILLING_ENABLED && catalog.reseller?.serviceOffers === true,
-    cloudIncluded: (row.cloudCoveredUntil?.getTime() ?? 0) > Date.now(),
-    active: serverLimit > 0,
-    support: serverLimit > 0 ? row.verified?.plan === "priority" ? "priority" : "email" : null,
-    serverLimit,
+    purchasesAvailable,
+    ...allowance,
+    ...(eligible && { trial: { status: "eligible" as const } }),
     connectedServers: servers.length,
     pendingCheckout: !!row.checkout,
     ...(row.checkout && { pendingInterval: row.checkout.request.billingInterval === "yearly" ? "annual" as const : "monthly" as const }),
@@ -196,7 +228,37 @@ export async function getManagement(ctx: ExecutionContext) {
     pending = lock(org, () => refresh(org)).finally(() => managementRefreshes.delete(org));
     managementRefreshes.set(org, pending);
   }
-  return state(org, pending);
+  return state(ctx, pending);
+}
+
+/** Same UTC time next calendar month, clamped to its last day. */
+export function managementTrialEnd(start: Date) {
+  const end = new Date(start);
+  end.setUTCMonth(end.getUTCMonth() + 2, 0);
+  end.setUTCDate(Math.min(start.getUTCDate(), end.getUTCDate()));
+  return end;
+}
+
+export async function startManagementTrial(ctx: ExecutionContext): Promise<ManagementState> {
+  assertCloud();
+  if (ctx.role !== "owner")
+    throw new AppError("Only the workspace owner can start a trial", 403, "MANAGEMENT_TRIAL_OWNER_REQUIRED");
+  const org = ctx.organizationId;
+  return withServerInventoryLock(org, () =>
+    lock(org, async () => {
+      const current = await state(ctx);
+      if (current.trial?.status === "active") return current;
+      const endsAt = managementTrialEnd(new Date());
+      const reminders = [7, 1].map(days => ({
+        id: key(org, "trial-reminder-" + days),
+        nextAttemptAt: new Date(endsAt.getTime() - days * 86_400_000),
+      }));
+      if (current.trial?.status !== "eligible" ||
+          !await repos.managementBilling.startTrial(org, ctx.userId, endsAt, reminders))
+        throw new AppError("This workspace or owner is not eligible for a Manage trial", 409, "MANAGEMENT_TRIAL_UNAVAILABLE");
+      return { ...current, ...access({ verified: null, cloudCoveredUntil: null, trialEndsAt: endsAt }) };
+    }),
+  );
 }
 
 async function assertSales() {
@@ -385,7 +447,7 @@ export async function confirmManagementChange(ctx: ExecutionContext, input: { qu
         change: { ...row.change, id: result.change.id },
         checkedAt: null,
       });
-      return state(ctx.organizationId);
+      return state(ctx);
     }),
   );
 }
@@ -405,7 +467,7 @@ export async function cancelManagementChange(ctx: ExecutionContext) {
           key(ctx.organizationId, `cancel-change:${pending.id}`),
         );
     }
-    return state(ctx.organizationId);
+    return state(ctx);
   });
 }
 
@@ -436,7 +498,7 @@ export async function cancelManagementCheckout(ctx: ExecutionContext) {
       await repos.managementBilling.update(ctx.organizationId, {
         checkout: { ...row.checkout, canceling: true },
       });
-    return state(ctx.organizationId);
+    return state(ctx);
   });
 }
 async function renewal(ctx: ExecutionContext, resume: boolean) {
@@ -465,7 +527,7 @@ async function renewal(ctx: ExecutionContext, resume: boolean) {
         502,
         "MANAGEMENT_BILLING_MISMATCH",
       );
-    return state(ctx.organizationId);
+    return state(ctx);
   });
 }
 export const cancelManagementSubscription = (ctx: ExecutionContext) => renewal(ctx, false);
@@ -503,7 +565,7 @@ export async function assertManagementActive(org: string) {
         : (await refresh(org)).row;
     });
   }
-  const limit = managementServerLimit(row.verified, row.cloudCoveredUntil);
+  const { serverLimit: limit } = access(row);
   if (!limit) throw managementRequired();
   return { row, limit };
 }

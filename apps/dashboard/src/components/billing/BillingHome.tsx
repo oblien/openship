@@ -21,6 +21,7 @@ import { mailDashboardHref, planResourceHref, newServerBillingHref, scopedBillin
 import { hasCheckoutStatus, subscriptionNeedsPayment } from "@/lib/billing-presentation";
 import { BillingHeader } from "@/app/(dashboard)/billing/_components/BillingHeader";
 import { UnavailablePanel } from "@/app/(dashboard)/billing/_components/BillingUnavailable";
+import { ManagementTrialTitle } from "./ManagementTrial";
 import { useManagementPlan } from "./useManagementPlan";
 import { PendingCheckoutsProvider, usePendingCheckouts } from "./PendingCheckoutsContext";
 
@@ -59,6 +60,7 @@ function BillingHomeContent() {
   const hasPlans =
     spaces.length > 0 ||
     Boolean(subscription) ||
+    Boolean(management.data?.trial && management.data.trial.status !== "eligible") ||
     Boolean(savedMail) ||
     pending.count > 0 ||
     Boolean(management.data?.pendingCheckout);
@@ -122,7 +124,7 @@ export function BillingPlanCards({
   spaces: Array<Pick<ServerDetail, "id" | "name" | "managed" | "cloudReference">>;
   management: Pick<
     ManagementState,
-    "active" | "subscription" | "pendingCheckout" | "change"
+    "active" | "subscription" | "pendingCheckout" | "change" | "trial"
   > | null;
   pending?: BillingPendingCheckout[];
   mail?: ManagedMailSummary | null;
@@ -131,6 +133,7 @@ export function BillingPlanCards({
 }) {
   const { t, locale } = useI18n();
   const subscription = management?.subscription;
+  const trial = management?.trial?.status === "eligible" ? undefined : management?.trial;
   const managementPending = Boolean(
     management?.pendingCheckout ||
     management?.change?.paymentUrl ||
@@ -217,7 +220,7 @@ export function BillingPlanCards({
           </PlanCard>
         );
       })}
-      {(subscription || management?.pendingCheckout) && (
+      {(subscription || trial || management?.pendingCheckout) && (
         <PlanCard
           href={scopedBillingHref(
             managementPending ? "/billing/manage?tab=payment" : "/billing/manage",
@@ -228,8 +231,8 @@ export function BillingPlanCards({
           illustration="server-management"
           kind={t.billing.hub.management}
           title={
-            subscription
-              ? `OpenShip Manage · ${t.billing.managementPlans[subscription.plan ?? "basic"]}`
+            subscription || trial
+              ? `OpenShip Manage · ${t.billing.managementPlans[subscription?.plan ?? "basic"]}`
               : "OpenShip Manage"
           }
           status={
@@ -242,11 +245,13 @@ export function BillingPlanCards({
             </span>
           }
           footer={
-            subscription
-              ? interpolate(t.billing.managementPlans.serversIncluded, {
-                  count: String(subscription.servers),
-                })
-              : t.billing.hub.reviewPayment
+            trial && !managementPending
+              ? <ManagementTrialTitle trial={trial} />
+              : subscription
+                ? interpolate(t.billing.managementPlans.serversIncluded, {
+                    count: String(subscription.servers),
+                  })
+                : t.billing.hub.reviewPayment
           }
         >
           {managementPending && (

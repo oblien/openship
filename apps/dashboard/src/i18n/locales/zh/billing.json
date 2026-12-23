@@ -821,6 +821,12 @@
   "managementPlans": {
     "checkingAccess": "正在检查服务器管理权限…",
     "accessUnavailable": "无法检查服务器管理权限",
+    "trialOffer": "免费试用一个月 · 无需绑卡",
+    "startTrial": "免费试用 Basic",
+    "trialDescription": "使用 Basic 管理最多 {count} 台自有服务器。试用期结束后自动停止。",
+    "trialEnds": "Basic 试用将于 {date} 结束",
+    "trialEnded": "Basic 试用已于 {date} 结束",
+    "trialHint": "试用结束后，应用仍会继续运行。只有完成付款后，付费方案才会生效。",
     "externalSlotsFull": "全部 {count} 个 SSH 服务器名额均已用完。请提高配额以添加另一台 SSH 服务器。",
     "label": "支持方案",
     "basic": "基础",

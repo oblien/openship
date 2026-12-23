@@ -821,6 +821,12 @@
   "managementPlans": {
     "checkingAccess": "Sunucu yönetimi erişimi kontrol ediliyor…",
     "accessUnavailable": "Sunucu yönetimi erişimi kontrol edilemedi",
+    "trialOffer": "Bir ay ücretsiz · Kart gerekmez",
+    "startTrial": "Basic’i ücretsiz dene",
+    "trialDescription": "Basic ile kendi sunucularınızdan en fazla {count} tanesini yönetin. Deneme otomatik olarak sona erer.",
+    "trialEnds": "Basic denemesi {date} tarihinde bitiyor",
+    "trialEnded": "Basic denemesi {date} tarihinde bitti",
+    "trialHint": "Deneme bittikten sonra uygulamalarınız çalışmaya devam eder. Ücretli plan yalnızca ödeme tamamlandığında başlar.",
     "externalSlotsFull": "SSH sunucuları için ayrılan {count} yuvanın tümü kullanımda. Başka bir SSH sunucusu eklemek için sınırınızı artırın.",
     "label": "Destek planı",
     "basic": "Temel",

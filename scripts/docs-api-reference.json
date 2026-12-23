@@ -4112,8 +4112,14 @@
     "billing.getManagement": {
       "page": "billing",
       "section": "Hosted management",
-      "description": "Read hosted management pricing, paid access and the connected-server allowance.",
+      "description": "Read hosted management pricing, trial eligibility, access and the connected-server allowance.",
       "route": "GET /api/billing/manage"
+    },
+    "billing.startManagementTrial": {
+      "page": "billing",
+      "section": "Hosted management",
+      "description": "Start a one-month Manage Basic trial as the verified workspace owner. No card required.",
+      "route": "POST /api/billing/manage/trial"
     },
     "billing.purchaseManagement": {
       "page": "billing",

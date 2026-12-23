@@ -46,6 +46,23 @@ export function purchaseWelcome(name: string, payment: CustomerPaymentEmail, wor
   };
 }
 
+export function manageTrialReminder(name: string, endsAt: Date, billingUrl: string) {
+  const end = new Intl.DateTimeFormat("en-US", {
+    dateStyle: "long", timeStyle: "short", timeZone: "UTC",
+  }).format(endsAt);
+  const subject = "Your OpenShip Manage Basic trial is ending soon";
+  const notice = `Your free trial ends on ${end} UTC. You won’t be charged automatically.`;
+  const next = "Choose a plan to keep managing your servers through OpenShip. If you let the trial end, your apps and data will stay on your servers.";
+  return {
+    subject,
+    text: [hello(name), notice, next, billingUrl, "OpenShip Billing"].join("\n\n"),
+    html: layout(
+      subject,
+      `<p>${escape(hello(name))}</p><p>${notice}</p><p>${next}</p>${button(billingUrl, "View Manage plans")}`,
+    ),
+  };
+}
+
 export function invoiceEmail(name: string, payment: CustomerPaymentEmail, billingUrl: string) {
   const amount = new Intl.NumberFormat("en-US", {
     style: "currency",

@@ -248,4 +248,4 @@ export async function getSubscription(ctx: ExecutionContext, input: BillingScope
 }
 function invalidInput(message: string): never { throw new ValidationError(message); }
 
-export { resumeManagementCheckout, cancelManagementChange, getManagement, purchaseManagement, confirmManagementChange, cancelManagementCheckout, cancelManagementSubscription, resumeManagementSubscription, createManagementPortal } from "./management.service";
+export { resumeManagementCheckout, cancelManagementChange, getManagement, startManagementTrial, purchaseManagement, confirmManagementChange, cancelManagementCheckout, cancelManagementSubscription, resumeManagementSubscription, createManagementPortal } from "./management.service";

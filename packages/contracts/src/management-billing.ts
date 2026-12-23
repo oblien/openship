@@ -28,6 +28,13 @@ export const ManagementStateSchema = Type.Object({
   pricing: ManagementPricingSchema,
   purchasesAvailable: Type.Boolean(),
   cloudIncluded: Type.Boolean(),
+  trial: Type.Optional(Type.Union([
+    Type.Object({ status: Type.Literal("eligible") }),
+    Type.Object({
+      status: Type.Union([Type.Literal("active"), Type.Literal("expired")]),
+      endsAt: Type.String(),
+    }),
+  ])),
   active: Type.Boolean(),
   support: Type.Optional(Type.Union([Type.Literal("email"), Type.Literal("priority"), Type.Null()])),
   serverLimit: Type.Integer(),
@@ -77,6 +84,7 @@ export const ManagementPurchaseResultSchema = Type.Object({
 });
 export const ManagementBillingOperationSchemas = {
   getManagement: { action: "read", output: ManagementStateSchema },
+  startManagementTrial: { action: "admin", output: ManagementStateSchema },
   purchaseManagement: {
     action: "admin",
     input: ManagementPurchaseSchema,

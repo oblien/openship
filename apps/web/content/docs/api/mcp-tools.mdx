@@ -885,6 +885,7 @@ Every remaining route has an explicit boundary: browser authorization, streaming
 | `POST /api/billing/manage/checkout/resume` | Management billing changes require user confirmation. |
 | `POST /api/billing/manage/portal` | Paid management subscriptions are authorized in Billing → Your infrastructure. |
 | `POST /api/billing/manage/resume` | Paid management subscriptions are authorized in Billing → Your infrastructure. |
+| `POST /api/billing/manage/trial` | Starting the one-time Manage trial requires the workspace owner. |
 | `POST /api/billing/namespace-link` | Single-use browser handoff for the signed-in workspace billing administrator. |
 | `POST /api/billing/namespace-purchase` | Server-to-server purchase for one namespace, authorized by a short-lived partner-issued order ticket. |
 | `POST /api/billing/oblien-webhook` | Oblien webhook — verified via X-Webhook-Signature, not user session |
