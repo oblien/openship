@@ -36,6 +36,7 @@ import type { Database, DatabaseTransaction } from "../connection";
 import { createConfigurationSecrets, type ConfigurationEncryption } from "../configuration-secrets";
 import {
   envVar,
+  domain,
   deployment,
   deploymentRegistryCleanup,
   buildSession,
@@ -1311,7 +1312,7 @@ export function createDeploymentRepo(db: Database, encryption: ConfigurationEncr
       id: string;
       projectId: string;
       organizationId: string;
-      provider: HostedTarget;
+      provider: HostedTarget | "cloud";
       url?: string;
       receipt: unknown;
       deployWarning?: string;
@@ -1325,7 +1326,8 @@ export function createDeploymentRepo(db: Database, encryption: ConfigurationEncr
       if (!required
         .every(value => typeof value === "string" && value.trim().length > 0))
         throw new Error("Missing managed release receipt.");
-      const key = input.provider === "aws" ? "awsPublication" : "cloudflarePublication";
+      const key = input.provider === "cloud" ? "pagesPublication"
+        : input.provider === "aws" ? "awsPublication" : "cloudflarePublication";
       const change = input.workerChange;
       if (change && input.provider !== "cloudflare") throw new Error("Invalid Worker publication.");
       const patch = {
@@ -1386,6 +1388,16 @@ export function createDeploymentRepo(db: Database, encryption: ConfigurationEncr
           )
           .returning();
         if (!active) throw new Error("Managed publication project is unavailable.");
+        if (input.provider === "cloud") {
+          if (!active.staticPublisherKey || typeof receipt?.resource !== "string" ||
+              input.url !== "https://" + receipt.resource || receipt.revision !== input.id)
+            throw new Error("Invalid Pages publication.");
+          const [route] = await tx.update(domain).set({
+            verified: true, verifiedAt: now, status: "active", sslStatus: "active",
+          }).where(and(eq(domain.projectId, active.id), eq(domain.hostname, receipt.resource),
+            eq(domain.isPrimary, true), eq(domain.domainType, "free"))).returning();
+          if (!route) throw new Error("Pages project address changed.");
+        }
         if (change?.secretActions?.length && !change.repair)
           await promoteWorkerSecrets(tx, saved, change.secretActions);
       });

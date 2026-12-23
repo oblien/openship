@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
+import { AppError } from "@repo/core";
 import { managedRoutingFixture } from "../../test/managed-routing-fixture";
 let h: ReturnType<typeof managedRoutingFixture>;
 beforeEach(() => { h = managedRoutingFixture(); });
@@ -47,6 +48,14 @@ describe("project routes on a managed server", () => {
   it.each(["http://127.0.0.1:4000", "http://attacker.example:3000", "http://user:secret@127.0.0.1:3000", "ftp://127.0.0.1:3000"])("rejects an unowned upstream %s", async targetUrl => {
     await expect(h.infra.registerRoute({ ...route, targetUrl })).rejects.toThrow();
     expect(h.pages.create).not.toHaveBeenCalled();
+    expect(h.routes.set).not.toHaveBeenCalled();
+  });
+  it("does not treat a Cloud policy refusal as a competing Page create", async () => {
+    const denied = new AppError("Deployment blocked", 409, "CLOUD_DEPLOYMENT_BLOCKED");
+    h.pages.create.mockRejectedValueOnce(denied);
+    await expect(h.infra.registerRoute(route)).rejects.toBe(denied);
+    expect(h.pages.get).toHaveBeenCalledOnce();
+    expect(h.pages.enable).not.toHaveBeenCalled();
     expect(h.routes.set).not.toHaveBeenCalled();
   });
   it("preserves provider failure and remains retryable", async () => {

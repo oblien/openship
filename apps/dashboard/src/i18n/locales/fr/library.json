@@ -80,21 +80,35 @@
     }
   },
   "folderUpload": {
+    "hosting": {
+      "hint": "Un site statique gratuit · 25 Mo · Adresse .opsh.io · Sans carte bancaire",
+      "public": "Toute personne disposant du lien peut consulter ces fichiers. Publiez uniquement des fichiers publics.",
+      "publish": "Publier gratuitement",
+      "replace": "Remplacer le site",
+      "confirmReplace": "Remplacer tous les fichiers du site en ligne ? Le lien restera le même.",
+      "advanced": "Assistant de déploiement",
+      "live": "Votre site gratuit est en ligne",
+      "pending": "Adresse réservée. Renvoyez le dossier pour terminer la publication.",
+      "openProject": "Ouvrir le projet",
+      "publishing": "Publication du site…",
+      "tooLarge": "Les sites gratuits sont limités à 25 Mo. Choisissez un dossier plus petit ou poursuivez le déploiement.",
+      "tooMany": "Les sites gratuits sont limités à 1 000 fichiers. Choisissez un dossier plus petit ou poursuivez le déploiement.",
+      "unsupported": "Ce chemin est incompatible avec l’hébergement gratuit. Choisissez le dossier du site prêt à publier."
+    },
     "emptyFolder": "Ce dossier semble vide (ou tout a été ignoré). Choisissez un dossier de projet.",
     "uploadError": "Échec de l'envoi du dossier",
-    "stackTitle": "Que déployez-vous ?",
-    "stackDesc": "Choisissez la stack de votre dossier — cela définit l'environnement de build. Vous l'enverrez ensuite.",
-    "backToStack": "Retour à la sélection de la stack",
-    "uploadTitle": "Envoyer votre dossier {stack}",
     "uploadSubtitle": "Empaqueté dans votre navigateur — node_modules, .git et la sortie de build sont ignorés",
     "dropTitle": "Déposez votre dossier de projet ou cliquez pour parcourir",
-    "dropSubtitle": "Le dossier entier est envoyé et compilé comme une application {stack}",
+    "dropSubtitle": "OpenShip détecte les paramètres du projet. Vérifiez-les avant le déploiement.",
     "filesSingular": "{count} fichier",
     "filesPlural": "{count} fichiers",
     "clearSelection": "Effacer la sélection",
     "packing": "Empaquetage du dossier…",
     "uploading": "Envoi…",
-    "continue": "Continuer"
+    "continue": "Importer et analyser",
+    "reading": "Lecture du dossier…",
+    "singleFolder": "Déposez un seul dossier de projet à la fois.",
+    "readError": "Impossible de lire le dossier. Essayez de le sélectionner avec le bouton Parcourir."
   },
   "localProjects": {
     "title": "Projets locaux",

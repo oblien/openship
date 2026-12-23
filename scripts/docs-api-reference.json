@@ -4752,6 +4752,18 @@
       "page": "sources",
       "description": "Stage UTF-8 source files through JSON or MCP without Git (4 MB JSON limit)."
     },
+    "GET /api/projects/folder/static": {
+      "page": "sources",
+      "description": "Check free upload availability and read the project, primary address and active deployment."
+    },
+    "POST /api/projects/folder/static/session": {
+      "page": "sources",
+      "description": "Reserve the project and get a private upload permit for a built site."
+    },
+    "POST /api/projects/folder/static/publish": {
+      "page": "sources",
+      "description": "Publish the completed upload with its signed session ID."
+    },
     "POST /api/projects/folder/upload/:sessionId": {
       "page": "sources",
       "description": "Upload the gzipped source archive (Cloud and self-hosted, 300 MB limit)."

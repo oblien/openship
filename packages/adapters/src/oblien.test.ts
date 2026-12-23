@@ -2,6 +2,49 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { Oblien, cloudWorkspaceCreationFailure } from "./oblien";
 afterEach(() => vi.unstubAllGlobals());
 describe("Oblien SDK transport", () => {
+  it("uses the native upload and Pages methods with the configured v2 mount and namespace token", async () => {
+    const api = "https://cloud.example.org/v2";
+    const client = new Oblien({ baseUrl: api, token: "namespace-token" });
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => Response.json({ success: true }));
+    vi.stubGlobal("fetch", fetcher);
+    const namespace = "os-w-test";
+    const uploadId = "00000000-0000-4000-8000-000000000000";
+    const request = { namespace, purpose: "pages" as const, filename: "site.zip", size: 2048, sha256: "a".repeat(64) };
+    const create = { namespace, domain: "opsh.io", name: "Site", slug: "app", uploadId };
+    await client.uploads.create(request);
+    await client.uploads.get(uploadId);
+    await client.pages.create(create);
+    await client.pages.deploy("app", { uploadId });
+    expect(fetcher.mock.calls.map(([url, options]) => [
+      String(url), options?.method, new Headers(options?.headers).get("Authorization"), options?.body && JSON.parse(String(options.body)),
+    ])).toEqual([
+      [api + "/uploads", "POST", "Bearer namespace-token", request],
+      [api + "/uploads/" + uploadId, "GET", "Bearer namespace-token", undefined],
+      [api + "/pages", "POST", "Bearer namespace-token", create],
+      [api + "/pages/app/deploy", "POST", "Bearer namespace-token", { uploadId }],
+    ]);
+  });
+
+  it("sends the Pages policy and reads publishing usage through the namespace SDK", async () => {
+    const client = new Oblien({ clientId: "test", clientSecret: "fixture" });
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => Response.json({ success: true }));
+    vi.stubGlobal("fetch", fetcher);
+    const limits = {
+      max_pages: 1, pages_max_storage_bytes: 25_000_000, pages_max_upload_bytes: 27_097_152,
+      pages_monthly_deployments: 100, uploads_max_pending: 2, uploads_monthly_bytes: 1_000_000_000,
+    };
+    await client.namespaces.ensure({ slug: "os-w-test", resource_limits: { max_vms: 0, ...limits } });
+    await client.namespaces.update("ns-1", { resource_limits: { max_pages: null } });
+    await client.namespaces.publishingUsage("os-w-test");
+    expect(fetcher.mock.calls.map(([url, init]) => [
+      new URL(String(url)).pathname, init?.method, init?.body && JSON.parse(String(init.body)),
+    ])).toEqual([
+      ["/v2/namespaces/ensure", "POST", { slug: "os-w-test", resource_limits: { max_vms: 0, ...limits } }],
+      ["/v2/namespaces/ns-1", "PUT", { resource_limits: { max_pages: null } }],
+      ["/v2/namespaces/os-w-test/publishing-usage", "GET", undefined],
+    ]);
+  });
+
   it("retries one throttled mail send with exactly the same request and key", async () => {
     const message = {
       from: "hello@example.org", to: ["user@example.org"], subject: "Test", text: "Message",

@@ -1,4 +1,5 @@
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
+import { hasOrganizationRole } from "@repo/core";
 import type { Context, Next } from "hono";
 import { auth } from "@repo/platform/engine/lib/auth";
 import { repos } from "@repo/db";
@@ -236,7 +237,7 @@ export async function betterAuthShield(c: Context, next: Next) {
 
   // Owners / admins: full access to the plugin endpoints (plugin's own
   // AC still applies for finer gating).
-  if (role === "owner" || role === "admin") return next();
+  if (hasOrganizationRole({ role }, "admin")) return next();
 
   // member / restricted may READ get-full-organization but only see the org
   // fields + their own membership — the roster + invitations are stripped.

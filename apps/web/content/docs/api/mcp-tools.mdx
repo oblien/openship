@@ -1136,6 +1136,9 @@ Every remaining route has an explicit boundary: browser authorization, streaming
 | `POST /api/projects/:id/services/:serviceId/env-reveal` | Explicit dashboard secret reveal. MCP reads masked effective environment and saves named overrides without retrieving plaintext. |
 | `GET /api/projects/:id/services/:serviceId/logs/stream` | SSE transport for live progress. Use the resource’s JSON status/log tools over MCP, or an authenticated HTTP client for streaming. |
 | `POST /api/projects/folder/scan/:sessionId/env-reveal` | Explicit dashboard secret reveal. MCP passes uploadSessionId to project ensure so real values stay server-side. |
+| `GET /api/projects/folder/static` | Publish a built folder through the dashboard or HTTP API using a verified Cloud account with project and server access. |
+| `POST /api/projects/folder/static/publish` | Publish a built folder through the dashboard or HTTP API using a verified Cloud account with project and server access. |
+| `POST /api/projects/folder/static/session` | Publish a built folder through the dashboard or HTTP API using a verified Cloud account with project and server access. |
 | `POST /api/projects/folder/upload/:sessionId` | Binary tarball upload; use the authenticated upload URL from folder/session outside JSON-RPC. |
 | `GET /api/referral-program` | Personal referral earnings and cash payout requests are managed in the Referral page. |
 | `POST /api/referral-program/enroll` | Personal referral earnings and cash payout requests are managed in the Referral page. |

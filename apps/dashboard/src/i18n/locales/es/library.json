@@ -80,21 +80,35 @@
     }
   },
   "folderUpload": {
+    "hosting": {
+      "hint": "Un sitio estático gratis · 25 MB · Dirección .opsh.io · Sin tarjeta",
+      "public": "Cualquiera con el enlace puede ver estos archivos. Publica solo archivos públicos.",
+      "publish": "Publicar gratis",
+      "replace": "Reemplazar sitio",
+      "confirmReplace": "¿Reemplazar todos los archivos publicados? El enlace seguirá siendo el mismo.",
+      "advanced": "Asistente de despliegue",
+      "live": "Tu sitio gratuito está en línea",
+      "pending": "Dirección reservada. Vuelve a subir la carpeta para terminar de publicar.",
+      "openProject": "Abrir proyecto",
+      "publishing": "Publicando sitio…",
+      "tooLarge": "El límite gratuito es de 25 MB. Elige una carpeta más pequeña o continúa con el despliegue.",
+      "tooMany": "El límite gratuito es de 1000 archivos. Elige una carpeta más pequeña o continúa con el despliegue.",
+      "unsupported": "El alojamiento gratuito no admite esta ruta. Selecciona la carpeta del sitio listo para publicar."
+    },
     "emptyFolder": "Esa carpeta parece vacía (o todo quedó ignorado). Elige una carpeta de proyecto.",
     "uploadError": "No se pudo subir la carpeta",
-    "stackTitle": "¿Qué vas a desplegar?",
-    "stackDesc": "Elige el stack para tu carpeta: esto define el entorno de compilación. La subirás a continuación.",
-    "backToStack": "Volver a la selección de stack",
-    "uploadTitle": "Sube tu carpeta de {stack}",
     "uploadSubtitle": "Empaquetada en tu navegador: se omiten node_modules, .git y la salida de compilación",
     "dropTitle": "Suelta tu carpeta de proyecto o haz clic para explorar",
-    "dropSubtitle": "Se sube toda la carpeta y se compila como una app de {stack}",
+    "dropSubtitle": "OpenShip detecta la configuración del proyecto. Revísala antes de desplegar.",
     "filesSingular": "{count} archivo",
     "filesPlural": "{count} archivos",
     "clearSelection": "Borrar selección",
     "packing": "Empaquetando la carpeta…",
     "uploading": "Subiendo…",
-    "continue": "Continuar"
+    "continue": "Subir y analizar",
+    "reading": "Leyendo la carpeta…",
+    "singleFolder": "Suelta una sola carpeta de proyecto a la vez.",
+    "readError": "No se pudo leer la carpeta. Intenta seleccionarla desde el explorador."
   },
   "localProjects": {
     "title": "Proyectos locales",
