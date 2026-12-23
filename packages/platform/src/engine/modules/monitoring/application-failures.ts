@@ -4,11 +4,20 @@ import type { RuntimeAdapter } from "@repo/adapters";
 import { mapWithLimit } from "@repo/platform/engine/lib/map-with-limit";
 import {
   applicationFailureCheck,
+  compareCodeUnits,
+  loadRecentApplicationFailureState,
   notifyApplicationFailure,
+  type RecentApplicationFailureRecord,
 } from "@repo/platform/engine/modules/notifications/application-failure";
 
 const WINDOW_MS = 5 * 60_000;
-const QUIET_PERIOD_MS = 15 * 60_000;
+const BACKOFF_MS = [15 * 60_000, 60 * 60_000, 4 * 60 * 60_000] as const;
+// Must exceed max backoff so a streak-3 entry does not reset before its 4h window ends.
+const STREAK_RESET_MS = 8 * 60 * 60_000;
+// Cover the full max-backoff cadence so steady-state streak-3 alerts stay hydrated across restarts.
+const HYDRATION_LOOKBACK_MS = BACKOFF_MS.length * STREAK_RESET_MS;
+// Fan-out rows from one transaction share a tight non-sliding timestamp window.
+const FANOUT_DEDUPE_MS = 5_000;
 const WARN_THRESHOLD = 3;
 const MAX_FUTURE_SKEW_MS = 60_000;
 const MAX_LINE_LENGTH = 512;
@@ -43,7 +52,140 @@ export type ApplicationFailureProjectTarget = {
   containerIds: string[];
 };
 
-const SUPPRESSED = new Map<string, number>();
+export type ApplicationFailureSuppressionEntry = {
+  lastEventAtMs: number;
+  streak: number;
+};
+
+const SUPPRESSED = new Map<string, ApplicationFailureSuppressionEntry>();
+const HYDRATED_ORGS_BY_STATE = new WeakMap<
+  Map<string, ApplicationFailureSuppressionEntry>,
+  Set<string>
+>();
+const HYDRATION_IN_FLIGHT_BY_STATE = new WeakMap<
+  Map<string, ApplicationFailureSuppressionEntry>,
+  Map<string, Promise<void>>
+>();
+
+function getOrCreateForState<T>(
+  cache: WeakMap<Map<string, ApplicationFailureSuppressionEntry>, T>,
+  state: Map<string, ApplicationFailureSuppressionEntry>,
+  create: () => T,
+): T {
+  let value = cache.get(state);
+  if (value === undefined) {
+    value = create();
+    cache.set(state, value);
+  }
+  return value;
+}
+
+function quietPeriodMsForStreak(streak: number): number {
+  return BACKOFF_MS[Math.min(Math.max(0, streak - 1), BACKOFF_MS.length - 1)]!;
+}
+
+function suppressionKey(
+  organizationId: string,
+  projectId: string,
+  group: ParsedApplicationFailure,
+): string {
+  return [organizationId, projectId, group.level, group.journey, group.code].join("\0");
+}
+
+function setBoundedEntry(
+  state: Map<string, ApplicationFailureSuppressionEntry>,
+  key: string,
+  entry: ApplicationFailureSuppressionEntry,
+  nowMs: number,
+  maxEntries: number,
+): void {
+  state.delete(key);
+  if (state.size >= maxEntries) pruneApplicationFailureState(nowMs, undefined, state);
+  while (state.size >= maxEntries) {
+    const oldest = state.keys().next().value;
+    if (oldest === undefined) break;
+    state.delete(oldest);
+  }
+  state.set(key, entry);
+}
+
+async function hydrateOrganizationState(
+  organizationId: string,
+  nowMs: number,
+  state: Map<string, ApplicationFailureSuppressionEntry>,
+  maxEntries: number,
+  hydratedOrgs: Set<string>,
+  loadRecent: (orgId: string, sinceMs: number) => Promise<readonly RecentApplicationFailureRecord[]>,
+  inFlight: Map<string, Promise<void>>,
+): Promise<void> {
+  if (hydratedOrgs.has(organizationId)) return;
+  const existing = inFlight.get(organizationId);
+  if (existing) return existing;
+  const promise = (async () => {
+    try {
+      const records = await withTimeout(
+        loadRecent(organizationId, nowMs - HYDRATION_LOOKBACK_MS),
+        CALL_TIMEOUT_MS,
+        "failure history load timed out",
+      );
+      const valid = records
+        .filter(
+          (record) =>
+            Number.isFinite(record.notifiedAtMs) &&
+            nowMs - record.notifiedAtMs < HYDRATION_LOOKBACK_MS,
+        )
+        .sort((a, b) => a.notifiedAtMs - b.notifiedAtMs);
+      const hydrated = new Map<string, { burstStartMs: number; lastEventAtMs: number; streak: number }>();
+      for (const record of valid) {
+        const key = suppressionKey(organizationId, record.projectId, record);
+        const prev = hydrated.get(key);
+        if (!prev || record.notifiedAtMs - prev.lastEventAtMs >= STREAK_RESET_MS) {
+          hydrated.set(key, {
+            burstStartMs: record.notifiedAtMs,
+            lastEventAtMs: record.notifiedAtMs,
+            streak: 1,
+          });
+        } else {
+          // Non-sliding burst window collapses multi-channel fan-out siblings without masking real repeats.
+          if (record.notifiedAtMs - prev.burstStartMs > FANOUT_DEDUPE_MS) {
+            prev.burstStartMs = record.notifiedAtMs;
+            prev.streak = Math.min(prev.streak + 1, BACKOFF_MS.length);
+          }
+          prev.lastEventAtMs = record.notifiedAtMs;
+        }
+      }
+      // Merge into a combined map sorted by recency so older hydrated rows never evict fresher active keys.
+      const combined = new Map<string, ApplicationFailureSuppressionEntry>();
+      for (const [key, current] of state) {
+        if (nowMs - current.lastEventAtMs < STREAK_RESET_MS) combined.set(key, current);
+      }
+      for (const [key, entry] of hydrated) {
+        if (nowMs - entry.lastEventAtMs >= STREAK_RESET_MS) continue;
+        const current = combined.get(key);
+        if (!current) {
+          combined.set(key, { lastEventAtMs: entry.lastEventAtMs, streak: entry.streak });
+        } else {
+          combined.set(key, {
+            lastEventAtMs: Math.max(current.lastEventAtMs, entry.lastEventAtMs),
+            streak: Math.max(current.streak, entry.streak),
+          });
+        }
+      }
+      const retained = [...combined.entries()]
+        .sort((a, b) => a[1].lastEventAtMs - b[1].lastEventAtMs)
+        .slice(-maxEntries);
+      state.clear();
+      for (const [key, entry] of retained) state.set(key, entry);
+      hydratedOrgs.add(organizationId);
+    } catch (err) {
+      reportFailure(`failure history load failed for ${organizationId}`, err);
+    } finally {
+      inFlight.delete(organizationId);
+    }
+  })();
+  inFlight.set(organizationId, promise);
+  return promise;
+}
 
 function reportFailure(summary: string, err: unknown): void {
   errorDiagnostics.error(
@@ -130,8 +272,8 @@ export function collectApplicationFailures(
           : 1
         : b.count - a.count ||
           b.latestEventAtMs - a.latestEventAtMs ||
-          a.journey.localeCompare(b.journey) ||
-          a.code.localeCompare(b.code),
+          compareCodeUnits(a.journey, b.journey) ||
+          compareCodeUnits(a.code, b.code),
     )
     .slice(0, Math.max(0, maxGroups));
 }
@@ -141,8 +283,8 @@ export function pruneApplicationFailureState(
   shouldRemoveProject?: (projectId: string) => boolean,
   state = SUPPRESSED,
 ): void {
-  for (const [key, lastEventAtMs] of state) {
-    if (nowMs - lastEventAtMs >= QUIET_PERIOD_MS || shouldRemoveProject?.(key.split("\0")[1]!)) {
+  for (const [key, entry] of state) {
+    if (nowMs - entry.lastEventAtMs >= STREAK_RESET_MS || shouldRemoveProject?.(key.split("\0")[1]!)) {
       state.delete(key);
     }
   }
@@ -153,17 +295,27 @@ export async function scanServerGroupApplicationFailures(opts: {
   targets: readonly ApplicationFailureProjectTarget[];
   nowMs?: number;
   remainingMs?: number;
-  state?: Map<string, number>;
+  state?: Map<string, ApplicationFailureSuppressionEntry>;
+  hydratedOrgs?: Set<string>;
   maxEntries?: number;
   maxContainers?: number;
   logTail?: number;
   isEnabled?: ReturnType<typeof applicationFailureCheck>;
+  loadRecent?: (
+    organizationId: string,
+    sinceMs: number,
+  ) => Promise<readonly RecentApplicationFailureRecord[]>;
   notify?: (failure: Parameters<typeof notifyApplicationFailure>[0]) => Promise<boolean | void>;
 }): Promise<void> {
   const timeoutMs = Math.min(GROUP_DEADLINE_MS, opts.remainingMs ?? GROUP_DEADLINE_MS);
   if (timeoutMs <= 0) return;
   const nowMs = opts.nowMs ?? Date.now();
   const state = opts.state ?? SUPPRESSED;
+  const hydratedOrgs =
+    opts.hydratedOrgs ?? getOrCreateForState(HYDRATED_ORGS_BY_STATE, state, () => new Set());
+  const inFlight = getOrCreateForState(HYDRATION_IN_FLIGHT_BY_STATE, state, () => new Map());
+  const loadRecent =
+    opts.loadRecent ?? (opts.state === undefined ? loadRecentApplicationFailureState : undefined);
   const maxEntries = Math.max(1, opts.maxEntries ?? MAX_STATE_ENTRIES);
   const maxContainers = Math.max(0, opts.maxContainers ?? MAX_CONTAINERS_PER_SERVER);
   const logTail = Math.max(1, opts.logTail ?? LOG_TAIL);
@@ -234,42 +386,68 @@ export async function scanServerGroupApplicationFailures(opts: {
       if (abandoned || --batch.pending > 0) return;
       const groups = collectApplicationFailures(entries, nowMs);
       entries.length = 0;
-      for (const group of groups) {
-        if (abandoned) return;
-        const key = [
+      if (groups.length === 0) return;
+      if (loadRecent) {
+        await hydrateOrganizationState(
           target.organizationId,
-          target.projectId,
-          target.deploymentId,
-          group.level,
-          group.journey,
-          group.code,
-        ].join("\0");
+          nowMs,
+          state,
+          maxEntries,
+          hydratedOrgs,
+          loadRecent,
+          inFlight,
+        );
+      }
+      if (abandoned) return;
+      const due: Array<{ group: ApplicationFailureGroup; key: string; nextStreak: number }> = [];
+      for (const group of groups) {
+        const key = suppressionKey(target.organizationId, target.projectId, group);
         const prev = state.get(key);
-        if (prev !== undefined && nowMs - prev < QUIET_PERIOD_MS) {
+        if (prev !== undefined && nowMs - prev.lastEventAtMs < quietPeriodMsForStreak(prev.streak)) {
           state.delete(key);
-          state.set(key, Math.max(prev, group.latestEventAtMs));
+          state.set(key, {
+            ...prev,
+            lastEventAtMs: Math.max(prev.lastEventAtMs, group.latestEventAtMs),
+          });
           continue;
         }
-        try {
-          const queued = await notify({
-            organizationId: target.organizationId,
-            projectId: target.projectId,
-            deploymentId: target.deploymentId,
-            projectName: target.projectName,
-            ...group,
-          });
-          if (queued === false) continue;
-          state.delete(key);
-          if (state.size >= maxEntries) pruneApplicationFailureState(nowMs, undefined, state);
-          while (state.size >= maxEntries) {
-            const oldest = state.keys().next().value;
-            if (oldest === undefined) break;
-            state.delete(oldest);
-          }
-          state.set(key, group.latestEventAtMs);
-        } catch (err) {
-          reportFailure(`notification failed for ${target.projectSlug ?? target.projectId}`, err);
+        const nextStreak =
+          prev !== undefined && nowMs - prev.lastEventAtMs < STREAK_RESET_MS
+            ? Math.min(prev.streak + 1, BACKOFF_MS.length)
+            : 1;
+        due.push({ group, key, nextStreak });
+      }
+      if (due.length === 0) return;
+      const primary = due[0]!;
+      const additional = due.slice(1).map((item) => item.group);
+      try {
+        const queued = await notify({
+          organizationId: target.organizationId,
+          projectId: target.projectId,
+          deploymentId: target.deploymentId,
+          projectName: target.projectName,
+          ...primary.group,
+          ...(additional.length > 0 ? { additionalFailures: additional } : {}),
+        });
+        if (queued === false) return;
+        // Write in reverse so due[0] (highest-severity failure) lands at the MRU tail.
+        for (let i = due.length - 1; i >= 0; i--) {
+          const item = due[i]!;
+          const anchoredAtMs = Math.max(item.group.latestEventAtMs, nowMs);
+          const latest = state.get(item.key);
+          setBoundedEntry(
+            state,
+            item.key,
+            {
+              lastEventAtMs: latest ? Math.max(latest.lastEventAtMs, anchoredAtMs) : anchoredAtMs,
+              streak: latest ? Math.max(latest.streak, item.nextStreak) : item.nextStreak,
+            },
+            nowMs,
+            maxEntries,
+          );
         }
+      } catch (err) {
+        reportFailure(`notification failed for ${target.projectSlug ?? target.projectId}`, err);
       }
     });
   };

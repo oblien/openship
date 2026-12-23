@@ -310,8 +310,12 @@ vi.mock("@repo/adapters", async (importOriginal) => ({
 }));
 
 vi.mock("@repo/platform/engine/lib/notification-dispatcher", () => ({ notification: { emit: h.emit } }));
-vi.mock("@repo/platform/engine/modules/notifications/application-failure", () => ({
+vi.mock("@repo/platform/engine/modules/notifications/application-failure", async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import("@repo/platform/engine/modules/notifications/application-failure")
+  >()),
   applicationFailureCheck: () => h.applicationFailureEnabled,
+  loadRecentApplicationFailureState: async () => [],
   notifyApplicationFailure: h.notifyApplicationFailure,
 }));
 vi.mock("@repo/platform/engine/lib/desktop-network", () => ({

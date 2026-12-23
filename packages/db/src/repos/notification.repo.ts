@@ -13,7 +13,7 @@
 
 import { createHash } from "node:crypto";
 import { user } from "../schema/auth";
-import { and, desc, eq, getTableColumns, inArray, lte, or, sql } from "drizzle-orm";
+import { and, desc, eq, getTableColumns, gte, inArray, lte, or, sql } from "drizzle-orm";
 import { generateId } from "@repo/core";
 import type { Database } from "../client";
 import {
@@ -554,6 +554,29 @@ export function createNotificationDeliveryRepo(db: Database) {
           ),
         );
       return Number(value ?? 0);
+    },
+
+    /** Recent application failure deliveries used to hydrate suppression after restarts. */
+    async listRecentApplicationFailureDeliveries(
+      organizationId: string,
+      since: Date,
+      limit = 500,
+    ): Promise<Pick<NotificationDelivery, "createdAt" | "payload">[]> {
+      return db
+        .selectDistinct({
+          createdAt: notificationDelivery.createdAt,
+          payload: notificationDelivery.payload,
+        })
+        .from(notificationDelivery)
+        .where(
+          and(
+            eq(notificationDelivery.organizationId, organizationId),
+            eq(notificationDelivery.category, "application.failure"),
+            gte(notificationDelivery.createdAt, since),
+          ),
+        )
+        .orderBy(desc(notificationDelivery.createdAt))
+        .limit(limit);
     },
   };
 }

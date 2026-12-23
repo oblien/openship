@@ -222,3 +222,69 @@ describe("inbox acknowledgement preserves delivery progress", () => {
     expect(await delivery.unseenCount(data.userId, "org2")).toBe(1);
   });
 });
+
+describe("application failure delivery history", () => {
+  it("deduplicates fan-out siblings, scopes by org/category/cutoff, and keeps newest rows under limit", async () => {
+    const now = new Date("2026-12-23T12:00:00Z");
+    const tsNew = new Date(now.getTime() - 60_000);
+    const tsOlder = new Date(now.getTime() - 2 * 60_000);
+    const siblingA = await delivery.create({
+      ...data,
+      userId: "u1",
+      channelId: "ch1",
+      category: "application.failure",
+      payload: { resourceId: "p1", level: "error", journey: "ask", code: "newest" },
+    });
+    const siblingB = await delivery.create({
+      ...data,
+      userId: "u2",
+      channelId: "ch2",
+      category: "application.failure",
+      payload: { resourceId: "p1", level: "error", journey: "ask", code: "newest" },
+    });
+    const older = await delivery.create({
+      ...data,
+      category: "application.failure",
+      payload: { resourceId: "p1", level: "error", journey: "ask", code: "older" },
+    });
+    const expired = await delivery.create({
+      ...data,
+      category: "application.failure",
+      payload: { resourceId: "p1", level: "error", journey: "old", code: "expired" },
+    });
+    const otherOrg = await delivery.create({
+      ...data,
+      organizationId: "org2",
+      category: "application.failure",
+      payload: { resourceId: "p2", level: "error", journey: "ask", code: "other_org" },
+    });
+    const otherCategory = await delivery.create({
+      ...data,
+      category: "deploy.failed",
+      payload: { resourceId: "p1" },
+    });
+    await client.query("UPDATE notification_delivery SET created_at = $1 WHERE id = ANY($2)", [
+      tsNew,
+      [siblingA.id, siblingB.id, otherOrg.id, otherCategory.id],
+    ]);
+    await client.query("UPDATE notification_delivery SET created_at = $1 WHERE id = $2", [
+      tsOlder,
+      older.id,
+    ]);
+    await client.query("UPDATE notification_delivery SET created_at = $1 WHERE id = $2", [
+      new Date(now.getTime() - 9 * 60 * 60_000),
+      expired.id,
+    ]);
+    const all = await delivery.listRecentApplicationFailureDeliveries(
+      data.organizationId,
+      new Date(now.getTime() - 8 * 60 * 60_000),
+    );
+    expect(all.map((r) => (r.payload as { code: string }).code)).toEqual(["newest", "older"]);
+    const limited = await delivery.listRecentApplicationFailureDeliveries(
+      data.organizationId,
+      new Date(now.getTime() - 8 * 60 * 60_000),
+      1,
+    );
+    expect(limited.map((r) => (r.payload as { code: string }).code)).toEqual(["newest"]);
+  });
+});
