@@ -33,7 +33,9 @@ test("pricing shows the Compute renewal promise and Manage destinations before o
   const trials = cards.filter(card => card.includes("Try Basic free"));
   expect(trials).toHaveLength(2);
   for (const card of trials) {
-    expect(card).toContain("One month free · No card required");
+    // The trial belongs in the header so it never consumes a separate pricing grid row.
+    const header = card.match(/<header\b[^>]*>[\s\S]*?<\/header>/)?.[0];
+    expect(header).toContain("One month free · No card required");
     expect(card).toContain("plan=basic");
   }
   for (const card of cards) expect(card).toMatch(/VPS.*AWS.*Azure.*Google Cloud/);
