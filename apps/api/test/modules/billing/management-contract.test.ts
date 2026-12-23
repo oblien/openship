@@ -2,7 +2,7 @@ import type { ManagementPlanId } from "@repo/contracts";
 import { describe, expect, it } from "vitest";
 import {
   managementOffer,
-  managementServerLimit,
+  managementAccess,
   paidManagement,
   managementCloudBenefitOffer,
 } from "@repo/platform/engine/modules/billing/management-contract";
@@ -82,7 +82,9 @@ describe("Manage paid contracts", () => {
     const included = managementCloudBenefitOffer("org_test", "os-manage-test", priority.subscription)!;
     expect(included.offer.unitAmount).toBe(500);
     expect(JSON.parse(included.metadata.openship_management)).toMatchObject({ plan: "priority", includedServers: 5, baseIncluded: true, basePriceCents: 0, supportMonthlyCents: 500 });
-    expect(managementServerLimit(paid(priority), null)).toBe(5);
+    const current = { verified: paid(priority), cloudCoveredUntil: null, trialEndsAt: null };
+    expect(managementAccess(current)).toMatchObject({ serverLimit: 5, support: "priority" });
+    expect(managementAccess(current, Date.parse(priority.end))).toMatchObject({ serverLimit: 0, support: null });
     expect(() => managementOffer("org", "ns", 4, false, "priority")).toThrow();
     expect(managementOffer("org", "ns", 6, false, "priority").offer.unitAmount).toBe(1300);
     expect(managementOffer("org", "ns", 5, true, "priority").offer.unitAmount).toBe(500);
@@ -142,9 +144,20 @@ describe("Manage paid contracts", () => {
     const c = cycle(4, true);
     c.subscription.cancelAtPeriodEnd = true;
     const verified = paid(c)!;
-    expect(managementServerLimit(verified, null)).toBe(4);
-    expect(managementServerLimit(verified, null, Date.parse(c.end) + 1)).toBe(0);
-    expect(managementServerLimit(null, new Date(c.end))).toBe(3);
+    const current = { verified, cloudCoveredUntil: null, trialEndsAt: null };
+    expect(managementAccess(current).serverLimit).toBe(4);
+    expect(managementAccess(current, Date.parse(c.end) + 1).serverLimit).toBe(0);
+    expect(managementAccess({ verified: null, cloudCoveredUntil: new Date(c.end), trialEndsAt: null }).serverLimit).toBe(3);
+  });
+  it("ends Basic access exactly at the trial deadline without a Cloud discount", () => {
+    const trialEndsAt = new Date("2027-02-28T12:34:56.000Z");
+    const current = { verified: null, cloudCoveredUntil: null, trialEndsAt };
+    expect(managementAccess(current, trialEndsAt.getTime() - 1)).toMatchObject({
+      active: true, serverLimit: 3, support: "email", cloudIncluded: false, trial: { status: "active" },
+    });
+    expect(managementAccess(current, trialEndsAt.getTime())).toMatchObject({
+      active: false, serverLimit: 0, support: null, cloudIncluded: false, trial: { status: "expired" },
+    });
   });
   it("rejects modified prices or terms and discounts existing extra servers at renewal", () => {
     const c = cycle(4);

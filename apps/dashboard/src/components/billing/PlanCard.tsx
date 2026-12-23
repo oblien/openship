@@ -20,7 +20,7 @@ export function PlanCard({
   kind: string;
   title: string;
   status?: ReactNode;
-  footer: ReactNode;
+  footer: string;
   children?: ReactNode;
 }) {
   const { t } = useI18n();

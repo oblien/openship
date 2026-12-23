@@ -180,6 +180,25 @@ describe("Manage purchase tab", () => {
     expect(buttons(copy.custom.name)[0]?.closest("[hidden]")).toBeNull();
   });
 
+  it("only offers the trial for the included Basic server count", async () => {
+    management.trial = { status: "eligible" };
+    await render(billing());
+    await click(copy.purchase.manage);
+    const choose = (plan: string) => act(async () => {
+      panel().querySelector<HTMLInputElement>('input[type="radio"][value="' + plan + '"]')!.click();
+    });
+    await choose("priority");
+    expect(buttons(copy.managementPlans.startTrial)).toHaveLength(0);
+    await choose("basic");
+    expect(buttons(copy.managementPlans.startTrial)).toHaveLength(1);
+    const count = input(copy.managementPlans.serverCount)!;
+    await edit(count, "4");
+    expect(buttons(copy.managementPlans.startTrial)).toHaveLength(0);
+    await edit(count, "3");
+    expect(buttons(copy.managementPlans.startTrial)).toHaveLength(1);
+    expect(h.post).not.toHaveBeenCalled();
+  });
+
   it("only starts a Basic trial on request and keeps paid checkout separate", async () => {
     management.trial = { status: "eligible" };
     await render(billing());

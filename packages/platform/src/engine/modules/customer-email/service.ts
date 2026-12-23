@@ -5,7 +5,6 @@ import type {
   CloudCustomerEmailRepo,
   CustomerEmail,
   CustomerPaymentEmail,
-  CustomerCancellationEmail,
 } from "@repo/db/repos";
 import type { OblienSubscription } from "../../lib/oblien-billing-api";
 import type { SendMailOptions } from "../../lib/mail";
@@ -19,8 +18,16 @@ import {
 import { subscriptionCancellation } from "./cancellation";
 
 export const customerEmailId = (key: string) => createHash("sha256").update(key).digest("hex");
+// Most recent deadline first. A delayed worker should send only the latest due reminder.
+export function managementTrialReminders(organizationId: string, endsAt: Date) {
+  return [1, 7].map((days) => ({
+    id: customerEmailId(`manage-trial:${organizationId}:${days}`),
+    nextAttemptAt: new Date(endsAt.getTime() - days * 86_400_000),
+  }));
+}
+
 export function customerBillingPath(
-  payment: CustomerPaymentEmail | CustomerCancellationEmail,
+  payment: Pick<CustomerPaymentEmail, "scope" | "serviceId" | "workspaceId">,
   organizationId: string,
   tab: "payment" | "overview" = "payment",
 ) {
@@ -89,7 +96,11 @@ export class CustomerEmailService {
       };
     if (row.kind === "manage_trial") {
       const endsAt = await this.options.repo.managementTrialEnd(row.organizationId, row.userId);
-      if (!endsAt || endsAt <= this.now()) return null;
+      const now = this.now();
+      if (!endsAt || endsAt <= now) return null;
+      const due = managementTrialReminders(row.organizationId, endsAt)
+        .find((reminder) => reminder.nextAttemptAt <= now);
+      if (due?.id !== row.id) return null;
       return {
         ...base,
         fromName: "OpenShip Billing",
@@ -97,7 +108,7 @@ export class CustomerEmailService {
         ...manageTrialReminder(
           recipient.name,
           endsAt,
-          this.url("/billing/manage?organizationId=" + encodeURIComponent(row.organizationId)),
+          this.url(customerBillingPath({ scope: "management" }, row.organizationId)),
         ),
       };
     }

@@ -8,7 +8,7 @@ import { emailPlansHref } from "@repo/core/managed-mail";
 import type { ManagedMailSummary } from "@repo/contracts/managed-mail";
 import { managedMailApi } from "@/lib/api/managed-mail";
 import { useScopedResource } from "@/hooks/use-scoped-resource";
-import { mailAccountProduct, mailPlanLabel, mailServiceLabel } from "./plan-presentation";
+import { mailAccountProduct, mailPlanLabel, mailServiceLabel, managementTrialTitle } from "./plan-presentation";
 import type { BillingPendingCheckout, ManagementState, ServerDetail } from "@repo/contracts";
 import { useI18n, interpolate } from "@/components/i18n-provider";
 import { PageContainer } from "@/components/ui/PageContainer";
@@ -21,7 +21,6 @@ import { mailDashboardHref, planResourceHref, newServerBillingHref, scopedBillin
 import { hasCheckoutStatus, subscriptionNeedsPayment } from "@/lib/billing-presentation";
 import { BillingHeader } from "@/app/(dashboard)/billing/_components/BillingHeader";
 import { UnavailablePanel } from "@/app/(dashboard)/billing/_components/BillingUnavailable";
-import { ManagementTrialTitle } from "./ManagementTrial";
 import { useManagementPlan } from "./useManagementPlan";
 import { PendingCheckoutsProvider, usePendingCheckouts } from "./PendingCheckoutsContext";
 
@@ -32,6 +31,16 @@ export function BillingHome() {
       <BillingHomeContent />
     </PendingCheckoutsProvider>
   );
+}
+
+type ManageSummary = Pick<
+  ManagementState,
+  "active" | "subscription" | "pendingCheckout" | "change" | "trial"
+>;
+
+function hasManagePlan(plan?: ManageSummary | null) {
+  return Boolean(plan?.subscription || plan?.pendingCheckout ||
+    (plan?.trial && plan.trial.status !== "eligible"));
 }
 
 function BillingHomeContent() {
@@ -56,14 +65,8 @@ function BillingHomeContent() {
     inventory.data?.servers.filter(
       ({ managed }) => managed && (managed.planTierId !== "free" || managed.resources),
     ) ?? [];
-  const subscription = management.data?.subscription;
   const hasPlans =
-    spaces.length > 0 ||
-    Boolean(subscription) ||
-    Boolean(management.data?.trial && management.data.trial.status !== "eligible") ||
-    Boolean(savedMail) ||
-    pending.count > 0 ||
-    Boolean(management.data?.pendingCheckout);
+    spaces.length > 0 || hasManagePlan(management.data) || Boolean(savedMail) || pending.count > 0;
   const loading = inventory.loading || management.loading || pending.loading || mail.loading;
   const error = inventory.error || management.error || pending.error;
   const refresh = () => {
@@ -122,10 +125,7 @@ export function BillingPlanCards({
   showAddPlan = true,
 }: {
   spaces: Array<Pick<ServerDetail, "id" | "name" | "managed" | "cloudReference">>;
-  management: Pick<
-    ManagementState,
-    "active" | "subscription" | "pendingCheckout" | "change" | "trial"
-  > | null;
+  management: ManageSummary | null;
   pending?: BillingPendingCheckout[];
   mail?: ManagedMailSummary | null;
   organizationId?: string;
@@ -133,7 +133,7 @@ export function BillingPlanCards({
 }) {
   const { t, locale } = useI18n();
   const subscription = management?.subscription;
-  const trial = management?.trial?.status === "eligible" ? undefined : management?.trial;
+  const trial = management?.trial;
   const managementPending = Boolean(
     management?.pendingCheckout ||
     management?.change?.paymentUrl ||
@@ -220,7 +220,7 @@ export function BillingPlanCards({
           </PlanCard>
         );
       })}
-      {(subscription || trial || management?.pendingCheckout) && (
+      {hasManagePlan(management) && (
         <PlanCard
           href={scopedBillingHref(
             managementPending ? "/billing/manage?tab=payment" : "/billing/manage",
@@ -246,7 +246,7 @@ export function BillingPlanCards({
           }
           footer={
             trial && !managementPending
-              ? <ManagementTrialTitle trial={trial} />
+              ? managementTrialTitle(trial, t.billing.managementPlans, locale)
               : subscription
                 ? interpolate(t.billing.managementPlans.serversIncluded, {
                     count: String(subscription.servers),

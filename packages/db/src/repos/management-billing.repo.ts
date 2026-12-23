@@ -1,4 +1,4 @@
-import { and, asc, eq, gt, isNull } from "drizzle-orm";
+import { and, asc, eq, exists, gt, isNull, notExists } from "drizzle-orm";
 import type { Database, DatabaseTransaction } from "../factory";
 import { managementBilling } from "../schema/management-billing";
 import { user } from "../schema/auth";
@@ -6,7 +6,8 @@ import { member } from "../schema/organization";
 import { cloudCustomerEmail } from "../schema/cloud-customer-email";
 
 type State = typeof managementBilling.$inferInsert;
-function trialOwner(db: Database | DatabaseTransaction, organizationId: string, userId: string) {
+
+function eligibleTrialOwner(db: Database | DatabaseTransaction, organizationId: string, userId: string) {
   return db
     .select({ id: user.id })
     .from(user)
@@ -18,25 +19,21 @@ function trialOwner(db: Database | DatabaseTransaction, organizationId: string, 
         eq(user.autoProvisioned, false),
         eq(member.organizationId, organizationId),
         eq(member.role, "owner"),
+        notExists(
+          db.select({ id: managementBilling.organizationId })
+            .from(managementBilling)
+            .where(eq(managementBilling.trialOwnerId, userId)),
+        ),
       ),
     )
     .limit(1);
 }
 
-async function claimed(db: Database | DatabaseTransaction, userId: string) {
-  const [claim] = await db
-    .select({ id: managementBilling.organizationId })
-    .from(managementBilling)
-    .where(eq(managementBilling.trialOwnerId, userId))
-    .limit(1);
-  return !!claim;
-}
-
 export function createManagementBillingRepo(db: Database) {
   return {
     async canStartTrial(organizationId: string, userId: string) {
-      const [owner] = await trialOwner(db, organizationId, userId);
-      return !!owner && !(await claimed(db, userId));
+      const [owner] = await eligibleTrialOwner(db, organizationId, userId);
+      return !!owner;
     },
     async startTrial(
       organizationId: string,
@@ -47,8 +44,7 @@ export function createManagementBillingRepo(db: Database) {
       return db.transaction(async (tx) => {
         // Different organizations have different billing locks. Serialize claims
         // for the same owner before reading prior use, even across replicas.
-        const [owner] = await trialOwner(tx, organizationId, userId).for("update");
-        if (!owner || (await claimed(tx, userId))) return false;
+        await tx.select({ id: user.id }).from(user).where(eq(user.id, userId)).for("update");
         const [updated] = await tx
           .update(managementBilling)
           .set({ trialOwnerId: userId, trialEndsAt: endsAt })
@@ -56,6 +52,7 @@ export function createManagementBillingRepo(db: Database) {
             and(
               eq(managementBilling.organizationId, organizationId),
               isNull(managementBilling.trialOwnerId),
+              exists(eligibleTrialOwner(tx, organizationId, userId).for("share")),
             ),
           )
           .returning();

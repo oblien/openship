@@ -46,10 +46,14 @@ export function purchaseWelcome(name: string, payment: CustomerPaymentEmail, wor
   };
 }
 
+const billingDate = new Intl.DateTimeFormat("en-US", {
+  dateStyle: "long",
+  timeStyle: "short",
+  timeZone: "UTC",
+});
+
 export function manageTrialReminder(name: string, endsAt: Date, billingUrl: string) {
-  const end = new Intl.DateTimeFormat("en-US", {
-    dateStyle: "long", timeStyle: "short", timeZone: "UTC",
-  }).format(endsAt);
+  const end = billingDate.format(endsAt);
   const subject = "Your OpenShip Manage Basic trial is ending soon";
   const notice = `Your free trial ends on ${end} UTC. You won’t be charged automatically.`;
   const next = "Choose a plan to keep managing your servers through OpenShip. If you let the trial end, your apps and data will stay on your servers.";
@@ -87,11 +91,7 @@ export function cancellationEmail(
 ) {
   const scheduled = cancellation.endsAt && Date.parse(cancellation.endsAt) > now.getTime();
   const end = scheduled
-    ? new Intl.DateTimeFormat("en-US", {
-        dateStyle: "long",
-        timeStyle: "short",
-        timeZone: "UTC",
-      }).format(new Date(cancellation.endsAt!)) + " UTC"
+    ? billingDate.format(new Date(cancellation.endsAt!)) + " UTC"
     : null;
   const status = end
     ? `Renewal has been canceled for ${cancellation.productName}. Your subscription is scheduled to end on ${end}.`

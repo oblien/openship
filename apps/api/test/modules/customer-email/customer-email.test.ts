@@ -4,7 +4,7 @@ import { db, repos, schema, seedOwner } from "../jobs/_harness";
 import { closeDb, eq } from "@repo/db";
 import type { Database } from "@repo/db";
 import type { OblienSubscription } from "@repo/platform/engine/lib/oblien-billing-api";
-import { CustomerEmailService } from "@repo/platform/engine/modules/customer-email/service";
+import { CustomerEmailService, managementTrialReminders } from "@repo/platform/engine/modules/customer-email/service";
 import { prepareCustomerBillingEmails } from "@repo/platform/engine/modules/customer-email/billing";
 import { provisionUser } from "@repo/platform/engine/lib/provision-user";
 import {
@@ -66,24 +66,38 @@ beforeEach(async () => {
 afterAll(() => closeDb());
 
 describe("Cloud customer email delivery with real SQL", () => {
-  it("sends trial reminders only while the original owner has an active trial", async () => {
+  async function trialEndingIn(days: number) {
     const { userId, orgId } = await seedOwner();
     await repos.managementBilling.ensure(orgId, "trial-" + orgId);
-    const end = new Date(+now + 7 * 86_400_000);
-    const tomorrow = new Date(+now + 86_400_000);
-    await repos.managementBilling.startTrial(orgId, userId, end, [
-      { id: randomUUID(), nextAttemptAt: now },
-      { id: randomUUID(), nextAttemptAt: tomorrow },
-    ]);
+    const end = new Date(+now + days * 86_400_000);
+    await repos.managementBilling.startTrial(orgId, userId, end, managementTrialReminders(orgId, end));
+    return orgId;
+  }
+
+  it("stops sending reminders when the trial converts", async () => {
+    const orgId = await trialEndingIn(7);
     expect((await worker().flush()).sent).toBe(1);
     expect(send).toHaveBeenCalledWith(expect.objectContaining({
       subject: expect.stringContaining("Manage Basic trial"),
       text: expect.stringContaining("/billing/manage?organizationId=" + orgId),
     }));
     await repos.managementBilling.update(orgId, { trialEndsAt: null });
-    now = tomorrow;
+    now = new Date(+now + 6 * 86_400_000);
     expect((await worker().flush()).canceled).toBe(1);
     expect(send).toHaveBeenCalledOnce();
+  });
+
+  it("skips stale reminders if both are due when the worker recovers", async () => {
+    await trialEndingIn(1);
+    expect(await worker().flush()).toEqual({ sent: 1, canceled: 1, failed: 0 });
+    expect((await worker().flush()).sent).toBe(0);
+    expect(send).toHaveBeenCalledOnce();
+  });
+
+  it("cancels reminders at the exact trial deadline", async () => {
+    await trialEndingIn(0);
+    expect(await worker().flush()).toEqual({ sent: 0, canceled: 2, failed: 0 });
+    expect(send).not.toHaveBeenCalled();
   });
 
   it("queues signup atomically, waits for verification and sends only once across restarts", async () => {

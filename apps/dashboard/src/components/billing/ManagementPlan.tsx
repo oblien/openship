@@ -18,11 +18,10 @@ import { BillingIntervalPicker, annualSavingsLabel } from "./BillingIntervalPick
 import { CloudPurchaseHeaderContent } from "./CloudPurchaseContext";
 import { PlanChangeModal } from "./PlanChangeModal";
 import { ManagementServers } from "./ManagementServers";
-import { formatPlanMoney as money } from "./plan-presentation";
+import { formatPlanMoney as money, managementTrialTitle } from "./plan-presentation";
 import { ManagementServerSlots } from "./ManagementServerSlots";
 import { ManagementPlanLayout } from "./ManagementPlanLayout";
 import { ComputePlansCard, ManagementBenefits, ManagementPlanCard, ManagementPlanIcon } from "./ManagementPlanCard";
-import { ManagementTrialTitle } from "./ManagementTrial";
 import { ManagementPlanStatus } from "./ManagementPlanStatus";
 import { subscriptionNeedsPayment } from "@/lib/billing-presentation";
 import { getApiErrorMessage } from "@/lib/api/client";
@@ -504,11 +503,12 @@ export function ManagementPlan({
       }}
     />
   );
-  const trialNotice = data.trial && (
+  const trialMatchesSelection = plan === "basic" && count === included("basic");
+  const trialNotice = data.trial && (data.trial.status !== "eligible" || trialMatchesSelection) && (
     <section className="flex flex-wrap items-center justify-between gap-4 rounded-2xl bg-card p-5">
       <div className="min-w-0 flex-1 basis-72" role="status">
         <h3 className="font-medium text-foreground">
-          <ManagementTrialTitle trial={data.trial} />
+          {managementTrialTitle(data.trial, copy, locale)}
         </h3>
         <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
           {data.trial.status === "eligible"

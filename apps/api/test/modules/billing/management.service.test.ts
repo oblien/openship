@@ -217,12 +217,12 @@ describe("no-card Manage Basic trial", () => {
     const org = ctx.organizationId;
     expect(await getManagement(ctx)).toMatchObject({ active: false, trial: { status: "eligible" } });
     await expect(assertManagementActive(org)).rejects.toMatchObject({ code: "MANAGEMENT_PLAN_REQUIRED" });
-    const trial = await startManagementTrial(ctx);
+    const [trial, retry] = await Promise.all([startManagementTrial(ctx), startManagementTrial(ctx)]);
+    expect(retry).toEqual(trial);
     expect(trial).toMatchObject({
       active: true, trial: { status: "active" }, support: "email", serverLimit: 3,
       cloudIncluded: false, subscription: null, pendingCheckout: false,
     });
-    expect(await startManagementTrial(ctx)).toEqual(trial);
     expect(h.prepare).not.toHaveBeenCalled();
     expect(h.provider.createCheckout).not.toHaveBeenCalled();
     const row = await repos.managementBilling.get(org);
@@ -306,6 +306,21 @@ describe("no-card Manage Basic trial", () => {
     await cancelManagementCheckout(buyer);
     await paidSubscription(buyer);
     await expect(startManagementTrial(buyer)).rejects.toMatchObject({ code: "MANAGEMENT_TRIAL_UNAVAILABLE" });
+  });
+
+  it("leaves lost paid checkout responses for the normal recovery flow", async () => {
+    const ctx = await trialFixture();
+    h.lostResponse = true;
+    await expect(purchaseManagement(ctx, { servers: 3, idempotencyKey: "trial-lost-checkout" }))
+      .rejects.toThrow(/Response lost/);
+
+    await expect(startManagementTrial(ctx)).rejects.toMatchObject({ code: "MANAGEMENT_TRIAL_UNAVAILABLE" });
+    expect(h.provider.createCheckout).toHaveBeenCalledOnce();
+    expect(h.provider.getCheckout).not.toHaveBeenCalled();
+    expect((await repos.managementBilling.get(ctx.organizationId))?.checkout?.id).toBeUndefined();
+
+    expect((await getManagement(ctx)).pendingCheckout).toBe(true);
+    expect(h.checkouts.size).toBe(1);
   });
 
   it("charges the normal price and only retires the trial on confirmed coverage", async () => {
