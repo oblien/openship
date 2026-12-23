@@ -46,6 +46,31 @@ export function purchaseWelcome(name: string, payment: CustomerPaymentEmail, wor
   };
 }
 
+const billingDate = new Intl.DateTimeFormat("en-US", {
+  dateStyle: "long",
+  timeStyle: "short",
+  timeZone: "UTC",
+});
+
+export function manageTrialReminder(name: string, endsAt: Date, billingUrl: string, finalReminder: boolean) {
+  const end = billingDate.format(endsAt);
+  const subject = finalReminder
+    ? "Your OpenShip Manage Basic trial ends within 24 hours"
+    : "Your OpenShip Manage Basic trial ends soon";
+  const notice = `Your free trial ends on ${end} UTC. Your apps will keep running on your servers, and you won’t be charged automatically.`;
+  const next = "To keep deploying and monitoring through OpenShip, choose Basic or upgrade to Priority before your trial ends. Your paid term starts as soon as payment is confirmed.";
+  const support = "If you’re unsure which plan fits your servers, reply to this email and I’ll help you choose.";
+  const signoff = "Osama from OpenShip";
+  return {
+    subject,
+    text: [hello(name), notice, next, billingUrl, support, signoff].join("\n\n"),
+    html: layout(
+      subject,
+      `<p>${escape(hello(name))}</p><p>${notice}</p><p>${next}</p>${button(billingUrl, "Choose a Manage plan")}<p>${support}</p><p>${signoff}</p>`,
+    ),
+  };
+}
+
 export function invoiceEmail(name: string, payment: CustomerPaymentEmail, billingUrl: string) {
   const amount = new Intl.NumberFormat("en-US", {
     style: "currency",
@@ -70,11 +95,7 @@ export function cancellationEmail(
 ) {
   const scheduled = cancellation.endsAt && Date.parse(cancellation.endsAt) > now.getTime();
   const end = scheduled
-    ? new Intl.DateTimeFormat("en-US", {
-        dateStyle: "long",
-        timeStyle: "short",
-        timeZone: "UTC",
-      }).format(new Date(cancellation.endsAt!)) + " UTC"
+    ? billingDate.format(new Date(cancellation.endsAt!)) + " UTC"
     : null;
   const status = end
     ? `Renewal has been canceled for ${cancellation.productName}. Your subscription is scheduled to end on ${end}.`

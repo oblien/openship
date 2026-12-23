@@ -56,7 +56,7 @@ vi.mock("@repo/platform/engine/lib/oblien-client", () => ({
   getOblienBillingApi: () => h.provider,
 }));
 vi.mock("@repo/platform/engine/lib/oblien-namespace", () => ({ ensureCloudNamespace: h.prepare }));
-import { db, repos, schema } from "@repo/db";
+import { db, eq, repos, schema } from "@repo/db";
 import { generateId } from "@repo/core";
 import { subscriptionMetadata, subscriptionOffer } from "@repo/platform/engine/modules/billing/billing-catalog";
 import { managementOffer } from "@repo/platform/engine/modules/billing/management-contract";
@@ -73,6 +73,8 @@ import { seedOwner } from "../jobs/_harness";
 import { assertManagementActive } from "@repo/platform/engine/modules/billing/management.service";
 import {
   getManagement,
+  managementTrialEnd,
+  startManagementTrial,
   purchaseManagement,
   cancelManagementCheckout,
   cancelManagementSubscription,
@@ -195,6 +197,149 @@ beforeEach(() => {
     return { subscription: sub };
   });
 });
+async function trialFixture() {
+  const { userId, orgId } = await seedOwner();
+  return { userId, organizationId: orgId, role: "owner" } as ExecutionContext;
+}
+
+describe("no-card Manage Basic trial", () => {
+  it.each([
+    ["2027-01-31", "2027-02-28"],
+    ["2028-01-31", "2028-02-29"],
+    ["2026-12-23", "2027-01-23"],
+  ])("uses one calendar month from %s", (from, to) => {
+    const time = "T17:31:01.123Z";
+    expect(managementTrialEnd(new Date(from + time)).toISOString()).toBe(to + time);
+  });
+
+  it("opts in once, enforces Basic slots and expires even with a fresh access cache", async () => {
+    const ctx = await trialFixture();
+    const org = ctx.organizationId;
+    expect(await getManagement(ctx)).toMatchObject({ active: false, trial: { status: "eligible" } });
+    await expect(assertManagementActive(org)).rejects.toMatchObject({ code: "MANAGEMENT_PLAN_REQUIRED" });
+    const [trial, retry] = await Promise.all([startManagementTrial(ctx), startManagementTrial(ctx)]);
+    expect(retry).toEqual(trial);
+    expect(trial).toMatchObject({
+      active: true, trial: { status: "active" }, support: "email", serverLimit: 3,
+      cloudIncluded: false, subscription: null, pendingCheckout: false,
+    });
+    expect(h.prepare).not.toHaveBeenCalled();
+    expect(h.provider.createCheckout).not.toHaveBeenCalled();
+    const row = await repos.managementBilling.get(org);
+    expect(row).toMatchObject({ namespaceReady: false, verified: null });
+    const reminders = await db.select().from(schema.cloudCustomerEmail)
+      .where(eq(schema.cloudCustomerEmail.organizationId, org));
+    expect(reminders.map(r => (+row!.trialEndsAt! - +r.nextAttemptAt!) / 86_400_000).sort()).toEqual([1, 7]);
+    for (const sshHost of ["one.test", "two.test", "three.test"]) {
+      await assertManagementAccess(org);
+      await repos.server.create({ organizationId: org, sshHost });
+    }
+    await expect(assertManagementAccess(org)).rejects.toMatchObject({ code: "MANAGEMENT_PLAN_REQUIRED" });
+    const [first] = await repos.server.listManagementSlots(org);
+    await assertManagementAccess(org, first!.id);
+    await repos.managementBilling.update(org, { trialEndsAt: new Date(Date.now() - 1) });
+    await expect(assertManagementAccess(org, first!.id)).rejects.toMatchObject({ code: "MANAGEMENT_PLAN_REQUIRED" });
+    expect(await getManagement(ctx)).toMatchObject({ active: false, connectedServers: 3, trial: { status: "expired" } });
+    await expect(startManagementTrial(ctx)).rejects.toMatchObject({ code: "MANAGEMENT_TRIAL_UNAVAILABLE" });
+  });
+
+  it("rolls back the claim if saving the reminders fails", async () => {
+    const ctx = await trialFixture();
+    await getManagement(ctx);
+    const reminder = { id: generateId("duplicate"), nextAttemptAt: new Date() };
+    await expect(repos.managementBilling.startTrial(
+      ctx.organizationId, ctx.userId, managementTrialEnd(new Date()), [reminder, reminder],
+    )).rejects.toThrow();
+    expect((await getManagement(ctx)).trial).toEqual({ status: "eligible" });
+    expect((await startManagementTrial(ctx)).trial?.status).toBe("active");
+  });
+
+  it("does not start a trial for included coverage, disabled sales or excess inventory", async () => {
+    const ctx = await trialFixture();
+    h.enabled = false;
+    await expect(startManagementTrial(ctx)).rejects.toMatchObject({ code: "MANAGEMENT_TRIAL_UNAVAILABLE" });
+    h.enabled = true;
+    for (let i = 0; i < 4; i++) {
+      await repos.server.create({ organizationId: ctx.organizationId, sshHost: "existing-" + i + ".test" });
+    }
+    await expect(startManagementTrial(ctx)).rejects.toMatchObject({ code: "MANAGEMENT_TRIAL_UNAVAILABLE" });
+    const included = await trialFixture();
+    await db.update(schema.organization).set({ oblienNamespace: "compute-" + included.organizationId })
+      .where(eq(schema.organization.id, included.organizationId));
+    h.covered = true;
+    expect(await getManagement(included)).toMatchObject({ active: true, cloudIncluded: true });
+    await expect(startManagementTrial(included)).rejects.toMatchObject({ code: "MANAGEMENT_TRIAL_UNAVAILABLE" });
+    expect(h.provider.createCheckout).not.toHaveBeenCalled();
+  });
+
+  it("serializes claims by one verified owner across two organizations", async () => {
+    const ctx = await trialFixture();
+    const other = { ...await fixture(), userId: ctx.userId };
+    await db.insert(schema.member).values({
+      id: generateId("mem"), organizationId: other.organizationId, userId: ctx.userId,
+      createdAt: new Date(), role: "owner",
+    });
+    const results = await Promise.allSettled([startManagementTrial(ctx), startManagementTrial(other)]);
+    expect(results.filter(result => result.status === "fulfilled")).toHaveLength(1);
+    expect(results.find(result => result.status === "rejected")).toMatchObject({
+      reason: { code: "MANAGEMENT_TRIAL_UNAVAILABLE" },
+    });
+    const states = await Promise.all([getManagement(ctx), getManagement(other)]);
+    expect(states.filter(state => state.active)).toHaveLength(1);
+    expect(states.find(state => !state.active)?.trial).toBeUndefined();
+  });
+
+  it("checks membership and verification and refuses paid or pending customers", async () => {
+    const ctx = await trialFixture();
+    const admin = { ...ctx, role: "admin" as const };
+    const [ownerRead, adminRead] = await Promise.all([getManagement(ctx), getManagement(admin)]);
+    expect(ownerRead.trial?.status).toBe("eligible");
+    expect(adminRead.trial).toBeUndefined();
+    await expect(startManagementTrial(admin)).rejects.toMatchObject({ statusCode: 403 });
+    await expect(startManagementTrial({ ...ctx, userId: (await trialFixture()).userId }))
+      .rejects.toMatchObject({ code: "MANAGEMENT_TRIAL_UNAVAILABLE" });
+    await db.update(schema.user).set({ emailVerified: false }).where(eq(schema.user.id, ctx.userId));
+    await expect(startManagementTrial(ctx)).rejects.toMatchObject({ code: "MANAGEMENT_TRIAL_UNAVAILABLE" });
+    const buyer = await trialFixture();
+    await purchaseManagement(buyer, { servers: 3, idempotencyKey: "trial-pending-checkout" });
+    await expect(startManagementTrial(buyer)).rejects.toMatchObject({ code: "MANAGEMENT_TRIAL_UNAVAILABLE" });
+    await cancelManagementCheckout(buyer);
+    await paidSubscription(buyer);
+    await expect(startManagementTrial(buyer)).rejects.toMatchObject({ code: "MANAGEMENT_TRIAL_UNAVAILABLE" });
+  });
+
+  it("leaves lost paid checkout responses for the normal recovery flow", async () => {
+    const ctx = await trialFixture();
+    h.lostResponse = true;
+    await expect(purchaseManagement(ctx, { servers: 3, idempotencyKey: "trial-lost-checkout" }))
+      .rejects.toThrow(/Response lost/);
+
+    await expect(startManagementTrial(ctx)).rejects.toMatchObject({ code: "MANAGEMENT_TRIAL_UNAVAILABLE" });
+    expect(h.provider.createCheckout).toHaveBeenCalledOnce();
+    expect(h.provider.getCheckout).not.toHaveBeenCalled();
+    expect((await repos.managementBilling.get(ctx.organizationId))?.checkout?.id).toBeUndefined();
+
+    expect((await getManagement(ctx)).pendingCheckout).toBe(true);
+    expect(h.checkouts.size).toBe(1);
+  });
+
+  it("charges the normal price and only retires the trial on confirmed coverage", async () => {
+    const ctx = await trialFixture();
+    const trial = await startManagementTrial(ctx);
+    expect(await purchaseManagement(ctx, { servers: 3, idempotencyKey: "trial-paid-upgrade" }))
+      .toMatchObject({ priceCents: 500 });
+    expect((await getManagement(ctx)).trial).toEqual(trial.trial);
+    expect((await cancelManagementCheckout(ctx)).trial).toEqual(trial.trial);
+    await paidSubscription(ctx, 5, false, "priority");
+    await syncManagementBilling(ctx.organizationId);
+    const paid = await getManagement(ctx);
+    expect(paid).toMatchObject({ active: true, support: "priority", serverLimit: 5 });
+    expect(paid.trial).toBeUndefined();
+    h.paid = false;
+    expect((await getManagement(ctx)).active).toBe(false);
+  });
+});
+
 describe("hosted management lifecycle with real persistence and locks", () => {
   it("shares concurrent plan refreshes for the same organization only", async () => {
     const ctx = await fixture(), other = await fixture();
@@ -392,6 +537,9 @@ describe("hosted management lifecycle with real persistence and locks", () => {
     });
     const native = await ship.scope({ identity: "verified", organizationId: actor.orgId });
     expect(await remote.billing.getManagement()).toEqual(await native.billing.getManagement());
+    const trial = await remote.billing.startManagementTrial();
+    expect(trial.trial?.status).toBe("active");
+    expect(await native.billing.startManagementTrial()).toEqual(trial);
     for (const override of [{ servers: 2 }, { servers: 4 }, { returnMode: "https://outside.test" }, { returnUrl: "https://outside.test" }, { plan: "admin" }, { monthlyCents: 1 }, { supportMonthlyCents: 0 }, { namespace: managementNamespace("other-org") }]) {
       const rejected = await app.request("/api/billing/manage/checkout", { method: "POST",
         headers: { Authorization: `Bearer ${actor.token}`, "X-Organization-Id": actor.orgId, "Content-Type": "application/json" },
@@ -414,6 +562,7 @@ describe("hosted management lifecycle with real persistence and locks", () => {
       fetch: ((url, init) => app.request(String(url), init)) as typeof fetch,
     });
     await expect(outside.billing.getManagement()).rejects.toMatchObject({ statusCode: 403 });
+    await expect(outside.billing.startManagementTrial()).rejects.toMatchObject({ statusCode: 403 });
   });
   it("recovers the immutable checkout after a lost response without duplicate payments", async () => {
     const ctx = await fixture();

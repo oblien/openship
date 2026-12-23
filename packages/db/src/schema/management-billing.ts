@@ -8,6 +8,9 @@ export const managementBilling = pgTable("management_billing", {
     .references(() => organization.id, { onDelete: "restrict" }),
   namespace: text("namespace").notNull().unique(),
   namespaceReady: boolean("namespace_ready").notNull().default(false),
+  // The claim survives expiry and conversion. Only the deadline grants access.
+  trialOwnerId: text("trial_owner_id").unique(),
+  trialEndsAt: timestamp("trial_ends_at", { withTimezone: true }),
   cloudCoveredUntil: timestamp("cloud_covered_until"),
   checkout: jsonb("checkout").$type<{
     request: Record<string, unknown>;

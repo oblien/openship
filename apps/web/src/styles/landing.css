@@ -1892,7 +1892,6 @@
 }
 .pp-manage-cards:has(> :only-child) { grid-template-columns: 1fr; }
 .pp-manage-cards .pp-plan {
-  grid-row: span 5;
   margin: 0;
   padding: clamp(20px, 2vw, 32px);
   background: #27262d;
@@ -1901,7 +1900,7 @@
   --pp-cta-bg: #3b3a43;
   --pp-cta-hover: #484650;
 }
-.pp-manage-cards .pp-plan-heading { margin-bottom: 18px; }
+.pp-manage-cards .pp-plan-heading:only-child { margin-bottom: 18px; }
 .pp-manage-cards .pp-plan-amt { font-size: clamp(2.5rem, 3.2vw, 3.25rem); }
 .pp-manage-cards .pp-plan-details { padding-block: 0 8px; }
 .pp-manage-cards .pp-plan-support li { text-wrap: balance; }
@@ -2047,7 +2046,8 @@
   min-width: 0;
   display: grid;
   grid-template-rows: subgrid;
-  grid-row: span 6;
+  /* Header (including the optional description), price, action, limits and support. */
+  grid-row: span 5;
   margin-bottom: 20px;
   padding: clamp(1.5rem, 2vw, 2.5rem);
   border-radius: clamp(1.5rem, 2vw, 2rem);

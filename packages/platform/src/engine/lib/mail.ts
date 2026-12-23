@@ -37,7 +37,7 @@ export type SendMailOptions = {
   /** Cloud customer welcomes use the Support mailbox as their From address. */
   sender?: "support";
   /** Display label for platform-authored messages. The sending address is selected separately. */
-  fromName?: "OpenShip Accounts" | "OpenShip Password Reset" | "OpenShip Billing" | "OpenShip Support";
+  fromName?: "OpenShip Accounts" | "OpenShip Password Reset" | "OpenShip Billing" | "OpenShip Support" | "Osama from OpenShip";
   /** Validated by the caller; never used as the SMTP envelope sender. */
   replyTo?: string;
   /** Stable identity for durable deliveries retried after a process restart. */
