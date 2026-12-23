@@ -1,5 +1,7 @@
 "use client";
 
+import { hasOrganizationRole } from "@repo/core";
+
 import { type ReactNode, useEffect, useEffectEvent, useId, useRef, useState } from "react";
 import type { DnsRouteReview, DnsZoneSummary } from "@repo/contracts";
 import { Icon } from "@repo/ui/icons";
@@ -187,7 +189,7 @@ export function DnsZonePicker({
       .then(([saved, role, catalog]) => {
         if (!current) return;
         if (role.error) throw new Error(role.error.message || t.autoDns.connection.loadFailed);
-        const allowed = ["owner", "admin"].includes(role.data?.role ?? "");
+        const allowed = hasOrganizationRole(role.data, "admin");
         const held = saved.data.filter((row) => row.provider === providerId &&
           (row.provider !== "digitalocean" || digitalOceanDnsEnabled(row.publicFields ?? {})) && (!lockConnection || row.id === fixedId));
         const selectable = selectableConnections(held);

@@ -269,8 +269,17 @@ export const pricingCatalogSchema = z
       enabled: z.boolean(),
       monthsFree: z.number().int().min(0).max(11),
     }),
-    /** Actual build-machine requests, independent of namespace policy. */
     oblien: z.object({
+      freeStaticHosting: z.object({
+        maxFiles: z.number().int().positive().max(4096),
+        maxBytes: z.number().int().positive().max(100 * 1024 * 1024),
+        maxArchiveBytes: z.number().int().positive().max(64 * 1024 * 1024),
+        monthlyDeployments: z.number().int().positive(),
+        maxPendingUploads: z.number().int().positive().max(128),
+        monthlyUploadBytes: z.number().int().positive(),
+      }).strict().refine(limits => limits.maxArchiveBytes >= limits.maxBytes &&
+        limits.monthlyUploadBytes >= limits.maxArchiveBytes, "A full static site must fit the upload allowance"),
+      /** Actual build-machine requests, independent of namespace policy. */
       buildResources: z.object({
         cpuCores: z.number().positive(),
         memoryMb: z.number().int().positive(),

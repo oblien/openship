@@ -21,13 +21,12 @@ const m = vi.hoisted(() => ({
   test: vi.fn(),
   subscribe: vi.fn(),
   setDefault: vi.fn(),
-  organization: vi.fn(),
   toast: vi.fn(),
 }));
 vi.mock("@/context/AuthContext", () => ({ useAuth: () => ({ user: { id: m.user } }) }));
 vi.mock("@/lib/auth-client", () => ({
   useSession: () => ({ data: { session: { activeOrganizationId: m.org } } }),
-  authClient: { organization: { getFullOrganization: m.organization } },
+  authClient: { useActiveMember: () => ({ data: { role: m.role }, isPending: false }) },
 }));
 vi.mock("@/context/CloudResourceContext", () => ({ useCloudResourceKey: () => m.instance }));
 vi.mock("@/context/ToastContext", () => ({ useToast: () => ({ showToast: m.toast }) }));
@@ -99,9 +98,6 @@ beforeEach(() => {
   m.channels.mockResolvedValue({ channels: [channel()] });
   m.subscriptions.mockResolvedValue({ subscriptions: [] });
   m.defaults.mockResolvedValue({ defaults: [] });
-  m.organization.mockImplementation(async () => ({
-    data: { id: m.org, members: [{ userId: m.user, role: m.role }] },
-  }));
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);

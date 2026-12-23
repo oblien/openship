@@ -12,7 +12,7 @@ import {
   type BillingScopeInput,
 } from "@repo/contracts";
 import { listAuthorizedProjects } from "../../lib/authorized-projects";
-import { AppError, FREE_DOMAIN_SUFFIX, cloudRuntimeTarget } from "@repo/core";
+import { isGrantRestricted, AppError, FREE_DOMAIN_SUFFIX, cloudRuntimeTarget } from "@repo/core";
 import { env } from "../../config/env";
 import { getFreeSubdomainUsage, listFreeSubdomains } from "@repo/platform/engine/lib/plan-guard";
 import * as billingService from "@repo/platform/engine/modules/billing/billing.service";
@@ -147,7 +147,7 @@ export async function listAllowanceDetail(ctx: ExecutionContext, input: BillingS
     getFreeSubdomainUsage(ctx.organizationId, undefined, input.workspaceId),
     listFreeSubdomains(ctx.organizationId, input.workspaceId),
   ]);
-  const restrictedProjects = ctx.tokenScope || ctx.role === "restricted"
+  const restrictedProjects = isGrantRestricted(ctx)
     ? new Set((await listAuthorizedProjects(ctx, ctx.organizationId)).map(project => project.id)) : null;
 
   return {

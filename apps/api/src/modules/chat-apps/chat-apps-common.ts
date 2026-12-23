@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { AppError } from "@repo/core";
+import { AppError, hasOrganizationRole } from "@repo/core";
 import { repos, type ChatAppConnection } from "@repo/db";
 import type { RequestContext } from "../../lib/request-context";
 import { encrypt, decrypt } from "@repo/platform/engine/lib/encryption";
@@ -8,10 +8,16 @@ export const fingerprint = (value: unknown) =>
 export const nonce = () => randomBytes(24).toString("base64url");
 export const fail = (message: string, status = 409) =>
   new AppError(message, status, "CHAT_APPS_ERROR");
+function hasChatSession(ctx: RequestContext) {
+  return !ctx.principalKind && !ctx.tokenScope && ctx.sessionKind !== "bearer";
+}
+export function canManageChatApps(ctx: RequestContext) {
+  return hasChatSession(ctx) && hasOrganizationRole(ctx, "admin");
+}
 export function session(ctx: RequestContext, admin = false) {
-  if (ctx.principalKind || ctx.tokenScope || ctx.sessionKind === "bearer")
+  if (!hasChatSession(ctx))
     throw fail("Use your OpenShip session to manage chat connections.", 403);
-  if (admin && ctx.role !== "owner" && ctx.role !== "admin")
+  if (admin && !canManageChatApps(ctx))
     throw fail("Only workspace admins can configure chat apps.", 403);
 }
 export async function owned(ctx: RequestContext, id: string, admin = false) {

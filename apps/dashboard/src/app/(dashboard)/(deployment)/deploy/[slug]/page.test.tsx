@@ -4,7 +4,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { baseDictionary } from "@/i18n";
-import { encodeProjectSlug } from "@/utils/repoSlug";
+import { encodeProjectSlug, encodeUploadSlug } from "@/utils/repoSlug";
 import { DEFAULT_CONFIG, INITIAL_STATE } from "@/context/deployment/types";
 import type { DeploymentContextType } from "@/context/deployment/types";
 import DeployRepository from "./page";
@@ -221,6 +221,15 @@ afterEach(async () => {
   await act(async () => root.unmount());
   container.remove();
   vi.unstubAllGlobals();
+});
+
+it("ignores stale stack and name hints on bookmarked upload URLs", async () => {
+  api.slug = encodeUploadSlug("folder-session");
+  api.search = "stack=nextjs&name=old-name&projectId=existing";
+  api.initializeFromUpload.mockResolvedValue({ success: true });
+  await renderPage();
+  expect(api.initializeFromUpload).toHaveBeenCalledWith("folder-session", { projectId: "existing" });
+  expect(api.initializeFromRepo).not.toHaveBeenCalled();
 });
 
 it.each([
