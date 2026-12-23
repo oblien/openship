@@ -1,4 +1,4 @@
-import { and, eq, lte, asc, sql } from "drizzle-orm";
+import { and, eq, isNull, lte, asc, sql } from "drizzle-orm";
 import type { Database } from "../connection";
 import { cloudCustomerEmail as mail } from "../schema/cloud-customer-email";
 import { managementBilling } from "../schema/management-billing";
@@ -23,6 +23,8 @@ export function createCloudCustomerEmailRepo(db: Database) {
           and(
             eq(managementBilling.organizationId, organizationId),
             eq(managementBilling.trialOwnerId, userId),
+            // A checkout can be awaiting confirmation while trial access is still valid.
+            isNull(managementBilling.checkout),
           ),
         );
       return row?.end;

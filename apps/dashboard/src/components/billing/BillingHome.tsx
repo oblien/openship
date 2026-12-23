@@ -22,6 +22,7 @@ import { hasCheckoutStatus, subscriptionNeedsPayment } from "@/lib/billing-prese
 import { BillingHeader } from "@/app/(dashboard)/billing/_components/BillingHeader";
 import { UnavailablePanel } from "@/app/(dashboard)/billing/_components/BillingUnavailable";
 import { useManagementPlan } from "./useManagementPlan";
+import { ManagementTrialReminder } from "./ManagementTrialReminder";
 import { PendingCheckoutsProvider, usePendingCheckouts } from "./PendingCheckoutsContext";
 
 /** One account-scoped overview, using the same inventory and saved Manage contract as details. */
@@ -35,7 +36,7 @@ export function BillingHome() {
 
 type ManageSummary = Pick<
   ManagementState,
-  "active" | "subscription" | "pendingCheckout" | "change" | "trial"
+  "active" | "subscription" | "pendingCheckout" | "change" | "trial" | "purchasesAvailable"
 >;
 
 function hasManagePlan(plan?: ManageSummary | null) {
@@ -69,6 +70,8 @@ function BillingHomeContent() {
     spaces.length > 0 || hasManagePlan(management.data) || Boolean(savedMail) || pending.count > 0;
   const loading = inventory.loading || management.loading || pending.loading || mail.loading;
   const error = inventory.error || management.error || pending.error;
+  const paymentPending = pending.count > 0 || pending.attentionCount > 0 ||
+    mail.data?.pendingPlan || mail.data?.services?.some(service => service.pendingCheckout);
   const refresh = () => {
     inventory.refresh();
     management.refresh();
@@ -80,6 +83,13 @@ function BillingHomeContent() {
     <PageContainer className="@container/billing-home space-y-6">
       <BillingHeader />
       <BillingSections view="plans" />
+      {!loading && !error && !mail.error && !paymentPending && inventory.organizationId && management.data && (
+        <ManagementTrialReminder
+          management={management.data}
+          organizationId={inventory.organizationId}
+          contextKey={inventory.contextKey}
+        />
+      )}
       {(error || mail.error) && (
         <div
           role="alert"
@@ -139,6 +149,7 @@ export function BillingPlanCards({
     management?.change?.paymentUrl ||
     subscriptionNeedsPayment(subscription?.status),
   );
+  const chooseManage = trial && !managementPending && management?.purchasesAvailable;
   const plansHref = newServerBillingHref(organizationId);
   const pendingMailPurchase = mail?.pendingPlan && !mail.plan && !mail.service;
   const cards = new Map(
@@ -228,6 +239,7 @@ export function BillingPlanCards({
               organizationId,
             },
           )}
+          ariaLabel={chooseManage ? `OpenShip Manage · ${t.billing.onboarding.choosePlan}` : undefined}
           illustration="server-management"
           kind={t.billing.hub.management}
           title={
@@ -245,19 +257,24 @@ export function BillingPlanCards({
             </span>
           }
           footer={
-            trial && !managementPending
-              ? managementTrialTitle(trial, t.billing.managementPlans, locale)
-              : subscription
-                ? interpolate(t.billing.managementPlans.serversIncluded, {
-                    count: String(subscription.servers),
-                  })
-                : t.billing.hub.reviewPayment
+            managementPending
+              ? t.billing.hub.reviewPayment
+              : chooseManage
+                ? t.billing.onboarding.choosePlan
+                : subscription
+                  ? interpolate(t.billing.managementPlans.serversIncluded, {
+                      count: String(subscription.servers),
+                    })
+                  : t.billing.hub.viewPlan
           }
         >
           {managementPending && (
             <p className="rounded-xl bg-danger/10 p-3 text-sm text-danger">
               {t.billing.hub.paymentRequired}
             </p>
+          )}
+          {trial && !managementPending && (
+            <p className="text-sm font-medium">{managementTrialTitle(trial, t.billing.managementPlans, locale)}</p>
           )}
           <p className="text-sm leading-6 text-muted-foreground">
             {t.billing.purchase.manageDescription}

@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { SUPPORT_EMAIL } from "@repo/core";
+import { MANAGEMENT_TRIAL_NOTICE_DAYS, SUPPORT_EMAIL } from "@repo/core";
 import { z } from "zod";
 import type {
   CloudCustomerEmailRepo,
@@ -20,7 +20,7 @@ import { subscriptionCancellation } from "./cancellation";
 export const customerEmailId = (key: string) => createHash("sha256").update(key).digest("hex");
 // Most recent deadline first. A delayed worker should send only the latest due reminder.
 export function managementTrialReminders(organizationId: string, endsAt: Date) {
-  return [1, 7].map((days) => ({
+  return [1, MANAGEMENT_TRIAL_NOTICE_DAYS].map((days) => ({
     id: customerEmailId(`manage-trial:${organizationId}:${days}`),
     nextAttemptAt: new Date(endsAt.getTime() - days * 86_400_000),
   }));
@@ -98,17 +98,19 @@ export class CustomerEmailService {
       const endsAt = await this.options.repo.managementTrialEnd(row.organizationId, row.userId);
       const now = this.now();
       if (!endsAt || endsAt <= now) return null;
-      const due = managementTrialReminders(row.organizationId, endsAt)
-        .find((reminder) => reminder.nextAttemptAt <= now);
+      const reminders = managementTrialReminders(row.organizationId, endsAt);
+      const due = reminders.find((reminder) => reminder.nextAttemptAt <= now);
       if (due?.id !== row.id) return null;
       return {
         ...base,
-        fromName: "OpenShip Billing",
+        sender: "support",
+        fromName: "Osama from OpenShip",
         replyTo: SUPPORT_EMAIL,
         ...manageTrialReminder(
           recipient.name,
           endsAt,
           this.url(customerBillingPath({ scope: "management" }, row.organizationId)),
+          due === reminders[0],
         ),
       };
     }

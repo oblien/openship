@@ -52,17 +52,21 @@ const billingDate = new Intl.DateTimeFormat("en-US", {
   timeZone: "UTC",
 });
 
-export function manageTrialReminder(name: string, endsAt: Date, billingUrl: string) {
+export function manageTrialReminder(name: string, endsAt: Date, billingUrl: string, finalReminder: boolean) {
   const end = billingDate.format(endsAt);
-  const subject = "Your OpenShip Manage Basic trial is ending soon";
-  const notice = `Your free trial ends on ${end} UTC. You won’t be charged automatically.`;
-  const next = "Choose a plan to keep managing your servers through OpenShip. If you let the trial end, your apps and data will stay on your servers.";
+  const subject = finalReminder
+    ? "Your OpenShip Manage Basic trial ends within 24 hours"
+    : "Your OpenShip Manage Basic trial ends soon";
+  const notice = `Your free trial ends on ${end} UTC. Your apps will keep running on your servers, and you won’t be charged automatically.`;
+  const next = "To keep deploying and monitoring through OpenShip, choose Basic or upgrade to Priority before your trial ends. Your paid term starts as soon as payment is confirmed.";
+  const support = "If you’re unsure which plan fits your servers, reply to this email and I’ll help you choose.";
+  const signoff = "Osama from OpenShip";
   return {
     subject,
-    text: [hello(name), notice, next, billingUrl, "OpenShip Billing"].join("\n\n"),
+    text: [hello(name), notice, next, billingUrl, support, signoff].join("\n\n"),
     html: layout(
       subject,
-      `<p>${escape(hello(name))}</p><p>${notice}</p><p>${next}</p>${button(billingUrl, "View Manage plans")}`,
+      `<p>${escape(hello(name))}</p><p>${notice}</p><p>${next}</p>${button(billingUrl, "Choose a Manage plan")}<p>${support}</p><p>${signoff}</p>`,
     ),
   };
 }

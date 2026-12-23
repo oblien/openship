@@ -78,13 +78,35 @@ describe("Cloud customer email delivery with real SQL", () => {
     const orgId = await trialEndingIn(7);
     expect((await worker().flush()).sent).toBe(1);
     expect(send).toHaveBeenCalledWith(expect.objectContaining({
-      subject: expect.stringContaining("Manage Basic trial"),
+      sender: "support",
+      fromName: "Osama from OpenShip",
+      replyTo: "support@openship.io",
+      subject: "Your OpenShip Manage Basic trial ends soon",
       text: expect.stringContaining("/billing/manage?organizationId=" + orgId),
     }));
+    for (const part of [send.mock.calls[0]![0].text, send.mock.calls[0]![0].html]) {
+      expect(part).toContain("won’t be charged automatically");
+      expect(part).toContain("paid term starts as soon as payment is confirmed");
+      expect(part).toContain("Osama from OpenShip");
+    }
     await repos.managementBilling.update(orgId, { trialEndsAt: null });
     now = new Date(+now + 6 * 86_400_000);
     expect((await worker().flush()).canceled).toBe(1);
     expect(send).toHaveBeenCalledOnce();
+  });
+
+  it("skips a reminder during checkout and can still send the final one after cancellation", async () => {
+    const orgId = await trialEndingIn(7);
+    await repos.managementBilling.update(orgId, { checkout: { request: {}, id: "pending" } });
+    expect(await worker().flush()).toEqual({ sent: 0, canceled: 1, failed: 0 });
+    expect(send).not.toHaveBeenCalled();
+    await repos.managementBilling.update(orgId, { checkout: null });
+    now = new Date(+now + 6 * 86_400_000);
+    expect((await worker().flush()).sent).toBe(1);
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({
+      subject: "Your OpenShip Manage Basic trial ends within 24 hours",
+      sender: "support",
+    }));
   });
 
   it("skips stale reminders if both are due when the worker recovers", async () => {

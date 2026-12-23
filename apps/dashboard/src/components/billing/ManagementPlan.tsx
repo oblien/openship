@@ -731,6 +731,9 @@ export function ManagementPlan({
                   </span>
                 </p>
               </div>
+              {data.trial?.status === "active" && data.purchasesAvailable && !selectionDisabled && !quote && (
+                <p className="text-xs leading-5 text-muted-foreground">{copy.trialPayment}</p>
+              )}
               {!quote &&
                 !data.pendingCheckout &&
                 !data.change &&
@@ -754,7 +757,9 @@ export function ManagementPlan({
                         ? t.billing.pricing.currentPlan
                         : data.subscription && data.subscription.status !== "canceled"
                           ? t.billing.planChange.review
-                          : t.billing.managementDetail.checkout}
+                          : data.trial?.status === "active"
+                            ? interpolate(t.billing.onboarding.subscribe, { name: copy[plan] })
+                            : t.billing.managementDetail.checkout}
                   </Button>
                 )}
             </div>

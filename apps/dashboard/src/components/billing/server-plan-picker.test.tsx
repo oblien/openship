@@ -215,10 +215,32 @@ describe("Manage purchase tab", () => {
     expect(buttons(copy.managementPlans.startTrial)).toHaveLength(0);
     expect(panel().textContent).toContain(copy.managementPlans.trialHint);
     expect(panel().textContent).toContain("2027");
-    expect(panel().textContent).toContain("Continue to checkout");
+    expect(panel().textContent).toContain("Subscribe to Basic");
+    expect(panel().textContent).toContain(copy.managementPlans.trialPayment);
     expect(panel().querySelector('a[href="/servers/new"]')).not.toBeNull();
     expect(h.create).not.toHaveBeenCalled();
     expect(window.open).not.toHaveBeenCalled();
+  });
+
+  it.each(["basic", "priority"] as const)("lets a trial customer pay early for %s through normal checkout", async plan => {
+    management = {
+      ...management, active: true, serverLimit: 3, pricing: managementPricing(true),
+      trial: { status: "active", endsAt: new Date(Date.now() + 86_400_000).toISOString() },
+    };
+    await render(billing());
+    await click(copy.purchase.manage);
+    if (plan === "priority") {
+      await click(copy.pricing.annual);
+      await act(async () => panel().querySelector<HTMLInputElement>('input[type="radio"][value="priority"]')!.click());
+    }
+    expect(h.post).not.toHaveBeenCalled();
+    expect(panel().textContent).toContain(copy.managementPlans.trialPayment);
+    h.post.mockResolvedValueOnce({ data: { url: "https://checkout.stripe.com/manage" } });
+    await click("Subscribe to " + copy.managementPlans[plan]);
+    expect(h.post).toHaveBeenCalledExactlyOnceWith("/billing/manage/checkout", {
+      plan, servers: plan === "priority" ? 5 : 3, idempotencyKey: expect.any(String),
+      ...(plan === "priority" && { interval: "annual" }),
+    });
   });
 
   it("uses the existing management checkout and blocks switching until it settles", async () => {
