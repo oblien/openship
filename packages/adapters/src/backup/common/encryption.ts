@@ -53,6 +53,7 @@ function decrypt(stored: Readable): Promise<Readable> {
         try {
           decipher = decipherFor(head);
         } catch (error) {
+          // diagnostics-ignore: rejected through the pipeline callback below
           return done(error as Error);
         }
         resolve(plain);
