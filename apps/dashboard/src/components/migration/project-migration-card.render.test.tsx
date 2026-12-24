@@ -92,8 +92,7 @@ describe("ProjectMigrationCard first paint", () => {
  * `services` and `toggleService` are read — was never executed by a test at all. Pressing
  * Duplicate in the browser was the first thing to run it.
  *
- * `intent` is internal state with no prop, so it is driven the way a user does: find the
- * Duplicate pill's onClick in the rendered tree and call it, then re-render.
+ * Render the same fixed copy intent as the topology dialog.
  */
 describe("ProjectMigrationCard duplicate branch renders", () => {
   it("renders the service scope without throwing", () => {
@@ -108,7 +107,7 @@ describe("ProjectMigrationCard duplicate branch renders", () => {
             sourceServerId="srv_a"
             sourceServerName="Server 1"
             onStarted={() => {}}
-            initialIntent="copy"
+            fixedIntent="copy"
           />
         </ModalProvider>
       </I18nProvider>,
@@ -116,9 +115,9 @@ describe("ProjectMigrationCard duplicate branch renders", () => {
     const out = text(html);
     expect(out).toContain("What to duplicate");
     // The duplicate hint replaces the move hint, and the action verb changes with it.
-    expect(out).toContain("A second project is created");
-    expect(out).toContain("Duplicate");
-    expect(out).not.toContain("removed from the old server");
+    expect(out).toContain("Creates a separate project");
+    expect(out).toContain("Review copy");
+    expect(out).not.toContain("original containers stopped");
   });
 });
 
@@ -129,13 +128,12 @@ describe("ProjectMigrationCard move vs duplicate", () => {
     expect(out).toContain("Duplicate");
   });
 
-  it("defaults to Move, and says the old server is emptied", () => {
-    // The default must be the one the card is titled for. And the hint has to state what
-    // survives: "Move" alone does not tell an operator their old server gets cleared.
+  it("defaults to Move and distinguishes retiring containers from keeping source data", () => {
     const out = text(render());
-    expect(out).toContain("removed from the old server");
+    expect(out).toContain("keep the original containers stopped or remove them");
+    expect(out).toContain("original volumes stay on the old server");
     // The duplicate hint belongs to the other choice, so it must not be showing yet.
-    expect(out).not.toContain("A second project is created");
+    expect(out).not.toContain("Creates a separate project");
   });
 
   it("labels the action button for the default intent", () => {
@@ -185,9 +183,7 @@ describe("the confirm dialog", () => {
   });
 
   it("carries the weight of the action in the button VARIANT", () => {
-    // A move removes containers from the old server; a duplicate touches nothing that exists.
-    // Two different acts must not look identical, which is what the hand-rolled dialog got
-    // wrong by giving both the same primary button.
+    // Only Move changes the existing project’s placement.
     expect(confirm).toContain('variant: intent === "move" ? "danger" : "primary"');
   });
 

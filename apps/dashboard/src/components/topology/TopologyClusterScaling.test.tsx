@@ -28,6 +28,23 @@ vi.mock("@/lib/api/project-cluster", () => ({
 }));
 vi.mock("@/lib/api/compute-clusters", () => ({ computeClustersApi: { list: h.list } }));
 
+const swarm = {
+  id: "swarm",
+  name: "Production Swarm",
+  serverIds: ["manager"],
+  scaling: { provider: "swarm", status: "ready", verifiedAt: null },
+};
+const draft = (): ProjectCluster => ({
+  ...state(),
+  serverId: "manager",
+  clusterId: null,
+  config: null,
+  activeClusterId: null,
+  activeDeploymentId: null,
+  status: null,
+  internalHost: null,
+  requiresImageRepository: false,
+});
 const state = (): ProjectCluster => ({
   clusterId: "cluster",
   config: { replicas: 3, imageRepository: "ghcr.io/team/api" },
@@ -106,6 +123,84 @@ async function selectCluster(id: string) {
 }
 
 describe("topology cluster scaling", () => {
+  it("uses the current server's connected Swarm only after an explicit choice and review", async () => {
+    h.get.mockResolvedValue({ ...draft(), targetRestrictions: { k3s: "Unsupported services" } });
+    h.list.mockResolvedValue([
+      { ...swarm, id: "other", name: "Other Swarm", serverIds: ["elsewhere"] },
+      { id: "k3s", name: "Kubernetes", serverIds: ["manager"], scaling: { provider: "k3s", status: "ready" } },
+      swarm,
+    ]);
+    h.set.mockResolvedValue({ ...draft(), clusterId: "swarm", config: { replicas: 2 } });
+    await render("server");
+    expect(button("Use Other Swarm")).toBeUndefined();
+    expect(host.textContent).toContain("single-node Swarm");
+    expect(host.querySelector('input[type="number"]')).toBeNull();
+    await act(async () => button("Use Production Swarm").click());
+    expect(host.textContent).toContain("each stateless service");
+    expect(host.textContent).not.toContain("All instances share one server");
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>('[aria-label="Increase instances"]')!.click(),
+    );
+    expect(button("Review deployment").disabled).toBe(true);
+    expect(h.set).not.toHaveBeenCalled();
+    expect(h.scale).not.toHaveBeenCalled();
+    expect(h.deploy).not.toHaveBeenCalled();
+    await act(async () => host.querySelector<HTMLButtonElement>('[role="checkbox"]')!.click());
+    await act(async () => button("Review deployment").click());
+    expect(h.set).toHaveBeenCalledOnce();
+    expect(h.set).toHaveBeenCalledWith("project", {
+      clusterId: "swarm",
+      config: { replicas: 2 },
+      expectedUpdatedAt: draft().updatedAt,
+      acknowledgePlacement: true,
+    });
+    expect(h.deploy).toHaveBeenCalledOnce();
+    expect(h.scale).not.toHaveBeenCalled();
+  });
+
+  it("links to the current server for setup and does not select another manager", async () => {
+    h.get.mockResolvedValue({ ...draft(), serverId: "server/a" });
+    h.list.mockResolvedValue([swarm]);
+    await render("server");
+    expect(host.querySelector('a[href="/servers/server%2Fa"]')).toBeTruthy();
+    expect(button("Use Production Swarm")).toBeUndefined();
+    expect(h.set).not.toHaveBeenCalled();
+    expect(h.scale).not.toHaveBeenCalled();
+    expect(h.deploy).not.toHaveBeenCalled();
+  });
+
+  it("hides Swarm when migration is required while preserving eligible Kubernetes targets", async () => {
+    h.get.mockResolvedValue({ ...draft(), targetRestrictions: { swarm: "Migrate existing data." } });
+    h.list.mockResolvedValue([
+      swarm,
+      { id: "k3s", name: "Kubernetes", serverIds: ["a"], scaling: { provider: "k3s", status: "ready" } },
+    ]);
+    await render("server");
+    expect(host.textContent).toContain("Migrate existing data.");
+    expect(button("Use Production Swarm")).toBeUndefined();
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Project cluster"]')!.click());
+    const options = [...document.querySelectorAll('[role="option"]')].map((el) => el.textContent);
+    expect(options.join(" ")).not.toContain("Production Swarm");
+    expect(options.join(" ")).toContain("Kubernetes");
+    expect(h.set).not.toHaveBeenCalled();
+  });
+
+  it("scales a current Swarm release through the existing guarded cluster operation", async () => {
+    h.get.mockResolvedValue({ ...state(), clusterId: "swarm", activeClusterId: "swarm", activeReplicas: 3 });
+    h.list.mockResolvedValue([swarm]);
+    h.scale.mockResolvedValue({ deploymentId: "next" });
+    await render();
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Decrease instances"]')!.click());
+    await act(async () => button("Review scaling").click());
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain("3 → 2 instances");
+    await act(async () => [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(element => element.textContent?.trim() === "Apply scaling")!.click());
+    expect(h.scale).toHaveBeenCalledWith("project", {
+      replicas: 2, expectedDeploymentId: "release", expectedUpdatedAt: state().updatedAt,
+    });
+    expect(h.set).not.toHaveBeenCalled();
+    expect(h.push).toHaveBeenCalledWith("/build/next");
+  });
+
   it("does not offer scaling just because a Compose stack has multiple services", async () => {
     h.get.mockResolvedValue({ ...state(), activeReplicas: 3, status: { ...state().status, desired: 7, ready: 7 } });
     await render();
@@ -196,9 +291,16 @@ describe("topology cluster scaling", () => {
       true,
     );
   });
-  it("keeps self-hosted scaling out of Cloud projects", async () => {
-    await render("cloud");
+  it.each(["cloud", "aws", "cloudflare"])("keeps cluster scaling out of managed %s targets", async (target) => {
+    await render(target);
     expect(h.get).not.toHaveBeenCalled();
+    expect(host.textContent).toBe("");
+  });
+  it("keeps server controls out of a hosted account with no eligible servers", async () => {
+    h.selfHosted = false;
+    await render("server");
+    expect(h.get).not.toHaveBeenCalled();
+    expect(h.list).not.toHaveBeenCalled();
     expect(host.textContent).toBe("");
   });
   it.each([
