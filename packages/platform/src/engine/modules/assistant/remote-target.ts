@@ -1,7 +1,7 @@
 import { createHash, randomBytes, randomInt, randomUUID } from "node:crypto";
 import { basename, dirname, posix } from "node:path";
 import { Mindwire, SDK_VERSION, type TargetHandle } from "mindwire";
-import { sq, type CommandExecutor } from "@repo/adapters";
+import { probePortListeningOnce, sq, type CommandExecutor } from "@repo/adapters";
 import type { AssistantConnectionRow } from "@repo/db";
 import type { AssistantProvider } from "@repo/contracts";
 import { AppError } from "@repo/core";
@@ -39,6 +39,28 @@ async function writeAtomic(executor: CommandExecutor, path: string, value: strin
   await executor.writeFile(temporary, value, { mode });
   if (executor.rename) await executor.rename(temporary, path);
   else await executor.exec(`mv -f -- ${sq(temporary)} ${sq(path)}`);
+}
+
+/** Only a failed bind by this launch permits another daemon. Keep the log
+ * on the host and read a bounded tail only once the child has exited. */
+async function portConflict(
+  executor: CommandExecutor,
+  pid: string,
+  port: number,
+  log: string,
+  deadline: number,
+): Promise<boolean> {
+  const remaining = deadline - Date.now();
+  if (remaining <= 0 || !/^[1-9][0-9]*$/.test(pid)) return false;
+  const message = sq(`:${port}: bind: address already in use`);
+  const result = await executor.exec(
+    `if ! kill -0 ${pid} 2>/dev/null && tail -c 4096 < ${sq(log)} | grep -Fq ${message}; then printf busy; fi`,
+    { timeout: Math.min(remaining, 2000) },
+  ).catch(() => {
+    /* diagnostics-ignore: An inconclusive check must keep waiting for the original daemon. */
+    return "";
+  });
+  return result.trim() === "busy";
 }
 
 /** Customer-host transport only. Provisioning uses the same owned execution boundary as deployments. */
@@ -320,9 +342,13 @@ export async function createRemoteAssistantClient(
           { mutation: true, scope: "assistant" },
         );
         const startupDeadline = Date.now() + 30_000;
-        for (;;) {
+        const log = `${root}/service.log`;
+        for (let attempt = 0; attempt < 3 && Date.now() < startupDeadline; attempt++) {
+          const port = randomInt(20000, 60000);
+          if (await probePortListeningOnce(access.executor, port)) continue;
+          if (Date.now() >= startupDeadline) break;
           const next: Installed = {
-            port: randomInt(20000, 60000),
+            port,
             token: randomBytes(32).toString("hex"),
             version: SDK_VERSION,
             policy,
@@ -350,9 +376,9 @@ export async function createRemoteAssistantClient(
           // Keep the private endpoint recoverable if startup or its response is delayed.
           // A retry can authenticate and reuse this daemon instead of losing its identity.
           await writeAtomic(access.executor, `${root}/service.json`, JSON.stringify(next), 0o600);
-          await access.run((executor) =>
+          const pid = await access.run((executor) =>
             executor.exec(
-              `umask 077; nohup ${sq(`${root}/launch`)} > ${sq(`${root}/service.log`)} 2>&1 < /dev/null &`,
+              `umask 077; nohup ${sq(`${root}/launch`)} > ${sq(log)} 2>&1 < /dev/null & printf '%s' "$!"`,
             ),
           );
           const connected = await transport(next);
@@ -365,22 +391,15 @@ export async function createRemoteAssistantClient(
               if ((await check.health()).version === SDK_VERSION) return connected;
             } catch {
               /* diagnostics-ignore: Readiness is polled during startup; the bounded deadline reports failure. */
-              /* Startup only. */
             }
-            // A service or an outgoing connection may already use the port. Try a new one.
-            const log = await access.executor.readFile(`${root}/service.log`).catch(() => {
-              /* diagnostics-ignore: The log does not exist until the daemon has been launched. */
-              return "";
-            });
-            if (log.includes(`:${next.port}: bind: address already in use`)) break;
+            if (await portConflict(access.executor, pid.trim(), port, log, startupDeadline)) break;
             await new Promise((resolve) => setTimeout(resolve, 250));
           }
           await connected.stop();
-          if (Date.now() >= startupDeadline)
-            throw fail(
-              "Mindwire could not start on the selected server. Check that host's available memory and loopback networking.",
-            );
         }
+        throw fail(
+          "Mindwire could not start on the selected server. Check that host's available memory and loopback networking.",
+        );
       });
     }
     const mindwire = new Mindwire({

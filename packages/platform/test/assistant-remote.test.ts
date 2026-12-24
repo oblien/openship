@@ -385,14 +385,21 @@ describe.skipIf(process.env.OPENSHIP_ASSISTANT_E2E !== "1")(
       const row = connection("taken-port");
       rows.push(row);
       const other = createServer((socket) => socket.destroy());
+      const reads = vi.spyOn(host.executor!, "readFile");
+      let takenPort: number | undefined;
       const write = host.executor!.writeFile;
       const writes = vi.spyOn(host.executor!, "writeFile").mockImplementation(async (...args) => {
         const port = /ADDR=127\.0\.0\.1:(\d+)/.exec(String(args[1]))?.[1];
-        if (port && !other.listening)
-          await new Promise<void>((resolve) => {
-            other.once("error", () => resolve()); // Already taken by something else.
+        if (port && takenPort === undefined) {
+          // Race the first launch after its preflight check.
+          takenPort = Number(port);
+          await new Promise<void>((resolve, reject) => {
+            other.once("error", (error: NodeJS.ErrnoException) =>
+              error.code === "EADDRINUSE" ? resolve() : reject(error),
+            );
             other.listen(Number(port), "127.0.0.1", resolve);
           });
+        }
         await write(...args);
       });
       try {
@@ -404,10 +411,13 @@ describe.skipIf(process.env.OPENSHIP_ASSISTANT_E2E !== "1")(
           "service.json",
         );
         const { port } = JSON.parse(await readFile(path, "utf8"));
-        expect(port).not.toBe((other.address() as { port: number }).port);
+        expect(takenPort).toBeDefined();
+        expect(port).not.toBe(takenPort);
+        expect(reads.mock.calls.some(([file]) => file.endsWith("/service.log"))).toBe(false);
       } finally {
+        reads.mockRestore();
         writes.mockRestore();
-        other.close();
+        if (other.listening) other.close();
       }
     }, 120000);
 
