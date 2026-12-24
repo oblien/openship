@@ -16,6 +16,7 @@ import {
   DEFAULT_GIT_PROVIDER,
   STACK_IDS,
   MAX_IMAGE_URL_LENGTH,
+  RELEASE_VERSION_PATTERN,
   RUNTIME_VERSION_PATTERN,
   RUNTIME_VERSION_MAX_LENGTH,
   ALL_PACKAGE_MANAGERS,
@@ -380,7 +381,7 @@ export const ReleaseSourceSchema = Type.Object({
   sha256: Type.Optional(Type.String({ maxLength: 128 })),
   versionUrl: Type.Optional(Type.String({ maxLength: 2000 })),
   channel: Type.Optional(Type.String({ maxLength: 64 })),
-  pinnedVersion: Type.Optional(Type.String({ maxLength: 64 })),
+  pinnedVersion: Type.Optional(Type.String({ maxLength: 64, pattern: RELEASE_VERSION_PATTERN.source })),
   trackReleases: Type.Optional(Type.Boolean()),
 });
 

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -59,6 +59,30 @@ const github: ReleaseSource = {
   repo: "oblien/openship",
   assetTemplate: "openship-{tag}-{os}-{arch}.tar.gz",
 };
+
+describe("release cache boundaries", () => {
+  it.each(["feature/release", "release\\windows", "v1..2", ".", "1.0.0 "])(
+    "refuses invalid cache versions before any download (%s)",
+    async (version) => {
+      const spec = { name: "app", version, source: github, dataDir: root };
+      await expect(resolveReleaseDist(spec)).rejects.toThrow(/release version/);
+      expect(resolveReleaseDistOrNull(spec)).toBeNull();
+      expect(fetchMock).not.toHaveBeenCalled();
+    },
+  );
+
+  it("rejects linked cache roots and linked version directories", async () => {
+    const spec = { name: "app", version: "1.2.3", source: github, dataDir: root };
+    mkdirSync(join(root, "app-dist"));
+    symlinkSync(root, join(root, "app-dist", "v1.2.3"), "junction");
+    symlinkSync(root, join(root, "linked-dist"), "junction");
+    for (const name of ["app", "linked"]) {
+      await expect(resolveReleaseDist({ ...spec, name })).rejects.toThrow(/release cache/);
+      expect(resolveReleaseDistOrNull({ ...spec, name })).toBeNull();
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
 
 describe("resolveReleaseDist — slot order", () => {
   it("slot 1: env override (+ subdir) wins when it exists", async () => {

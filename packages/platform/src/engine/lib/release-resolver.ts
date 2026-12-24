@@ -17,11 +17,11 @@
 
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { existsSync } from "node:fs";
-import { homedir } from "node:os";
+import { releaseCacheDir, releaseCacheEntry } from "./release-cache";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { GithubReleasePayload, ReleaseSource } from "@repo/core";
-import { releaseArtifactKind, renderAssetName, validateReleaseRepository } from "@repo/core";
+import { RELEASE_VERSION_PATTERN, ValidationError, releaseArtifactKind, renderAssetName, validateReleaseRepository } from "@repo/core";
 import type { ExecutionContext } from "../../context";
 import { APP_VERSION } from "./app-version";
 import { fetchAndExtractRelease } from "./release-download";
@@ -71,10 +71,6 @@ export function readApiVersion(): string {
   return APP_VERSION;
 }
 
-function computeDataDir(): string {
-  return process.env.OPENSHIP_DATA_DIR ?? join(homedir(), ".openship");
-}
-
 export class ReleaseDistMissingError extends Error {
   readonly code = "RELEASE_DIST_MISSING" as const;
   constructor(
@@ -117,6 +113,7 @@ export interface ReleaseDistResult {
 /** Resolve (and download on miss) the prebuilt dist directory for a release source. */
 export async function resolveReleaseDist(spec: ReleaseDistSpec): Promise<ReleaseDistResult> {
   const version = spec.version.replace(/^v/i, "");
+  if (!RELEASE_VERSION_PATTERN.test(version)) throw new ValidationError("Invalid release version.");
   const tag = `v${version}`;
 
   // Slot 1: env override.
@@ -135,9 +132,9 @@ export async function resolveReleaseDist(spec: ReleaseDistSpec): Promise<Release
   }
 
   // Slot 3: cache; download on miss.
-  const cacheDir = join(spec.dataDir ?? computeDataDir(), `${spec.name}-dist`);
-  const cachedTarget = join(cacheDir, tag);
-  if (existsSync(cachedTarget)) return { dir: cachedTarget, version, origin: "cache-hit" };
+  const cacheDir = releaseCacheDir(spec.name, spec.dataDir);
+  const { target: cachedTarget, exists } = releaseCacheEntry(cacheDir, tag);
+  if (exists) return { dir: cachedTarget, version, origin: "cache-hit" };
 
   const src = spec.source;
   try {
@@ -179,8 +176,13 @@ export function resolveReleaseDistOrNull(spec: ReleaseDistSpec): string | null {
     }
   }
   if (spec.repoLocalPath && existsSync(spec.repoLocalPath)) return spec.repoLocalPath;
-  const cached = join(spec.dataDir ?? computeDataDir(), `${spec.name}-dist`, `v${version}`);
-  return existsSync(cached) ? cached : null;
+  if (!RELEASE_VERSION_PATTERN.test(version)) return null;
+  try {
+    const entry = releaseCacheEntry(releaseCacheDir(spec.name, spec.dataDir), `v${version}`);
+    return entry.exists ? entry.target : null;
+  } catch {
+    return null;
+  }
 }
 
 function subst(s: string, version: string, tag: string): string {
