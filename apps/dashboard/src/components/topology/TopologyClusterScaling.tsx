@@ -50,14 +50,14 @@ type Props = {
 };
 
 export function TopologyClusterScaling(props: Props) {
+  if (props.project.deployTarget === "cloud" || isProviderManagedRelease(props.project)) return null;
+  return <EligibleClusterScaling {...props} />;
+}
+
+function EligibleClusterScaling(props: Props) {
   const { eligible, isEligible } = useClusterAccess();
   const scope = useResourceScope();
-  if (
-    !eligible ||
-    props.project.deployTarget === "cloud" ||
-    isProviderManagedRelease(props.project)
-  )
-    return null;
+  if (!eligible) return null;
   if (
     clusterWorkloadNeedsOperator(props.project.framework) ||
     clusterWorkloadNeedsOperator(props.project.appTemplateId)
@@ -145,7 +145,10 @@ function ClusterScaling({
   const restrictions = view?.targetRestrictions;
   const targets = clusters.filter(
     (cluster) =>
-      cluster.id === view?.clusterId || !restrictions?.[cluster.scaling?.provider ?? "k3s"],
+      cluster.id === view?.clusterId ||
+      (!restrictions?.[cluster.scaling?.provider ?? "k3s"] &&
+        (!view?.canMigrateToSwarm || cluster.scaling?.provider !== "swarm" ||
+          (cluster.serverIds.length === 1 && cluster.serverIds[0] === view.serverId))),
   );
   const selected = targets.find((cluster) => cluster.id === clusterId);
   const selectedState = clusterScalingState(selected);
@@ -173,8 +176,8 @@ function ClusterScaling({
     view.activeClusterId === view.clusterId;
   // A failed admission may have saved the desired count without starting a release.
   const activeReplicas = view?.activeReplicas ?? view?.status?.desired;
-  const needsInstanceRelease =
-    onlyInstancesChanged &&
+  const migrating = !!view?.canMigrateToSwarm && isSwarm && !view.clusterId;
+  const needsInstanceRelease = migrating || onlyInstancesChanged &&
     (count !== view?.config?.replicas ||
       (activeReplicas !== undefined && activeReplicas > 0 && activeReplicas !== count));
   const blocked =
@@ -219,6 +222,10 @@ function ClusterScaling({
       serverId: next.clusterId ? null : serverId,
     });
   };
+  const staleReview = !review || review.to !== count ||
+    review.deploymentId !== view?.activeDeploymentId || review.updatedAt !== view?.updatedAt ||
+    review.migration?.clusterId !== (migrating ? clusterId : undefined) ||
+    review.migration?.imageRepository !== (migrating && repository.trim() || undefined);
   const apply = async () => {
     if (!view || pending.current || blocked) return;
     pending.current = true;
@@ -227,17 +234,15 @@ function ClusterScaling({
     let navigating = false;
     try {
       if (needsInstanceRelease) {
-        if (
-          !review ||
-          review.to !== count ||
-          review.deploymentId !== view.activeDeploymentId ||
-          review.updatedAt !== view.updatedAt
-        )
+        if (staleReview)
           throw new Error("Scaling settings changed. Review the current settings again.");
         const result = await projectClusterApi.scale(project.id, {
           replicas: review.to,
           expectedDeploymentId: review.deploymentId,
           expectedUpdatedAt: review.updatedAt,
+          ...(review.migration && {
+            migration: { ...review.migration, stateless: true as const, acknowledgeDowntime: true as const },
+          }),
         });
         router.push(`/build/${result.deploymentId}`);
         navigating = true;
@@ -554,9 +559,10 @@ function ClusterScaling({
                       />
                     </label>
                     <p className="leading-relaxed text-muted-foreground">
-                      OpenShip builds your application once and publishes it here so every server
-                      can run the same release. Private repositories use your saved registry
-                      credentials.
+                      {migrating
+                        ? "OpenShip publishes the running image here so Swarm can start each instance from the same release."
+                        : "OpenShip builds your application once and publishes it here so every server can run the same release."}{" "}
+                      Private repositories use your saved registry credentials.
                     </p>
                   </div>
                 </details>
@@ -570,7 +576,9 @@ function ClusterScaling({
                     disabled={busy || disabled || loading}
                   />
                   <span>
-                    {isSwarm
+                    {migrating
+                      ? "This app is stateless. Instances can run together and all important data is stored outside the container."
+                      : isSwarm
                       ? "Stateless services can run across nodes. Services with named volumes stay on the connected manager with one instance."
                       : "Each instance can run independently. Important data is stored outside the application instance."}
                   </span>
@@ -587,6 +595,7 @@ function ClusterScaling({
                 onClick={() => {
                   if (needsInstanceRelease && view.activeDeploymentId)
                     setReview({
+                      ...(migrating && { migration: { clusterId, imageRepository: repository.trim() || undefined } }),
                       from: activeReplicas ?? view.config?.replicas ?? 1,
                       to: count,
                       deploymentId: view.activeDeploymentId,
@@ -596,7 +605,7 @@ function ClusterScaling({
                 }}
               >
                 {busy && <UiIcon name="spinner" className="size-4 animate-spin" />}
-                {needsInstanceRelease
+                {migrating ? "Review migration" : needsInstanceRelease
                   ? text.review
                   : clusterId || !settingsChanged
                     ? "Review deployment"
@@ -611,15 +620,18 @@ function ClusterScaling({
               )}
               {needsInstanceRelease && (
                 <p className="text-xs leading-relaxed text-muted-foreground">
-                  Uses the current release. Review before applying; progress opens when scaling
-                  starts.
+                  {migrating
+                    ? "Keep this project and its domains. OpenShip checks the running container for local storage before switching."
+                    : "Uses the current release. Review before applying. Progress opens when scaling starts."}
                 </p>
               )}
             </div>
           )}
           {!!clusterId && ready && (
             <p className="text-xs leading-relaxed text-muted-foreground">
-              {isSwarm
+              {migrating
+                ? "Keep enough capacity for both releases during the move. Traffic may be interrupted."
+                : isSwarm
                 ? "Swarm stops the previous release before starting the new one. Expect a brief interruption."
                 : "Keep capacity for the current and new instances during deployment."}
             </p>
@@ -692,11 +704,7 @@ function ClusterScaling({
           resources={resources}
           busy={busy}
           disabled={blocked}
-          stale={
-            review.to !== count ||
-            review.updatedAt !== view?.updatedAt ||
-            review.deploymentId !== view?.activeDeploymentId
-          }
+          stale={staleReview}
           onClose={() => setReview(null)}
           onApply={() => void apply()}
         />
