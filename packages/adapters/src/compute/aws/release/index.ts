@@ -1,5 +1,5 @@
 import { CloudFormationClient } from "@aws-sdk/client-cloudformation";
-import { AppError } from "@repo/core";
+import { AppError, AWS_LAMBDA_CONNECTOR_ARN } from "@repo/core";
 import { classifyError, diagnosticError } from "@repo/core/diagnostics";
 import { CodeBuildClient } from "@aws-sdk/client-codebuild";
 import { LambdaWebClient } from "@aws-sdk/client-lambda-web";
@@ -28,7 +28,7 @@ export function awsManagedReleases(options: AwsAccountOptions, egress?: { projec
     const { config, account } = awsAccountAccess(options, signal);
     const connector = instructions.kind === "node" && egress?.projectId === projectId ? egress.arn : undefined;
     if (connector !== undefined) {
-      const match = /^arn:aws:lambda:([a-z0-9-]+):(\d{12}):network-connector:[a-zA-Z0-9_-]+:[1-9]\d*$/.exec(connector);
+      const match = AWS_LAMBDA_CONNECTOR_ARN.exec(connector);
       if (!match || match[1] !== options.region || match[2] !== account) {
         throw new AppError("Use a versioned Lambda network connector from the deployment account and region.", 400, "COMPUTE_AWS_INPUT");
       }
