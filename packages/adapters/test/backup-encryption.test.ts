@@ -1,12 +1,12 @@
 import { execFileSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { mkdtemp, readFile, rm, truncate, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough, Readable } from "node:stream";
 import { buffer } from "node:stream/consumers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { BACKUP_CHUNK_BYTES, incrementalBackupStorage } from "@repo/core";
+import { BACKUP_CHUNK_BYTES, backupArtifactObjects, incrementalBackupStorage } from "@repo/core";
 import {
   artifactKey,
   openBackupArtifact,
@@ -97,6 +97,10 @@ describe("encrypted backups", () => {
       const body = randomBytes(size);
       const destination = store();
       const written = await destination.put(key, Readable.from([body]), { size });
+      // Restore and transfer counters use payload bytes. Storage usage counts bytes on disk.
+      expect(backupArtifactObjects({ key, sizeBytes: size }).get(key)).toBe(
+        (await stat(join(root, key))).size,
+      );
       expect(written.bytesWritten).toBe(size);
       expect((await destination.head(key))?.sizeBytes).toBe(size);
       expect((await buffer(await destination.get(key))).equals(body)).toBe(true);
@@ -137,6 +141,11 @@ describe("encrypted backups", () => {
     const plain = await capture("run-1", false, []);
     const first = await capture("run-2", true, [plain]);
     const second = await capture("run-3", true, [first]);
+    for (const run of [plain, first, second]) {
+      for (const [key, bytes] of backupArtifactObjects(run)) {
+        expect(bytes).toBe((await stat(join(root, key))).size);
+      }
+    }
     const keys = (run: RecordedBackupArtifact) =>
       incrementalBackupStorage(run)!.chunks.map((chunk) => chunk.key);
     expect(

@@ -7,12 +7,12 @@ import {
   BACKUP_CHUNK_BYTES,
   MAX_BACKUP_CHUNKS,
   incrementalBackupStorage,
+  isEncryptedBackupObject,
   type BackupChunk,
   type IncrementalBackupStorage,
   type StoredBackupArtifact,
 } from "@repo/core";
 import type { Artifact, BackupDestination, BackupUploadSession, HeadInfo } from "../types";
-import { ENCRYPTED_SUFFIX } from "./encryption";
 import { artifactKey, type KeyParts } from "./key-builder";
 
 const compress = promisify(gzip);
@@ -132,7 +132,7 @@ async function uploadIncrementalBlocks(
   for (const old of previous) {
     for (const chunk of incrementalBackupStorage(old)?.chunks ?? [])
       // Turning encryption on must not leave a new snapshot pointing at readable blocks.
-      if (chunk.key.endsWith(ENCRYPTED_SUFFIX) === !!baseKey.encrypted)
+      if (isEncryptedBackupObject(chunk.key) === !!baseKey.encrypted)
         reusable.set(chunk.contentSha256, chunk);
   }
   const verified = new Map<string, BackupChunk>();

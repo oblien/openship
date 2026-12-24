@@ -43,7 +43,7 @@
  * traversal is defended by the strict regex in the destination validator.
  */
 
-import { ENCRYPTED_SUFFIX } from "./encryption";
+import { ENCRYPTED_BACKUP_FORMAT } from "@repo/core";
 
 export interface KeyParts {
   projectSlug: string;
@@ -91,7 +91,7 @@ export function runPrefix(parts: KeyParts): string {
 }
 
 export function artifactKey(parts: KeyParts, artifactName: string): string {
-  return joinKey([runPrefix(parts), artifactName]) + (parts.encrypted ? ENCRYPTED_SUFFIX : "");
+  return joinKey([runPrefix(parts), artifactName]) + (parts.encrypted ? ENCRYPTED_BACKUP_FORMAT.suffix : "");
 }
 
 export function manifestKey(parts: KeyParts): string {

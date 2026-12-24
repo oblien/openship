@@ -1,25 +1,22 @@
 import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from "node:crypto";
 import { PassThrough, pipeline, Readable } from "node:stream";
 import { buffer } from "node:stream/consumers";
+import { ENCRYPTED_BACKUP_FORMAT, encryptedBackupSize, isEncryptedBackupObject } from "@repo/core";
 import { backupEncryptionKey } from "./credentials";
 import type { BackupDestination, HeadInfo } from "../types";
 
 export const BACKUP_ENCRYPTION = "aes-256-gcm";
-export const ENCRYPTED_SUFFIX = ".openship-enc";
-const isEncrypted = (key: string) => key.endsWith(ENCRYPTED_SUFFIX);
 
-// Tink AES256_GCM_HKDF_1MB, RAW prefix. Each segment is authenticated before
-// releasing plaintext. The last-segment bit authenticates the end of the stream.
+// Each segment is authenticated before releasing plaintext. The last-segment bit
+// authenticates the end of the stream.
 // https://developers.google.com/tink/streaming-aead/aes_gcm_hkdf_streaming
-const SEGMENT = 1024 * 1024;
-const TAG = 16;
-const SALT = 32;
-const HEADER = 1 + SALT + 7;
-const storedSize = (size: number) =>
-  size + HEADER + TAG * Math.ceil((size + HEADER) / (SEGMENT - TAG));
+const {
+  segmentBytes: SEGMENT, tagBytes: TAG, saltBytes: SALT, headerBytes: HEADER,
+} = ENCRYPTED_BACKUP_FORMAT;
+
 function plaintextSize(size: number) {
   const result = size - HEADER - TAG * Math.ceil(size / SEGMENT);
-  return Number.isSafeInteger(result) && result >= 0 && storedSize(result) === size ? result : null;
+  return Number.isSafeInteger(result) && result >= 0 && encryptedBackupSize(result) === size ? result : null;
 }
 
 function segmentCodec(header: Buffer, organizationId: string, key: string) {
@@ -124,7 +121,7 @@ function encryptedPut(
   organizationId: string,
 ): BackupDestination["put"] {
   return async (key, body, opts) => {
-    if (!isEncrypted(key)) return put(key, body, opts);
+    if (!isEncryptedBackupObject(key)) return put(key, body, opts);
     const stored = pipeline(
       body,
       (source) => segments(source, organizationId, key, true),
@@ -134,7 +131,7 @@ function encryptedPut(
     try {
       const { bytesWritten } = await put(key, stored, {
         contentType: opts.contentType,
-        size: opts.size === undefined ? undefined : storedSize(opts.size),
+        size: opts.size === undefined ? undefined : encryptedBackupSize(opts.size),
       });
       const size = plaintextSize(bytesWritten);
       if (size === null) throw new Error("Encrypted backup is truncated");
@@ -146,7 +143,7 @@ function encryptedPut(
 }
 
 function plainHead(key: string, head: HeadInfo | null) {
-  if (!head || !isEncrypted(key)) return head;
+  if (!head || !isEncryptedBackupObject(key)) return head;
   const sizeBytes = plaintextSize(head.sizeBytes);
   // A malformed previous block must never prevent a fresh capture.
   return sizeBytes === null ? null : { ...head, sizeBytes };
@@ -161,7 +158,7 @@ export function withEncryption(
   return Object.assign(outer, {
     put: encryptedPut(inner.put.bind(inner), organizationId),
     get: async (key, options) => {
-      if (!isEncrypted(key)) return inner.get(key, options);
+      if (!isEncryptedBackupObject(key)) return inner.get(key, options);
       if (options?.range) throw new Error("Encrypted backups do not support ranged reads");
       return openEncryptedBackup(await inner.get(key), organizationId, key);
     },
@@ -174,8 +171,8 @@ export function withEncryption(
             put: encryptedPut(session.put, organizationId),
             head: async (key) => plainHead(key, await session.head(key)),
             readBlock: async (key, size) => {
-              if (!isEncrypted(key)) return session.readBlock(key, size);
-              const stored = await session.readBlock(key, storedSize(size));
+              if (!isEncryptedBackupObject(key)) return session.readBlock(key, size);
+              const stored = await session.readBlock(key, encryptedBackupSize(size));
               return buffer(
                 await openEncryptedBackup(Readable.from([stored]), organizationId, key),
               );
