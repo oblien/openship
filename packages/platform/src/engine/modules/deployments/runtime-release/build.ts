@@ -8,7 +8,6 @@ import {
   CloudDockerRuntime,
   BuildLogger,
   DockerRuntime,
-  SwarmRuntime,
 } from "@repo/adapters";
 import type { DeployRouting } from "../build-execution-plan";
 import { recordBuildPhase, beginBuildTiming, completeBuildTiming, type LifecycleContext } from "../deployment-lifecycle";
@@ -64,6 +63,11 @@ async function reuseRetainedArtifact(opts: {
     return null;
   };
 
+  if (snapshot.dockerMigration) {
+    const { reuseSwarmImage } = await import("./swarm-migration");
+    return reuse(await reuseSwarmImage(snapshot.dockerMigration, opts));
+  }
+
   const staticDir = pinnedStaticDir(snapshot);
   if (staticDir) {
     // A pin we cannot VERIFY is a pin we don't trust: rebuild rather than fail the
@@ -75,14 +79,6 @@ async function reuseRetainedArtifact(opts: {
   }
 
   const refreshFrom = refreshAppDeploymentId(snapshot);
-  if (snapshot.dockerMigration) {
-    const image = pinnedAppImage(snapshot);
-    if (!(runtime instanceof SwarmRuntime) || !image || refreshFrom !== snapshot.dockerMigration.deploymentId)
-      throw new Error("The reviewed Docker release cannot be transferred to this Swarm.");
-    const digest = await runtime.migrateDockerImage(snapshot.dockerMigration, image, buildSessionId, logger);
-    snapshot.handoverAppImage = digest;
-    return reuse(digest);
-  }
   if (runtime.supports("clusterStatus") && (refreshFrom || pinnedAppImage(snapshot))) {
     const image = pinnedAppImage(snapshot);
     if (!image || !/@sha256:[a-f0-9]{64}$/.test(image)) {

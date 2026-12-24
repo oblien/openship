@@ -79,6 +79,7 @@ import { assertRestoreSource } from "./rollback/restore-plan";
 import { composeCouldHaveChanged } from "./compose/path";
 import { freezeResolvedServicePipeline } from "./compose/project-services";
 import { snapshotNeedsGitSource, snapshotNeedsProjectSource, withoutPinnedArtifacts, strictRefreshImages } from "./pinned-artifacts";
+import { migrationDestination, prepareMigrationRefresh, type DockerMigration } from "./swarm-migration-policy";
 import { deploymentWorkload, projectToClass, snapshotToClass } from "./deployment-class";
 import { needsRunningApplication } from "./build-execution-plan";
 import {
@@ -259,17 +260,6 @@ export interface HostingDomainSetup {
   /** The first successful hostname in this batch already became primary. */
   preservePrimary?: boolean;
   lease?: { owner: string; until: number };
-}
-
-/** Server-side admission for moving the reviewed Docker release to Swarm. */
-export interface DockerMigration {
-  serverId: string;
-  deploymentId: string;
-  containerId: string;
-  expectedUpdatedAt: string;
-  clusterId: string;
-  runtimeId: string;
-  config: import("@repo/core").ClusterWorkloadConfig;
 }
 
 /** Config snapshot stored in deployment.meta - self-contained build+deploy config. */
@@ -1275,7 +1265,9 @@ export async function resolveSnapshotTarget(
     await assertProjectRoutingTarget(project, managed);
     return { deployTarget: managed };
   }
-  const activeMeta = project.activeDeploymentId
+  // A bound cluster resolves its runtime and configuration from the cluster
+  // record. Historical server metadata only applies to non-cluster targets.
+  const activeMeta = project.activeDeploymentId && !project.clusterId
     ? ((await findActiveDeployment(project).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/deployments/build.service"); return null; }))
         ?.meta as DeploymentConfigSnapshot | null)
     : null;
@@ -3235,10 +3227,7 @@ export async function triggerDeployment(
 async function triggerDeploymentNow(
   ctx: RequestContext, project: Project, data: DeploymentTriggerInput, migration?: DockerMigration,
 ) {
-  if (migration && (!data.refresh || data.reuseSnapshot || project.clusterId || project.workspaceId ||
-      project.serverId !== migration.serverId || project.activeDeploymentId !== migration.deploymentId ||
-      project.updatedAt.toISOString() !== migration.expectedUpdatedAt))
-    throw new AppError("The reviewed Docker project changed. Reload before moving it.", 409, "CLUSTER_WORKLOAD_CONFLICT");
+  const destination = migration ? migrationDestination(project, migration, data) : project;
   await assertProjectSourceAccess(ctx, project, data.reuseSnapshot?.meta);
   if (data.updateRevision && data.refresh) {
     throw new AppError("A scoped update cannot be combined with a configuration refresh.", 400);
@@ -3423,15 +3412,12 @@ async function triggerDeploymentNow(
   // retains serverId for connected and managed hosts while discarding stale
   // identities on direct Cloud targets. Reuse/rollback carries its frozen target.
   if (!reuse) {
-    // Resolve the proposed destination without changing the live project.
     const resolvedTarget = await resolveSnapshotTarget(
-      migration ? { ...project, serverId: null, clusterId: migration.clusterId, clusterConfig: migration.config } : project,
+      destination,
       data.serverId ? { deployTarget: "server", serverId: data.serverId } : undefined,
     );
     Object.assign(snapshot, resolvedTarget);
     if (migration) {
-      if (resolvedTarget.clusterRuntimeId !== migration.runtimeId)
-        throw new AppError("The reviewed Swarm manager changed.", 409, "CLUSTER_RUNTIME_CHANGED");
       snapshot.dockerMigration = migration;
       snapshot.buildStrategy = "server";
     }
@@ -3507,12 +3493,7 @@ async function triggerDeploymentNow(
     }
 
     if (migration) {
-      if (useServicePipeline || serviceMode.primaryApp || refreshActive.id !== migration.deploymentId ||
-          refreshActive.containerId !== migration.containerId || !refreshActive.imageRef ||
-          snapshotToClass(snapshot).workload !== "web" || snapshot.volumes?.length || snapshot.roles?.length)
-        throw new AppError("The reviewed Docker release changed.", 409, "CLUSTER_WORKLOAD_CONFLICT");
-      const activeMeta = refreshActive.meta as DeploymentConfigSnapshot;
-      if (activeMeta.releaseImageRef) snapshot.releaseImageRef = refreshActive.imageRef;
+      prepareMigrationRefresh(snapshot, migration, project.id, refreshActive, useServicePipeline || !!serviceMode.primaryApp);
     }
     if (!useServicePipeline) {
       const workload = snapshotToClass(snapshot).workload;

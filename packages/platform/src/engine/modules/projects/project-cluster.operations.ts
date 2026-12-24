@@ -1,13 +1,10 @@
 import { assertProjectClusterAccess } from "../../lib/cluster-access";
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
-import { repos, type Project, type Deployment } from "@repo/db";
-import { isOblienConfigured } from "../../lib/platform-mode";
-import type { DeploymentConfigSnapshot, DockerMigration } from "../deployments/build.service";
+import { repos, type Deployment, type Project } from "@repo/db";
+import { dockerMigrationSource, portableMigrationImage, type DockerMigration } from "../deployments/swarm-migration-policy";
 import {
   AppError,
-  canonicalRegistryDigest,
   releaseArtifactKind,
-  clusterWorkloadNeedsOperator,
   isProviderManagedRelease,
   resolveProjectVolumes,
   safeErrorMessage,
@@ -50,58 +47,57 @@ function assertClusterProject(project: Project) {
     );
 }
 
-// A migration changes the scheduler for one running web container. The worker
-// verifies the actual Docker identity, mounts and image before publishing it.
-function dockerSource(
-  project: Project,
-  active: Deployment | null | undefined,
-  hasServices: boolean,
-) {
-  const meta = active?.meta as DeploymentConfigSnapshot | null;
-  if (
-    isOblienConfigured() ||
-    project.clusterId ||
-    !project.serverId ||
-    project.disabledAt ||
-    project.runtimeMode === "bare" ||
-    project.appTemplateId === "openship" ||
-    project.gitProvider === "upload" ||
-    !active ||
-    active.status !== "ready" ||
-    !active.imageRef ||
-    !active.containerId ||
-    !/^[a-f0-9]{64}$/.test(active.containerId) ||
-    active.roleContainers?.length ||
-    !meta ||
-    meta.deployTarget !== "server" ||
-    meta.serverId !== project.serverId ||
-    meta.runtimeMode === "bare" ||
-    meta.clusterId ||
-    meta.managedWorkspaceId ||
-    meta.managedServer ||
-    meta.adopt ||
-    meta.roles?.length ||
-    project.roles?.length ||
-    hasServices ||
-    meta.composeServices?.length ||
-    meta.serviceDeploymentMode === "services" ||
-    meta.volumes?.length ||
-    resolveProjectVolumes(project.volumes, project.framework).length ||
-    projectToClass(project).workload !== "web" ||
-    snapshotToClass(meta).workload !== "web" ||
-    clusterWorkloadNeedsOperator(project.framework, project.releaseSource?.imageTemplate) ||
-    clusterWorkloadNeedsOperator(meta.framework, active.imageRef)
-  )
-    return;
-  return { serverId: project.serverId, deploymentId: active.id, containerId: active.containerId };
-}
+type ScaleInput = Parameters<ResourceServices<typeof ProjectClusterSchemas>["scaleClusterWorkload"]>[2];
 
-// A prebuilt registry digest is already portable. A tag alone cannot prove
-// which image will be pulled on a different node.
-function portableImage(project: Project, imageRef: string | null | undefined) {
-  if (imageRef && project.releaseSource && releaseArtifactKind(project.releaseSource) === "image" &&
-      canonicalRegistryDigest(imageRef))
-    return imageRef;
+async function reviewDockerMigration(
+  ctx: ExecutionContext,
+  project: Project,
+  active: Deployment | undefined,
+  move: NonNullable<ScaleInput["migration"]>,
+  config: DockerMigration["config"],
+): Promise<DockerMigration> {
+  const services = await repos.service.listByProject(project.id);
+  const source = dockerMigrationSource(
+    project,
+    active,
+    services.some((service) => service.enabled),
+  );
+  if (!source || !move.stateless || !move.acknowledgeDowntime)
+    throw new AppError(
+      "Review a running, stateless Docker application and confirm the interruption before moving it.",
+      409,
+      "CLUSTER_MIGRATION_REQUIRED",
+    );
+  await assertProjectRoutingTarget(project, "cluster");
+  const { runtime } = await requireClusterDeploymentTarget(
+    ctx.organizationId,
+    move.clusterId,
+  );
+  if (
+    runtime.provider !== "swarm" ||
+    runtime.plan.hosts.length !== 1 ||
+    runtime.plan.hosts[0]?.serverId !== source.serverId
+  )
+    throw new AppError(
+      "Choose the Swarm manager on this application's current server.",
+      409,
+      "CLUSTER_MIGRATION_TARGET",
+    );
+  await authorizeMember(ctx, source.serverId);
+  await assertClusterWorkloadSupported({
+    provider: "swarm",
+    projectId: project.id,
+    workload: "web",
+    image: portableMigrationImage(project, active?.imageRef),
+    imageRepository: config.imageRepository,
+  });
+  return {
+    ...source,
+    expectedUpdatedAt: project.updatedAt.toISOString(),
+    clusterId: move.clusterId,
+    runtimeId: runtime.id,
+    config,
+  };
 }
 
 export function createProjectClusterOperations(
@@ -135,7 +131,7 @@ export function createProjectClusterOperations(
     // selected runtime authoritative once the project has a cluster.
     let unavailableReason = reasonFor(selectedRuntime?.provider);
     let targetRestrictions: ProjectCluster["targetRestrictions"];
-    const source = dockerSource(project, active, !!services.length);
+    const source = dockerMigrationSource(project, active, !!services.length);
     if (!project.clusterId) {
       const k3s = unavailableReason;
       const swarm =
@@ -152,7 +148,7 @@ export function createProjectClusterOperations(
       config: project.clusterConfig,
       requiresImageRepository: services.length
         ? services.some((service) => !service.image || !!service.advanced?.build)
-        : source ? !portableImage(project, active?.imageRef)
+        : source ? !portableMigrationImage(project, active?.imageRef)
         : !project.releaseSource || releaseArtifactKind(project.releaseSource) !== "image",
       updatedAt: project.updatedAt.toISOString(),
       activeDeploymentId: active?.id ?? null,
@@ -337,51 +333,10 @@ export function createProjectClusterOperations(
           ? { replicas: input.replicas, imageRepository: move.imageRepository }
           : { ...project.clusterConfig, replicas: input.replicas };
         validateClusterWorkload(config);
-        let migration: DockerMigration | undefined;
-        if (move) {
-          const services = await repos.service.listByProject(id);
-          const source = dockerSource(
-            project,
-            active,
-            services.some((service) => service.enabled),
-          );
-          if (!source || !move.stateless || !move.acknowledgeDowntime)
-            throw new AppError(
-              "Review a running, stateless Docker application and confirm the interruption before moving it.",
-              409,
-              "CLUSTER_MIGRATION_REQUIRED",
-            );
-          await assertProjectRoutingTarget(project, "cluster");
-          const { runtime } = await requireClusterDeploymentTarget(
-            ctx.organizationId,
-            move.clusterId,
-          );
-          if (
-            runtime.provider !== "swarm" ||
-            runtime.plan.hosts.length !== 1 ||
-            runtime.plan.hosts[0]?.serverId !== source.serverId
-          )
-            throw new AppError(
-              "Choose the Swarm manager on this application's current server.",
-              409,
-              "CLUSTER_MIGRATION_TARGET",
-            );
-          await authorizeMember(ctx, source.serverId);
-          await assertClusterWorkloadSupported({
-            provider: "swarm",
-            projectId: id,
-            workload: "web",
-            image: portableImage(project, active?.imageRef),
-            imageRepository: config.imageRepository,
-          });
-          migration = {
-            ...source,
-            expectedUpdatedAt: input.expectedUpdatedAt,
-            clusterId: move.clusterId,
-            runtimeId: runtime.id,
-            config,
-          };
-        } else {
+        const migration = move
+          ? await reviewDockerMigration(ctx, project, active, move, config)
+          : undefined;
+        if (!migration) {
           await repos.clusterRuntime.bindProject(
             ctx.organizationId,
             id,

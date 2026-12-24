@@ -885,17 +885,15 @@ export async function onSuccess(
   const { project, dep, buildSessionId } = ctx;
   result = { ...result, durationMs: await resolveBuildDuration(ctx, result.durationMs) };
 
-  // ORDERING INVARIANT: the workload is already up, so NOTHING between here and
-  // `ctx.settled = "ready"` below may throw. The pipeline's outer catch reads an
-  // unsettled throw as a deploy failure and runs onFailure, which destroys the
-  // build artifact and every service container that had just started. So each
-  // step down to the settlement line is either the outcome write itself
-  // (shed-and-retry, never throws) or explicitly best-effort.
+  // Ordinary releases use best-effort writes until settled. Provider receipts
+  // and runtime handovers commit the release and its target together instead.
   const hostedPublication = managedReleaseTarget((dep.meta as DeploymentMeta | null) ?? {}) ??
     managedReleaseTarget(project) ??
     (result.metaPatch?.awsPublication ? "aws" : result.metaPatch?.cloudflarePublication ? "cloudflare" : undefined);
   const move = (dep.meta as import("./build.service").DeploymentConfigSnapshot | null)?.dockerMigration;
-  if (!hostedPublication && !move) await repos.deployment
+  if (hostedPublication && move) throw new Error("Conflicting release destinations.");
+  const atomicPublication = !!(hostedPublication || move);
+  if (!atomicPublication) await repos.deployment
     .setContainerId(dep.id, result.containerId, result.url)
     .catch((err) =>
       errorDiagnostics.error("platform/engine/modules/deployments/deployment-lifecycle",
@@ -957,19 +955,12 @@ export async function onSuccess(
     }
   }
   if (move) {
-    if (hostedPublication || !result.containerId || !mergedMeta)
-      throw new Error("The Swarm release is incomplete.");
-    // A migration has no status-only fallback. The old Docker container is
-    // still serving until this transaction commits and the pipeline retires it.
-    const ready = { ...mergedMeta } as import("./build.service").DeploymentConfigSnapshot;
-    delete ready.dockerMigration;
-    await repos.deployment.promoteDockerMigration({
-      ...move, previousId: move.deploymentId, id: dep.id, projectId: project.id,
-      organizationId: dep.organizationId, containerId: result.containerId,
-      release: { meta: ready, url: result.url, version, buildDurationMs: result.durationMs },
+    const { promoteSwarmMigration } = await import("./runtime-release/swarm-migration");
+    await promoteSwarmMigration(ctx, move, {
+      meta: mergedMeta, containerId: result.containerId, url: result.url, version, buildDurationMs: result.durationMs,
     });
   }
-  const outcome = hostedPublication || move ? { state: "applied", error: null } : await recordOutcome(
+  const outcome = atomicPublication ? { state: "applied", error: null } : await recordOutcome(
     dep.id,
     "ready",
     {
@@ -1009,7 +1000,7 @@ export async function onSuccess(
   // in this tail may throw: it would skip the terminal SSE event below, and a
   // deploy whose `complete` never arrives sits on "Deploying" forever with
   // nothing ever coming to correct it.
-  if (!hostedPublication && !move) await repos.project
+  if (!atomicPublication) await repos.project
     .setActiveDeployment(project.id, dep.id)
     .catch((err) =>
       errorDiagnostics.error("platform/engine/modules/deployments/deployment-lifecycle",
