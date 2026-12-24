@@ -1,13 +1,4 @@
-import { COMPOSE_FILES } from "@repo/core";
-
-export interface ChangedFilesResult {
-  files: Set<string>;
-  forceAll: boolean;
-  /** Why forceAll was set, when it was. */
-  reason?: string;
-  /** Whether the file set was truncated and could not be recovered. */
-  truncated?: boolean;
-}
+import { COMPOSE_FILES, normalizeProjectRootDirectory } from "@repo/core";
 
 /** Shared path routing for manual deployments and provider webhook events. */
 const ROOT_CONFIG_FILES = new Set([
@@ -56,11 +47,7 @@ function normalizeSharedPrefix(p: string): string {
 }
 
 /**
- * Decide whether a changed-files SET forces a full rebuild — independent of the
- * push payload, so it's shared by the webhook (payload path) and the manual
- * smart-redeploy path (compareCommits path). Mirrors steps 4–5 of
- * extractChangedFiles: a root-config file (Dockerfile/compose/package.json/…)
- * or a configured monorepo shared-path affects every service.
+ * Root configuration and declared shared paths affect every service.
  */
 export function classifyChangedFiles(
   files: Iterable<string>,
@@ -96,10 +83,11 @@ export function classifyChangedFiles(
 export function routeServicesByChanges(
   routableServices: Array<{ id: string; rootDirectory: string | null }>,
   files: Iterable<string>,
+  workspaceServiceIds?: ReadonlySet<string>,
 ): { mode: "all" } | { mode: "services"; serviceIds: string[] } | { mode: "skip" } {
   if (routableServices.length === 0) return { mode: "all" };
   const matched = routableServices
-    .filter((s) => serviceMatchesChanges(s.rootDirectory, files))
+    .filter((s) => workspaceServiceIds?.has(s.id) || serviceMatchesChanges(s.rootDirectory, files))
     .map((s) => s.id);
   if (matched.length === 0) return { mode: "skip" };
   return { mode: "services", serviceIds: matched };
@@ -116,9 +104,8 @@ export function serviceMatchesChanges(
   rootDirectory: string | null | undefined,
   changedFiles: Iterable<string>,
 ): boolean {
-  const root = (rootDirectory ?? "").trim();
-  if (!root || root === ".") return true;
-  const normalized = root.replace(/^\/+/, "").replace(/\/+$/, "");
+  const normalized = normalizeProjectRootDirectory(rootDirectory ?? undefined);
+  if (!normalized) return true;
   const prefix = `${normalized}/`;
   for (const f of changedFiles) {
     if (f === normalized || f.startsWith(prefix)) return true;

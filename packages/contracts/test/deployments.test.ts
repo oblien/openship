@@ -22,6 +22,7 @@ describe("deployment contract", () => {
       "serverId",
       "serviceIds",
       "smartRoute",
+      "updateRevision",
     ]);
     expect(
       Value.Check(CreateDeploymentSchema, {
@@ -37,6 +38,9 @@ describe("deployment contract", () => {
       parseCreateDeploymentInput({
         projectId: "p1",
         reuseSnapshot: {},
+        keepUnchangedTargets: true,
+        routedFromDeploymentId: "private-release",
+        queuedBuild: { expectedActiveDeploymentId: "private-release" },
         rollbackStrategy: "git",
         forcePullImages: true,
         handoverImages: [],
@@ -47,14 +51,16 @@ describe("deployment contract", () => {
     ).toEqual({ projectId: "p1" });
   });
 
-  it("preserves valid review revisions and rejects malformed acceptance tokens", () => {
-    const composeRevision = "a".repeat(64);
-    expect(parseCreateDeploymentInput({ projectId: "p1", composeRevision }))
-      .toEqual({ projectId: "p1", composeRevision });
-    for (const invalid of ["", "a".repeat(63), "A".repeat(64), "z".repeat(64)]) {
-      expect(Value.Check(CreateDeploymentSchema, { projectId: "p1", composeRevision: invalid })).toBe(false);
-    }
-  });
+  it.each(["composeRevision", "updateRevision"] as const)(
+    "preserves a valid %s and rejects malformed revisions",
+    (field) => {
+      const input = { projectId: "p1", [field]: "a".repeat(64) };
+      expect(parseCreateDeploymentInput(input)).toEqual(input);
+      for (const invalid of ["", "a".repeat(63), "A".repeat(64), "z".repeat(64)]) {
+        expect(Value.Check(CreateDeploymentSchema, { ...input, [field]: invalid })).toBe(false);
+      }
+    },
+  );
 
   it("accepts complete deployment records and compatible ID-only responses", () => {
     const ids = { deployment_id: "dep-project-a", project_id: "project-a" };

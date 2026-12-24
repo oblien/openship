@@ -1,8 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import {
-  extractChangedFiles,
-  projectMatchesChanges,
-} from "@repo/platform/engine/modules/github/webhook-changed-files";
+import { projectMatchesChanges } from "@repo/platform/engine/modules/git/changed-files";
+import { compareForRouting } from "@repo/platform/engine/modules/deployments/smart-route";
 
 describe("projectMatchesChanges", () => {
   it("ignores a sibling project while matching the selected project", () => {
@@ -28,27 +26,9 @@ describe("projectMatchesChanges", () => {
   });
 });
 
-describe("extractChangedFiles", () => {
-  it("preserves an incomplete compare result instead of treating it as exhaustive", async () => {
-    const compareCommits = vi.fn().mockResolvedValue({
-      files: ["services/client/page.tsx"],
-      truncated: true,
-    });
-    const result = await extractChangedFiles(
-      {
-        before: "1111111111111111111111111111111111111111",
-        after: "2222222222222222222222222222222222222222",
-        repository: { name: "openship", owner: { login: "oblien" } },
-        commits: Array.from({ length: 20 }, () => ({
-          added: [],
-          modified: [],
-          removed: [],
-        })),
-      } as never,
-      { compareCommits },
-    );
-
-    expect(result).toMatchObject({ truncated: true });
-    expect(Array.from(result.files)).toEqual(["services/client/page.tsx"]);
+describe("compareForRouting", () => {
+  it("does not use an incomplete comparison for service selection", async () => {
+    const compare = vi.fn().mockResolvedValue({ files: ["services/client/page.tsx"], truncated: true });
+    await expect(compareForRouting({ compare }, "before", "after")).resolves.toBeNull();
   });
 });

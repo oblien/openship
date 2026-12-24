@@ -526,6 +526,15 @@ export interface DeploymentConfigSnapshot {
    */
   strictServiceScope?: boolean;
   /**
+   * `targetServiceIds` came from changed-path routing (a push webhook or the
+   * manual smart redeploy), not from an explicit service selection. A routed
+   * target is only "probably affected" — an image-only service with an empty
+   * rootDirectory matches every push — so the deploy still runs the
+   * unchanged-external carry check for targets instead of recreating them
+   * outright (#2115). Explicit selections leave this unset and recreate.
+   */
+  keepUnchangedTargets?: boolean;
+  /**
    * Subset of `targetServiceIds` to REFRESH — recreate the container with
    * fresh env but WITHOUT rebuilding the image (env-only change, code
    * unchanged). They deploy from their previous image ref. Empty/absent =
@@ -1598,6 +1607,8 @@ async function createQueuedDeploymentUnlocked(opts: {
    * whether a previous release exists.
    */
   strictServiceScope?: boolean;
+  /** Live base for path routing. Only these targets may keep unchanged images. */
+  routedFromDeploymentId?: string | null;
   /** Changed-file paths traced for this version (file/root tracing). */
   changedPaths?: string[] | null;
   changedPathsTruncated?: boolean;
@@ -1617,6 +1628,9 @@ async function createQueuedDeploymentUnlocked(opts: {
     hostingHostname: _oldHostname,
     hostingDnsCredentialId: _oldDns,
     hostingDnsReplacement: _oldReview,
+    // Routing provenance describes one deployment's target subset; a reused
+    // or forwarded snapshot must not inherit it (#2115).
+    keepUnchangedTargets: _oldKeepUnchangedTargets,
     ...requestedMeta
   } = opts.meta;
   let meta: DeploymentConfigSnapshot = { ...requestedMeta, buildPhaseStartedAt: null };
@@ -1666,6 +1680,10 @@ async function createQueuedDeploymentUnlocked(opts: {
   // Only meaningful WITH a scope — on its own it would describe an exclusion of nothing.
   if (opts.strictServiceScope && opts.serviceIds && opts.serviceIds.length > 0) {
     meta = { ...meta, strictServiceScope: true };
+  }
+  // Same scoping rule: routing provenance only describes a target subset.
+  if (opts.routedFromDeploymentId !== undefined && opts.serviceIds?.length) {
+    meta = { ...meta, keepUnchangedTargets: true };
   }
 
   // Plan entitlements, checked BEFORE the row exists so an out-of-allowance org
@@ -1749,7 +1767,7 @@ async function createQueuedDeploymentUnlocked(opts: {
     // means another deployment won/holds the slot (raced past checkNoActiveBuild,
     // or a queued/building one already exists). Surface the same conflict as the
     // early-rejection path, so automatic admissions can wait for the slot.
-    const admission: Parameters<typeof repos.deployment.create> = [{
+    return repos.deployment.create({
       ...(deploymentId && { id: deploymentId }),
       projectId: opts.projectId,
       organizationId: opts.organizationId,
@@ -1775,14 +1793,16 @@ async function createQueuedDeploymentUnlocked(opts: {
       rollbackStrategy: opts.rollbackStrategy ?? "git",
       commitShaBefore: opts.commitShaBefore,
       forceAll: opts.forceAll ?? false,
+      queuedBuild: {
+        expectedActiveDeploymentId: opts.routedFromDeploymentId,
+        actionLeaseOwner: opts.actionLeaseOwner,
+        previewAdmission: opts.previewAdmission,
+        resourceChanges: opts.resourceChanges,
+        roleChanges: opts.roleChanges,
+      },
       changedPaths: opts.changedPaths ?? null,
       changedPathsTruncated: opts.changedPathsTruncated ?? false,
-    }];
-    if (opts.resourceChanges || opts.actionLeaseOwner) admission[1] = opts.resourceChanges;
-    if (opts.actionLeaseOwner) admission[2] = opts.actionLeaseOwner;
-    if (opts.roleChanges) admission[3] = opts.roleChanges;
-    if (opts.previewAdmission) admission[4] = opts.previewAdmission;
-    return repos.deployment.create(...admission);
+    });
   };
   const dep = env.CLOUD_MODE
     ? await createProvisionLock(`cloud:service-quota:${opts.organizationId}`).run(insertDeployment)
@@ -1792,20 +1812,6 @@ async function createQueuedDeploymentUnlocked(opts: {
       "Another deployment is already in progress for this project. Wait for it to finish or cancel it.",
       409, "DEPLOYMENT_IN_PROGRESS",
     );
-  }
-
-  try {
-    if (!opts.resourceChanges && !opts.roleChanges && !opts.previewAdmission) await repos.deployment.createBuildSession({
-      deploymentId: dep.id,
-      projectId: opts.projectId,
-      status: "queued",
-    });
-  } catch (err) {
-    // Atomicity: clean up orphaned deployment
-    await repos.deployment.deleteDeployment(dep.id).catch((diagnosticFailure) => {
-      observeCaughtError(diagnosticFailure, "platform/engine/modules/deployments/build.service");
-    });
-    throw err;
   }
 
   // Supersede any lingering `reconciling` deployment for this project (a prior
@@ -3072,6 +3078,9 @@ export interface DeploymentTriggerInput {
      * explicit serviceIds set are never started as a fallback when there is no
      * prior deployment to carry forward. */
     strictServiceScope?: boolean;
+    /** Internal only. The signed push planner chose the scope using this
+     * live release. Null is a first deployment. Queued pushes replan. */
+    routedFromDeploymentId?: string | null;
     /**
      * How the rollback artifact for THIS deployment is preserved.
      * `'snapshot'` (default) → archive image + workspace.
@@ -3088,11 +3097,11 @@ export interface DeploymentTriggerInput {
      * Force a rebuild of every enabled service even if its root
      * directory's files didn't change. Set by the dashboard toggle, by
      * commit-message tokens (`[force]`, `[force-deploy]`,
-     * `[redeploy-all]`), and by config-touch detection.
+     * `[redeploy-all]`), a forced push or an explicit one-shot override.
      */
     forceAll?: boolean;
     /**
-     * Repo-root-relative paths changed in this push (webhook only). Passed to
+     * Paths since the live release (webhook only), or null for an unknown diff. Passed to
      * the compose-source reconciler so it can skip the GitHub scan when the compose
      * file wasn't among them. Absent on manual triggers → reconcile runs.
      */
@@ -3117,6 +3126,8 @@ export interface DeploymentTriggerInput {
      * diff can't be determined. Ignored when forceAll/serviceIds is set.
      */
     smartRoute?: boolean;
+    /** Server-computed scope shown by the commit banner. */
+    updateRevision?: string;
     /**
      * ATOMIC redeploy of a PAST deployment's exact config + env (git-strategy
      * rollback). When set, the new deployment ships this frozen snapshot + env
@@ -3154,28 +3165,41 @@ export interface DeploymentTriggerInput {
   actionEvent?: Record<string, unknown>;
 }
 
+/** Automatic pushes can be delivered through both the App and repo hook.
+ * Use the same decision before admission and after losing a race to another request. */
+async function matchingPush(project: Project, commitSha: string) {
+  const building = await repos.deployment.findInProgressByCommit(project.id, commitSha);
+  if (building) return building;
+  const live = await findActiveDeployment(project);
+  return compareCommitSha(live?.commitSha, commitSha) === "same" ? live : undefined;
+}
+
 export async function triggerDeployment(ctx: RequestContext, data: DeploymentTriggerInput) {
   const receivedAt = new Date();
-  if (data.trigger !== "webhook" || data.actionRequestId || !nativeJobsEnabled())
-    return triggerDeploymentNow(ctx, data);
   const project = await repos.project.findById(data.projectId);
   if (!project || project.organizationId !== ctx.organizationId)
     throw new NotFoundError("Project", data.projectId);
-  // Remember the durable admission order before source/network preparation. The
-  // queue transaction refuses an intent overtaken by another admitted deployment.
-  const latest = await repos.deployment.findLatestByProject(project.id);
+  const push = data.trigger === "webhook" && !data.actionRequestId;
+  // The queue transaction refuses an intent overtaken by a newer deployment.
+  const canQueue = push && project.autoDeploy && nativeJobsEnabled();
+  const latest = canQueue ? await repos.deployment.findLatestByProject(project.id) : undefined;
   try {
-    return await triggerDeploymentNow(ctx, data);
+    return await triggerDeploymentNow(ctx, project, data);
   } catch (error) {
-    if (
-      !(error instanceof AppError) ||
-      error.code !== "DEPLOYMENT_IN_PROGRESS" ||
-      !project.autoDeploy
-    )
+    if (!push || !(error instanceof AppError) ||
+        (error.code !== "DEPLOYMENT_IN_PROGRESS" && error.code !== "UPDATE_SCOPE_CHANGED"))
       throw error;
+    const commitSha = await canonicalizeCommitRef(ctx, project, data.commitSha);
+    if (!data.forceAll && commitSha) {
+      // The earlier winner may already have gone live while we were planning.
+      const current = await repos.project.findByIdInOrganization(project.id, ctx.organizationId);
+      if (!current) throw new NotFoundError("Project", project.id);
+      const existing = await matchingPush(current, commitSha);
+      if (existing) return { deployment: existing, skipped: true as const };
+    }
+    if (!canQueue) throw error;
     const { queueBlockedPush } = await import("../git/queued-pushes");
     const branch = await resolveProjectBranch(ctx, project, data.branch);
-    const commitSha = await canonicalizeCommitRef(ctx, project, data.commitSha);
     const request = await queueBlockedPush(
       ctx,
       project,
@@ -3193,14 +3217,11 @@ export async function triggerDeployment(ctx: RequestContext, data: DeploymentTri
   }
 }
 
-async function triggerDeploymentNow(ctx: RequestContext, data: DeploymentTriggerInput) {
-  const project = await repos.project.findById(data.projectId);
-  // Recheck the ownership invariant at the engine boundary too: a project may
-  // have moved since application authorization resolved its organization.
-  if (!project || project.organizationId !== ctx.organizationId) {
-    throw new NotFoundError("Project", data.projectId);
-  }
+async function triggerDeploymentNow(ctx: RequestContext, project: Project, data: DeploymentTriggerInput) {
   await assertProjectSourceAccess(ctx, project, data.reuseSnapshot?.meta);
+  if (data.updateRevision && data.refresh) {
+    throw new AppError("A scoped update cannot be combined with a configuration refresh.", 400);
+  }
   if (project.providerImport) throw new AppError("This project is linked to an external deployment.", 409, "PROJECT_LINKED");
   if (data.previewAdmission && data.commitSha) {
     const existing = await repos.pullRequestPreview.admittedDeployment(data.previewAdmission.id, data.previewAdmission.token, data.commitSha);
@@ -3273,29 +3294,13 @@ async function triggerDeploymentNow(ctx: RequestContext, data: DeploymentTrigger
     ? data.commitSha?.trim()
     : await canonicalizeCommitRef(ctx, project, data.commitSha);
 
+  if (data.trigger === "webhook" && !data.forceAll && requestedCommitSha) {
+    const existing = await matchingPush(project, requestedCommitSha);
+    if (existing) return { deployment: existing, skipped: true as const };
+  }
   if (data.trigger === "webhook" && !data.actionRequestId) {
     const request = await (await import("../actions/deployment-gate")).queueActionDeployment(ctx, project, { ...data, branch, commitSha: requestedCommitSha });
     if (request) return { awaitingActions: request, deployment: undefined, skipped: true as const };
-  }
-
-  // Skip an auto (webhook) deploy whose commit is already in-flight or live —
-  // closes the App + repo-webhook double-deploy window. Manual/forceAll bypass.
-  if (data.trigger === "webhook" && !data.forceAll && requestedCommitSha) {
-    const inFlight = await repos.deployment
-      .findInProgressByCommit(project.id, requestedCommitSha)
-      .catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/deployments/build.service"); return undefined; });
-    const active = project.activeDeploymentId
-      ? await findActiveDeployment(project).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/deployments/build.service"); return null; })
-      : null;
-    const existing =
-      inFlight ??
-      (compareCommitSha(active?.commitSha, requestedCommitSha) === "same" ? active : null);
-    if (existing) {
-      console.log(
-        `[Deploy] project ${project.id}: webhook deploy for ${requestedCommitSha} skipped — already ${inFlight ? "in progress" : "live"} (${existing.id}).`,
-      );
-      return { deployment: existing, skipped: true as const };
-    }
   }
 
   await checkNoActiveBuild(project.id);
@@ -3523,6 +3528,17 @@ async function triggerDeploymentNow(ctx: RequestContext, data: DeploymentTrigger
     const head = await resolveLatestCommitInfo(ctx, project, branch);
     commitSha = head.commitSha;
     commitMessage = commitMessage ?? head.commitMessage;
+  } else if (
+    !commitMessage && !data.trigger && !reuse && !data.refresh &&
+    (data.smartRoute || data.forceAll) && commitSha && hasProjectRepository(project)
+  ) {
+    // The banner pins the displayed revision, so HEAD may have moved by now.
+    // Keep the verified message in history without accepting text from the client.
+    const commit = await projectRepository(ctx, project).commit(commitSha).catch((error) => {
+      observeCaughtError(error, "platform/engine/modules/deployments/build.service");
+      return null;
+    });
+    if (commit && compareCommitSha(commit.sha, commitSha) === "same") commitMessage = commit.message;
   }
 
   // ── Resolve rollback context (shared helper — single default) ─────────
@@ -3547,7 +3563,7 @@ async function triggerDeploymentNow(ctx: RequestContext, data: DeploymentTrigger
     serviceIds: data.serviceIds,
     isReuse: !!reuse,
     commitSha,
-    commitShaBefore,
+    updateRevision: data.updateRevision,
   });
 
   // ── Env-only refresh: when the router picked a code-changed subset, ALSO
@@ -3561,7 +3577,9 @@ async function triggerDeploymentNow(ctx: RequestContext, data: DeploymentTrigger
   let finalForceAll = resolvedForceAll;
   let finalServiceIds = resolvedServiceIds;
   let refreshServiceIds: string[] | undefined;
-  if (data.smartRoute && !data.forceAll && !data.serviceIds?.length && !reuse) {
+  const smartRoute = data.smartRoute && !data.forceAll && !data.serviceIds?.length && !reuse && !data.refresh;
+  const routedFrom = smartRoute ? project.activeDeploymentId : data.routedFromDeploymentId;
+  if (smartRoute) {
     const envDirty = await resolveEnvDirtyServiceIds(project, environment);
     if (envDirty && envDirty.size > 0 && !finalForceAll && finalServiceIds) {
       // Code-changed subset + env-only services → deploy the union; the
@@ -3622,8 +3640,7 @@ async function triggerDeploymentNow(ctx: RequestContext, data: DeploymentTrigger
   if (
     !data.refresh && !reuse && serviceMode.primaryApp &&
     finalServiceIds?.includes(serviceMode.primaryApp.app.id) &&
-    ((data.smartRoute && !data.serviceIds?.length) ||
-      (data.trigger === "webhook" && !data.strictServiceScope))
+    (routedFrom !== undefined || (data.trigger === "webhook" && !data.strictServiceScope))
   ) {
     finalForceAll = true;
     finalServiceIds = undefined;
@@ -3647,11 +3664,15 @@ async function triggerDeploymentNow(ctx: RequestContext, data: DeploymentTrigger
     rollbackStrategy,
     commitShaBefore,
     forceAll: finalForceAll,
+    routedFromDeploymentId: routedFrom,
     serviceIds: finalServiceIds,
     refreshServiceIds,
     strictServiceScope: data.strictServiceScope,
     resourceChanges: data.resourceChanges,
-    changedPaths: resolvedChangedPaths ?? null,
+    // Store the exact comparison used for routing in the original admission.
+    // A deduplicated push must never rewrite a previous deployment's history.
+    changedPaths: resolvedChangedPaths ?? data.changedPaths ?? null,
+    changedPathsTruncated: data.changedPaths === null,
   });
 
   const buildSessionId = await kickoffBuild(project, dep);

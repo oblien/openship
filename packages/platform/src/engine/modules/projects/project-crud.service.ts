@@ -85,6 +85,7 @@ import { assertResourceInOrg } from "../../lib/resource-access";
 import type { ExecutionContext as RequestContext } from "@repo/platform";
 import { getGitProvider, hasProjectRepository, gitRepository, projectGitProvider, projectRepository } from "../git/provider";
 import type { GitWebhookStrategy } from "../git/capabilities";
+import { compareForRouting, planCommitChanges } from "../deployments/smart-route";
 import { resolveProjectChangeImpact } from "../git/project-change-impact";
 import { findSharedWebhookId } from "./project-git-webhook";
 import {
@@ -2893,6 +2894,7 @@ export async function evaluateDrift(
   p: Project,
   upstream: UpstreamDrift,
   ctx?: RequestContext | null,
+  includeChanges = false,
 ) {
   if (!upstream.supported) return { supported: false as const };
   // A cached upstream describes the source it was polled from. If the project has
@@ -2917,10 +2919,26 @@ export async function evaluateDrift(
     // drift — otherwise a project deployed at `1eeaf76` is told a new commit
     // `1eeaf76` is available, forever. See compareCommitSha.
     let behind = compareCommitSha(latestSha, deployedSha) === "different";
-    if (behind && ctx) {
-      const compare = await projectRepository(ctx, p).compare(deployedSha!, latestSha!);
-      if (compare && !compare.truncated) {
-        behind = (await resolveProjectChangeImpact(ctx, p, compare.files, latestSha)).affected;
+    let changes;
+    if (behind && ctx && deployedSha && latestSha) {
+      const repository = projectRepository(ctx, p);
+      const files = await compareForRouting(repository, deployedSha, latestSha);
+      if (files) {
+        // The feed only needs drift. Plan builds for the project view, using
+        // this same authorized diff without returning paths or source content.
+        const plan = includeChanges && !active
+          ? await planCommitChanges(ctx, p, repository, deployedSha, latestSha, files)
+          : undefined;
+        behind = (plan?.impact ?? await resolveProjectChangeImpact(ctx, p, files, latestSha)).affected;
+        if (behind && plan) {
+          const { route } = plan;
+          changes = {
+            fileCount: files.length,
+            scope: route.mode,
+            builds: route.mode === "services" ? route.builds : [],
+            updateRevision: route.mode === "services" ? route.revision : undefined,
+          };
+        }
       }
     }
     const latestInProgress = Boolean(
@@ -2936,6 +2954,7 @@ export async function evaluateDrift(
       latestSha,
       latestMessage: latestSha ? upstream.latestMessage : null,
       deployedSha,
+      ...(changes && { changes }),
     };
   }
 
