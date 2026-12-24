@@ -157,8 +157,8 @@ interface ConsumerRow {
   content: ReactNode;
 }
 
-function RankedList({ group, metric, rows, query }: {
-  group: "projects" | "processes" | "totals"; metric: ServerMetric; rows: ConsumerRow[]; query: string;
+function RankedList({ group, metric, rows, query, peak }: {
+  group: "projects" | "processes" | "totals"; metric: ServerMetric; rows: ConsumerRow[]; query: string; peak: number;
 }) {
   const { t, locale } = useI18n();
   const copy = t.servers.consumers;
@@ -167,7 +167,6 @@ function RankedList({ group, metric, rows, query }: {
     .filter((row): row is ConsumerRow & { value: number } => row.value !== null)
     .sort((a, b) => b.value - a.value)
     .slice(0, 10);
-  const peak = metric === "cpu" ? 100 : ranked[0]?.value || 1;
   const visible = ranked.filter(row => `${row.name} ${row.detail ?? ""}`.toLocaleLowerCase(locale).includes(query));
   const format = (value: number) => metric === "cpu"
     ? percent(value, locale) : metric === "disk" ? formatBytes(value) : formatMb(value);
@@ -182,12 +181,12 @@ function RankedList({ group, metric, rows, query }: {
             return (
               <li key={key}>
                 <button type="button" aria-expanded={open} onClick={() => setExpanded(open ? null : key)}
-                  className="flex w-full items-center gap-2 px-5 py-3.5 text-start text-sm @min-[27rem]/ranking:gap-3 hover:bg-muted/50 focus-visible:bg-muted focus-visible:outline-none">
-                  <span className="min-w-0 flex-1">
-                    <span className={`block font-medium ${open ? "[overflow-wrap:anywhere]" : "truncate"}`} title={name}><bdi>{name}</bdi></span>
-                    {detail && <span className="block truncate text-xs text-muted-foreground">{detail}</span>}
+                  className="flex min-h-11 w-full items-center gap-2 px-5 py-2.5 text-start text-sm hover:bg-muted/50 focus-visible:bg-muted focus-visible:outline-none @min-[27rem]/ranking:gap-3 @min-[36rem]/ranking:gap-4">
+                  <span className="min-w-0 flex-1 items-baseline gap-4 @min-[36rem]/ranking:grid @min-[36rem]/ranking:grid-cols-[3fr_2fr]">
+                    <span className={`block min-w-0 font-medium only:col-span-full ${open ? "[overflow-wrap:anywhere]" : "truncate"}`} title={name}><bdi>{name}</bdi></span>
+                    {detail && <span className="block truncate text-xs tabular-nums text-muted-foreground">{detail}</span>}
                   </span>
-                  <span className="hidden w-[18%] @min-[21rem]/ranking:block @min-[27rem]/ranking:w-[28%]"><Meter metric={metric} value={value / peak * 100} /></span>
+                  <span className="hidden w-[18%] @min-[21rem]/ranking:block @min-[27rem]/ranking:w-[28%] @min-[36rem]/ranking:w-[36%]"><Meter metric={metric} value={value / peak * 100} /></span>
                   <span className="min-w-[5.5em] text-end font-medium tabular-nums"><bdi dir="ltr">{format(value)}</bdi></span>
                   <UiIcon name="chevron-down" aria-hidden className={`size-4 shrink-0 text-muted-foreground motion-safe:transition-transform ${open ? "rotate-180" : ""}`} />
                 </button>
@@ -228,6 +227,13 @@ export default function ServerResourceInspector({ serverId, metric, onMetricChan
         value: metric === "cpu" ? process.cpuPercent : process.memoryMb,
         content: <ProcessDetails process={process} />,
       })).filter(row => row.value > 0);
+  const projects: ConsumerRow[] = (data?.projects ?? []).map(project => ({
+    key: `${project.id}:${project.deploymentId}`, name: project.name, detail: project.environment,
+    value: metric === "cpu" ? project.cpuPercent : metric === "memory" ? project.memoryMb : project.diskBytes,
+    content: <ProjectDetails project={project} metric={metric} connected={!stream.error} />,
+  }));
+  // Keep bars comparable across both lists, even while filtering or collapsing one.
+  const peak = metric === "cpu" ? 100 : Math.max(0, ...[...projects, ...rows].map(row => row.value ?? 0)) || 1;
 
   return (
     <section className="@container/activity space-y-5" aria-label={copy.title}>
@@ -254,13 +260,9 @@ export default function ServerResourceInspector({ serverId, metric, onMetricChan
       )}
       {data ? <>
         {data.partial && <p role="status" className="text-xs text-muted-foreground">{copy.partial}</p>}
-        <div className={`grid grid-cols-1 items-start gap-5 ${rows.length ? "@min-[56rem]/activity:grid-cols-2" : ""}`}>
-          <RankedList group="projects" metric={metric} query={query} rows={data.projects.map(project => ({
-            key: `${project.id}:${project.deploymentId}`, name: project.name, detail: project.environment,
-            value: metric === "cpu" ? project.cpuPercent : metric === "memory" ? project.memoryMb : project.diskBytes,
-            content: <ProjectDetails project={project} metric={metric} connected={!stream.error} />,
-          }))} />
-          {rows.length > 0 && <RankedList key={secondary} group={secondary} metric={metric} rows={rows} query={query} />}
+        <div className="space-y-4">
+          <RankedList group="projects" metric={metric} query={query} rows={projects} peak={peak} />
+          {rows.length > 0 && <RankedList key={secondary} group={secondary} metric={metric} rows={rows} query={query} peak={peak} />}
         </div>
         <p className="text-xs leading-relaxed text-muted-foreground">
           {metric === "disk" ? copy.diskHint : copy.computeHint}
