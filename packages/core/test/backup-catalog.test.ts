@@ -478,3 +478,21 @@ describe("the compression vocabulary is one list, and it is checked at save time
   });
 });
 
+
+describe("SQLite paths are explicit and confined to one named volume", () => {
+  const policy = { sourceIds: ["data"], sqlitePaths: ["data.db", "log/aux.db"] };
+  it("permits nested paths and shared incremental storage", () => {
+    expect(validatePolicyPayload("volume", { ...policy, incremental: true })).toBeNull();
+  });
+  it.each([[], [""], ["a", "a"], ["."], ["../data"], ["a/../b"], ["file.db-shm"], ["db-wal"], ["a//b"],
+    ["a/b/"], ["/file"], ["x?immutable=1"], ["a\nb"], ["$(cmd)"], ["x".repeat(257)], Array(17).fill("db"),
+  ].map(sqlitePaths => ({ sqlitePaths })))("refuses unsafe paths %#", ({ sqlitePaths }) => {
+    expect(validatePolicyPayload("volume", { ...policy, sqlitePaths })).toBeTruthy();
+  });
+  it("does not silently change semantics when the policy changes", () => {
+    expect(validatePolicyPayload("auto", policy)).toBeTruthy();
+    for (const patch of [{ quiesce: true }, { exclude: ["*"] }, { sourceIds: [] }, { sourceIds: ["x", "y"] }]) {
+      expect(validatePolicyPayload("volume", { ...policy, ...patch })).toBeTruthy();
+    }
+  });
+});

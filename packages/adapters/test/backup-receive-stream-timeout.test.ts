@@ -85,6 +85,28 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+describe("online SQLite restore", () => {
+  it.each([0, 1])("only authorizes replacement after staging with %i containers using the volume", async users => {
+    const h = harness({ wait: "hang", inspect: [{ Running: false, Status: "exited", ExitCode: 0 }] });
+    const exec = await h.executor(users);
+    const beforeReplace = vi.fn(async () => { expect(h.created).toHaveLength(1); });
+    const restore = drive(VolumeCopyProducer.restore(SERVICE, exec, {
+      key: "volume.tar", payloadKind: "volume", sha256: "a".repeat(64), sizeBytes: 7,
+      metadata: { volumeId: SOURCE_ID, volumeSource: "pgdata", volumeType: "volume", compression: "none", sqlitePaths: ["data.db"] },
+      open: async () => Readable.from([Buffer.from("archive")]),
+    }, { clearTarget: true, beforeReplace }), 30_000);
+    if (users) {
+      await expect(restore).rejects.toThrow("Stop all containers");
+      expect(beforeReplace).not.toHaveBeenCalled();
+      expect(h.created).toHaveLength(1);
+    } else {
+      await restore;
+      expect(beforeReplace).toHaveBeenCalledOnce();
+      expect(h.created.at(-1)).toMatchObject({ HostConfig: { Binds: ["pgdata:/mnt"] } });
+    }
+  });
+});
+
 describe("receiveStream no longer depends on wait() answering", () => {
   it("mounts the recorded physical volume even when its name is another mount's fallback id", async () => {
     const h = harness({ wait: "hang", inspect: [{ Running: false, Status: "exited", ExitCode: 0 }] });

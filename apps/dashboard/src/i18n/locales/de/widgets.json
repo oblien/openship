@@ -195,6 +195,8 @@
       "clearPathHint": "Leert den Ordner vor dem Entpacken, statt Vorhandenes zu überschreiben. Für System- und Top-Level-Verzeichnisse abgelehnt.",
       "sourceIdsLabel": "Einzubeziehende Volumes",
       "sourceIdsHint": "Ein Volume-Name oder Mount-Pfad pro Zeile. Leer lassen für alle Volumes und Bind-Mounts dieses Dienstes.",
+      "sqlitePathsLabel": "SQLite-Snapshots im laufenden Betrieb",
+      "sqlitePathsHint": "Optional. Wähle oben ein benanntes Docker-Volume. Gib pro Zeile einen relativen Datenbankpfad ein. Deaktiviere Pausen und Ausschlüsse.",
       "quiesceLabel": "Beim Kopieren pausieren",
       "quiesceHint": "Friert den Dienst für eine konsistente Kopie ein. Er ist bis zum Ende des Kopiervorgangs nicht verfügbar.",
       "excludeLabel": "Ausschließen",

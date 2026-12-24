@@ -129,6 +129,8 @@ export interface ExecuteCommandOpts {
 }
 
 export interface StreamPathOpts {
+  /** Online snapshots relative to the selected named volume. */
+  sqlitePaths?: string[];
   /** Physical store selected before the executor refreshes its mount list. */
   expectedSource?: Pick<BackupSource, "source" | "type">;
   compression?: PayloadCompression;
@@ -361,6 +363,7 @@ export interface ProducerOpts {
   /** Which sources from `listSources()` to back up. Null = producer's
    *  default (usually "everything"). */
   sourceIds?: string[];
+  sqlitePaths?: string[];
   /** For custom_command: the command to run. Legacy alias for
    *  `produceCommand`, still honored. */
   command?: string;

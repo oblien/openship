@@ -101,6 +101,39 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+describe("SQLite volume capture", () => {
+  it("uses the same selected source and an offline isolated helper without any shell", async () => {
+    const h = captureHarness({ wait: "hang", inspect: [{ Running: false, Status: "exited", ExitCode: 0 }] }, stream);
+    const exec = await h.executor();
+    const paths = ["files/App data.db"];
+    const capture = VolumeCopyProducer.produce(SERVICE, exec, { sourceIds: ["pgdata"], sqlitePaths: paths });
+    const result = await capture.next();
+    if (result.done) throw new Error("missing volume");
+    expect(result.value.metadata).toMatchObject({ sqlitePaths: paths, volumeSource: "pgdata" });
+    expect(h.created[0]).toMatchObject({
+      Image: expect.stringMatching(/^python@sha256:[a-f0-9]{64}$/), NetworkDisabled: true,
+      WorkingDir: "/mnt", Cmd: ["python3", "-I", "-S", "-c", expect.any(String), JSON.stringify(paths), "zstd"],
+      HostConfig: {
+        NetworkMode: "none", CapDrop: ["ALL"], SecurityOpt: ["no-new-privileges"],
+        Mounts: [{ Type: "volume", Source: "pgdata", Target: "/mnt", ReadOnly: true, VolumeOptions: { NoCopy: true } }],
+      },
+    });
+    collect(result.value.stream);
+    stream.emitOutput("archive");
+    stream.finish();
+    await expect(drive(capture.next(), 30_000)).resolves.toMatchObject({ done: true });
+  });
+
+  it("refuses to use a bind mount or fall back to tar", async () => {
+    const h = captureHarness({ wait: "hang" }, stream);
+    const exec = await h.executor();
+    vi.spyOn(exec, "listSources").mockResolvedValue([{ id: "/srv", source: "/srv", type: "bind", target: "/data" }]);
+    const capture = VolumeCopyProducer.produce(SERVICE, exec, { sourceIds: ["/srv"], sqlitePaths: ["data.db"] });
+    await expect(capture.next()).rejects.toThrow("named Docker volume");
+    expect(h.created).toHaveLength(0);
+  });
+});
+
 describe("silence is bounded, traffic is not", () => {
   it("refuses a different store if the container disappears between selection and capture", async () => {
     const h = captureHarness({ wait: "hang" }, stream);

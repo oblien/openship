@@ -195,6 +195,8 @@
       "clearPathHint": "解压前先清空该文件夹，而不是覆盖已有内容。系统目录和顶级目录会被拒绝。",
       "sourceIdsLabel": "要包含的卷",
       "sourceIdsHint": "每行一个卷名或挂载路径。留空表示该服务的所有卷和绑定挂载。",
+      "sqlitePathsLabel": "SQLite 在线快照",
+      "sqlitePathsHint": "可选。在上方选择一个 Docker 命名卷。每行填写一个数据库相对路径。请关闭暂停和排除选项。",
       "quiesceLabel": "复制时暂停",
       "quiesceHint": "冻结服务以获得一致的副本。复制完成前服务不可用。",
       "excludeLabel": "排除",

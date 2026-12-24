@@ -634,6 +634,18 @@ describe("simple backup presets", () => {
     }));
   });
 
+  it("saves explicit SQLite paths on the selected volume with incremental storage", async () => {
+    await open(false, { existing: policy({ payloadKind: "volume", payloadConfig: {
+      sourceIds: ["data"], incremental: true,
+    } }) });
+    if (!document.querySelector(`textarea[aria-label="${w.sqlitePathsLabel}"]`)) await toggleAdvanced();
+    await edit(field(w.sqlitePathsLabel), "data.db\nlogs/aux.db");
+    await click(w.saveChanges);
+    expect(api.updatePolicy).toHaveBeenCalledWith("policy-1", expect.objectContaining({
+      payloadConfig: { sourceIds: ["data"], sqlitePaths: ["data.db", "logs/aux.db"], incremental: true },
+    }));
+  });
+
   it("saves incremental capture as an explicit choice and preserves other stored options", async () => {
     await open(false, { existing: policy({ payloadKind: "volume", payloadConfig: {
       compression: "gzip", exclude: ["cache"], sourceIds: ["data"], quiesce: true,

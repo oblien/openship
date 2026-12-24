@@ -40,6 +40,7 @@ import type {
   ServiceHandle,
   StreamPathOpts,
 } from "../types";
+import { SQLITE_HELPER_IMAGE, sqliteArchiveCommand } from "../common/sqlite-archive";
 import { watchArtifactConsumer } from "../common/artifact-stream";
 import { CAPTURE_IDLE_TIMEOUT_MS, CAPTURE_TIMEOUT_MS } from "../common/command-stream";
 
@@ -578,6 +579,12 @@ export class DockerBackupExecutor implements BackupExecutor {
     // to stdout. zstd compression is piped externally because busybox
     // doesn't link it.
     const compression = opts?.compression ?? "zstd";
+    const paths = opts?.sqlitePaths;
+    const sqlite = paths !== undefined;
+    if (sqlite && (source.type !== "volume" || opts?.quiesce || opts?.exclude?.length))
+      throw new Error("Online SQLite capture requires one named volume without pause or exclusions.");
+    const command = sqlite ? sqliteArchiveCommand(paths, compression) : undefined;
+    const image = sqlite ? SQLITE_HELPER_IMAGE : HELPER_IMAGE;
     // shellEscape each pattern — these flow from user-facing fields,
     // an unescaped `; rm -rf /` would inject. tar's glob handling is
     // unchanged because the shell strips the quotes before exec.
@@ -586,10 +593,22 @@ export class DockerBackupExecutor implements BackupExecutor {
     const isFile = source.type === "bind" && source.isDirectory === false;
     const mount = await this.readOnlyMount(source, isFile ? "/mnt/file" : "/mnt");
     const tarCmd = `tar -c${tarFlags} -C /mnt ${excludeArgs.join(" ")} ${isFile ? "file" : "."}`;
-    if (!opts?.quiesce) await this.ensureImage(HELPER_IMAGE);
+    if (!opts?.quiesce) await this.ensureImage(image);
+    if (sqlite) {
+      // Pulls can outlive the initial inventory. Recheck ownership at mount time.
+      await this.runtime.assertBackupAccess(service.projectId, { sources: [source.source] });
+      mount.VolumeOptions = { NoCopy: true, Labels: {}, DriverConfig: { Name: "", Options: {} } };
+    }
 
     const hostConfig: Dockerode.HostConfig = {
       Mounts: [mount],
+      ...(sqlite ? {
+        NetworkMode: "none",
+        CapDrop: ["ALL"],
+        CapAdd: ["DAC_OVERRIDE"],
+        SecurityOpt: ["no-new-privileges"],
+        PidsLimit: 8,
+      } : {}),
       // OFF, for the reason demuxContainerStream already documents but this line
       // used to contradict: AutoRemove lets the daemon reap the helper before
       // container.wait() answers and before the attach stream has drained, which
@@ -612,7 +631,8 @@ export class DockerBackupExecutor implements BackupExecutor {
 
     const handed = await this.handOffHelper(
       {
-        Image: HELPER_IMAGE,
+        Image: image,
+        ...(sqlite ? { WorkingDir: "/mnt" } : {}),
         // Built by the SAME helper the DB producers use, for the same reason: a shell
         // pipeline exits with its LAST command's status, so `tar -c … | zstd` reported
         // ZSTD's success and a tar that failed mid-archive — a permissions error, a
@@ -623,7 +643,7 @@ export class DockerBackupExecutor implements BackupExecutor {
         //
         // gzip and none need no pipeline at all (busybox tar compresses in-process via
         // `tarFlags`), so those pass `"none"` and keep tar's own status directly.
-        Cmd: safeDumpCommand(
+        Cmd: command ?? safeDumpCommand(
           tarCmd,
           compression === "zstd" ? "zstd" : "none",
           [
@@ -642,7 +662,7 @@ export class DockerBackupExecutor implements BackupExecutor {
         Tty: false,
         // zstd isn't in alpine:3 and is apk-installed at runtime, which needs
         // egress; gzip/none use busybox built-ins and stay network-isolated.
-        NetworkDisabled: compression !== "zstd",
+        NetworkDisabled: sqlite || compression !== "zstd",
       },
       async (helper) => {
         // Raw socket, not `helper.attach()`, for the reason execStream documents at
@@ -698,6 +718,9 @@ export class DockerBackupExecutor implements BackupExecutor {
     }
 
     const compression = opts?.compression ?? "zstd";
+    const sqlite = opts?.recordedVolume?.sqlitePaths !== undefined;
+    if (sqlite && (source.type !== "volume" || !opts?.clearTarget || !opts.beforeReplace || opts.sourceIsFile))
+      throw new Error("SQLite snapshots must replace an entire named volume after validation.");
     const helperImage = compression === "zstd" ? "alpine:3" : HELPER_IMAGE;
     await this.ensureImage(helperImage);
 
@@ -887,6 +910,13 @@ export class DockerBackupExecutor implements BackupExecutor {
           opts?.signal?.throwIfAborted();
           // Checksum, size and cancellation run against the staged bytes. Direct
           // transfers omit the hook and continue straight to the destination.
+          if (sqlite) {
+            // The orchestrator has stopped the target. A second writer could
+            // otherwise replay a stale WAL or recreate one during replacement.
+            const users = await this.dockerode.listContainers({ filters: { volume: [source.source] } });
+            if (users.length) throw new Error("Stop all containers using this SQLite volume before restoring.");
+            await this.runtime.assertBackupAccess(service.projectId, { sources: [source.source] });
+          }
           await opts?.beforeReplace?.();
           opts?.signal?.throwIfAborted();
           if (isFile) {
