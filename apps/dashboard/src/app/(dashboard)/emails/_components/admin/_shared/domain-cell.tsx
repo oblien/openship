@@ -9,7 +9,7 @@ export function DomainCell({ domain, href, children }: { domain: string; href?: 
         <Icon name="globe" className="size-4 text-muted-foreground" />
       </span>
       <div className="min-w-0">
-        <p className="truncate text-sm font-medium text-foreground" title={domain}>
+        <p className="truncate text-base font-medium text-foreground" title={domain}>
           {href ? <Link href={href} scroll={false} className="hover:underline"><bdi>{domain}</bdi></Link> : <bdi>{domain}</bdi>}
         </p>
         {children}

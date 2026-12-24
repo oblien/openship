@@ -8,14 +8,6 @@ import { Button } from "@/components/ui/button";
 import { AddDomainButton } from "./add-domain-button";
 import { Icon as UiIcon } from "@repo/ui/icons";
 
-/**
- * Domains tab - list + create/edit/delete for vmail.domain rows.
- *
- * Real table layout (DataTable primitive) with sticky header, dense
- * rows, and proper columns: Domain · Mailboxes · Aliases · Quota ·
- * Status · actions. Skeleton placeholders cover loading.
- */
-
 import { useCallback, useEffect, useContext, useState } from "react";
 import {
   mailAdminApi,
@@ -250,11 +242,24 @@ export function DomainsTab({
     {
       key: "domain",
       header: t.emailsAdmin.domains.colDomain,
-      width: "minmax(220px, 1.5fr)",
-      cell: (r) => (
-        <DomainCell domain={r.domain} href={sectionHref?.(managed ? "dns" : "mailboxes", r.domain)}>
-          {r.description && <p className="mt-0.5 truncate text-xs text-muted-foreground">{r.description}</p>}
-        </DomainCell>
+      width: "1fr",
+      cell: row => (
+        <div className="flex min-w-0 flex-col gap-3 @min-[32rem]/table:flex-row @min-[32rem]/table:items-center @min-[32rem]/table:justify-between">
+          <DomainCell domain={row.domain} href={sectionHref?.(managed ? "dns" : "mailboxes", row.domain)}>
+            {row.description && <p className="mt-0.5 truncate text-sm text-muted-foreground">{row.description}</p>}
+            <div className="mt-1 flex flex-wrap items-center gap-1.5">
+              <StatusPill tone={row.active ? "success" : "neutral"}>
+                {row.active ? t.emailsAdmin.domains.active : t.emailsAdmin.domains.disabled}
+              </StatusPill>
+              {row.domain === primaryDomain && <StatusPill tone="info">{t.emailsAdmin.domains.primary}</StatusPill>}
+            </div>
+          </DomainCell>
+          {managed && (
+            <div className="ps-12 @min-[32rem]/table:shrink-0 @min-[32rem]/table:ps-0">
+              <MailboxSendingButton domain={row.domain} senderId={senders.data?.find(sender => sender.domain === row.domain)?.id} />
+            </div>
+          )}
+        </div>
       ),
     },
     {
@@ -262,64 +267,27 @@ export function DomainsTab({
       header: t.emailsAdmin.domains.colMailboxes,
       width: "110px",
       align: "right",
-      hideBelow: "md",
-      cell: (r) => (
-        <span className="text-sm text-foreground tabular-nums">
-          {r.mailboxes}
-        </span>
-      ),
+      hideBelow: managed ? "table-md" : "table-sm",
+      cell: row => <span className="tabular-nums">{row.mailboxes}</span>,
     },
-    ...(managed ? [{
-      key: "sending",
-      header: t.emailsAdmin.panel.tabs.sending,
-      width: "minmax(145px, 1fr)",
-      cell: (row: AdminDomain) => <MailboxSendingButton domain={row.domain} senderId={senders.data?.find(sender => sender.domain === row.domain)?.id} />,
-    }] : []),
     ...(!managed ? [{
       key: "aliases",
       header: t.emailsAdmin.domains.colAliases,
       width: "110px",
       align: "right" as const,
-      hideBelow: "md" as const,
-      cell: (r: AdminDomain) => (
-        <span className="text-sm text-foreground tabular-nums">
-          {r.aliases}
-        </span>
-      ),
+      hideBelow: "table-sm" as const,
+      cell: (row: AdminDomain) => <span className="tabular-nums">{row.aliases}</span>,
     }] : []),
     {
       key: "quota",
       header: t.emailsAdmin.domains.colQuota,
       width: "130px",
       align: "right",
-      hideBelow: "lg",
-      cell: (r) => (
-        <span className="text-sm text-muted-foreground tabular-nums">
-          {r.defaultQuotaMB > 0
-            ? `${(r.defaultQuotaMB / 1024).toFixed(1)} GB`
-            : "-"}
+      hideBelow: "table-md",
+      cell: row => (
+        <span className="text-muted-foreground tabular-nums">
+          {row.defaultQuotaMB > 0 ? (row.defaultQuotaMB / 1024).toFixed(1) + " GB" : "—"}
         </span>
-      ),
-    },
-    {
-      key: "status",
-      header: t.emailsAdmin.domains.colStatus,
-      width: "96px",
-      cell: (r) => (
-        <div className="flex items-center gap-1.5 flex-wrap">
-          {r.active ? (
-            <StatusPill tone="success">
-              {t.emailsAdmin.domains.active}
-            </StatusPill>
-          ) : (
-            <StatusPill tone="neutral">
-              {t.emailsAdmin.domains.disabled}
-            </StatusPill>
-          )}
-          {r.domain === primaryDomain && (
-            <StatusPill tone="info">{t.emailsAdmin.domains.primary}</StatusPill>
-          )}
-        </div>
       ),
     },
   ];

@@ -1386,9 +1386,22 @@ it("creates an OpenShip domain API key and copies its masked secret once", async
     expect(card.textContent).toContain("No API keys yet");
     await act(async () => guide.querySelector<HTMLButtonElement>('button[aria-label="Copy endpoint URL"]')!.click());
     expect(copy).toHaveBeenLastCalledWith("https://api.cloud.example.test/api/mail/send");
-    await act(async () => guide.querySelector("summary")!.click());
+    expect(guide.querySelector("pre:not([hidden])")).toBeNull();
+    for (const label of ["Copy SDK", "Copy skill"]) {
+      await act(async () => guide.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!.click());
+      const example = String(copy.mock.calls.at(-1)?.[0]);
+      expect(example).toContain('from "openship/client"');
+      expect(example).toContain('baseUrl: "https://api.cloud.example.test"');
+      expect(example).toContain("process.env.OPENSHIP_MAIL_API_KEY");
+      expect(example).toContain("await client.mail.send(");
+      expect(example).toContain("hello@notify.test");
+      expect(example).not.toContain(credential.key);
+      if (label === "Copy skill") expect(example).toMatch(/^---\nname: openship-mail\ndescription:/);
+    }
+    await act(async () => buttonNamed("cURL example", guide).click());
     await act(async () => guide.querySelector<HTMLButtonElement>('button[aria-label="Copy code"]')!.click());
     const request = String(copy.mock.calls.at(-1)?.[0]);
+    expect(guide.querySelector("pre:not([hidden])")?.textContent).toBe(request);
     expect(request).toMatch(/^curl https:\/\/api\.cloud\.example\.test\/api\/mail\/send /);
     expect(request).toContain("hello@notify.test");
     expect(request).toContain('"fromName": "Acme"');
@@ -1451,6 +1464,58 @@ it("shows a repeat check in progress, inline errors on failure, and the provider
   expect(feedback.querySelector("time")?.dateTime).toBe(sender.checkedAt);
   expect(h.verifySender).toHaveBeenCalledTimes(2);
   expect(container.textContent).not.toContain("Create API key");
+});
+
+it("refreshes only the selected sender and shows pending records without their values", async () => {
+  vi.useFakeTimers();
+  try {
+    const sender = { id: "studio", domain: "studio.test", state: "ready", checkedAt: "2026-12-22T12:00:00Z", records: [] };
+    const pending = { ...sender, state: "verifying", records: [
+      { type: "CNAME", name: "key._domainkey.studio.test", value: "private-cname", status: "lookup_error" },
+      { type: "TXT", name: "proof.studio.test", value: "private-proof", status: "verified" },
+    ] };
+    h.summary.mockResolvedValue({ plan: "team", sendingConfigured: true, service: null });
+    h.sendingDomains.mockResolvedValue({ data: [sender, { id: "other", domain: "other.test" }] });
+    h.sendingKeys.mockResolvedValue({ data: [] });
+    h.sender.mockResolvedValueOnce(sender).mockResolvedValueOnce(pending).mockRejectedValueOnce(new Error("Provider unavailable"));
+    await renderView("tab=sending&senderId=studio");
+    expect(container.textContent).toContain("Ready to send");
+    expect(container.textContent).toContain("Last checked");
+    await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+    expect(h.sender.mock.calls).toEqual([["studio"], ["studio"]]);
+    expect(h.verifySender).not.toHaveBeenCalled();
+    expect(container.textContent).toContain("DNS lookup failed");
+    expect(container.textContent).toContain("CNAME");
+    expect(container.textContent).toContain("key._domainkey.studio.test");
+    expect(container.textContent).not.toContain("proof.studio.test");
+    expect(container.textContent).not.toContain("private-cname");
+    expect(container.textContent).not.toContain("Create API key");
+    h.verifySender.mockResolvedValueOnce(sender);
+    await act(async () => buttonNamed("Verify").click());
+    expect(h.verifySender).toHaveBeenCalledExactlyOnceWith("studio");
+    expect(container.textContent).toContain("Create API key");
+    expect(container.textContent).not.toContain("DNS lookup failed");
+    await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+    expect(container.textContent).toContain("Provider unavailable");
+    expect(container.textContent).not.toContain("Ready to send");
+    expect(container.textContent).not.toContain("Create API key");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("refreshes the selected domain immediately when the provider blocks key creation", async () => {
+  const sender = { id: "team", domain: "team.test", state: "ready", records: [] };
+  h.summary.mockResolvedValue({ plan: "team", sendingConfigured: true, service: null });
+  h.sendingDomains.mockResolvedValue({ data: [sender] });
+  h.sendingKeys.mockResolvedValue({ data: [] });
+  h.sender.mockResolvedValueOnce(sender).mockResolvedValueOnce({ ...sender, state: "pending_dns" });
+  h.issueKey.mockRejectedValueOnce(new ApiError(409, "Conflict", { code: "MAIL_DOMAIN_PENDING" }));
+  await renderView("tab=sending&senderId=team");
+  await act(async () => buttonNamed("Create API key").click());
+  expect(h.sender.mock.calls).toEqual([["team"], ["team"]]);
+  expect(container.textContent).not.toContain("Ready to send");
+  expect(h.verifySender).not.toHaveBeenCalled();
 });
 
 it("switches the sending domain, DNS link, API keys, examples and SMTP together, with usage for the whole plan", async () => {
@@ -1543,7 +1608,9 @@ it("shows the newsletter hold separately from transactional traffic and delivery
   h.sendingQueue.mockResolvedValue(workspaceQueue("complaint_rate"));
   await renderView("mailView=sending");
   const stats = container.querySelector('section[aria-label="Sending activity"]')!;
-  expect(stats.textContent).toContain("Newsletters paused after too many complaints");
+  expect(stats.querySelector("details")?.open).toBe(false);
+  expect(stats.querySelector(':scope > [role="status"]')?.textContent).toContain("Newsletters paused after too many complaints");
+  await act(async () => stats.querySelector("summary")!.click());
   expect(stats.textContent).toContain("17 / 360");
   expect(stats.textContent).toContain("4 sec");
   await act(async () => buttonNamed("Transactional", stats).click());
@@ -1577,7 +1644,12 @@ it("shows plan recipients and workspace rate ceilings separately from monthly se
   });
   await renderView("mailView=sending");
   const stats = container.querySelector('section[aria-label="Sending activity"]')!;
-  expect(stats.textContent).toContain("9 accepted · 2 pending");
+  const disclosure = stats.querySelector("details")!;
+  expect(disclosure.open).toBe(false);
+  expect(disclosure.querySelector("summary")?.textContent).toContain("24h · 9 accepted · 2 pending");
+  expect(disclosure.querySelector("summary")?.textContent).not.toContain("Workspace queue");
+  await act(async () => disclosure.querySelector("summary")!.click());
+  expect(disclosure.open).toBe(true);
   expect(stats.textContent).toContain("89");
   expect(stats.textContent).toContain("120 recipients/min");
   expect(stats.textContent).toContain("10 recipients/s");
@@ -1857,7 +1929,9 @@ it("keeps a returning Team subscriber in the mail dashboard from Overview throug
   const pending = { ...domain, state: "verifying", records: [] };
   h.sender.mockResolvedValue(pending);
   h.sendingKeys.mockResolvedValue({ data: [] });
-  h.testEmail.mockRejectedValueOnce(new Error("Request timed out")).mockResolvedValueOnce({ from: "openship@team.test", to: "reader@example.test", receipt });
+  h.testEmail.mockRejectedValueOnce(new Error("Request timed out"))
+    .mockRejectedValueOnce(new ApiError(409, "Conflict", { code: "MAIL_DOMAIN_PENDING" }))
+    .mockResolvedValueOnce({ from: "openship@team.test", to: "reader@example.test", receipt });
   h.message.mockResolvedValueOnce({ ...receipt, state: "delivered" });
   await renderView();
   const active = () => container.querySelector('a[aria-current="page"]')?.textContent;
@@ -1903,9 +1977,16 @@ it("keeps a returning Team subscriber in the mail dashboard from Overview throug
   expect(h.testEmail).not.toHaveBeenCalled();
   await act(async () => { submit(); });
   expect(form.textContent).toContain("Request timed out");
+  h.sender.mockResolvedValueOnce(pending);
+  await act(async () => { submit(); });
+  expect(form.querySelector<HTMLButtonElement>('button[type="submit"]')!.disabled).toBe(true);
+  expect(input.value).toBe("reader@example.test");
+  await act(async () => [...form.querySelectorAll("button")].find(b => b.textContent === "Refresh")!.click());
+  expect(h.testEmail).toHaveBeenCalledTimes(2);
   await act(async () => { submit(); });
   expect(h.testEmail.mock.calls[0]).toEqual(["team", { to: "reader@example.test", idempotencyKey: expect.any(String) }]);
   expect(h.testEmail.mock.calls[1]).toEqual(h.testEmail.mock.calls[0]);
+  expect(h.testEmail.mock.calls[2]).toEqual(h.testEmail.mock.calls[0]);
   const modal = document.querySelector('section[aria-label="Test email"]')!;
   expect(modal.textContent).toContain("Queued for sending");
   expect(modal.textContent).toContain("msg1");
