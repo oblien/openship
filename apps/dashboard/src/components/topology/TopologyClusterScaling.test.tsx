@@ -123,6 +123,29 @@ async function selectCluster(id: string) {
 }
 
 describe("topology cluster scaling", () => {
+  it("confirms a same-manager migration without saving the proposed target first", async () => {
+    h.get.mockResolvedValue({ ...draft(), activeDeploymentId: "release", canMigrateToSwarm: true });
+    h.list.mockResolvedValue([swarm, { ...swarm, id: "other", name: "Other Swarm", serverIds: ["b"] }]);
+    h.scale.mockResolvedValue({ deploymentId: "moving" });
+    await render("server");
+    await act(async () => button("Use Production Swarm").click());
+    expect(button("Review migration").disabled).toBe(true);
+    await act(async () => host.querySelector<HTMLButtonElement>('[role="checkbox"]')!.click());
+    await act(async () => button("Review migration").click());
+    expect(document.body.textContent).toContain("Traffic may be interrupted");
+    expect(h.scale).not.toHaveBeenCalled();
+    const confirm = [...document.querySelectorAll("button")].find(el => el.textContent?.trim() === "Move to Swarm")!;
+    await act(async () => { confirm.click(); confirm.click(); });
+    expect(h.scale).toHaveBeenCalledOnce();
+    expect(h.scale).toHaveBeenCalledWith("project", {
+      replicas: 1, expectedUpdatedAt: draft().updatedAt, expectedDeploymentId: "release",
+      migration: { clusterId: "swarm", stateless: true, acknowledgeDowntime: true },
+    });
+    expect(h.set).not.toHaveBeenCalled();
+    expect(h.deploy).not.toHaveBeenCalled();
+    expect(h.push).toHaveBeenCalledWith("/build/moving");
+  });
+
   it("uses the current server's connected Swarm only after an explicit choice and review", async () => {
     h.get.mockResolvedValue({ ...draft(), targetRestrictions: { k3s: "Unsupported services" } });
     h.list.mockResolvedValue([

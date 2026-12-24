@@ -5,6 +5,17 @@ description: Connect servers, scale applications and databases, share files, and
 
 Openship's MCP tools use the same HTTP routes, authorization and engine operations as the dashboard and SDK. Fetch the `cluster-and-scale` prompt for an ordered workflow, and use `tools/list` for the exact input schemas available on your instance. The [generated catalog](/docs/api/mcp-tools) lists every tool and explains the HTTP-only routes.
 
+## Choose a target in Topology → Scale
+
+Opening Scale leaves your current deployment alone. Choose a target when you want the scheduler to maintain a specific instance count. A single VPS can run multiple instances, but they all depend on that machine.
+
+| What you run | Where to start | Limits |
+| --- | --- | --- |
+| A Docker web app on one VPS | Connect an existing Swarm manager on that server. Eligible apps can move in place. | Keep spare capacity for the switch. Local files cannot move with the app. |
+| A new Docker Compose project | Choose Swarm before the first deployment. | The count applies to stateless services. Services with local volumes stay on the manager with one instance. |
+| An app or worker with shared storage, or a managed PostgreSQL or Redis database | Prepare a K3s cluster. Configure shared volumes and databases separately. | Database replication has its own controls. K3s cannot place a Compose project as a unit. |
+| A static site or provider-managed release | Keep its existing hosting destination. | The application replica control does not apply. |
+
 ## What is supported
 
 | Capability                  | Current behavior                                                                                                                                                                                                                 |
@@ -60,7 +71,7 @@ Desktop and self-hosted controllers can cluster registered Linux servers. OpenSh
 
 ## Prerequisites and workspace
 
-Use a self-hosted or desktop Openship controller with registered SSH-accessible Linux servers. Network and runtime changes require fleet administration and access to every selected server. A grant to only one server does not authorize a cluster-wide operation. These tools are unavailable on the hosted Cloud controller; a desktop controller may still manage remote servers.
+Network and runtime changes require fleet administration and access to every selected server. Self-hosted and Desktop installations use registered Linux servers over SSH. On Cloud, check the eligible server list first. Ordinary Cloud workspace apps keep their managed deployment path.
 
 Call `get_permissions_workspaces` first. Pass the chosen `organizationId` at the top level of **every** tool call. An organization-bound credential cannot select another workspace. A private network ID, compute cluster ID, runtime ID, project ID and deployment ID identify different resources.
 
@@ -86,13 +97,21 @@ One active Swarm manager is enough. On a single-node Swarm, all instances share 
 3. Set the instance count, confirm the placement rules and choose **Review deployment**. Source builds need an image repository. Prebuilt images use their registry digest.
 4. For later changes, adjust **Instances** on the same tab, review the count and apply it. Check **Ready instances** after deployment. The count stays fixed until you change it.
 
-A project with an earlier deployment attempt, including a cancelled or failed one, can still have data and routes on its original server. To move it to Swarm, create a new project, migrate its data, verify the new release and then switch traffic. Changing the instance count on the current Swarm needs no migration.
+### Move a running Docker app to Swarm
+
+For a single stateless web container on a registered self-hosted or Desktop server, connect that same server as a Swarm manager. In **Topology → Scale**, select its Swarm, set the count and confirm the app stores important data externally. For a locally built image, specify a registry repository accessible to every node. Review who can pull images from it. Choose **Review migration**, then **Move to Swarm**.
+
+OpenShip checks the running container, image and mounts. It reuses the current image, starts the new instances and verifies the routes before retiring Docker's original container. Keep enough free memory and CPU for both releases. Traffic can briefly stop during the switch. You keep the same project, domains and deployment history. Rollback is available for releases on the current cluster.
+
+If checks fail, inspect the deployment log and confirm the previous URL still works. If route recovery cannot be confirmed, inspect both releases before removing either. OpenShip does not copy container files. Compose stacks, databases, mounted storage, workers, attached services, uploads, projects without an active release and moves to another server need a separate migration plan.
+
+API and MCP clients should read the project cluster state first. Only when `canMigrateToSwarm` is true, submit the reviewed `expectedUpdatedAt`, `expectedDeploymentId` and `replicas` to the existing scale operation. Include `migration` with the selected `clusterId`, `stateless: true`, `acknowledgeDowntime: true` and the required `imageRepository`. Poll the returned deployment ID. A normal target edit cannot move a project with deployment history.
 
 For the project cluster API, send `acknowledgePlacement: true` when selecting Swarm. Kubernetes uses `stateless: true`.
 
 Swarm uses the shared environment resolution, builds, deployment records, routing, logs, replica changes and rollback workflow. Services with named or image-declared volumes keep one instance pinned to the connected manager. Stateless services use the selected instance count across eligible Linux nodes of the image's architecture. Config files are mounted as release-specific Swarm secrets. The existing Edge reaches tasks through a private manager gateway, with no automatic cluster-wide ingress publication.
 
-Replacements stop the previous service before starting the new one, so expect a short interruption. A failed readiness check restores the previous service only after the candidate is confirmed stopped. If the manager does not confirm candidate creation, automatic recovery leaves the previous service stopped; inspect the failed deployment and manager before retrying. Rollback restores the earlier **image and configuration**, not earlier database contents. Project deletion keeps volumes unless you explicitly choose to erase them. Disconnecting the cluster requires removing its Openship projects and retained deployments first; it never runs `swarm leave`.
+Subsequent Swarm replacements stop the previous service before starting the new one, so expect a short interruption. A failed readiness check restores the previous service only after the candidate is confirmed stopped. If the manager does not confirm candidate creation, automatic recovery leaves the previous service stopped; inspect the failed deployment and manager before retrying. Rollback restores the earlier **image and configuration**, not earlier database contents. Project deletion keeps volumes unless you explicitly choose to erase them. Disconnecting the cluster requires removing its Openship projects and retained deployments first; it never runs `swarm leave`.
 
 This version does not provide cluster/node administration, migration of existing stacks, global/job scheduling modes, native rolling-update policies, shared/distributed storage, GPU scheduling, per-service swap controls, host bind mounts, shared process/network namespaces, task terminals or aggregate task resource measurements. Static-file deployments must use a serving container. Stateful data does not fail over to another node. Use Docker's own cluster tools for membership and backups for data recovery. Openship's existing Kubernetes database operators and storage tools remain Kubernetes-only.
 
