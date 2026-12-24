@@ -7,8 +7,9 @@ import type { ManagedMailReceipt } from "@repo/contracts/managed-mail";
 import { repos } from "@repo/db";
 import { diagnostics } from "@repo/core/diagnostics";
 import { env } from "../../config/env";
+import { cacheStore } from "../../lib/cache-store";
 import { encryptWithKey, decryptWithKey } from "../../lib/encryption";
-import { canReplay, type SendingAuthority } from "./sending-access";
+import { assertDomainReady, replayDomain, type SendingAuthority, type SendingDomain } from "./sending-access";
 import { getOblienClient } from "../../lib/oblien-client";
 import { createProvisionLock } from "../../lib/provision-lock";
 import { admitPlanSend } from "./sending-rate";
@@ -210,6 +211,33 @@ function replayKey(owner: SendingOwner, requestId: string, payloadHash: string) 
     .digest();
 }
 
+// Provider-accounted sends have no local submission row. Keep just a receipt
+// reference for an exact retry during the same short recovery window.
+function recentReceipt(org: string, domainId: string, requestId: string, payloadHash: string) {
+  const key = createHash("sha256")
+    .update(JSON.stringify([org, domainId, requestId, payloadHash]))
+    .digest("hex");
+  const store = () => cacheStore<string>("managed-mail:receipt");
+  return {
+    async read() {
+      try {
+        return await (await store()).get(key);
+      } catch (error) {
+        diagnostics.warn("managed-mail", "Could not look up a recent mail receipt.", {}, error);
+        return null;
+      }
+    },
+    async remember(id: string) {
+      try {
+        await (await store()).set(key, id, replayWindow / 1000);
+      } catch (error) {
+        // A cache fault must never turn a successful send into a failed request.
+        diagnostics.warn("managed-mail", "Could not cache a recent mail receipt.", {}, error);
+      }
+    },
+  };
+}
+
 function definitelyRejected(error: unknown) {
   if (!(error instanceof OblienError)) return false;
   if (error.status === 402) return error.code === "mail_insufficient_credits" || error.code === "mail_credit_quota_exhausted";
@@ -217,9 +245,11 @@ function definitelyRejected(error: unknown) {
   return [400, 401, 403, 404, 413, 422, 429].includes(error.status ?? 0);
 }
 
-export function submitForPlan(owner: SendingOwner, message: Message, requestId: string, authority: SendingAuthority) {
+type Sender = Omit<SendingAuthority, "domainId"> & { domain: SendingDomain };
+
+export function submitForPlan(owner: SendingOwner, message: Message, requestId: string, sender: Sender) {
   const extra = attachmentSendsPerRecipient(message);
-  return sendingLock(owner.org).run(() => submitLocked(owner, message, requestId, authority, extra));
+  return sendingLock(owner.org).run(() => submitLocked(owner, message, requestId, sender, extra));
 }
 
 /** A verified renewal can precede the webhook that extends the provider's
@@ -263,7 +293,7 @@ async function sendWithRenewal(
 }
 
 /** All callers, including recovery, hold the same cross-replica workspace lock. */
-async function submitLocked(owner: SendingOwner, message: Message, requestId: string, authority: SendingAuthority, extraPerRecipient: number) {
+async function submitLocked(owner: SendingOwner, message: Message, requestId: string, { domain, ...actor }: Sender, extraPerRecipient: number) {
   const provider = getOblienClient().mail.messages;
   const grant = await sendingEntitlement(owner);
   if (!grant) throw new AppError("This mail plan is inactive.", 403);
@@ -271,15 +301,27 @@ async function submitLocked(owner: SendingOwner, message: Message, requestId: st
   const account = await repos.managedMail.account(owner.org);
   if (account?.newsletterSetup === "paused" && (message.category === "marketing" || message.unsubscribeUrl || message.listId))
     throw new AppError("Newsletters are paused for this workspace.", 403, "mail_marketing_paused");
+  const payloadHash = createHash("sha256").update(JSON.stringify(message, (_, value) =>
+    value && typeof value === "object" && !Array.isArray(value)
+      ? Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]]))
+      : value)).digest("hex");
+  // During DNS re-verification, only an exact, already submitted message can
+  // return a receipt. Never dispatch a message to discover its outcome.
+  const checkingDns = domain.state === "pending_dns" || domain.state === "verifying";
+  const previous = (domain.state === "ready" || checkingDns) && account?.sendingBaseline
+    ? await repos.managedMail.submission(owner.org, requestId) : null;
+  if (previous && (previous.serviceId !== (owner.serviceId ?? null) || previous.payloadHash !== payloadHash))
+    throw new AppError("This idempotency key belongs to a different submission.", 409, "mail_idempotency_conflict");
+  const receiptId = previous?.receiptId ?? (checkingDns && !previous && !owner.serviceId
+    ? await recentReceipt(owner.org, domain.id, requestId, payloadHash).read() : null);
+  if (receiptId) return provider.get(owner.namespace, receiptId);
+  assertDomainReady(domain.state);
+
   // A single-plan workspace normally relies on upstream recipient counts.
   // Its first file needs local monthly accounting before any provider call.
   const baseline = extraPerRecipient && !owner.serviceId && !account?.sendingBaseline
     ? await enablePlanAccounting(owner.org, owner.namespace)
     : account?.sendingBaseline;
-  const payloadHash = createHash("sha256").update(JSON.stringify(message, (_, value) =>
-    value && typeof value === "object" && !Array.isArray(value)
-      ? Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]]))
-      : value)).digest("hex");
   const recipients = message.to.length + (message.cc?.length ?? 0) + (message.bcc?.length ?? 0);
   const limits = mailEntitlementLimits(grant);
   const admit = () => admitPlanSend(owner, limits.recipientsPerMinute, recipients, requestId, payloadHash);
@@ -289,12 +331,11 @@ async function submitLocked(owner: SendingOwner, message: Message, requestId: st
   if (!baseline) {
     if (owner.serviceId) throw new AppError("Enable sending for this mail plan first.", 409);
     await admit();
-    return send();
+    const receipt = await send();
+    await recentReceipt(owner.org, domain.id, requestId, payloadHash).remember(receipt.id);
+    return receipt;
   }
-  const previous = await repos.managedMail.submission(owner.org, requestId);
-  if (previous && (previous.serviceId !== (owner.serviceId ?? null) || previous.payloadHash !== payloadHash))
-    throw new AppError("This idempotency key belongs to a different submission.", 409, "mail_idempotency_conflict");
-  if (previous?.receiptId) return provider.get(owner.namespace, previous.receiptId);
+  const authority: SendingAuthority = { ...actor, domainId: domain.id };
   const attachmentSends = recipients * extraPerRecipient;
   const now = new Date();
   const dayStart = +now - 86400000;
@@ -373,9 +414,10 @@ async function recoverSubmission(org: string, requestId: string, cutoff: Date) {
     const { message, authority }: { message: Message; authority: SendingAuthority } = JSON.parse(
       decryptWithKey(replayKey(owner, requestId, row.payloadHash), row.replayEncrypted),
     );
-    if (!await canReplay(owner, authority, message.from)) throw new Error("Mail submission authority changed.");
+    const domain = await replayDomain(owner, authority, message.from);
+    if (!domain) throw new Error("Mail submission authority changed.");
     if (+row.replayExpiresAt > Date.now())
-      await submitLocked(owner, message, requestId, authority, attachmentSendsPerRecipient(message));
+      await submitLocked(owner, message, requestId, { ...authority, domain }, attachmentSendsPerRecipient(message));
   });
 }
 

@@ -16,10 +16,22 @@ export async function getSendingDomain(owner: SendingOwner, id: string) {
   return domain;
 }
 
+export type SendingDomain = Awaited<ReturnType<typeof getSendingDomain>>;
+
+export function assertDomainReady(state: SendingDomain["state"]) {
+  if (state === "ready") return;
+  const reason = {
+    pending_dns: "The sending domain is waiting for DNS records.",
+    verifying: "The mail provider is still verifying the sending domain.",
+    verification_failed: "Sending domain verification failed.",
+    disabled: "The sending domain is disabled.",
+  }[state];
+  throw new AppError((reason ?? "The sending domain is not ready.") + " Check the domain in Emails → Sending.", 409, "MAIL_DOMAIN_PENDING");
+}
+
 export async function readyDomain(owner: SendingOwner, id: string) {
   const domain = await getSendingDomain(owner, id);
-  if (domain.state !== "ready")
-    throw new AppError("Verify this sending domain first.", 409, "MAIL_DOMAIN_PENDING");
+  assertDomainReady(domain.state);
   return domain;
 }
 
@@ -39,13 +51,13 @@ export async function mailKeyDomain(org: string, userId: string, tokenId: string
 }
 
 /** A queued retry gets no bearer secret. Revalidate its original authority before calling the provider. */
-export async function canReplay(owner: SendingOwner, { domainId, userId, tokenId }: SendingAuthority, from: string) {
+export async function replayDomain(owner: SendingOwner, { domainId, userId, tokenId }: SendingAuthority, from: string) {
   if (tokenId) {
     const key = await repos.personalAccessToken.findById(tokenId);
     if (!key || key.organizationId !== owner.org || key.userId !== userId || key.revokedAt || key.readOnly ||
-        !key.scoped || (key.expiresAt && +key.expiresAt <= Date.now())) return false;
-    if (await mailKeyDomain(owner.org, userId, tokenId) !== domainId) return false;
-  } else if (!await checkPermission(userId, owner.org, { resourceType: "billing", resourceId: "*", action: "admin" })) return false;
+        !key.scoped || (key.expiresAt && +key.expiresAt <= Date.now())) return null;
+    if (await mailKeyDomain(owner.org, userId, tokenId) !== domainId) return null;
+  } else if (!await checkPermission(userId, owner.org, { resourceType: "billing", resourceId: "*", action: "admin" })) return null;
   const domain = await readyDomain(owner, domainId);
-  return from.split("@")[1]?.toLowerCase() === domain.domain.toLowerCase();
+  return from.split("@")[1]?.toLowerCase() === domain.domain.toLowerCase() ? domain : null;
 }
