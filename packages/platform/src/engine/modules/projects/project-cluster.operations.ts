@@ -31,6 +31,13 @@ import {
 } from "../system/server-cluster.operations";
 import { projectToClass, snapshotToClass } from "../deployments/deployment-class";
 
+// Failed and cancelled attempts may also retain containers, data and routes.
+// Check again under the project lock when saving a new Swarm target.
+async function swarmMigrationReason(projectId: string, hasActiveRelease = false) {
+  if (hasActiveRelease || (await repos.deployment.hasProjectDeployments(projectId)))
+    return "To use Docker Swarm, create a new project and migrate its data and routes. This project already has deployment history.";
+}
+
 export function createProjectClusterOperations(
   recordAudit: ProjectDependencies["recordAudit"],
 ): ResourceServices<typeof ProjectClusterSchemas> {
@@ -46,18 +53,31 @@ export function createProjectClusterOperations(
     const meta = active?.meta as DeploymentMeta | null;
     if (meta?.clusterId && meta.clusterId !== project.clusterId)
       await assertProjectClusterAccess(ctx.organizationId, meta.clusterId);
+    const workload = {
+      workload: projectToClass(project).workload,
+      framework: project.framework,
+      image: project.releaseSource?.imageTemplate,
+      volumes: resolveProjectVolumes(project.volumes, project.framework),
+      services,
+    };
+    const reasonFor = (provider?: "swarm" | "k3s") =>
+      project.appTemplateId === "openship"
+        ? "The OpenShip control plane cannot be replicated through application scaling."
+        : clusterWorkloadUnsupportedReason({ ...workload, provider });
+    // An unbound draft can have services that only Swarm can place. Keep the
+    // selected runtime authoritative once the project has a cluster.
+    let unavailableReason = reasonFor(selectedRuntime?.provider);
+    let targetRestrictions: ProjectCluster["targetRestrictions"];
+    if (!project.clusterId) {
+      const k3s = unavailableReason;
+      const swarm = reasonFor("swarm") ?? (await swarmMigrationReason(id, !!active));
+      unavailableReason = k3s && swarm ? swarm : null;
+      if (!unavailableReason && (k3s || swarm))
+        targetRestrictions = k3s ? { k3s } : { swarm };
+    }
     const result: ProjectCluster = {
-      unavailableReason:
-        project.appTemplateId === "openship"
-          ? "The OpenShip control plane cannot be replicated through application scaling."
-          : clusterWorkloadUnsupportedReason({
-              provider: selectedRuntime?.provider,
-              workload: projectToClass(project).workload,
-              framework: project.framework,
-              image: project.releaseSource?.imageTemplate,
-              volumes: resolveProjectVolumes(project.volumes, project.framework),
-              services,
-            }),
+      unavailableReason,
+      ...(targetRestrictions && { targetRestrictions }),
       clusterId: project.clusterId,
       serverId: project.serverId,
       config: project.clusterConfig,
@@ -178,17 +198,10 @@ export function createProjectClusterOperations(
               422,
               "CLUSTER_PLACEMENT_ACKNOWLEDGEMENT_REQUIRED",
             );
-          if (
-            runtime.provider === "swarm" &&
-            project.clusterId !== input.clusterId &&
-            // Failed/cancelled attempts can retain containers, images and data too.
-            (await repos.deployment.findLatestByProject(project.id))
-          )
-            throw new AppError(
-              "Create a new project on this Swarm. Moving a previously deployed project requires an explicit data and routing migration.",
-              422,
-              "CLUSTER_MIGRATION_REQUIRED",
-            );
+          if (runtime.provider === "swarm" && project.clusterId !== input.clusterId) {
+            const reason = await swarmMigrationReason(project.id);
+            if (reason) throw new AppError(reason, 422, "CLUSTER_MIGRATION_REQUIRED");
+          }
           for (const host of runtime.plan.hosts) await authorizeMember(ctx, host.serverId);
           await assertClusterWorkloadSupported({
             provider: runtime.provider,

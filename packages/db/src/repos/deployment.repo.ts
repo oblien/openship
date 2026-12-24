@@ -1843,6 +1843,15 @@ export function createDeploymentRepo(db: Database, encryption: ConfigurationEncr
       return rows.map((row) => codec.openDeployment(row)!);
     },
 
+    /** Include failed or cancelled attempts without opening release configuration. */
+    async hasProjectDeployments(projectId: string): Promise<boolean> {
+      const row = await db.query.deployment.findFirst({
+        columns: { id: true },
+        where: eq(deployment.projectId, projectId),
+      });
+      return !!row;
+    },
+
     /** Find the most recent deployment for a project (any status) */
     async findLatestByProject(projectId: string) {
       return codec.openDeployment(await db.query.deployment.findFirst({
