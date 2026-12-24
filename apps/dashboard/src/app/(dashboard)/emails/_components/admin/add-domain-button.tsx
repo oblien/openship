@@ -121,6 +121,7 @@ function CreateDomainForm({
   const [inboxCreated, setInboxCreated] = useState(false);
   const organization = useRef(getActiveOrganizationId()).current;
   const [description, setDescription] = useState("");
+  const [postmasterAlias, setPostmasterAlias] = useState("");
   const [defaultQuotaGB, setDefaultQuotaGB] = useState("");
   const hostname = domain.trim().toLowerCase();
   const selectedSender = (withSending || existingSender) && sender?.domain === hostname ? sender : undefined;
@@ -213,6 +214,7 @@ function CreateDomainForm({
         domain: hostname,
         ...(managed && selectedSender && { senderId: selectedSender.id }),
         description: description.trim() || undefined,
+        postmasterAlias: (!managed && postmasterAlias.trim()) || undefined,
         defaultQuotaMB: defaultQuotaGB ? mailboxQuotaMB(defaultQuotaGB) : undefined,
       });
       if (!active()) return;
@@ -295,6 +297,21 @@ function CreateDomainForm({
                 placeholder={t.emailsAdmin.domains.create.descPlaceholder}
               />
             </Field>
+            {!managed && (
+              <Field label={create.postmasterLabel} hint={create.postmasterHint}>
+                <Input
+                  variant="filled"
+                  type="email"
+                  autoCapitalize="none"
+                  autoComplete="off"
+                  spellCheck={false}
+                  dir="ltr"
+                  value={postmasterAlias}
+                  onChange={(e) => setPostmasterAlias(e.target.value)}
+                  placeholder="admin@acme.com"
+                />
+              </Field>
+            )}
             <MailboxQuotaField
               label={t.emailsAdmin.domains.create.quotaLabel}
               hint={managed ? undefined : t.emailsAdmin.domains.create.quotaHint}

@@ -218,6 +218,19 @@ its MX/SPF/DKIM/DMARC records before mail flows. Row actions let you **Edit** (d
 active) or **Delete** (with a cascade checkbox when a domain still has mailboxes or aliases). Newly-added
 domains show a reputation warm-up banner.
 
+Self-hosted servers create a `postmaster@` mailbox for each new domain by default. To forward mail to
+an existing inbox, open **Add domain → Advanced** and enter the address in **Forward postmaster@ to**.
+OpenShip saves the domain and alias together. If forwarding fails, correct the address or server
+configuration and try adding the domain again.
+
+If your outbound relay handles all senders, the DNS banner reminds you to verify the new domain with
+the provider. A provider that requires verification may reject mail until you finish this step.
+
+On ports 587 and 465, the standard OpenShip Mail container removes `User-Agent`, `X-Mailer` and
+`X-Android-Message-ID` from the outgoing message. This rule leaves attached messages and incoming
+mail on port 25 alone. If you configured a custom Postfix cleanup service or gave the cleanup
+service its own header checks, your policy takes precedence.
+
 ### Mailboxes
 
 Always scoped to one domain via the picker at the top (defaults to the primary domain; the choice mirrors to

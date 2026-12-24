@@ -65,6 +65,9 @@ python3 -I /opt/openship-mail/api-relay-config.py restore
 
 # An older bind-mounted master.cf hides corrected image defaults (#392).
 bash /opt/openship-mail/postfix-filter-tls.sh
+# Privacy only, so a failure here must not keep the mail server from starting.
+bash /opt/openship-mail/postfix-submission-privacy.sh \
+  || log "WARN: could not enable submission header scrubbing"
 mkdir -p /var/vmail /var/spool/postfix /var/lib/dkim /var/lib/clamav
 if getent passwd vmail >/dev/null 2>&1; then
   chown -R vmail:vmail /var/vmail 2>/dev/null || true

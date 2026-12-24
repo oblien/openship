@@ -207,6 +207,7 @@
     "pendingDescAfter": " に配信できるようになります。MX レコードは既存のメールサーバーを指しており、DKIM はドメイン追加時に自動生成されました。DNS プロバイダーで追加したうえで、次をクリックしてください: ",
     "pendingDescAction": "レコードを設定しました - 続行",
     "pendingDescEnd": "。",
+    "pendingRelayNote": "送信メールは {provider} 経由で送信されます。{domain} を {provider} でも認証してください。認証しないと、このドメインからのメールは拒否されます。",
     "emptyTitle": "ドメインがまだありません",
     "emptyDesc": "ドメインを追加すると、その配下でメールボックスのホスティングを開始できます。そのドメインの MX レコードがこのメールサーバーを指していることを確認してください。",
     "acknowledgeFailed": "DNS レコードの確認に失敗しました",
@@ -221,6 +222,8 @@
       "descLabel": "説明",
       "descHint": "任意 - ダッシュボードにのみ表示されます。",
       "descPlaceholder": "Acme Corp マーケティング",
+      "postmasterLabel": "postmaster@ の転送先",
+      "postmasterHint": "任意。空欄にすると、postmaster@ 専用のメールボックスが作成されます。",
       "quotaLabel": "デフォルトのメールボックスクォータ (GB)",
       "quotaHint": "任意。このドメインの新規メールボックスのデフォルト値で、メールボックスごとに上書きできます。無制限にする場合は空欄のままにしてください。"
     },
