@@ -5,7 +5,7 @@ import { trackBackgroundWork } from "../../lib/background-work";
  * map, the visitor counts, top paths, and response mix.
  *
  * Mode dispatch reuses the boundary the rest of analytics already uses,
- * `resolveProjectTrafficSources()`: a project's traffic is observed either at a
+ * `resolveProjectTraffic()`: a project's traffic is observed either at a
  * managed server's OpenResty (self-hosted) or at Oblien's edge (Cloud), and the
  * source objects say which. No new adapter layer — this is the same handoff the
  * timeseries path takes, applied to a different metric.
@@ -26,10 +26,10 @@ import { trackBackgroundWork } from "../../lib/background-work";
 
 import { repos } from "@repo/db";
 import { NotFoundError } from "@repo/core";
-import { resolveProjectTrafficSources, type ProjectTrafficSource } from "@repo/platform/engine/lib/project-analytics";
+import { resolveProjectTraffic, type ProjectTrafficSource } from "@repo/platform/engine/lib/project-analytics";
 import { fetchMgmt } from "@repo/platform/engine/lib/edge-management";
 import { scrapeServerIfStale } from "@repo/platform/engine/modules/system/analytics-scraper";
-import { addSlowRoute, ownsSlowRoutes, readSlowRoutes, type EdgeSlowRoutes } from "@repo/platform/engine/modules/monitoring/slow-routes";
+import { ownedSlowRoutes, readSlowRoutes, type EdgeSlowRoutes } from "@repo/platform/engine/modules/monitoring/slow-routes";
 import type { SlowRoute } from "@repo/platform/engine/modules/notifications/slow-route";
 import type { ExecutionContext as RequestContext } from "@repo/platform";
 
@@ -214,7 +214,7 @@ async function collectSelfHosted(
   const countries: Record<string, number> = {};
   const paths: Record<string, number> = {};
   const statuses: Record<string, number> = {};
-  const slowRoutes = new Map<string, SlowRoute>();
+  const slowByDomain = new Map<string, SlowRoute[]>();
   // Upper bound (sum of per-day distinct) and lower bound (largest single day) —
   // see the field docs on ProjectGeoResult.
   let visitorDays = 0;
@@ -265,8 +265,9 @@ async function collectSelfHosted(
         addInto(paths, liveToday.paths);
         addInto(statuses, liveToday.statuses);
         const report = liveToday.slow_routes;
-        if (pathsEnabled && report?.project_id === projectId && await ownsSlowRoutes(domain, projectId)) {
-          for (const sample of readSlowRoutes(report)) addSlowRoute(slowRoutes, sample);
+        if (pathsEnabled && report?.project_id === projectId) {
+          const samples = readSlowRoutes(report);
+          if (samples.length) slowByDomain.set(domain, samples);
         }
         const v = typeof liveToday.visitors === "number" ? liveToday.visitors : 0;
         visitorDays += v;
@@ -290,7 +291,7 @@ async function collectSelfHosted(
     geoAvailable,
     approximate,
     pathsEnabled,
-    slowRoutes: [...slowRoutes.values()].sort((a, b) => b.maxMs - a.maxMs).slice(0, TOP_PATHS_LIMIT),
+    slowRoutes: (await ownedSlowRoutes(projectId, slowByDomain)).slice(0, TOP_PATHS_LIMIT),
     source: "self-hosted",
   };
 }
@@ -324,7 +325,7 @@ export async function getProjectGeo(
   // `domain` is validated against the project's tracked domains inside the
   // resolver (an unknown value falls back to the primary), so a client can never
   // read analytics for an arbitrary cross-tenant host.
-  const sources = await resolveProjectTrafficSources(projectId, { domain });
+  const { sources } = await resolveProjectTraffic(project, { domain });
   if (sources.length === 0) return EMPTY;
 
   const source = sources[0];

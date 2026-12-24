@@ -1,4 +1,4 @@
-import { beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import { db, repos, schema } from "@repo/db";
 import {
@@ -141,6 +141,25 @@ describe("alertSlowRoutes", () => {
     await run({ "GET /<!here>|*x*[a](https://b.test)": { count: 1, max_ms: 13_000 } });
     await run({ "GET /token?secret=never": { count: 1, max_ms: 13_000 } });
     expect(await alerts()).toEqual([]);
+  });
+
+  it("resolves the active release once for all hostnames on a project", async () => {
+    const project = vi.spyOn(repos.project, "findById");
+    const deployment = vi.spyOn(repos.deployment, "findById");
+    const owners = vi.spyOn(repos.domain, "listHostnameOwners");
+    const report = { project_id: "app", routes: { [KEEP]: { count: 1, max_ms: 12_000 } } };
+    try {
+      // Neither hostname can be attributed, so notification authorization is out of scope.
+      await alertSlowRoutes("s1", [["pending.test", report], ["ambiguous.test", report]], NOW);
+      expect(project).toHaveBeenCalledTimes(1);
+      expect(deployment).toHaveBeenCalledTimes(1);
+      expect(owners).toHaveBeenCalledTimes(1);
+      expect(await alerts()).toEqual([]);
+    } finally {
+      project.mockRestore();
+      deployment.mockRestore();
+      owners.mockRestore();
+    }
   });
 
   it("sends one batch across days and aliases without losing the worst wait", async () => {

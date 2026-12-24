@@ -27,7 +27,8 @@ vi.mock("@repo/db", () => ({
   repos: {
     project: { findById: vi.fn(async () => h.project) },
     domain: {
-      findByHostname: vi.fn(async (host: string) => host === "a.com" ? { projectId: "p1", verified: true } : undefined),
+      listHostnameOwners: vi.fn(async (hosts: string[]) =>
+        hosts.includes("a.com") ? [{ hostname: "a.com", projectId: "p1", verified: true }] : []),
     },
     analytics: {
       queryGeoRange: vi.fn(async () => h.geoRows),
@@ -37,6 +38,7 @@ vi.mock("@repo/db", () => ({
 
 vi.mock("@repo/platform/engine/lib/project-analytics", () => ({
   resolveProjectTrafficSources: vi.fn(async () => h.sources),
+  resolveProjectTraffic: vi.fn(async () => ({ sources: h.sources })),
 }));
 vi.mock("@repo/platform/engine/lib/edge-management", () => ({
   fetchMgmt: vi.fn(async (_serverId: string, path: string) => {

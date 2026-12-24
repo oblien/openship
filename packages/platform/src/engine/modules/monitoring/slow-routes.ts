@@ -9,8 +9,7 @@
 
 import { isRecord } from "@repo/contracts";
 import { repos } from "@repo/db";
-import { findActiveDeployment } from "../../lib/active-deployment";
-import { resolveProjectTrafficSources } from "../../lib/project-analytics";
+import { resolveProjectTraffic } from "../../lib/project-analytics";
 import { prepareSlowRoutes, type SlowRoute } from "../notifications/slow-route";
 import {
   isProductionApplicationTarget,
@@ -51,33 +50,41 @@ export function readSlowRoutes(report: EdgeSlowRoutes, minMs = 1_000): SlowRoute
   return rows;
 }
 
-/** The edge groups www with the apex. Never guess when those hosts belong to different projects. */
-export async function ownsSlowRoutes(domain: string, projectId: string): Promise<boolean> {
-  const rows = await Promise.all([domain, `www.${domain}`].map(host => repos.domain.findByHostname(host)));
-  return (
-    rows.some(row => row?.verified && row.status !== "removing") &&
-    rows.every(row => !row || row.projectId === projectId)
-  );
-}
-
-/** Merge one route into a set that spans several hostnames. */
-export function addSlowRoute(into: Map<string, SlowRoute>, { route, count, maxMs }: SlowRoute) {
-  const prior = into.get(route);
-  into.set(route, {
-    route,
-    count: count + (prior?.count ?? 0),
-    maxMs: Math.max(maxMs, prior?.maxMs ?? 0),
-  });
+/** www and the apex share a counter. Check every reported pair together and
+ * discard a pair if either hostname belongs to a different project. */
+export async function ownedSlowRoutes(
+  projectId: string,
+  hosts: ReadonlyMap<string, SlowRoute[]>,
+): Promise<SlowRoute[]> {
+  if (!hosts.size) return [];
+  const hostnames = [...hosts.keys()].flatMap(domain => [domain, `www.${domain}`]);
+  const owners = await repos.domain.listHostnameOwners(hostnames);
+  const byHost = new Map(owners.map(row => [row.hostname, row]));
+  const routes = new Map<string, SlowRoute>();
+  for (const [domain, samples] of hosts) {
+    const pair = [byHost.get(domain), byHost.get(`www.${domain}`)];
+    if (pair.some(row => row && row.projectId !== projectId)) continue;
+    if (!pair.some(row => row?.verified && row.status !== "removing")) continue;
+    for (const { route, count, maxMs } of samples) {
+      const prior = routes.get(route);
+      routes.set(route, {
+        route,
+        count: count + (prior?.count ?? 0),
+        maxMs: Math.max(maxMs, prior?.maxMs ?? 0),
+      });
+    }
+  }
+  return [...routes.values()].sort((a, b) => b.maxMs - a.maxMs);
 }
 
 /** The production project that answers for a hostname on this server. */
-async function findTarget(serverId: string, projectId: string): Promise<AlertTarget | null> {
+async function findTarget(serverId: string, projectId: string) {
   const project = await repos.project.findById(projectId);
   if (!project?.activeDeploymentId || project.disabledAt || !project.collectPaths || project.workspaceId) return null;
   const server = await repos.server.getInOrganization(serverId, project.organizationId);
   if (!server || server.workspaceId || server.purpose === "migration_source") return null;
-  const deployment = await findActiveDeployment(project);
-  if (!deployment || deployment.projectId !== projectId) return null;
+  const { deployment, sources } = await resolveProjectTraffic(project);
+  if (!deployment) return null;
   if (
     !isProductionApplicationTarget({
       environmentType: project.environmentType,
@@ -85,12 +92,16 @@ async function findTarget(serverId: string, projectId: string): Promise<AlertTar
     })
   )
     return null;
-  return {
+  const target: AlertTarget = {
     organizationId: project.organizationId,
     projectId: project.id,
     projectName: project.name,
     deploymentId: deployment.id,
   };
+  const domains = sources
+    .filter(source => source.kind === "self-hosted" && source.serverId === serverId)
+    .map(source => source.domain);
+  return { target, domains };
 }
 
 export async function alertSlowRoutes(
@@ -109,19 +120,16 @@ export async function alertSlowRoutes(
     projects.set(report.project_id, hosts);
   }
   for (const [projectId, hosts] of projects) {
-    const target = await findTarget(serverId, projectId);
-    if (!target) continue;
-    const routes = new Map<string, SlowRoute>();
-    for (const source of await resolveProjectTrafficSources(projectId)) {
-      if (source.kind !== "self-hosted" || source.serverId !== serverId) continue;
-      const samples = hosts.get(source.domain);
-      if (!samples || !(await ownsSlowRoutes(source.domain, projectId))) continue;
-      for (const sample of samples) addSlowRoute(routes, sample);
+    const match = await findTarget(serverId, projectId);
+    if (!match) continue;
+    const tracked = new Map<string, SlowRoute[]>();
+    for (const domain of match.domains) {
+      const samples = hosts.get(domain);
+      if (samples) tracked.set(domain, samples);
     }
-    if (!routes.size) continue;
-    const groups = [...routes.values()]
-      .sort((a, b) => b.maxMs - a.maxMs)
-      .map((route) => ({ ...route, latestEventAtMs: nowMs }));
-    await sendDueAlerts(target, groups, POLICY, nowMs);
+    const routes = await ownedSlowRoutes(projectId, tracked);
+    if (!routes.length) continue;
+    const groups = routes.map(route => ({ ...route, latestEventAtMs: nowMs }));
+    await sendDueAlerts(match.target, groups, POLICY, nowMs);
   }
 }
