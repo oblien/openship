@@ -285,14 +285,14 @@ describe("digitaloceanDnsProvider", () => {
 
     it("reports CNAME targets fully qualified so a plan compares like with like", async () => {
       const { fetchMock } = fakeZone("example.com", [
-        rec({ type: "CNAME", data: "edge.openship.io" }),
+        rec({ type: "CNAME", data: "edge.oblien.com" }),
       ]);
       h.fetch = fetchMock;
       const [record] = await digitaloceanDnsProvider.listRecords(creds, "example.com", {
         name: "app.example.com",
       });
       expect(record!.content).toBe(
-        digitaloceanDnsProvider.formatContent!("CNAME", "edge.openship.io"),
+        digitaloceanDnsProvider.formatContent!("CNAME", "edge.oblien.com"),
       );
     });
   });
@@ -305,12 +305,12 @@ describe("digitaloceanDnsProvider", () => {
       const created = await digitaloceanDnsProvider.upsertRecord(creds, "example.com", {
         type: "CNAME",
         name: "www.example.com",
-        content: "edge.openship.io",
+        content: "edge.oblien.com",
       });
 
       expect(isOpenshipManaged(created)).toBe(true);
       expect(zone.records).toEqual([
-        expect.objectContaining({ type: "CNAME", name: "www", data: "edge.openship.io." }),
+        expect.objectContaining({ type: "CNAME", name: "www", data: "edge.oblien.com." }),
         expect.objectContaining({
           type: "TXT",
           name: "_openship-owner.www",
