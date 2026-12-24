@@ -1,0 +1,72 @@
+---
+title: Deploy a Next.js app with a standalone Docker image
+description: Build a Next.js server with standalone output, serve its static assets, set the container port and check runtime configuration on OpenShip.
+---
+
+For a Next.js application that uses server rendering or route handlers, build a standalone Node.js server and deploy it as a Docker service. Include the static files alongside the server. A successful HTML response can hide a missing JavaScript bundle.
+
+This example assumes an npm project at the repository root, a committed `package-lock.json` and a Node.js 22 compatible app. Use a staging project first. A monorepo needs [output tracing and paths appropriate to the workspace](https://nextjs.org/docs/app/api-reference/config/next-config-js/output).
+
+## Build the smallest working layout
+
+Set `output: "standalone"` in the existing Next.js configuration and keep its other options. For an app without a configuration file, create `next.config.mjs` with this content.
+
+```js
+export default { output: "standalone" };
+```
+
+Add a `.dockerignore` beside the Dockerfile. Keep secrets and local build artifacts out of the build context. Review any other credentials in the repository before building.
+
+```text
+.git
+.next
+node_modules
+.env*
+.npmrc
+*.pem
+```
+
+Save this as `Dockerfile`. Creating the public directory also handles apps with no public assets. Both stages use the same distribution so native dependencies see a compatible runtime.
+
+```dockerfile
+FROM node:22-bookworm-slim AS build
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci
+COPY . .
+RUN mkdir -p public && npm run build
+
+FROM node:22-bookworm-slim
+WORKDIR /app
+ENV NODE_ENV=production HOSTNAME=0.0.0.0 PORT=3000
+COPY --from=build --chown=node:node /app/.next/standalone ./
+COPY --from=build --chown=node:node /app/.next/static ./.next/static
+COPY --from=build --chown=node:node /app/public ./public
+USER node
+EXPOSE 3000
+CMD ["node", "server.js"]
+```
+
+## Test before connecting a domain
+
+On a development machine with Docker, run the following commands in the repository. Stop the temporary container with Ctrl+C when finished.
+
+```sh
+docker build -t next-preview .
+docker run --rm -p 127.0.0.1:3300:3000 next-preview
+```
+
+Open `http://127.0.0.1:3300`. Refresh a nested URL, use a server-rendered route and inspect the browser's network panel. A request under `/_next/static/` should return a script or stylesheet with the expected content type. If HTML works but the page is unstyled, check the second copy step in the runtime stage and any configured asset prefix.
+
+## Deploy the same layout
+
+1. Commit the configuration and Dockerfile. [Select the repository](/docs/guides/deploy-from-github) and the branch you tested.
+2. Choose the Dockerfile build and the [managed plan or connected server](/docs/cloud/hosting-options) where the app will run. Use container port **3000**. Port 3300 was only the local test binding.
+3. Add [environment variables](/docs/guides/environment-variables) at the correct phase. Keep database credentials server-side. Next.js replaces statically referenced [`NEXT_PUBLIC_` variables](https://nextjs.org/docs/app/guides/environment-variables) during the build. Changing a public API URL baked into a bundle requires a new build.
+4. Deploy and test the same three requests through the preview or test domain. If the proxy cannot reach the server, [trace a 502](/docs/cloud/diagnose-502).
+
+<DocsScreenshot name="build" alt="Next.js build log with compilation, type checking and static page generation" caption="The build log ends with image preparation. Check a real page and its assets after startup too." />
+
+## Before a second replica
+
+Keep user uploads in [persistent storage](/docs/guides/persistent-storage). Decide how replicas share sessions and caches, and check the [database connection budget](/docs/cloud/postgres-connection-pools). Files written inside one disposable container may disappear on replacement and are invisible to another replica.

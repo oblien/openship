@@ -5,7 +5,7 @@ import type { Metadata } from "next";
 import Image from "next/image";
 import { Link } from "@/i18n/Link";
 import { notFound } from "next/navigation";
-import { ArrowRight } from "lucide-react";
+import { Icon } from "@repo/ui/icons";
 import { AppLogo } from "@repo/ui/app-logo";
 import { FeatureIllustration } from "@repo/ui/illustrations";
 import { Navbar, Footer } from "@/components/landing";
@@ -86,11 +86,11 @@ export default async function MigrationSourcePage({ params }: Props) {
           <div className="mg-intro-actions">
             <a href={cloudMigrationHref(source.importSource)} className="th-btn mg-import-action">
               {copy("Start your import ")}
-              <ArrowRight size={16} aria-hidden="true" />
+              <Icon name="arrow-right" size={16} aria-hidden="true" />
             </a>
             <Link href={source.guide} className="marketing-text-link">
               {copy("Read the guide ")}
-              <ArrowRight size={16} aria-hidden="true" />
+              <Icon name="arrow-right" size={16} aria-hidden="true" />
             </Link>
           </div>
         </MarketingIntro>
@@ -147,7 +147,7 @@ export default async function MigrationSourcePage({ params }: Props) {
               ))}
               <Link href="/support" className="marketing-text-link">
                 {copy("Talk through your migration ")}
-                <ArrowRight size={16} aria-hidden="true" />
+                <Icon name="arrow-right" size={16} aria-hidden="true" />
               </Link>
             </div>
           </MarketingSection>
@@ -160,7 +160,7 @@ export default async function MigrationSourcePage({ params }: Props) {
           </MarketingSection>
           <Link href="/migrate" className="marketing-text-link mg-all-sources">
             {copy("Explore all migration options ")}
-            <ArrowRight size={16} aria-hidden="true" />
+            <Icon name="arrow-right" size={16} aria-hidden="true" />
           </Link>
         </div>
         <MarketingCta />

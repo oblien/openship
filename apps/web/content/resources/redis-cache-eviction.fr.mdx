@@ -1,0 +1,27 @@
+---
+title: "Pourquoi Redis supprime une clé avant la fin du TTL"
+description: "Distinguez expiration et éviction par manque de mémoire."
+date: "2026-12-16"
+category: "Databases"
+imageAlt: "Redis indique 1 476 évictions et aucune expiration"
+author: "OpenShip Team"
+---
+
+Redis peut libérer de la place avant l’échéance. Comparez les compteurs du même nœud à une minute d’intervalle sans redémarrage.
+
+## Faire le test
+
+Avec une limite de 2 Mo et `allkeys-lru`, nous avons observé 1 476 évictions et aucune expiration.
+
+```sh
+redis-cli INFO stats | grep -E '^(evicted_keys|expired_keys|keyspace_hits|keyspace_misses):'
+redis-cli INFO memory | grep -E '^(used_memory|maxmemory|maxmemory_policy):'
+```
+
+## Points à vérifier
+
+900 succès et 100 échecs donnent un taux de 90 %. À 98 %, seuls 20 accès échoueraient. Isolez les sessions et tâches indispensables du cache jetable.
+
+[Guide OpenShip](/docs/guides/logs-monitoring)
+
+Référence · [Redis eviction policies](https://redis.io/docs/latest/develop/reference/eviction/)

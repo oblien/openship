@@ -1,0 +1,31 @@
+---
+title: "Como mudar o site sem interromper o e-mail"
+description: "Siga o destino do MX antes de alterar o IP."
+date: "2026-12-16"
+category: "Guide"
+imageAlt: "Caixas de exemplo no OpenShip Mail"
+author: "OpenShip Team"
+---
+
+Mesmo sem alterar o registro MX, a entrega pode passar a usar outro IP.
+
+## Faça o teste
+
+Use seu domínio, anote os endereços de cada servidor MX e exporte a zona DNS.
+
+```sh
+domain=example.com
+dig +short MX "$domain"
+dig +short A "$domain"
+dig +short AAAA "$domain"
+dig +short TXT "$domain"
+dig +short TXT "_dmarc.$domain"
+```
+
+## O que verificar
+
+Se o destino for o domínio raiz, consulte o provedor de e-mail antes da troca. Preserve SPF, DKIM e DMARC. Envie uma mensagem externa e responda.
+
+[Guia da OpenShip](/docs/guides/custom-domains)
+
+Referência · [Cloudflare email records](https://developers.cloudflare.com/dns/manage-dns-records/how-to/email-records/)

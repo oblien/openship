@@ -1,7 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Context } from "hono";
 import { mailSendingPath } from "@repo/contracts/managed-mail";
-import type { ConfigureRelayInput } from "@repo/platform/engine/modules/mail/admin/outbound-relay.service";
 import { connectLinkedSending, linkedApiRelayState, prepareSetupRelay } from "../../../src/modules/managed-mail/connect-sending";
 
 const h = vi.hoisted(() => ({
@@ -96,37 +95,18 @@ it.each([false, true])("reuses the installed Cloud key on retry (lost install re
   expect(h.configure).not.toHaveBeenCalled();
 });
 
-it("enables Postfix without webmail, retains previously enabled domains and reuses the SMTP credential", async () => {
-  let saved:
-    | (Omit<ConfigureRelayInput, "password"> & { passwordEncrypted: string; enabled: true })
-    | undefined;
-  h.state.mockImplementation(async () => ({ outboundRelay: saved }));
-  h.configure.mockImplementation(async (_exec, { password, ...input }) => {
-    expect(password).toBe("smtp-secret");
-    saved = { ...input, enabled: true, passwordEncrypted: "cipher" };
+it("routes older linked SMTP setup through the scoped API relay without a provider password", async () => {
+  h.state.mockResolvedValue({});
+  h.cloud.mockImplementation(async (path: string) => {
+    if (path === "/sending/domains/domain") return { domain: "example.net", state: "ready" };
+    if (path === "/sending/keys") return { data: [] };
+    if (path === "/sending/domains/domain/key") return { id: "pat_relay", key: "opsh_send_fixture" };
+    throw new Error("Unexpected operation");
   });
-  h.cloud.mockImplementation(async (path: string, init: RequestInit) => {
-    const domain = path.split("/")[3];
-    if (path.endsWith("/smtp-key")) {
-      const { installation, installedId } = JSON.parse(String(init.body));
-      expect(installation).toMatch(/^[a-f0-9]{64}$/);
-      return {
-        id: "smtp-id",
-        namespace: "tenant",
-        ...(installedId ? {} : { secret: "smtp-secret" }),
-      };
-    }
-    return { domain: domain + ".test", state: "ready" };
-  });
-  for (const domain of ["one", "two", "two"])
-    await connectLinkedSending(ctx, "vps", domain, "smtp");
-  expect(saved).toMatchObject({
-    domains: ["one.test", "two.test"],
-    scope: "selected",
-    host: "smtp.oblien.com",
-    port: 587,
-  });
-  expect(h.configure).toHaveBeenCalledTimes(2);
+  h.apiRelay.mockResolvedValueOnce(null).mockResolvedValueOnce({ keyId: "pat_relay" });
+  await expect(connectLinkedSending(ctx, "vps", "domain", "smtp")).resolves.toEqual({ configured: true });
+  expect(h.apiRelay).toHaveBeenLastCalledWith("vps", "example.net", expect.anything(), { keyId: "pat_relay", key: "opsh_send_fixture" });
+  expect(h.configure).not.toHaveBeenCalled();
   expect(h.webmail).not.toHaveBeenCalled();
 });
 
@@ -142,17 +122,11 @@ it("leaves an existing custom relay alone and requires a local verified domain",
   expect(h.cloud.mock.calls.every(([path]) => path === "/sending/domains/domain")).toBe(true);
 });
 
-it("checks authenticated STARTTLS availability from the selected mail server before issuing any SMTP credential", async () => {
+it("checks that the API relay is available before issuing a key", async () => {
   h.cloud.mockResolvedValue({ domain: "example.net", state: "ready" });
   h.state.mockResolvedValue({});
-  h.probe.mockRejectedValue(new Error("unreachable"));
-  await expect(connectLinkedSending(ctx, "vps", "domain", "smtp")).rejects.toThrow(
-    "could not connect securely",
-  );
-  expect(h.probe).toHaveBeenCalledWith(
-    expect.stringContaining("starttls(context=ssl.create_default_context())"),
-    expect.any(Object),
-  );
+  h.apiRelay.mockRejectedValue(new Error("Update this server"));
+  await expect(connectLinkedSending(ctx, "vps", "domain", "smtp")).rejects.toThrow("Update this server");
   expect(h.cloud).toHaveBeenCalledTimes(1);
   expect(h.configure).not.toHaveBeenCalled();
 });

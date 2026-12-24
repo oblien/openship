@@ -716,6 +716,110 @@ services:
     expect(parsed.unsupported).toEqual([]);
   });
 
+  it("resolves a set variable in a short-form depends_on list", () => {
+    const parsed = parseComposeFile(
+      `
+services:
+  api:
+    image: api:test
+    depends_on: ["\${DB_NAME}"]
+`,
+      { env: { DB_NAME: "postgres" } },
+    );
+    expect(parsed.services[0]?.dependsOn).toEqual(["postgres"]);
+  });
+
+  it("uses the default when a short-form depends_on variable is unset or empty", () => {
+    const yaml = `
+services:
+  api:
+    image: api:test
+    depends_on: ["\${DB_NAME:-db}"]
+`;
+    expect(parseComposeFile(yaml).services[0]?.dependsOn).toEqual(["db"]);
+    expect(parseComposeFile(yaml, { env: { DB_NAME: "" } }).services[0]?.dependsOn).toEqual(["db"]);
+  });
+
+  it("lets an env file fill a short-form depends_on name and lets caller env override it", () => {
+    const yaml = `
+services:
+  api:
+    image: api:test
+    depends_on: ["\${DB_NAME:-db}"]
+`;
+    expect(parseComposeFile(yaml, { envFileContent: "DB_NAME=from-file\n" }).services[0]?.dependsOn).toEqual([
+      "from-file",
+    ]);
+    expect(
+      parseComposeFile(yaml, {
+        envFileContent: "DB_NAME=from-file\n",
+        env: { DB_NAME: "from-caller" },
+      }).services[0]?.dependsOn,
+    ).toEqual(["from-caller"]);
+  });
+
+  it("leaves a literal short-form depends_on entry unchanged", () => {
+    const parsed = parseComposeFile(
+      `
+services:
+  api:
+    image: api:test
+    depends_on: ["redis", "\${DB_NAME:-db}"]
+`,
+      { env: { DB_NAME: "postgres", redis: "not-used" } },
+    );
+    expect(parsed.services[0]?.dependsOn).toEqual(["redis", "postgres"]);
+  });
+
+  it("treats $$ in a short-form depends_on entry as a literal dollar", () => {
+    const parsed = parseComposeFile(
+      `
+services:
+  api:
+    image: api:test
+    depends_on: ["$$db", "$\${DB_NAME}"]
+`,
+      { env: { DB_NAME: "postgres", db: "nope" } },
+    );
+    expect(parsed.services[0]?.dependsOn).toEqual(["$db", "${DB_NAME}"]);
+  });
+
+  it("interpolates each short-form depends_on entry only once", () => {
+    const parsed = parseComposeFile(
+      `
+services:
+  api:
+    image: api:test
+    depends_on: ["\${DB_NAME}"]
+`,
+      { env: { DB_NAME: "p$ss", ss: "gone" } },
+    );
+    expect(parsed.services[0]?.dependsOn).toEqual(["p$ss"]);
+  });
+
+  it("does not interpolate long-form depends_on keys or conditions", () => {
+    const parsed = parseComposeFile(
+      `
+services:
+  api:
+    image: api:test
+    depends_on:
+      "\${DB_NAME:-db}":
+        condition: service_healthy
+      cache:
+        condition: "\${COND:-service_started}"
+`,
+      { env: { DB_NAME: "postgres", COND: "service_healthy" } },
+    );
+    expect(parsed.services[0]?.dependsOn).toEqual(["${DB_NAME:-db}", "cache"]);
+    expect(parsed.services[0]?.advanced?.dependsOnConditions).toEqual({
+      "${DB_NAME:-db}": "service_healthy",
+    });
+    expect(parsed.unsupported).toEqual([
+      expect.objectContaining({ service: "api", field: "depends_on", blocking: true }),
+    ]);
+  });
+
   it("extracts restart policy", () => {
     const parsed = parseComposeFile(`
 services:
@@ -992,9 +1096,36 @@ services:
           nocopy: true
 `);
     // Dropping these would collapse both to their bare "source:target" — the
-    // MODE_SUFFIX regex downstream (volume-namespace.ts) already recognizes
-    // z/Z/nocopy, same as :ro; the long form just never emitted them.
+    // shared mode parser downstream already recognizes z/Z/nocopy, same as
+    // :ro; the long form just never emitted them.
     expect(parsed.services[0]?.volumes).toEqual(["/host/data:/data:Z", "cache:/cache:nocopy"]);
+  });
+
+  it("keeps bind.selinux and volume.nocopy when the same mount is read-only", () => {
+    const parsed = parseComposeFile(`
+services:
+  app:
+    image: nginx
+    volumes:
+      - type: bind
+        source: /host/data
+        target: /data
+        read_only: true
+        bind:
+          selinux: z
+      - type: volume
+        source: cache
+        target: /cache
+        read_only: true
+        volume:
+          nocopy: true
+volumes:
+  cache:
+`);
+    expect(parsed.services[0]?.volumes).toEqual([
+      "/host/data:/data:ro,z",
+      "cache:/cache:ro,nocopy",
+    ]);
   });
 
   it("throws on invalid YAML (callers wrap in try/catch)", () => {

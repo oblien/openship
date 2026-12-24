@@ -354,12 +354,6 @@
     }
   },
   "resourcesGuide": {
-    "freeEmail": "بريد مجاني",
-    "recipientsPerMonth": "{count} مستلم شهريًا",
-    "mailboxOne": "صندوق بريد واحد",
-    "mailboxesMany": "{count} صناديق بريد",
-    "mailDomainOne": "نطاق بريد واحد",
-    "mailDomainsMany": "{count} نطاقات بريد",
     "concurrentBuilds": "عمليات البناء المتزامنة",
     "title": "كيف يُحسب الاستخدام السحابي",
     "credits": "الرصيد السحابي",
@@ -414,7 +408,8 @@
     "usageNote": "ملاحظة الاستخدام.",
     "planUsageNote": "تستخدم عمليات البناء والتطبيقات العاملة حصة واحدة. تعتمد مدتها على استهلاك الموارد. تتوقف التطبيقات عند نفادها؛ أضف رصيد استخدام للمتابعة.",
     "poolNote": "المعالج والذاكرة والتخزين مشتركة بين مساحات العمل، بما فيها المتوقفة والتغييرات قيد التنفيذ.",
-    "creditAllowances": "الرصيد المشمول في كل دورة فوترة"
+    "creditAllowances": "الرصيد المشمول في كل دورة فوترة",
+    "freeSubdomains": "نطاقات {suffix} الفرعية المجانية"
   },
   "onboarding": {
     "workspaceDescription": "اختر خطة لبدء بناء تطبيقاتك وتشغيلها.",
@@ -444,7 +439,7 @@
     "paymentDescription": "ستتوفر بيانات الدفع والفواتير بعد أول عملية شراء.",
     "topupsTitle": "ابدأ بخطة Cloud",
     "topupsDescription": "تشمل خطتك استخدامًا للبناء والتطبيقات. يمكنك إضافة المزيد بعد تفعيل الاشتراك.",
-    "compareTitle": "اختر الخطة المناسبة",
+    "compareTitle": "خطط الحوسبة",
     "compareDescription": "قارن المشاريع والخدمات ووقت البناء والمعالج والذاكرة المتاحة لكل تطبيق.",
     "savedProjects": "المشاريع المحفوظة في مساحة العمل: {count}. اشترك لإضافة المزيد."
   },
@@ -487,7 +482,7 @@
     "exhaustedDescription": "تحتاج عمليات النشر الجديدة إلى رصيد إضافي. راجع خيارات فوترة هذا الخادم.",
     "buyCredits": "شراء رصيد إضافي",
     "backToBilling": "العودة إلى الفوترة",
-    "wrongOrganization": "رابط الفوترة هذا غير متاح لحسابك. سجّل الدخول بحساب ينتمي إلى المؤسسة المعنية بالتنبيه."
+    "wrongOrganization": "سجّل الدخول بحساب ينتمي إلى المؤسسة المالكة لهذه الخطة."
   },
   "capacityEditor": {
     "title": "إدارة سعة Cloud",
@@ -739,7 +734,7 @@
     "manage": "إدارة خادمك",
     "manageDescription": "اربط خوادمك لإدارة عمليات النشر والنطاقات والمراقبة والنسخ الاحتياطية.",
     "mode": "نموذج الفوترة",
-    "monthly": "خطط السحابة"
+    "monthly": "الحوسبة"
   },
   "compute": {
     "title": "التغطية الشهرية",
@@ -826,34 +821,63 @@
   "managementPlans": {
     "checkingAccess": "جارٍ التحقق من إمكانية إدارة الخوادم…",
     "accessUnavailable": "تعذّر التحقق من إمكانية إدارة الخوادم",
+    "trialOffer": "شهر مجاني · لا حاجة لبطاقة دفع",
+    "startTrial": "جرّب Basic مجانًا",
+    "trialDescription": "أدِر ما يصل إلى {count} من خوادمك مع Basic. تنتهي التجربة تلقائيًا.",
+    "trialEnds": "تنتهي تجربة Basic في {date}",
+    "trialEnded": "انتهت تجربة Basic في {date}",
+    "trialHint": "تستمر تطبيقاتك في العمل بعد انتهاء التجربة. تبدأ الخطة المدفوعة فقط عند إتمام الدفع.",
+    "trialReminder": "اختر خطة لمواصلة النشر ومراقبة خوادمك عبر OpenShip. إذا انتهت التجربة دون اشتراك، ستستمر تطبيقاتك في العمل ولن تُخصم منك أي رسوم.",
+    "trialLater": "ليس الآن",
+    "trialPayment": "بمجرد تأكيد الدفع، تنتهي الفترة التجريبية ويبدأ اشتراكك فورًا.",
     "externalSlotsFull": "جميع خانات خوادم SSH البالغ عددها {count} قيد الاستخدام. ارفع الحد لإضافة خادم SSH آخر.",
     "label": "خطة الدعم",
     "basic": "الأساسية",
     "priority": "الأولوية",
     "email": "الدعم عبر البريد الإلكتروني",
     "prioritySupport": "دعم ذو أولوية",
-    "description": "انشر تطبيقاتك وحدّثها، وراقب صحتها، واحتفظ بنسخ احتياطية لبياناتك. أدر خوادمك من OpenShip.",
-    "basicDescription": "للتطبيقات اليومية والمشاريع الشخصية.",
-    "priorityDescription": "لتطبيقات الإنتاج التي تحتاج إلى دعم ذي أولوية.",
+    "description": "انشر تطبيقاتك وراقبها على خادم VPS الخاص بك أو على جهاز افتراضي في AWS أو Azure أو Google Cloud.",
+    "basicDescription": "انشر تطبيقاتك من Git واحصل على مساعدة في الإعداد عبر البريد الإلكتروني.",
+    "priorityDescription": "احصل على أولوية الدعم عند فشل النشر أو توقف خدمة في بيئة الإنتاج.",
     "serversIncluded": "{count} خوادم متصلة",
     "serverCount": "الخوادم",
     "extraServers": "{included} مشمولة · {price}/شهر لكل خادم إضافي",
+    "annualExtraServers": "يشمل {included} · {price} سنويًا لكل خادم إضافي",
     "billingNote": "فوترة شهرية، ويمكنك الإلغاء في أي وقت",
     "selected": "محددة",
     "select": "اختر {name}",
     "monthlyTotal": "الإجمالي الشهري",
     "includedTitle": "مشمول في الخطتين",
     "cloudIncluded": "خطة Basic مشمولة مع مساحة Cloud المدفوعة. تضيف Priority مبلغ {price}/شهر.",
+    "annualCloudIncluded": "تشمل مساحة Cloud Space المدفوعة خطة Basic. تكلفة Priority الإضافية {price} سنويًا.",
     "cloudBasic": "مشمول مع Cloud",
     "perMonth": "/شهر",
     "features": {
-      "updates": "نشر التطبيقات وتحديث صورها",
-      "health": "فحوصات صحة التطبيقات والتنبيهات",
-      "monitoring": "مراقبة المعالج والذاكرة والتخزين",
-      "domains": "النطاقات وHTTPS تلقائي",
-      "backups": "نسخ احتياطية مجدولة واستعادة",
-      "automation": "الوصول عبر API وSDK وCLI"
-    }
+      "deployments": {
+        "title": "النشر وHTTPS",
+        "description": "انشر من Git أو من صورة Docker. يفعّل OpenShip بروتوكول HTTPS لنطاقاتك تلقائيًا."
+      },
+      "monitoring": {
+        "title": "المراقبة والتنبيهات",
+        "description": "راقب استخدام المعالج والذاكرة والقرص وتلقّ تنبيهًا إذا توقف تطبيق."
+      },
+      "backups": {
+        "title": "النسخ الاحتياطي والأتمتة",
+        "description": "جدول النسخ الاحتياطية واستعد بياناتك. يمكنك أتمتة المهام باستخدام API أو SDK أو CLI."
+      }
+    },
+    "included": "تشمل الخطة",
+    "additionalServer": "كل خادم إضافي",
+    "computeTitle": "هل تحتاج إلى خادم؟",
+    "computeDescription": "احصل على خادم مُدار مع OpenShip Compute وانشر تطبيقاتك مباشرة من Git.",
+    "computeAction": "عرض خطط Compute",
+    "dedicatedQuote": "طلب عرض سعر لخادم مخصص"
+  },
+  "serviceRenewal": {
+    "processing": "جارٍ تجديد الاشتراك",
+    "retrying": "بانتظار إعادة محاولة الدفع",
+    "processingHint": "تبقى خطتك نشطة حتى {date} أثناء معالجة التجديد. لا يلزمك اتخاذ أي إجراء.",
+    "retryingHint": "تبقى خطتك نشطة حتى {date}. راجع طريقة الدفع قبل المحاولة التالية."
   },
   "hub": {
     "addPlan": "إضافة خطة",
@@ -878,7 +902,9 @@
     "unitPrice": "{price} لكل خادم إضافي شهرياً",
     "slotHint": "تظل خطة الدعم كما هي. راجع المبلغ المستحق قبل المتابعة.",
     "currentTotal": "الإجمالي الشهري الحالي",
+    "currentAnnualTotal": "الإجمالي السنوي الحالي",
     "newTotal": "الإجمالي الشهري الجديد",
+    "newAnnualTotal": "الإجمالي السنوي الجديد",
     "dueNow": "المستحق الآن",
     "checkingPrice": "جارٍ التحقق من السعر…",
     "refreshPrice": "تحديث السعر",
@@ -886,6 +912,7 @@
     "confirmAddition": "تأكيد التغيير",
     "selectedPlan": "الخطة المحددة",
     "monthlyChange": "التغيير الشهري التقديري",
+    "annualChange": "التغيير السنوي المقدّر",
     "processing": "جارٍ التحديث…",
     "effective": "يسري في {date}",
     "totalSlots": "{count} سعة خادم إجمالاً"
@@ -955,5 +982,13 @@
     "monthly": "الشهر",
     "resource": "الخدمة",
     "value": "الكمية"
+  },
+  "mailPricing": {
+    "webmail": "الوصول عبر المتصفح وIMAP",
+    "assistant": "ملخصات ومسودات ردود بالذكاء الاصطناعي",
+    "usage": "متابعة استهلاك حصة الإرسال",
+    "sendingDomains": "نطاقات الإرسال",
+    "mailDomains": "نطاقات البريد",
+    "vmCapacity": "حسب سعة الخادم"
   }
 }

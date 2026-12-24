@@ -1,0 +1,41 @@
+---
+title: "5 分間隔のジョブに 7 分かかるとき"
+description: "PostgreSQL のロックで多重実行を防ぎます。"
+date: "2026-12-16"
+category: "Engineering"
+imageAlt: "注文合計を5分ごとに更新する設定"
+author: "OpenShip Team"
+---
+
+集計の更新は 1 回飛ばせても、請求処理は個別にキューで管理する必要があります。
+
+## 試してみる
+
+同じデータベースに 2 つ接続し、A のトランザクションを開いたまま B を実行します。
+
+```sql
+-- A
+BEGIN;
+SELECT pg_try_advisory_xact_lock(8241, 1);
+
+-- B
+BEGIN;
+SELECT pg_try_advisory_xact_lock(8241, 1);
+ROLLBACK;
+
+-- A
+COMMIT;
+
+-- B
+BEGIN;
+SELECT pg_try_advisory_xact_lock(8241, 1);
+COMMIT;
+```
+
+## 確認のポイント
+
+B は false を返します。両方を終了して再試行し、ロックを取得した接続でのみ更新してください。
+
+[OpenShip ガイド](/docs/guides/jobs)
+
+参考 · [PostgreSQL · Advisory locks](https://www.postgresql.org/docs/current/explicit-locking.html#ADVISORY-LOCKS)

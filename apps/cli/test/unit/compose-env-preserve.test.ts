@@ -1,3 +1,4 @@
+import * as os from "node:os";
 import { join } from "node:path";
 import { parse as parseYaml } from "yaml";
 
@@ -64,7 +65,13 @@ const h = vi.hoisted(() => ({
    * the fallthrough changes.
    */
   channelAuth: () => ({ status: 0, stdout: "openship-sudo=ok\n", stderr: "" }),
+  localSudoStatus: 0,
 }));
+
+vi.mock("node:os", async (importOriginal) => {
+  const original = await importOriginal<typeof os>();
+  return { ...original, userInfo: vi.fn(original.userInfo) };
+});
 
 vi.mock("node:child_process", () => ({
   // LocalExecutor (pulled in by compose.ts for the vhost sanitize) uses execFile.
@@ -92,6 +99,7 @@ vi.mock("node:child_process", () => ({
     if (cmd === "ss" || cmd === "netstat") return h.listeners();
     // ...then the dial that asks sshd whether the key actually works (#527).
     if (cmd === "ssh") return h.channelAuth();
+    if (cmd === "sudo" && args.includes("-k")) return { status: h.localSudoStatus };
     // #486 preflight: registry manifest probe. Driven per-ref by h.manifestInspect.
     if (cmd === "docker" && args[0] === "manifest" && args[1] === "inspect") {
       return h.manifestInspect(String(args[2]));
@@ -266,6 +274,8 @@ const without = (...keys: string[]) =>
 
 beforeEach(() => {
   h.sourceInstall = null;
+  h.localSudoStatus = 0;
+  h.channelAuth = () => ({ status: 0, stdout: "openship-sudo=ok\n", stderr: "" });
   // An ordinary rootful box: the daemon socket is where the api's mount defaults to,
   // so the #482 detection has nothing to write and nothing to warn about. The rootless
   // cases below take it back out.
@@ -1219,6 +1229,14 @@ describe("composeUp — image tag preflight + override (#486)", () => {
     err.mockRestore();
   });
 
+  it("generates an installation key once and preserves it across upgrades", async () => {
+    expect((await composeUp({ version: "1.2.3" })).ok).toBe(true);
+    const key = writtenEnv().BETTER_AUTH_SECRET;
+    expect(key).toMatch(/^[a-f0-9]{64}$/);
+    expect((await composeUp({ version: "1.2.4" })).ok).toBe(true);
+    expect(writtenEnv().BETTER_AUTH_SECRET).toBe(key);
+  });
+
   it("pins --image-version into the written .env on a fresh install", async () => {
     const res = await composeUp({ version: "1.2.3" });
     expect(res.ok).toBe(true);
@@ -1822,6 +1840,21 @@ describe("composeUp — the host channel is provisioned out loud (#509)", () => 
     expect(msg).not.toContain("REFUSED the channel's key");
     // The address is the fault, not the account, so the channel still stands.
     expect(writtenEnv().OPENSHIP_HOST_SSH_HOST).toBe("host.docker.internal");
+  });
+
+  it.each(["openship-sudo=ok", ""])("does not report a local sudo failure as an SSH refusal (marker: %s)", async (marker) => {
+    vi.mocked(os.userInfo).mockReturnValueOnce({
+      uid: 1000, gid: 1000, username: "ops", homedir: "/home/ops", shell: "/bin/sh",
+    });
+    seedHostKey();
+    h.localSudoStatus = 1;
+    h.channelAuth = () => ({ status: 0, stdout: marker, stderr: "" });
+
+    await composeUp({});
+
+    expect(writtenEnv().OPENSHIP_HOST_SSH_USER).toBe("ops");
+    expect(warned.join("\n")).not.toContain("was refused over that session");
+    expect(warned.join("\n").includes("Could not verify sudo")).toBe(!marker);
   });
 
   it("warns about root ops when the dialed session's own sudo is refused", async () => {

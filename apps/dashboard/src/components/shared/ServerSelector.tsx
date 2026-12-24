@@ -202,8 +202,13 @@ export function useServerSelection({
     !migrationTarget && destinationKind !== "server" && !selfHostedOnly && !selfHosted && forDeployment &&
     (destinationKind === "cloud" ? rows.length === 0 : data?.servers.length === 0) && !selectedId;
   useEffect(() => {
+    // Reopening the selector can reveal a space created by the last upload.
+    if (!enabled) {
+      autoSelected.current = false;
+      return;
+    }
     if (
-      !enabled || disabled || readOnly || loading || error || requiresExplicitChoice ||
+      disabled || readOnly || loading || error || requiresExplicitChoice ||
       selectedId ||
       (!autoSelectFirst && value === null) ||
       autoSelected.current

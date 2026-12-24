@@ -102,6 +102,17 @@ afterEach(() => {
 });
 
 describe("silence is bounded, traffic is not", () => {
+  it("refuses a different store if the container disappears between selection and capture", async () => {
+    const h = captureHarness({ wait: "hang" }, stream);
+    const exec = await h.executor();
+    vi.spyOn(exec, "listSources").mockResolvedValueOnce([
+      { id: "pgdata-0", source: "pgdata-0", target: "/two", type: "volume" },
+    ]);
+    const capture = VolumeCopyProducer.produce(SERVICE, exec, { sourceIds: ["pgdata-0"] });
+    await expect(capture.next()).rejects.toThrow(/changed/);
+    expect(h.created).toHaveLength(0);
+  });
+
   it("abandons a capture that produces nothing for the idle window", async () => {
     const h = captureHarness({ wait: "hang" }, stream);
     const exec = await h.executor();

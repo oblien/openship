@@ -25,6 +25,19 @@ afterEach(() => {
 });
 
 describe("shared app logo", () => {
+  it("keeps the bundled PostHog colors on catalog tiles and fixed light surfaces", async () => {
+    await act(async () => root.render(<AppLogo appId="posthog" />));
+    const image = host.querySelector("img")!;
+    expect(image.getAttribute("src")).toBe("/app-logos/posthog.svg");
+    expect(image.className).not.toContain("invert");
+    expect(image.classList.contains("dark:bg-white")).toBe(true);
+    expect(image.classList.contains("dim:bg-white")).toBe(true);
+
+    await act(async () => root.render(<AppLogo slug="posthog" invertOnDark={false} />));
+    expect(host.querySelector("img")?.getAttribute("src")).toBe("/app-logos/posthog.svg");
+    expect(host.querySelector("img")?.className).not.toContain("bg-white");
+  });
+
   it("uses a fallback for an image that already failed before hydration", async () => {
     // A completed but undecodable image represents a missed pre-hydration error.
     vi.spyOn(HTMLImageElement.prototype, "complete", "get").mockReturnValue(true);

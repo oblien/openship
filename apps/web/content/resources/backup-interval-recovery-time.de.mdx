@@ -1,0 +1,31 @@
+---
+title: "Wie viel fehlt bei stündlichen Backups?"
+description: "Auch ein erfolgreicher Lauf kann mehr als eine Stunde Datenverlust bedeuten."
+date: "2026-12-16"
+category: "Databases"
+imageAlt: "Sicherungsplan für Bestellungen mit 14 Tagen Aufbewahrung"
+author: "OpenShip Team"
+---
+
+Um 10:11 ist die Kopie von 10:00 noch unfertig. Der letzte nutzbare Stand ist 09:00.
+
+## Ausprobieren
+
+Die Datenlücke beträgt 71 Minuten. Vom Ausfall bis zur Rückkehr des Dienstes vergehen 34 Minuten.
+
+```text
+09:00 ── 09:12   ✓
+10:00 ── 10:11   ×
+         10:11 ── 10:45   ✓
+
+10:11 − 09:00 = 71 min
+10:45 − 10:11 = 34 min
+```
+
+## Worauf es ankommt
+
+Für ein Ziel von 30 Minuten bleiben bei 15 Minuten Intervall und 12 Minuten Laufzeit nur drei Minuten Reserve. Überwachen Sie den letzten nutzbaren Stand.
+
+[OpenShip-Anleitung](/docs/cloud/postgres-restore-drill)
+
+Quelle · [AWS · Recovery objectives](https://docs.aws.amazon.com/wellarchitected/latest/framework/rel13-bp01.html)

@@ -235,4 +235,25 @@ describe("bulk SSL renewal after a transient failure (#196)", () => {
 
     expect(result).toMatchObject({ renewed: 0, results: [{ domain: "active.example.com", status: "failed" }] });
   });
+
+  it("counts only active certificates in a mixed renewal batch", async () => {
+    domainRepo.listByProject.mockResolvedValue([
+      row("issued", "active"),
+      row("queued", "active"),
+      row("missing", "active"),
+    ]);
+    ssl.manageDomainSsl
+      .mockResolvedValueOnce({ verified: true, reason: "issued", expiresAt: inDays(90).toISOString() })
+      .mockResolvedValueOnce({ verified: false, reason: "pending", expiresAt: null })
+      .mockResolvedValueOnce({ verified: false, reason: "missing", expiresAt: null });
+
+    expect(await renewOrgCerts(ctx)).toMatchObject({
+      renewed: 1,
+      results: [
+        { domain: "issued.example.com", status: "renewed" },
+        { domain: "queued.example.com", status: "pending" },
+        { domain: "missing.example.com", status: "failed" },
+      ],
+    });
+  });
 });

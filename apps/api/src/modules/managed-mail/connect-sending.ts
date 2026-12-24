@@ -2,7 +2,8 @@ import type { Context } from "hono";
 import type { ManagedSetupRelay } from "@repo/contracts/managed-mail";
 import { permission } from "../../lib/permission";
 import { linkedMailRequest } from "../mail/account-target";
-import { configureLinkedSmtp } from "./linked-smtp";
+import { sshManager } from "@repo/platform/engine/lib/ssh-manager";
+import { readState } from "@repo/platform/engine/modules/mail/mail-state";
 import { isServerInOrg } from "@repo/platform/engine/lib/resource-access";
 import { mailApiRelay } from "@repo/platform/engine/modules/mail/admin/api-relay";
 import { sendingNamespace } from "@repo/platform/engine/modules/managed-mail/billing";
@@ -67,7 +68,12 @@ function installLinkedSending(
     if (!(await getDomain(serviceId, domain.domain))?.active)
       throw new AppError("Verify this server’s sender domain first.", 409);
     if (transport === "smtp") {
-      return configureLinkedSmtp(request, ctx.organizationId, serviceId, domainId, domain.domain);
+      // Older consoles still request SMTP. Keep Postfix as the client-facing transport.
+      const state = await sshManager.withExecutor(serviceId, exec => readState(exec));
+      if (!state) throw new AppError("Complete mail server setup first.", 409);
+      if (state.outboundRelay?.enabled)
+        throw new AppError("Disable the current SMTP relay in Sending before switching to OpenShip Cloud.", 409);
+      transport = "api-relay";
     }
     const apiOrigin = new URL(request.identity.apiUrl).origin;
     const authority = { apiOrigin, namespace: sendingNamespace(request.identity.organizationId) };

@@ -15,7 +15,7 @@ import { spin, fail, confirmOrExit, printResult } from "../lib/cmd-helpers";
 import type { Domain, DomainRecords, DomainSsl } from "@repo/sdk/client";
 import { printJson, printTable, isJsonMode, ok, err, info } from "../lib/output";
 import { positiveInteger, timeoutMilliseconds } from "../lib/command-input";
-import { printEvents } from "../lib/event-output";
+import { operationCompletion, printEvents } from "../lib/event-output";
 
 // ─── Shapes (subset of @repo/db Domain we render) ────────────────────────────
 
@@ -120,7 +120,14 @@ const verifyCmd = new Command("verify")
     try {
       if (opts.follow) {
         sp?.stop();
-        await printEvents(getShipClient().domains.verifyStream(id, { force: opts.force }, { signal: opts.timeout ? AbortSignal.timeout(opts.timeout) : undefined }));
+        await printEvents(
+          getShipClient().domains.verifyStream(
+            id,
+            { force: opts.force },
+            { signal: opts.timeout ? AbortSignal.timeout(opts.timeout) : undefined },
+          ),
+          operationCompletion,
+        );
         return;
       }
       const body = await getShipClient().domains.verify(id, { force: opts.force });

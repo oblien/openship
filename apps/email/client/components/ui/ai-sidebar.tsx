@@ -5,7 +5,7 @@ import { useQueryState } from "nuqs";
 import { Clock, SettingsGear, X } from "@/components/icons/icons";
 import { AssistantIcon } from "@/components/icons/mail-icons";
 import { Button } from "@/components/ui/button";
-import { AssistantHostingNotice } from "@/components/assistant/assistant-hosting-notice";
+import { AssistantHostingNotice, SharedAssistant } from "@/components/assistant/assistant-hosting-notice";
 import { MailConversation } from "@/components/assistant/mail-conversation";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
@@ -121,7 +121,9 @@ function AISidebar({ availability }: { availability: NonNullable<ReturnType<type
           </Button>
         </div>
       </header>
-      {!availability.configured ? (
+      {availability.placement === "standard" ? (
+        <SharedAssistant onConnect={() => setOpen(false)} />
+      ) : !availability.configured ? (
         <div className="flex flex-1 flex-col justify-center px-6 py-8">
           <AssistantHostingNotice {...availability} />
         </div>

@@ -23,7 +23,32 @@ vi.mock("@/lib/api/client", () => ({
     };
   },
   getApiErrorMessage: (error: Error) => error.message,
+  getApiErrorCode: (error: { code?: string }) => error.code ?? null,
 }));
+
+it("clears stale billing data and stops polling after a permission denial", async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const fetcher = vi.fn().mockResolvedValueOnce("previous plan")
+    .mockRejectedValue({ message: "Ask the owner", code: "BILLING_ACCESS_REQUIRED" });
+  function Harness() {
+    const { data, errorCode } = useScopedResource<string>(fetcher, 1000);
+    return <span>{data ?? errorCode}</span>;
+  }
+  try {
+    await act(async () => root.render(<Harness />));
+    expect(container.textContent).toBe("previous plan");
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+    expect(container.textContent).toBe("BILLING_ACCESS_REQUIRED");
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  } finally {
+    await act(async () => root.unmount());
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});
 
 it("reloads under the actual workspace header and discards late results from the previous scope", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);

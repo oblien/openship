@@ -1,0 +1,22 @@
+---
+title: "Dağıtım için hangi bulut izinleri gerekir?"
+description: "SSH’ın ne zaman yeterli olduğunu ve kaynak oluştururken hangi yetkileri gözden geçireceğinizi öğrenin."
+date: "2026-12-17"
+category: "Security"
+imageAlt: "AWS, Google Cloud, Azure ve Cloudflare’a bağlanan dağıtım anahtarı"
+author: "OpenShip Team"
+---
+
+Docker kurulu bir Linux sunucunuz varsa [doğrudan SSH bağlantısı](/docs/guides/custom-servers) yeterli olabilir. Docker erişimi sunucuda kapsamlı değişiklikler yapabildiğinden bu kimliği koruyun.
+
+## Kaynak oluşturmadan önce
+
+Oluşturulan komutu çalıştırmadan önce [bulut bağlantısı ayarlarını](/docs/guides/cloud-account-destinations) inceleyin. Geniş yönetici yetkileri önceden seçilmiş olabilir.
+
+AWS’te yönetici erişimini kapatıp gereken hizmetleri seçin ve rolü paylaşan bağlantıları kontrol edin. Google Cloud’da ayrı bir projede Compute Admin, Azure’da ayrı bir kaynak grubunda Contributor seçeneğini değerlendirin. Cloudflare envanteri için okuma izniyle başlayın. Gerektiğinde Workers yayınlama veya DNS düzenleme izni ekleyin.
+
+## Geri dönüşü deneyin
+
+Test ortamına iki sürüm dağıtın ve ilkine dönün. Bir adım reddedilirse yetkiyi genişletmeden önce işlemi ve kaynağı belirleyin.
+
+[AWS’te en az ayrıcalık](https://docs.aws.amazon.com/IAM/latest/UserGuide/best-practices.html) · [Cloudflare belirteçlerinin kapsamı](https://developers.cloudflare.com/fundamentals/api/get-started/create-token/)

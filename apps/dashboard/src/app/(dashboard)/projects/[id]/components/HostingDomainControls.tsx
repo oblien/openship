@@ -7,6 +7,7 @@ import { Modal } from "@/components/ui/Modal";
 import { Icon } from "@repo/ui/icons";
 import { Checkbox } from "@/components/ui/Checkbox";
 import { Button } from "@/components/ui/button";
+import { DisclosureSummary } from "@/components/ui/DisclosureSummary";
 import { Input } from "@/components/ui/input";
 import { SkeletonList } from "@/components/ui/Skeleton";
 import DnsRecordCard from "@/components/domains/DnsRecordCard";
@@ -122,7 +123,7 @@ export function HostingCertificateFields({
   const copy = t.projectSettings.hostingDomains;
   return (
     <details className="space-y-2 text-sm">
-      <summary className="cursor-pointer text-muted-foreground">{copy.certificate}</summary>
+      <DisclosureSummary className="text-muted-foreground">{copy.certificate}</DisclosureSummary>
       <Input
         aria-label={copy.certificate}
         maxLength={256}

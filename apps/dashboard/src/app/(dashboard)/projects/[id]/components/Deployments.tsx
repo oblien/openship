@@ -27,7 +27,19 @@ import {
   isPotentiallyPublicService,
   shouldWarnAboutUnreachableServices,
 } from "./redeploy-unreachable-warning";
+import { DeploymentDetails } from "@/components/migration/ProviderDeployment";
+import { ProviderDeploymentActions } from "./ProviderProject";
+
 export const Deployments = () => {
+  const { projectData } = useProjectSettings();
+  const link = projectData.providerImport;
+  if (link) return (
+    <DeploymentDetails deployment={link} historyOnly actions={<ProviderDeploymentActions link={link} />} />
+  );
+  return <ProjectDeployments />;
+};
+
+const ProjectDeployments = () => {
   const {
     id,
     projectData,

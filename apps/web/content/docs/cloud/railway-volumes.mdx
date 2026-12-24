@@ -1,0 +1,44 @@
+---
+title: Move a Railway project with PostgreSQL and Redis
+description: Estimate downtime, identify volume and external data, then validate a Railway environment on OpenShip Cloud or your own Docker server.
+---
+
+OpenShip imports **one selected Railway environment into one project**. Its services stay together. For attached volumes the importer pauses the source and copies the stored files. Plan a maintenance window. An image alone cannot bring over the rows, jobs or uploads stored on a separate volume.
+
+## List what must survive
+
+Imagine a storefront with an API, a worker, PostgreSQL and Redis. An order can appear in the database while its receipt is still waiting in Redis. Moving only the database can lose the receipt job. Before the move, capture one safe test order ID, its job state and a checksum for one upload.
+
+| Component | Record before import | Check at the destination |
+| --- | --- | --- |
+| API and worker | Repository, running commit, start commands and secrets | Correct revision, private service addresses, one active worker group |
+| PostgreSQL | Image version, data mount and a known order | Same compatible database engine, order readable and migration history intact |
+| Redis | Cache or queue, persistence mode and mount | Expected keys or pending jobs, allowing for expiry |
+| Uploads | Volume path or external bucket | Download the test file and compare its checksum |
+
+An in-memory queue can lose work when the source stops. Check [Redis persistence](https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/) and drain or separately preserve important jobs. Files in an ephemeral container layer and objects in an external bucket need their own plan.
+
+## Estimate the maintenance window
+
+Time a representative transfer in a disposable environment. For example, 30 GiB at an observed 20 MiB/s takes **25 minutes 36 seconds** just to transfer. Add time to drain writes, start export containers, pull images, boot services, verify data and handle a failed check. Many small files can take longer than one large archive. Agree on a stop time before starting.
+
+## Review before stopping anything
+
+Open **New project → Import existing project → Railway**. [Connect the source](/docs/guides/migrate-from-railway-vercel), choose the environment and inspect every service. Check the destination's free disk space, access to private images and repositories, and any sealed variables you must supply again. Use **Check import**.
+
+![Railway review with a Storefront app, PostgreSQL, Redis and a downtime acknowledgment](/migrations/railway-review.webp)
+
+For this move, select the volume copies and keep the database image compatible. A directory copy cannot upgrade a PostgreSQL major version. Resolve any blocked sources, unsupported settings or missing credentials first. Keep an independent backup you can restore.
+
+## Control writers during the copy
+
+1. Pause deployment triggers, scheduled tasks, webhook senders and outside writers. Drain or pause workers. Arrange a maintenance response for customers.
+2. Start the reviewed import. OpenShip stops the selected services, mounts their data for export and copies the volumes into new destination volumes before the applications start. The original configuration is restored and the source remains stopped after a successful copy.
+3. Account for the destination worker starting during verification. Suppress outbound test emails and payments in advance. Check that exactly one environment can claim a job. Review imported variables for any external production dependencies.
+4. Test the order, job and upload on the new host. Then [move the custom domain](/docs/cloud/dns-cutover) and re-enable triggers once.
+
+## What if a check fails?
+
+Open the saved migration and inspect its recovery status. A failed import attempts to stop the workloads it started and restore the original deployments. Check the actual writer state before restarting anything manually. If the destination has accepted real orders, **reconcile them before reopening the source**. A DNS reversal cannot copy those writes back.
+
+[Review Railway import support](/migrate/from-railway) or return to the [migration steps](/docs/guides/migrate-from-railway-vercel).

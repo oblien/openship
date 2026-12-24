@@ -3,6 +3,7 @@ import { managedReleaseTarget } from "@repo/core";
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { Icon as UiIcon, type IconName } from "@repo/ui/icons";
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import { ProviderSettings } from "./ProviderProject";
 import { useProjectSettings } from "@/context/ProjectSettingsContext";
 import { DeletionModal } from "./DeletionModal";
 import { ProjectRenameModal } from "./ProjectRenameModal";
@@ -120,7 +121,13 @@ function SectionCard({
   );
 }
 
-export const AdvancedSettings = ({ onDeleteProject }: Props) => {
+export const AdvancedSettings = (props: Props) => {
+  const { projectData } = useProjectSettings();
+  if (projectData.providerImport) return <ProviderSettings key={projectData.id} link={projectData.providerImport} />;
+  return <RuntimeSettings {...props} />;
+};
+
+const RuntimeSettings = ({ onDeleteProject }: Props) => {
   const { showToast } = useToast();
   const { user } = useAuth();
   const { selfHosted } = usePlatform();

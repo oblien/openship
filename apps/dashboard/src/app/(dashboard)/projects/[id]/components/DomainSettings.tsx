@@ -385,6 +385,24 @@ function OriginRouteSwitch({ checked, onChange, disabled }: {
 
 export function DomainSettings(props: DomainSettingsProps = {}) {
   const { projectData, access } = useProjectSettings();
+  const { t } = useI18n();
+  const link = projectData.providerImport;
+  if (link) {
+    const d = t.projectSettings.domains;
+    return <ProjectDomainRoutes>
+      {link.domains.map((hostname, index) =>
+        <DomainOverviewCard key={hostname} domain={{
+          id: hostname,
+          title: index === 0 ? d.primaryDomainTitle : interpolate(d.domainNTitle, { n: String(index + 1) }),
+          hostname,
+          isPrimary: index === 0,
+          liveUrl: "https://" + hostname,
+          typeLabel: t.migration.linked.linked,
+          mappedLabel: link.name,
+        }} />
+      )}
+    </ProjectDomainRoutes>;
+  }
   const providerUrl = projectData.providerUrl ?? access?.url;
   const { hosting, customDomains, selfHostedEdge } = projectDomainCapabilities({ ...projectData, providerUrl });
   if (hosting !== "openship") {

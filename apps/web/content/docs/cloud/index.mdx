@@ -1,0 +1,37 @@
+---
+title: Cloud hosting guides
+description: Choose where to host a web app, size its server, deploy with Docker and move production data with a recovery plan.
+---
+
+Start with the decision in front of you. A small Next.js app can run from one image. Add a worker, a database and a queue, and the next decision is often how to keep those services connected during a release.
+
+## Where should I run my app?
+
+<Cards>
+  <Card title="Managed cloud or your own VPS?" href="/docs/cloud/hosting-options" description="Compare who runs the dashboard, maintains the host and owns the provider bill." />
+  <Card title="How much RAM do I need?" href="/docs/cloud/size-a-server" description="Use the memory calculator to include builds and overlapping releases." />
+</Cards>
+
+If the app waits for database connections even when CPU is idle, [calculate the PostgreSQL connection budget](/docs/cloud/postgres-connection-pools) before buying more compute.
+
+## Get a release working
+
+| Your starting point | What to do next |
+| --- | --- |
+| A folder of finished HTML, CSS and JavaScript | [Check availability for free static hosting](/docs/guides/free-static-hosting) |
+| A Next.js app in Git | [Build a standalone image and check static assets](/docs/cloud/nextjs-docker) |
+| An API that starts before its database | [Add Compose health checks for PostgreSQL and Redis](/docs/cloud/compose-healthchecks) |
+| An HTTPS domain returning 502 | [Trace one request from the edge to the app](/docs/cloud/diagnose-502) |
+
+## Move production traffic
+
+<Cards>
+  <Card title="From Railway" href="/docs/cloud/railway-volumes" description="Inventory writers and volumes, budget for downtime and verify the imported environment." />
+  <Card title="From Vercel" href="/docs/cloud/vercel-postgres" description="Decide whether to keep PostgreSQL in place or move the database with the app." />
+</Cards>
+
+Before either move, [rehearse a PostgreSQL restore](/docs/cloud/postgres-restore-drill). When the destination works, [switch DNS and verify HTTPS](/docs/cloud/dns-cutover). Keep the old data until you have a recovery path for writes received on the new system.
+
+## Already know your destination?
+
+[Start a managed deployment](/deployments), [connect your cloud account](/cloud-providers) or [install OpenShip on your server](/docs/getting-started/installation). The [task guides](/docs/guides) cover individual dashboard settings.

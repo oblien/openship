@@ -18,6 +18,7 @@ export * from "./project-inputs";
 export * from "./deployment-inputs";
 export * from "./projects";
 export * from "./sources";
+export * from "./compute/cloudflare/events";
 export * from "./builds";
 export * from "./resource-operations";
 export * from "./project-controls";
@@ -112,6 +113,7 @@ export * from "./action-routes";
 export * from "./ingress";
 
 export * from "./management-billing";
+export * from "./service-renewal";
 
 export * from "./assistant";
 export * from "./assistant-transcript";
@@ -127,6 +129,7 @@ export * from "./assistant-agents";
 
 export * from "./server-security";
 export * from "./platform-migration";
+export * from "./provider-import";
 
 export * from "./edge-pages";
 

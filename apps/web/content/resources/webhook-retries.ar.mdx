@@ -1,0 +1,35 @@
+---
+title: "كيف تعيد استقبال Webhook دون تنفيذ الحدث مرتين؟"
+description: "اختبر وصول الحدث نفسه مرتين إلى PostgreSQL."
+date: "2026-12-16"
+category: "Engineering"
+imageAlt: "يحفظ PostgreSQL نسخة واحدة من الحدث evt_17"
+author: "OpenShip Team"
+---
+
+قد تضيع الاستجابة بعد حفظ الحدث. تحقّق من التوقيع ثم خزّن الحدث قبل تأكيد الاستلام.
+
+## جرّب المثال
+
+يجرّب الجدول المؤقت تسليمين متطابقين. يتكوّن المفتاح من المزوّد والحساب ومعرّف الحدث.
+
+```sql
+CREATE TEMP TABLE inbox (
+  provider text, account text, event_id text,
+  PRIMARY KEY (provider, account, event_id)
+);
+INSERT INTO inbox VALUES
+  ('demo', 'shop-a', 'evt_17'),
+  ('demo', 'shop-a', 'evt_17')
+ON CONFLICT DO NOTHING
+RETURNING account, event_id;
+SELECT count(*) FROM inbox;
+```
+
+## ما الذي يجب فحصه؟
+
+تعود نتيجة واحدة ويبقى صف واحد. عند فشل الحفظ أبلغ المرسل بالفشل. احفظ البيانات اللازمة للمعالجة وتتبّع الإجراء النهائي بمعرّف مستقل.
+
+[دليل OpenShip](/docs/guides/logs-monitoring)
+
+للمراجعة · [Stripe webhooks](https://docs.stripe.com/webhooks) · [GitHub webhook deliveries](https://docs.github.com/en/webhooks/using-webhooks/best-practices-for-using-webhooks)

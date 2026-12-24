@@ -1,0 +1,41 @@
+---
+title: "Cómo paginar en PostgreSQL con fechas idénticas"
+description: "Prueba un cursor con fecha e identificador."
+date: "2026-12-16"
+category: "Databases"
+imageAlt: "Dos páginas con los pedidos 14 a 11 sin saltos"
+author: "OpenShip Team"
+---
+
+Una marca de tiempo puede saltarse pedidos del mismo segundo. Añade un identificador único al orden.
+
+## Haz la prueba
+
+Los tres primeros comparten fecha. La primera página devuelve 14 y 13. Usa la fecha e ID de la última fila.
+
+```sql
+CREATE TEMP TABLE orders_demo (
+  id integer PRIMARY KEY,
+  placed_at timestamptz NOT NULL
+);
+INSERT INTO orders_demo VALUES
+  (14, '2026-01-05 09:00:00+00'),
+  (13, '2026-01-05 09:00:00+00'),
+  (12, '2026-01-05 09:00:00+00'),
+  (11, '2026-01-05 08:59:59+00');
+
+SELECT id, placed_at FROM orders_demo
+ORDER BY placed_at DESC, id DESC LIMIT 2;
+
+SELECT id, placed_at FROM orders_demo
+WHERE (placed_at, id) < ('2026-01-05 09:00:00+00', 13)
+ORDER BY placed_at DESC, id DESC LIMIT 2;
+```
+
+## Qué comprobar
+
+La segunda devuelve 12 y 11. Sin comparar el ID se pierde el 12. Conserva la precisión temporal y verifica permisos en cada consulta.
+
+[Guía de OpenShip](/docs/guides/database-migrations)
+
+Referencia · [PostgreSQL LIMIT](https://www.postgresql.org/docs/current/queries-limit.html) · [Row comparisons](https://www.postgresql.org/docs/current/functions-comparisons.html)

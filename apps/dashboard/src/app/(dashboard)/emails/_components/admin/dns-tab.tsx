@@ -15,10 +15,11 @@ import { Icon as UiIcon } from "@repo/ui/icons";
  * The verification scan runs on demand against the selected domain.
  */
 
-import { useCallback, useEffect, useState, type ComponentProps } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import {
   mailAdminApi,
   getApiErrorMessage,
+  type AdminDomain,
   type DnsCheck,
   type DnsCheckStatus,
   type DnsRecords,
@@ -27,22 +28,21 @@ import {
 } from "@/lib/api";
 import { isManagedMailId } from "@repo/contracts/managed-mail";
 import { MailboxSendingButton, useSenderDomain, useSenderDomains } from "./sender-domain-form";
-import { senderDnsProvider, senderRecordRows } from "./sender-domain-verification";
+import { senderDnsComplete, senderDnsProvider, senderRecordRows } from "./sender-domain-verification";
 import { useSendingApi } from "../mail-sending-context";
 import { useScopedMutation, useScopedResource } from "@/hooks/use-scoped-resource";
 import { Button } from "@/components/ui/button";
 import { StatusPill } from "./_shared/status-pill";
 import { Skeleton } from "./_shared/skeleton";
 import { SenderDomainDetailSkeleton } from "./sender-domain-skeleton";
-import { inboxDnsProvider } from "../inbox-dns-setup";
+import { DnsReviewHeader } from "./_shared/dns-review-header";
+import { inboxDnsProvider, mailboxDnsProvider } from "../inbox-dns-setup";
 import { recordsToList, type DisplayDnsRecord } from "@/components/shared/DnsRecordsView";
-import { DnsSetup } from "@/components/shared/DnsSetup";
-import { CustomSelect } from "@/components/ui/CustomSelect";
+import { DnsSetup, type ReviewedDnsSource } from "@/components/shared/DnsSetup";
 import { DnsRecordsPanel } from "./_shared/dns-records-panel";
 import { SectionCard } from "./_shared/section-card";
 import { DomainPicker } from "./_shared/domain-picker";
 import { useI18n, interpolate } from "@/components/i18n-provider";
-import { useMailRailOwnsTabs } from "../../_lib/mail-section";
 
 interface DnsTabProps {
   status: MailSetupStatus;
@@ -60,8 +60,6 @@ export function DnsTab({
   onSelectDomain,
 }: DnsTabProps) {
   const { t } = useI18n();
-  // Heading lives in the page header in mail view — see ../../_lib/mail-section.
-  const hoisted = useMailRailOwnsTabs(serverId);
 
   const hosted = isManagedMailId(serverId);
   const inboxes = useScopedResource(useCallback(() => mailAdminApi.domains.list(serverId), [serverId]));
@@ -70,95 +68,110 @@ export function DnsTab({
   const names = [...new Set([...(primaryDomain ? [primaryDomain] : []), ...inboxesByName, ...(senders.data ?? []).map(row => row.domain)])];
   const activeDomain = selectedDomain || primaryDomain || names[0] || "";
   const isPrimary = !!primaryDomain && activeDomain === primaryDomain;
-  const hasMailbox = isPrimary || inboxesByName.includes(activeDomain);
+  const inbox = inboxes.data?.domains.find(row => row.domain === activeDomain);
+  const hasInboxDomain = isPrimary || !!inbox;
 
   useEffect(() => {
-    if (!hosted && selectedDomain && inboxes.data && !hasMailbox) onSelectDomain(primaryDomain);
-  }, [hosted, selectedDomain, inboxes.data, hasMailbox, primaryDomain, onSelectDomain]);
+    if (!hosted && selectedDomain && inboxes.data && !hasInboxDomain) onSelectDomain(primaryDomain);
+  }, [hosted, selectedDomain, inboxes.data, hasInboxDomain, primaryDomain, onSelectDomain]);
 
   const records = useScopedResource(useCallback(async () => {
-    if (!activeDomain || (hosted && !hasMailbox)) return null;
+    if (!activeDomain || (hosted && !hasInboxDomain)) return null;
     if (isPrimary) return (status.dnsRecords as unknown as DnsRecords) ?? null;
     return (await mailAdminApi.domains.getDns(serverId, activeDomain)).records;
-  }, [activeDomain, hosted, hasMailbox, isPrimary, serverId, status.dnsRecords]));
+  }, [activeDomain, hosted, hasInboxDomain, isPrimary, serverId, status.dnsRecords]));
 
   const mailProvider = isPrimary && hosted
     ? inboxDnsProvider(serverId, { domain: activeDomain, stage: "receiving" })
-    : {
-        reloadKey: serverId + ":" + activeDomain,
-        plan: () => mailAdminApi.domains.dnsPlan(serverId, activeDomain).then(r => r.data),
-        apply: () => mailAdminApi.domains.dnsApply(serverId, activeDomain).then(r => r.data),
-      };
+    : mailboxDnsProvider(serverId, activeDomain);
+  const [applying, setApplying] = useState(false);
+  const trackApplying = useCallback((_: string, pending: boolean) => setApplying(pending), []);
+  const picker = (
+    <DomainPicker
+      compact
+      disabled={applying}
+      label={t.emailsAdmin.dns.domainLabel}
+      value={activeDomain}
+      domains={names}
+      onChange={onSelectDomain}
+      loading={inboxes.loading || (hosted && senders.loading)}
+      loadingLabel={t.emailsAdmin.dns.loading}
+    >
+      {isPrimary && <span className="text-xs text-muted-foreground">{t.emailsAdmin.dns.primary}</span>}
+    </DomainPicker>
+  );
 
-  // ── On-demand verification scan ──
+  const review = { domain: activeDomain, serverId, records, mailProvider, picker, applying, trackApplying };
+
+  return (
+    <div className="min-w-0 space-y-5">
+      {inboxes.error && (
+        <p role="alert" className="text-sm text-danger">
+          {inboxes.error} <Button size="sm" variant="ghost" onClick={inboxes.refresh}>{t.actions.retry}</Button>
+        </p>
+      )}
+      {!activeDomain ? picker : hosted ? (
+        <HostedDomainDns key={serverId + ":" + activeDomain} {...review} domains={senders}
+          primary={isPrimary} inbox={inbox} inboxes={inboxes} />
+      ) : (
+        <SelfHostedDomainDns key={serverId + ":" + activeDomain} {...review} />
+      )}
+    </div>
+  );
+}
+
+interface DomainReviewProps {
+  domain: string;
+  serverId: string;
+  records: ReturnType<typeof useScopedResource<DnsRecords | null>>;
+  mailProvider: ReviewedDnsSource;
+  picker: ReactNode;
+  applying: boolean;
+  trackApplying: (hostname: string, pending: boolean) => void;
+}
+
+function SelfHostedDomainDns({ domain, serverId, records, mailProvider, picker, applying, trackApplying }: DomainReviewProps) {
+  const { t } = useI18n();
   const [scan, setScan] = useState<DnsScanResult | null>(null);
   const [scanning, setScanning] = useState(false);
   const [scanErr, setScanErr] = useState<string | null>(null);
 
-  useEffect(() => {
-    setScan(null);
-    setScanErr(null);
-  }, [activeDomain]);
-
-  const runScan = useCallback(async () => {
-    if (!activeDomain) return;
+  async function runScan() {
     setScanning(true);
     setScanErr(null);
     try {
-      setScan(await mailAdminApi.dns.scan(serverId, activeDomain));
+      setScan(await mailAdminApi.dns.scan(serverId, domain));
     } catch (err) {
       setScanErr(getApiErrorMessage(err, t.emailsAdmin.dns.scanFailed));
     } finally {
       setScanning(false);
     }
-  }, [serverId, activeDomain]);
+  }
 
   return (
-    <div className="space-y-5">
-      {!hoisted && !hosted && <Header />}
-
-      {/* Domain picker. Falls back to the install domain while the list is
-          still empty, so the tab always has a scope to render. */}
-      <DomainPicker
-        label={t.emailsAdmin.dns.domainLabel}
-        value={activeDomain}
-        domains={names}
-        onChange={onSelectDomain}
-        loading={inboxes.loading || (hosted && senders.loading)}
-        loadingLabel={t.emailsAdmin.dns.loading}
-      >
-        {isPrimary && (
-          <span className="text-xs text-muted-foreground/70">{t.emailsAdmin.dns.primary}</span>
-        )}
-      </DomainPicker>
-
-      {inboxes.error && <p role="alert" className="text-sm text-danger">{inboxes.error} <Button size="sm" variant="ghost" onClick={inboxes.refresh}>{t.actions.retry}</Button></p>}
-      {hosted ? activeDomain && (
-        <HostedDomainDns key={serverId + ":" + activeDomain} domain={activeDomain} serverId={serverId}
-          hasMailbox={hasMailbox} domains={senders} records={records} mailProvider={mailProvider} />
-      ) : <>
-      <DnsRecordsPanel domain={activeDomain} zone={activeDomain} records={records.data ? recordsToList(records.data) : undefined}>
-        {records.loading ? <Skeleton className="h-20 w-full" />
-          : <p className="text-sm text-muted-foreground">{records.error ?? interpolate(t.emailsAdmin.dns.noRecordsFor, { domain: activeDomain })}</p>}
-      </DnsRecordsPanel>
-      {activeDomain && <DnsSetup layout="manual-first" hostname={activeDomain} {...mailProvider} />}
-
-      {/* Published-records verification */}
-      <SectionCard
-        title={t.emailsAdmin.dns.checkTitle}
-        description={interpolate(t.emailsAdmin.dns.checkDesc, { domain: activeDomain })}
-        icon={"shield-check"}
-        density="split"
-        action={
-          <button
-            onClick={runScan}
-            disabled={scanning || !activeDomain}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg bg-muted text-foreground hover:bg-muted/80 border border-border transition-colors disabled:opacity-50"
-          >
-            <UiIcon name="refresh" className={`size-3 ${scanning ? "animate-spin" : ""}`} />
-            {scan ? t.emailsAdmin.dns.rescan : t.emailsAdmin.dns.verify}
-          </button>
+    <div className="min-w-0 space-y-5">
+      <DnsReviewHeader
+        title={t.emailsAdmin.dns.heading}
+        domain={picker}
+        actions={
+          <Button type="button" size="sm" variant="secondary" onClick={runScan} disabled={scanning || applying}>
+            <UiIcon name="refresh" className={scanning ? "motion-safe:animate-spin" : ""} />
+            {scan ? t.emailsAdmin.dns.rescan : t.emails.cloudClient.domainWizard.verifyDns}
+          </Button>
         }
+      />
+      <DnsSetup layout="methods" hostname={domain} {...mailProvider} onApplyingChange={trackApplying}>
+        <DnsRecordsPanel domain={domain} zone={domain} records={records.data ? recordsToList(records.data) : undefined}>
+          {records.loading ? <Skeleton className="h-20 w-full" />
+            : <p className="text-sm text-muted-foreground">{records.error ?? interpolate(t.emailsAdmin.dns.noRecordsFor, { domain })}</p>}
+        </DnsRecordsPanel>
+      </DnsSetup>
+
+      {(scan || scanning || scanErr) && <SectionCard
+        title={t.emailsAdmin.dns.checkTitle}
+        description={interpolate(t.emailsAdmin.dns.checkDesc, { domain })}
+        icon="shield-check"
+        density="split"
       >
         {scanErr && (
           <div className="px-5 py-3 text-sm text-danger border-b border-border/40 bg-danger-bg">
@@ -169,21 +182,13 @@ export function DnsTab({
           <div className="px-5 py-10 flex items-center justify-center">
             <UiIcon name="spinner" className="size-5 animate-spin text-muted-foreground" />
           </div>
-        ) : scan === null ? (
-          <div className="px-5 py-10 text-center">
-            <p className="text-sm text-muted-foreground">
-              {t.emailsAdmin.dns.runLookupBefore}
-              <span className="font-medium text-foreground">{activeDomain}</span>
-              {t.emailsAdmin.dns.runLookupAfter}
-            </p>
-          </div>
-        ) : scan.checks.length === 0 ? (
+        ) : !scan ? null : scan.checks.length === 0 ? (
           <div className="px-5 py-10 text-center">
             <UiIcon name="globe"
               className="size-7 text-muted-foreground/60 mx-auto mb-3"
             />
             <p className="text-sm text-muted-foreground">
-              {interpolate(t.emailsAdmin.dns.noRecordsVerify, { domain: activeDomain })}
+              {interpolate(t.emailsAdmin.dns.noRecordsVerify, { domain })}
             </p>
           </div>
         ) : (
@@ -193,42 +198,69 @@ export function DnsTab({
             ))}
           </div>
         )}
-      </SectionCard>
-      </>}
+      </SectionCard>}
     </div>
   );
 }
 
-function HostedDomainDns({ domain, serverId, records, mailProvider, hasMailbox, domains }: {
-  hasMailbox: boolean;
+function HostedDomainDns({
+  domain, serverId, records, mailProvider, primary, inbox, inboxes, domains, picker, applying, trackApplying,
+}: DomainReviewProps & {
+  primary: boolean;
+  inbox?: AdminDomain;
+  inboxes: { loading: boolean; error: string | null; refresh(): void };
   domains: ReturnType<typeof useSenderDomains>;
-  domain: string;
-  serverId: string;
-  records: ReturnType<typeof useScopedResource<DnsRecords | null>>;
-  mailProvider: Pick<ComponentProps<typeof DnsSetup>, "plan" | "apply" | "reloadKey">;
 }) {
   const sendingApi = useSendingApi();
   const { t } = useI18n();
   const mail = t.emails.cloudClient;
+  const inboxesPending = inboxes.loading || !!inboxes.error;
+  const hasInboxDomain = primary || !!inbox;
+  const receiveEnabled = !!inbox?.active && inbox.mailboxes > 0;
   const identity = domains.data?.find(item => item.domain === domain);
   const sender = useSenderDomain(identity?.id);
-  const scan = useScopedResource(useCallback(() => hasMailbox ? mailAdminApi.dns.scan(serverId, domain) : Promise.resolve(null), [serverId, domain, hasMailbox]));
+  const scan = useScopedResource(useCallback(() => hasInboxDomain ? mailAdminApi.dns.scan(serverId, domain) : Promise.resolve(null), [serverId, domain, hasInboxDomain]));
   const verification = useScopedMutation();
   const mx = scan.data?.checks.find(check => check.key === "mx");
+  const aaaa = scan.data?.checks.find(check => check.key === "aaaa");
   const sending = sender.data;
-  const [target, setTarget] = useState<"mailbox" | "sender">("mailbox");
-  const [applying, setApplying] = useState(false);
-  const trackApplying = useCallback((_: string, pending: boolean) => setApplying(pending), []);
-  const hostRows: DisplayDnsRecord[] = records.data ? recordsToList(records.data).map(rec => ({
-    ...rec,
-    note: rec === records.data?.mx && mx?.message,
-  })) : [];
-  const senderRows = sending ? senderRecordRows(sending, mail.verification.records) : [];
-  const senderProvider = sending && sending.state !== "disabled" && senderRows.length ? senderDnsProvider(sending, sendingApi) : null;
-  const provider = senderProvider && (target === "sender" || !hostRows.length) ? senderProvider : hasMailbox ? mailProvider : undefined;
+  const loading = records.loading || domains.loading || sender.loading || scan.loading;
   const busy = scan.refreshing || verification.busy;
+  const hostRows: DisplayDnsRecord[] = records.data ? recordsToList(records.data).map(rec => {
+    if (rec === records.data?.aaaa) return {
+      ...rec,
+      note: aaaa?.message,
+      badge: aaaa?.status === "pass" && <StatusPill tone="success">{mail.verification.records.verified}</StatusPill>,
+    };
+    if (rec !== records.data?.mx) return rec;
+    return {
+      ...rec,
+      note: receiveEnabled || mx?.status === "pass" ? mx?.message : mail.domainWizard.cutover,
+      badge: mx?.status === "pass" && <StatusPill tone="success">{mail.verification.records.verified}</StatusPill>,
+    };
+  }) : [];
+  const senderRows = sending ? senderRecordRows(sending, mail.verification.records) : [];
+  const rows = [...hostRows, ...senderRows];
+  const error = records.error || domains.error || verification.error || sender.error || scan.error;
+  const incomingReady = mx?.status === "pass" && (!records.data?.aaaa || aaaa?.status === "pass");
+  const complete = !inboxesPending && !error && (!hasInboxDomain || incomingReady)
+    && (!identity || (!!sending && senderDnsComplete(sending)));
+  // Keep the provider review on the same hostname as the manual records. Never
+  // repoint incoming mail during ownership verification or before a mailbox exists.
+  const receive = hasInboxDomain && receiveEnabled && hostRows.length > 0;
+  const send = sending && sending.state !== "disabled" && senderRows.length > 0;
+  const provider = receive && send
+    ? {
+        ...inboxDnsProvider(serverId, { domain, stage: "receiving", senderId: sending.id }, { acknowledge: !primary }),
+        refreshKey: Date.parse(sending.checkedAt) || 0,
+      }
+    : receive ? mailProvider : send ? senderDnsProvider(sending, sendingApi) : null;
+  const panel = rows.length ? <DnsRecordsPanel domain={domain} records={rows} complete={complete} />
+    : !error && <p className="text-sm text-muted-foreground">{interpolate(t.emailsAdmin.dns.noRecordsFor, { domain })}</p>;
+
   async function verify() {
     scan.refresh();
+    if (!receiveEnabled) inboxes.refresh();
     if (records.error) records.refresh();
     if (domains.error) domains.refresh();
     if (sender.error) sender.refresh();
@@ -237,51 +269,27 @@ function HostedDomainDns({ domain, serverId, records, mailProvider, hasMailbox, 
       if (checked) sender.update(checked);
     }
   }
-  const error = records.error || domains.error || verification.error || sender.error || scan.error;
   return <div className="min-w-0 space-y-5">
-    <header className="flex flex-wrap items-center justify-between gap-3">
-      <div>
-        <h2 className="text-xl font-medium tracking-tight">{t.emailsAdmin.dns.heading}</h2>
-        {identity?.ownership === "verified" && <p className="mt-1 flex items-center gap-1.5 text-sm text-muted-foreground">
-          <UiIcon name="check" className="size-3.5 text-success" />{mail.ownershipVerified}
-        </p>}
-      </div>
-      <Button type="button" variant="secondary" size="sm" disabled={applying || busy || domains.loading || scan.loading} onClick={verify}>
-        <UiIcon name="refresh" className={busy ? "motion-safe:animate-spin" : ""} />
-        {busy ? mail.verification.checking : mail.domainWizard.verifyDns}
-      </Button>
-    </header>
-    {provider && <DnsSetup hostname={domain} layout="methods" {...provider} onApplyingChange={trackApplying}
-      providerPicker={senderProvider && hostRows.length > 0 && (
-        <CustomSelect className="mb-3 max-w-sm" aria-label={t.emailsAdmin.dns.heading} disabled={applying} value={target} onChange={setTarget}
-          options={[
-            { value: "mailbox", label: hostRows.map(row => row.type).join(", ") + " · " + domain },
-            { value: "sender", label: [...new Set(senderRows.map(row => row.type))].join(", ") + " · " + senderRows[0].name },
-          ]} />
-      )}>
-      {hostRows.length + senderRows.length > 0 && <DnsRecordsPanel domain={domain} records={[...hostRows, ...senderRows]} />}
-      {records.loading || domains.loading || sender.loading ? <Skeleton className="h-12 w-full" />
-        : !hostRows.length && !senderRows.length && !error && <p className="text-sm text-muted-foreground">{interpolate(t.emailsAdmin.dns.noRecordsFor, { domain })}</p>}
-    </DnsSetup>}
-    {!provider && (domains.loading || sender.loading ? <SenderDomainDetailSkeleton dns /> : !error &&
-      <p className="text-sm text-muted-foreground">{interpolate(t.emailsAdmin.dns.noRecordsFor, { domain })}</p>)}
+    <DnsReviewHeader
+      title={t.emailsAdmin.dns.heading}
+      domain={<>{picker}{sending?.state === "ready" && <StatusPill tone="success">{mail.verification.ready}</StatusPill>}</>}
+      verified={sending?.state !== "ready" && identity?.ownership === "verified"}
+      actions={
+        <Button type="button" variant="secondary" size="sm" disabled={applying || busy || loading} onClick={verify}>
+          <UiIcon name="refresh" className={busy ? "motion-safe:animate-spin" : ""} />
+          {busy ? mail.verification.checking : mail.domainWizard.verifyDns}
+        </Button>
+      }
+    />
+    {loading ? <SenderDomainDetailSkeleton dns /> :
+      complete || inboxesPending || !provider || records.error || sender.error || domains.error ? panel :
+      <DnsSetup hostname={domain} layout="methods" compact {...provider} onApplyingChange={trackApplying}>
+        {panel}
+      </DnsSetup>}
     {error && <p role="alert" className="text-sm text-danger">{error}</p>}
-    {sending?.state === "ready" && <StatusPill tone="success">{mail.verification.ready}</StatusPill>}
     {sending?.reason && <p role="status" className="text-sm text-muted-foreground">{sending.reason}</p>}
-    {hasMailbox && !domains.loading && !identity && !domains.error && <MailboxSendingButton domain={domain} />}
+    {hasInboxDomain && !domains.loading && !identity && !domains.error && <MailboxSendingButton domain={domain} />}
   </div>;
-}
-
-function Header() {
-  const { t } = useI18n();
-  return (
-    <div>
-      <h2 className="text-lg font-semibold text-foreground">{t.emailsAdmin.dns.heading}</h2>
-      <p className="text-sm text-muted-foreground mt-0.5 max-w-2xl">
-        {t.emailsAdmin.dns.description}
-      </p>
-    </div>
-  );
 }
 
 // ─── Verification row ──────────────────────────────────────────────────────

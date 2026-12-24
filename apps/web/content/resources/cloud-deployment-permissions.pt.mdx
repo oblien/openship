@@ -1,0 +1,22 @@
+---
+title: "Quais permissões de nuvem uma implantação exige?"
+description: "Decida quando usar SSH e quais permissões conceder para criar recursos."
+date: "2026-12-17"
+category: "Security"
+imageAlt: "Uma chave de implantação conectada a AWS, Google Cloud, Azure e Cloudflare"
+author: "OpenShip Team"
+---
+
+Se você já tem um servidor Linux com Docker, uma [conexão SSH direta](/docs/guides/custom-servers) pode bastar. Proteja essa identidade porque o controle do Docker permite alterações amplas na máquina.
+
+## Antes de criar recursos
+
+Revise a [configuração da conta de nuvem](/docs/guides/cloud-account-destinations) antes de executar o comando gerado. Permissões administrativas podem vir selecionadas.
+
+Na AWS, desative o acesso de administrador e escolha os serviços necessários. Veja quais conexões compartilham a função. No Google Cloud, avalie Compute Admin em um projeto dedicado. No Azure, avalie Contributor para um grupo de recursos próprio. Na Cloudflare, comece com leitura para o inventário. Adicione publicação de Workers ou alterações de DNS quando necessário.
+
+## Teste o ciclo completo
+
+Implante duas versões em homologação e volte à primeira. Em caso de recusa, identifique a ação e o recurso antes de ampliar os direitos.
+
+[Privilégio mínimo na AWS](https://docs.aws.amazon.com/IAM/latest/UserGuide/best-practices.html) · [Escopo dos tokens da Cloudflare](https://developers.cloudflare.com/fundamentals/api/get-started/create-token/)

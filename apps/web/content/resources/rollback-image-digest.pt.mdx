@@ -1,0 +1,26 @@
+---
+title: "Como reverter uma imagem Docker depois de mudar a tag"
+description: "Registre o artefato exato e confira a compatibilidade."
+date: "2026-12-16"
+category: "Engineering"
+imageAlt: "Arquitetura e digest da imagem Node no Docker"
+author: "OpenShip Team"
+---
+
+É possível voltar se a imagem anterior existir e aceitar os dados atuais. A mesma tag pode apontar para outra versão.
+
+## Faça o teste
+
+Experimente com uma imagem Node já baixada. Na aplicação use o ID registrado no momento da implantação.
+
+```sh
+docker image inspect --format '{{.Os}}/{{.Architecture}} {{json .RepoDigests}}' node:22-alpine
+```
+
+## O que verificar
+
+Guarde a referência completa, a arquitetura e a versão da configuração. Uma imagem local pode não ter digest de registro. Nesse caso preserve uma cópia da compilação e teste a leitura de dados recentes.
+
+[Guia da OpenShip](/docs/guides/rollback-redeploy)
+
+Referência · [Docker image digests](https://docs.docker.com/dhi/core-concepts/digests/)

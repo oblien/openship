@@ -1,0 +1,41 @@
+---
+title: "同じ時刻の注文を PostgreSQL でページ分割する"
+description: "時刻と ID を組み合わせたカーソルを試します。"
+date: "2026-12-16"
+category: "Databases"
+imageAlt: "注文14から11までを抜けなく2ページに表示"
+author: "OpenShip Team"
+---
+
+時刻だけでは同じ秒に届いた注文が抜けます。一意の ID も並べ替えに使います。
+
+## 試してみる
+
+先頭3件が同時刻です。最初のページは14と13です。末尾の行の時刻と ID を渡します。
+
+```sql
+CREATE TEMP TABLE orders_demo (
+  id integer PRIMARY KEY,
+  placed_at timestamptz NOT NULL
+);
+INSERT INTO orders_demo VALUES
+  (14, '2026-01-05 09:00:00+00'),
+  (13, '2026-01-05 09:00:00+00'),
+  (12, '2026-01-05 09:00:00+00'),
+  (11, '2026-01-05 08:59:59+00');
+
+SELECT id, placed_at FROM orders_demo
+ORDER BY placed_at DESC, id DESC LIMIT 2;
+
+SELECT id, placed_at FROM orders_demo
+WHERE (placed_at, id) < ('2026-01-05 09:00:00+00', 13)
+ORDER BY placed_at DESC, id DESC LIMIT 2;
+```
+
+## 確認のポイント
+
+次は12と11です。ID を比較しないと12が消えます。時刻の精度を保ち、毎回アクセス権を確認します。
+
+[OpenShip ガイド](/docs/guides/database-migrations)
+
+参考 · [PostgreSQL LIMIT](https://www.postgresql.org/docs/current/queries-limit.html) · [Row comparisons](https://www.postgresql.org/docs/current/functions-comparisons.html)

@@ -7,7 +7,7 @@ import { useState, useRef, useEffect, type FormEvent } from "react";
 import { useSearchParams } from "next/navigation";
 import { CLOUD_API_URL } from "@repo/core";
 import Script from "next/script";
-import { Check } from "lucide-react";
+import { Icon } from "@repo/ui/icons";
 import "./contact-form.css";
 import { CloudSupportReceiptSchema, parseInput, type CloudSupportReceipt } from "@repo/contracts";
 
@@ -156,7 +156,7 @@ export function ContactForm({ siteKey }: { siteKey: string }) {
     return (
       <div role="status" className="contact-receipt">
         <span className="contact-receipt-icon" aria-hidden="true">
-          <Check size={24} />
+          <Icon name="check" size={24} />
         </span>
         <h2>{copy("Request received")}</h2>
         <p>{copy("Your request is saved for the OpenShip team. We’ll reply by email.")}</p>

@@ -6,7 +6,7 @@ import { useSenderDomain } from "./sender-domain-form";
 import { SenderDomainDetailSkeleton } from "./sender-domain-skeleton";
 import { Icon } from "@repo/ui/icons";
 import { interpolate, useI18n } from "@/components/i18n-provider";
-import { awaitingSenderActivation, senderRecordRows } from "./sender-domain-verification";
+import { awaitingSenderActivation, senderDnsComplete, senderRecordRows } from "./sender-domain-verification";
 import { InboxDnsSetup } from "../inbox-dns-setup";
 import { DnsRecordsPanel } from "./_shared/dns-records-panel";
 import type { DisplayDnsRecord } from "@/components/shared/DnsRecordsView";
@@ -264,42 +264,45 @@ function CreateDomainForm({
           placeholder="acme.com"
         />
       </Field>
-      {managed && canChooseSending && (
-        <div className="flex items-center justify-between gap-4 not-last:border-b not-last:border-border/60 not-last:pb-4">
-          <div><span className="flex items-center gap-2 text-sm">
-            <Icon name="send" className="size-4 text-muted-foreground" />
-            {t.emails.cloudClient.setupReplies}
-          </span>
-          {withSending && <p className="mt-1 text-xs text-muted-foreground">{copy.prepareSending}</p>}
-          </div>
-          <Switch
-            checked={withSending}
-            onChange={setWithSending}
-            ariaLabel={t.emails.cloudClient.setupReplies}
-          />
-        </div>
-      )}
-      {!installation && <details>
+      {(!installation || canChooseSending) && <details>
         <DisclosureSummary className="text-sm text-muted-foreground">
           {t.emailsAdmin.panel.tabs.advanced}
         </DisclosureSummary>
         <div className="mt-4 space-y-4">
-          <Field label={t.emailsAdmin.domains.create.descLabel}>
-            <Input
-              variant="filled"
-              type="text"
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              placeholder={t.emailsAdmin.domains.create.descPlaceholder}
+          {managed && canChooseSending && (
+            <div className="flex items-center justify-between gap-4 not-last:border-b not-last:border-border/60 not-last:pb-4">
+              <div>
+                <span className="flex items-center gap-2 text-sm">
+                  <Icon name="send" className="size-4 text-muted-foreground" />
+                  {t.emails.cloudClient.setupReplies}
+                </span>
+                {withSending && <p className="mt-1 text-xs text-muted-foreground">{copy.prepareSending}</p>}
+              </div>
+              <Switch
+                checked={withSending}
+                onChange={setWithSending}
+                ariaLabel={t.emails.cloudClient.setupReplies}
+              />
+            </div>
+          )}
+          {!installation && <>
+            <Field label={t.emailsAdmin.domains.create.descLabel}>
+              <Input
+                variant="filled"
+                type="text"
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                placeholder={t.emailsAdmin.domains.create.descPlaceholder}
+              />
+            </Field>
+            <MailboxQuotaField
+              label={t.emailsAdmin.domains.create.quotaLabel}
+              hint={managed ? undefined : t.emailsAdmin.domains.create.quotaHint}
+              limitMB={storageLimitMB}
+              value={defaultQuotaGB}
+              onChange={setDefaultQuotaGB}
             />
-          </Field>
-          <MailboxQuotaField
-            label={t.emailsAdmin.domains.create.quotaLabel}
-            hint={managed ? undefined : t.emailsAdmin.domains.create.quotaHint}
-            limitMB={storageLimitMB}
-            value={defaultQuotaGB}
-            onChange={setDefaultQuotaGB}
-          />
+          </>}
         </div>
       </details>}
     </div>
@@ -318,8 +321,9 @@ function CreateDomainForm({
       <Form
         key={review ? "verification" : "details"}
         title={title}
-        description={review ? [t.emailsAdmin.dns.domainLabel, hostname, selectedSender?.state === "ready" && t.emails.cloudClient.ownershipVerified].filter(Boolean).join(" · ")
-          : t.emailsAdmin.domains.description}
+        description={t.emailsAdmin.domains.description}
+        reviewDomain={review ? hostname : undefined}
+        verified={selectedSender?.state === "ready"}
         status={pendingStatus}
         pendingMessage={pendingMessage}
         checkedAt={checkedAt && interpolate(verification.checkedAt, { time: checkedAt.toLocaleTimeString(locale) })}
@@ -371,7 +375,7 @@ function CreateDomainForm({
           {selectedSender.reason ?? (selectedSender.state === "disabled" ? t.emailsAdmin.domains.disabled : verification.failed)}
         </p>}
         {review ? (
-          installation || needsProof || selectedSender?.records.length ? (
+          installation?.ipv6 || needsProof || (selectedSender?.records.length && !senderDnsComplete(selectedSender)) ? (
             <InboxDnsSetup serviceId={serverId} domain={hostname} stage={installation ? "setup" : "ownership"}
               senderId={selectedSender?.id} refreshKey={Date.parse(selectedSender?.checkedAt ?? "") || 0} onApplyingChange={setApplyingDns}>
               {recordList}

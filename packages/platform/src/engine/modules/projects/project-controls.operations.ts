@@ -2,6 +2,7 @@ import { repos } from "@repo/db";
 import { ProjectControlSchemas } from "@repo/contracts";
 import { presentProject, type ProjectDependencies } from "../../../projects";
 import type { ResourceServices } from "../../../resource-operations";
+import { assertDirectRuntimeAccess } from "../deployments/runtime-access";
 import { authorization } from "../../lib/authorization";
 import { encrypt } from "../../lib/encryption";
 import { parseRevealKeys, pickRevealed } from "../../lib/env-reveal";
@@ -203,6 +204,7 @@ export function createProjectControls(
       return data;
     },
     async setOptions(ctx, id, input) {
+      if (input.runtimeMode === "bare") await assertDirectRuntimeAccess(ctx);
       await (await import("../deployments/host-mount-policy")).assertHostMountWriteAccess(ctx, input, id);
       const data = presentProject(
         await (await service()).updateOptions(id, input, ctx.organizationId),

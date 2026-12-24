@@ -1,0 +1,31 @@
+---
+title: "Как перенести сайт и не прервать работу почты"
+description: "Проверьте адрес назначения MX до смены IP."
+date: "2026-12-16"
+category: "Guide"
+imageAlt: "Примеры ящиков в OpenShip Mail"
+author: "OpenShip Team"
+---
+
+Даже без изменения MX почта после переноса может уйти на другой IP.
+
+## Проверка
+
+Подставьте свой домен, сохраните адреса всех серверов из ответа MX и экспортируйте зону DNS.
+
+```sh
+domain=example.com
+dig +short MX "$domain"
+dig +short A "$domain"
+dig +short AAAA "$domain"
+dig +short TXT "$domain"
+dig +short TXT "_dmarc.$domain"
+```
+
+## Что проверить
+
+Если MX указывает на основной домен, обсудите смену с почтовым провайдером. Сохраните SPF, DKIM и DMARC. Отправьте письмо извне и ответьте на него.
+
+[Руководство OpenShip](/docs/guides/custom-domains)
+
+Источник · [Cloudflare email records](https://developers.cloudflare.com/dns/manage-dns-records/how-to/email-records/)

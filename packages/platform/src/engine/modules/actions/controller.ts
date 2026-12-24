@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import {
   AppError,
+  ACTIONS_WORKER_READY_TIMEOUT_MS,
   actionFinished,
   actionRunnerMismatch,
   actionContainerPlatform,
@@ -396,7 +397,7 @@ export class ActionController {
             if (
               !job.workerStartedAt &&
               job.startedAt &&
-              Date.now() - job.startedAt.getTime() > 15 * 60_000
+              Date.now() - job.startedAt.getTime() > ACTIONS_WORKER_READY_TIMEOUT_MS
             )
               await update({
                 status: "failure",
@@ -505,7 +506,7 @@ export class ActionController {
       const preparationExpired =
         !job.workerStartedAt &&
         !!job.startedAt &&
-        Date.now() - job.startedAt.getTime() > 15 * 60_000;
+        Date.now() - job.startedAt.getTime() > ACTIONS_WORKER_READY_TIMEOUT_MS;
       const workerLost = error instanceof AppError && error.code === "ACTIONS_WORKER_LOST";
       await update({
         // Cleanup can outlive execution. Report its failures to diagnostics,

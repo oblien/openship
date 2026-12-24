@@ -65,6 +65,7 @@ export async function authorizeConnection(
   expiredMessage: string,
   setup?: "new",
   dnsAccess?: "manage",
+  workerAccess?: "read" | "deploy",
 ) {
   const desktop = window.desktop?.isDesktop;
   const onDesktopReturn = window.desktop?.onConnectionCallback;
@@ -80,6 +81,7 @@ export async function authorizeConnection(
       name,
       setup,
       ...(dnsAccess && { dnsAccess }),
+      ...(workerAccess && { workerAccess }),
       ...(desktop && { desktop: true }),
     });
     signal.throwIfAborted();

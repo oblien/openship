@@ -6,6 +6,7 @@ import type { RouteProtectionDraft } from "@/components/routing/RouteProtectionB
 import type { PrepareComposeService, PrepareSingleAppCandidate } from "@/lib/api/deploy";
 import {
   getBuildImage,
+  managedAppBuildIssue,
   STACKS,
   resolveWorkload,
   type WorkloadType,
@@ -432,6 +433,15 @@ export interface DeploymentConfig {
   /** Where the app deploys to: "local" (this machine), "server" (remote SSH), or "cloud" (Oblien) */
   deployTarget: DeployTarget;
   awsRelease?: import("@repo/core").AwsReleaseDestination;
+  workerActiveId?: string;
+  /** Saved selections for an undeployed Worker, used to fence corrections. */
+  workerDraft?: import("@repo/core").CloudflareReleaseDestination;
+  workerBaseline?: import("@repo/core").CloudflareReleaseDestination;
+  workerApproval?: string;
+  workerSecretActions?: import("@repo/core").WorkerChange["secretActions"];
+  workerEnvRevision?: number;
+  workerPreviewKey?: string;
+  workerPlan?: import("@repo/contracts").WorkerPlan;
   cloudflareRelease?: import("@repo/core").CloudflareReleaseDestination;
   hostingRoutes?: HostingRouteDraft[];
   /** DNS authorization stays in the wizard, separate from the saved AWS service plan. */
@@ -529,6 +539,11 @@ export interface DeploymentConfig {
    * project and never sent back on save.
    */
   configDiagnostics?: { errors: string[]; warnings: string[]; wholeFile?: true };
+  /**
+   * Compose keys the scan found that OpenShip does not apply. Like
+   * `configDiagnostics` this is an observation of the file, never a saved setting.
+   */
+  unsupportedCompose?: import("@/lib/api/deploy").PrepareComposeUnsupportedField[];
   /**
    * Container resource tier for Cloud deployments. Presets come from
    * @repo/core; custom values use cloudResourceCustom. The selection is
@@ -779,6 +794,19 @@ export function syncPublicEndpointState(config: DeploymentConfig): DeploymentCon
         : config.options.productionPort,
     },
   };
+}
+
+export function workerBuildIssue(config: DeploymentConfig) {
+  if (config.framework !== "cloudflare-worker") return;
+  return managedAppBuildIssue({
+    gitProvider: config.gitProvider,
+    gitOwner: config.owner,
+    gitRepo: config.repo,
+    source: config.uploadSessionId || config.isApp ? "upload" : "git",
+    localPath: config.localPath,
+    roles: config.roles,
+    releaseCommands: config.releaseCommands,
+  });
 }
 
 export function usesServiceDeployment(
@@ -1064,11 +1092,10 @@ export interface DeploymentContextType {
   ) => Promise<{ success: boolean; error?: string; errorType?: string }>;
   /** Re-detect the selected branch before applying its name and build defaults. */
   rescanWithBranch: (branch: string) => Promise<{ success: boolean; error?: string }>;
-  /** Folder-upload hydration — seed from the user-picked stack's defaults
-   *  (no auto-detection); falls back to the session scan when no stack given. */
+  /** Prepare the uploaded folder using its server-side source scan. */
   initializeFromUpload: (
     sessionId: string,
-    context?: { projectId?: string; stack?: string; packageManager?: string; name?: string },
+    context?: { projectId?: string },
   ) => Promise<{ success: boolean; error?: string; errorType?: string }>;
   /** Config-edit hydration from SAVED project data — no repo re-detection. */
   initializeFromProject: (

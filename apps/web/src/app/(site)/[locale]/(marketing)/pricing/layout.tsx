@@ -1,3 +1,6 @@
+import { BreadcrumbData, StructuredData } from "@/components/marketing/structured-data";
+import { localizedHref } from "@/i18n/routing";
+import { SITE_URL } from "@/lib/sitemap-builder";
 import type { Copy } from "@/i18n/copy";
 import { getLocale } from "next-intl/server";
 import { localizedMetadata } from "@/i18n/metadata";
@@ -14,10 +17,9 @@ import {
 } from "@/lib/pricing";
 import { faq } from "./_data";
 
-const PAGE_URL = "https://openship.io/pricing";
 export const revalidate = 60;
 const DESCRIPTION =
-  "Compare OpenShip Cloud plans for CPU, RAM and storage. Every paid Cloud plan includes support, an uptime SLA and service credits.";
+  "Compare OpenShip plans for cloud hosting, VPS management and email. Compute plans renew at the same price every month or year.";
 const pageMetadata: Metadata = {
   title: "Pricing",
   description: DESCRIPTION,
@@ -31,14 +33,14 @@ const pageMetadata: Metadata = {
   twitter: { card: "summary_large_image", title: "Pricing - OpenShip", description: DESCRIPTION },
 };
 
-function buildLd(pricing: CloudPricing, copy: Copy) {
+function buildLd(pricing: CloudPricing, copy: Copy, url: string) {
   const offers = pricing.tiers.map((plan) => ({
     "@type": "Offer",
     name: `OpenShip Cloud ${plan.name}`,
     description: cloudPlanSummary(plan, copy),
     price: priceLd(plan.price.monthly),
     priceCurrency: CURRENCY_LD,
-    url: PAGE_URL,
+    url,
     priceSpecification: {
       "@type": "UnitPriceSpecification",
       price: priceLd(plan.price.monthly),
@@ -62,7 +64,7 @@ function buildLd(pricing: CloudPricing, copy: Copy) {
       "@context": "https://schema.org",
       "@type": "Product",
       name: "OpenShip Cloud",
-      description: DESCRIPTION,
+      description: copy(DESCRIPTION),
       brand: { "@type": "Brand", name: "OpenShip" },
       category: "Software / Developer Tools",
       ...(offers.length
@@ -73,36 +75,31 @@ function buildLd(pricing: CloudPricing, copy: Copy) {
               lowPrice: priceLd(Math.min(...pricing.tiers.map((plan) => plan.price.monthly))),
               highPrice: priceLd(Math.max(0, ...pricing.tiers.map((plan) => plan.price.monthly))),
               offerCount: offers.length,
-              url: PAGE_URL,
+              url,
               offers,
             },
           }
         : {}),
     },
-    {
-      "@context": "https://schema.org",
-      "@type": "BreadcrumbList",
-      itemListElement: [
-        { "@type": "ListItem", position: 1, name: "Home", item: "https://openship.io" },
-        { "@type": "ListItem", position: 2, name: "Pricing", item: PAGE_URL },
-      ],
-    },
   ];
 }
 
 export default async function PricingLayout({ children }: { children: ReactNode }) {
-  const copy = await getCopy();
-
-  const pricing = await getCloudPricing(await getLocale());
+  const [locale, copy] = await Promise.all([getLocale(), getCopy()]);
+  const pricing = await getCloudPricing(locale);
+  const url = SITE_URL + localizedHref("/pricing", locale);
   return (
     <>
-      {buildLd(pricing, copy).map((data, index) => (
-        <script
-          key={index}
-          type="application/ld+json"
-          dangerouslySetInnerHTML={{ __html: JSON.stringify(data).replace(/</g, "\\u003c") }}
-        />
+      {buildLd(pricing, copy, url).map((data) => (
+        <StructuredData key={data["@type"]} data={data} />
       ))}
+      <BreadcrumbData
+        locale={locale}
+        items={[
+          [copy("Home"), "/"],
+          [copy("Pricing"), "/pricing"],
+        ]}
+      />
       {children}
     </>
   );

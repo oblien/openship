@@ -45,6 +45,7 @@ import { useI18n, interpolate } from "@/components/i18n-provider";
 import { ApiError, getApiErrorMessage, projectsApi } from "@/lib/api";
 import { invalidateSidebarNavCounts } from "@/lib/sidebar-nav-counts";
 import ErrorState from "@/components/shared/ErrorState";
+import { ProviderSync } from "../components/ProviderProject";
 import { PageContainer } from "@/components/ui/PageContainer";
 import { Button } from "@/components/ui/button";
 import { HelpMenu } from "@/components/HelpMenu";
@@ -927,7 +928,7 @@ const ProjectSettingsContent = () => {
         return (
           <ProjectTopologyPage
             key={id}
-            environmentControl={<EnvironmentSwitcher disabled={topologyHasPending} />}
+            environmentControl={projectData.providerImport ? null : <EnvironmentSwitcher disabled={topologyHasPending} />}
             onPendingChange={setTopologyHasPending}
           />
         );
@@ -1164,7 +1165,9 @@ const ProjectSettingsContent = () => {
           </div>
 
           <div className="flex items-center gap-2">
-            <EnvironmentSwitcher disabled={topologyHasPending} />
+            {projectData.providerImport
+              ? <ProviderSync key={id} link={projectData.providerImport} />
+              : <EnvironmentSwitcher disabled={topologyHasPending} />}
             {/* Shared definition — the same ⋮ the Apps page header carries. */}
             <HelpMenu />
           </div>

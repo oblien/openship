@@ -7,6 +7,8 @@ export const DeliveryTopologySchema = Type.Object({
       name: Type.String(),
       description: Type.String(),
       service: Type.Union([
+        Type.Literal("aws"),
+        Type.Literal("ec2"),
         Type.Literal("cloudfront"),
         Type.Literal("alb"),
         Type.Literal("ecs"),
@@ -32,7 +34,12 @@ export const DeliveryTopologySchema = Type.Object({
     }),
   ),
   routes: Type.Array(
-    Type.Object({ source: Type.String(), target: Type.String(), label: Type.String() }),
+    Type.Object({
+      source: Type.String(),
+      target: Type.String(),
+      label: Type.String(),
+      kind: Type.Optional(Type.Literal("binding")),
+    }),
   ),
   warnings: Type.Array(Type.String()),
 });

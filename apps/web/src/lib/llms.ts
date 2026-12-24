@@ -1,3 +1,5 @@
+import { renderPlaceholder } from "fumadocs-core/mdx-plugins/remark-llms.runtime";
+import { localizedScreenshot } from "@/lib/marketing-screenshots";
 import { docsSource } from "@/lib/source";
 import { SITE_URL } from "@/lib/sitemap-builder";
 import { expandInstallTabs } from "@/lib/install-commands";
@@ -36,7 +38,20 @@ export async function pageToMarkdown(page: LlmPage): Promise<string> {
   const { title, description, getText } = page.data;
   const head = [`# ${title}`, `URL: ${SITE_URL}${page.url}`];
   if (description) head.push("", description);
-  const body = expandInstallTabs(stripFrontmatter(await getText("processed")));
+  const source = expandInstallTabs(stripFrontmatter(await getText("processed")));
+  const body = await renderPlaceholder(source, {
+    Cards: ({ children }) => children.trim(),
+    Card: ({ attributes: { title, href, description }, children }) => {
+      const label = typeof title === "string" ? title : children.trim();
+      const link = typeof href === "string" ? `[${label}](${href})` : label;
+      return `- ${link}${typeof description === "string" ? " — " + description : ""}${title && children.trim() ? " " + children.trim() : ""}\n`;
+    },
+    DocsScreenshot: ({ attributes: { name, alt, caption } }) => {
+      const src = localizedScreenshot(`/walkthrough/${name}-light.jpg`, "en");
+      return `![${alt}](${SITE_URL}${src})${caption ? "\n\n" + caption : ""}`;
+    },
+    MemoryBudget: () => `[Open the interactive memory calculator](${SITE_URL}${page.url})`,
+  });
   return `${head.join("\n")}\n\n${body}`.trimEnd() + "\n";
 }
 

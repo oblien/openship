@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import {
   computeProviderForCredential,
   cloudflareDnsEnabled,
+  pendingCloudflareAccount,
   digitalOceanDnsEnabled,
   AWS_REGIONS,
   normalizeCredentialSelector,
@@ -30,6 +31,7 @@ import {
 } from "./compute-setup/ComputeConnectionFields";
 import { connectionShell } from "./compute-setup/cloud-shell";
 import { AccountPermissions } from "./compute-setup/AccountPermissions";
+import { CloudflareAccountPicker } from "./CloudflareAccountPicker";
 import { CloudflareTokenLinks } from "./CloudflareTokenLinks";
 import { permissionFieldIcon } from "@/components/providers/provider-services";
 import { ProviderIconTile } from "@/components/providers/ProviderIconTile";
@@ -95,7 +97,26 @@ export function CredentialForm({
   const missingOutput =
     computeMethod === "result" && !!shell?.parse && !pastedValues;
   const cloudConnection = provider.integration?.section === "cloud";
-  const [nameInput, setName] = useState(existing?.name ?? initialName);
+  const [pending, setPending] = useState<Credential>();
+  const workerMode = provider.authorization?.workerAccess;
+  const workerOAuth =
+    cloudflare &&
+    !entry &&
+    !existing &&
+    !discoveryOnly &&
+    cloudflareService !== "dns" &&
+    cloudflareService !== "backups" &&
+    workerMode !== "off";
+  const [access, setAccess] = useState<"read" | "deploy" | "dns">(
+    cloudflareService === "workers" ? "deploy" : "read",
+  );
+  const suggestedName =
+    workerOAuth && provider.authorization?.available
+      ? cloudflareService === "workers"
+        ? "Cloudflare Workers"
+        : provider.label
+      : "";
+  const [nameInput, setName] = useState(existing?.name ?? (initialName || suggestedName));
   const name = gitSetup
     ? nameInput.trim() || provider.label
     : cloudConnection ? nameInput.trim() : nameInput;
@@ -131,7 +152,7 @@ export function CredentialForm({
   const authorization = provider.authorization;
   const canAuthorize =
     entry?.method !== "token" &&
-    cloudflareService !== "workers" &&
+    (cloudflareService !== "workers" || (workerOAuth && workerMode !== "read")) &&
     cloudflareService !== "backups" &&
     (typeof window !== "undefined" && window.desktop?.isDesktop
       ? (authorization?.desktopAvailable ?? authorization?.available)
@@ -187,8 +208,26 @@ export function CredentialForm({
   const selectorHelp = pLoc?.selector?.help ?? provider.selector?.help;
 
   async function saveCredential(selectedMethod: typeof method, signal: AbortSignal) {
-    if (!existing && selectedMethod === "oauth" && supportsConnectionOAuth(provider.id))
-      return authorizeConnection(provider.id, name.trim(), signal, t.auth.security.expired, undefined, provider.id === "cloudflare" && !discoveryOnly ? "manage" : undefined);
+    if (!existing && selectedMethod === "oauth" && supportsConnectionOAuth(provider.id)) {
+      if (workerOAuth && access !== "dns")
+        return authorizeConnection(
+          provider.id,
+          name.trim(),
+          signal,
+          t.auth.security.expired,
+          undefined,
+          undefined,
+          access,
+        );
+      return authorizeConnection(
+        provider.id,
+        name.trim(),
+        signal,
+        t.auth.security.expired,
+        undefined,
+        cloudflare && !discoveryOnly ? "manage" : undefined,
+      );
+    }
     if (!existing && selectedMethod === "host-cli" && provider.id === "gitlab")
       return (await credentialsApi.connectCli({ provider: provider.id, name })).data;
 
@@ -241,6 +280,13 @@ export function CredentialForm({
     try {
       const credential = await saveCredential(selectedMethod, controller.signal);
       if (controller.signal.aborted) return;
+      if (
+        credential.provider === "cloudflare" &&
+        pendingCloudflareAccount(credential.publicFields)
+      ) {
+        setPending(credential);
+        return;
+      }
       showToast(existing ? copy.toast.updated : copy.toast.created, "success");
       await onSaved(credential);
     } catch (error) {
@@ -287,6 +333,7 @@ export function CredentialForm({
       {nameField}
     </div>
   );
+  if (pending) return <CloudflareAccountPicker credentialId={pending.id} onSaved={onSaved} />;
   if (entry?.method === "oauth") {
     return (
       <div className="space-y-2">
@@ -586,6 +633,36 @@ export function CredentialForm({
         </div>
       )}
       {!gitSetup && !shellIntro && labeledNameField}
+      {method === "oauth" &&
+        workerOAuth &&
+        workerMode !== "read" &&
+        cloudflareService !== "workers" && (
+          <fieldset disabled={saving} className="space-y-2 text-sm">
+            <legend className="mb-1.5 font-medium">
+              {t.servers.compute.setup.accountPermissions}
+            </legend>
+            {(["read", "deploy", "dns"] as const).map((option) => {
+              const label =
+                option === "read"
+                  ? t.deploy.workerPlan.browse
+                  : option === "deploy"
+                    ? t.deploy.workerPlan.deployAccess
+                    : t.autoDns.zonePicker.management;
+              return (
+                <label key={option} className="flex cursor-pointer items-center gap-2">
+                  <input
+                    type="radio"
+                    name={id + "-access"}
+                    value={option}
+                    checked={access === option}
+                    onChange={() => setAccess(option)}
+                  />
+                  {label}
+                </label>
+              );
+            })}
+          </fieldset>
+        )}
 
       {provider.selector && method === "token" && !linked && (
         <div>
@@ -718,7 +795,13 @@ export function CredentialForm({
           <p className="text-xs text-muted-foreground">
             {method === "oauth"
               ? provider.id === "cloudflare"
-                ? (discoveryOnly ? t.autoDns.zonePicker.consent : t.autoDns.zonePicker.management)
+                ? workerOAuth && access !== "dns"
+                  ? access === "deploy"
+                    ? t.deploy.workerPlan.deployHelp
+                    : t.deploy.workerPlan.browseHelp
+                  : discoveryOnly
+                    ? t.autoDns.zonePicker.consent
+                    : t.autoDns.zonePicker.management
                 : "Choose the account and projects OpenShip can access in the provider's authorization window."
               : copy.verifyNote}
           </p>

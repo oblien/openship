@@ -1,0 +1,26 @@
+---
+title: "領収書を二重送信せずにジョブキューを移行する"
+description: "状態の違う3件の注文で切り替えを試します。"
+date: "2026-12-16"
+category: "Migrations"
+imageAlt: "同じプロジェクト内のアプリと PostgreSQL"
+author: "OpenShip Team"
+---
+
+キューが空でもワーカーが送信中かもしれません。注文番号と送信先サービスの配信IDを控えます。
+
+## 試してみる
+
+待機中、処理中、再試行待ちの注文を1件ずつ用意します。定期実行とWebhookからの登録も確認します。
+
+```text
+order-41   ready       → worker B   → receipt-41
+order-42   worker A    → finish     → receipt-42
+order-43   retry 14:05 → worker B   → receipt-43
+```
+
+## 確認のポイント
+
+同じ永続キューを使える場合、移行元で新規取得を止め、処理中の送信が終わるのを待ちます。移行先でワーカーを1つ起動し、送信履歴で3件を照合してから台数を増やします。
+
+[OpenShip ガイド](/docs/guides/server-to-server-migration)

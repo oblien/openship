@@ -1,18 +1,17 @@
+import { BreadcrumbData, StructuredData } from "@/components/marketing/structured-data";
 import type { Metadata } from "next";
 import { getLocale } from "next-intl/server";
 import type { AppLocale } from "@repo/core/locale";
-import { ArrowUpRight } from "lucide-react";
+import { Icon } from "@repo/ui/icons";
 import { Navbar, Footer } from "@/components/landing";
 import { MarketingIntro } from "@/components/marketing/marketing-intro";
 import { MarketingSection } from "@/components/marketing/marketing-section";
 import { MarketingCta } from "@/components/marketing/marketing-cta";
-import { StructuredData } from "@/components/marketing/structured-data";
+import { getCloudPricing } from "@/lib/pricing";
 import { getCopy } from "@/i18n/copy-server";
 import type { Copy } from "@/i18n/copy";
 import { Link } from "@/i18n/Link";
 import { localizedMetadata } from "@/i18n/metadata";
-import { localizedHref } from "@/i18n/routing";
-import { SITE_URL } from "@/lib/sitemap-builder";
 import {
   MARK_LABELS,
   MARK_SYMBOLS,
@@ -22,10 +21,8 @@ import {
   SELF_HOSTED_CORRECTIONS_URL,
   SELF_HOSTED_DESCRIPTION,
   SELF_HOSTED_DISCLOSURE,
-  SELF_HOSTED_FAQ,
-  SELF_HOSTED_FEATURE_GROUPS,
+  selfHostedComparison,
   SELF_HOSTED_HOSTED_NOTE,
-  SELF_HOSTED_HOSTED_OPTIONS,
   SELF_HOSTED_LABELS as LABELS,
   SELF_HOSTED_LIMITS,
   SELF_HOSTED_PICKS,
@@ -73,6 +70,7 @@ function CellContent({ cell, copy }: { cell: Cell; copy: Copy }) {
 export default async function SelfHostedComparisonPage() {
   const copy = await getCopy();
   const locale = (await getLocale()) as AppLocale;
+  const { groups, options, faq } = selfHostedComparison(!!(await getCloudPricing(locale)).freeTier);
   const date = new Intl.DateTimeFormat(locale, { dateStyle: "long", timeZone: "UTC" }).format(
     new Date(SELF_HOSTED_COMPARISON_REVIEWED_AT),
   );
@@ -80,31 +78,18 @@ export default async function SelfHostedComparisonPage() {
     <>
       <Navbar />
       <main className="marketing-page compare-page compare-multi">
-        <StructuredData
-          data={{
-            "@context": "https://schema.org",
-            "@type": "BreadcrumbList",
-            itemListElement: [
-              {
-                "@type": "ListItem",
-                position: 1,
-                name: copy("Compare"),
-                item: SITE_URL + localizedHref("/compare", locale),
-              },
-              {
-                "@type": "ListItem",
-                position: 2,
-                name: SELF_HOSTED_TITLE,
-                item: SITE_URL + localizedHref(SELF_HOSTED_COMPARISON_PATH, locale),
-              },
-            ],
-          }}
+        <BreadcrumbData
+          locale={locale}
+          items={[
+            [copy("Compare"), "/compare"],
+            [SELF_HOSTED_TITLE, SELF_HOSTED_COMPARISON_PATH],
+          ]}
         />
         <StructuredData
           data={{
             "@context": "https://schema.org",
             "@type": "FAQPage",
-            mainEntity: SELF_HOSTED_FAQ.map((item) => ({
+            mainEntity: faq.map((item) => ({
               "@type": "Question",
               name: copy(item.question),
               acceptedAnswer: { "@type": "Answer", text: copy(item.answer) },
@@ -171,7 +156,7 @@ export default async function SelfHostedComparisonPage() {
                     ))}
                   </tr>
                 </thead>
-                {SELF_HOSTED_FEATURE_GROUPS.map((group) => (
+                {groups.map((group) => (
                   <tbody key={group.title}>
                     <tr className="compare-matrix-group">
                       <th scope="colgroup" colSpan={SELF_HOSTED_TOOLS.length + 1}>
@@ -192,7 +177,6 @@ export default async function SelfHostedComparisonPage() {
                 ))}
               </table>
             </div>
-            <p className="compare-note">{copy(LABELS.starsDate, { date })}</p>
           </MarketingSection>
           <MarketingSection
             id="hosted"
@@ -209,7 +193,7 @@ export default async function SelfHostedComparisonPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {SELF_HOSTED_HOSTED_OPTIONS.map((item) => (
+                  {options.map((item) => (
                     <tr key={item.option}>
                       <th scope="row">
                         <bdi>{item.option}</bdi>
@@ -256,7 +240,7 @@ export default async function SelfHostedComparisonPage() {
           </MarketingSection>
           <MarketingSection id="faq" title={copy(LABELS.faq)}>
             <div className="compare-prose">
-              {SELF_HOSTED_FAQ.map((item) => (
+              {faq.map((item) => (
                 <div key={item.question}>
                   <h3>{copy(item.question)}</h3>
                   <p>{copy(item.answer)}</p>
@@ -288,7 +272,7 @@ export default async function SelfHostedComparisonPage() {
                       <li key={href}>
                         <a href={href} target="_blank" rel="noopener noreferrer" dir="ltr">
                           {href.replace(/^https:\/\//, "")}
-                          <ArrowUpRight size={14} aria-hidden="true" />
+                          <Icon name="arrow-up-right" size={14} aria-hidden="true" />
                         </a>
                       </li>
                     ))}

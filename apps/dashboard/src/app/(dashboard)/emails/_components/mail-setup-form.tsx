@@ -1,5 +1,6 @@
 "use client";
 
+import { generatePassword } from "./mail-password";
 import { RegionSelect } from "@/components/ui/RegionSelect";
 import { AWS_SMTP_REGIONS } from "@repo/core";
 import { Icon as UiIcon } from "@repo/ui/icons";
@@ -35,20 +36,6 @@ const providerLabel = (provider: MailProvider) => provider.id === "oblien" ? "Ob
 // admin password is rejected 400 mid-SSE-stream, so block it at the button and
 // state the rule in the hint rather than surfacing that failure after kickoff.
 const PASSWORD_MIN = 12;
-
-/**
- * Browser-side strong-password generation. 18 random bytes →
- * base64url-encoded (24-char). Same scheme used in the change-password
- * modal so behavior is consistent across "set" and "rotate" flows.
- */
-function generatePassword(): string {
-  const buf = new Uint8Array(18);
-  crypto.getRandomValues(buf);
-  return btoa(String.fromCharCode(...buf))
-    .replace(/\+/g, "-")
-    .replace(/\//g, "_")
-    .replace(/=+$/, "");
-}
 
 export type SetupRelay =
   | { kind: "managed"; senderId: string; serviceId?: string }

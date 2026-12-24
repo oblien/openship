@@ -3,7 +3,7 @@ import { withDiagnosticSpan } from "@repo/core/diagnostics/node";
 import { z } from "zod";
 import { AppError, hostedCheckoutUrl } from "@repo/core";
 import { OperationError } from "@repo/contracts";
-import { Oblien, oblienApiBaseUrl, oblienApiUrl, toOblienVmOffer, toOblienVmPolicy, cloudBillingContract } from "@repo/adapters";
+import { Oblien, withOblienThrottleRetry, oblienApiBaseUrl, oblienApiUrl, toOblienVmOffer, toOblienVmPolicy, cloudBillingContract } from "@repo/adapters";
 import { isDeepStrictEqual } from "node:util";
 import { computeBillingModeSchema, oblienCapacityCatalogSchema, oblienCapacityPoolSchema, oblienNamespaceCapacitySchema } from "./oblien-capacity";
 
@@ -94,6 +94,13 @@ export const oblienEntitlementSchema = z.object({
   billingMode: z.enum(["monthly", "payg", "service"]).optional(),
   computeCovered: z.boolean().optional(),
   serviceCovered: z.boolean().optional(),
+  servicePaidThrough: date.optional(),
+  renewalGrace: z.object({
+    version: z.literal(1), namespace, eligible: z.boolean(),
+    state: z.enum(["scheduled", "grace", "expired", "ineligible"]),
+    phase: z.enum(["processing", "retrying"]).nullable(),
+    startsAt: date, deadline: date,
+  }).optional(),
   capacity: oblienNamespaceCapacitySchema.nullable().optional(),
   // Preserve signed legacy usage; the provider's limit includes purchased credits.
   quota: z.object({
@@ -332,7 +339,7 @@ export class OblienBillingApi {
     return withDiagnosticSpan({ kind: "operation", component: "oblien-billing", operation: "oblien.billing", method: input.method }, () => this.requestBilling<T>(input), { kind: "client" });
   }
 
-  private async requestBilling<T>({ method, path, body, query }: Parameters<Oblien["_http"]["request"]>[0]): Promise<T> {
+  private async requestBilling<T>({ method, path, body, query, signal }: Parameters<Oblien["_http"]["request"]>[0]): Promise<T> {
     const meteredPricing = method === "GET" && path === "/pricing/calculator";
     if (!path.startsWith("/billing/") && !meteredPricing) throw new Error("Billing transport only accepts billing routes");
     const url = oblienApiUrl(oblienApiBaseUrl(this.baseUrl), path);
@@ -354,14 +361,17 @@ export class OblienBillingApi {
     let response: Response;
     let payload: unknown;
     try {
-      response = await this.fetcher(url.toString(), {
-        method, headers, ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-        signal: AbortSignal.timeout(this.options.timeoutMs ?? 15_000),
-        // A redirect must never carry the reseller's credentials to another host.
-        redirect: "error",
-      });
-      payload = await response.json();
+      const timeoutMs = this.options.timeoutMs ?? 15_000;
+      ({ response, body: payload } = await withOblienThrottleRetry({ method, path, signal }, timeoutMs, async (attemptSignal) => {
+        const response = await this.fetcher(url.toString(), {
+          method, headers, ...(body === undefined ? {} : { body: JSON.stringify(body) }), signal: attemptSignal,
+          // A redirect must never carry the reseller's credentials to another host.
+          redirect: "error",
+        });
+        return { response, body: await response.json() };
+      }));
     } catch (diagnosticFailure) {
+      signal?.throwIfAborted();
       observeCaughtError(diagnosticFailure, "platform/engine/lib/oblien-billing-api");
       throw new AppError("Cloud billing is temporarily unavailable. Please retry.", 503, "OBLIEN_BILLING_UNAVAILABLE");
     }
@@ -392,6 +402,7 @@ export class OblienBillingApi {
           : "This referral code is no longer available or does not apply to your purchase. Remove it or choose an eligible Cloud plan.",
         affiliate_paused: "Referral access is paused. Contact support.",
         affiliate_not_found: "This referral record was not found for your account.",
+        affiliate_offer_active: "Revoke this referral link before deleting it.",
         affiliate_payout_minimum: "The payout amount is below your minimum. Refresh your balance to see the current minimum.",
         affiliate_payout_balance: "Your available earnings changed. Refresh your balance before requesting a payout.",
         affiliate_payout_funding: "Payout funding is temporarily unavailable. Contact support.",

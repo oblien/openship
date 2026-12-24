@@ -1,0 +1,31 @@
+---
+title: "每月 720 GB 云流量花在哪儿了？"
+description: "先算每次访问的传输量，再决定优化什么。"
+date: "2026-12-16"
+category: "Cloud"
+imageAlt: "OpenShip 按国家展示的示例访问分布图"
+author: "OpenShip Team"
+---
+
+30 万次访问用掉 720 GB，平均每次 2.4 MB。
+
+## 动手验证
+
+一张图片占总量的 75%。若每次访问下载一次，将图片压到 0.4 MB 后月流量降至 300 GB。
+
+```text
+               MB × 300,000      GB
+photo         1.8               540
+JS + CSS      0.4               120
+HTML + API    0.2                60
+                               ────
+                                720
+
+(0.4 + 0.4 + 0.2) × 300,000 = 300 GB
+```
+
+## 检查要点
+
+看清账单计量的是源站出口还是 CDN 分发。命中缓存也可能产生分发费用。
+
+[OpenShip 指南](/docs/cloud/hosting-options)

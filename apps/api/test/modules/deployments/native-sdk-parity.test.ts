@@ -647,7 +647,9 @@ describe("deployment preparation HTTP/native parity", () => {
     h.sourceContent.mockResolvedValue({ ok: false, readPaths: [] });
     const local = await native();
     for (const deployments of [remote().deployments, local.deployments]) {
-      await expect(deployments.prepare({ owner: "acme", repo: "app", includeEnv: true })).rejects.toMatchObject({ code: "NOT_FOUND" });
+      await expect(deployments.prepare({ owner: "acme", repo: "app", includeEnv: true })).rejects.toMatchObject({
+        code: "NOT_FOUND", message: expect.stringContaining("workspace owner"),
+      });
     }
     expect(h.localInfo).not.toHaveBeenCalled();
     expect(h.audit).not.toHaveBeenCalled();
@@ -689,7 +691,7 @@ describe("deployment preparation HTTP/native parity", () => {
     expect(h.audit).not.toHaveBeenCalled();
   });
 
-  it("requires instance authority to reveal local source values outside the native runtime", async () => {
+  it("requires instance authority for all local preparation outside the native runtime", async () => {
     const directory = await mkdtemp(join(tmpdir(), "prepare-local-env-"));
     try {
       const local = await native();
@@ -701,13 +703,18 @@ describe("deployment preparation HTTP/native parity", () => {
       expect(h.localInfo).not.toHaveBeenCalled();
       expect(h.audit).not.toHaveBeenCalled();
 
-      // Metadata-only preparation keeps the ordinary deployment-write contract.
+      for (const deployments of [remote().deployments, local.deployments]) {
+        await expect(deployments.prepare({ source: "local", path: directory }))
+          .rejects.toMatchObject({ code: "FORBIDDEN", statusCode: 403 });
+      }
+      expect(h.localInfo).not.toHaveBeenCalled();
+
+      h.instanceRoles.set("alice", "admin");
       for (const deployments of [remote().deployments, local.deployments]) {
         await deployments.prepare({ source: "local", path: directory });
       }
       expect(h.localInfo).toHaveBeenCalledTimes(2);
 
-      h.instanceRoles.set("alice", "admin");
       for (const deployments of [remote().deployments, local.deployments]) {
         expect(
           await deployments.prepare({ source: "local", path: directory, includeEnv: true }),
@@ -1511,6 +1518,18 @@ describe("deployment HTTP/native parity", () => {
 });
 
 describe("project controls HTTP/native parity", () => {
+  it("checks instance authority before accepting a host folder on project writes", async () => {
+    const local = await native();
+    const input = { name: "Local", localPath: "/unread" };
+    const denied = { code: "FORBIDDEN", statusCode: 403 };
+    for (const projects of [remote().projects, local.projects]) {
+      await expect(projects.create(input)).rejects.toMatchObject(denied);
+      await expect(projects.ensure(input)).rejects.toMatchObject(denied);
+      await expect(projects.update("project-a", input)).rejects.toMatchObject(denied);
+    }
+    expect(h.projectCreate).not.toHaveBeenCalled();
+  });
+
   it("imports the scanner's Compose metadata through the shared create path and audits once", async () => {
     h.instanceRoles.set("alice", "admin");
     const directory = await mkdtemp(join(tmpdir(), "openship-import-parity-"));
@@ -1561,14 +1580,20 @@ describe("project controls HTTP/native parity", () => {
       expect(h.localScan).not.toHaveBeenCalled();
       expect(h.projectCreate).not.toHaveBeenCalled();
 
-      // Metadata-only scans still use ordinary project write permission.
+      for (const projects of [remote().projects, local.projects]) {
+        await expect(projects.scanLocal({ path: directory, includeEnv: false }))
+          .rejects.toMatchObject({ code: "FORBIDDEN", statusCode: 403 });
+      }
+      expect(h.localInfo).not.toHaveBeenCalled();
+      expect(h.localScan).not.toHaveBeenCalled();
+
+      h.instanceRoles.set("alice", "admin");
       for (const projects of [remote().projects, local.projects]) {
         expect(await projects.scanLocal({ path: directory })).toMatchObject({ path: directory, rootEnv: { TOKEN: ENV_MASK } });
       }
       expect(h.localInfo).toHaveBeenCalledTimes(2);
       expect(h.localScan).toHaveBeenCalledTimes(2);
 
-      h.instanceRoles.set("alice", "admin");
       for (const projects of [remote().projects, local.projects]) {
         expect(await projects.scanLocal({ path: directory, includeEnv: true })).toMatchObject({ rootEnv: { TOKEN: secret } });
         expect(await projects.importLocal({ name: "Allowed", localPath: directory })).toMatchObject({ localPath: directory, gitProvider: "local" });
@@ -1728,6 +1753,20 @@ describe("project controls HTTP/native parity", () => {
       });
       expect(JSON.stringify(event)).not.toContain(secret);
     }
+  });
+
+  it("requires instance authority to select a direct runtime over HTTP and the SDK", async () => {
+    const local = await native();
+    const input = { runtimeMode: "bare" };
+    for (const client of [remote(), local]) {
+      await expect(client.projects.setOptions("project-a", input))
+        .rejects.toMatchObject({ code: "FORBIDDEN", statusCode: 403 });
+    }
+    expect(h.projectOptions).not.toHaveBeenCalled();
+    h.instanceRoles.set("alice", "admin");
+    h.projectOptions.mockResolvedValue(projectFixture());
+    await local.projects.setOptions("project-a", input);
+    expect(h.projectOptions).toHaveBeenCalledOnce();
   });
 
   it("shares options presentation and records exactly one audit per call", async () => {

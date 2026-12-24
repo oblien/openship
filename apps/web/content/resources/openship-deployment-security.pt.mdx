@@ -1,0 +1,23 @@
+---
+title: "Como o OpenShip protege uma implantação em produção"
+description: "Veja como manter uma loja pública e as ferramentas de administração privadas, da conexão SSH à próxima correção."
+date: "2026-12-17"
+category: "Security"
+imageAlt: "Escudo do OpenShip entre um computador, uma chave, um servidor e um banco de dados"
+featured: true
+author: "OpenShip Team"
+---
+
+Clientes precisam concluir pedidos. Quem investiga uma falha de pagamento precisa ler os registros de um projeto. O banco de dados pode continuar privado.
+
+## Escolha onde administrar a loja
+
+[O OpenShip Desktop se conecta por SSH](/blog/openship-desktop-ssh-security) e roda o painel no seu computador. A loja continua funcionando quando você fecha o aplicativo. As verificações em segundo plano dependem do Desktop aberto. Para verificações contínuas, use uma instalação sempre ativa. Confira as [permissões de nuvem](/blog/cloud-deployment-permissions) antes de criar servidores.
+
+## Limite cada acesso
+
+Convide a pessoa responsável com uma função restrita e leitura do projeto. Revise as [permissões da equipe](/docs/security/permissions) e use uma [conexão MCP somente leitura](/blog/mcp-agent-permissions) para o assistente. Direcione o domínio ao serviço web e mantenha o PostgreSQL na [rede Docker do projeto](/blog/docker-project-isolation).
+
+## Verifique o resultado
+
+Para avisos de aplicativos, confira a [imagem e a versão em execução](/blog/security-advisories). Para pacotes Ubuntu, revise a [correção do servidor](/blog/ubuntu-security-patches). Repita a verificação e faça um pedido de teste.

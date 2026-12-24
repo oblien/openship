@@ -285,6 +285,8 @@ export interface PermissionSpec {
   /** Explicit target for operations such as a domain preview on a server.
    * Defaults to the tag's root; never inferred from unrelated request fields. */
   cloudResource?: CloudResourceType;
+  /** Require a local organization admin when forwarding as the linked Cloud owner. */
+  cloudProxyRequiresOrganizationAdmin?: true;
   /**
    * Source-access tier for a GitHub route that touches repository CONTENT.
    *
@@ -390,6 +392,8 @@ export interface PermissionSpec {
    * A successful adapter must apply its returned operation context.
    */
   authorizationHandledByOperation?: boolean;
+  /** Resolve current account claims at authentication time, bypassing the session cookie cache. */
+  freshSession?: true;
   /** Whole-instance authority, independent of workspace grants. Enforced by the
    * shared instance policy and used to filter the MCP catalog. */
   instanceAdmin?: true;

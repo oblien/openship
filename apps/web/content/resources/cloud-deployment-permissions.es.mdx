@@ -1,0 +1,22 @@
+---
+title: "¿Qué permisos de nube necesita un despliegue?"
+description: "Decide cuándo basta SSH y qué permisos conceder para crear recursos en AWS, Google Cloud, Azure o Cloudflare."
+date: "2026-12-17"
+category: "Security"
+imageAlt: "Una clave de despliegue conectada a cuatro proveedores de nube"
+author: "OpenShip Team"
+---
+
+Si ya tienes una máquina Linux con Docker, una [conexión directa por SSH](/docs/guides/custom-servers) puede bastar. Protege esa identidad porque el control de Docker permite realizar cambios importantes en el servidor.
+
+## Antes de crear infraestructura
+
+Revisa la [configuración del proveedor](/docs/guides/cloud-account-destinations) antes de ejecutar el comando generado. Puede incluir permisos de administrador preseleccionados.
+
+En AWS desactiva el acceso de administrador y selecciona los servicios necesarios. Comprueba si otras conexiones comparten el rol. En Google Cloud considera Compute Admin en un proyecto dedicado. En Azure revisa Contributor en un grupo de recursos propio. En Cloudflare empieza con lectura para el inventario y añade publicación de Workers o escritura de DNS cuando haga falta.
+
+## Prueba el ciclo completo
+
+Despliega dos versiones y vuelve a la primera en un entorno de pruebas. Identifica la acción y el recurso que faltan antes de ampliar los permisos.
+
+[Permisos mínimos en AWS](https://docs.aws.amazon.com/IAM/latest/UserGuide/best-practices.html) · [Alcance de los tokens de Cloudflare](https://developers.cloudflare.com/fundamentals/api/get-started/create-token/)

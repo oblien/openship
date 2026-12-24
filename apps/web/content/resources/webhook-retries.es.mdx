@@ -1,0 +1,35 @@
+---
+title: "Cómo reintentar un webhook sin procesarlo dos veces"
+description: "Simula dos entregas en PostgreSQL."
+date: "2026-12-16"
+category: "Engineering"
+imageAlt: "PostgreSQL guarda evt_17 una sola vez"
+author: "OpenShip Team"
+---
+
+La respuesta puede perderse tras guardar el evento. Verifica la firma y confirma la recepción después de guardar.
+
+## Haz la prueba
+
+La tabla temporal recibe dos entregas idénticas. La clave combina proveedor, cuenta e identificador del evento.
+
+```sql
+CREATE TEMP TABLE inbox (
+  provider text, account text, event_id text,
+  PRIMARY KEY (provider, account, event_id)
+);
+INSERT INTO inbox VALUES
+  ('demo', 'shop-a', 'evt_17'),
+  ('demo', 'shop-a', 'evt_17')
+ON CONFLICT DO NOTHING
+RETURNING account, event_id;
+SELECT count(*) FROM inbox;
+```
+
+## Qué comprobar
+
+Queda una fila. Devuelve un error si falla la escritura. Guarda los datos necesarios y protege la acción final contra repeticiones.
+
+[Guía de OpenShip](/docs/guides/logs-monitoring)
+
+Referencia · [Stripe webhooks](https://docs.stripe.com/webhooks) · [GitHub webhook deliveries](https://docs.github.com/en/webhooks/using-webhooks/best-practices-for-using-webhooks)

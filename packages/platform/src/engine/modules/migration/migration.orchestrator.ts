@@ -43,7 +43,6 @@ import { retryProjectRouting, syncProjectManagedEdge } from "../projects/project
 import {
   resolveExecutor,
   transferImage,
-  scopedVolumeName,
   ensureCloudProjectVolume,
   readEdgeFile,
   writeEdgeFile,
@@ -59,7 +58,7 @@ import {
   withDeploymentPlatform,
 } from "../../lib/deployment-runtime";
 import { createMigrationDockerRuntime as createServerDockerRuntime, withMigrationExecution, openMigrationTransferEndpoints, withMigrationActivity, setMigrationContainerState, prepareMigrationTarget } from "./migration-runtime";
-import { migrationTargetPath, scopeImportedStorage } from "./migration-storage";
+import { clonedVolumeMountWrites, migrationTargetPath, scopeImportedStorage } from "./migration-storage";
 import { planMigrationData, prepareMigrationVolumes, resolveMigrationDataItem, transferMigrationItem, migrationUsesDirectLink } from "./migration-data";
 import { assertMigrationEndpoints } from "./migration-access";
 import { createProvisionLock, tryWithProvisionLock } from "../../lib/provision-lock";
@@ -1372,38 +1371,20 @@ class MigrationOrchestratorImpl {
             (pendingItems.length ? ` · ${pendingItems.length} path(s) pending` : ""),
         );
 
-        // A "clone"-resolved conflict landed the data in a SCOPED volume; rewrite
-        // that volume's source in the owning service's spec so the deploy MOUNTS
-        // the clone (not the bare volume that held pre-existing data). Per-VOLUME
-        // (matched by membership, not name) so two same-named services stay
-        // isolated; keeps namespaceVolumes untouched so sibling volumes are
-        // unaffected. Done AFTER the move (source enumerated bare) and BEFORE the
-        // deploy (which reads the row).
-        const cloneVolumes = Object.entries(input.conflictResolution ?? {})
-          .filter(([, a]) => a === "clone")
-          .map(([vol]) => vol);
-        if (cloneVolumes.length > 0 && !targetServer.workspaceId) {
+        // A clone lands in a scoped volume. Rewrite every selected physical name
+        // into one mount list per service, then store that list once. A second
+        // clone must not replace the array from the pre-clone snapshot. Match the
+        // volume source, keep read-only flags and unrelated mounts, and leave
+        // namespaceVolumes untouched. Done after the move (source enumerated bare)
+        // and before the deploy reads the row.
+        const cloneResolution = input.conflictResolution ?? {};
+        if (Object.values(cloneResolution).includes("clone") && !targetServer.workspaceId) {
           const rows = await repos.service.listByProject(projectId);
           const proj = await repos.project.findById(projectId);
-          const slug = proj?.slug ?? "";
-          for (const vol of cloneVolumes) {
-            const scoped = scopedVolumeName(slug, vol);
-            for (const row of rows) {
-              const vols = (row.volumes ?? []) as string[];
-              let changed = false;
-              const rewritten = vols.map((spec) => {
-                const parts = spec.split(":");
-                if (parts[0] === vol) {
-                  parts[0] = scoped;
-                  changed = true;
-                  return parts.join(":");
-                }
-                return spec;
-              });
-              if (changed) {
-                await repos.service.update(row.id, { volumes: rewritten });
-                log(`clone: ${vol} → ${scoped} (${row.name} mounts the clone)`);
-              }
+          for (const write of clonedVolumeMountWrites(rows, proj?.slug ?? "", cloneResolution)) {
+            await repos.service.update(write.id, { volumes: write.volumes });
+            for (const mapping of write.mappings) {
+              log(`clone: ${mapping.from} → ${mapping.to} (${write.name} mounts the clone)`);
             }
           }
         }

@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
 
+import {
+  cloudflareInventoryEnabled,
+  cloudflareCanListZones,
+  pendingCloudflareAccount,
+} from "./providers/cloudflare/account";
 import { cloudBackupConnectionCandidate, CLOUD_ACCOUNTS } from "./providers/accounts";
 import {
   computeProviderForCredential,
@@ -123,6 +128,21 @@ describe("the provider catalogue", () => {
     expect(credentialSupportsCapability(cloudflare, "server", { manageWorkers: "on" })).toBe(true);
     expect(credentialSupportsCapability(cloudflare, "dns", { manageWorkers: "on", manageDns: "off" })).toBe(false);
     expect(credentialSupportsCapability(cloudflare, "dns", { authorization: "oauth", manageDns: "on" })).toBe(false);
+  });
+
+  it("limits Worker OAuth capabilities to a verified account and explicit consent", () => {
+    const pending = { authorization: "oauth", workerAccess: "deploy", manageWorkers: "on" };
+    expect(pendingCloudflareAccount(pending)).toBe(true);
+    expect(cloudflareInventoryEnabled(pending)).toBe(false);
+    const bound = { ...pending, accountId: "b".repeat(32) };
+    expect(computeProviderForCredential("cloudflare", bound)).toBe("cloudflare");
+    const read = { ...bound, workerAccess: "read" };
+    expect(cloudflareInventoryEnabled(read)).toBe(true);
+    expect(computeProviderForCredential("cloudflare", read)).toBeUndefined();
+    expect(cloudflareCanListZones(read)).toBe(false);
+    expect(credentialSupportsCapability(cloudflare, "dns", read)).toBe(false);
+    expect(credentialSupportsCapability(cloudflare, "backup", bound)).toBe(false);
+    expect(cloudflareInventoryEnabled({ authorization: "oauth", dnsAccess: "manage" })).toBe(false);
   });
 
   it("returns undefined for an unknown id rather than throwing", () => {

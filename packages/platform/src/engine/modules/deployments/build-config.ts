@@ -23,6 +23,8 @@ export interface BuildConfigSnapshotLike {
   outputDirectory: string;
   productionPaths: string[];
   rootDirectory: string;
+  /** The declared compose file or folder, repository-relative; see composeBuildDirectory. */
+  composePath?: string;
   port: number;
   startCommand: string;
   hasServer: boolean;

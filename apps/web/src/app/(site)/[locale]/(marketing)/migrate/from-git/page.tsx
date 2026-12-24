@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { ArrowRight } from "lucide-react";
+import { Icon } from "@repo/ui/icons";
 import { Navbar, Footer } from "@/components/landing";
 import { MarketingIntro } from "@/components/marketing/marketing-intro";
 import { MarketingSection } from "@/components/marketing/marketing-section";
@@ -46,7 +46,7 @@ export default async function RepositoryMigrationPage() {
         >
           <Link href="/docs/getting-started/first-deployment" className="marketing-text-link mt-6">
             {copy("Deploy your repository")}
-            <ArrowRight size={16} aria-hidden="true" />
+            <Icon name="arrow-right" size={16} aria-hidden="true" />
           </Link>
         </MarketingIntro>
         <div className="site-container marketing-content">
@@ -73,7 +73,7 @@ export default async function RepositoryMigrationPage() {
               </p>
               <Link href="/docs/guides/compose-multi-service" className="marketing-text-link">
                 {copy("Deploy a Compose stack")}
-                <ArrowRight size={16} aria-hidden="true" />
+                <Icon name="arrow-right" size={16} aria-hidden="true" />
               </Link>
             </div>
           </MarketingSection>
@@ -97,12 +97,12 @@ export default async function RepositoryMigrationPage() {
               </p>
               <Link href="/migrate" className="marketing-text-link">
                 {copy("Explore all migration options ")}
-                <ArrowRight size={16} aria-hidden="true" />
+                <Icon name="arrow-right" size={16} aria-hidden="true" />
               </Link>
               <br />
               <Link href="/compare" className="marketing-text-link">
                 {copy("Compare platforms")}
-                <ArrowRight size={16} aria-hidden="true" />
+                <Icon name="arrow-right" size={16} aria-hidden="true" />
               </Link>
             </div>
           </MarketingSection>

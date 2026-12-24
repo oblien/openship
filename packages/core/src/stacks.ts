@@ -16,11 +16,20 @@
  *   STACK_IDS                    // ["nextjs", "nuxt", ... ] - auto-generated
  */
 
+import { WORKER_CONFIG_FILES } from "./providers/cloudflare/worker-config";
 import { shellQuote } from "./shell-split";
 import { managedPackageManagerEnsureCommand } from "./package-manager-bootstrap";
 import { PACKAGE_MANAGER_DEFAULTS } from "./package-manager-version";
 import { normalizeImageRef } from "./backup-image-detect";
 import { validateImageReference } from "./project-source";
+
+/** Standard Compose filenames in repository scan order. */
+export const COMPOSE_FILES = [
+  "docker-compose.yml",
+  "docker-compose.yaml",
+  "compose.yml",
+  "compose.yaml",
+] as const;
 
 // ─── Language definitions ────────────────────────────────────────────────────
 
@@ -561,6 +570,16 @@ export const STACKS = {
     defaultStartCommand: "node dist/index.js",    detection: {
       deps: ["fastify"],
     },
+  },
+  "cloudflare-worker": {
+    name: "Cloudflare Worker",
+    language: "typescript",
+    category: "backend",
+    outputDirectory: "",
+    defaultPort: 3000,
+    defaultBuildCommand: "",
+    defaultStartCommand: "",
+    detection: { rootMarkers: WORKER_CONFIG_FILES },
   },
   hono: {
     name: "Hono",
@@ -1132,7 +1151,7 @@ export const STACKS = {
     defaultBuildCommand: "",
     defaultStartCommand: "",
     detection: {
-      rootMarkers: ["docker-compose.yml", "docker-compose.yaml", "compose.yml", "compose.yaml"],
+      rootMarkers: COMPOSE_FILES,
     },
   },
   unknown: {

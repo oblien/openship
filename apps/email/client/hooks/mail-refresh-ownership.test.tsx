@@ -13,6 +13,8 @@ import { Window } from "happy-dom";
 import { act } from "react";
 import { z } from "zod";
 import * as authClient from "@/lib/auth-client";
+import * as queryProvider from "@/providers/query-provider";
+import * as reactRouter from "react-router";
 
 let messages: Array<{ id: string; hasUnread: boolean }>;
 let requests: number;
@@ -38,9 +40,9 @@ let trpc: ReturnType<typeof createTRPCOptionsProxy<typeof router>>;
 
 // Keep the real React, Query, Jotai, and tRPC query-key behavior. Only the
 // surrounding account/router UI and the external mailbox transport are replaced.
-mock.module("@/providers/query-provider", () => ({ useTRPC: () => trpc }));
+mock.module("@/providers/query-provider", () => ({ ...queryProvider, useTRPC: () => trpc }));
 mock.module("@/hooks/use-settings", () => ({ useSettings: () => ({ data: null }) }));
-mock.module("react-router", () => ({ useParams: () => ({ folder: "inbox" }) }));
+mock.module("react-router", () => ({ ...reactRouter, useParams: () => ({ folder: "inbox" }) }));
 mock.module("nuqs", () => ({ useQueryState: () => [null, () => {}] }));
 mock.module("next-themes", () => ({ useTheme: () => ({ theme: "light" }) }));
 

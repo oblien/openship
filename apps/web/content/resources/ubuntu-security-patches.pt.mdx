@@ -1,0 +1,22 @@
+---
+title: "Como revisar uma correção de segurança do Ubuntu no OpenShip"
+description: "Confira as versões dos pacotes e o kernel em execução após a reinicialização."
+date: "2026-12-17"
+category: "Security"
+imageAlt: "Servidor Ubuntu com etapas separadas para atualização e reinicialização"
+author: "OpenShip Team"
+---
+
+O aplicativo pode responder normalmente enquanto um pacote do servidor exige atenção. Abra o servidor indicado no aviso.
+
+## Revise o plano
+
+Na área de segurança do monitoramento, abra o histórico de execuções do servidor. Uma nova verificação atualiza as evidências. A revisão da correção mostra as versões exatas dos pacotes APT e as dependências. Você precisa de um servidor Ubuntu compatível sob sua gestão, Python 3, `python3-apt` e permissões adequadas.
+
+Confira o backup e reserve uma janela de manutenção. A aprovação vale por dez minutos para aquele operador, conexão, aviso e plano. Se algo mudar, revise o plano novamente.
+
+## Confira o kernel
+
+O kernel anterior pode continuar ativo após a instalação. Autorize a reinicialização separadamente. Quando o servidor voltar, confira o kernel ativo e faça uma requisição real ao aplicativo.
+
+[Manutenção do servidor](https://github.com/oblien/openship/blob/main/docs/security-advisories.md#customer-operated-server-maintenance) · [Atualizações automáticas do Ubuntu](https://documentation.ubuntu.com/server/how-to/software/automatic-updates/)

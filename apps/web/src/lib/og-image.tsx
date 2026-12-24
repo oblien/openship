@@ -11,6 +11,7 @@ export const OG_ALT = "OpenShip. Deploy anything. Own everything.";
 
 type Mark = { name: string; src?: string };
 type Illustration =
+  | { screenshot: string }
   | { object: CoverObject }
   | { feature: FeatureIllustrationName }
   | { marks: readonly Mark[]; relation?: "transfer" | "compare" };
@@ -227,7 +228,17 @@ async function IllustratedCard(card: ShareCard, art: Illustration) {
   const artHeight = isMasthead ? 184 : 335;
   let subject;
   if ("marks" in art) subject = <BrandStrip {...art} />;
-  else {
+  else if ("screenshot" in art) {
+    const png = await readFile(join(process.cwd(), "public", art.screenshot));
+    subject = (
+      <img
+        src={`data:image/png;base64,${png.toString("base64")}`}
+        width={444}
+        height={355}
+        style={{ objectFit: "contain" }}
+      />
+    );
+  } else {
     const src =
       "object" in art ? svgImage(objectArtwork(art.object)) : await featureSrc(art.feature);
     subject = (
@@ -265,7 +276,7 @@ async function IllustratedCard(card: ShareCard, art: Illustration) {
           {...card}
           width={width}
           subWidth={isMasthead ? 920 : width - 10}
-          size={titleSize}
+          size={"screenshot" in art ? 49 : titleSize}
         />
       </div>
     </div>

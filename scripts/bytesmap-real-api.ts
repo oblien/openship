@@ -30,15 +30,13 @@ export async function exerciseBytesMapApi(
     await database.db
       .insert(schema.user)
       .values({ id: userId, name: "Interop owner", email, emailVerified: true });
-    await database.db
-      .insert(schema.account)
-      .values({
-        id: "interop-credential",
-        userId,
-        accountId: userId,
-        providerId: "credential",
-        password: await hashPassword(password),
-      });
+    await database.db.insert(schema.account).values({
+      id: "interop-credential",
+      userId,
+      accountId: userId,
+      providerId: "credential",
+      password: await hashPassword(password),
+    });
     await database.db
       .insert(schema.organization)
       .values({ id: organizationId, name: "Owned interop workspace", slug: organizationId });
@@ -62,7 +60,7 @@ export async function exerciseBytesMapApi(
       port: await freePort(),
       secret: "owned-bytesmap-interop-secret-00000000000000",
       authMode: "local",
-      cloudMode: true,
+      cloudMode: "hosted",
       runtime: "node",
       entry: join(root, "apps/cli/dist/server/index.js"),
       environment: {
@@ -149,8 +147,9 @@ export async function exerciseBytesMapApi(
       assert.equal(new Set(errors.map((event) => event.eventId)).size, errors.length);
       return {
         requests,
-        organizationId,
-        userId,
+        serverObservationIds: errors
+          .filter((event) => !event.context.untrusted)
+          .map((event) => event.eventId),
         browserObservationId: client.eventId,
         concurrentRequests: 16,
         durationMs,

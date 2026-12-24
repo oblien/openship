@@ -1,0 +1,35 @@
+---
+title: "¿Por qué Docker reinstala paquetes al cambiar el CSS?"
+description: "Dos compilaciones para comprobar la caché de dependencias."
+date: "2026-12-16"
+category: "Docker"
+imageAlt: "Docker reutiliza npm ci y recompila la aplicación"
+author: "OpenShip Team"
+---
+
+Si copias todo antes de `npm ci`, hasta un cambio de color invalida la instalación.
+
+## Haz la prueba
+
+Copia primero el manifiesto y el archivo de bloqueo. La instalación debe poder ejecutarse sin el código fuente. Cambia el CSS entre dos compilaciones.
+
+```dockerfile
+FROM node:22-alpine AS build
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci
+COPY . .
+RUN npm run build
+```
+
+```sh
+docker build --progress=plain --target build -t cache-lab .
+```
+
+## Qué comprobar
+
+Busca `CACHED` en el paso de instalación. Al cambiar el archivo de bloqueo sí debe repetirse.
+
+[Guía de OpenShip](/docs/guides/deploy-from-github)
+
+Referencia · [Docker · Build cache](https://docs.docker.com/build/cache/optimize/)

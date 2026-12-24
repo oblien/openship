@@ -8,8 +8,8 @@ import {
   type MailTarget,
 } from "@repo/platform/engine/modules/managed-mail/engine-client";
 import { managedInboxMx } from "@repo/contracts/managed-mail";
-import { planMailDomainDns, applyMailDomainDns } from "../mail/admin/domain-dns-provider.service";
-import { checkMx } from "../mail/admin/dns-scan.service";
+import { configureMailDomainDns, type MailDnsReview } from "../mail/admin/domain-dns-provider.service";
+import { checkAaaa, checkMx } from "../mail/admin/dns-scan.service";
 import { verifySenderOwnership } from "@repo/platform/engine/modules/managed-mail/sending";
 import { permission } from "../../lib/permission";
 import { verifyMailDomainOwnership } from "../mail/domain-proof";
@@ -34,7 +34,9 @@ function limit(message: string): never {
   throw new AppError(message, 409, "MAIL_PLAN_LIMIT");
 }
 
-export async function managedAccount(c: Context, pattern: string, engine: MailTarget) {
+export async function managedAccount(
+  c: Context, pattern: string, engine: MailTarget, dnsReview?: MailDnsReview,
+) {
   const ctx = getRequestContext(c);
   const method = c.req.method;
   const serverId = c.req.param("serverId")!;
@@ -110,8 +112,13 @@ export async function managedAccount(c: Context, pattern: string, engine: MailTa
       throw new AppError("Select a customer domain first.", 400);
     if (path === root + "/dns-scan") {
       if (!(await domains()).some(item => item.domain === domain)) notFound();
-      const check = await checkMx(domain, inboxMx(domain), "hosted");
-      return c.json({ domain, scannedAt: Date.now(), checks: check ? [check] : [] });
+      const checks = await Promise.all([
+        checkMx(domain, inboxMx(domain), "hosted"),
+        ownsPrimary && domain === primary && engine.customerIpv6
+          ? checkAaaa(domain, { value: engine.customerIpv6 }, "hosted")
+          : null,
+      ]);
+      return c.json({ domain, scannedAt: Date.now(), checks: checks.filter(Boolean) });
     }
   }
 
@@ -122,12 +129,11 @@ export async function managedAccount(c: Context, pattern: string, engine: MailTa
       if (!(await domains()).some(item => item.domain === domain)) notFound();
       await guardMailboxSmtpRemoval(ctx.organizationId, serverId, domain, c.req.param("email")?.trim().toLowerCase());
     }
-    if (pattern.endsWith("/dns/plan") || pattern.endsWith("/dns/apply")) {
+    if (dnsReview) {
       if (method !== "GET") await requireMailEntitlement(ctx.organizationId, serverId);
       const dnsPath = root + "/domains/" + encodeURIComponent(domain) + "/dns";
-      const action = method === "GET" ? planMailDomainDns : applyMailDomainDns;
       return {
-        data: await action(ctx.organizationId, serverId, domain, {
+        data: await configureMailDomainDns({ ...dnsReview, serverId }, domain, {
           read: readDomainDns,
           acknowledge: () => engineRequest(engine, dnsPath + "/acknowledge", "POST"),
         }),

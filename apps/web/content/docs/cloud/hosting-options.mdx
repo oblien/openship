@@ -1,0 +1,41 @@
+---
+title: Managed cloud hosting or a VPS for your app?
+description: Compare OpenShip Cloud, a connected VPS, self-hosting and cloud provider accounts by operational responsibility, cost and recovery work.
+---
+
+Choose managed compute if you want OpenShip to provision the server. Bring a VPS if you need to administer its operating system, reuse existing capacity or keep the workload in your own provider account. You can make a separate decision about **where the deployment dashboard runs**.
+
+## Who operates what?
+
+| Setup | Who runs the controller? | Where your code runs | Who maintains the host? |
+| --- | --- | --- | --- |
+| [Free static site](/docs/guides/free-static-hosting) | OpenShip | One prebuilt folder per organization when free publishing is available | OpenShip |
+| [OpenShip Cloud plan](/pricing) | OpenShip | Managed capacity shared by the projects you place there | OpenShip |
+| [Connected server](/docs/guides/custom-servers) managed from Cloud | OpenShip | Your existing server | You or your hosting provider |
+| [Self-hosted web dashboard](/docs/getting-started/installation) | You, on an always-on host | The same host or another connected server | You or your hosting provider |
+| [Desktop](/download) with a VPS | You, on your computer | A remote server | You or your hosting provider |
+
+A controller schedules work. The destination runs it. Closing Desktop leaves the remote containers running. If a push to Git needs to trigger a deployment while your laptop is off, choose an always-on controller with a reachable webhook endpoint.
+
+<DocsScreenshot name="ship" alt="Storefront deployment details showing Server, Production and a server build" caption="Check the instance and build location in deployment details. Both matter when deciding which machine needs spare capacity." />
+
+## How does bringing a cloud account differ?
+
+With a [cloud account connection](/docs/guides/cloud-account-destinations), resources created in your account appear on that provider's bill. Creating a VM there leaves you with a server to operate. A service such as a managed function has a different runtime contract. Check the [provider and runtime matrix](/cloud-providers) before assuming a long-lived worker or a local disk can move unchanged.
+
+## Work through an example
+
+Take a shop with a web process, a receipt worker and PostgreSQL. The team needs deploys on push and a daily backup. A developer already has a VPS.
+
+1. **Check what fits.** Measure the shop and the other tenants of the VPS at the same busy hour. Include the [memory needed during a release](/docs/cloud/size-a-server). Check disk growth and the room to restore a backup.
+2. **Assign an operator.** Someone needs to patch the VPS, check disk space and respond if the host fails. Put a person's name next to those jobs. An unused server can still be the expensive choice if nobody can maintain it.
+3. **Check the failure boundary.** Losing a single machine can take down the app, database and a dashboard on that machine together. Keep a backup outside that host. Record how to reach the backup if the dashboard is unavailable.
+4. **Keep application work explicit.** On either path your team owns access, application secrets, schema compatibility and validation of a restored order. Decide how many orders you could afford to re-enter and how long checkout could be unavailable.
+
+If the VPS has room and a named operator, connect it to an always-on dashboard. If the team wants to hand off host maintenance, start with [managed compute](/docs/guides/cloud-workspaces). Running all three services on one server still leaves a common failure point.
+
+## Compare the next month's bill
+
+Write down the provider invoice, any dashboard or server management charge, backup storage, network transfer and operator time for each option. Compare the same data retention and recovery requirements on both sides. For a VPS you already pay for, count the extra capacity the shop would consume and what would trigger the next upgrade.
+
+Check [current plan limits and prices](/pricing) for service count and available resources. Revisit the estimate after the first busy release and a [restore drill](/docs/cloud/postgres-restore-drill).

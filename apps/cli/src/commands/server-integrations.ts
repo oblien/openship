@@ -4,12 +4,11 @@ import {
   ServerResourceSchemas,
   ApplyServerContainerInputSchema,
   parseInput,
-  isRecord,
 } from "@repo/contracts";
 import { getShipClient } from "../lib/ship-client";
 import { readJsonInput, readSecret, timeoutMilliseconds } from "../lib/command-input";
 import { confirmOrExit, printResult, fail } from "../lib/cmd-helpers";
-import { printEvents } from "../lib/event-output";
+import { operationCompletion, printEvents } from "../lib/event-output";
 
 export const serverGitHubCommand = new Command("github").description(
   "Manage GitHub credentials on a deployment server",
@@ -167,10 +166,7 @@ containerCommand
         getShipClient().servers.applyContainer(id, input, {
           signal: opts.timeout ? AbortSignal.timeout(opts.timeout) : undefined,
         }),
-        {
-          event: "complete",
-          successful: (data) => isRecord(data) && data.status === "completed",
-        },
+        operationCompletion,
       );
     } catch (error) {
       observeCaughtError(error, "cli/commands/server-integrations");

@@ -1,7 +1,9 @@
+import { maxMailLength, prepareInlineImages } from "../lib/compose-content";
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 import addresses from "email-addresses";
-import { senderDisplayNameSchema } from "../lib/schemas";
+import { usesOpenShipRelay } from "./sending-settings";
+import { managedAttachmentUsage, senderDisplayNameSchema } from "../lib/schemas";
 import { eq } from "drizzle-orm";
 import { db, schema } from "../db";
 import { getThread, send as driverSend, normalizeFolderSlug } from "../lib/imap-driver";
@@ -17,11 +19,13 @@ export const mailHeader = z
 const header = mailHeader;
 export const mailAttachment = z.object({
   name: z.string().max(255),
+  contentId: z.string().regex(/^[\w.+@-]{1,78}$/).optional(),
   type: z.string().max(127),
   base64: z
     .string()
     .max(25 * 1024 * 1024)
-    .regex(/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/),
+    .refine((value) => value.length % 4 === 0 && /^[A-Za-z0-9+/]*={0,2}$/.test(value) &&
+      Buffer.from(value, "base64").toString("base64") === value, "Invalid Base64 attachment"),
 });
 const address = header.refine(
   (value) => addresses.parseOneAddress({ input: value, rfc6532: true })?.type === "mailbox",
@@ -50,7 +54,7 @@ export function mailboxSender(mailbox: Pick<MailboxCredentials, "email" | "name"
   const prefs = db.select({ settings: schema.userSettings.settings })
     .from(schema.userSettings).where(eq(schema.userSettings.email, email)).get();
   const name = prefs?.settings.senderDisplayName ?? defaultMailboxSenderName(mailbox);
-  return { email, name, primary: true };
+  return { email, name, primary: true, managedSending: usesOpenShipRelay(email) };
 }
 
 export function mailboxFromAddress(mailbox: MailboxCredentials, from?: string | null, fromName?: string) {
@@ -66,6 +70,8 @@ export const mailRouteInternals = {
   send: driverSend,
 };
 
+const maxAttachments = 100;
+export const mailAttachments = z.array(mailAttachment).max(maxAttachments);
 const folderInput = z.string().optional();
 export const sendInput = z
   .object({
@@ -73,11 +79,11 @@ export const sendInput = z
     cc: z.array(senderInput).max(100).optional(),
     bcc: z.array(senderInput).max(100).optional(),
     subject: header,
-    message: z.string().max(256_000).optional(),
-    text: z.string().max(256_000).optional(),
-    html: z.string().max(256_000).optional(),
-    body: z.string().max(256_000).optional(),
-    attachments: z.array(mailAttachment).max(100).optional(),
+    message: z.string().max(maxMailLength).optional(),
+    text: z.string().max(maxMailLength).optional(),
+    html: z.string().max(maxMailLength).optional(),
+    body: z.string().max(maxMailLength).optional(),
+    attachments: mailAttachments.optional(),
     fromEmail: address.optional(),
     fromName: senderDisplayNameSchema.optional(),
     draftId: z.string().optional(),
@@ -113,7 +119,7 @@ export async function prepareMessage(
       input.originalMessageId,
       normalizeFolderSlug(input.originalFolder),
       undefined,
-      { includeAttachmentBytes: true },
+      { includeAttachmentBytes: true, preserveContentIds: true },
     );
     if (!original?.latest) {
       throw new TRPCError({
@@ -126,18 +132,30 @@ export async function prepareMessage(
       name: attachment.filename,
       type: attachment.contentType,
       base64: attachment.body,
+      ...(attachment.contentId && { contentId: attachment.contentId }),
     }));
   }
 
+  const files = [...(forwardedAttachments ?? []), ...(input.attachments ?? [])];
+  const body = input.message ?? input.html ?? input.body;
+  const inline = prepareInlineImages(body ?? "", files);
+  if (inline.attachments.length) {
+    const checked = mailAttachments.safeParse(inline.attachments);
+    if (!checked.success || files.length + checked.data.length > maxAttachments)
+      throw new TRPCError({ code: "BAD_REQUEST", message: "Invalid or too many inline images." });
+    files.push(...checked.data);
+  }
   const outgoingHtml = input.isForward
-    ? `${input.message ?? input.html ?? input.body ?? ""}${originalHtml ?? ""}`
+    ? inline.html + (originalHtml ?? "")
     : originalHtml && (input.inReplyTo || inReplyToHeader)
-      ? `${input.message ?? input.html ?? input.body ?? ""}<blockquote>${originalHtml}</blockquote>`
-      : (input.message ?? input.html ?? input.body ?? undefined);
-  const attachments =
-    forwardedAttachments?.length || input.attachments?.length
-      ? [...(forwardedAttachments ?? []), ...(input.attachments ?? [])]
-      : undefined;
+      ? inline.html + "<blockquote>" + originalHtml + "</blockquote>"
+      : body === undefined ? undefined : inline.html;
+  const attachments = files.length ? files : undefined;
+
+  if (attachments && usesOpenShipRelay(mailbox.email)) {
+    const { error } = managedAttachmentUsage(attachments.map(file => Buffer.byteLength(file.base64, "base64")));
+    if (error) throw new TRPCError({ code: "BAD_REQUEST", message: error });
+  }
 
   return {
     from: fromAddress,

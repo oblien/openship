@@ -1,3 +1,4 @@
+import { CloudflareReleaseDestinationSchema } from "./compute/cloudflare/release";
 import { DnsReplacementReview } from "./dns-inputs";
 import { EnvPhasesSchema } from "./environment-scope";
 /**
@@ -127,6 +128,28 @@ export const BuildAccessBody = Type.Object({
   projectId: Type.String({ description: "Target project id (from projects/ensure). Required." }),
   /** Accepted for clients that submit a single alias. */
   hostingDomain: Type.Optional(DeploymentHostname),
+  workerChange: Type.Optional(
+    Type.Object(
+      {
+        activeId: Type.String({ minLength: 1, maxLength: 128 }),
+        secretActions: Type.Optional(
+          Type.Array(
+            Type.Object(
+              {
+                name: Type.String({ minLength: 1, maxLength: 256 }),
+                action: Type.Union([Type.Literal("manage"), Type.Literal("remove")]),
+              },
+              { additionalProperties: false },
+            ),
+            { minItems: 1, maxItems: 256 },
+          ),
+        ),
+        previous: CloudflareReleaseDestinationSchema,
+        next: CloudflareReleaseDestinationSchema,
+      },
+      { additionalProperties: false },
+    ),
+  ),
   hostingDomains: Type.Optional(Type.Array(DeploymentHostname, { maxItems: 100 })),
   routingDns: Type.Optional(Type.Array(Type.Object({
     hostname: HostingDomainInput.properties.hostname,

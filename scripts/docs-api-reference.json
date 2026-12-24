@@ -1119,7 +1119,7 @@
     "credentials.authorize": {
       "page": "credentials",
       "section": "Operations",
-      "description": "Begin a GitLab, Railway or Vercel organization connection through OAuth. Open the returned authorization URL. Desktop clients can set `desktop` to receive the callback in the app.",
+      "description": "Begin an organization connection through OAuth. For Cloudflare, set workerAccess to read or deploy separately from dnsAccess. Open the returned authorization URL. Desktop clients can set `desktop` to receive the callback in the app.",
       "route": "POST /api/credentials/authorization"
     },
     "credentials.connectCli": {
@@ -1157,6 +1157,30 @@
       "section": "Operations",
       "description": "Read one masked credential.",
       "route": "GET /api/credentials/:id"
+    },
+    "credentials.workerPreview": {
+      "page": "credentials",
+      "section": "Operations",
+      "description": "Build a selected Git revision in an isolated container and review its Cloudflare CLI requirements. Requires administrator access and runs project code.",
+      "route": "POST /api/credentials/:id/worker-preview"
+    },
+    "credentials.cloudflareInventory": {
+      "page": "credentials",
+      "section": "Operations",
+      "description": "List one kind of Cloudflare resource. Use Account on a pending multi-account grant, then update the connection with values.accountId. Requires administrator access.",
+      "route": "POST /api/credentials/:id/cloudflare-inventory"
+    },
+    "credentials.workerReview": {
+      "page": "credentials",
+      "section": "Operations",
+      "description": "Inspect an existing Worker version, binding names, routes and triggers before linking. Requires administrator access.",
+      "route": "POST /api/credentials/:id/worker-review"
+    },
+    "credentials.workerStorage": {
+      "page": "credentials",
+      "section": "Operations",
+      "description": "List or create D1 databases, KV namespaces, R2 buckets or queues in the selected Cloudflare account. Creation is immediate and may incur charges.",
+      "route": "POST /api/credentials/:id/worker-storage"
     },
     "credentials.update": {
       "page": "credentials",
@@ -3543,6 +3567,46 @@
       "description": "Test a public SSH source without saving it and return its host fingerprint.",
       "route": "POST /api/migration/sources/test"
     },
+    "migrations.discoverProvider": {
+      "page": "migration",
+      "description": "Plan an account scan or read a signed page of resources, relationships, and coverage issues.",
+      "route": "POST /api/migration/providers/discover"
+    },
+    "migrations.providerInventory": {
+      "page": "migration",
+      "description": "List deployments visible to an AWS or Cloudflare connection and identify projects already linked in this workspace.",
+      "route": "POST /api/migration/providers/inventory"
+    },
+    "migrations.reviewProvider": {
+      "page": "migration",
+      "description": "Inspect a deployment. For ECS, discover the cluster first and review the selected services and resources for a proof.",
+      "route": "POST /api/migration/providers/review"
+    },
+    "migrations.importProvider": {
+      "page": "migration",
+      "description": "Link a reviewed deployment in place or create a separate private Compose draft for selected ECS services.",
+      "route": "POST /api/migration/providers/import"
+    },
+    "migrations.providerControls": {
+      "page": "migration",
+      "description": "Review live targets and available operations on a linked deployment.",
+      "route": "POST /api/migration/providers/controls"
+    },
+    "migrations.changeProvider": {
+      "page": "migration",
+      "description": "Apply a confirmed operation to the original provider deployment with a fresh review proof.",
+      "route": "POST /api/migration/providers/change"
+    },
+    "migrations.refreshProvider": {
+      "page": "migration",
+      "description": "Refresh the linked project’s details from the same provider account.",
+      "route": "POST /api/migration/providers/refresh"
+    },
+    "migrations.unlinkProvider": {
+      "page": "migration",
+      "description": "Remove a project link from OpenShip and leave the original deployment in place.",
+      "route": "POST /api/migration/providers/unlink"
+    },
     "migrations.platformProjects": {
       "page": "migration",
       "description": "List projects and environments accessible through a selected Railway or Vercel connection.",
@@ -3685,7 +3749,7 @@
     },
     "instance.exposeTunnel": {
       "page": "data-transfer",
-      "description": "Expose this instance via an edge tunnel.",
+      "description": "Hosted Edge Tunnels have been retired (HTTP 410).",
       "route": "POST /api/system/migration/start-tunnel"
     },
     "instance.switchBack": {
@@ -4048,8 +4112,14 @@
     "billing.getManagement": {
       "page": "billing",
       "section": "Hosted management",
-      "description": "Read hosted management pricing, paid access and the connected-server allowance.",
+      "description": "Read hosted management pricing, trial eligibility, access and the connected-server allowance.",
       "route": "GET /api/billing/manage"
+    },
+    "billing.startManagementTrial": {
+      "page": "billing",
+      "section": "Hosted management",
+      "description": "Start a one-month Manage Basic trial as the verified workspace owner. No card required.",
+      "route": "POST /api/billing/manage/trial"
     },
     "billing.purchaseManagement": {
       "page": "billing",
@@ -4128,6 +4198,12 @@
       "section": "Operations",
       "description": "Revoke your link for new referrals; accepted contracts retain their terms.",
       "route": "POST /api/referral-program/offers/revoke"
+    },
+    "referralProgram.deleteOffer": {
+      "page": "referrals",
+      "section": "Operations",
+      "description": "Remove a revoked link from your list while preserving referral and earnings history.",
+      "route": "POST /api/referral-program/offers/delete"
     },
     "referralProgram.referrals": {
       "page": "referrals",
@@ -4264,7 +4340,7 @@
     "mail.send": {
       "page": "mail",
       "section": "Managed sending",
-      "description": "Submit text or HTML with a domain-scoped OpenShip API key. The response confirms acceptance for delivery.",
+      "description": "Send transactional or approved list mail with a domain-scoped OpenShip API key. The response confirms acceptance for delivery.",
       "route": "POST /api/mail/send"
     },
     "servers.getFirewall": {
@@ -4590,6 +4666,10 @@
       "page": "cloud",
       "description": "Cloud deployment preflight — slug / custom-domain availability."
     },
+    "POST /api/cloud/resource-access": {
+      "page": "cloud",
+      "description": "Confirm access to one resource in the linked Cloud organization without returning its contents."
+    },
     "POST /api/cloud/resource-proxy": {
       "page": "cloud",
       "description": "Run an allowed Pages or routing action after verifying customer namespace ownership."
@@ -4677,6 +4757,18 @@
     "POST /api/projects/folder/files": {
       "page": "sources",
       "description": "Stage UTF-8 source files through JSON or MCP without Git (4 MB JSON limit)."
+    },
+    "GET /api/projects/folder/static": {
+      "page": "sources",
+      "description": "Check free upload availability and read the project, primary address and active deployment."
+    },
+    "POST /api/projects/folder/static/session": {
+      "page": "sources",
+      "description": "Reserve the project and get a private upload permit for a built site."
+    },
+    "POST /api/projects/folder/static/publish": {
+      "page": "sources",
+      "description": "Publish the completed upload with its signed session ID."
     },
     "POST /api/projects/folder/upload/:sessionId": {
       "page": "sources",
@@ -5495,6 +5587,10 @@
       "page": "referrals",
       "description": "Compatibility alias for POST /api/referral-program/offers/revoke. New clients use the referral-program route."
     },
+    "POST /api/affiliates/offers/delete": {
+      "page": "referrals",
+      "description": "Compatibility alias for POST /api/referral-program/offers/delete. New clients use the referral-program route."
+    },
     "GET /api/affiliates/referrals": {
       "page": "referrals",
       "description": "Compatibility alias for GET /api/referral-program/referrals. New clients use the referral-program route."
@@ -5570,6 +5666,11 @@
       "page": "mail",
       "section": "Worker administration",
       "description": "Install the domain’s managed sending configuration in webmail."
+    },
+    "POST /api/mail/marketing-webhook/:namespace": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "Receive signed newsletter pause events for one workspace."
     },
     "GET /api/mail/discovery": {
       "page": "mail",
@@ -5729,7 +5830,7 @@
     "POST /api/mail/managed/:serverId/sending/:id/smtp": {
       "page": "mail",
       "section": "Managed sending",
-      "description": "Configure SMTP delivery for this sender domain on a linked server."
+      "description": "Route authenticated SMTP submissions through the OpenShip API relay on a linked server."
     },
     "PUT /api/mail/sending/caps/domains": {
       "page": "mail",
@@ -5779,12 +5880,12 @@
     "GET /api/mail/managed/services/:serverId/mailboxes/:email/smtp-passwords": {
       "page": "mail",
       "section": "Managed sending",
-      "description": "List device labels and IDs for this hosted mailbox, its SMTP settings, and issuance availability. Requires a signed-in mail service and billing administrator."
+      "description": "Read the hosted mailbox SMTP login settings and list any previous device credentials. Requires a signed-in mail service and billing administrator."
     },
     "POST /api/mail/managed/services/:serverId/mailboxes/:email/smtp-passwords": {
       "page": "mail",
       "section": "Managed sending",
-      "description": "Supply a device label to issue a send-only password for this mailbox. The response includes the secret once."
+      "description": "Retired. Returns HTTP 409. Use the mailbox login on the managed SMTP server."
     },
     "DELETE /api/mail/managed/services/:serverId/mailboxes/:email/smtp-passwords/:id": {
       "page": "mail",
@@ -5794,7 +5895,7 @@
     "POST /api/mail/sending/domains/:id/smtp-key": {
       "page": "mail",
       "section": "Managed sending",
-      "description": "Issue an SMTP relay credential for the linked installation."
+      "description": "Retired. Returns HTTP 409. Enable the API relay on the linked installation."
     },
     "POST /api/mail/sending/domains/:id/test-email": {
       "page": "mail",
@@ -5824,12 +5925,17 @@
     "POST /api/mail/sending/recipient-packs": {
       "page": "mail",
       "section": "Managed sending",
-      "description": "Open a one-time checkout for extra recipients on the selected plan. Send the pack size in thousands and a UUID v4 purchaseId. Reuse that purchaseId when retrying the same checkout."
+      "description": "Open a one-time checkout for extra sends on the selected plan. Send the pack size in thousands and a UUID v4 purchaseId. Reuse that purchaseId when retrying the same checkout."
     },
     "GET /api/mail/sending/recipient-packs/:id": {
       "page": "mail",
       "section": "Managed sending",
-      "description": "Read the purchase state, credited recipient count, and UTC allowance month for this plan’s pack. Use the mailPack ID from the checkout return URL."
+      "description": "Read the purchase state, credited sends, and UTC allowance month for this plan’s pack. Use the mailPack ID from the checkout return URL."
+    },
+    "GET /api/mail/sending/queue": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "Read the workspace sending queue, newsletter capacity and delivery outcomes."
     },
     "GET /api/mail/sending/usage": {
       "page": "mail",

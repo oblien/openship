@@ -1,6 +1,8 @@
 import { usesVmAuthorization, type CloudAccountProvider } from "@repo/core";
 
-export function integrationSettingsHref(provider?: string, view?: "add", from?: "providers") {
+type ConnectionOrigin = "providers" | "migration";
+
+export function integrationSettingsHref(provider?: string, view?: "add", from?: ConnectionOrigin) {
   const params = new URLSearchParams({ tab: "connections" });
   if (provider) params.set("provider", provider);
   if (provider && view) params.set("view", view);
@@ -13,7 +15,7 @@ export const CLOUD_ACCOUNTS_HREF = integrationSettingsHref() + "#cloud-accounts"
 export function integrationAccountHref(
   provider: string,
   account: string,
-  options?: { from?: "providers"; view?: "repair" },
+  options?: { from?: ConnectionOrigin; view?: "repair" },
 ) {
   const query = new URLSearchParams({ account });
   if (options?.view) query.set("view", options.view);

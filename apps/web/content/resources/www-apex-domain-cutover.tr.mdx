@@ -1,0 +1,31 @@
+---
+title: "Ana alan adı çalışırken www neden açılmıyor?"
+description: "İki adresin sertifikasını ve son hedefini denetleyin."
+date: "2026-12-16"
+category: "Migrations"
+imageAlt: "Ana alan adı, hedef bağlantı noktası ve SSL durumu"
+author: "OpenShip Team"
+---
+
+Tarayıcı yönlendirmeden önce www adresine bağlanır. DNS veya sertifika hatası bu adımı engeller.
+
+## Deneyin
+
+Örneği herkese açık sayfanızla değiştirin. İlk istek başlıkları gösterir, ikincisi beş yönlendirmeye kadar ilerler.
+
+```sh
+for host in example.com www.example.com; do
+  url="https://$host/docs/start?ref=check"
+  curl -sS -o /dev/null -D - "$url"
+  curl -sSL --max-redirs 5 -o /dev/null \
+    -w '%{http_code} %{num_redirects} %{url_effective}\n' "$url"
+done
+```
+
+## Neyi kontrol etmeli?
+
+DNS ve sertifikayı, 404 yanıtında alan adı eşlemesini inceleyin. Döngü olmadığını, yol ve parametrelerin korunduğunu doğrulayın.
+
+[OpenShip rehberi](/docs/cloud/dns-cutover)
+
+Kaynak · [curl](https://curl.se/docs/manpage.html#--location)

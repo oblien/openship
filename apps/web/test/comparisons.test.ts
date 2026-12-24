@@ -2,11 +2,14 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { resolvePlan } from "@repo/core";
 import { APP_LOCALES } from "@repo/core/locale";
+import { resolveIcon } from "@repo/ui/icons";
 import { createTranslator } from "next-intl";
 import {
   COMPARISONS,
   COMPARISON_GROUPS,
+  FEATURED_COMPARISONS,
   comparisonName,
+  comparisonRows,
   getComparison,
 } from "../src/lib/comparisons";
 import { MIGRATION_SOURCES } from "../src/lib/migration-sources";
@@ -15,6 +18,44 @@ import { isLocalizedPath, languageAlternates, localizedHref } from "../src/i18n/
 import { CLOUD_SLA, cloudSlaPlanSummary, cloudSlaUptimePercent } from "../src/lib/cloud-service";
 
 describe("comparison and policy publishing", () => {
+  test("each featured platform leads with its own trade-offs on both pages", () => {
+    const descriptions = new Set<string>();
+    expect(FEATURED_COMPARISONS.map((item) => item.slug)).toEqual([
+      "vercel",
+      "railway",
+      "coolify",
+      "dokploy",
+      "heroku",
+      "netlify",
+    ]);
+    expect(getComparison("dokku")?.highlights).toHaveLength(3);
+    for (const item of FEATURED_COMPARISONS) {
+      const points = item.highlights ?? [];
+      expect(points).toHaveLength(3);
+      expect(points[0].figures?.ours).toBeTruthy();
+      expect(points[0].figures?.theirs).toBeTruthy();
+      expect(comparisonRows(item, true).slice(0, points.length)).toEqual([...points]);
+      for (const point of points) {
+        expect(descriptions.has(point.ours)).toBe(false);
+        descriptions.add(point.ours);
+      }
+    }
+  });
+
+  test("comparison logos and highlight icons ship with the website", () => {
+    for (const { logo, highlights } of COMPARISONS) {
+      if (logo) {
+        const file = new URL(`../public/provider-logos/${logo}.svg`, import.meta.url);
+        expect(existsSync(file), file.pathname).toBe(true);
+      }
+      for (const { icon } of highlights ?? []) {
+        if (!icon) continue;
+        const file = new URL(`../public/icons/${resolveIcon(icon).asset.file}`, import.meta.url);
+        expect(existsSync(file), file.pathname).toBe(true);
+      }
+    }
+  });
+
   test("comparison URLs are unique, explicit and reject unknown providers", () => {
     const slugs = COMPARISONS.map((item) => item.slug);
     expect(new Set(slugs).size).toBe(slugs.length);
@@ -80,6 +121,7 @@ describe("comparison and policy publishing", () => {
           item.runtime,
           item.migration.method,
           item.migration.preparation,
+          ...(item.highlights?.flatMap(({ ours, theirs }) => [ours, theirs]) ?? []),
           ...(item.choose ? [item.choose.provider, item.choose.openship, item.choose.both] : []),
         ];
         for (const source of texts) {

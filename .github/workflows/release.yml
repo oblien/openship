@@ -363,7 +363,7 @@ jobs:
           retention-days: 7
 
   installed-cli-update:
-    name: Installed CLI update (${{ matrix.runner }}, Node ${{ matrix.node }})
+    name: Installed CLI update from ${{ matrix.baseline }} (${{ matrix.runner }}, Node ${{ matrix.node }})
     if: github.event_name == 'push' || inputs.npm_release_run == ''
     needs: [images-ready, build-cli-payload]
     strategy:
@@ -371,6 +371,12 @@ jobs:
       matrix:
         runner: [ubuntu-24.04, ubuntu-24.04-arm]
         node: ['22', '24']
+        baseline: [previous]
+        # Also exercise a direct update that skips the 2.0.x patches.
+        include:
+          - runner: ubuntu-24.04
+            node: '22'
+            baseline: '2.0.0'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     permissions:
@@ -390,6 +396,7 @@ jobs:
       - name: Exercise the installed updater before publication
         env:
           OPENSHIP_TEST_ISOLATED_VPS: '1'
+          OPENSHIP_E2E_OLD_VERSION: ${{ matrix.baseline }}
         run: |
           set -euo pipefail
           VERSION="$(node -p 'require("./apps/cli/package.json").version')"

@@ -1,6 +1,6 @@
 "use client";
 
-import { hasProjectRepository } from "@repo/core";
+import { hasProjectRepository, isProviderProjectKind } from "@repo/core";
 import { Icon, type IconName } from "@repo/ui/icons";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -40,13 +40,24 @@ export default function ProjectGridCard({ project, updateAvailable }: {
 
   const shortcuts: Shortcut[] = [];
   const { serviceCount, activeVersion } = project;
-  if (serviceCount && Number.isInteger(serviceCount) && serviceCount > 0) {
+  const imported = project.providerImport;
+  if (!imported && serviceCount && Number.isInteger(serviceCount) && serviceCount > 0) {
     shortcuts.push({
       tab: project.activeDeploymentId ? "services" : "topology",
       label: card.services, value: serviceCount,
     });
   }
-  if (!setup) {
+  if (imported) {
+    if (isProviderProjectKind(imported.kind)) {
+      shortcuts.push(
+        { tab: "services", label: card.services, value: serviceCount || undefined },
+        { tab: "deployments", label: sidebar.tabs.deployments },
+        { tab: "topology", label: sidebar.tabs.topology },
+      );
+    } else {
+      shortcuts.push({ tab: "advanced", label: sidebar.tabs.settings });
+    }
+  } else if (!setup) {
     shortcuts.push({
       tab: "deployments", label: sidebar.tabs.deployments,
       value: activeVersion != null ? `v${activeVersion}` : undefined,
@@ -71,7 +82,7 @@ export default function ProjectGridCard({ project, updateAvailable }: {
 
       <div className="mx-4 mt-4 flex min-h-11 min-w-0 items-center gap-1 @min-[22rem]/tile:gap-2">
         <div className="me-1 flex size-8 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-muted @min-[22rem]/tile:size-10">
-          <ProjectIcon project={project} appTemplateId={project.appTemplateId} fallbackSeed={project.id} />
+          <ProjectIcon project={project} appTemplateId={project.appTemplateId} />
         </div>
         <div className="min-w-0 flex-1">
           <p className="truncate text-base font-medium leading-snug text-foreground" title={project.name}>
@@ -94,7 +105,7 @@ export default function ProjectGridCard({ project, updateAvailable }: {
         ) : (
           <ProjectStatusBadge project={project} className="max-w-[39%] rounded-lg px-2 py-1 text-xs font-medium leading-tight @min-[19rem]/tile:max-w-[46%]" />
         )}
-        <DropdownMenu
+        {!project.providerImport && <DropdownMenu
           className="z-20 -me-1.5"
           triggerLabel={`${project.name}: ${card.more}`}
           triggerClassName="flex size-8 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted aria-expanded:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -109,7 +120,7 @@ export default function ProjectGridCard({ project, updateAvailable }: {
               action("settings", "settings", sidebar.tabs.advanced, `${base}/advanced`),
             ]),
           ]}
-        />
+        />}
       </div>
 
       <div className="mx-4 mt-auto flex min-w-0 items-center gap-2 py-2 text-xs text-muted-foreground @min-[18rem]/tile:gap-5">

@@ -1,0 +1,37 @@
+---
+title: "Why a fresh deploy still serves old JavaScript"
+description: "Check HTML and asset caching separately, then test what visitors with an older tab will load."
+date: "2026-12-16"
+category: "Cloud"
+imageAlt: "HTML revalidation and an immutable JavaScript response in curl"
+author: "OpenShip Team"
+---
+
+The browser usually discovers your current JavaScript through an HTML page. If that page still names yesterday’s bundle, a successful deploy can leave visitors running yesterday’s code. If the old bundle disappeared, those visitors might get a blank page instead.
+
+## Give changing and immutable files different rules
+
+Consider a public landing page. Its address stays the same, so ask caches to revalidate before reuse. Give each new JavaScript build a different content-based filename. That file can be cached for a long time because publishing changed bytes always produces a different URL.
+
+```text
+/index.html
+Cache-Control: no-cache
+ETag: "release-42"
+
+/assets/app.91a2f7.js
+Cache-Control: public, max-age=31536000, immutable
+```
+
+## Read both responses in the browser
+
+Open the Network panel with caching enabled. Load the page twice. Inspect the HTML response’s cache controls and validators, then compare its script URL with the release manifest. A 304 for the document can be healthy if the validator still identifies the correct content.
+
+## Test an old tab after the release
+
+Open the previous version, leave one lazy-loaded screen unvisited, then publish the next build. Navigate to that screen in the old tab. A 404 on the old chunk reveals a retention problem. Upload the new assets before publishing the HTML, and keep older chunks for the period in which you support open sessions and rollbacks.
+
+These are example response headers for public resources. Never apply the public asset policy to account pages, personal files or API responses. Also check for a service worker if the browser and the origin still disagree.
+
+[Understand how OpenShip serves requests](/docs/guides/the-edge)
+
+Reference · [HTTP caching](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Caching)

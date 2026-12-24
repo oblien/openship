@@ -1,0 +1,35 @@
+---
+title: "Webhook の再送で処理が重複するのを防ぐ"
+description: "PostgreSQL で同じ通知を2回受け取ります。"
+date: "2026-12-16"
+category: "Engineering"
+imageAlt: "evt_17 が1件だけ保存された結果"
+author: "OpenShip Team"
+---
+
+保存後に応答が届かないことがあります。署名を検証し、永続化の完了後に受信を通知します。
+
+## 試してみる
+
+一時テーブルに同じ通知を2回送ります。提供元、アカウント、イベント ID をキーにします。
+
+```sql
+CREATE TEMP TABLE inbox (
+  provider text, account text, event_id text,
+  PRIMARY KEY (provider, account, event_id)
+);
+INSERT INTO inbox VALUES
+  ('demo', 'shop-a', 'evt_17'),
+  ('demo', 'shop-a', 'evt_17')
+ON CONFLICT DO NOTHING
+RETURNING account, event_id;
+SELECT count(*) FROM inbox;
+```
+
+## 確認のポイント
+
+残るのは1行です。保存に失敗したらエラーを返します。処理に必要な情報を保持し、後続の操作も二重実行から守ります。
+
+[OpenShip ガイド](/docs/guides/logs-monitoring)
+
+参考 · [Stripe webhooks](https://docs.stripe.com/webhooks) · [GitHub webhook deliveries](https://docs.github.com/en/webhooks/using-webhooks/best-practices-for-using-webhooks)

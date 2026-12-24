@@ -21,11 +21,7 @@ import { GetParameterCommand, SSMClient } from "@aws-sdk/client-ssm";
 import { awsAccountAccess, type AwsAccountOptions } from "./account";
 import { AppError } from "@repo/core";
 import { collectMachineSizes } from "../machine-sizes";
-import {
-  awsMachineEstimate,
-  awsPublicMachineSizes,
-  priceAwsMachineSizes,
-} from "./public-catalog";
+import { awsMachineEstimate, awsPublicMachineSizes, priceAwsMachineSizes } from "./public-catalog";
 import { awsMachineTemplate } from "./template";
 import {
   hostKeyFromBoot,
@@ -282,56 +278,7 @@ export function awsMachineProvider(options: AwsAccountOptions): MachineProvider 
         client.destroy();
       }
     }),
-    async inventory({ machineId, cursor }) {
-      const client = new EC2Client(config);
-      try {
-        const page = await client.send(
-          new DescribeInstancesCommand({
-            Filters: [
-              {
-                Name: "instance-state-name",
-                Values: ["pending", "running", "stopping", "stopped"],
-              },
-              ...(machineId ? [{ Name: "instance-id", Values: [machineId] }] : []),
-            ],
-            MaxResults: 50,
-            NextToken: cursor,
-          }),
-        );
-        const machines = (page.Reservations ?? []).flatMap((reservation) =>
-          (reservation.Instances ?? []).flatMap((vm) => {
-            if (
-              !vm.InstanceId ||
-              vm.Platform?.toLowerCase() === "windows" ||
-              vm.Architecture?.endsWith("_mac") ||
-              vm.Tags?.some((t) => t.Key === "openship:destination")
-            )
-              return [];
-            return [
-              {
-                id: vm.InstanceId,
-                name: vm.Tags?.find((t) => t.Key === "Name")?.Value || vm.InstanceId,
-                region: options.region,
-                size: vm.InstanceType,
-                sshHost: vm.PublicIpAddress ?? vm.PrivateIpAddress,
-              },
-            ];
-          }),
-        );
-        return { machines, nextCursor: page.NextToken };
-      } catch (error) {
-        if (error instanceof Error && error.name === "UnauthorizedOperation") {
-          throw new AppError(
-            "The deployment role needs ec2:DescribeInstances. Rerun the OpenShip AWS CloudShell setup or update the role’s read permissions.",
-            403,
-            "COMPUTE_INVENTORY_ACCESS",
-          );
-        }
-        throw error;
-      } finally {
-        client.destroy();
-      }
-    },
+    inventory: (query) => awsMachineInventory(config, query),
     async ensure(request: MachineRequest): Promise<MachineObservation> {
       const client = new CloudFormationClient(config);
       try {
@@ -501,4 +448,68 @@ export function awsMachineProvider(options: AwsAccountOptions): MachineProvider 
       }
     },
   };
+}
+
+export async function awsMachineInventory(
+  config: ReturnType<typeof awsAccountAccess>["config"],
+  { machineId, cursor }: Parameters<MachineProvider["inventory"]>[0],
+  request?: { abortSignal: AbortSignal },
+  onDemand?: Set<string>,
+) {
+  const client = new EC2Client(config);
+  try {
+    const page = await client.send(
+      new DescribeInstancesCommand({
+        Filters: [
+          {
+            Name: "instance-state-name",
+            Values: ["pending", "running", "stopping", "stopped"],
+          },
+          ...(machineId ? [{ Name: "instance-id", Values: [machineId] }] : []),
+        ],
+        MaxResults: 50,
+        NextToken: cursor,
+      }),
+      request,
+    );
+    const machines = (page.Reservations ?? []).flatMap((reservation) =>
+      (reservation.Instances ?? []).flatMap((vm) => {
+        if (
+          !vm.InstanceId ||
+          vm.Platform?.toLowerCase() === "windows" ||
+          vm.Architecture?.endsWith("_mac") ||
+          vm.Tags?.some((t) => t.Key === "openship:destination")
+        )
+          return [];
+        if (
+          vm.State?.Name === "running" &&
+          !vm.InstanceLifecycle &&
+          (!vm.Placement?.Tenancy || vm.Placement.Tenancy === "default") &&
+          vm.PlatformDetails === "Linux/UNIX"
+        )
+          onDemand?.add(vm.InstanceId);
+        return [
+          {
+            id: vm.InstanceId,
+            name: vm.Tags?.find((t) => t.Key === "Name")?.Value || vm.InstanceId,
+            region: config.region,
+            size: vm.InstanceType,
+            sshHost: vm.PublicIpAddress ?? vm.PrivateIpAddress,
+          },
+        ];
+      }),
+    );
+    return { machines, nextCursor: page.NextToken };
+  } catch (error) {
+    if (error instanceof Error && error.name === "UnauthorizedOperation") {
+      throw new AppError(
+        "The deployment role needs ec2:DescribeInstances. Rerun the OpenShip AWS CloudShell setup or update the role’s read permissions.",
+        403,
+        "COMPUTE_INVENTORY_ACCESS",
+      );
+    }
+    throw error;
+  } finally {
+    client.destroy();
+  }
 }

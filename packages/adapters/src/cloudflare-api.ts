@@ -2,6 +2,10 @@ import { readBoundedResponseText } from "@repo/core/bounded-response";
 import { AppError } from "@repo/core";
 
 export class CloudflareApiError extends AppError {
+  get retryable() {
+    return this.providerStatus === 408 || this.providerStatus === 429 || this.providerStatus >= 500;
+  }
+
   constructor(
     public readonly providerStatus: number,
     message: string,
@@ -14,6 +18,7 @@ export interface CloudflareEnvelope<T> {
   result: T;
   errors?: Array<{ code: number; message: string }>;
   result_info?: {
+    cursor?: string;
     page: number;
     per_page: number;
     count: number;
@@ -89,11 +94,17 @@ export async function cloudflareList<T>(token: string, path: string, perPage = 1
     if (!Array.isArray(body.result))
       throw new CloudflareApiError(502, "The API returned an invalid list.");
     result.push(...body.result);
+    // A short page cannot prove absence if the API advertises more pages.
+    const info = body.result_info;
     if (
-      body.result.length < (body.result_info?.per_page || perPage) ||
-      (body.result_info?.total_pages !== undefined && page >= body.result_info.total_pages)
+      info?.total_pages !== undefined
+        ? page < info.total_pages
+        : body.result.length >= (info?.per_page || perPage)
     )
-      return result;
+      continue;
+    if (info?.total_count !== undefined && result.length < info.total_count)
+      throw new CloudflareApiError(502, "The API returned an incomplete list. Try again.");
+    return result;
   }
   throw new CloudflareApiError(
     502,

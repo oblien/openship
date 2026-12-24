@@ -16,7 +16,7 @@
 
 import type { Readable } from "node:stream";
 import { recordedCodec } from "../common/dump-pipeline";
-import { matchBackupSource } from "../common/source-match";
+import { matchPolicySource } from "../common/source-match";
 import { sourceArchiveName } from "../common/source-names";
 import { yieldArtifact } from "../common/artifact-stream";
 import { registerProducer } from "../registry";
@@ -67,7 +67,7 @@ class VolumeCopyProducerImpl implements BackupProducer {
     }
 
     const requested = opts.sourceIds?.length ? opts.sourceIds.map(id => {
-      const source = matchBackupSource(sources, id);
+      const source = matchPolicySource(sources, id);
       if (!source || source.type === "tmpfs") {
         throw new Error(`Selected backup source "${id}" is missing, ambiguous, or temporary on service "${service.name}". No partial snapshot was captured.`);
       }
@@ -103,6 +103,7 @@ class VolumeCopyProducerImpl implements BackupProducer {
         const { stdout, awaitExit } = await executor.streamPath(service, source.id, {
           compression,
           exclude: opts.exclude,
+          expectedSource: { source: source.source, type: source.type },
         });
 
         yield* yieldArtifact({
@@ -159,6 +160,7 @@ class VolumeCopyProducerImpl implements BackupProducer {
       // build a pipeline for. `recordedCodec` maps the unknown to `zstd` — the only
       // safe guess, and for the same documented reason.
       compression: recordedCodec(artifact.metadata.compression),
+      recordedVolume: artifact.metadata,
       clearTarget: opts.clearTarget ?? true,
       signal: opts.signal,
     });

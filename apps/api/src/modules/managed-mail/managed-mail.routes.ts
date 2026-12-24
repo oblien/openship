@@ -9,12 +9,14 @@ import { configureInboxDomain, inboxDnsRecords } from "./inbox-domain";
 import { requireMailboxSmtpAdmin, listMailboxPasswords, createMailboxPassword, revokeMailboxPassword } from "./mailbox-smtp.controller";
 import { openCustomerWebmail } from "@repo/platform/engine/modules/managed-mail/customer-webmail";
 import { senderDnsRecords } from "./sender-dns";
-import { planRecords, provisionRecords } from "@repo/platform/engine/modules/dns/dns-credential.service";
+import { mailDnsRequest } from "../mail/dns-request";
+import { reviewMailRecords } from "../mail/admin/domain-dns-provider.service";
 import type { DnsRecordInput } from "@repo/platform/engine/modules/dns/types";
 import type { SendingDomainStatus } from "@repo/contracts/managed-mail";
 import { discoverMailbox } from "./discovery";
 import { connectHostedSending } from "@repo/platform/engine/modules/managed-mail/hosted-sending";
 import { Hono, type Context } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import {
   MailChangePreviewInput,
   MailChangeConfirmInput,
@@ -26,7 +28,11 @@ import {
   DedicatedInboxDomainInput,
   SendingDomainInput,
   InboxDnsInput,
+  DnsPlanSelectionSchema,
+  DnsReviewInputSchema,
+  MailRequestSchemas,
   ManagedTestEmailInput,
+  MAIL_ATTACHMENT_LIMITS,
   MailSendInput,
   MailRelayKeyInput,
   MailboxSmtpPasswordInput,
@@ -36,7 +42,8 @@ import type { Static } from "@sinclair/typebox";
 import { AppError, PRICING } from "@repo/core";
 import { repos } from "@repo/db";
 import { sendingOwner } from "@repo/platform/engine/modules/managed-mail/sending-owner";
-import { sendingUsage, sendingReceipt } from "@repo/platform/engine/modules/managed-mail/sending-quota";
+import { receiveMarketingPause } from "@repo/platform/engine/modules/managed-mail/marketing-webhook";
+import { sendingUsage, sendingReceipt, sendingQueue } from "@repo/platform/engine/modules/managed-mail/sending-quota";
 import { env } from "@repo/platform/engine/config/env";
 import {
   cancelEmailCheckout,
@@ -57,7 +64,6 @@ import {
   verifySendingDomain,
   prepareSendingDomain,
   verifiedSendingKey,
-  linkedSmtpKey,
   sendManagedTestEmail,
   identitySendingUsage,
   updateSendingCap,
@@ -80,6 +86,15 @@ const r = secureRouter(new Hono(), {
   module: "mail",
   basePath: "/api/mail",
   mcpExcluded: "Manage hosted mail and its credentials in the Emails dashboard.",
+});
+
+r.public("post", "/marketing-webhook/:namespace", {
+  reason: "Oblien Mail signs each pause event with a namespace-specific secret.",
+  rateLimit: "webhook-ingress",
+}, async c => {
+  await receiveMarketingPause(c.req.param("namespace") ?? "", await c.req.text(),
+    c.req.header("x-webhook-signature"), c.req.header("x-webhook-id"));
+  return c.json({ received: true });
 });
 
 r.public("get", "/discovery", { reason: "Find a hosted mailbox login before signing in." }, async (c) => {
@@ -114,6 +129,11 @@ function cloudRoute(
   });
 }
 
+const mailBilling = { resourceType: "billing", resourceId: "*", action: "admin" } as const;
+// Provider IDs are scoped to the authorized workspace by requestSendingOwner.
+const senderAdmin = { tag: "mail_sender:admin", collection: true } as const;
+const senderRead = { tag: "mail_sender:read", collection: true } as const;
+
 async function serviceSummary(org: string, c: Context, scope: "service" | "plans" = "service") {
   const ctx = getRequestContext(c);
   const summary = await mailServiceSummary(
@@ -126,7 +146,12 @@ async function serviceSummary(org: string, c: Context, scope: "service" | "plans
   if (service?.webmailProjectId && !await checkPermissionOnResource(ctx, {
     resourceType: "project", resourceId: service.webmailProjectId, action: "read",
   })) delete service.webmailProjectId;
-  return summary;
+  const canManageMailBilling = await checkPermissionOnResource(ctx, mailBilling);
+  const canManageSenders = canManageMailBilling || await checkPermissionOnResource(ctx, {
+    resourceType: "mail_sender", resourceId: "*", action: "admin",
+  });
+  if (!canManageMailBilling && summary.subscriptionPlan) delete summary.subscriptionPlan.renewalGrace;
+  return { ...summary, canManageMailBilling, canManageSenders };
 }
 cloudRoute("get", "/managed", { tag: "mail_server:list" }, serviceSummary);
 cloudRoute("get", "/managed/plans", { tag: "mail_server:list" }, (org, c) => serviceSummary(org, c, "plans"));
@@ -153,43 +178,39 @@ cloudRoute("put", "/managed/services/:serverId/inbox-domain", {
   if (senderId) await permission.assert(getRequestContext(c), { resourceType: "billing", resourceId: "*", action: "admin" });
   return configureInboxDomain(org, c.req.param("serverId")!, domain, draft, senderId);
 });
-// Linked consoles read records from their mail service, then use the DNS connection
-// belonging to the same workspace as their deployment DNS settings.
-function mailDnsHandler(
-  action: "plan" | "apply",
-  resolve: (org: string, c: Context) => Promise<{ domain: string; records: DnsRecordInput[] }>,
-) {
-  return async (c: Context) => {
-    const ctx = getRequestContext(c);
-    await permission.assert(ctx, { resourceType: "settings", resourceId: "*", action: action === "plan" ? "read" : "admin" });
-    const { domain, records } = await resolve(ctx.organizationId, c);
-    const configure = action === "plan" ? planRecords : provisionRecords;
-    c.header("Cache-Control", "no-store");
-    return c.json({ data: await configure(ctx.organizationId, domain, records) });
-  };
-}
 const inboxDnsPath = "/managed/services/:serverId/inbox-domain/dns";
 const inboxDnsSpec = { tag: "mail_server:admin", ids: { mail_server: "serverId" }, body: InboxDnsInput } as const;
 const resolveInboxRecords = async (org: string, c: Context) => {
   const input = await c.req.json<Static<typeof InboxDnsInput>>();
   if (input.senderId) {
-    if (input.stage === "receiving") throw new AppError("Sender records belong to domain verification.", 400);
     await permission.assert(getRequestContext(c), { resourceType: "billing", resourceId: "*", action: "admin" });
   }
   const records = await inboxDnsRecords(org, c.req.param("serverId")!, input);
   return { domain: input.domain.trim().toLowerCase(), records };
 };
 cloudRoute("post", inboxDnsPath + "/records", { ...inboxDnsSpec, readOnly: true }, resolveInboxRecords);
-async function readInboxRecords(org: string, c: Context) {
+async function readInboxRecords(org: string, c: Context, input: Static<typeof InboxDnsInput>) {
   if (env.CLOUD_MODE) return resolveInboxRecords(org, c);
   const request = await linkedMailRequest(getRequestContext(c));
-  return request<{ domain: string; records: DnsRecordInput[] }>(mailRoutePath(inboxDnsPath + "/records", c.req.param()), {
-    method: "POST", headers: { "content-type": "application/json" }, body: await c.req.text(),
-  });
+  // Send only the source identifiers. Review IDs and connections stay local.
+  const { domain, stage, senderId } = input;
+  return request<{ domain: string; records: DnsRecordInput[] }>(
+    mailRoutePath(inboxDnsPath + "/records", c.req.param()), {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ domain, stage, senderId }),
+    });
 }
-for (const action of ["plan", "apply"] as const) {
-  r.post(inboxDnsPath + "/" + action, { ...inboxDnsSpec, readOnly: action === "plan" }, mailDnsHandler(action, readInboxRecords));
+
+async function inboxDns(c: Context, action: "plan" | "apply") {
+  const request = await mailDnsRequest(c, action);
+  const serverId = c.req.param("serverId")!;
+  const input = await c.req.json<Static<typeof InboxDnsInput>>();
+  const source = await readInboxRecords(request.organizationId, c, input);
+  const { stage, senderId } = input;
+  const data = await reviewMailRecords({ ...request, serverId }, ["inbox", stage, senderId ?? ""], source.domain, source.records);
+  return c.json({ data });
 }
+r.post(inboxDnsPath + "/plan", { ...inboxDnsSpec, readOnly: true, query: DnsPlanSelectionSchema }, c => inboxDns(c, "plan"));
+r.post(inboxDnsPath + "/apply", { ...inboxDnsSpec, body: MailRequestSchemas.applyInboxDns }, c => inboxDns(c, "apply"));
 const changePath = "/managed/plans/:id/change";
 cloudRoute("get", changePath, { tag: "billing:read" }, (org, c) =>
   mailChangeStatus(org, providerId(c)),
@@ -303,14 +324,16 @@ cloudRoute("delete", "/managed/:serverId/reservation", { tag: "billing:admin" },
 async function requestSendingOwner(org: string, c: Context) {
   const serviceId = c.req.query("serviceId");
   const owner = await sendingOwner(org, serviceId);
+  // A reservation can provision a new dedicated mail service on first use.
+  if (owner.reservation && c.req.method !== "GET") await permission.assert(getRequestContext(c), mailBilling);
   if (serviceId !== undefined && !owner.reservation)
     await permission.assert(getRequestContext(c), { resourceType: "mail_server", resourceId: owner.serviceId ?? serviceId, action: "read" });
   return owner;
 }
 
-cloudRoute("get", "/sending/domains", { tag: "billing:admin" }, async (org, c) => {
+cloudRoute("get", "/sending/domains", senderAdmin, async (org, c) => {
   const owner = await requestSendingOwner(org, c);
-  return owner.serviceId && !owner.enabled ? { data: [], nextCursor: null } : ownedSendingDomains(owner);
+  return owner.enabled ? ownedSendingDomains(owner) : { data: [], nextCursor: null };
 });
 cloudRoute("delete", "/sending/domains/:id", { tag: "billing:admin" }, async (org, c) =>
   releaseSendingDomain(await requestSendingOwner(org, c), providerId(c)),
@@ -318,7 +341,7 @@ cloudRoute("delete", "/sending/domains/:id", { tag: "billing:admin" }, async (or
 cloudRoute(
   "post",
   "/sending/domains",
-  { tag: "billing:admin", body: SendingDomainInput },
+  { ...senderAdmin, body: SendingDomainInput },
   async (org, c) => {
     const { domain } = await c.req.json<Static<typeof SendingDomainInput>>();
     return prepareSendingDomain(await requestSendingOwner(org, c), domain.trim().toLowerCase());
@@ -331,32 +354,41 @@ async function readSender(org: string, c: Context): Promise<SendingDomainStatus>
   const request = await linkedMailRequest(getRequestContext(c), c.req.query("serviceId"));
   return request<SendingDomainStatus>(mailRoutePath(senderRoute, { id }));
 }
-cloudRoute("get", senderRoute, { tag: "billing:admin" }, readSender);
-async function readSenderRecords(org: string, c: Context) {
-  const sender = await readSender(org, c);
-  return { domain: sender.domain, records: senderDnsRecords(sender) };
+cloudRoute("get", senderRoute, senderAdmin, readSender);
+async function senderDns(c: Context, action: "plan" | "apply") {
+  const request = await mailDnsRequest(c, action);
+  const sender = await readSender(request.organizationId, c);
+  const data = await reviewMailRecords(
+    { ...request, serverId: c.req.query("serviceId") }, ["sender", providerId(c)], sender.domain, senderDnsRecords(sender),
+  );
+  return c.json({ data });
 }
-for (const action of ["plan", "apply"] as const) {
-  r.post(senderRoute + "/dns/" + action, { tag: "billing:admin", readOnly: action === "plan" }, mailDnsHandler(action, readSenderRecords));
-}
-cloudRoute("post", "/sending/domains/:id/verify", { tag: "billing:admin" }, async (org, c) =>
+r.post(senderRoute + "/dns/plan", { ...senderAdmin, readOnly: true, query: DnsPlanSelectionSchema }, c => senderDns(c, "plan"));
+r.post(senderRoute + "/dns/apply", { ...senderAdmin, body: DnsReviewInputSchema }, c => senderDns(c, "apply"));
+cloudRoute("post", "/sending/domains/:id/verify", senderAdmin, async (org, c) =>
   verifySendingDomain(await requestSendingOwner(org, c), providerId(c)),
 );
 cloudRoute("post", "/sending/domains/:id/test-email", {
   tag: "billing:admin", body: ManagedTestEmailInput, rateLimit: "mail-test-send",
-}, async (org, c) => sendManagedTestEmail(await requestSendingOwner(org, c), providerId(c), await c.req.json<Static<typeof ManagedTestEmailInput>>()));
+}, async (org, c) => sendManagedTestEmail(
+  await requestSendingOwner(org, c), providerId(c), await c.req.json<Static<typeof ManagedTestEmailInput>>(), getRequestContext(c).userId,
+));
 cloudRoute("get", "/sending/messages/:id", { tag: "billing:admin" }, async (org, c) =>
   sendingReceipt(await requestSendingOwner(org, c), providerId(c)),
 );
 cloudRoute(
   "post",
   "/sending/domains/:id/key",
-  { tag: "billing:admin", rateLimit: "billing-portal" },
+  { ...senderAdmin, rateLimit: "billing-portal" },
   async (org, c) => verifiedSendingKey(getRequestContext(c), providerId(c), await requestSendingOwner(org, c)),
 );
-cloudRoute("get", "/sending/keys", { tag: "billing:admin" }, async (org, c) => {
+async function keyIssuer(c: Context) {
+  const ctx = getRequestContext(c);
+  return await checkPermissionOnResource(ctx, mailBilling) ? undefined : ctx.userId;
+}
+cloudRoute("get", "/sending/keys", senderAdmin, async (org, c) => {
   const owner = await requestSendingOwner(org, c);
-  return owner.serviceId && !owner.enabled ? { data: [] } : listMailApiKeys(owner);
+  return owner.enabled ? listMailApiKeys(owner, await keyIssuer(c)) : { data: [] };
 });
 const mailboxPasswords = "/managed/services/:serverId/mailboxes/:email/smtp-passwords";
 const mailboxPasswordAccess = { tag: "billing:admin", authorize: requireMailboxSmtpAdmin } as const;
@@ -365,19 +397,22 @@ cloudRoute("post", mailboxPasswords, {
   ...mailboxPasswordAccess, body: MailboxSmtpPasswordInput, rateLimit: "billing-portal",
 }, createMailboxPassword);
 cloudRoute("delete", mailboxPasswords + "/:id", mailboxPasswordAccess, revokeMailboxPassword);
-// Consumed by the local control plane when an administrator opts a domain into SMTP routing.
+// Older linked consoles must upgrade instead of installing an unmetered provider credential.
 r.post("/sending/domains/:id/smtp-key", { tag: "billing:admin", body: MailRelayKeyInput, rateLimit: "billing-portal" }, async (c) => {
   if (!env.CLOUD_MODE) throw new AppError("Configure the relay from this server’s Sending settings.", 404);
   const ctx = getRequestContext(c);
   if (ctx.sessionKind !== "bearer" || ctx.principalKind || c.req.header("cookie"))
     throw new AppError("Use the linked Cloud account to configure SMTP.", 403);
   c.header("Cache-Control", "no-store");
-  const input = await c.req.json<Static<typeof MailRelayKeyInput>>();
-  return c.json(await linkedSmtpKey(await requestSendingOwner(ctx.organizationId, c), providerId(c), input.installation, input.installedId));
+  throw new AppError("Update the linked server and enable the OpenShip API relay for this domain.", 409, "mail_api_relay_required");
 });
-cloudRoute("delete", "/sending/keys/:id", { tag: "billing:admin" }, async (org, c) =>
-  revokeMailApiKey(await requestSendingOwner(org, c), providerId(c)),
+cloudRoute("delete", "/sending/keys/:id", senderAdmin, async (org, c) =>
+  revokeMailApiKey(await requestSendingOwner(org, c), providerId(c), await keyIssuer(c)),
 );
+r.use("/send", bodyLimit({
+  maxSize: MAIL_ATTACHMENT_LIMITS.submission,
+  onError: (c) => c.json({ error: "Mail submission is too large." }, 413),
+}));
 r.post("/send", { tag: "mail_sender:write", body: MailSendInput, authorizationHandledByOperation: true }, async (c) => {
   const input = await c.req.json<Static<typeof MailSendInput>>();
   return c.json(await operationData(c, submitMail(operationContext(c), input)), 202);
@@ -391,21 +426,20 @@ cloudRoute("post", "/sending/recipient-packs", {
   const { thousands, purchaseId } = await c.req.json<Static<typeof MailRecipientPackInput>>();
   return buyRecipientPack(owner, thousands, purchaseId, c.req.query("serviceId"));
 });
-cloudRoute("get", "/sending/usage", { tag: "billing:read" }, async (org, c) => {
+cloudRoute("get", "/sending/queue", senderRead, async (org, c) => ({
+  queue: await sendingQueue(await requestSendingOwner(org, c)),
+}));
+cloudRoute("get", "/sending/usage", senderRead, async (org, c) => {
   const owner = await requestSendingOwner(org, c);
   const usage = await sendingUsage(owner);
   const canBuy = env.BILLING_ENABLED && owner.enabled && (usage?.policy?.period ?? 0) > 0 &&
-    await checkPermissionOnResource(getRequestContext(c), { resourceType: "billing", resourceId: "*", action: "admin" });
+    await checkPermissionOnResource(getRequestContext(c), mailBilling);
   return { ...usage, ...(canBuy && { recipientPacks: PRICING.mail.recipientPacks }) };
 });
 for (const kind of ["senders", "domains"] as const) {
-  cloudRoute("get", "/sending/usage/" + kind, { tag: "billing:read" }, async (org, c) => ({
+  cloudRoute("get", "/sending/usage/" + kind, senderRead, async (org, c) => ({
     usage: await identitySendingUsage(await requestSendingOwner(org, c), kind),
-    canEdit: await checkPermissionOnResource(getRequestContext(c), {
-      resourceType: "billing",
-      resourceId: "*",
-      action: "admin",
-    }),
+    canEdit: await checkPermissionOnResource(getRequestContext(c), mailBilling),
   }));
   const body = sendingCapInput(kind);
   cloudRoute("put", "/sending/caps/" + kind, { tag: "billing:admin", body }, async (org, c) => {

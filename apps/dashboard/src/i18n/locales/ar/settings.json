@@ -136,7 +136,6 @@
     "connectPrompt": "اربط حساب GitHub الخاص بك لنشر المستودعات",
     "checkingConnection": "جارٍ التحقق من الاتصال…",
     "addAccount": "إضافة حساب",
-    "installApp": "تثبيت تطبيق GitHub",
     "manageOnGithub": "الإدارة على GitHub",
     "disconnect": "قطع الاتصال",
     "disconnectTitle": "قطع الاتصال بـ {label}",

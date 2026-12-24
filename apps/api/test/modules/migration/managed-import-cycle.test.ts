@@ -1,7 +1,7 @@
 import "../jobs/_env";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-const h = vi.hoisted(() => ({ cloud: true, planLimit: vi.fn(), ensure: vi.fn(), discover: vi.fn(), runtime: vi.fn(), build: vi.fn(), teardown: vi.fn() }));
+const h = vi.hoisted(() => ({ cloud: true, ensure: vi.fn(), discover: vi.fn(), runtime: vi.fn(), build: vi.fn(), teardown: vi.fn() }));
 vi.mock("@repo/platform/engine/config/env", async load => {
   const actual = await load<typeof import("@repo/platform/engine/config/env")>();
   return { ...actual, env: { ...actual.env, get CLOUD_MODE() { return h.cloud; } } };
@@ -11,9 +11,6 @@ vi.mock("@repo/platform/engine/lib/cloud-docker-workspace", async load => ({
 }));
 vi.mock("@repo/platform/engine/lib/cloud-workspace-access", async load => ({
   ...await load<typeof import("@repo/platform/engine/lib/cloud-workspace-access")>(), assertManagedServerCanWork: async () => {},
-}));
-vi.mock("@repo/platform/engine/lib/plan-guard", async load => ({
-  ...await load<typeof import("@repo/platform/engine/lib/plan-guard")>(), planProjectLimit: h.planLimit,
 }));
 vi.mock("@repo/platform/engine/modules/migration/docker-inspect.service", async load => ({
   ...await load<typeof import("@repo/platform/engine/modules/migration/docker-inspect.service")>(), discoverServerStack: h.discover,
@@ -63,13 +60,13 @@ const begin = () => migrationOrchestrator.begin(ctx, {
 beforeEach(async () => {
   vi.resetAllMocks();
   h.cloud = true;
-  h.planLimit.mockResolvedValue(null);
   events = []; running = new Set([runningId]);
   sourceVolume = undefined;
   const targetVolumes = new Map<string, { Labels: Record<string, string> }>();
   ctx = await seedOrg() as ExecutionContext;
   const workspace = await repos.cloudWorkspace.create({ organizationId: ctx.organizationId, name: "Destination" });
   workspaceId = workspace.id;
+  await db.update(schema.cloudWorkspace).set({ planTierId: "hobby" }).where(eq(schema.cloudWorkspace.id, workspaceId));
   targetId = (await repos.server.findByWorkspace(workspaceId, ctx.organizationId))!.id;
   sourceId = (await repos.server.create({ organizationId: ctx.organizationId, purpose: "migration_source",
     sshHost: "93.184.216.34", sshAuthMethod: "password", sshPassword: encryptSecretField("fixture-password"), sshHostKey: "fixture-key" })).id;
@@ -146,7 +143,6 @@ async function planMove() {
   const { organizationId } = ctx;
   const source = await repos.cloudWorkspace.create({ organizationId, name: "Source" });
   sourceId = (await repos.server.findByWorkspace(source.id, organizationId))!.id;
-  await db.update(schema.cloudWorkspace).set({ planTierId: "hobby" }).where(eq(schema.cloudWorkspace.id, workspaceId));
   const project = await seedProject(organizationId, { serverId: sourceId });
   const original = await seedDeployment(project, { meta: { deployTarget: "cloud", serverId: sourceId, managedWorkspaceId: source.id } });
   await repos.project.setActiveDeployment(project.id, original.id);
@@ -224,10 +220,15 @@ it("restores the original plan and deployment when the new release fails", async
   expect(h.teardown).not.toHaveBeenCalled();
 });
 
+async function fillDestinationPlan(existing = 0) {
+  const cap = planLimits("hobby").maxProjects!;
+  for (let i = existing; i < cap; i++) await seedProject(ctx.organizationId, { serverId: targetId });
+  expect(await repos.project.countGroupsForOrganization(ctx.organizationId, workspaceId)).toBe(cap);
+}
+
 it("refuses a full destination plan before stopping the project", async () => {
   const { start, project, previous } = await planMove();
-  await seedProject(ctx.organizationId, { serverId: targetId });
-  h.planLimit.mockResolvedValue(1);
+  await fillDestinationPlan();
   const run = await settled((await start()).migrationId);
   expect(run.status, run.errorMessage ?? run.logs ?? "").toBe("rolled_back");
   expect(run.errorMessage).toContain("Your plan includes");
@@ -240,10 +241,10 @@ it("counts another environment of the same project only once on the target", asy
   await seedProject(ctx.organizationId, {
     groupId: project.groupId, environmentSlug: "preview", serverId: targetId,
   });
-  h.planLimit.mockResolvedValue(1);
+  await fillDestinationPlan(1);
   const run = await settled((await start()).migrationId);
   expect(run.status, run.errorMessage ?? run.logs ?? "").toBe("awaiting_cutover");
-  expect(await repos.project.countGroupsForOrganization(ctx.organizationId, workspaceId)).toBe(1);
+  expect(await repos.project.countGroupsForOrganization(ctx.organizationId, workspaceId)).toBe(planLimits("hobby").maxProjects);
 });
 
 it("checks the moved domains against the new plan before stopping the source", async () => {

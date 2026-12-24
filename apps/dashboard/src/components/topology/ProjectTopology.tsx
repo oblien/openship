@@ -62,6 +62,7 @@ import {
   type TopologyChange,
 } from "./changes";
 import { TopologyCanvas, TopologyResourceIcon, type TopologySelection } from "./TopologyCanvas";
+import { TopologyExportButton } from "./TopologyExportButton";
 import { TopologySkeleton } from "./TopologySkeleton";
 import { TopologyResourcePicker } from "./TopologyResourcePicker";
 import { TopologyInspector } from "./TopologyInspector";
@@ -100,7 +101,8 @@ export default function ProjectTopology({
   const showCloudPricing = useCloudDeployPricing(projectData.workspaceId);
   const showComposeReview = useComposeReview(id);
   const clusterTarget = project.deployTarget === "cluster" || !!project.clusterId;
-  const managed = isProviderManagedRelease(project);
+  const imported = projectData.providerImport;
+  const managed = !!imported || isProviderManagedRelease(project);
   const awsCompose = projectData.awsRelease?.kind === "compose";
   const resourcePicker = !managed && selfHosted && project.deployTarget !== "cloud";
   const databases = useClusterDatabases(id, resourcePicker);
@@ -108,11 +110,12 @@ export default function ProjectTopology({
   const runtime = useTopologyData(
     id,
     refreshServices,
-    !!project.activeDeploymentId,
+    !!project.activeDeploymentId || !!imported,
     clusterTarget,
-    project.activeDeploymentId,
+    imported?.syncedAt ?? project.activeDeploymentId,
     managed,
     !!project.domains?.length,
+    !!imported,
   );
   const [changes, setChanges] = useState<TopologyChange[]>([]);
   const [selection, setSelection] = useState<TopologySelection>(null);
@@ -626,12 +629,13 @@ export default function ProjectTopology({
           : undefined
         : `${changes.length} services`
       : undefined);
+  const showDomains = managed && !awsCompose && !imported;
   const topologyActions: MenuAction[] = [
     {
-      id: managed && !awsCompose ? "domains" : "services",
-      label: managed && !awsCompose ? t.projects.sidebar.tabs.domains : t.projects.sidebar.tabs.services,
+      id: showDomains ? "domains" : "services",
+      label: showDomains ? t.projects.sidebar.tabs.domains : t.projects.sidebar.tabs.services,
       icon: <UiIcon name="list" className="size-4" />,
-      onClick: () => navigate(`/projects/${id}/${managed && !awsCompose ? "domains" : "services"}`),
+      onClick: () => navigate(`/projects/${id}/${showDomains ? "domains" : "services"}`),
     },
     {
       id: "deployments",
@@ -706,6 +710,7 @@ export default function ProjectTopology({
                   ? runtime.cluster?.observedAt
                     ? `Instances · checked ${new Date(runtime.cluster.observedAt).toLocaleTimeString()}`
                     : "Instances"
+                  : imported ? t.migration.linked.resources
                   : awsCompose ? "AWS Compose resources"
                   : managed ? "Public delivery" : `${serviceCount} service${serviceCount === 1 ? "" : "s"} · ${runtime.connections.length} shared connection${runtime.connections.length === 1 ? "" : "s"}`}
               </p>
@@ -737,6 +742,11 @@ export default function ProjectTopology({
               >
                 <UiIcon name="refresh" className={runtime.loading ? "animate-spin" : ""} />
               </Button>
+              <TopologyExportButton
+                workspaceRef={workspaceRef}
+                name={instanceService?.name || project.name}
+                disabled={!runtime.ready || !graph.nodes.length}
+              />
               {!managed && !instanceServiceId && (
                 <>
                   {overviewGraph.nodes.some((node) => node.replicaGroup) && (
@@ -785,7 +795,9 @@ export default function ProjectTopology({
               onClick={() => setFullscreen((current) => !current)}
             >
               <UiIcon name={fullscreen ? "shrink" : "expand"} className="size-3.5" />
-              {fullscreen ? "Exit full screen" : "Expand"}
+              <span className="topology-expand-label">
+                {fullscreen ? "Exit full screen" : "Expand"}
+              </span>
             </Button>
           </div>
         </header>

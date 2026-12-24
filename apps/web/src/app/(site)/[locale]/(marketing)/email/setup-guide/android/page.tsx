@@ -1,7 +1,6 @@
 "use client";
 import { useCopy } from "@/i18n/use-copy";
 
-import { Smartphone } from "lucide-react";
 import { Callout, GuideLayout, GuideSection, Steps } from "../_components/guide-layout";
 
 export default function AndroidGuidePage() {
@@ -9,7 +8,7 @@ export default function AndroidGuidePage() {
 
   return (
     <GuideLayout
-      icon={Smartphone}
+      icon="smartphone"
       title={copy("Android Gmail app")}
       subtitle={copy(
         "Add your mailbox to the Gmail app on Android as a third-party IMAP account. Same flow works on Android 12 through 15; menu wording may vary slightly between OEM skins.",

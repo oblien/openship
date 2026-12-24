@@ -1,0 +1,34 @@
+---
+title: "¿Por qué el navegador mide 900 ms y tu aplicación solo 120?"
+description: "Sigue una petición desde el navegador hasta la base de datos."
+date: "2026-12-16"
+category: "Engineering"
+imageAlt: "Historial de recursos con un intervalo sin mediciones"
+author: "OpenShip Team"
+---
+
+Las mediciones empiezan y terminan en momentos distintos.
+
+## Haz la prueba
+
+Busca el mismo identificador en el proxy y la aplicación. Los valores están en milisegundos.
+
+```http
+X-Request-ID: r41
+Server-Timing: app;dur=120, db;dur=36
+```
+
+```text
+r41  browser   900 ms
+r41    edge    810 ms
+r41      app   120 ms
+r41        db   36 ms
+```
+
+## Qué comprobar
+
+De los 810 ms del proxy, 120 corresponden a la aplicación. Investiga los 690 restantes en conexiones, colas y transferencia. La consulta ya está incluida.
+
+[Guía de OpenShip](/docs/guides/logs-monitoring)
+
+Referencia · [MDN · Server-Timing](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Server-Timing)

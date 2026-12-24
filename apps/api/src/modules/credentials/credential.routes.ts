@@ -30,6 +30,47 @@ const r = secureRouter(new Hono(), {
 });
 
 r.post(
+  "/:id/worker-preview",
+  {
+    tag: "settings:admin",
+    body: CredentialResourceSchemas.workerPreview.input,
+    mcpExcluded: "Runs a user-requested isolated build of project configuration.",
+  },
+  requireRole("admin"),
+  ctrl.workerPreview,
+);
+r.post(
+  "/:id/cloudflare-inventory",
+  {
+    tag: "settings:admin",
+    body: CredentialResourceSchemas.cloudflareInventory.input,
+    mcpExcluded: "Account inventory requires administrator access.",
+  },
+  requireRole("admin"),
+  ctrl.cloudflareInventory,
+);
+r.post(
+  "/:id/worker-review",
+  {
+    tag: "settings:admin",
+    body: CredentialResourceSchemas.workerReview.input,
+    mcpExcluded: "Connecting an existing Worker requires administrator access.",
+  },
+  requireRole("admin"),
+  ctrl.workerReview,
+);
+r.post(
+  "/:id/worker-storage",
+  {
+    tag: "settings:admin",
+    body: CredentialResourceSchemas.workerStorage.input,
+    auditHandledByOperation: true,
+    mcpExcluded: "Explicit administrator selection or creation of Worker storage.",
+  },
+  requireRole("admin"),
+  ctrl.workerStorage,
+);
+r.post(
   "/cli",
   {
     tag: "settings:admin",

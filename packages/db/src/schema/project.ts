@@ -87,6 +87,8 @@ export const project = pgTable(
   "project",
   {
     id: text("id").primaryKey(), // "proj_..."
+    providerImport: jsonb("provider_import").$type<import("@repo/core").ProviderImport>(),
+    importCredentialId: text("import_credential_id").generatedAlwaysAs(sql`provider_import->>'credentialId'`),
     cloudflareRelease: jsonb("cloudflare_release").$type<import("@repo/core").CloudflareReleaseDestination>(),
     cloudflareCredentialId: text("cloudflare_credential_id").generatedAlwaysAs(sql`cloudflare_release->>'credentialId'`).references(() => credential.id),
     awsCredentialId: text("aws_credential_id").generatedAlwaysAs(sql`aws_release->>'credentialId'`).references(() => credential.id),
@@ -326,6 +328,8 @@ export const project = pgTable(
      * deploy time (the prior wizard-only behavior).
      */
     runtimeMode: text("runtime_mode"),
+    /** Server-assigned binding for prebuilt uploads. Normal builds never use a shared exporter. */
+    staticPublisherKey: text("static_publisher_key"),
     /** Cloud static delivery; frozen per deployment so rollback keeps its hosting mode. */
     cloudStaticHosting: text("cloud_static_hosting")
       .$type<"pages" | "server">()
@@ -531,7 +535,13 @@ export const project = pgTable(
     updatedAt: timestamp("updated_at").notNull().defaultNow(),
   },
   (table) => [
+    uniqueIndex("uq_project_static_publisher_active").on(table.organizationId)
+      .where(sql`${table.staticPublisherKey} IS NOT NULL AND ${table.deletedAt} IS NULL`),
     uniqueIndex("project_owner_unique").on(table.id, table.organizationId),
+    uniqueIndex("uq_project_provider_import").on(table.organizationId, sql`(${table.providerImport}->>'identity')`)
+      .where(sql`${table.providerImport} IS NOT NULL AND ${table.deletedAt} IS NULL`),
+    foreignKey({ columns: [table.organizationId, table.importCredentialId], foreignColumns: [credential.organizationId, credential.id], name: "project_import_owner_fk" }).onDelete("restrict"),
+    check("project_import_target_check", sql`${table.providerImport} IS NULL OR (${table.importCredentialId} IS NOT NULL AND ${table.providerImport}->>'identity' IS NOT NULL AND ${table.awsRelease} IS NULL AND ${table.cloudflareRelease} IS NULL AND ${table.serverId} IS NULL AND ${table.workspaceId} IS NULL AND ${table.clusterId} IS NULL AND ${table.activeDeploymentId} IS NULL AND NOT ${table.autoDeploy})`),
     check("project_cloudflare_target_check", sql`${table.cloudflareRelease} IS NULL OR (${table.cloudflareCredentialId} IS NOT NULL AND ${table.awsRelease} IS NULL AND ${table.serverId} IS NULL AND ${table.workspaceId} IS NULL AND ${table.clusterId} IS NULL)`),
     check("project_aws_target_check", sql`${table.awsRelease} IS NULL OR (${table.awsCredentialId} IS NOT NULL AND ${table.serverId} IS NULL AND ${table.workspaceId} IS NULL AND ${table.clusterId} IS NULL)`),
     check("project_workspace_target_check", sql`${table.workspaceId} IS NULL OR (${table.serverId} IS NOT NULL AND ${table.clusterId} IS NULL)`),

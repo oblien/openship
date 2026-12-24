@@ -108,7 +108,7 @@ describeDockerE2E.sequential("application scaling through the complete deploymen
     await requireDocker();
     try {
       await lab.start();
-      org = await seedOrg();
+      org = await seedOrg({ ownsHost: true });
       source = await mkdtemp(join(tmpdir(), "openship-scaling-source-"));
       const hosts: ClusterRuntimePlan["hosts"] = [];
       for (const [index, node] of lab.nodes.entries()) {
@@ -331,7 +331,8 @@ describeDockerE2E.sequential("application scaling through the complete deploymen
       const pat = mintPatToken();
       await repos.personalAccessToken.create({
         userId: org.userId,
-        organizationId: org.organizationId,
+        // The build reads the host fixture folder. The client still selects the workspace.
+        organizationId: null,
         name: "Scaling E2E",
         tokenPrefix: pat.tokenPrefix,
         tokenHash: pat.tokenHash,

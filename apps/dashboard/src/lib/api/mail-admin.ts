@@ -244,15 +244,15 @@ export const mailAdminApi = {
       ),
     /** Dry-run auto-configure: preview what a connected provider would write for
      *  this mail domain (MX/SPF/DKIM/DMARC), before touching anything. */
-    dnsPlan: (serverId: string, domain: string) =>
+    dnsPlan: (serverId: string, domain: string, credentialId: string) =>
       api.get<{ data: DnsPlanResult }>(
-        endpoints.mail.admin.domainDnsPlan(serverId, domain),
+        endpoints.mail.admin.domainDnsPlan(serverId, domain), { params: { credentialId } },
       ),
     /** Write this mail domain's records through the connected provider, on
      *  press. On full success the manual "publish DNS" banner is cleared. */
-    dnsApply: (serverId: string, domain: string) =>
+    dnsApply: (serverId: string, domain: string, planId: string) =>
       api.post<{ data: DnsProvisionResult }>(
-        endpoints.mail.admin.domainDnsApply(serverId, domain),
+        endpoints.mail.admin.domainDnsApply(serverId, domain), { planId },
       ),
     /** List every additional-domain that still needs DNS published. */
     pendingDns: (serverId: string) =>

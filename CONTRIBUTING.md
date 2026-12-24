@@ -88,8 +88,15 @@ A focused, verified, well-explained PR — AI-assisted or not — is exactly wha
 git clone https://github.com/oblien/openship.git
 cd openship
 bun install --frozen-lockfile
-cp apps/api/.env.example apps/api/.env
-cp apps/dashboard/.env.example apps/dashboard/.env
+cp -n apps/api/.env.example apps/api/.env
+cp -n apps/dashboard/.env.example apps/dashboard/.env
+```
+
+For a new local database, run `openssl rand -hex 32` and set `BETTER_AUTH_SECRET`
+in `apps/api/.env` to the result. Keep the same key across restarts. If you have
+data from an earlier development setup, read the [upgrade guidance](docs/installation.md#installation-secrets) first.
+
+```bash
 bun dev
 ```
 
@@ -112,7 +119,8 @@ bun dev              # All workspace dev tasks
 ```
 
 The root `.env.example` is for the Docker Compose stack. To run that stack instead, copy it
-to `.env` and run `docker compose up -d --build`. Compose starts PostgreSQL, Redis, the API,
+to `.env`, set separate random values for `BETTER_AUTH_SECRET` and `INTERNAL_TOKEN`,
+and run `docker compose up -d --build`. Compose starts PostgreSQL, Redis, the API,
 the dashboard, and the web app; its web app is exposed at `http://localhost:3000`.
 
 ## Project Structure

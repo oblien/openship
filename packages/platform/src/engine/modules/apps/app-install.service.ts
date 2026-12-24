@@ -456,11 +456,11 @@ export async function installApp(
     throw new AppError("This app supports self-hosted servers only. Choose a connected self-hosted server.", 400, "APP_CLOUD_UNSUPPORTED");
   const useGpu = resolveAppGpuMode(template, input.useGpu, cloudTarget);
   const placement = env.CLOUD_MODE && !customerTarget
-    ? await resolveCloudProjectServer(ctx.organizationId, input.serverId)
+    ? await resolveCloudProjectServer(ctx.organizationId, input.serverId, ctx)
     : localPlacement;
   if (placement?.workspace) {
     workspaceId = placement.workspace.id;
-    input = { ...input, serverId: placement.server!.id };
+    input = { ...input, serverId: placement.server.id };
   }
 
   // Plan gate, before anything is written. Every catalog app becomes a

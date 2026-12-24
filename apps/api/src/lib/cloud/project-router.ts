@@ -5,10 +5,12 @@ export { resolveProjectAuthority, type ProjectSource } from "@repo/platform/engi
  * selector lives in a body/query. Resource routes use the secure router's
  * shared gateway, so new project/server actions cannot omit forwarding. */
 import type { Context, Next } from "hono";
-import { CLOUD_UNREACHABLE_CODE, type Capability } from "@repo/core";
+import { CLOUD_UNREACHABLE_CODE, hasOrganizationRole, type Capability } from "@repo/core";
 import { authorization } from "@repo/platform/engine/lib/authorization";
 import { env } from "@repo/platform/engine/config/index";
 import { getRequestContext } from "../request-context";
+import { linkedCloudIdentity } from "@repo/platform/engine/lib/cloud/server-link";
+import { confirmCloudResource, type CloudResourceRef } from "@repo/platform/engine/lib/cloud/resource-authority";
 import { cloudFetchAsOrgOwner } from "@repo/platform/engine/lib/cloud/transport";
 import { cloudRequestReferences } from "@repo/platform/engine/lib/cloud/server-reference";
 
@@ -40,9 +42,22 @@ export async function resolveProjectSource(
 export async function proxyToSaaS(
   c: Context,
   organizationId: string,
+  resource: CloudResourceRef,
   opts?: { path?: string; body?: string },
 ): Promise<Response> {
-  assertCloudProxyScope(getRequestContext(c));
+  const ctx = getRequestContext(c);
+  assertCloudProxyScope(ctx);
+  // A local membership is not proof that an unknown object is in the
+  // linked tenant. Check before forwarding a delegated request, and bind
+  // both calls to the same account for the duration of the handoff.
+  const identity = hasOrganizationRole(ctx, "owner") ? undefined : await linkedCloudIdentity(organizationId);
+  if (identity) {
+    const access = await confirmCloudResource(organizationId, resource, identity, c.req.raw?.signal);
+    if (access === "unavailable")
+      return c.json({ error: "Openship Cloud is unreachable", code: CLOUD_UNREACHABLE_CODE }, 503);
+    if (access === "denied")
+      return c.json({ error: "Resource not found", code: "NOT_FOUND" }, 404);
+  }
   const url = new URL(c.req.url);
   const target = new URL(opts?.path ?? `${url.pathname}${url.search}`, url.origin);
   const refs = await cloudRequestReferences(organizationId, Object.fromEntries(target.searchParams));
@@ -73,7 +88,7 @@ export async function proxyToSaaS(
   // not X-Organization-Id, cookies, or host.
   if (contentType) init.headers = { "Content-Type": contentType };
 
-  const res = await cloudFetchAsOrgOwner(organizationId, path, init);
+  const res = await cloudFetchAsOrgOwner(organizationId, path, init, identity);
   if (!res) {
     return c.json(
       { error: "Openship Cloud is unreachable", code: CLOUD_UNREACHABLE_CODE },
@@ -105,7 +120,7 @@ export async function maybeProxyCloudProject(
   opts?: { body?: string },
 ): Promise<Response | null> {
   const source = await resolveProjectSource(c, projectId, organizationId);
-  if (source === "cloud") return proxyToSaaS(c, organizationId, opts);
+  if (source === "cloud") return proxyToSaaS(c, organizationId, { resourceType: "project", resourceId: projectId }, opts);
   return null;
 }
 
@@ -124,6 +139,6 @@ export async function cloudProjectProxyByQuery(c: Context, next: Next, capabilit
   c.set("ctx", { ...context, hono: c });
   const organizationId = context.organizationId;
   const source = await resolveProjectSource(c, projectId, organizationId);
-  if (source === "cloud") return proxyToSaaS(c, organizationId);
+  if (source === "cloud") return proxyToSaaS(c, organizationId, { resourceType: "project", resourceId: projectId });
   return next();
 }

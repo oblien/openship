@@ -18,6 +18,7 @@ import { cpSync, existsSync, mkdirSync, rmSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { jsoncParserPlugin } from "../../../packages/platform/node-bundle.mjs";
 import { stageActionRunnerAssets } from "../../../packages/actions-runner/assets.mjs";
 
 const CLI_DIR = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -39,6 +40,7 @@ const result = await Bun.build({
   // so a bundled build hangs at the SSH handshake / Docker socket-forward
   // (works under `bun dev` only because that loads them unbundled). cpu-features
   // is ssh2's optional native dep — external + optional, ssh2 falls back.
+  plugins: [jsoncParserPlugin],
   external: ["cpu-features", "ssh2", "dockerode"],
 });
 if (!result.success) {

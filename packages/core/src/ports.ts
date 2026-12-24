@@ -31,8 +31,23 @@ const LOOPBACK = "127.0.0.1";
 const SCAN_SPAN = 20;
 const MAX_PORT = 65535;
 
+/**
+ * An integer TCP port we can bind or remember.
+ *
+ * Port 0 is not one of those: `node:net` reads it as "any port" and the probe
+ * succeeds, which used to persist 0 as the install's port. Values below 1 or
+ * past 65535 throw `ERR_SOCKET_BAD_PORT` inside that same probe. Both are
+ * skipped before any socket is opened.
+ */
+function usablePort(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= MAX_PORT
+    ? value
+    : undefined;
+}
+
 /** True if a specific TCP port is bindable right now on `host` (default loopback). */
 export function isPortFree(port: number, host: string = LOOPBACK): Promise<boolean> {
+  if (usablePort(port) === undefined) return Promise.resolve(false);
   return new Promise((resolve) => {
     const srv = createServer();
     srv.once("error", () => { /* diagnostics-ignore: Port bind failure is the result of an availability probe, not an operation failure. */ return resolve(false); });
@@ -56,6 +71,7 @@ export async function waitPortFree(
   port: number,
   opts: { timeoutMs?: number; intervalMs?: number; host?: string } = {},
 ): Promise<boolean> {
+  if (usablePort(port) === undefined) return false;
   const timeoutMs = opts.timeoutMs ?? 6000;
   const intervalMs = opts.intervalMs ?? 250;
   const host = opts.host ?? LOOPBACK;
@@ -95,12 +111,23 @@ export async function findPortNear(
   const host = opts.host ?? LOOPBACK;
   const span = opts.span ?? SCAN_SPAN;
   const skip = opts.skip ?? (() => false);
-  for (let port = from; port <= Math.min(from + span, MAX_PORT); port++) {
-    if (!skip(port) && (await isPortFree(port, host))) return port;
+  const start = usablePort(from);
+  // `from` past 65535 (the neighbour of a busy upper bound) never opens a
+  // socket. The scan stops at 65535, then the OS assigns a free port.
+  if (start !== undefined) {
+    for (let port = start; port <= Math.min(start + span, MAX_PORT); port++) {
+      if (!skip(port) && (await isPortFree(port, host))) return port;
+    }
   }
-  let port = await getFreePort(host);
-  for (let tries = 0; tries < 10 && skip(port); tries++) port = await getFreePort(host);
-  return port;
+  return freePortExcluding(host, skip);
+}
+
+async function freePortExcluding(host: string, skip: (port: number) => boolean): Promise<number> {
+  for (let tries = 0; tries < 10; tries++) {
+    const port = await getFreePort(host);
+    if (!skip(port)) return port;
+  }
+  throw new Error("Could not allocate a distinct free port");
 }
 
 export interface StoredPorts {
@@ -157,9 +184,13 @@ export interface PortPrefs {
  * Resolve the API + dashboard ports, moving off any that are occupied.
  *
  * Preference order per port: explicit → the install's current config → last-used
- * → `defaults` → (none: any free port). A preference that's free, or held by an
- * install we're about to replace, is kept so the origin stays stable; otherwise
- * the nearest free neighbour is taken. The two ports are always distinct.
+ * → `defaults` → (none: any free port). Each step counts only as an integer from
+ * 1 through 65535, the same rule Compose uses before it asks. Port 0 and anything
+ * else unusable is skipped, so it is never probed or returned for the caller to
+ * persist. A usable preference that's free, or held by an install we're about to
+ * replace, is kept so the origin stays stable; otherwise the nearest free
+ * neighbour is taken. Reclaim applies only when no usable explicit value outranks
+ * that remembered port. The two ports are always distinct.
  *
  * Pure with respect to storage: pass `stored` in, persist the result yourself.
  */
@@ -168,15 +199,20 @@ export async function resolvePortPair(prefs: PortPrefs = {}): Promise<ResolvedPo
   const ours = new Set(prefs.reclaimable ?? []);
 
   const prefFor = (kind: "api" | "dashboard"): number | undefined =>
-    prefs[kind] ?? prefs.previous?.[kind] ?? prefs.stored?.[kind] ?? prefs.defaults?.[kind];
+    usablePort(prefs[kind]) ??
+    usablePort(prefs.previous?.[kind]) ??
+    usablePort(prefs.stored?.[kind]) ??
+    usablePort(prefs.defaults?.[kind]);
 
-  // A "remembered" port (the install's config or the last-used pair, not an
+  // A remembered port (the install's config or the last-used pair, not a usable
   // explicit request) is one we previously ran on, so a restart should RECLAIM it:
   // briefly wait for our own dying process to release it rather than instantly
-  // taking another port. See waitPortFree for what that costs when it's skipped.
+  // taking another port. An explicit 0, or any other unusable flag, is not a
+  // request, so the remembered port still reclaims. See waitPortFree for what
+  // that wait costs when it's skipped.
   const remembered = (kind: "api" | "dashboard", pref: number): boolean =>
-    prefs[kind] === undefined &&
-    (prefs.previous?.[kind] === pref || prefs.stored?.[kind] === pref);
+    usablePort(prefs[kind]) === undefined &&
+    (usablePort(prefs.previous?.[kind]) === pref || usablePort(prefs.stored?.[kind]) === pref);
 
   // Available FOR ITS OWN PREFERENCE: free, or held by the install we're about to
   // replace. Only applied to the preference — the scan below still demands a
@@ -188,26 +224,19 @@ export async function resolvePortPair(prefs: PortPrefs = {}): Promise<ResolvedPo
   const apiPref = prefFor("api");
   const dashPref = prefFor("dashboard");
 
+  const skipForApi = (p: number) => ours.has(p) || p === dashPref;
   let api: number;
-  if (apiPref === undefined) api = await getFreePort(host);
+  if (apiPref === undefined) api = await freePortExcluding(host, skipForApi);
   else if (await availableForPref(apiPref)) api = apiPref;
   else if (remembered("api", apiPref) && (await waitPortFree(apiPref, { host }))) api = apiPref;
   else {
-    api = await findPortNear(apiPref + 1, {
-      host,
-      skip: (p) => ours.has(p) || p === dashPref,
-    });
+    api = await findPortNear(apiPref + 1, { host, skip: skipForApi });
   }
 
   const skipForDash = (p: number) => ours.has(p) || p === api;
   let dashboard: number;
   if (dashPref === undefined) {
-    dashboard = await getFreePort(host);
-    // getFreePort can hand back the port the api just reserved (nothing is bound
-    // to it yet), and two services on one port is a launch failure.
-    for (let tries = 0; tries < 10 && dashboard === api; tries++) {
-      dashboard = await getFreePort(host);
-    }
+    dashboard = await freePortExcluding(host, skipForDash);
   } else if (dashPref !== api && (await availableForPref(dashPref))) {
     dashboard = dashPref;
   } else if (

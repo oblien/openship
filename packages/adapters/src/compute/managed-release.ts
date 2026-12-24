@@ -3,6 +3,7 @@ import type {
   GitBuildCheckout,
   AwsBuildSize,
   HostingKind,
+  WorkerPublicationProgress,
   AwsComposePlan,
 } from "@repo/core";
 
@@ -18,6 +19,9 @@ export interface ManagedBuildInstructions {
   stack?: string;
   startCommand?: string;
   entrypoint?: string;
+  wranglerEnv?: string;
+  storage?: import("@repo/core").WorkerStorageBinding[];
+  events?: import("@repo/core").WorkerEventApproval;
 }
 
 export type DomainMutation = <T>(write: () => Promise<T>) => Promise<T>;
@@ -54,6 +58,9 @@ export interface InitialSiteDomains {
 }
 
 export interface ManagedPublication {
+  /** Traffic is confirmed on this revision, but a separate setup step needs attention. */
+  setupWarning?: string;
+  versionId?: string;
   images?: Record<string, string>;
   private?: boolean;
   url: string;
@@ -78,6 +85,13 @@ export interface ManagedReleaseRequest {
   publish(
     builtArtifact: (domains?: InitialSiteDomains) => Promise<ManagedPublication>,
   ): Promise<ManagedPublication>;
+  /** Reserve domain ownership tags on first Worker upload, before any triggers run. */
+  workerChange?: import("@repo/core").WorkerChange;
+  workerDomainCount?: number;
+  workerJournal?: {
+    saved?: WorkerPublicationProgress;
+    save(progress: WorkerPublicationProgress): Promise<void>;
+  };
   previousBuildId?: string;
   /** Reattach to this deployment's accepted job. Never submit another build. */
   recovering?: boolean;

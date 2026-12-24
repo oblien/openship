@@ -23,8 +23,8 @@ export async function restoreProjectRouting(
 
 /** Restore both routing views without leaving a writer behind after a timeout. */
 export async function recoverServiceRouting(
-  reapplyProjectRoutes: () => Promise<void>,
-  applyTopologyRoutes: () => Promise<void>,
+  reapplyProjectRoutes: () => Promise<unknown>,
+  applyTopologyRoutes: () => Promise<unknown>,
   executor?: Pick<CommandExecutor, "runWithAbortSignal"> | null,
 ): Promise<void> {
   const recovery = new AbortController();

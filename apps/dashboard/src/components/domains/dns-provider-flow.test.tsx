@@ -12,6 +12,7 @@ import DnsRecordsModal from "./DnsRecordsModal";
 
 const h = vi.hoisted(() => ({
   connected: false,
+  authorize: vi.fn(),
   role: vi.fn(),
   providers: vi.fn(),
   descriptors: vi.fn(),
@@ -26,6 +27,7 @@ const h = vi.hoisted(() => ({
   deploy: vi.fn(),
   toast: vi.fn(),
 }));
+vi.mock("@/lib/authorize-connection", () => ({ authorizeConnection: h.authorize }));
 vi.mock("@/lib/api", () => ({ domainsApi: h }));
 vi.mock("@/lib/api/dns", () => ({
   dnsApi: { listProviders: h.descriptors, verifyZone: h.verifyZone },
@@ -554,6 +556,49 @@ describe("in-context DNS connection", () => {
 });
 
 describe("shared credential form secret handling", () => {
+  it.each([
+    ["read", undefined],
+    ["deploy", "workers"],
+  ] as const)(
+    "requests %s access only in the matching Cloudflare flow",
+    async (expected, service) => {
+      const provider = {
+        ...getCredentialProvider("cloudflare")!,
+        authorization: { available: true },
+      };
+      h.authorize.mockResolvedValue({
+        ...saved,
+        publicFields: {
+          authorization: "oauth",
+          workerAccess: expected,
+          accountId: "a".repeat(32),
+        },
+      });
+      const onSaved = vi.fn();
+      await act(async () =>
+        root.render(
+          <I18nProvider>
+            <CredentialForm
+              provider={provider}
+              cloudflareService={service}
+              onCancel={() => {}}
+              onSaved={onSaved}
+            />
+          </I18nProvider>,
+        ),
+      );
+      expect(host.querySelector('input[type="password"]')).toBeNull();
+      await act(async () => {
+        host
+          .querySelector("form")!
+          .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      });
+      expect(h.authorize.mock.calls[0].slice(5)).toEqual([undefined, expected]);
+      expect(onSaved).toHaveBeenCalledTimes(1);
+      expect(h.create).not.toHaveBeenCalled();
+    },
+  );
+
   it("uses the entered GitLab instance for token creation and saves it with the credential", async () => {
     await act(async () =>
       root.render(

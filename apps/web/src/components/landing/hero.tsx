@@ -3,23 +3,23 @@ import { getLocale } from "next-intl/server";
 import { getCopy } from "@/i18n/copy-server";
 import { Link } from "@/i18n/Link";
 import { SELF_HOST_CTA_HREF } from "@/lib/self-host-link";
-import { ArrowRight } from "lucide-react";
+import { Icon } from "@repo/ui/icons";
 import { cloudPlanHref } from "@/lib/cloud-links";
 import { cloudFrom, getCloudPricing } from "@/lib/pricing";
 
 const STACKS = [
-  { name: "Next.js", icon: "https://cdn.simpleicons.org/nextdotjs/000000" },
-  { name: "Node", icon: "https://cdn.simpleicons.org/nodedotjs/5FA04E" },
-  { name: "Python", icon: "https://cdn.simpleicons.org/python/3776AB" },
-  { name: "Go", icon: "https://cdn.simpleicons.org/go/00ADD8" },
-  { name: "Rust", icon: "https://cdn.simpleicons.org/rust/000000" },
-  { name: "Docker", icon: "https://cdn.simpleicons.org/docker/2496ED" },
-  { name: "Postgres", icon: "https://cdn.simpleicons.org/postgresql/4169E1" },
-  { name: "Redis", icon: "https://cdn.simpleicons.org/redis/FF4438" },
-  { name: "Ruby on Rails", icon: "https://cdn.simpleicons.org/rubyonrails/D30001" },
-  { name: "Laravel", icon: "https://cdn.simpleicons.org/laravel/FF2D20" },
-  { name: "Django", icon: "https://cdn.simpleicons.org/django/092E20" },
-  { name: "Bun", icon: "https://cdn.simpleicons.org/bun/000000" },
+  { name: "Next.js", icon: "/app-logos/nextdotjs.svg" },
+  { name: "Node.js", icon: "/app-logos/nodejs.svg" },
+  { name: "Docker", icon: "/app-logos/docker.svg" },
+  { name: "Python", icon: "/app-logos/python.svg" },
+  { name: "Go", icon: "/app-logos/go.svg" },
+  { name: "Rust", icon: "/app-logos/rust.svg" },
+  { name: "Postgres", icon: "/app-logos/postgresql.svg" },
+  { name: "Redis", icon: "/app-logos/redis.png" },
+  { name: "Ruby on Rails", icon: "/app-logos/rubyonrails.svg" },
+  { name: "Laravel", icon: "/app-logos/laravel.svg" },
+  { name: "Django", icon: "/app-logos/django.svg" },
+  { name: "Bun", icon: "/app-logos/bun.svg" },
 ];
 
 export async function Hero() {
@@ -54,29 +54,29 @@ export async function Hero() {
               })}
             </strong>
           )}
-          <ArrowRight className="size-4" aria-hidden="true" />
+          <Icon name="arrow-right" className="size-4" aria-hidden="true" />
         </Link>
 
         {/* Headline */}
-        <h1 className="hero-title animate-fade-in-up animate-delay-100">
+        <h1 className="hero-title">
           <span className="block text-[clamp(2.5rem,5.5vw,4.25rem)] font-medium leading-[1.08] tracking-[-0.02em] th-text-heading">
             {copy("Deploy anything.")}
-          </span>
+          </span>{" "}
           <span className="hero-headline-second block text-[clamp(2.5rem,5.5vw,4.25rem)] font-light italic leading-[1.08] tracking-[-0.015em]">
             {copy("Own everything.")}
           </span>
         </h1>
 
-        <p className="hero-description animate-fade-in-up animate-delay-200 mx-auto mt-6 max-w-[520px] text-[16px] leading-[1.65] th-text-body">
+        <p className="hero-description mx-auto mt-6 max-w-[600px] text-[16px] leading-[1.65] th-text-body">
           {copy(
-            "Run your apps, databases, and workflows from one place. Start on OpenShip Cloud or connect your own servers.",
+            "Deploy Next.js apps, Node.js services and Docker containers from one dashboard. Use your own servers or connect AWS, Google Cloud, Azure or Cloudflare.",
           )}
         </p>
 
         <div className="hero-actions animate-fade-in-up animate-delay-300">
           <a href={cloudHref} className="th-btn rounded-full px-7 py-3 text-[15px]">
             {copy("Start on Cloud ")}
-            <ArrowRight className="size-4" aria-hidden="true" />
+            <Icon name="arrow-right" className="size-4" aria-hidden="true" />
           </a>
           <Link
             href={SELF_HOST_CTA_HREF}
@@ -109,6 +109,8 @@ export async function Hero() {
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
                       src={s.icon}
+                      width={26}
+                      height={26}
                       alt=""
                       className="h-[26px] w-[26px] object-contain"
                       loading="lazy"

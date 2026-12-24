@@ -1,0 +1,33 @@
+---
+title: "Quanto tempo leva uma migração para a nuvem?"
+description: "Um banco de 80 GiB e uma janela de manutenção de 45 minutos."
+date: "2026-12-16"
+category: "Migrations"
+imageAlt: "Migração da Railway com serviço web, PostgreSQL e Redis"
+author: "OpenShip Team"
+---
+
+Para uma loja, conte o tempo entre a última gravação na origem e o sucesso de uma compra de teste no destino.
+
+## Cronometre cada etapa
+
+No ensaio a cópia atinge 64 MiB/s. A restauração começa após a transferência. Inclua a pausa nas gravações e a verificação.
+
+```text
+80 GiB = 81,920 MiB
+81,920 MiB ÷ 64 MiB/s = 1,280 s
+
+00:00  pause writes
+00:40  start copy        +21:20
+22:00  restore           +09:00
+31:00  verify            +04:00
+35:00  reopen
+```
+
+## Quando interromper a migração
+
+Se os primeiros 8 GiB demorarem 4 minutos e 16 segundos, a taxa caiu para 32 MiB/s. A cópia leva 42 minutos e 40 segundos e o total chega a 56 minutos e 20 segundos. Se o destino ainda estiver em modo de leitura, reabra a loja de origem e remarque a migração.
+
+[Planeje a troca de DNS](/docs/cloud/dns-cutover)
+
+[O que acontece com novos pedidos na reversão?](/blog/cloud-migration-rollback)

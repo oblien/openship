@@ -1,8 +1,14 @@
 /** Editorial comparisons, reviewed against the linked first-party documentation.
  * Keep provider-specific claims here; presentation and translations are shared. */
+import { mailMonthlyCents, PRICING } from "@repo/core";
+import type { IconName } from "@repo/ui/icons";
 import type { ProductAdvantage } from "./product";
 
-export const COMPARISONS_REVIEWED_AT = "2026-11-16";
+export const FEATURED_REVIEWED_AT = "2026-12-16";
+
+export function comparisonReviewedAt(item: Comparison) {
+  return item.highlights ? FEATURED_REVIEWED_AT : "2026-11-16";
+}
 
 export const COMPARISON_GROUPS = [
   {
@@ -22,18 +28,32 @@ export const COMPARISON_GROUPS = [
   },
 ] as const;
 
+export type ComparisonPoint = {
+  label: string;
+  icon?: IconName;
+  ours: string;
+  oursValues?: Record<string, number>;
+  theirs: string;
+  figures?: { ours: string; theirs: string; cloudPlan?: "hobby"; services?: number };
+};
+
 export type Comparison = {
   slug: string;
   name: string;
   group: (typeof COMPARISON_GROUPS)[number]["id"];
   logo?: string;
   summary: string;
+  /** Detailed comparisons can keep their highlights even when rotated off the homepage. */
+  featured?: boolean;
+  highlights?: readonly ComparisonPoint[];
   /** Optional answer-first guidance: when to pick the provider, when to pick OpenShip, and what both share. */
   choose?: { provider: string; openship: string; both: string };
   strength: string;
   reason: string;
   advantages: readonly ProductAdvantage[];
   runtime: string;
+  /** What the provider hosts for free when the project is only static files. */
+  freeStatic: string;
   migration: { href: string; method: string; preparation: string };
   sources: { title: string; href: string }[];
 };
@@ -45,11 +65,12 @@ const serverMigration = {
 };
 
 /** The same rows feed the comparison page and its Markdown representation. */
-export function comparisonRows(item: Comparison) {
+export function comparisonRows(item: Comparison, freeStatic: boolean): ComparisonPoint[] {
   return [
+    ...(item.highlights ?? []),
     {
       label: "Where your apps run",
-      ours: "Managed OpenShip Cloud, or your own servers.",
+      ours: "Your servers, connected cloud accounts or OpenShip Cloud.",
       theirs:
         item.group === "cloud"
           ? "Provider-managed infrastructure."
@@ -57,9 +78,14 @@ export function comparisonRows(item: Comparison) {
     },
     {
       label: "Deployment model",
-      ours: "Git, images, native Compose, static sites and workers; connected Swarm and k3s from self-hosted or desktop controllers.",
+      ours: "Git, container images, Compose, static sites, workers and serverless functions.",
       theirs: item.runtime,
     },
+    ...(freeStatic ? [{
+      label: "Free static hosting",
+      ours: "Upload a built folder to OpenShip Cloud: one site, up to 25 MB and 1,000 files, at an HTTPS .opsh.io address. No payment card.",
+      theirs: item.freeStatic,
+    }] : []),
     {
       label: "Control plane",
       ours: "Always-on self-hosted web dashboard, managed Cloud or optional Desktop. Dashboard, CLI, API, SDK and MCP access.",
@@ -101,7 +127,29 @@ export const COMPARISONS: readonly Comparison[] = [
     name: "Vercel",
     group: "cloud",
     logo: "vercel",
-    summary: "Bring your frontend, backend and data onto infrastructure you control.",
+    featured: true,
+    summary: "Give everyone on your team deploy access without seat fees.",
+    highlights: [
+      {
+        label: "5 developers per month",
+        figures: { ours: "$0", theirs: "$100" },
+        ours: "No seat fees. You pay for hosting.",
+        theirs: "Vercel Pro includes one seat and $20 in usage. Four extra seats cost $80.",
+      },
+      {
+        label: "Postgres",
+        icon: "database",
+        ours: "Run Next.js and Postgres together on one VPS.",
+        theirs: "Connect an external database through the Vercel Marketplace.",
+      },
+      {
+        label: "Email",
+        icon: "mail",
+        ours: "Send {sends, number} emails a month for {price, number} USD with the OpenShip Mail Sending API.",
+        oursValues: { sends: PRICING.mail.plans.solo.recipients, price: mailMonthlyCents("solo", "sending") / 100 },
+        theirs: "Connect a separate email provider to send and receive mail on your domain.",
+      },
+    ],
     choose: {
       provider:
         "Choose Vercel if you want an established, fully managed frontend platform with first-class framework support, automatic preview deployments for every branch and pull request, and a global CDN with 126 points of presence in 51 countries.",
@@ -115,6 +163,7 @@ export const COMPARISONS: readonly Comparison[] = [
       "Keep the framework you like and give the rest of your stack a home: web services, workers, databases and Compose projects. OpenShip adds a choice of your own servers or managed Cloud, with domains, backups and operations in one place. Its guided Vercel import gives supported GitHub projects a starting point for that move.",
     advantages: ["control", "data", "ownership"],
     runtime: "Framework deployments, Functions and other Vercel runtime services.",
+    freeStatic: "Free Hobby plan, with monthly usage limits.",
     migration: {
       href: "/migrate/from-vercel",
       method: "Guided Vercel import",
@@ -122,7 +171,13 @@ export const COMPARISONS: readonly Comparison[] = [
         "Import supported GitHub projects and exportable settings. Re-enter unavailable secrets and review Vercel-specific APIs, storage and functions before switching domains.",
     },
     sources: [
+      { title: "Vercel Hobby plan", href: "https://vercel.com/docs/plans/hobby" },
+      { title: "Vercel Pro", href: "https://vercel.com/docs/plans/pro-plan" },
+      { title: "OpenShip Mail", href: "https://openship.io/docs/api/mail#sending-limits" },
+      { title: "Vercel domains", href: "https://vercel.com/docs/domains/working-with-domains" },
+      { title: "Postgres", href: "https://vercel.com/docs/postgres" },
       { title: "Vercel", href: "https://vercel.com/docs" },
+      { title: "Vercel pricing", href: "https://vercel.com/docs/pricing" },
       { title: "Vercel Functions", href: "https://vercel.com/docs/functions" },
       { title: "Vercel Functions limits", href: "https://vercel.com/docs/functions/limitations" },
       { title: "Vercel CDN", href: "https://vercel.com/docs/cdn" },
@@ -137,7 +192,28 @@ export const COMPARISONS: readonly Comparison[] = [
     name: "Railway",
     group: "cloud",
     logo: "railway",
-    summary: "Keep the service workflow. Gain the freedom to run it on your servers.",
+    featured: true,
+    summary: "Know the monthly cost of an always-on app.",
+    highlights: [
+      {
+        label: "Monthly compute",
+        figures: { ours: "Fixed price", theirs: "$60", cloudPlan: "hobby" },
+        ours: "OpenShip Cloud Hobby includes 1 shared vCPU and 4 GiB of RAM.",
+        theirs: "Continuous use of 1 vCPU and 4 GB RAM, before credits. Idle apps cost less.",
+      },
+      {
+        label: "Storage",
+        icon: "server",
+        ours: "Hobby includes 50 GiB of disk space.",
+        theirs: "Volume storage costs $0.15 per GB per month.",
+      },
+      {
+        label: "Backups",
+        icon: "shield-check",
+        ours: "Schedule database backups to your own S3 bucket or SFTP server.",
+        theirs: "Schedule volume backups and restore them in Railway.",
+      },
+    ],
     choose: {
       provider:
         "Choose Railway if you want an established managed cloud with per-second usage billing, one-click Postgres, MySQL, Redis and MongoDB, thousands of templates, and a temporary environment for every pull request.",
@@ -151,6 +227,7 @@ export const COMPARISONS: readonly Comparison[] = [
       "Move from a provider-bound project to a stack you can operate on your own infrastructure or managed OpenShip Cloud. Keep services, variables, domains and data operations together. Shared Cloud Space capacity and guided Railway imports make OpenShip a practical choice when infrastructure ownership is your next step.",
     advantages: ["control", "ownership", "automation"],
     runtime: "Container services built from source or deployed from images.",
+    freeStatic: "Static websites are free on every plan, with unmetered static bandwidth.",
     migration: {
       href: "/migrate/from-railway",
       method: "Guided Railway import",
@@ -158,8 +235,10 @@ export const COMPARISONS: readonly Comparison[] = [
         "Review imported services, variables and volumes. Plan a consistent data copy, pause writers when required, and test the destination before changing DNS.",
     },
     sources: [
+      { title: "Railway plans", href: "https://docs.railway.com/pricing/plans" },
       { title: "Railway", href: "https://docs.railway.com/services" },
-      { title: "Railway pricing", href: "https://docs.railway.com/pricing/plans" },
+      { title: "Railway backups", href: "https://docs.railway.com/volumes/backups" },
+      { title: "Railway pricing", href: "https://docs.railway.com/pricing" },
       { title: "Railway environments", href: "https://docs.railway.com/guides/environments" },
       { title: "Railway templates", href: "https://railway.com/templates" },
     ],
@@ -169,7 +248,28 @@ export const COMPARISONS: readonly Comparison[] = [
     name: "Coolify",
     group: "self-hosted",
     logo: "coolify",
-    summary: "Go from a deployment panel to a platform for infrastructure, data and automation.",
+    featured: true,
+    summary: "Deploy without renting or managing a server.",
+    highlights: [
+      {
+        label: "Managed hosting",
+        figures: { ours: "Compute included", theirs: "Bring a server" },
+        ours: "OpenShip Cloud runs both the dashboard and your apps.",
+        theirs: "Coolify Cloud hosts the dashboard. You supply the servers.",
+      },
+      {
+        label: "Cloud providers",
+        icon: "cloud",
+        ours: "Publish directly to AWS Lambda or Cloudflare Workers.",
+        theirs: "Connect a server over SSH and deploy containers to it.",
+      },
+      {
+        label: "Private access",
+        icon: "key",
+        ours: "Manage servers from Desktop. Apps keep running when you close it.",
+        theirs: "Run the Coolify dashboard on your own server or use Coolify Cloud.",
+      },
+    ],
     choose: {
       provider:
         "Choose Coolify if you want a long-established open-source panel with a large community, 360+ one-click services and an optional hosted control plane for servers you provide.",
@@ -183,12 +283,14 @@ export const COMPARISONS: readonly Comparison[] = [
       "OpenShip brings native Compose, connected Swarm and k3s workflows together with scheduled backups, mail, scoped AI agents and MCP. Use an always-on web dashboard for a team, optional Desktop for a private control plane, or managed Cloud when you want managed compute too. You can start by reviewing the Docker workloads already on your server.",
     advantages: ["orchestration", "control", "mail"],
     runtime: "Git, Dockerfiles, container images and Docker Compose.",
+    freeStatic: "No free hosted option. Static sites run on a server you provide.",
     migration: {
       ...serverMigration,
       preparation:
         "Discover the source Docker server, then review services, volumes and domains. This is a server import, not a Coolify API sync. Plan proxy ownership before moving traffic.",
     },
     sources: [
+      { title: "Coolify Cloud", href: "https://coolify.io/pricing" },
       { title: "Coolify", href: "https://coolify.io/docs/core/what-is-coolify" },
       {
         title: "Build servers",
@@ -207,8 +309,28 @@ export const COMPARISONS: readonly Comparison[] = [
     name: "Dokploy",
     group: "self-hosted",
     logo: "dokploy",
-    summary:
-      "Keep Compose and Swarm. Add Kubernetes, integrated mail and a choice of control plane.",
+    featured: true,
+    summary: "Deploy your Compose file to AWS without managing EC2.",
+    highlights: [
+      {
+        label: "Compose on AWS",
+        figures: { ours: "AWS Fargate", theirs: "Docker server" },
+        ours: "Review the monthly estimate, then launch services and jobs on Fargate.",
+        theirs: "Connect an EC2 server and run Docker Compose on it.",
+      },
+      {
+        label: "Clusters",
+        icon: "network",
+        ours: "Manage Swarm and k3s clusters from Desktop or self-hosted OpenShip.",
+        theirs: "Dokploy clusters use Docker Swarm.",
+      },
+      {
+        label: "AI agents",
+        icon: "bot",
+        ours: "Connect your agent to OpenShip’s built-in MCP server.",
+        theirs: "Run the separate @dokploy/mcp package.",
+      },
+    ],
     choose: {
       provider:
         "Choose Dokploy if you want a popular self-hosted panel with a large community, Docker Swarm multi-node clusters, 700+ templates, scheduled backups to S3-compatible storage, and a Dokploy Cloud plan that can include the server.",
@@ -222,6 +344,7 @@ export const COMPARISONS: readonly Comparison[] = [
       "OpenShip combines Docker and Compose deployments with connected Swarm, k3s clusters, scheduled backups and built-in mail administration. Run a self-hosted web dashboard, choose optional Desktop to keep the control plane private, or use managed Cloud. CLI, API, SDK and MCP share the same platform permissions, so automation grows with your operations.",
     advantages: ["orchestration", "mail", "automation"],
     runtime: "Applications, databases, Docker Compose and Docker Stack.",
+    freeStatic: "No free hosted plan listed. Dokploy Cloud starts at $19.99 per month, or use your own server.",
     migration: {
       ...serverMigration,
       preparation:
@@ -229,6 +352,7 @@ export const COMPARISONS: readonly Comparison[] = [
     },
     sources: [
       { title: "Dokploy", href: "https://docs.dokploy.com/docs/core" },
+      { title: "Remote servers", href: "https://docs.dokploy.com/docs/core/remote-servers" },
       {
         title: "Build servers",
         href: "https://docs.dokploy.com/docs/core/remote-servers/build-server",
@@ -244,7 +368,27 @@ export const COMPARISONS: readonly Comparison[] = [
     name: "Dokku",
     group: "self-hosted",
     logo: "dokku",
-    summary: "Give your Git-push workflow a complete operations workspace.",
+    summary: "Get a web dashboard with every self-hosted install.",
+    highlights: [
+      {
+        label: "Web dashboard",
+        figures: { ours: "$0", theirs: "$849" },
+        ours: "Included with the open-source edition on your own servers.",
+        theirs: "Dokku Pro lifetime license for one production server. The CLI is free.",
+      },
+      {
+        label: "Team workflow",
+        icon: "users",
+        ours: "Review logs and roll back releases from the dashboard or CLI.",
+        theirs: "Push to a Git remote and manage apps with Dokku commands.",
+      },
+      {
+        label: "Databases",
+        icon: "database",
+        ours: "Deploy Postgres with your app and see both in the project topology.",
+        theirs: "Install the Postgres plugin, create a database and link it to the app.",
+      },
+    ],
     choose: {
       provider:
         "Choose Dokku if you want a long-established, minimal Git-push PaaS with a large community, buildpacks, Dockerfile builds and a plugin ecosystem for backing services, operated from the command line.",
@@ -258,6 +402,7 @@ export const COMPARISONS: readonly Comparison[] = [
       "Keep command-line control while making deployments, service configuration, data recovery and team access visible in a dashboard. OpenShip adds native Compose, a project topology view and scoped API and MCP access. Your team can operate the same resources without turning every maintenance task into a collection of shell commands.",
     advantages: ["automation", "data", "control"],
     runtime: "Git-push deployments, buildpacks, Dockerfiles and plugins.",
+    freeStatic: "No free hosted option. Static sites run on a server you provide.",
     migration: {
       href: "/docs/guides/migrate-from-coolify-dokploy-dokku",
       method: "Review a Docker server import",
@@ -265,6 +410,7 @@ export const COMPARISONS: readonly Comparison[] = [
         "Inventory Dokku apps, plugin-managed databases and mounted storage. Review each service and data export separately, and avoid having two platforms manage the same live container.",
     },
     sources: [
+      { title: "Dokku Pro", href: "https://pro.dokku.com/" },
       { title: "Dokku", href: "https://dokku.com/docs/deployment/application-deployment/" },
       { title: "Dokku on GitHub", href: "https://github.com/dokku/dokku" },
     ],
@@ -288,6 +434,7 @@ export const COMPARISONS: readonly Comparison[] = [
       "Bring application code, Compose services, domains and data operations into one project. OpenShip connects that workflow to a web dashboard, CLI, SDK and MCP, with dedicated k3s and connected-Swarm paths on your infrastructure. Choose a self-hosted controller or managed Cloud as your needs change.",
     advantages: ["orchestration", "automation", "data"],
     runtime: "Container applications and one-click app definitions.",
+    freeStatic: "No free hosted option. Static sites run on a server you provide.",
     migration: {
       ...manualMigration,
       preparation:
@@ -318,12 +465,14 @@ export const COMPARISONS: readonly Comparison[] = [
       "OpenShip puts web apps, workers, static sites and data services in a shared project workflow. Use managed Cloud now, or deploy on servers you control with the same platform. Native Compose, external backup destinations and migration tools give you practical control over the stack and its recovery.",
     advantages: ["control", "data", "ownership"],
     runtime: "Web services, workers, cron jobs, static sites and managed databases.",
+    freeStatic: "Static sites are free to deploy from Git, within monthly bandwidth and build limits.",
     migration: {
       ...manualMigration,
       preparation:
         "Map each Render service to its runtime and start command. Export databases, copy persistent files and translate Blueprint settings; a render.yaml file is not an OpenShip Compose file.",
     },
     sources: [
+      { title: "Render free static sites", href: "https://render.com/docs/free" },
       { title: "Render", href: "https://render.com/docs/service-types" },
       { title: "Render pricing", href: "https://render.com/pricing" },
       { title: "Render regions", href: "https://render.com/docs/regions" },
@@ -352,12 +501,14 @@ export const COMPARISONS: readonly Comparison[] = [
       "Choose OpenShip when you want a project-level workflow for containers, Compose, domains and backups across your own servers or managed Cloud. The platform exposes the same operations through its dashboard, CLI, API and MCP. For your own multi-node infrastructure, self-hosted and desktop controllers also support k3s and connected Swarm.",
     advantages: ["control", "automation", "orchestration"],
     runtime: "Fly Machines configured through Fly Launch or the Machines API.",
+    freeStatic: "Free plan with $5 of usage a month once you add a payment card.",
     migration: {
       ...manualMigration,
       preparation:
         "Translate fly.toml settings, secrets and process groups. Plan volume and database exports, and replace Fly-specific networking. Re-test regional latency; this is not a Machines API import.",
     },
     sources: [
+      { title: "Fly.io Free plan", href: "https://fly.io/docs/about/free-trial/" },
       { title: "Fly Machines", href: "https://docs.fly.io/machines/overview" },
       { title: "Fly.io regions", href: "https://docs.fly.io/reference/regions" },
       { title: "Fly Managed Postgres", href: "https://docs.fly.io/mpg" },
@@ -368,7 +519,28 @@ export const COMPARISONS: readonly Comparison[] = [
     name: "Heroku",
     group: "cloud",
     logo: "heroku",
-    summary: "Bring your processes and data together, with ownership built in.",
+    featured: true,
+    summary: "Run your web app, API and worker on one Cloud plan.",
+    highlights: [
+      {
+        label: "Monthly compute",
+        figures: { ours: "Fixed price", theirs: "$21", cloudPlan: "hobby", services: 4 },
+        ours: "All three share 1 vCPU and 4 GiB of RAM on Cloud Hobby.",
+        theirs: "Three Basic dynos running all month at $7 each.",
+      },
+      {
+        label: "Postgres",
+        icon: "database",
+        ours: "Use the fourth service slot for Postgres within the same plan.",
+        theirs: "Managed Heroku Postgres starts at $5 a month.",
+      },
+      {
+        label: "File uploads",
+        icon: "cloud",
+        ours: "Keep uploads on a persistent volume within the included 50 GiB.",
+        theirs: "Dynos lose local files on restart. Store uploads separately.",
+      },
+    ],
     choose: {
       provider:
         "Choose Heroku if you want a long-established managed platform from Salesforce, with dynos, Heroku Postgres, an established add-on ecosystem, pipelines, and review apps for every GitHub pull request.",
@@ -382,6 +554,7 @@ export const COMPARISONS: readonly Comparison[] = [
       "Run web apps, workers and backing services as a portable project on your servers or managed Cloud. OpenShip combines deployments, service backups, domains and mail administration under an Apache 2.0 codebase. Move each process and data service deliberately, then keep operating them through one platform.",
     advantages: ["ownership", "data", "mail"],
     runtime: "Web, worker and one-off dynos, with backing services and add-ons.",
+    freeStatic: "No free plan listed. Eco dynos cost $5 per month.",
     migration: {
       ...manualMigration,
       preparation:
@@ -389,8 +562,17 @@ export const COMPARISONS: readonly Comparison[] = [
     },
     sources: [
       { title: "Heroku dynos", href: "https://devcenter.heroku.com/articles/dynos" },
-      { title: "Heroku pricing", href: "https://www.heroku.com/pricing" },
-      { title: "Heroku review apps", href: "https://devcenter.heroku.com/articles/github-integration-review-apps" },
+      { title: "Heroku pricing", href: "https://www.heroku.com/pricing/" },
+      { title: "Heroku dyno sizes", href: "https://devcenter.heroku.com/articles/dyno-sizes" },
+      {
+        title: "Heroku storage",
+        href: "https://devcenter.heroku.com/articles/dyno-isolation#ephemeral-filesystem",
+      },
+      { title: "OpenShip Cloud", href: "https://openship.io/pricing" },
+      {
+        title: "Heroku review apps",
+        href: "https://devcenter.heroku.com/articles/github-integration-review-apps",
+      },
     ],
   },
   {
@@ -398,7 +580,28 @@ export const COMPARISONS: readonly Comparison[] = [
     name: "Netlify",
     group: "cloud",
     logo: "netlify",
-    summary: "Give your site and its supporting services the same home.",
+    featured: true,
+    summary: "Publish as often as you like without buying deploy credits.",
+    highlights: [
+      {
+        label: "100 production releases",
+        figures: { ours: "$0", theirs: "1,500 credits" },
+        ours: "No per-deploy charge on your server. You cover hosting.",
+        theirs: "15 credits per successful release on credit plans. Previews are free.",
+      },
+      {
+        label: "Traffic",
+        icon: "globe",
+        ours: "Use the bandwidth in your server plan.",
+        theirs: "20 credits per GB of outbound traffic on credit plans.",
+      },
+      {
+        label: "Backend",
+        icon: "server",
+        ours: "Deploy an API, database and persistent worker alongside your site.",
+        theirs: "Deploy serverless functions with your site.",
+      },
+    ],
     choose: {
       provider:
         "Choose Netlify if you want an established, fully managed platform for sites and frontends, with a global CDN, automatic deploy previews, built-in forms and functions, and a free plan.",
@@ -412,15 +615,28 @@ export const COMPARISONS: readonly Comparison[] = [
       "Serve a static site directly at the edge, or deploy a full application alongside workers and databases. OpenShip adds native Compose, integrated mail administration and a choice of managed Cloud or your own infrastructure. Your frontend can grow into a broader stack without requiring a separate deployment panel for each part.",
     advantages: ["edge", "control", "mail"],
     runtime: "Web deployments, functions and Netlify platform services.",
+    freeStatic: "Free plan with 300 credits a month. You can also drag and drop a folder to publish.",
     migration: {
       ...manualMigration,
       preparation:
         "Bring the repository and environment variables. Review netlify.toml, redirects, functions, forms and stored data; platform-specific behavior needs an explicit replacement or external service.",
     },
     sources: [
+      {
+        title: "Netlify plans",
+        href: "https://docs.netlify.com/manage/accounts-and-billing/billing/billing-for-credit-based-plans/credit-based-pricing-plans/",
+      },
+      {
+        title: "Netlify credits",
+        href: "https://docs.netlify.com/manage/billing/billing-for-credit-based-plans/how-credits-work/",
+      },
+      { title: "Netlify Forms", href: "https://docs.netlify.com/manage/forms/notifications/" },
       { title: "Netlify Functions", href: "https://docs.netlify.com/build/functions/overview/" },
       { title: "Netlify pricing", href: "https://www.netlify.com/pricing/" },
-      { title: "Netlify deploy previews", href: "https://docs.netlify.com/site-deploys/deploy-previews/" },
+      {
+        title: "Netlify deploy previews",
+        href: "https://docs.netlify.com/site-deploys/deploy-previews/",
+      },
     ],
   },
   {
@@ -442,6 +658,7 @@ export const COMPARISONS: readonly Comparison[] = [
       "Use a DigitalOcean Droplet, another connected server or managed OpenShip Cloud as your destination. OpenShip brings Git deployments, Compose, domains, service backups and automation to that infrastructure. You can keep an external managed database while taking control of where the application runs.",
     advantages: ["control", "builds", "ownership"],
     runtime: "Git or image deployments configured as App Platform components.",
+    freeStatic: "Up to three static-only apps free, with 1 GiB of outbound data each.",
     migration: {
       ...manualMigration,
       preparation:
@@ -476,6 +693,7 @@ export const COMPARISONS: readonly Comparison[] = [
       "Keep the infrastructure you already pay for and bring deployments, HTTPS, monitoring, backups and mail into one platform. Manage targets over SSH from an always-on web dashboard or optional Desktop. Build on a supported controller path to keep compilation off production, and reuse warm caches when deploying again.",
     advantages: ["builds", "edge", "data"],
     runtime: "Your choice of processes, containers, Compose and deployment scripts.",
+    freeStatic: "No separate charge. You pay for the server and set up the web server and HTTPS.",
     migration: {
       href: "/docs/guides/server-to-server-migration",
       method: "Review a Docker server import",
@@ -490,6 +708,8 @@ export const COMPARISONS: readonly Comparison[] = [
     ],
   },
 ];
+
+export const FEATURED_COMPARISONS = COMPARISONS.filter((item) => item.featured);
 
 export function getComparison(slug: string) {
   return COMPARISONS.find((comparison) => comparison.slug === slug);

@@ -1,0 +1,35 @@
+---
+title: "Docker yeniden dağıtıldığında yüklemeler neden kayboluyor?"
+description: "Kalıcı yolu iki kapsayıcıyla sınayın."
+date: "2026-12-16"
+category: "Docker"
+imageAlt: "Konteyner değişince yalnızca /data dosyası kaldı"
+author: "OpenShip Team"
+---
+
+`/data` birimi başka bir dizine yazılan dosyaları korumaz.
+
+## Deneyin
+
+Aynı geliştirme terminalinde çalıştırın. Test kendi birimini oluşturur ve sonunda kaldırır.
+
+```sh
+vol=$(docker volume create) &&
+docker run --rm -v "$vol:/data" alpine:3.21 sh -c '
+  echo saved > /data/photo
+  echo transient > /tmp/photo
+' &&
+docker run --rm -v "$vol:/data:ro" alpine:3.21 sh -c '
+  cat /data/photo
+  test -f /tmp/photo || echo missing
+' &&
+docker volume rm "$vol"
+```
+
+## Neyi kontrol etmeli?
+
+Çıktıda `saved` ve `missing` beklenir. Bağlamayı değiştirmeden önce mevcut dosyaları yedekleyin.
+
+[OpenShip rehberi](/docs/guides/persistent-storage)
+
+Kaynak · [Docker · Volumes](https://docs.docker.com/engine/storage/volumes/)

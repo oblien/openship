@@ -1761,8 +1761,11 @@ export async function renewOrgCerts(ctx: RequestContext, contextFor?: DomainBatc
         const context = contextFor ? await contextFor(d.id, "renew") : ctx;
         if (!context) continue;
         try {
-          await renewDomainSsl(context, d.id);
-          results.push({ domain: d.hostname, status: "renewed" });
+          const renewal = await renewDomainSsl(context, d.id);
+          results.push({
+            domain: d.hostname,
+            status: renewal.sslStatus === "active" ? "renewed" : "pending",
+          });
         } catch (err) {
           observeCaughtError(err, "platform/engine/modules/domains/domain.service");
           results.push({ domain: d.hostname, status: "failed", error: safeErrorMessage(err) });

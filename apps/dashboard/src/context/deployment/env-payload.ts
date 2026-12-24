@@ -46,7 +46,7 @@ export type DeploymentEnvPersistencePlan =
       ok: true;
       /** Existing projects apply this partial merge before save/deploy. */
       merge: ProjectEnvDiff | null;
-      /** Only a new project sends env through build/access. */
+      /** Initial variables and explicitly staged Worker replacements. */
       buildAccessEnvVars: Record<string, string> | undefined;
       /** Masked source rows explicitly selected for server-side import. */
       sourceEnvKeys?: string[];
@@ -89,7 +89,9 @@ export function planDeploymentEnvPersistence({
   projectId,
   envVars,
   baseline,
+  workerTransfers,
 }: {
+  workerTransfers?: ReadonlySet<string>;
   projectId?: string;
   envVars: readonly EnvironmentVariable[];
   baseline: readonly PersistedProjectEnv[] | null;
@@ -116,6 +118,40 @@ export function planDeploymentEnvPersistence({
   if (!result.ok) return result;
 
   const sourceEnvKeys = selectedSourceEnvKeys(envVars, baseline);
+  if (workerTransfers?.size) {
+    // A rename would delete the original before the transfer commits.
+    if (
+      envVars.some(
+        (row) =>
+          row.originalKey &&
+          row.originalKey !== row.key.trim() &&
+          workerTransfers.has(row.key.trim()),
+      )
+    )
+      return {
+        ok: false,
+        error: "Add a separate runtime variable for the transferred Worker secret.",
+      };
+    // Send transfer values exclusively to build/access until publication succeeds.
+    const staged = result.diff.upserts.filter((row) => workerTransfers.has(row.key));
+    const phases = Object.entries(result.diff.envPhases ?? {}).filter(
+      ([key]) => !workerTransfers.has(key),
+    );
+    const inputs = [...sourceEnvKeys, ...workerTransfers];
+    return {
+      ok: true,
+      merge: {
+        deletes: result.diff.deletes,
+        upserts: result.diff.upserts.filter((row) => !workerTransfers.has(row.key)),
+        ...(phases.length && { envPhases: Object.fromEntries(phases) }),
+      },
+      buildAccessEnvVars: staged.length
+        ? Object.fromEntries(staged.map((row) => [row.key, row.value]))
+        : undefined,
+      ...buildAccessPhases(envVars, inputs),
+      ...(sourceEnvKeys.length && { sourceEnvKeys }),
+    };
+  }
   return {
     ok: true,
     merge: result.diff,

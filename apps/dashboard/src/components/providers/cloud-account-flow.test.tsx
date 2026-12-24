@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { ComputeDestinationSummary, ProviderBillingReport, ProviderResource } from "@repo/contracts";
 import { baseDictionary } from "@/i18n";
 import { I18nProvider } from "@/components/i18n-provider";
+import { CloudflareAccountPicker } from "@/components/credentials/CloudflareAccountPicker";
 import { ProviderWorkspace } from "./ProviderWorkspace";
 import { getCredentialProvider } from "@repo/core";
 import ProviderBillingPage from "@/app/(dashboard)/billing/providers/page";
@@ -15,6 +16,8 @@ const h = vi.hoisted(() => ({
   resource: "",
   view: "",
   inventory: vi.fn(),
+  cloudflareInventory: vi.fn(),
+  update: vi.fn(),
   attached: vi.fn(),
   replace: vi.fn(),
   push: vi.fn(),
@@ -48,6 +51,8 @@ vi.mock("@/components/billing/useManagementPlanPrompt", () => ({
 vi.mock("@/lib/api/credentials", () => ({
   credentialsApi: {
     list: h.list,
+    cloudflareInventory: h.cloudflareInventory,
+    update: h.update,
     providers: async () => ({
       data: ["aws-compute", "azure-compute", "cloudflare", "digitalocean", "oblien"]
         .map(getCredentialProvider)
@@ -105,6 +110,7 @@ function button(label: string) {
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.resetAllMocks();
+  h.cloudflareInventory.mockResolvedValue({ data: { items: [] } });
   h.org = "org-1";
   h.view = "";
   h.account = accountId;
@@ -613,6 +619,57 @@ it("pins a service hint on press and dismisses it on another hint, Escape or out
   expect(open()).toHaveLength(0);
 });
 
+it("binds only the account chosen from the pending Cloudflare grant", async () => {
+  const team = { id: "a".repeat(32), name: "Test team" };
+  const other = { id: "b".repeat(32), name: "Other" };
+  h.cloudflareInventory.mockResolvedValue({ data: { items: [other, team] } });
+  const onSaved = vi.fn();
+  h.update.mockResolvedValue({ data: { id: "pending", publicFields: { accountId: team.id } } });
+  await render(<CloudflareAccountPicker credentialId="pending" onSaved={onSaved} />);
+  expect(h.cloudflareInventory).toHaveBeenCalledExactlyOnceWith("pending", { kind: "Account" });
+  expect(h.update).not.toHaveBeenCalled();
+  await act(async () => button(team.name + team.id).click());
+  expect(h.update).toHaveBeenCalledExactlyOnceWith("pending", { values: { accountId: team.id } });
+  expect(onSaved).toHaveBeenCalledWith({ id: "pending", publicFields: { accountId: team.id } });
+});
+
+it("discovers read-only Cloudflare resources independently and refreshes without deploy access", async () => {
+  h.list.mockResolvedValue({
+    data: [
+      {
+        id: "view",
+        provider: "cloudflare",
+        name: "Read account",
+        status: "active",
+        publicFields: {
+          authorization: "oauth",
+          workerAccess: "read",
+          accountId: "a".repeat(32),
+          accountName: "My team",
+        },
+      },
+    ],
+  });
+  h.cloudflareInventory.mockImplementation(async (_id, { kind }) => {
+    if (kind === "D1") throw new Error("No D1 permission");
+    return { data: { items: kind === "Worker" ? [{ id: "id", name: "my-worker" }] : [] } };
+  });
+  await render(panel("view", null, "cloudflare"));
+  expect(h.cloudflareInventory).toHaveBeenCalledTimes(11);
+  expect(host.textContent).toContain("My team");
+  expect(host.textContent).toContain("my-worker");
+  expect(host.textContent).not.toContain(baseDictionary.servers.accountInventory.noInventory);
+  expect(host.querySelector('a[href*="/compute?"]')).toBeNull();
+  expect(host.textContent).toContain(baseDictionary.deploy.workerPlan.browse);
+  await act(async () => button("D1—").click());
+  expect(host.textContent).toContain(baseDictionary.deploy.workerPlan.inventoryError);
+  expect(h.cloudflareInventory).toHaveBeenCalledTimes(11);
+  h.cloudflareInventory.mockResolvedValue({ data: { items: [{ id: "one", name: "my-db" }] } });
+  await act(async () => button(baseDictionary.deploy.workerPlan.refresh).click());
+  expect(h.cloudflareInventory).toHaveBeenCalledTimes(22);
+  expect(host.textContent).toContain("my-db");
+});
+
 it("chooses between multiple accounts and exposes only the selected credential's services", async () => {
   h.list.mockResolvedValue({
     data: [
@@ -647,6 +704,7 @@ it("chooses between multiple accounts and exposes only the selected credential's
   expect(h.attached).not.toHaveBeenCalled();
 
   await render(panel("dns-id", null, "cloudflare"));
+  expect(h.cloudflareInventory).not.toHaveBeenCalled();
   expect(host.textContent).toContain("dns@example.org");
   expect(host.textContent).toContain("dns-team");
   expect(host.querySelector("aside")?.textContent).toContain("ServicesDNS");
@@ -664,7 +722,14 @@ it("chooses between multiple accounts and exposes only the selected credential's
   expect(h.inventory).toHaveBeenCalledTimes(1);
   expect(h.attached).not.toHaveBeenCalled();
 
+  h.cloudflareInventory.mockResolvedValue({
+    data: { items: [{ id: "shop", name: "shop-worker" }] },
+  });
   await render(panel("worker-id", null, "cloudflare"));
+  expect(h.cloudflareInventory).toHaveBeenCalledWith("worker-id", { kind: "Worker" });
+  expect(h.cloudflareInventory).toHaveBeenCalledWith("worker-id", { kind: "Zone" });
+  expect(h.cloudflareInventory).toHaveBeenCalledTimes(11);
+  expect(host.textContent).toContain("shop-worker");
   expect(host.querySelector("aside")?.textContent).toContain("ServicesWorkers and static sites");
   expect(host.querySelector("aside")?.textContent).not.toContain("DNS");
   expect(h.inventory).toHaveBeenLastCalledWith({

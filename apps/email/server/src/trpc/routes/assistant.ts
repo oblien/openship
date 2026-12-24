@@ -8,6 +8,7 @@ import {
   streamAssistant,
   cancelAssistant,
 } from "../../mail/assistant";
+import { agentScopes } from "../../mail/grants";
 import { mailboxId } from "../../mail/identity";
 import { mailboxAssistantPermitted } from "../../mail/assistant-hosting";
 import { stripHtml } from "string-strip-html";
@@ -51,9 +52,9 @@ export const assistantRouter = router({
     .input(connectAiInput)
     .mutation(({ ctx, input }) => connectAssistant(ctx.session, input)),
   disconnect: assistantProcedure.mutation(({ ctx }) => disconnectAssistant(ctx.session)),
-  configure: assistantProcedure
-    .input(z.object({ enabled: z.boolean(), allowSend: z.boolean().default(false) }))
-    .mutation(({ ctx, input }) => configureAssistant(ctx.session, input.enabled, input.allowSend)),
+  configure: selectedMailboxProcedure
+    .input(z.object({ enabled: z.boolean(), scopes: agentScopes }))
+    .mutation(({ ctx, input }) => configureAssistant(ctx.session, input.enabled, input.scopes)),
   stream: selectedMailboxProcedure
     .input(z.object({ prompt: text.trim().min(1), context: context.optional() }))
     .mutation(({ ctx, input }) =>

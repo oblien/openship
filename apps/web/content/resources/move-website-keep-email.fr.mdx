@@ -1,0 +1,31 @@
+---
+title: "Déplacer un site sans interrompre les e-mails"
+description: "Suivez la cible MX avant de changer l’adresse IP."
+date: "2026-12-16"
+category: "Guide"
+imageAlt: "Exemples de boîtes dans OpenShip Mail"
+author: "OpenShip Team"
+---
+
+Un enregistrement MX inchangé peut aboutir à une autre adresse après le transfert.
+
+## Faire le test
+
+Utilisez votre domaine. Relevez les adresses de chaque serveur MX et exportez la zone DNS.
+
+```sh
+domain=example.com
+dig +short MX "$domain"
+dig +short A "$domain"
+dig +short AAAA "$domain"
+dig +short TXT "$domain"
+dig +short TXT "_dmarc.$domain"
+```
+
+## Points à vérifier
+
+Si la cible est le domaine racine, consultez le fournisseur de messagerie avant de le modifier. Conservez SPF, DKIM et DMARC. Envoyez un message externe et répondez-y.
+
+[Guide OpenShip](/docs/guides/custom-domains)
+
+Référence · [Cloudflare email records](https://developers.cloudflare.com/dns/manage-dns-records/how-to/email-records/)

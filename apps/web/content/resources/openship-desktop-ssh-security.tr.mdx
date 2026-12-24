@@ -1,0 +1,26 @@
+---
+title: "OpenShip Desktop, VPS’inize SSH ile nasıl bağlanır?"
+description: "Dizüstü bilgisayarınızdan Linux sunucusuna yapılan dağıtımı izleyin. SSH’ın hangi bağlantıyı şifrelediğini ve özel bir panele nasıl erişeceğinizi öğrenin."
+date: "2026-12-17"
+category: "Security"
+imageAlt: "OpenShip Desktop ile Linux sunucusu arasındaki SSH bağlantısı"
+author: "OpenShip Team"
+---
+
+Mağazanızı bir VPS’e dağıtmak ve günlükleri incelemek için yönetim panelini internete açmanız gerekmez.
+
+## Bilgisayarınızda neler çalışır?
+
+Desktop, paneli ve API’yi `127.0.0.1` adresinde başlatır. Veritabanını yerel olarak tutar. Pencere yalıtılmış bir ortamda çalışır. Sistem hesabınızı koruyun, diski şifreleyin ve yerel API’yi ters vekil sunucu üzerinden dışarı açmayın.
+
+## SSH nereyi korur?
+
+Doğrudan SSH bağlantısını ve aracıyla kimlik doğrulamayı seçin. Sisteminizin SSH istemcisi, aracıya yüklenmiş anahtarı kullanabilir. Özel anahtarı OpenShip’e yapıştırmanız gerekmez. İlk bağlantıdan önce sunucu anahtarının parmak izini sağlayıcının konsolundan doğrulayın. Sonraki değişikliklerin nedenini araştırın.
+
+[SSH, bilgisayar ile sunucu arasındaki bağlantıyı şifreler](https://www.rfc-editor.org/rfc/rfc4251.html). Sunucu çalıştırdığı komutları okuyabilir. Müşterilerin HTTPS istekleri ayrı bir bağlantı kullanır.
+
+## Özel paneli açın
+
+Bağlantı noktaları sekmesinde uzak `3000` numaralı portu boş bir yerel porta yönlendirin. Ölçümleri inceledikten sonra yönlendirmeyi durdurun.
+
+[Sunucu bağlama](/docs/guides/custom-servers) · [Desktop’ta yerel erişim](/docs/security/auth#desktop--zero-auth-loopback-mode)

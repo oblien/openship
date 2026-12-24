@@ -1,5 +1,7 @@
 "use client";
 
+import { hasOrganizationRole } from "@repo/core";
+
 import { cloudflareDiscoveryOnly } from "@repo/core";
 import { FormSkeleton } from "@/components/ui/Skeleton";
 import { useEffect, useId, useRef, useState } from "react";
@@ -72,7 +74,7 @@ export function DnsProviderConnectModal({
       try {
         const role = await authClient.organization.getActiveMemberRole();
         if (role.error) throw new Error(role.error.message || copy.loadFailed);
-        if (!["owner", "admin"].includes(role.data?.role ?? "")) {
+        if (!hasOrganizationRole(role.data, "admin")) {
           if (!cancelled) setErrorDenied(true);
           return;
         }
@@ -90,10 +92,16 @@ export function DnsProviderConnectModal({
         );
         setProviders(available);
         setDescriptors(dns.data);
-        const writable = held.data.filter(
+        const dnsAccounts = held.data.filter(
+          (row) =>
+            row.provider !== "cloudflare" ||
+            row.publicFields.authorization !== "oauth" ||
+            !row.publicFields.workerAccess,
+        );
+        const writable = dnsAccounts.filter(
           (row) => discoveryOnly || row.publicFields.authorization !== "oauth" || !cloudflareDiscoveryOnly(row.provider, row.publicFields),
         );
-        setCredentials(held.data);
+        setCredentials(dnsAccounts);
         // A reconnect opens on the credential the failed lookup named. Only when the
         // API did not name one do we guess: the first invalid DNS credential, then
         // whichever provider happens to be listed first.

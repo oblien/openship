@@ -1,0 +1,37 @@
+---
+title: "How to move a website without breaking email"
+description: "Check where the MX record actually leads before changing your website’s IP address."
+date: "2026-12-16"
+category: "Guide"
+imageAlt: "Sample domain mailboxes in the OpenShip Mail control panel"
+author: "OpenShip Team"
+---
+
+A website and an inbox can share a domain while living on different servers. You can usually move the website alone. First check whether the mail exchange points back to the very name you are about to change. An unchanged MX record can still send mail to a different IP after the move.
+
+## Follow the mail exchange to its address
+
+Use your own domain below. Read the MX response from left to right. The number is a preference and the following name is a mail server. Look up the addresses of every returned mail server and save the results alongside the old web records. This read-only check covers public answers. Export the full zone from your DNS provider too.
+
+```sh
+domain=example.com
+dig +short MX "$domain"
+dig +short A "$domain"
+dig +short AAAA "$domain"
+dig +short TXT "$domain"
+dig +short TXT "_dmarc.$domain"
+```
+
+## Recognise the risky case
+
+For `10 example.com.`, changing the root A record also changes an address used by inbound mail. For `10 mail.example.com.`, check whether that name has its own appropriate addresses. If there is no MX at all, confirm how mail is delivered with your provider before touching the root address.
+
+## Verify both directions
+
+Preserve the mail provider’s verification records, DKIM selectors, SPF policy and DMARC policy. Check whether an SPF `a` mechanism depends on the old web address. A move that also changes nameservers needs a review of the entire zone.
+
+Send a message from a separate provider to an address on your domain and reply from that mailbox. Check the receiving provider’s headers for authentication results. Finally, submit a test through the website’s contact form. It often uses separate credentials and can still fail when everyday mail works.
+
+[Add the web domain in OpenShip](/docs/guides/custom-domains)
+
+Reference · [Cloudflare email records](https://developers.cloudflare.com/dns/manage-dns-records/how-to/email-records/)

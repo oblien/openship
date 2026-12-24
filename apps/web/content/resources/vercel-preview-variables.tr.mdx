@@ -1,0 +1,27 @@
+---
+title: "Vercel’den taşınan Next.js önizlemesi neden canlı API’yi çağırıyor?"
+description: "API adresi tarayıcı koduna gömülmüş olabilir."
+date: "2026-12-16"
+category: "Migrations"
+imageAlt: "Derleme ve çalışma zamanı değişkenleri düzenleyicisi"
+author: "OpenShip Team"
+---
+
+Next.js, `NEXT_PUBLIC_API_URL` değişkenine doğrudan başvuruları derleme sırasında değiştirir.
+
+## Deneyin
+
+Bir adresle derleyip başka bir adresle başlatın. Tarayıcıda okuma isteğinin hedefini inceleyin.
+
+```sh
+NEXT_PUBLIC_API_URL=https://api.example.com npm run build
+NEXT_PUBLIC_API_URL=https://preview-api.example.com npm run start
+```
+
+## Neyi kontrol etmeli?
+
+İlk adresi görürsünüz. Önizleme değeriyle yeniden derleyin. Açık değişkenlere gizli bilgi koymayın.
+
+[OpenShip rehberi](/docs/cloud/vercel-postgres)
+
+Kaynak · [Vercel · Environments](https://vercel.com/docs/environment-variables) · [Next.js · Environment variables](https://nextjs.org/docs/app/guides/environment-variables)

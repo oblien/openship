@@ -254,6 +254,12 @@ export function awsComposeIssue(options: AwsComposeOptions): string | undefined 
   return awsComposeConfigurationIssue(options) ?? awsComposeRoutingIssue(options);
 }
 
+// Shared reference rates for projected deployments and discovered capacity.
+export function awsFargateHourlyUsd(cpu: number, memory: number) {
+  return (cpu / 1024) * 0.04048 + (memory / 1024) * 0.004445;
+}
+export const awsLoadBalancerHourlyUsd = 0.0225;
+
 // Comparable monthly baseline in N. Virginia. Metered usage is modelled separately
 // from always-on capacity. Keep these assumptions visible in the review.
 export function estimateAwsCompose(
@@ -290,7 +296,7 @@ export function estimateAwsCompose(
     }
     tasks++;
     const hourly =
-      ((s.cpu ?? 256) / 1024) * 0.04048 + ((s.memory ?? 512) / 1024) * 0.004445 + 0.005;
+      awsFargateHourlyUsd(s.cpu ?? 256, s.memory ?? 512) + 0.005;
     if (s.target === "fargate") add(name + " · Always running (Fargate + IPv4)", hourly * hours * (s.replicas ?? 1));
     else {
       const rate = s.schedule?.match(/^rate\((\d+) (minute|hour|day)/);
@@ -305,7 +311,7 @@ export function estimateAwsCompose(
     }
   }
   if (awsComposePublic(options)) {
-    add("Load balancer · 0–1 LCU", hours * 0.0225, hours * 0.0305);
+    add("Load balancer · 0–1 LCU", hours * awsLoadBalancerHourlyUsd, hours * 0.0305);
     const requests = usage.requests ?? 100000;
     add(
       "HTTPS and transfer · CloudFront",

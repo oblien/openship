@@ -1,0 +1,34 @@
+---
+title: "لماذا يُظهر المتصفح 900 مللي ثانية بينما يسجل التطبيق 120 فقط؟"
+description: "تتبّع الطلب نفسه من المتصفح حتى قاعدة البيانات."
+date: "2026-12-16"
+category: "Engineering"
+imageAlt: "سجل الموارد وفيه فجوة في القياسات التجريبية"
+author: "OpenShip Team"
+---
+
+يقيس المتصفح وقتًا أطول من مدة تنفيذ معالج التطبيق.
+
+## جرّب المثال
+
+طابق معرّف الطلب في سجل الوكيل وسجل التطبيق. جميع القيم بالمللي ثانية.
+
+```http
+X-Request-ID: r41
+Server-Timing: app;dur=120, db;dur=36
+```
+
+```text
+r41  browser   900 ms
+r41    edge    810 ms
+r41      app   120 ms
+r41        db   36 ms
+```
+
+## ما الذي يجب فحصه؟
+
+من أصل 810 لدى الوكيل، استغرق التطبيق 120. افحص 690 المتبقية في الانتظار والاتصال ونقل الاستجابة. مدة قاعدة البيانات جزء من مدة التطبيق.
+
+[دليل OpenShip](/docs/guides/logs-monitoring)
+
+للمراجعة · [MDN · Server-Timing](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Server-Timing)

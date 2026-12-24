@@ -1,5 +1,7 @@
 import "./_env"; // set INTERNAL_TOKEN etc. before job-command → encryption → config/env loads
 import { describe, it, expect, beforeEach, vi } from "vitest";
+import { AppError } from "@repo/core";
+import * as serverAccess from "@repo/platform/engine/modules/system/server-access";
 
 // Shared mutable state for the mocks (hoisted so the factories can close over it).
 const h = vi.hoisted(() => ({
@@ -111,6 +113,32 @@ beforeEach(() => {
 });
 
 describe("custom job executor (runCommandJobTick)", () => {
+  it("reports a plan block once per schedule and target, then resumes automatically", async () => {
+    const cfg = { serverId: "srv1", command: "echo ok", retry: { maxAttempts: 3 } };
+    h.jobRows["custom:billing"] = cmdJob("custom:billing", cfg);
+    const access = vi.spyOn(serverAccess, "assertServerExecution")
+      .mockRejectedValue(new AppError("Renew Manage", 402, "MANAGEMENT_PLAN_REQUIRED"));
+    try {
+      await runCommandJobTick("custom:billing");
+      await runCommandJobTick("custom:billing");
+      cfg.serverId = "srvA";
+      await runCommandJobTick("custom:billing");
+      expect(access).toHaveBeenCalledTimes(3);
+      expect(h.cmds).toHaveLength(0);
+      const failures = h.notifications.filter(n => n.eventType === "job_run.failed");
+      expect(failures).toHaveLength(3);
+      const keys = failures.map(n => n.emailIdempotencyKey);
+      expect(keys[0]).toBeTruthy();
+      expect(keys[0]).toBe(keys[1]);
+      expect(keys[2]).not.toBe(keys[1]);
+    } finally {
+      access.mockRestore();
+    }
+    h.execImpl = async () => ({ code: 0, output: "ok" });
+    await runCommandJobTick("custom:billing");
+    expect(h.cmds).toHaveLength(1);
+    expect(h.finishCalls.at(-1)?.status).toBe("success");
+  });
   it("success: captures output, exit 0 → success, retains+releases the connection", async () => {
     h.jobRows["custom:ok"] = cmdJob("custom:ok", { serverId: "srv1", command: "echo hi" });
     const seen: JobRunEvent[] = [];

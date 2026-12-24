@@ -326,7 +326,6 @@ describe("compiled vercel.json rules — the live reconcile writers carry them t
     for (const rel of [
       "modules/domains/project-route.service.ts",
       "modules/domains/routing-apply.service.ts",
-      "modules/projects/project-git.operations.ts",
       "modules/services/service.service.ts",
     ]) {
       expect(found, `${rel} no longer matches the live-writer scan`).toContain(rel);
@@ -334,7 +333,8 @@ describe("compiled vercel.json rules — the live reconcile writers carry them t
   });
 
   it("compiles the project's rules in each of them", () => {
-    expect(liveWriters.length).toBeGreaterThanOrEqual(4);
+    // Webhook edits must delegate to the live planners above.
+    expect(liveWriters.map(([rel]) => rel)).not.toContain("modules/projects/project-git.operations.ts");
     for (const [rel, src] of liveWriters) {
       expect(src, `${rel} rewrites a project vhost without its vercel.json rules`).toContain(
         "compileProjectRoutingFields(",

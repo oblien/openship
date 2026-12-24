@@ -42,6 +42,7 @@ export default async function AuthLayout({
   const hasBrowserSession = /\.session_token=/.test(cookieHeader);
 
   const session = hasBrowserSession ? await getSession() : null;
+  if (session === undefined) return <ApiUnavailable />;
   const pathWithSearch = hdrs.get("x-pathname-with-search") ?? "";
   const query = pathWithSearch.includes("?")
     ? pathWithSearch.slice(pathWithSearch.indexOf("?"))
@@ -99,7 +100,9 @@ export default async function AuthLayout({
     }
   }
 
-  const deploymentInfo = await getDeploymentInfoOrNull();
+  // Compose probes /login before the CLI creates the first admin. Its cached
+  // auth mode may already be stale when the operator opens the dashboard.
+  const deploymentInfo = await getDeploymentInfoOrNull({ skipCache: true });
   if (!deploymentInfo) return <ApiUnavailable />;
   const controller = deploymentInfo.selfHosted
     ? await serverApi.get<InstanceStatus>("system/instance", { cache: "no-store" }).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "dashboard/app/(auth)/layout"); return null; })

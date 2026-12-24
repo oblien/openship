@@ -96,6 +96,14 @@ vi.mock("@/components/migration/PlatformMigrationWizard", () => ({
     </section>
   ),
 }));
+vi.mock("@/components/migration/ProviderImportWizard", () => ({
+  ProviderImportWizard: ({ provider, onBack }: { provider: string; onBack: () => void }) => (
+    <section aria-label={`${provider} import`}>
+      <input aria-label="Connection name" />
+      <button onClick={onBack}>Choose another source</button>
+    </section>
+  ),
+}));
 vi.mock("@/components/migration/ServerMigrationWizard", () => ({
   ServerMigrationWizard: ({ variant, onClose }: { variant: string; onClose: () => void }) => (
     <section aria-label="Migration" data-variant={variant}>
@@ -577,7 +585,7 @@ describe("New Project source actions", () => {
     await render();
     await click("Import existing project");
     expect(h.href).toBe("/library/migrate");
-    expect(container.textContent).toContain("Where are you moving from?");
+    expect(container.textContent).toContain("Import an existing project");
     const serverSource = Array.from(container.querySelectorAll("button")).find((node) =>
       node.textContent?.includes("Server or Docker"),
     );
@@ -599,7 +607,7 @@ describe("New Project source actions", () => {
     expect(button("GitHub").getAttribute("aria-pressed")).toBe("true");
   });
 
-  it.each(["railway", "vercel"])("opens a direct %s link without GitHub setup", async (provider) => {
+  it.each(["railway", "vercel", "cloudflare", "aws"])("opens a direct %s link without GitHub setup", async (provider) => {
     h.connected = false;
     h.loading = true;
     h.href = `/library/migrate?from=${provider}`;
@@ -615,7 +623,7 @@ describe("New Project source actions", () => {
     expect(draft.value).toBe("My connection");
     await click("Choose another source");
     expect(h.href).toBe("/library/migrate");
-    expect(container.textContent).toContain("Where are you moving from?");
+    expect(container.textContent).toContain("Import an existing project");
   });
 
   it("follows browser source navigation and resets provider-specific drafts", async () => {
@@ -633,14 +641,14 @@ describe("New Project source actions", () => {
     expect(container.querySelector('[aria-label="railway import"]')).not.toBeNull();
     h.href = "/library/migrate";
     await render();
-    expect(container.textContent).toContain("Where are you moving from?");
+    expect(container.textContent).toContain("Import an existing project");
   });
 
   it.each(["", "?from=unknown", "?from=https%3A%2F%2Fevil.test", "?from=Railway"])(
     "shows the source chooser for an absent or unsupported hint (%s)", async (query) => {
       h.href = `/library/migrate${query}`;
       await render();
-      expect(container.textContent).toContain("Where are you moving from?");
+      expect(container.textContent).toContain("Import an existing project");
       expect(container.querySelector('[aria-label="Migration"]')).toBeNull();
       expect(container.querySelector('[aria-label="railway import"]')).toBeNull();
       expect(h.push).not.toHaveBeenCalled();

@@ -1,6 +1,11 @@
 "use client";
 
-import { deploymentDestinationReady } from "./DeploymentDestinationPicker";
+import {
+  deploymentDestinationReady,
+  workerDestinationDefaults,
+  workerDestinationIssue,
+  WorkerDestinationNotice,
+} from "./DeploymentDestinationPicker";
 import { isProviderManagedRelease, isAwsReleaseRegion, projectDomainCapabilities, awsComposeRoutes, awsComposeRoutingIssue } from "@repo/core";
 import { useSearchParams } from "next/navigation";
 import React, { useCallback, useEffect, useRef, useState } from "react";
@@ -29,6 +34,7 @@ import DockerSettings from "@/components/import-project/DockerSettings";
 import ComposeServices from "@/components/import-project/ComposeServices";
 import { ComposePathField } from "@/components/import-project/ComposePathField";
 import { ConfigDiagnostics } from "@/components/import-project/ConfigDiagnostics";
+import { ComposeUnsupportedNotice } from "@/components/import-project/ComposeUnsupportedNotice";
 import EnvironmentVariables from "@/components/import-project/EnvironmentVariables";
 import { EnvironmentDraftContext } from "@/components/import-project/EnvironmentTextEditor";
 import MonorepoApps from "@/components/import-project/MonorepoApps";
@@ -112,7 +118,12 @@ export function DeploymentSetup({
     const search = useSearchParams();
     const configOnly = search.get("mode") === "config" && !!config.projectId;
     const [pendingRoutes, reportRoute] = usePendingEditors();
-    const { baseDomain } = usePlatform();
+    const { baseDomain, selfHosted, deployMode } = usePlatform();
+    const workerIssue = workerDestinationIssue(config, selfHosted);
+    useEffect(() => {
+      const defaults = workerDestinationDefaults(config, selfHosted);
+      if (defaults) updateConfig(defaults);
+    }, [config, selfHosted, updateConfig]);
     const compose = destination?.kind === "compose";
     const placementLocked = awsComposePlacementLocked(config);
     const isServiceDeployment = usesServiceDeployment(config);
@@ -171,6 +182,7 @@ export function DeploymentSetup({
                 </WarningCallout>
             )}
             <ConfigDiagnostics />
+            <ComposeUnsupportedNotice />
             {config.projectType === "app" && <><ProjectSettings /><BuildSettings allowWorker={!managed} /></>}
             {config.projectType === "docker" && <DockerSettings />}
             {config.projectType === "services" && <ComposeServices />}
@@ -232,8 +244,9 @@ export function DeploymentSetup({
         if (!destination || !plan) return;
         updateConfig({ awsRelease: { ...destination, compose: { ...plan, confirmed } } });
     };
-    const destinationReady = deploymentDestinationReady(config, serverSelection.ready) &&
-        (!compose || (!!account.data && plan?.confirmed === true));
+    const destinationReady =
+      deploymentDestinationReady(config, serverSelection.ready, selfHosted) &&
+      (!compose || (!!account.data && plan?.confirmed === true));
     const goTo = (step: SetupStep) => {
         if (pendingEditors > 0) return;
         if (step !== "destination") setHasOpenedForm(true);
@@ -273,6 +286,7 @@ export function DeploymentSetup({
     );
     const targetSummary = (
         <DeployTargetSummary
+          deployMode={deployMode}
             variant={guided ? "review" : "inline"}
             deployTarget={config.deployTarget}
             buildStrategy={config.buildStrategy}
@@ -296,76 +310,156 @@ export function DeploymentSetup({
         />
     );
 
-    const summary = !managed && serverSelection.loading && !config.serverName
-        ? <SkeletonRegion label={t.widgets.shared.serverSelector.loadingServers}>
-            <SkeletonBlock className="h-12 rounded-xl" />
-        </SkeletonRegion>
-        : targetSummary;
+    const summary = workerIssue ? (
+      <WorkerDestinationNotice issue={workerIssue} onChange={updateConfig} />
+    ) : !managed && serverSelection.loading && !config.serverName ? (
+      <SkeletonRegion label={t.widgets.shared.serverSelector.loadingServers}>
+        <SkeletonBlock className="h-12 rounded-xl" />
+      </SkeletonRegion>
+    ) : (
+      targetSummary
+    );
 
     return (
-        <PageContainer className="@container/setup">
-            <h1 ref={heading} tabIndex={-1} className="sr-only">
-                {guided ? active.label : targetOpen ? t.billing.workspaces.destination : t.deploy.setup.title}
-            </h1>
+      <PageContainer className="@container/setup">
+        <h1 ref={heading} tabIndex={-1} className="sr-only">
+          {guided
+            ? active.label
+            : targetOpen
+              ? t.billing.workspaces.destination
+              : t.deploy.setup.title}
+        </h1>
 
-            {targetOpen && (
-                <DeployTargetStep pricing={pricing} serverSelection={serverSelection} runtimeSelection={runtimeSelection}
-                    guided={guided} sidebarHeader={sidebarHeader} onPendingChange={setDestinationPending}
-                    onContinue={() => {
-                        goTo("configuration");
-                        setEditingDestination(false);
-                    }}
-                    onBack={guided ? undefined : () => setEditingDestination(false)}>
-                    <ProjectName />
-                </DeployTargetStep>
-            )}
+        {targetOpen && (
+          <DeployTargetStep
+            pricing={pricing}
+            serverSelection={serverSelection}
+            runtimeSelection={runtimeSelection}
+            guided={guided}
+            sidebarHeader={sidebarHeader}
+            onPendingChange={setDestinationPending}
+            onContinue={() => {
+              goTo("configuration");
+              setEditingDestination(false);
+            }}
+            onBack={guided ? undefined : () => setEditingDestination(false)}
+          >
+            <ProjectName />
+          </DeployTargetStep>
+        )}
 
-            {hasOpenedForm && <div hidden={targetOpen}>
-                <SetupColumns>
-                    <div className="min-w-0 space-y-5">
-                        {!guided && !targetOpen && <ProjectName />}
-                        {!guided && summary}
-                        {guided && active.id === "review" && (
-                            <BuildSummary destination={summary} showBuildLocation={!isSingleAppFlow} />
-                        )}
-                        {!managed && serverSelection.error && <p role="alert" className="text-sm text-danger">{serverSelection.error}</p>}
-                        <EnvironmentDraftContext.Provider value={reportEditor}>
-                            <RoutingDraftContext.Provider value={reportRoute}>
-                                {steps.map(({ id, fields }) => fields && (
-                                    <div key={id} data-setup-step={id} hidden={guided && active.id !== id} className="space-y-5">
-                                        {fields}
-                                    </div>
-                                ))}
-                            </RoutingDraftContext.Provider>
-                        </EnvironmentDraftContext.Provider>
-                        {isServiceDeployment && !managed && (!guided || active.id === "review") && <ComposeChecklist />}
-                        {destination && <div hidden={guided && active.id !== "review"}>
-                            {guided && compose && <AwsRouteNotice />}
-                            {compose
-                                ? plan && <AwsComposeEstimate destination={destination} plan={plan} account={account.data}
-                                    buildsImages={!!buildKind} buildMinuteUsd={buildMinuteUsd}
-                                    locked={placementLocked} onChooseServer={config.projectId ? undefined : openDestination}
-                                    onResetApproval={() => confirmPlan(false)} />
-                                : <ReleaseEstimate pricing={pricing} pageCache={destination.pageCache === true} region={destination.region} machine={destination.buildSize ?? "small"} />}
-                        </div>}
-                    </div>
-                    <Sidebar destinationReady={destinationReady && !invalidHostname && pendingEditors === 0} reviewDestination={guided ? undefined : reviewDestination}
-                        step={guided ? active.id : undefined} sidebarHeader={targetOpen ? undefined : sidebarHeader}
-                        approval={plan && <AwsComposeApproval account={account}
-                            intent={placementLocked ? "update" : configOnly ? "save" : "create"}
-                            confirmed={plan.confirmed} onConfirm={confirmPlan} />}
-                        onReviewServices={guided ? () => goTo("configuration") : undefined}
-                        navigation={guided && !targetOpen && <>
-                            <Button type="button" variant="secondary" disabled={busy} onClick={() => goTo(steps[index - 1].id)}>
-                                <UiIcon name="arrow-left" className="size-4 rtl:rotate-180" />{t.deploy.targetStep.back}
-                            </Button>
-                            {index < steps.length - 1 && <Button type="button" className="flex-1" disabled={busy || (active.id === "configuration" && !!configIssue) || (active.id === "routing" && invalidHostname)}
-                                onClick={() => goTo(steps[index + 1].id)}>
-                                {t.settings.common.next}<UiIcon name="arrow-right" className="size-4 rtl:rotate-180" />
-                            </Button>}
-                        </>} />
-                </SetupColumns>
-            </div>}
-        </PageContainer>
+        {hasOpenedForm && (
+          <div hidden={targetOpen}>
+            <SetupColumns>
+              <div className="min-w-0 space-y-5">
+                {!guided && !targetOpen && <ProjectName />}
+                {!guided && summary}
+                {guided && active.id === "review" && (
+                  <BuildSummary destination={summary} showBuildLocation={!isSingleAppFlow} />
+                )}
+                {!workerIssue && !managed && serverSelection.error && (
+                  <p role="alert" className="text-sm text-danger">
+                    {serverSelection.error}
+                  </p>
+                )}
+                <EnvironmentDraftContext.Provider value={reportEditor}>
+                  <RoutingDraftContext.Provider value={reportRoute}>
+                    {steps.map(
+                      ({ id, fields }) =>
+                        fields && (
+                          <div
+                            key={id}
+                            data-setup-step={id}
+                            hidden={guided && active.id !== id}
+                            className="space-y-5"
+                          >
+                            {fields}
+                          </div>
+                        ),
+                    )}
+                  </RoutingDraftContext.Provider>
+                </EnvironmentDraftContext.Provider>
+                {isServiceDeployment && !managed && (!guided || active.id === "review") && (
+                  <ComposeChecklist />
+                )}
+                {destination && (
+                  <div hidden={guided && active.id !== "review"}>
+                    {guided && compose && <AwsRouteNotice />}
+                    {compose ? (
+                      plan && (
+                        <AwsComposeEstimate
+                          destination={destination}
+                          plan={plan}
+                          account={account.data}
+                          buildsImages={!!buildKind}
+                          buildMinuteUsd={buildMinuteUsd}
+                          locked={placementLocked}
+                          onChooseServer={config.projectId ? undefined : openDestination}
+                          onResetApproval={() => confirmPlan(false)}
+                        />
+                      )
+                    ) : (
+                      <ReleaseEstimate
+                        pricing={pricing}
+                        pageCache={destination.pageCache === true}
+                        region={destination.region}
+                        machine={destination.buildSize ?? "small"}
+                      />
+                    )}
+                  </div>
+                )}
+              </div>
+              <Sidebar
+                destinationReady={destinationReady && !invalidHostname && pendingEditors === 0}
+                reviewDestination={guided ? undefined : reviewDestination}
+                step={guided ? active.id : undefined}
+                sidebarHeader={targetOpen ? undefined : sidebarHeader}
+                approval={
+                  plan && (
+                    <AwsComposeApproval
+                      account={account}
+                      intent={placementLocked ? "update" : configOnly ? "save" : "create"}
+                      confirmed={plan.confirmed}
+                      onConfirm={confirmPlan}
+                    />
+                  )
+                }
+                onReviewServices={guided ? () => goTo("configuration") : undefined}
+                navigation={
+                  guided &&
+                  !targetOpen && (
+                    <>
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        disabled={busy}
+                        onClick={() => goTo(steps[index - 1].id)}
+                      >
+                        <UiIcon name="arrow-left" className="size-4 rtl:rotate-180" />
+                        {t.deploy.targetStep.back}
+                      </Button>
+                      {index < steps.length - 1 && (
+                        <Button
+                          type="button"
+                          className="flex-1"
+                          disabled={
+                            busy ||
+                            (active.id === "configuration" && !!configIssue) ||
+                            (active.id === "routing" && invalidHostname)
+                          }
+                          onClick={() => goTo(steps[index + 1].id)}
+                        >
+                          {t.settings.common.next}
+                          <UiIcon name="arrow-right" className="size-4 rtl:rotate-180" />
+                        </Button>
+                      )}
+                    </>
+                  )
+                }
+              />
+            </SetupColumns>
+          </div>
+        )}
+      </PageContainer>
     );
 }

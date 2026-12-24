@@ -1,3 +1,17 @@
+import { readDataUrl } from "./schemas";
+
+export const inlineImageTypes = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+
+export async function readInlineImage(file: File) {
+  if (!inlineImageTypes.includes(file.type)) throw new Error("Choose a PNG, JPEG, GIF or WebP image.");
+  if (file.size > 10 * 1024 * 1024) throw new Error("Choose an image under 10 MiB.");
+  // Keep animated GIFs intact and never increase the original file size.
+  const resized = file.type === "image/gif"
+    ? file
+    : await compressImage(file, { quality: "medium", maxWidth: 1200, maxHeight: 1600 });
+  return readDataUrl(resized.size < file.size ? resized : file);
+}
+
 export type ImageQuality = 'low' | 'medium' | 'original';
 
 export interface ImageCompressionOptions {

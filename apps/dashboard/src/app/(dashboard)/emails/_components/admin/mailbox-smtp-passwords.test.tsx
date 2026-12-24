@@ -65,11 +65,11 @@ it("keeps SMTP visible without a mailbox and loads scoped settings on first expa
   const server = "managed-mail-test";
   api.mailboxes.mockResolvedValue({ mailboxes: [{ username: email, isPlatform: false }] });
   api.list.mockResolvedValue({ passwords: [], settings: { host: "smtp.example.test", port: 587, security: "STARTTLS required", username: email, from: email }, unavailable: null });
-  const render = (serverId?: string, domains: string[] = []) => act(async () => root.render(<I18nProvider>
-    <SendingSmtpSettings serverId={serverId} domains={domains} loading={false} />
+  const render = (serverId?: string, domain?: string) => act(async () => root.render(<I18nProvider>
+    <SendingSmtpSettings serverId={serverId} domain={domain} loading={false} />
   </I18nProvider>));
   try {
-    await render(server, ["example.test"]);
+    await render(server, "example.test");
     const section = host.querySelector("details")!;
     expect(section.querySelector("summary")?.textContent).toBe("SMTP");
     expect(section.open).toBe(false);

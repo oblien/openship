@@ -220,6 +220,7 @@ export {
 } from "./infra/vercel-routing";
 export { compileRoutingToOblien, type OblienRoutingContext } from "./runtime/oblien-routing";
 export { CloudInfraProvider } from "./infra/cloud";
+export { CloudPageOwnershipError, createCloudPagePublisher } from "./infra/cloud-page";
 export { NoopInfraProvider } from "./infra/noop";
 export {
   ACME_HTTP01_PORT,
@@ -607,6 +608,8 @@ export {
 } from "./platform";
 
 // ─── Oblien SDK (re-export for single source of truth) ───────────────────────
+export { withOblienThrottleRetry } from "./oblien-throttle";
+export { Runtime as OblienRuntime } from "oblien";
 export { Oblien, OblienError, cloudWorkspaceCreationFailure } from "./oblien";
 export { oblienApiBaseUrl, oblienApiUrl, toOblienVmLimits, toOblienVmCapacity, toOblienVmPolicy, toOblienVmOffer, cloudBillingContract } from "./oblien-contract";
 export type {

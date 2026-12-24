@@ -4,6 +4,7 @@ export * from "./docker-swarm";
 export * from "./actions";
 export * from "./action-capabilities";
 export * from "./stacks";
+export * from "./static-site";
 export * from "./package-manager-version";
 export * from "./runtime-image";
 export * from "./stack-roles";
@@ -138,6 +139,8 @@ export * from "./github-installation-scope";
 export * from "./pricing/actions";
 export * from "./deployment-checks";
 export * from "./compose-gpu";
+export * from "./compose-healthcheck";
+export * from "./compose-depends-on";
 export * from "./compose-shared-memory";
 export * from "./apps/gpu";
 
@@ -170,6 +173,8 @@ export {
   cloudflareAccountTokensUrl,
   cloudflareDnsEnabled,
   cloudflareWorkersEnabled,
+  cloudflareInventoryEnabled,
+  pendingCloudflareAccount,
   cloudflareCanListZones,
   type ApiTokenOwner,
 } from "./providers/cloudflare/account";
@@ -179,5 +184,12 @@ export * from "./providers/aws/release";
 export * from "./providers/aws/compose";
 export * from "./providers/aws/compose-topology";
 export * from "./managed-release";
+export * from "./providers/cloudflare/worker-config";
+export * from "./providers/cloudflare/worker-events";
 export * from "./providers/aws/regions";
 export * from "./project-domain-capabilities";
+export * from "./provider-import";
+export * from "./provider-topology";
+export * from "./provider-discovery";
+export * from "./providers/aws/imports";
+export * from "./providers/aws/import-compose";
