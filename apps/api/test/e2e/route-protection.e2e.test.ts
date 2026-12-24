@@ -142,6 +142,26 @@ async function login(value = password, returnPath = "/") {
 }
 
 describeDockerE2E("password-protected routes through the real edge", () => {
+  function registerFixture(host: string) {
+    return nginx.registerRoute({
+      domain: host,
+      tls: true,
+      terminatesTlsLocally: true,
+      staticRoot: "/opt/openship/route-test",
+      ...(host === "public.test" ? {} : { protection }),
+      proxyLocations,
+      redirects: [{ path: "/old", exact: true, destination: "/new", statusCode: 308 }],
+      headerRules: [
+        { path: "/", headers: [{ key: "Cache-Control", value: "public, max-age=86400" }] },
+        {
+          path: "/asset.js",
+          exact: true,
+          headers: [{ key: "CDN-Cache-Control", value: "public, max-age=86400" }],
+        },
+      ],
+    });
+  }
+
   beforeAll(async () => {
     await requireDocker();
     docker = new Docker({ socketPath: dockerSocketPath });
@@ -282,23 +302,7 @@ describeDockerE2E("password-protected routes through the real edge", () => {
     nginx = new NginxProvider({ executor, paths, pinPaths: true, containerEdge: true });
     protection = await createRouteProtection(password);
     for (const host of ["public.test", "private.test", "other.test"])
-      await nginx.registerRoute({
-        domain: host,
-        tls: true,
-        terminatesTlsLocally: true,
-        staticRoot: "/opt/openship/route-test",
-        ...(host === "public.test" ? {} : { protection }),
-        proxyLocations,
-        redirects: [{ path: "/old", exact: true, destination: "/new", statusCode: 308 }],
-        headerRules: [
-          { path: "/", headers: [{ key: "Cache-Control", value: "public, max-age=86400" }] },
-          {
-            path: "/asset.js",
-            exact: true,
-            headers: [{ key: "CDN-Cache-Control", value: "public, max-age=86400" }],
-          },
-        ],
-      });
+      await registerFixture(host);
     await settleReload();
   }, 120_000);
   afterAll(async () => {
@@ -310,6 +314,31 @@ describeDockerE2E("password-protected routes through the real edge", () => {
         await container.remove({ force: true, v: true });
       }
     }
+  });
+
+  it("gates each hostname by peer on HTTP and HTTPS and keeps HTTP-01 reachable", async () => {
+    const host = "public.test";
+    expect(await nginx.setRouteProtection(host, null, true)).toBe(true);
+    try {
+      await settleReload();
+      const headers = { "CF-Connecting-IP": "173.245.48.5", "X-Forwarded-For": "173.245.48.5" };
+      for (const http of [true, false]) {
+        for (const path of ["/", "/old", "/api/test", "/asset.js", "/.well-known/acme-challenge/x/y"])
+          expect((await ask(path, { host, headers, http })).status, path).toBe(403);
+      }
+      const challenge = "/.well-known/acme-challenge/abc_X-123";
+      // The fixture has no certbot listener, so only the reserved HTTP location reaches it.
+      expect((await ask(challenge, { host, http: true })).status).toBe(502);
+      expect((await ask(challenge, { host })).status).toBe(403);
+      expect((await ask("/", { host: "private.test" })).status).toBe(401);
+      await registerFixture(host);
+      await settleReload();
+      expect((await ask("/", { host })).status).toBe(403);
+    } finally {
+      await nginx.setRouteProtection(host, null, false);
+      await settleReload();
+    }
+    expect((await ask("/", { host })).status).toBe(200);
   });
 
   it("retries one dashboard page reset and preserves write, upgrade and API semantics", async () => {

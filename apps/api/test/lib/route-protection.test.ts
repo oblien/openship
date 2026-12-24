@@ -144,7 +144,12 @@ it("applies Cloudflare filtering independently of the password and keeps it acro
   expect(state.setProtection).toHaveBeenCalledWith(route.domain, null, true);
   expect(state.save).toHaveBeenCalledWith("proj", route.domain, expect.any(String), null, true);
   state.row = { hostname: route.domain, revision: "v2", enabled: false, cloudflareOnly: true };
-  await registerProjectRoute({ id: "proj" }, { registerRoute: state.register }, route);
+  await expect(registerProjectRoute({ id: "proj" }, { registerRoute: state.register }, route))
+    .rejects.toMatchObject({ code: "ROUTE_PROTECTION_UNSUPPORTED" });
+  expect(state.register).not.toHaveBeenCalled();
+  await registerProjectRoute({ id: "proj" }, {
+    registerRoute: state.register, setRouteProtection: state.setProtection,
+  }, route);
   expect(state.register).toHaveBeenCalledWith(expect.objectContaining({ cloudflareOnly: true, protection: null }));
   await expect(assertRouteProtectionTarget({ id: "proj" }, "cloud")).rejects.toMatchObject({
     code: "ROUTE_PROTECTION_UNSUPPORTED",
