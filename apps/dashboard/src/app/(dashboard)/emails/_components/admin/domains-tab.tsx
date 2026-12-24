@@ -20,7 +20,7 @@ import { useCallback, useEffect, useContext, useState } from "react";
 import {
   mailAdminApi,
   type AdminDomain,
-  type AdditionalDomainDnsState,
+  type PendingDomainDns,
   getApiErrorMessage,
 } from "@/lib/api";
 import { MailboxQuotaField, HostedMailboxContext, mailboxQuotaMB } from "./mailbox-quota-field";
@@ -86,7 +86,7 @@ export function DomainsTab({
   const senders = useSenderDomains(managed && !!sendingConfigured && rows.length > 0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [pendingDns, setPendingDns] = useState<AdditionalDomainDnsState[]>([]);
+  const [{ pending: pendingDns, relayName }, setPendingDns] = useState<PendingDomainDns>({ pending: [] });
   const [acknowledging, setAcknowledging] = useState<string | null>(null);
   // Additional domains currently in their 7-day reputation warm-up window.
   // Seeded from localStorage on mount and updated whenever the operator
@@ -179,10 +179,13 @@ export function DomainsTab({
         mailAdminApi.domains.list(serverId),
         // Hosted domains link to the unified DNS review. The installer hold
         // and its independent provider picker only apply to self-hosted mail.
-        managed ? { pending: [] } : mailAdminApi.domains.pendingDns(serverId).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "dashboard/app/(dashboard)/emails/_components/admin/domains-tab"); return ({ pending: [] }); }),
+        managed ? { pending: [] } : mailAdminApi.domains.pendingDns(serverId).catch((err) => {
+          observeCaughtError(err, "dashboard/app/(dashboard)/emails/_components/admin/domains-tab");
+          return { pending: [] };
+        }),
       ]);
       setRows(domainsRes.domains);
-      setPendingDns(pendingRes.pending);
+      setPendingDns(pendingRes);
     } catch (err) {
       setError(getApiErrorMessage(err, t.emailsAdmin.domains.loadFailed));
     } finally {
@@ -374,6 +377,7 @@ export function DomainsTab({
                   {t.emailsAdmin.domains.pendingDescAfter}
                   <strong>{t.emailsAdmin.domains.pendingDescAction}</strong>
                   {t.emailsAdmin.domains.pendingDescEnd}
+                  {relayName && <> {interpolate(t.emailsAdmin.domains.pendingRelayNote, { provider: relayName, domain: p.domain })}</>}
                 </>
               }
               acknowledging={acknowledging === p.domain}

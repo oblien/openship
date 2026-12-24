@@ -207,6 +207,7 @@
     "pendingDescAfter": " una vez que estos estén activos. El registro MX apunta de vuelta a tu servidor de correo existente; DKIM se generó automáticamente cuando se añadió el dominio. Añádelos en tu proveedor de DNS y luego haz clic en ",
     "pendingDescAction": "He configurado los registros, continuar",
     "pendingDescEnd": ".",
+    "pendingRelayNote": "El correo saliente se envía a través de {provider}. Verifica también {domain} en {provider}; de lo contrario, se rechazará el correo enviado desde ese dominio.",
     "emptyTitle": "Aún no hay dominios",
     "emptyDesc": "Añade un dominio para empezar a alojar buzones bajo él. Asegúrate de que su registro MX apunte a este servidor de correo.",
     "acknowledgeFailed": "No se pudieron confirmar los registros DNS",
@@ -221,6 +222,8 @@
       "descLabel": "Descripción",
       "descHint": "Opcional, se muestra solo en el panel.",
       "descPlaceholder": "Marketing de Acme Corp",
+      "postmasterLabel": "Reenviar postmaster@ a",
+      "postmasterHint": "Opcional. Déjalo en blanco para crear un buzón postmaster@ independiente.",
       "quotaLabel": "Cuota de buzón predeterminada (GB)",
       "quotaHint": "Opcional. Predeterminada para los buzones nuevos de este dominio; puede sobrescribirse por buzón. Déjala en blanco para ilimitada."
     },
