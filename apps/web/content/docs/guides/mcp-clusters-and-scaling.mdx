@@ -56,7 +56,7 @@ only one read replica, losing it can pause writes; two readers provide more
 headroom. Replica endpoints may lag, and the application chooses which queries
 use its reader connection. Scaling does not automatically split SQL queries.
 
-Desktop and self-hosted controllers can cluster registered Linux servers. OpenShip Cloud supports clusters on ready AWS and Azure VMs provisioned through the organization’s [compute destinations](/docs/guides/cloud-account-destinations). Check network capabilities for the eligible server IDs before creating a cluster. Application scaling changes the replica count on the selected servers. Provision additional machines explicitly. The project scaling flow supports single application workloads.
+Desktop and self-hosted controllers can cluster registered Linux servers. OpenShip Cloud supports clusters on ready AWS and Azure VMs provisioned through the organization’s [compute destinations](/docs/guides/cloud-account-destinations). Check network capabilities for the eligible server IDs before creating a cluster. Application scaling changes the replica count on the selected servers. Provision additional machines explicitly. Kubernetes scales individual applications. Docker Swarm also supports Compose projects.
 
 ## Prerequisites and workspace
 
@@ -77,7 +77,18 @@ openship server connect-swarm SERVER_ID --name "Production Swarm"
 
 MCP exposes `post_system_servers_by_id_swarm_connect`; provide the server `id`, a display `name` and UUID `requestId` in the body. Reuse that request ID after a lost response. Registration verifies the manager, machine and cluster identities and saves them together. It does not initialize Swarm, join nodes, import stacks or change foreign services.
 
-Save a new project as a draft and choose this cluster under **Topology → Scale**, then use the ordinary deployment review. Source builds need an image repository; prebuilt images use their registry digest. For the project cluster API, send `acknowledgePlacement: true` when selecting Swarm (`stateless: true` remains the Kubernetes acknowledgement).
+### Run multiple instances on one VPS
+
+One active Swarm manager is enough. On a single-node Swarm, all instances share the VPS's CPU, memory and availability. A second instance can handle more requests, but a host outage still takes the whole application offline. If you later add workers, Swarm can place instances on other eligible nodes.
+
+1. Connect the manager in **Servers** as described above.
+2. Save a new project as a draft. Open **Topology → Scale** and choose the connected Swarm under **Run on**. If the project's server is already a connected manager, you can select its Swarm directly.
+3. Set the instance count, confirm the placement rules and choose **Review deployment**. Source builds need an image repository. Prebuilt images use their registry digest.
+4. For later changes, adjust **Instances** on the same tab, review the count and apply it. Check **Ready instances** after deployment. The count stays fixed until you change it.
+
+A project with an earlier deployment attempt, including a cancelled or failed one, can still have data and routes on its original server. To move it to Swarm, create a new project, migrate its data, verify the new release and then switch traffic. Changing the instance count on the current Swarm needs no migration.
+
+For the project cluster API, send `acknowledgePlacement: true` when selecting Swarm. Kubernetes uses `stateless: true`.
 
 Swarm uses the shared environment resolution, builds, deployment records, routing, logs, replica changes and rollback workflow. Services with named or image-declared volumes keep one instance pinned to the connected manager. Stateless services use the selected instance count across eligible Linux nodes of the image's architecture. Config files are mounted as release-specific Swarm secrets. The existing Edge reaches tasks through a private manager gateway, with no automatic cluster-wide ingress publication.
 
