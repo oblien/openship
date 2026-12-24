@@ -1,5 +1,7 @@
 "use client";
 
+import { hasOrganizationRole } from "@repo/core";
+
 import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
 import { Icon as UiIcon } from "@repo/ui/icons";
 
@@ -384,8 +386,8 @@ export function TeamTab() {
   );
 
   const myMembership = members.find((m) => m.userId === session?.user?.id);
-  const isOwner = myMembership?.role === "owner";
-  const isAdminOrOwner = myMembership?.role === "owner" || myMembership?.role === "admin";
+  const isOwner = hasOrganizationRole(myMembership, "owner");
+  const isAdminOrOwner = hasOrganizationRole(myMembership, "admin");
 
   const isPersonalOrg = orgMeta?.isTeam === false;
 

@@ -743,6 +743,10 @@ check retryable before starting the move.
   or downgrades. Both use the existing locked quote/confirmation path; never calculate
   prorated charges in the browser. Reuse the management quote,
   confirmation, pending-payment and cancellation flow; browsing never starts a purchase.
+  During a Manage trial, keep the expiry date and **Choose a plan** on the subscription
+  card. In the final week, the billing overview can offer a dismissible reminder when
+  there are no pending payments. Keep it out of checkout and server setup. Before a
+  customer pays, explain that confirmed payment immediately replaces the trial.
   Keep a plain Support link with the shared help icon in Billing, Plans and each plan's
   header. It opens the normal Support page without a filled button or separate card.
 - When no purchased plans are known and both inventory reads succeeded, replace bare

@@ -24,7 +24,6 @@ import {
   supportsAwsBuildMachine,
   STACKS,
   runtimeNeedsInstall,
-  getBuildImage,
   detectTier,
   resolveTierResources,
   toWorkloadType,
@@ -691,6 +690,10 @@ function resolvePreparedRuntimeConfig(
       rootDirectory: project?.rootDirectory || response.rootDirectory || "./",
       hasServer: routing.effectiveHasServer,
       hasBuild: project?.hasBuild ?? context.preparedOptions.hasBuild,
+      // A worker and a static app are both portless. Preserve the distinction.
+      workloadType: (project ? project.workloadType : context.preparedOptions.workloadType) === "worker"
+        ? "worker"
+        : undefined,
     },
   };
 }
@@ -1616,15 +1619,11 @@ export function useDeploymentConfig() {
     ],
   );
 
-  // ── Folder upload: seed from the uploaded source's scan ─────────────────────
-  // The folder was already uploaded (to an Oblien workspace or the API staging
-  // dir) before we got here. We re-run the authoritative scan for that session
-  // and feed it through the SAME buildPreparedConfig core as repo/local, then
-  // carry `uploadSessionId` in the config so the deploy adopts that source.
+  // Scan the staged source and keep its session attached through deployment.
   const initializeFromUpload = useCallback(
     async (
       sessionId: string,
-      context?: { projectId?: string; stack?: string; packageManager?: string; name?: string },
+      context?: { projectId?: string },
     ): Promise<{ success: boolean; error?: string; errorType?: string }> => {
       try {
         let project: PersistedProject = null;
@@ -1638,85 +1637,22 @@ export function useDeploymentConfig() {
           }
         }
 
-        // Always read declared release commands, even when the operator chose
-        // the stack. Stack selection still owns the build defaults below.
         const scan = await folderApi.scan(sessionId, { includeEnv: true });
-        if ((scan as { error?: string })?.error) {
-          return { success: false, error: (scan as { error?: string }).error, errorType: "api_error" };
+        if (scan.error) {
+          return { success: false, error: scan.error, errorType: "api_error" };
         }
-        let response: PrepareProjectResponse;
-        let name: string;
 
-        const stackDef: StackDefinition | undefined = context?.stack
-          ? (STACKS[context.stack as StackId] as StackDefinition)
-          : undefined;
-        if (context?.stack && stackDef && !(context.stack === "docker-compose" && scan.services?.length)) {
-          name = context.name || "app";
-          const pm = context.packageManager || "npm";
-          response = {
-            repository: {
-              name,
-              full_name: name,
-              owner: { login: "upload" },
-              private: true,
-              default_branch: "main",
-            },
-            stack: context.stack,
-            projectType: "app",
-            category: stackDef.category,
-            packageManager: pm,
-            installCommand: "",
-            buildCommand: stackDef.defaultBuildCommand ?? "",
-            startCommand: stackDef.defaultStartCommand ?? "",
-            releaseCommands: scan.releaseCommands,
-            roles: scan.roles,
-            configDiagnostics: scan.configDiagnostics,
-            workerPlan: scan.workerPlan,
-            buildImage: getBuildImage(context.stack as StackId, pm),
-            outputDirectory: stackDef.outputDirectory ?? "",
-            rootDirectory: "",
-            productionPaths: stackDef.productionPaths ? [...stackDef.productionPaths] : [],
-            port: stackDef.defaultPort ?? 3000,
-            services: undefined,
-          } as unknown as PrepareProjectResponse;
-        } else {
-          name = scan.name || context?.name || "app";
-          // Adapt the flat scan result into the prepare-shaped response the
-          // shared config builder consumes.
-          response = {
-            repository: {
-              name,
-              full_name: name,
-              owner: { login: "upload" },
-              private: true,
-              default_branch: "main",
-            },
-            stack: scan.stack,
-            projectType: scan.projectType,
-            category: scan.category,
-            packageManager: scan.packageManager,
-            installCommand: scan.installCommand,
-            buildCommand: scan.buildCommand,
-            startCommand: scan.startCommand,
-            releaseCommands: scan.releaseCommands,
-            roles: scan.roles,
-            buildImage: scan.buildImage,
-            runtimeVersion: scan.runtimeVersion ?? null,
-            runtimeImage: scan.runtimeImage ?? null,
-            outputDirectory: scan.outputDirectory,
-            rootDirectory: scan.rootDirectory,
-            productionPaths: scan.productionPaths,
-            port: scan.port,
-            services: scan.services,
-            rootEnv: scan.rootEnv,
-            openshipEnvKeys: scan.openshipEnvKeys,
-            // The upload scan reads the tarball's openship.json too, so a refused
-            // field has to reach the wizard from here as well (#641).
-            configDiagnostics: scan.configDiagnostics,
-            unsupportedCompose: scan.unsupportedCompose,
-            workerPlan: scan.workerPlan,
-          } as unknown as PrepareProjectResponse;
-        }
+        const name = scan.name || "app";
+        const response: PrepareProjectResponse = {
+          ...scan,
+          repository: {
+            name,
+            full_name: name,
+            owner: { login: "upload" },
+            private: true,
+            default_branch: "main",
+          },
+        };
 
         setConfig((prev) =>
           buildPreparedConfig(

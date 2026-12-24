@@ -44,6 +44,9 @@ import copyRu from "./locales/ru.json";
 export const PRICING: PricingCatalogRaw = pricingCatalogSchema.parse(rawCatalog);
 export { planLimitsSchema } from "./schema";
 
+/** Start the in-app notice and the first email at the same point in the trial. */
+export const MANAGEMENT_TRIAL_NOTICE_DAYS = 7;
+
 /** Manage uses the same prepaid discount as Compute, including extra servers. */
 export function managementAnnualPrices() {
   const months = 12 - PRICING.annual.monthsFree;

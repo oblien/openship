@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import type { ManagementPlanId } from "@repo/contracts";
+import type { ManagementPlanId, ManagementState } from "@repo/contracts";
 import { AppError, managementAnnualPrices, managementIncludedServers, PRICING } from "@repo/core";
 import type {
   OblienEntitlement,
@@ -202,14 +202,31 @@ export function paidManagement(
   return { ...contract, periodEnd: subscription.periodEnd! };
 }
 
-export function managementServerLimit(
-  paid: { servers: number; baseIncluded: boolean; periodEnd: string } | null,
-  cloudCoveredUntil: Date | null,
+/** The plan overview and server actions must agree, even between provider refreshes. */
+export function managementAccess(
+  { verified, cloudCoveredUntil, trialEndsAt }: {
+    verified: { servers: number; plan?: ManagementPlanId; periodEnd: string } | null;
+    cloudCoveredUntil: Date | null;
+    trialEndsAt: Date | null;
+  },
   now = Date.now(),
-) {
-  const included = (cloudCoveredUntil?.getTime() ?? 0) > now;
-  const paidLimit = paid && Date.parse(paid.periodEnd) > now ? paid.servers : 0;
-  return Math.max(included ? PRICING.management.includedServers : 0, paidLimit);
+): Pick<ManagementState, "serverLimit" | "active" | "cloudIncluded" | "support" | "trial"> {
+  const paid = verified && Date.parse(verified.periodEnd) > now ? verified : null;
+  const cloudIncluded = (cloudCoveredUntil?.getTime() ?? 0) > now;
+  const trialActive = (trialEndsAt?.getTime() ?? 0) > now;
+  const serverLimit = Math.max(
+    paid?.servers ?? 0,
+    cloudIncluded || trialActive ? PRICING.management.includedServers : 0,
+  );
+  return {
+    serverLimit,
+    active: serverLimit > 0,
+    cloudIncluded,
+    support: !serverLimit ? null : paid?.plan === "priority" ? "priority" : "email",
+    ...(trialEndsAt && !paid && !cloudIncluded && {
+      trial: { status: trialActive ? "active" : "expired", endsAt: trialEndsAt.toISOString() },
+    }),
+  };
 }
 
 /** Waive only the base fee; retain this customer's saved extra-server terms. */

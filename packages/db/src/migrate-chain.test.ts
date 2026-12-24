@@ -33,6 +33,7 @@ const legacyProjectHosting = {
   cloudflare_credential_id: null,
   provider_import: null,
   import_credential_id: null,
+  static_publisher_key: null,
 };
 
 type JournalEntry = {

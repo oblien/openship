@@ -7,21 +7,48 @@ import {
   WHOLE_REPO,
   entryVisible,
   grantsWholeRepo,
+  hasOrganizationRole,
   matchesAny,
+  scopeIsSubset,
   type ResolvedSourceAccess,
 } from "@repo/core";
 import type { ExecutionContext as RequestContext } from "@repo/platform";
+import { credentialExpired, permitsAction, withinOrganizationScope } from "../../../authorization";
 import { grantSourceFor, isScoped } from "../../lib/grant-source";
 
 import type { GitAccessTarget, GitAccessOperation, GitSourceTier } from "./capabilities";
-function permits(perms: string[], op: GitAccessOperation): boolean {
-  switch (op) {
-    case "list":
-    case "read":
-      return perms.some((p) => p === "read" || p === "write" || p === "admin");
-    case "write":
-      return perms.some((p) => p === "write" || p === "admin");
-  }
+function permits(permissions: ResourceGrant["permissions"], op: GitAccessOperation) {
+  return permitsAction(permissions, op === "list" ? "read" : op);
+}
+
+/** Git requires explicit grants for every non-owner. A scoped token must also
+ * satisfy its own grants, even when issued by an owner. Keep the sets separate
+ * so each can apply the most specific source rule independently. */
+type GitGrantSets = "all" | "none" | [ResourceGrant[]] | [ResourceGrant[], ResourceGrant[]];
+
+async function gitGrantSets(ctx: RequestContext): Promise<GitGrantSets> {
+  const { organizationId, userId } = ctx;
+  if (credentialExpired(ctx) || !withinOrganizationScope(ctx, organizationId)) return "none";
+  const scoped = isScoped(ctx);
+  if (!organizationId) return scoped ? "none" : "all";
+  const member = await repos.member.find(organizationId, userId);
+  if (!member) return "none";
+  const owner = hasOrganizationRole(member, "owner");
+  if (owner && !scoped) return "all";
+  const grants = grantSourceFor(ctx).listByMember(organizationId, userId);
+  if (owner || !scoped) return [await grants];
+  return Promise.all([grants, repos.resourceGrant.listByMember(organizationId, userId)]);
+}
+
+/** Retain only patterns provably covered by both sets. Overlapping globs
+ * without a provable subset are omitted, just as at token issuance. */
+function sharedPaths(a: string[], b: string[]): string[] {
+  if (scopeIsSubset(a, b)) return a;
+  if (scopeIsSubset(b, a)) return b;
+  return [...new Set([
+    ...a.filter(path => scopeIsSubset([path], b)),
+    ...b.filter(path => scopeIsSubset([path], a)),
+  ])];
 }
 
 const fullSourceAccess: ResolvedSourceAccess = {
@@ -42,58 +69,52 @@ export function filterTreeEntries<T>(
 }
 
 export function createGitAccess(grantTypes: GitProviderDefinition["grantTypes"]) {
+  // Build one index per grant set for both direct checks and picker lists.
+  async function allowedTargets(ctx: RequestContext, op: GitAccessOperation) {
+    if (op === "write" && ctx.credential?.readOnly) return () => false;
+    const sets = await gitGrantSets(ctx);
+    if (sets === "none") return () => false;
+    if (sets === "all") return () => true;
+    const scopes = sets.map(grants => {
+      const owners = new Set<string>();
+      const repositories = new Set<string>();
+      for (const g of grants) {
+        if (!permits(g.permissions, op)) continue;
+        if (g.resourceType === grantTypes.root) return null; // Provider-wide.
+        if (g.resourceType === grantTypes.namespace) owners.add(g.resourceId.toLowerCase());
+        if (g.resourceType === grantTypes.repository) repositories.add(g.resourceId.toLowerCase());
+      }
+      return { owners, repositories };
+    }).filter(scope => scope !== null);
+
+    const allowsRepo = (owner: string, key: string) =>
+      scopes.every(scope => scope.owners.has(owner) || scope.repositories.has(key));
+
+    // A repo can make its account visible only if that same repo is allowed
+    // by every grant set. Visibility does not confer account-wide authority.
+    const reachable = new Set<string>();
+    for (const scope of scopes) {
+      for (const key of scope.repositories) {
+        const owner = key.slice(0, key.lastIndexOf("/"));
+        if (allowsRepo(owner, key)) reachable.add(owner);
+      }
+    }
+    return (target: GitAccessTarget, level: "reach" | "authority" = "reach") => {
+      const owner = target.owner.toLowerCase();
+      if (target.repo) return allowsRepo(owner, `${owner}/${target.repo.toLowerCase()}`);
+      return scopes.every(scope => scope.owners.has(owner)) || (level === "reach" && reachable.has(owner));
+    };
+  }
+
   async function canUse(
     ctx: RequestContext,
     target: GitAccessTarget,
     op: GitAccessOperation,
     opts?: { ownerLevel?: "reach" | "authority" },
   ): Promise<boolean> {
-    const organizationId = ctx.organizationId || undefined;
-    if (!organizationId) return !isScoped(ctx);
-
     try {
-      const member = await repos.member.find(organizationId, ctx.userId);
-      if (!member) return false;
-      // A scoped token never gets owner auto-access — it's limited to its grants.
-      if (!isScoped(ctx) && member.role === "owner") return true;
-
-      const grants = await grantSourceFor(ctx).listByMember(organizationId, ctx.userId);
-
-      const ownerLevel = opts?.ownerLevel ?? "reach";
-      const ownerLc = target.owner.toLowerCase();
-      const repoKey = target.repo ? `${ownerLc}/${target.repo.toLowerCase()}` : null;
-
-      for (const g of grants) {
-        if (!permits(g.permissions, op)) continue;
-
-        // Provider-wide grant, conventionally resourceId "*".
-        if (g.resourceType === grantTypes.root) return true;
-
-        // Org/account-level grant — resourceId is the owner login, matched
-        // against the target owner (covers every repo under that account).
-        if (g.resourceType === grantTypes.namespace && g.resourceId.toLowerCase() === ownerLc) {
-          return true;
-        }
-
-        if (g.resourceType === grantTypes.repository) {
-          const grantedRepo = g.resourceId.toLowerCase();
-          // Exact repo match …
-          if (repoKey && grantedRepo === repoKey) return true;
-          // … or, for an owner-level check (no specific repo) in "reach" mode, any
-          // granted repo under this owner lets them through (downstream filtering /
-          // the project binding narrows to the actual repo). In "authority" mode it
-          // does NOT: one repo is not authority over the account.
-          if (
-            !repoKey &&
-            ownerLevel === "reach" &&
-            grantedRepo.slice(0, grantedRepo.lastIndexOf("/")) === ownerLc
-          ) {
-            return true;
-          }
-        }
-      }
-
-      return false;
+      const allowed = await allowedTargets(ctx, op);
+      return allowed(target, opts?.ownerLevel);
     } catch (diagnosticFailure) {
       observeCaughtError(diagnosticFailure, "platform/engine/modules/git/access");
       return false;
@@ -137,31 +158,23 @@ export function createGitAccess(grantTypes: GitProviderDefinition["grantTypes"])
     ctx: RequestContext,
     target: GitAccessTarget,
   ): Promise<ResolvedSourceAccess> {
-    const organizationId = ctx.organizationId || undefined;
-    if (!organizationId) {
-      // Same contract as canUse: no org context means a system/background
-      // job with no membership to scope against. A scoped token gets nothing.
-      return isScoped(ctx) ? NO_SOURCE_ACCESS : fullSourceAccess;
-    }
-
     try {
-      const member = await repos.member.find(organizationId, ctx.userId);
-      if (!member) return NO_SOURCE_ACCESS;
-      // A scoped token never inherits owner auto-access — it is limited to its grants.
-      if (!isScoped(ctx) && member.role === "owner") {
-        return fullSourceAccess;
+      const sets = await gitGrantSets(ctx);
+      if (sets === "none") return NO_SOURCE_ACCESS;
+      let access = ctx.credential?.readOnly ? { readPaths: [WHOLE_REPO], writePaths: [] } : fullSourceAccess;
+      if (sets === "all") return access;
+      for (const grants of sets) {
+        const grant = governingGrant(grants, target);
+        if (!grant) return NO_SOURCE_ACCESS;
+        // Paths alone never grant the corresponding read or write permission.
+        access = {
+          readPaths: permits(grant.permissions, "read")
+            ? sharedPaths(grant.scope?.read?.paths ?? [], access.readPaths) : [],
+          writePaths: permits(grant.permissions, "write")
+            ? sharedPaths(grant.scope?.write?.paths ?? [], access.writePaths) : [],
+        };
       }
-
-      const grants = await grantSourceFor(ctx).listByMember(organizationId, ctx.userId);
-      const grant = governingGrant(grants, target);
-      if (!grant) return NO_SOURCE_ACCESS;
-
-      // The scope is the SURFACE; the permission array is still the VERB. A scope
-      // naming write paths on a read-only grant grants no writes.
-      return {
-        readPaths: permits(grant.permissions, "read") ? (grant.scope?.read?.paths ?? []) : [],
-        writePaths: permits(grant.permissions, "write") ? (grant.scope?.write?.paths ?? []) : [],
-      };
+      return access;
     } catch (diagnosticFailure) {
       observeCaughtError(diagnosticFailure, "platform/engine/modules/git/access");
       return NO_SOURCE_ACCESS;
@@ -246,108 +259,34 @@ export function createGitAccess(grantTypes: GitProviderDefinition["grantTypes"])
     }
   }
 
-  /**
-   * Drop directory entries the caller may not see. Same `keyOf` shape as
-   * `filterAllowedRepos` below.
-   */
-  /**
-   * Filter a list of repos down to the ones the caller is allowed to
-   * see/use. Owner → unchanged. Others → only granted repos (repo grant, a
-   * covering namespace grant, or provider-wide access). Used by the repo-picker
-   * list endpoints so members only ever see what the owner granted.
-   *
-   * Matching needs only the repo's owner + name: namespace grants are
-   * keyed by owner login (matched against repo.owner), so no installation-id
-   * mapping is required.
-   */
-  async function filterAllowedRepos<T>(
+  async function filterAllowed<T>(
     ctx: RequestContext,
     list: T[],
-    keyOf: (item: T) => { owner: string; repo: string },
+    keyOf: (item: T) => GitAccessTarget,
   ): Promise<T[]> {
-    const organizationId = ctx.organizationId || undefined;
-    if (!organizationId) return isScoped(ctx) ? [] : list;
-
     try {
-      const member = await repos.member.find(organizationId, ctx.userId);
-      if (!member) return [];
-      if (!isScoped(ctx) && member.role === "owner") return list;
-
-      const grants = await grantSourceFor(ctx).listByMember(organizationId, ctx.userId);
-      if (grants.length === 0) return [];
-
-      // A provider-wide grant short-circuits to full visibility.
-      if (
-        grants.some((g) => g.resourceType === grantTypes.root && permits(g.permissions, "list"))
-      ) {
-        return list;
-      }
-
-      const grantedOwners = new Set(
-        grants
-          .filter((g) => g.resourceType === grantTypes.namespace && permits(g.permissions, "list"))
-          .map((g) => g.resourceId.toLowerCase()),
-      );
-      const grantedRepos = new Set(
-        grants
-          .filter((g) => g.resourceType === grantTypes.repository && permits(g.permissions, "list"))
-          .map((g) => g.resourceId.toLowerCase()),
-      );
-
-      return list.filter((item) => {
-        const k = keyOf(item);
-        const ownerLc = k.owner.toLowerCase();
-        if (grantedOwners.has(ownerLc)) return true;
-        if (grantedRepos.has(`${ownerLc}/${k.repo.toLowerCase()}`)) return true;
-        return false;
-      });
+      const allowed = await allowedTargets(ctx, "list");
+      return list.filter(item => allowed(keyOf(item)));
     } catch (diagnosticFailure) {
       observeCaughtError(diagnosticFailure, "platform/engine/modules/git/access");
       return [];
     }
   }
 
-  async function filterAllowedAccounts<T>(
+  function filterAllowedRepos<T>(
+    ctx: RequestContext,
+    list: T[],
+    keyOf: (item: T) => { owner: string; repo: string },
+  ) {
+    return filterAllowed(ctx, list, keyOf);
+  }
+
+  function filterAllowedAccounts<T>(
     ctx: RequestContext,
     accounts: T[],
     loginOf: (item: T) => string,
-  ): Promise<T[]> {
-    const organizationId = ctx.organizationId || undefined;
-    if (!organizationId) return isScoped(ctx) ? [] : accounts;
-
-    try {
-      const member = await repos.member.find(organizationId, ctx.userId);
-      if (!member) return [];
-      if (!isScoped(ctx) && member.role === "owner") return accounts;
-
-      const grants = await grantSourceFor(ctx).listByMember(organizationId, ctx.userId);
-      if (grants.length === 0) return [];
-      if (
-        grants.some((g) => g.resourceType === grantTypes.root && permits(g.permissions, "list"))
-      ) {
-        return accounts;
-      }
-
-      const grantedOwners = new Set(
-        grants
-          .filter((g) => g.resourceType === grantTypes.namespace && permits(g.permissions, "list"))
-          .map((g) => g.resourceId.toLowerCase()),
-      );
-      // Owners that appear as the prefix of any repo-level grant.
-      const repoGrantOwners = new Set(
-        grants
-          .filter((g) => g.resourceType === grantTypes.repository && permits(g.permissions, "list"))
-          .map((g) => g.resourceId.toLowerCase().slice(0, g.resourceId.lastIndexOf("/"))),
-      );
-
-      return accounts.filter((item) => {
-        const loginLc = loginOf(item).toLowerCase();
-        return grantedOwners.has(loginLc) || repoGrantOwners.has(loginLc);
-      });
-    } catch (diagnosticFailure) {
-      observeCaughtError(diagnosticFailure, "platform/engine/modules/git/access");
-      return [];
-    }
+  ) {
+    return filterAllowed(ctx, accounts, item => ({ owner: loginOf(item) }));
   }
 
   return {

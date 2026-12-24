@@ -1,4 +1,4 @@
-import { AppError, ConflictError } from "@repo/core";
+import { AppError, ConflictError, hasOrganizationRole } from "@repo/core";
 import { readLocalGlabToken } from "@repo/adapters";
 import { repos } from "@repo/db";
 import type { ExecutionContext } from "../../../context";
@@ -16,7 +16,7 @@ export async function canLinkGlab(ctx: ExecutionContext) {
   return (
     hostCliEnabled() &&
     (ctx.sessionKind === "cookie" || ctx.sessionKind === "zero-auth") &&
-    (ctx.role === "admin" || ctx.role === "owner") &&
+    hasOrganizationRole(ctx, "admin") &&
     (await instanceAuthorization.allows(ctx))
   );
 }

@@ -1092,11 +1092,10 @@ export interface DeploymentContextType {
   ) => Promise<{ success: boolean; error?: string; errorType?: string }>;
   /** Re-detect the selected branch before applying its name and build defaults. */
   rescanWithBranch: (branch: string) => Promise<{ success: boolean; error?: string }>;
-  /** Folder-upload hydration — seed from the user-picked stack's defaults
-   *  (no auto-detection); falls back to the session scan when no stack given. */
+  /** Prepare the uploaded folder using its server-side source scan. */
   initializeFromUpload: (
     sessionId: string,
-    context?: { projectId?: string; stack?: string; packageManager?: string; name?: string },
+    context?: { projectId?: string },
   ) => Promise<{ success: boolean; error?: string; errorType?: string }>;
   /** Config-edit hydration from SAVED project data — no repo re-detection. */
   initializeFromProject: (

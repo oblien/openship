@@ -126,7 +126,7 @@ it("pins the API installer and its patched Node runtime", async () => {
   const dockerfile = await readFile(join(apiDir, "Dockerfile"), "utf8");
   expect(dockerfile).toContain(`FROM oven/bun:${version}@sha256:`);
   const nodeImage = dockerfile.match(
-    /^ARG NODE_IMAGE=(node:22\.23\.4-bookworm-slim@sha256:[a-f0-9]{64})$/m,
+    /^ARG NODE_IMAGE=(node:24\.24\.0-bookworm-slim@sha256:[a-f0-9]{64})$/m,
   )?.[1];
   expect(nodeImage).toBeDefined();
   expect(dockerfile).toContain("FROM ${NODE_IMAGE} AS runner");

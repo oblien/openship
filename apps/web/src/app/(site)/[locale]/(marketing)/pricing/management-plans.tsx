@@ -51,7 +51,8 @@ function ManagementCards({ management, annual }: {
               ? copy("{price}/mo, billed yearly", { price: money(Math.round(plan.price / 12)) })
               : "Per workspace · Billed monthly"}
             href={managePlanHref(plan.id, annual ? "annual" : "monthly")}
-            cta={copy("Choose {name}", { name: plan.name })}
+            cta={plan.id === "basic" ? copy("Try Basic free") : copy("Choose {name}", { name: plan.name })}
+            description={plan.id === "basic" ? copy("One month free · No card required") : undefined}
             benefits={["VPS, AWS, Azure & Google Cloud"]}
             support={plan.support}
           >
