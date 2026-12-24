@@ -3,7 +3,7 @@ import { generateKeyPairSync } from "node:crypto";
 import { spawn } from "node:child_process";
 import { mkdtemp, mkdir, readFile, writeFile, rename, rm, cp, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { connect } from "node:net";
+import { connect, createServer } from "node:net";
 import { Server, type Connection } from "ssh2";
 import { SshExecutor } from "../../adapters/src/system/ssh-executor";
 import type { CommandExecutor } from "@repo/adapters";
@@ -378,6 +378,36 @@ describe.skipIf(process.env.OPENSHIP_ASSISTANT_E2E !== "1")(
         expect(JSON.parse(await readFile(path, "utf8"))).toEqual(first);
       } finally {
         host.startupDelay = false;
+      }
+    }, 120000);
+
+    it("starts on another port when the chosen one is taken", async () => {
+      const row = connection("taken-port");
+      rows.push(row);
+      const other = createServer((socket) => socket.destroy());
+      const write = host.executor!.writeFile;
+      const writes = vi.spyOn(host.executor!, "writeFile").mockImplementation(async (...args) => {
+        const port = /ADDR=127\.0\.0\.1:(\d+)/.exec(String(args[1]))?.[1];
+        if (port && !other.listening)
+          await new Promise<void>((resolve) => {
+            other.once("error", () => resolve()); // Already taken by something else.
+            other.listen(Number(port), "127.0.0.1", resolve);
+          });
+        await write(...args);
+      });
+      try {
+        clients.push(await createRemoteAssistantClient(row));
+        const path = join(
+          directory,
+          ".openship/assistants",
+          assistantProfileKey(row),
+          "service.json",
+        );
+        const { port } = JSON.parse(await readFile(path, "utf8"));
+        expect(port).not.toBe((other.address() as { port: number }).port);
+      } finally {
+        writes.mockRestore();
+        other.close();
       }
     }, 120000);
 

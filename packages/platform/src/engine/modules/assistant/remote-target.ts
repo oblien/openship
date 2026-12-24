@@ -319,64 +319,68 @@ export async function createRemoteAssistantClient(
           },
           { mutation: true, scope: "assistant" },
         );
-        const next: Installed = {
-          port: randomInt(20000, 60000),
-          token: randomBytes(32).toString("hex"),
-          version: SDK_VERSION,
-          policy,
-        };
-        const daemonEnv = {
-          ...env,
-          ADDR: `127.0.0.1:${next.port}`,
-          AGENT_CWD: `${root}/work`,
-          STATE_PATH: `${root}/state.json`,
-          DAEMON_TOKEN: next.token,
-          AGENT_TYPE: "codex",
-          MINDWIRE_AUTH_SOURCE: JSON.stringify({
-            home: `${root}/home`,
-            environment: {},
-            reuse: "manual",
-          }),
-        };
-        // No API/Stripe/database environment is forwarded, and no host-native auth is read.
-        await writeAtomic(
-          access.executor,
-          `${root}/launch`,
-          `#!/bin/sh\ncd ${sq(`${root}/work`)} || exit 1\nexec env -i ${variables(daemonEnv)} ${sq(`${root}/mindwired`)}\n`,
-          0o700,
-        );
-        // Keep the private endpoint recoverable if startup or its response is delayed.
-        // A retry can authenticate and reuse this daemon instead of losing its identity.
-        await writeAtomic(access.executor, `${root}/service.json`, JSON.stringify(next), 0o600);
-        await access.run((executor) =>
-          executor.exec(
-            `umask 077; nohup ${sq(`${root}/launch`)} > ${sq(`${root}/service.log`)} 2>&1 < /dev/null &`,
-          ),
-        );
-        const connected = await transport(next);
-        const check = new Mindwire({
-          target: { name: "assistant-check", connect: async () => connected },
-          requestTimeoutMs: 1000,
-        });
-        let ready = false;
         const startupDeadline = Date.now() + 30_000;
-        while (Date.now() < startupDeadline) {
-          try {
-            ready = (await check.health()).version === SDK_VERSION;
-          } catch {
-            /* diagnostics-ignore: Readiness is polled during startup; the bounded deadline reports failure. */
-            /* Startup only. */
-          }
-          if (ready) break;
-          await new Promise((resolve) => setTimeout(resolve, 250));
-        }
-        if (!ready) {
-          await connected.stop();
-          throw fail(
-            "Mindwire could not start on the selected server. Check that host's available memory and loopback networking.",
+        for (;;) {
+          const next: Installed = {
+            port: randomInt(20000, 60000),
+            token: randomBytes(32).toString("hex"),
+            version: SDK_VERSION,
+            policy,
+          };
+          const daemonEnv = {
+            ...env,
+            ADDR: `127.0.0.1:${next.port}`,
+            AGENT_CWD: `${root}/work`,
+            STATE_PATH: `${root}/state.json`,
+            DAEMON_TOKEN: next.token,
+            AGENT_TYPE: "codex",
+            MINDWIRE_AUTH_SOURCE: JSON.stringify({
+              home: `${root}/home`,
+              environment: {},
+              reuse: "manual",
+            }),
+          };
+          // No API/Stripe/database environment is forwarded, and no host-native auth is read.
+          await writeAtomic(
+            access.executor,
+            `${root}/launch`,
+            `#!/bin/sh\ncd ${sq(`${root}/work`)} || exit 1\nexec env -i ${variables(daemonEnv)} ${sq(`${root}/mindwired`)}\n`,
+            0o700,
           );
+          // Keep the private endpoint recoverable if startup or its response is delayed.
+          // A retry can authenticate and reuse this daemon instead of losing its identity.
+          await writeAtomic(access.executor, `${root}/service.json`, JSON.stringify(next), 0o600);
+          await access.run((executor) =>
+            executor.exec(
+              `umask 077; nohup ${sq(`${root}/launch`)} > ${sq(`${root}/service.log`)} 2>&1 < /dev/null &`,
+            ),
+          );
+          const connected = await transport(next);
+          const check = new Mindwire({
+            target: { name: "assistant-check", connect: async () => connected },
+            requestTimeoutMs: 1000,
+          });
+          while (Date.now() < startupDeadline) {
+            try {
+              if ((await check.health()).version === SDK_VERSION) return connected;
+            } catch {
+              /* diagnostics-ignore: Readiness is polled during startup; the bounded deadline reports failure. */
+              /* Startup only. */
+            }
+            // A service or an outgoing connection may already use the port. Try a new one.
+            const log = await access.executor.readFile(`${root}/service.log`).catch(() => {
+              /* diagnostics-ignore: The log does not exist until the daemon has been launched. */
+              return "";
+            });
+            if (log.includes(`:${next.port}: bind: address already in use`)) break;
+            await new Promise((resolve) => setTimeout(resolve, 250));
+          }
+          await connected.stop();
+          if (Date.now() >= startupDeadline)
+            throw fail(
+              "Mindwire could not start on the selected server. Check that host's available memory and loopback networking.",
+            );
         }
-        return connected;
       });
     }
     const mindwire = new Mindwire({
