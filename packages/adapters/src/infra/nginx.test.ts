@@ -2122,6 +2122,26 @@ describe("provisionCert legacy route recovery", () => {
     },
   );
 
+  test("protects both listeners, keeps the gate on certificate repair and permits explicit removal", async () => {
+    const { nginx, conf, issue, files } = issuing();
+    await nginx.registerRoute({ ...route, cloudflareOnly: true });
+    expect(conf(slug)).toContain("if ($openship_direct_http) { return 403; }");
+    expect([...files.keys()].some(name => name.endsWith("_openship-cloudflare-origin.conf"))).toBe(true);
+    issue();
+    await nginx.registerRoute({ ...route, tls: true });
+    expect(conf(slug)).toContain("if ($openship_direct_http) { return 403; }");
+    expect(conf(slug)).toContain("if ($openship_direct_peer) { return 403; }");
+    await nginx.setRouteProtection(domain, null, false);
+    expect(conf(slug)).not.toContain("$openship_direct_");
+  });
+
+  test("refuses to lose a Cloudflare restriction when the sidecar is missing", async () => {
+    const { nginx, conf } = await legacy({ ...route, cloudflareOnly: true });
+    const before = conf(slug);
+    await expect(nginx.provisionCert(domain)).rejects.toThrow("Cannot recover this route's Cloudflare");
+    expect(conf(slug)).toBe(before);
+  });
+
   test("does not expose private sidecar data in a parse failure", async () => {
     const { nginx, files } = await legacy();
     files.set(statePath, '{"signingKey":"private-key-material"');

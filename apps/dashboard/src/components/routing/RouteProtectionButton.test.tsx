@@ -169,3 +169,18 @@ it("keeps the wizard editor in place with custom HTML and clears it when disable
   expect(document.querySelector("textarea")).toBeNull();
   expect(api.changeRouteProtection).not.toHaveBeenCalled();
 });
+
+it("can restrict a hostname without setting or sending a password", async () => {
+  api.changeRouteProtection.mockResolvedValue({
+    data: { hostname: "private.test", enabled: false, cloudflareOnly: true, status: "applied" },
+  });
+  await act(async () =>
+    root.render(<RouteProtectionPanel hostname="private.test" projectId="proj" />),
+  );
+  await click("Only accept traffic from Cloudflare");
+  expect(api.changeRouteProtection).toHaveBeenCalledWith("proj", {
+    hostname: "private.test", action: "cloudflare", cloudflareOnly: true,
+  });
+  expect(container.textContent).toContain("Cloudflare origin protection is active");
+  expect(container.textContent).not.toContain("This route is public");
+});

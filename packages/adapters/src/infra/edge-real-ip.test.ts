@@ -6,6 +6,7 @@ import {
   EDGE_CONTAINER_REAL_IP_POLICY_GLOB,
   DEFAULT_EDGE_REAL_IP_HEADER,
   cloudEdgeRealIpConf,
+  cloudflareOriginConf,
   cloudEdgeTrustedProxyConf,
   edgeContainerRealIpFiles,
   edgeRealIpConf,
@@ -229,4 +230,14 @@ describe("mixed container edge versions", () => {
     expect(defaults).toContain(`set_real_ip_from ${CLOUDFLARE_IPV4[0]};`);
     expect(defaults).not.toContain("192.0.2.10");
   });
+});
+
+it("restricts origins to the original peer using only the built-in IPv4 and IPv6 ranges", () => {
+  process.env.OPENSHIP_EDGE_TRUSTED_PROXIES = "192.0.2.0/24";
+  const conf = cloudflareOriginConf("/.well-known/acme-challenge/");
+  expect(conf).toContain("geo $realip_remote_addr $openship_direct_peer");
+  expect(conf).not.toContain("192.0.2.");
+  expect(conf).not.toContain("$http_");
+  for (const cidr of [...CLOUDFLARE_IPV4, ...CLOUDFLARE_IPV6]) expect(conf).toContain(`${cidr} 0;`);
+  expect(conf).toContain("~^1:/[.]well-known/acme-challenge/[A-Za-z0-9_-]+$ 0;");
 });

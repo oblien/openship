@@ -509,6 +509,11 @@
       "dnsPropagation": "قد تستغرق تغييرات DNS ما يصل إلى 48 ساعة."
     },
     "protection": {
+      "cloudflareOnly": "السماح بالزيارات من Cloudflare فقط",
+      "cloudflareHint": "فعّل وكيل Cloudflare لهذا النطاق أولًا. ستتلقى الطلبات المباشرة رمز 403 باستثناء طلبات التحقق من الشهادة عبر HTTP.",
+      "cloudflareActive": "حماية الخادم الأصلي عبر Cloudflare مفعّلة",
+      "keepCloudflare": "هل تريد إزالة كلمة المرور والإبقاء على قيد Cloudflare؟",
+      "removePassword": "إزالة كلمة المرور",
       "unknown": "تعذر التحقق من حالة الحماية.",
       "title": "الحماية بكلمة مرور",
       "chooseHostname": "اختر اسم النطاق أولاً",

@@ -76,6 +76,7 @@ export async function listRouteProtection(
   return Promise.all((await repos.routeProtection.list(projectId)).map(async (row) => {
     const result: RouteProtectionStatus = {
       hostname: row.hostname, enabled: row.enabled,
+      ...(row.cloudflareOnly && { cloudflareOnly: true }),
       status: (!row.enabled || row.hasSecret) && row.revision === row.appliedRevision ? "applied" : "pending",
     };
     if (row.enabled && row.hasSecret) {
@@ -231,14 +232,14 @@ export async function resolveProjectRouteProtection(
   projectId: string,
   hostname: string,
 ): Promise<{
-  routeOptions: Pick<RouteConfig, "protection" | "terminatesTlsLocally">;
+  routeOptions: Pick<RouteConfig, "protection" | "cloudflareOnly" | "terminatesTlsLocally">;
   onApplied?: () => Promise<void>;
 }> {
   await inheritPreviewRouteProtection(projectId, hostname);
   const row = await repos.routeProtection.readPrivate(projectId, hostname.toLowerCase());
   // The database owns the policy for managed project routes. Do not inherit a
   // sidecar password left by a previous project that used this hostname.
-  if (!row) return { routeOptions: { protection: null } };
+  if (!row) return { routeOptions: { protection: null, cloudflareOnly: false } };
   const owner = await repos.domain.findByHostname(hostname);
   if (owner?.projectId !== projectId)
     throw new AppError(
@@ -246,11 +247,13 @@ export async function resolveProjectRouteProtection(
       409,
       "ROUTE_OWNER_CHANGED",
     );
+  if (row.cloudflareOnly) assertCloudflareOrigin(owner);
   const protection = privatePolicy(row);
   const { hostname: savedHostname, revision, appliedRevision } = row;
   return {
     routeOptions: {
       protection,
+      cloudflareOnly: row.cloudflareOnly === true,
       ...(protection
         ? { terminatesTlsLocally: !owner.externalIngress && owner.domainType !== "free" }
         : {}),
@@ -260,6 +263,17 @@ export async function resolveProjectRouteProtection(
         ? () => repos.routeProtection.markApplied(projectId, savedHostname, revision)
         : undefined,
   };
+}
+
+function assertCloudflareOrigin(domain?: {
+  externalIngress: boolean; domainType: string | null; operatorManagedOrigin: boolean;
+} | null) {
+  if (!domain || domain.externalIngress || domain.domainType !== "custom" || domain.operatorManagedOrigin)
+    throw new AppError(
+      "Cloudflare origin protection requires a custom hostname served by the OpenShip edge.",
+      400,
+      "ROUTE_PROTECTION_UNSUPPORTED",
+    );
 }
 
 /** A durable intent precedes edge publication. Only an acknowledged, validated
@@ -308,6 +322,8 @@ export async function changeRouteProtection(
         );
       if (domain) await domainExecution(ctx, domain.id);
       const prior = await repos.routeProtection.readPrivate(projectId, hostname);
+      const cloudflareOnly = input.action === "cloudflare" ? input.cloudflareOnly : prior?.cloudflareOnly === true;
+      if (cloudflareOnly) assertCloudflareOrigin(domain);
       if ((input.action === "revoke" || input.action === "configure") && !prior?.secret)
         throw new AppError(
           "This route has no saved password.",
@@ -317,7 +333,7 @@ export async function changeRouteProtection(
       if (input.action === "retry" && !prior) throw new NotFoundError("Route protection", hostname);
       let policy =
         prepared ??
-        (input.action === "unlock"
+        (input.action === "unlock" || !prior
           ? null
           : input.action === "revoke"
             ? revokeRouteSessions(privatePolicy(prior!)!)
@@ -334,6 +350,7 @@ export async function changeRouteProtection(
           hostname,
           revision,
           policy === null ? null : JSON.stringify(policy),
+          cloudflareOnly,
         );
       if (project.previewSettings?.protectionHostname === hostname)
         for (const preview of await repos.pullRequestPreview.list(project.id, ctx.organizationId))
@@ -341,6 +358,7 @@ export async function changeRouteProtection(
       const result: RouteProtectionStatus = {
         hostname,
         enabled: policy !== null,
+        ...(cloudflareOnly && { cloudflareOnly: true }),
         status: "pending",
         ...(policy ? { options: publicOptions(policy) } : {}),
       };
@@ -357,7 +375,7 @@ export async function changeRouteProtection(
             400,
             "ROUTE_PROTECTION_UNSUPPORTED",
           );
-        if (await routing.setRouteProtection(hostname, policy)) {
+        if (await routing.setRouteProtection(hostname, policy, cloudflareOnly)) {
           await repos.routeProtection.markApplied(projectId, hostname, revision);
           return { ...result, status: "applied" };
         }
@@ -377,10 +395,10 @@ export async function assertRouteProtectionTarget(
 ) {
   if (
     (target === "cloud" || target === "cluster" || isHostedTarget(target)) &&
-    (await repos.routeProtection.list(project.id)).some((row) => row.enabled)
+    (await repos.routeProtection.list(project.id)).some((row) => row.enabled || row.cloudflareOnly)
   ) {
     throw new AppError(
-      "This project has password-protected routes. Keep it on a self-hosted HTTPS edge, or remove protection before changing targets.",
+      "This project has protected routes. Keep it on a self-hosted HTTPS edge, or remove protection before changing targets.",
       409,
       "ROUTE_PROTECTION_UNSUPPORTED",
     );

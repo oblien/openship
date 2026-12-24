@@ -509,6 +509,11 @@
       "dnsPropagation": "La propagation des changements DNS peut prendre jusqu'à 48 heures."
     },
     "protection": {
+      "cloudflareOnly": "Accepter uniquement le trafic de Cloudflare",
+      "cloudflareHint": "Activez d’abord le proxy Cloudflare pour ce domaine. Les requêtes directes recevront une erreur 403, sauf pour la validation HTTP des certificats.",
+      "cloudflareActive": "La protection de l’origine par Cloudflare est active",
+      "keepCloudflare": "Supprimer le mot de passe et conserver la restriction Cloudflare ?",
+      "removePassword": "Supprimer le mot de passe",
       "unknown": "Impossible de vérifier la protection.",
       "title": "Protection par mot de passe",
       "chooseHostname": "Choisissez d’abord un nom d’hôte",

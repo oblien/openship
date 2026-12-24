@@ -90,12 +90,15 @@ export const ConnectProjectDomainInputSchema = Type.Object({
   sslChallenge: Type.Optional(Type.Union([Type.Literal("http-01"), Type.Literal("dns-01")])),
 }, { additionalProperties: false });
 export const RouteProtectionStatusSchema = Type.Object({
+  cloudflareOnly: Type.Optional(Type.Boolean()),
   hostname: Type.String(), enabled: Type.Boolean(),
   status: Type.Union([Type.Literal("pending"), Type.Literal("applied")]),
   options: Type.Optional(RouteProtectionOptionsSchema),
 }, { additionalProperties: false });
 export type RouteProtectionStatus = Static<typeof RouteProtectionStatusSchema>;
 export const RouteProtectionInputSchema = Type.Union([
+  Type.Object({ hostname: Type.String({ minLength: 1, maxLength: 253 }), action: Type.Literal("cloudflare"),
+    cloudflareOnly: Type.Boolean() }, { additionalProperties: false }),
   Type.Object({ hostname: Type.String({ minLength: 1, maxLength: 253 }), action: Type.Literal("protect"),
     password: Type.String({ minLength: 12, maxLength: 256, writeOnly: true }),
     options: Type.Optional(RouteProtectionOptionsSchema) }, { additionalProperties: false }),

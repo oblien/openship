@@ -13,6 +13,7 @@ import { useI18n } from "@/components/i18n-provider";
 import { Modal } from "@/components/ui/Modal";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Switch } from "@/components/ui/Switch";
 import { Checkbox } from "@/components/ui/Checkbox";
 import { Tabs } from "@/components/ui/Tabs";
 import { CustomSelect } from "@/components/ui/CustomSelect";
@@ -102,8 +103,9 @@ function ProtectionEditor({
       .listRouteProtection(projectId)
       .then((result) => {
         if (active) {
-          setStatus(result.data.find((row) => row.hostname === hostname));
-          const next = result.data.find((row) => row.hostname === hostname)?.options ?? defaults;
+          const current = result.data.find((row) => row.hostname === hostname);
+          setStatus(current);
+          const next = current?.options ?? defaults;
           setOptions(next);
           setCustomPage(!!next.loginHtml);
           setKnown(true);
@@ -121,6 +123,7 @@ function ProtectionEditor({
   }, [projectId, hostname, unsupported, w.loadFailed, refresh, open, draft]);
 
   const enabled = !!draft || status?.enabled === true;
+  const cloudflareOnly = status?.cloudflareOnly === true;
   async function save(action: RouteProtectionInput["action"]) {
     setBusy(true);
     setError("");
@@ -139,7 +142,9 @@ function ProtectionEditor({
                 action,
                 options: { ...options, loginHtml: customPage ? options.loginHtml : undefined },
               }
-            : { hostname, action };
+            : action === "cloudflare"
+              ? { hostname, action, cloudflareOnly: !cloudflareOnly }
+              : { hostname, action };
       if (projectId) {
         const result = await projectsApi.changeRouteProtection(projectId, input);
         setStatus(result.data);
@@ -149,7 +154,7 @@ function ProtectionEditor({
       } else {
         onDraftChange?.(undefined);
       }
-      setPassword("");
+      if (action !== "cloudflare") setPassword("");
       setConfirmUnlock(false);
       if (!projectId) setOpen(false);
     } catch (err) {
@@ -170,7 +175,7 @@ function ProtectionEditor({
       setBusy(false);
     }
   }
-  const applied = known && status?.enabled && status.status === "applied";
+  const applied = known && (enabled || cloudflareOnly) && status?.status === "applied";
   const showHtml = options.mode !== "basic" && customPage;
   const lockClass = applied
     ? "text-success bg-success-bg hover:text-success hover:bg-success-bg"
@@ -268,7 +273,7 @@ function ProtectionEditor({
       )}
       {confirmUnlock && (
         <div className="space-y-3 rounded-xl bg-muted/40 p-4">
-          <p className="text-sm">{w.unlockConfirm}</p>
+          <p className="text-sm">{cloudflareOnly ? w.keepCloudflare : w.unlockConfirm}</p>
           <div className="flex flex-wrap gap-2">
             <Button
               type="button"
@@ -276,7 +281,7 @@ function ProtectionEditor({
               disabled={busy}
               onClick={() => void save("unlock")}
             >
-              {w.unlock}
+              {cloudflareOnly ? w.removePassword : w.unlock}
             </Button>
             <Button
               type="button"
@@ -314,7 +319,7 @@ function ProtectionEditor({
               : status?.status === "pending"
                 ? w.pending
                 : applied
-                  ? w.protected
+                  ? enabled ? w.protected : w.cloudflareActive
                   : w.public}
       </p>
       {error && (
@@ -331,6 +336,20 @@ function ProtectionEditor({
         >
           {w.retry}
         </Button>
+      )}
+      {inline && projectId && (
+        <section className="flex items-center justify-between gap-6 rounded-2xl bg-card p-5">
+          <div className="space-y-1">
+            <h3 className="text-sm font-medium">{w.cloudflareOnly}</h3>
+            <p className="max-w-2xl text-sm text-muted-foreground">{w.cloudflareHint}</p>
+          </div>
+          <Switch
+            ariaLabel={w.cloudflareOnly}
+            checked={cloudflareOnly}
+            disabled={busy || loading || !known}
+            onChange={() => void save("cloudflare")}
+          />
+        </section>
       )}
       <form
         className={`grid items-start gap-5 ${showHtml ? "@3xl/protection:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)]" : inline ? "@3xl/protection:grid-cols-2" : ""}`}

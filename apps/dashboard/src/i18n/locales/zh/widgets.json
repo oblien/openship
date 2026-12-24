@@ -509,6 +509,11 @@
       "dnsPropagation": "DNS 更改最多可能需要 48 小时才能生效。"
     },
     "protection": {
+      "cloudflareOnly": "仅允许来自 Cloudflare 的流量",
+      "cloudflareHint": "请先为此主机名启用 Cloudflare 代理。除了 HTTP 证书验证请求，直接访问将返回 403。",
+      "cloudflareActive": "Cloudflare 源站保护已启用",
+      "keepCloudflare": "移除密码并保留 Cloudflare 限制？",
+      "removePassword": "移除密码",
       "unknown": "无法检查保护状态。",
       "title": "密码保护",
       "chooseHostname": "请先选择主机名",

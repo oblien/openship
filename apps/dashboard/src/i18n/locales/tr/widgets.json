@@ -509,6 +509,11 @@
       "dnsPropagation": "DNS değişiklikleri 48 saate kadar sürebilir."
     },
     "protection": {
+      "cloudflareOnly": "Yalnızca Cloudflare trafiğine izin ver",
+      "cloudflareHint": "Önce bu alan adı için Cloudflare proxy özelliğini açın. HTTP sertifika doğrulaması dışında doğrudan istekler 403 yanıtı alır.",
+      "cloudflareActive": "Cloudflare kaynak koruması etkin",
+      "keepCloudflare": "Parola kaldırılsın ve Cloudflare kısıtlaması korunsun mu?",
+      "removePassword": "Parolayı kaldır",
       "unknown": "Koruma durumu denetlenemedi.",
       "title": "Parola koruması",
       "chooseHostname": "Önce bir ana makine adı seçin",

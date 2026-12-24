@@ -65,6 +65,25 @@ import { SYSTEM } from "@repo/core";
 import { isIP } from "node:net";
 import { CLOUDFLARE_IPV4, CLOUDFLARE_IPV6 } from "./cloudflare-ips.generated";
 
+const cloudflareCidrs = [...CLOUDFLARE_IPV4, ...CLOUDFLARE_IPV6];
+
+/** A single HTTP-level classifier for all protected hosts. Extra real-IP proxies
+ * can report visitor IPs, but must never gain access to a Cloudflare-only origin. */
+export function cloudflareOriginConf(challengePrefix: typeof import("./openresty-lua").ACME_CHALLENGE_URL_PREFIX): string {
+  return [
+    "geo $realip_remote_addr $openship_direct_peer {",
+    "    default 1;",
+    ...cloudflareCidrs.map(cidr => `    ${cidr} 0;`),
+    "}",
+    'map "$openship_direct_peer:$uri" $openship_direct_http {',
+    "    default 1;",
+    "    ~^0: 0;",
+    `    ~^1:${challengePrefix.replaceAll(".", "[.]")}[A-Za-z0-9_-]+$ 0;`,
+    "}",
+    "",
+  ].join("\n");
+}
+
 export const DEFAULT_EDGE_REAL_IP_HEADER = "CF-Connecting-IP";
 
 /** Filename of the generated real-ip include, inside the OpenResty conf dir. */
@@ -171,7 +190,7 @@ export function edgeRealIpConf(header = edgeRealIpHeader(), extra = edgeTrustedP
     // An operator selecting another header must declare the proxies that supply it.
     ...(cloudflareHeader ? [
       `# Cloudflare's published edge ranges (${CLOUDFLARE_IPV4.length} v4 + ${CLOUDFLARE_IPV6.length} v6).`,
-      ...[...CLOUDFLARE_IPV4, ...CLOUDFLARE_IPV6].map((cidr) => `set_real_ip_from ${cidr};`),
+      ...cloudflareCidrs.map((cidr) => `set_real_ip_from ${cidr};`),
     ] : []),
   ];
 
