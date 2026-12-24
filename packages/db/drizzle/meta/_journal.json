@@ -1905,6 +1905,13 @@
       "when": 1795223453001,
       "tag": "0271_management_trial",
       "breakpoints": true
+    },
+    {
+      "idx": 272,
+      "version": "7",
+      "when": 1795223453002,
+      "tag": "0272_application_failure_reminder",
+      "breakpoints": true
     }
   ]
 }

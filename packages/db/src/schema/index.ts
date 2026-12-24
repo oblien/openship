@@ -76,6 +76,7 @@ export {
   notificationSubscription,
   notificationDefault,
   notificationDelivery,
+  applicationFailureReminder,
 } from "./notification";
 export {
   billingCustomer,
