@@ -1579,6 +1579,35 @@ describe("resolvePackageJson", () => {
   });
 });
 
+describe("detectStack - JS app beside another language's manifest", () => {
+  it.each(["requirements.txt", "Gemfile", "pyproject.toml", "Cargo.toml"])(
+    "installs and runs a Next.js app from package.json beside %s",
+    (manifest) => {
+      const result = detectStack(
+        files("package.json", "pnpm-lock.yaml", "next.config.ts", manifest),
+        JSON.parse(NEXT_PACKAGE_JSON),
+        { [manifest]: "" },
+      );
+      expect(result).toMatchObject({
+        stack: "nextjs",
+        packageManager: "pnpm",
+        installCommand: "pnpm install",
+        buildCommand: "pnpm build",
+        startCommand: "pnpm start",
+      });
+    },
+  );
+
+  it("keeps bundler when openship.json declares a Ruby app that ships package.json", () => {
+    const result = detectStack(
+      files("Gemfile", "package.json", "openship.json"),
+      { scripts: { build: "vite build" } },
+      { Gemfile: "", "openship.json": JSON.stringify({ framework: "sinatra" }) },
+    );
+    expect(result).toMatchObject({ stack: "sinatra", installCommand: "bundle install" });
+  });
+});
+
 describe("detectStack - recovers scripts when only the manifest text survives (#623)", () => {
   const nextBunFiles = files("package.json", "next.config.ts", "bun.lock");
 

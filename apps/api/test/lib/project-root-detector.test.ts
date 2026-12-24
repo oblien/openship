@@ -943,6 +943,36 @@ describe("applyWorkspaceContext - install command rewriting", () => {
     expect(adjusted.stack.installCommand).toBe("cd ../../.. && yarn install");
   });
 
+  it("installs a JS app with the workspace's manager beside a root requirements.txt", () => {
+    const root = {
+      rootDirectory: "",
+      files: [
+        { name: "package.json", type: "file" as const },
+        { name: "yarn.lock", type: "file" as const },
+        { name: "requirements.txt", type: "file" as const },
+      ],
+      packageJson: { workspaces: ["apps/*"] },
+      fileContents: {},
+    };
+
+    const selectedRoot = selectPreferredProjectRoot(root, [
+      {
+        rootDirectory: "apps/web",
+        source: "workspace" as const,
+        files: [
+          { name: "package.json", type: "file" as const },
+          { name: "next.config.js", type: "file" as const },
+        ],
+        packageJson: { dependencies: { next: "^15.0.0" }, scripts: { build: "next build" } },
+        fileContents: {},
+      },
+    ]);
+
+    const adjusted = applyWorkspaceContext(root, selectedRoot);
+    expect(adjusted.stack.installCommand).toBe("cd ../.. && yarn install");
+    expect(adjusted.stack.buildCommand).toBe("yarn build");
+  });
+
   it("does not rewrite when there is no workspace context", () => {
     const root = {
       rootDirectory: "",

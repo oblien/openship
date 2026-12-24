@@ -83,8 +83,16 @@ export function detectPackageManager(
   files: RepoFile[],
   packageJson?: { packageManager?: string; scripts?: Record<string, string>; engines?: Record<string, string> },
   fileContents?: Record<string, string>,
+  stack?: StackId,
 ): string {
   const fileSet = new Set(files.map((f) => f.name.toLowerCase()));
+
+  // A JS app may carry a requirements.txt or Gemfile for its scripts or tooling.
+  // Its own dependencies still come from package.json.
+  const language = stack && STACKS[stack].language;
+  if (fileSet.has("package.json") && (language === "javascript" || language === "typescript")) {
+    return detectNodePackageManager(fileSet, packageJson);
+  }
 
   // ── Non-JS languages (check manifests first) ──
   if (fileSet.has("go.mod")) return "go";
@@ -110,6 +118,14 @@ export function detectPackageManager(
     if (lower.endsWith(".csproj") || lower.endsWith(".fsproj") || lower.endsWith(".sln")) return "dotnet";
   }
 
+  return detectNodePackageManager(fileSet, packageJson);
+}
+
+/** The JS arm of `detectPackageManager`. */
+function detectNodePackageManager(
+  fileSet: ReadonlySet<string>,
+  packageJson: Parameters<typeof detectPackageManager>[1],
+): string {
   // Explicit repository tool selection wins over stale lockfiles.
   const declared = packageJson?.packageManager?.split("@")[0] ??
     (packageJson as { devEngines?: { packageManager?: { name?: string } } } | undefined)
@@ -538,11 +554,17 @@ export function detectStack(
       : "docker";
   }
 
+  // Metadata can declare another framework (openship.json, vercel.json, …). The
+  // package manager follows the framework that ends up deployed.
+  const metadata = parseDeploymentMetadata(fc);
+  const declared = metadata.find(
+    (meta) => !meta.nonLocal && STACK_IDS.includes(meta.framework as StackId),
+  )?.framework as StackId | undefined;
   const pm = detectPackageManager(files, packageJson as Record<string, unknown> & {
     packageManager?: string;
     scripts?: Record<string, string>;
     engines?: Record<string, string>;
-  }, fc);
+  }, fc, declared ?? matched);
 
   const stackDef = STACKS[matched] as StackDefinition;
 
@@ -613,7 +635,7 @@ export function detectStack(
 
   // Fold metadata (vercel.json / render.yaml / …) over heuristic detection so a
   // repo that already tells a PaaS how to build/run it deploys the same way here.
-  const resolved = applyMetadataOverrides(result, parseDeploymentMetadata(fc));
+  const resolved = applyMetadataOverrides(result, metadata);
   // Metadata can reclassify the framework. Resolve the pin after the final
   // classification so it cannot be discarded by a framework override.
   const defaultBuildImage = getBuildImage(

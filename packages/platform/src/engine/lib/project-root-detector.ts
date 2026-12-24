@@ -600,6 +600,8 @@ export function applyWorkspaceContext(
       scripts?: Record<string, string>;
       engines?: Record<string, string>;
     },
+    undefined,
+    selectedProject.stack.stack,
   );
 
   if (packageManager === "unknown") {
