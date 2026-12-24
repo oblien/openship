@@ -136,7 +136,6 @@
     "connectPrompt": "GitHub アカウントを接続してリポジトリをデプロイしましょう",
     "checkingConnection": "接続を確認中…",
     "addAccount": "アカウントを追加",
-    "installApp": "GitHub App をインストール",
     "manageOnGithub": "GitHub で管理",
     "disconnect": "切断",
     "disconnectTitle": "{label} を切断",

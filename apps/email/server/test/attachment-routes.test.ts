@@ -63,6 +63,10 @@ describe('attachment byte routes', () => {
       to: ['a@example.test'], subject: 'Too large', message: 'Test',
       attachments: [{ name: 'large.pdf', type: 'application/pdf', base64: Buffer.alloc(2 * MiB + 1).toString('base64') }],
     })).rejects.toThrow('2 MiB');
+    await expect(managed.send({
+      to: ['a@example.test'], subject: 'Inline quota', message: '<img src="data:image/png;base64,YQ==">',
+      attachments: Array.from({ length: 10 }, () => ({ name: 'file.txt', type: 'text/plain', base64: 'YQ==' })),
+    })).rejects.toThrow('10 files');
     expect(db.select().from(schema.mailJob).all()).toHaveLength(0);
   });
 
@@ -135,6 +139,28 @@ describe('attachment byte routes', () => {
         ],
       }),
     );
+  });
+
+  it('sends a repeated design image once without replacing forwarded inline images', async () => {
+    const original = '<img src="cid:Image-1">';
+    getThread.mockResolvedValueOnce({
+      latest: { decodedBody: original, attachments: [{ ...attachment, contentType: 'image/gif', contentId: 'Image-1' }] },
+    } as never);
+    send.mockResolvedValueOnce({ messageId: 'design-message' });
+    const image = '<img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=">';
+    await caller.send({
+      to: ['recipient@example.com'], subject: 'Design', message: '<div>' + image.repeat(2) + '</div>',
+      isForward: true, originalMessageId: 'message-1',
+    });
+    await runOutboxPass(Date.now() + 30_000);
+    const { html, attachments } = send.mock.calls[0]![3];
+    expect(attachments).toHaveLength(2);
+    expect(attachments?.[0]?.contentId).toBe('Image-1');
+    const inserted = attachments?.[1];
+    expect(inserted?.contentId).toBeTruthy();
+    expect(inserted?.contentId).not.toBe('image-1');
+    expect(inserted?.base64).toBe('R0lGODlhAQABAAAAACw=');
+    expect(html).toBe('<div>' + ('<img src="cid:' + inserted?.contentId + '">').repeat(2) + '</div>' + original);
   });
 
   it('does not silently send a forward when its original cannot be loaded', async () => {

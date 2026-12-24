@@ -173,12 +173,18 @@ function verifyNavigation(navigation, listed) {
   );
 }
 
-function verifyLandingPanels(nodes, path, home) {
+function verifyLandingPanels(nodes, path, localPath) {
   const byId = new Map(nodes.map((node) => [attr(node, "id"), node]));
-  const groups = home
-    ? ["deploy-branch", "cloud-provider", "app-template", "mail-view", "compare"]
-    : [];
-  if (home) {
+  const groups = [];
+  if (localPath === "/") {
+    groups.push(
+      "deploy-branch",
+      "cloud-provider",
+      "agent-task",
+      "app-template",
+      "mail-view",
+      "compare",
+    );
     const repo = nodes.find((node) => attr(node, "class")?.split(" ").includes("cp-repo"));
     assert(repo, `${path}: missing deployment preview`);
     for (const provider of ["github", "gitlab"]) {
@@ -187,8 +193,10 @@ function verifyLandingPanels(nodes, path, home) {
         `${path}: missing ${provider} logo in deployment preview`,
       );
     }
+  } else if (localPath === "/agents") {
+    groups.push("incident", "mcp-client");
   } else {
-    const pricing = path.endsWith("/pricing");
+    const pricing = localPath === "/pricing";
     if (!pricing) {
       groups.push("mail-assistant-example", "mail-alert-mode");
       const agents = byId.get("mail-mcp");
@@ -233,11 +241,21 @@ function verifyLandingPanels(nodes, path, home) {
       const links = content
         .filter((node) => node.tagName === "a")
         .map((node) => attr(node, "href"));
-      if (group === "mail-assistant-example") {
+      if (group === "mail-assistant-example" || group === "agent-task") {
         assert.equal(
           content.filter((node) => node.tagName === "p").length,
           2,
           `${label}: prompt and reply`,
+        );
+      } else if (group === "incident") {
+        assert(
+          content.some((node) => node.tagName === "article"),
+          `${label}: result`,
+        );
+      } else if (group === "mcp-client") {
+        assert(
+          content.some((node) => node.tagName === "code"),
+          `${label}: setup snippet`,
         );
       } else if (group === "mail-view" && value !== "api") {
         assert(
@@ -367,9 +385,11 @@ async function verifyBlog(origin, path, locale, nodes, tags, schema) {
 }
 
 // Verify the published URLs and rendered copy, independently of the source catalogs.
-async function verifyProductOverview(origin, path, locale, home, schema, nodes) {
+async function verifyProductOverview(origin, path, locale, localPath, schema, nodes) {
+  const home = localPath === "/";
+  const provider = localPath.startsWith("/cloud-providers/");
   const prefix = locale === "en" ? "" : `/${locale}`;
-  const markdownPath = prefix + (home ? "/index.md" : "/cloud-providers.md");
+  const markdownPath = home ? `${prefix}/index.md` : `${path}.md`;
   const canonical = `https://openship.io${path}`;
   const links = nodes.filter((node) => node.tagName === "link");
   const alternate = links.find(
@@ -395,19 +415,31 @@ async function verifyProductOverview(origin, path, locale, home, schema, nodes) 
     );
   }
 
-  const entity = schema.find(
-    (item) => item["@type"] === (home ? "SoftwareApplication" : "CollectionPage"),
-  );
+  const type = home
+    ? "SoftwareApplication"
+    : localPath === "/cloud-providers"
+      ? "CollectionPage"
+      : "WebPage";
+  const entity = schema.find((item) => item["@type"] === type);
   assert(entity, `${path}: missing structured data`);
   assert.equal(entity.url, canonical);
   assert.equal(entity.inLanguage, locale);
+  if (provider || localPath === "/agents") {
+    if (provider) {
+      const heading = nodes.find((node) => node.tagName === "h1");
+      assert(heading && text(heading) === entity.name, `${path}: provider heading`);
+    }
+    assert(markdown.startsWith(`# ${entity.name}\n`), markdownPath);
+    assert(markdown.includes(entity.description), markdownPath);
+    return;
+  }
   if (home) {
-    assert(
-      nodes.some(
-        (node) => node.tagName === "a" && attr(node, "href") === `${prefix}/cloud-providers`,
-      ),
-      path,
-    );
+    for (const dest of ["/cloud-providers", "/agents", "/agents#mcp"]) {
+      assert(
+        nodes.some((node) => node.tagName === "a" && attr(node, "href") === prefix + dest),
+        path,
+      );
+    }
     return;
   }
   const providers = nodes.filter(
@@ -419,7 +451,18 @@ async function verifyProductOverview(origin, path, locale, home, schema, nodes) 
   providers.forEach((node, index) => {
     const entry = entries[index];
     const hash = "#" + attr(node, "id");
-    assert.equal(entry.url, canonical + hash);
+    const detailPath = new URL(entry.url).pathname;
+    assert.equal(entry.url, `https://openship.io${detailPath}`);
+    assert(paths.has(detailPath), `${path}: missing provider page ${detailPath}`);
+    assert(
+      detailPath.startsWith(`${prefix}/cloud-providers/`) || detailPath === `${prefix}/deployments`,
+      `${path}: invalid provider destination ${detailPath}`,
+    );
+    assert(
+      [...elements(node)].some((item) => item.tagName === "a" && attr(item, "href") === detailPath),
+      `${path}: missing provider link to ${detailPath}`,
+    );
+    assert(markdown.includes(entry.url), `${markdownPath}: missing ${entry.url}`);
     assert(
       nodes.some((node) => node.tagName === "a" && attr(node, "href") === hash),
       entry.url,
@@ -572,13 +615,16 @@ try {
     if (localPath === "/blog" || localPath.startsWith("/blog/")) {
       await verifyBlog(origin, path, locale, nodes, tags, schema);
     }
-    if (["/", "/email", "/pricing", "/cloud-providers"].includes(localPath)) {
-      const home = localPath === "/";
-      if (home) verifyLanguageLinks(nodes, localPath);
-      if (localPath !== "/cloud-providers") verifyLandingPanels(nodes, path, home);
-      if (home || localPath === "/cloud-providers") {
-        await verifyProductOverview(origin, path, locale, home, schema, nodes);
-      }
+    if (localPath === "/") verifyLanguageLinks(nodes, localPath);
+    if (["/", "/agents", "/email", "/pricing"].includes(localPath)) {
+      verifyLandingPanels(nodes, path, localPath);
+    }
+    if (
+      localPath === "/" ||
+      localPath === "/agents" ||
+      /^\/cloud-providers(?:\/|$)/.test(localPath)
+    ) {
+      await verifyProductOverview(origin, path, locale, localPath, schema, nodes);
     }
     assert.match(html, new RegExp(`<html[^>]*lang="${locale}"`), `${path}: document language`);
     if (locale === "ar") assert.match(html, /<html[^>]*dir="rtl"/, `${path}: Arabic direction`);
@@ -640,6 +686,7 @@ try {
     const hasShareCard =
       [
         "about",
+        "agents",
         "apps",
         "blog",
         "changelog",

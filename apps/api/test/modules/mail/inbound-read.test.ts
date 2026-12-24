@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -56,6 +56,9 @@ describe("inbound mail acknowledgement", () => {
       for (const file of ["healthy", "retry"]) {
         writeFileSync(join(folder, file), "From: sender@elsewhere.test\nTo: inbox@example.test\nSubject: Private subject\n\nBody");
       }
+      // Neither a second name for a real message nor a link should dispatch it twice.
+      writeFileSync(join(folder, "healthy retry"), "invalid");
+      symlinkSync("healthy", join(folder, "link"));
       writeFileSync(join(dir, "head"), [
         "#!/bin/sh",
         'if [ "$1" = "-c" ] && [ "${3##*/}" = "retry" ]; then',
@@ -82,10 +85,10 @@ describe("inbound mail acknowledgement", () => {
         read: 1, matched: 1, emitted: 1, dropped: 0,
         errors: ["example.test: Collector read failed for 1 message(s)"],
       });
-      expect(readdirSync(folder)).toEqual(["retry"]);
+      expect(readdirSync(folder).sort()).toEqual(["healthy retry", "link", "retry"]);
       recovering = true;
       expect(await run()).toMatchObject({ read: 1, emitted: 1, errors: [] });
-      expect(readdirSync(folder)).toEqual([]);
+      expect(readdirSync(folder).sort()).toEqual(["healthy retry", "link"]);
       expect(h.enqueue).toHaveBeenCalledTimes(2);
     } finally {
       rmSync(dir, { recursive: true, force: true });

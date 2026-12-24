@@ -117,6 +117,13 @@ check, the updater tries to bring back the previous control-plane images from th
 Docker cache and reports the update as failed. This does not undo database migrations,
 restore data volumes, or downgrade the CLI. Keep a separate backup.
 
+The update applies your
+[`docker-compose.override.yml`](/docs/guides/self-hosted-operations#customize-the-compose-stack).
+If it fails its readiness check, the rollback restores the previous API, dashboard and edge images
+but keeps the rest of the override, and the next `openship up` uses the override's images again.
+If a setting in the override causes the failure, the rollback fails too. Fix or remove that setting,
+then run `openship update --recover` as described under [Troubleshooting](#troubleshooting).
+
 After a successful update, reload the original dashboard URL and open **Projects**.
 A successful Compose update needs no separate `openship up`. Running `openship update`
 again can recreate containers even when the CLI is current.

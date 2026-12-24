@@ -30,6 +30,16 @@ beforeEach(() => {
         source_vm_id: body.vm_id, exported_path: body.path, url: `https://${hostname}` };
       return Response.json({ success: true, page });
     }
+    if (url.pathname === "/pages/app/deploy" && method === "POST") {
+      page = { ...page, source_vm_id: body.vm_id, exported_path: body.path };
+      return Response.json({ success: true, page });
+    }
+    if (url.pathname === "/pages" && method === "GET")
+      return Response.json({ success: true, pages: page ? [page] : [] });
+    if (url.pathname === "/pages/app" && method === "DELETE") {
+      page = undefined;
+      return Response.json({ success: true });
+    }
     if (url.pathname === "/pages/app/enable" && method === "POST")
       return Response.json({ success: true });
     if (url.pathname === `/vms/${h.workspaceId}/network` && method === "GET")
@@ -72,7 +82,25 @@ it("reuses the owned Page through the SDK after routes become a compiled table",
   expect(requests.some(url => url.pathname === "/workspace")).toBe(false);
 });
 
-it.each(["namespace", "source_vm_id", "exported_path"])("does not write when the Page's %s changes", async field => {
+it("exports two static builds to one project Page and removes it through the SDK", async () => {
+  for (const release of ["v1", "v2"]) {
+    await provider.registerRoute({
+      domain: hostname, staticRoot: `${h.scope.staticReleaseRoot}/${release}/dist`, tls: true,
+    });
+  }
+  await provider.removeRoute(hostname);
+  const source = { vm_id: h.workspaceId, path: `${h.paths.routes}/app` };
+  expect(writes.filter(request => request.path.startsWith("/pages"))).toEqual([
+    { method: "POST", path: "/pages", body: { ...source, name: `Route ${hostname}`, slug: "app", domain: "opsh.io" } },
+    { method: "POST", path: "/pages/app/enable", body: undefined },
+    { method: "POST", path: "/pages/app/deploy", body: source },
+    { method: "POST", path: "/pages/app/enable", body: undefined },
+    { method: "DELETE", path: "/pages/app", body: undefined },
+  ]);
+  expect(page).toBeUndefined();
+});
+
+it.each(["slug", "domain", "namespace", "source_vm_id", "exported_path"])("does not write when the Page's %s changes", async field => {
   await provider.registerRoute({ domain: hostname, targetUrl: "http://127.0.0.1:3000", tls: true });
   page![field] = "different-owner";
   writes.length = 0;

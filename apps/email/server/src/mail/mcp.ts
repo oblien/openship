@@ -10,6 +10,8 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 import { registerMailTools } from "./mcp-tools";
+import { mailboxAuth } from "./identity";
+import { canReadMailboxData } from "../lib/session";
 import { mailIssuer } from "./agent-origin";
 import { permitsBrowserOrigin } from "../lib/request-origin";
 import { createRateLimiter } from "../lib/rate-limit";
@@ -63,7 +65,17 @@ export function createMailMcpServer(token: string, resource?: string) {
         run: async (input) => {
           try {
             const { mailbox, grant } = permitted(scopes);
-            const result = await execute(mailbox, inputSchema.parse(input), grant.id);
+            const args = inputSchema.parse(input);
+            if (scopes.includes("mail:newsletters") || scopes.includes("mail:notifications")) {
+              if (!(await canReadMailboxData(mailboxAuth(mailbox).imap)))
+                throw new TRPCError({
+                  code: "FORBIDDEN",
+                  message: "Mailbox access is no longer valid.",
+                });
+              // A hosted IMAP probe may outlive the grant. Recheck before any synchronous write.
+              permitted(scopes);
+            }
+            const result = await execute(mailbox, args, grant.id);
             // Withhold data if consent changed during an asynchronous operation.
             permitted(scopes);
             return { content: [{ type: "text", text: JSON.stringify(result ?? { ok: true }) }] };
@@ -84,7 +96,11 @@ export function createMailMcpServer(token: string, resource?: string) {
         },
       });
     },
-    (scopes) => permitted(scopes).grant,
+    (scopes) => {
+      const { grant } = permitted(scopes);
+      return grant.parentId ?? grant.id;
+    },
+    resource ? new URL(resource).origin : undefined,
   );
 
   server.setRequestHandler(ListToolsRequestSchema, async () => ({

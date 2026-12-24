@@ -6,6 +6,7 @@ import {
   Dashboard,
   HowItWorks,
   DeploymentModels,
+  Agents,
   CompletePlatform,
   AppsShowcase,
   MailServer,
@@ -17,7 +18,8 @@ import {
 } from "@/components/landing";
 import { StructuredData } from "@/components/marketing/structured-data";
 import { ProductQuestions } from "@/components/marketing/product-overview";
-import { HOME_QUESTIONS } from "@/lib/product";
+import { getCloudPricing } from "@/lib/pricing";
+import { homeQuestions } from "@/lib/product";
 import { FEATURES } from "@/lib/features";
 import { SITE_URL } from "@/lib/sitemap-builder";
 import { getCopy } from "@/i18n/copy-server";
@@ -75,6 +77,7 @@ export default async function HomePage() {
         <CompletePlatform />
         <HowItWorks />
         <DeploymentModels />
+        <Agents />
         <AppsShowcase />
         <MailServer />
         <Comparison />
@@ -82,7 +85,7 @@ export default async function HomePage() {
         <OpenSource />
         <div className="site-container product-answers">
           <ProductQuestions
-            questions={HOME_QUESTIONS}
+            questions={homeQuestions(!!(await getCloudPricing(locale)).freeTier)}
             title="OpenShip at a glance"
             description=""
           />

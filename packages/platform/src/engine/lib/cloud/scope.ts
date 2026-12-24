@@ -1,4 +1,4 @@
-import { AppError } from "@repo/core";
+import { isGrantRestricted, AppError } from "@repo/core";
 import type { ExecutionContext } from "../../../context";
 import { linkedCloudIdentity } from "./server-link";
 
@@ -11,7 +11,7 @@ export async function assertCloudTenantScope(ctx: Pick<ExecutionContext, "organi
  * Managed server execution uses its separately verified server binding instead.
  * The credential restriction also applies when a caller omits organizationId. */
 export function canProxyCloudResources(ctx: ExecutionContext): boolean {
-  return ctx.scopeMode !== "fixed" && !ctx.tokenScope && ctx.role !== "restricted" && !ctx.credential?.organizationId;
+  return ctx.scopeMode !== "fixed" && !isGrantRestricted(ctx) && !ctx.credential?.organizationId;
 }
 
 export function assertCloudProxyScope(ctx: ExecutionContext): void {

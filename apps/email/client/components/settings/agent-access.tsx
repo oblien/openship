@@ -35,7 +35,10 @@ export function AccessFields({
       checked
         ? [...scopes, scope]
         : scopes.filter(
-            (item) => item !== scope && !(scope === "mail:read" && item === "mail:attachments"),
+            (item) =>
+              item !== scope &&
+              !(scope === "mail:read" && item === "mail:attachments") &&
+              !(scope === "mail:newsletters" && item.startsWith("mail:newsletter-")),
           ),
     );
   }
@@ -84,7 +87,9 @@ export function AccessFields({
                 {items.map(({ scope, name, detail }) => {
                   const reconnect = granted && !granted.includes(scope);
                   const disabled =
-                    reconnect || (scope === "mail:attachments" && !scopes.includes("mail:read"));
+                    reconnect ||
+                    (scope === "mail:attachments" && !scopes.includes("mail:read")) ||
+                    (scope.startsWith("mail:newsletter-") && !scopes.includes("mail:newsletters"));
                   return (
                     <label
                       key={scope}
@@ -93,9 +98,12 @@ export function AccessFields({
                       <span className="min-w-0 flex-1 text-[13px] font-medium">
                         {name}
                         <span className="mt-0.5 block text-xs font-normal leading-relaxed text-muted-foreground">
-                          {reconnect && scope === "mail:send-direct"
-                            ? "Sign in again from your agent and request mail:send-direct."
-                            : detail}
+                          {reconnect &&
+                          (scope === "mail:send-direct" || scope.startsWith("mail:newsletter"))
+                            ? `Sign in again from your agent and request ${scope}.`
+                            : scope.startsWith("mail:newsletter-") && disabled
+                              ? "Enable View campaigns and subscribers first."
+                              : detail}
                         </span>
                       </span>
                       <Switch
@@ -119,10 +127,16 @@ export function AccessFields({
           className="mt-3 rounded-2xl bg-amber-500/10 px-4 py-3 text-xs leading-relaxed text-amber-900 dark:text-amber-200"
         >
           {full
-            ? "Full access lets this agent read mail and attachments, send without approval, permanently delete mail and change mailbox settings."
+            ? "Full access lets this agent read mail and attachments, send without approval, permanently delete mail, manage connected notifications and change mailbox settings."
             : "This agent can send as you without review."}
           {" "}Sends count toward your allowance.
           {!full && scopes.includes("mail:send") && " Proposals won’t prevent direct sends."}
+        </p>
+      )}
+      {scopes.includes("mail:newsletter-send") && (
+        <p role="status" className="mt-3 rounded-2xl bg-amber-500/10 px-4 py-3 text-xs">
+          This agent can send newsletters to entire groups without review. Each recipient counts
+          toward your allowance.
         </p>
       )}
       {setDays && (
@@ -207,12 +221,13 @@ export function ReviewAgent({ query }: { query: string }) {
         days={days}
         setDays={setDays}
       />
-      {!details.scopes.includes("mail:send-direct") && (
-        <p className="rounded-2xl bg-muted/60 p-3 text-xs leading-relaxed text-muted-foreground">
-          This app didn’t request direct sending. To send without approval, request{" "}
-          <code>mail:send-direct</code> in your client and reconnect.
-        </p>
-      )}
+      {!details.scopes.includes("mail:send-direct") &&
+        !details.scopes.includes("mail:newsletter-send") && (
+          <p className="rounded-2xl bg-muted/60 p-3 text-xs leading-relaxed text-muted-foreground">
+            This app didn’t request direct sending. To send without approval, request{" "}
+            <code>mail:send-direct</code> in your client and reconnect.
+          </p>
+        )}
       <p className="text-xs leading-relaxed text-muted-foreground">
         Access continues after sign-out. Revoke it anytime in AI & agents.
       </p>

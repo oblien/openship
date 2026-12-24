@@ -62,6 +62,7 @@ for (const [path, name] of [
   ["/enroll", "enroll"],
   ["/offers", "createOffer"],
   ["/offers/revoke", "revokeOffer"],
+  ["/offers/delete", "deleteOffer"],
   ["/payouts", "requestPayout"],
   ["/payout-destination", "setPayoutDestination"],
   ["/payouts/cancel", "cancelPayout"],

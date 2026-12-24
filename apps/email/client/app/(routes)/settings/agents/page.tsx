@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocation } from "react-router";
 import { toast } from "sonner";
-import { MailIcon } from "@/components/icons/mail-icons";
+import { AssistantIcon, MailIcon } from "@/components/icons/mail-icons";
 import { AiProviderIcon } from "@/components/icons/ai-provider-icon";
 import { useTRPC } from "@/providers/query-provider";
 import { Button } from "@/components/ui/button";
@@ -76,7 +76,7 @@ function AssistantSettings() {
   return (
     <section aria-labelledby="assistant-heading" className="space-y-4">
       <div className="flex items-center gap-2">
-        <MailIcon name="assistant" className="text-iconLight dark:text-iconDark" />
+        <AssistantIcon />
         <h2 id="assistant-heading" className="font-medium">
           Mail assistant
         </h2>

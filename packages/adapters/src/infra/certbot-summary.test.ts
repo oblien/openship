@@ -35,6 +35,17 @@ Certbot failed to authenticate some domains (authenticator: webroot).
     expect(s).toContain("NXDOMAIN");
   });
 
+  it("preserves a DNS staging refusal when the random directory name contains 404", () => {
+    const path = "/var/lib/openship/edge/certs/.openship-dns-507be404ad1ced4bacbe8ce6";
+    const error = `Refusing to stage ACME dns files in ${path}: this edge runs in a container`;
+    expect(summarizeCertbotFailure(error, "app.example.com")).toBe(error);
+  });
+
+  it("still recognizes an HTTP 404 without Certbot's invalid-response wording", () => {
+    const output = "Challenge returned HTTP 404 Not Found";
+    expect(summarizeCertbotFailure(output, "app.example.com")).toContain("Port 80 answered");
+  });
+
   it("404 → another proxy still serving :80 (takeover didn't complete)", () => {
     const out = `${OPENER}
   Type:   unauthorized

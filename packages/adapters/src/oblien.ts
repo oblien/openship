@@ -117,6 +117,14 @@ export function cloudWorkspaceCreationFailure(error: unknown): {
   };
 }
 
+// Only the provider's canonical UTC window boundary can trigger a Mail policy refresh.
+function mailQuotaReset(details: unknown) {
+  const value = (details as { resetAt?: unknown } | null)?.resetAt;
+  if (typeof value !== "string" || value.length !== 24) return;
+  const time = Date.parse(value);
+  return Number.isFinite(time) && new Date(time).toISOString() === value ? value : undefined;
+}
+
 function providerError(status: number, body: unknown, retryAfter: string | null = null): OblienError {
   const input = body as {
     code?: unknown;
@@ -134,9 +142,16 @@ function providerError(status: number, body: unknown, retryAfter: string | null 
       ? namespaceCapacityDetails(input?.details)
       : undefined;
   const workspaceId = workspaceIdFromDetails(input?.details);
-  const retryAfterSeconds = oblienRetryAfter(retryAfter);
-  const details = capacity || workspaceId || retryAfterSeconds !== undefined ? {
+  // Mail capacity errors can carry seconds in the body instead of an HTTP header.
+  const delay = status === 429 && (code === "mail_throttled" || code === "mail_marketing_queue_full")
+    ? (input?.details as { retryAfter?: unknown } | undefined)?.retryAfter
+    : undefined;
+  const retryAfterSeconds = oblienRetryAfter(retryAfter) ??
+    (typeof delay === "number" && Number.isInteger(delay) && delay > 0 && delay <= 86_400 ? delay : undefined);
+  const resetAt = status === 429 && code === "mail_quota_exhausted" ? mailQuotaReset(input?.details) : undefined;
+  const details = capacity || workspaceId || resetAt || retryAfterSeconds !== undefined ? {
     ...capacity,
+    ...(resetAt ? { resetAt } : {}),
     ...(workspaceId ? { vm_id: workspaceId } : {}),
     ...(retryAfterSeconds !== undefined ? { retryAfterSeconds } : {}),
   } : undefined;

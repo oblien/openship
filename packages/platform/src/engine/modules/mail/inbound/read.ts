@@ -41,6 +41,8 @@ const HEADER_BYTES = 8192;
  * keeps it from becoming one alert per message.
  */
 const MAX_PER_TICK = 40;
+const MAILDIR_CHARS = "A-Za-z0-9._,:=-";
+const MAILDIR_FILENAME = new RegExp(`^[${MAILDIR_CHARS}]+$`);
 
 /**
  * Above this many messages in one tick for one rule, send ONE digest instead of N alerts.
@@ -84,10 +86,14 @@ async function readCollectorBatch(serverId: string, folder: string, limit = MAX_
   const marker = `__OPENSHIP_MSG_${randomUUID()}__`;
   const script =
     `set -e; d=${shellQuote(`${folder}/new`)}; [ -d "$d" ] || exit 0; ` +
-    `files=$(ls -1 "$d" 2>/dev/null); ` +
-    `for f in $(printf '%s\\n' "$files" | head -n ${limit}); do ` +
+    `[ -r "$d" ] && [ -x "$d" ] || exit 1; n=0; ` +
+    `for path in "$d"/*; do ` +
+    `[ "$n" -lt ${Math.max(0, Math.trunc(limit))} ] || break; ` +
+    `[ -f "$path" ] && [ ! -L "$path" ] || continue; ` +
+    `f=\${path##*/}; case "$f" in *[!${MAILDIR_CHARS}]*) continue ;; esac; ` +
+    `n=$((n+1)); ` +
     `printf '%s %s\\n' '${marker} START' "$f"; ` +
-    `if head -c ${HEADER_BYTES} "$d/$f" 2>/dev/null; then ` +
+    `if head -c ${HEADER_BYTES} "$path" 2>/dev/null; then ` +
     `printf '\\n%s\\n' '${marker} OK'; else printf '\\n%s\\n' '${marker} FAILED'; fi; done`;
 
   let output: string;
@@ -119,7 +125,7 @@ async function readCollectorBatch(serverId: string, folder: string, limit = MAX_
 /**
  * Delete handled messages. Batched into one exec, and never a wildcard.
  *
- * Filenames come from `ls` of a directory we own, but they are still interpolated into a
+ * Filenames come from a directory we own, but they are still interpolated into a
  * shell command on a root, host-networked container — so every one is individually
  * shell-quoted, and anything that does not look like a maildir filename is skipped rather
  * than quoted-and-hoped.
@@ -129,7 +135,7 @@ export async function deleteMessages(
   folder: string,
   files: readonly string[],
 ): Promise<void> {
-  const safe = files.filter((f) => /^[A-Za-z0-9._,:=-]+$/.test(f));
+  const safe = files.filter((f) => MAILDIR_FILENAME.test(f));
   if (safe.length === 0) return;
   const args = safe.map((f) => shellQuote(`${folder}/new/${f}`)).join(" ");
   await runMailCommand(serverId, (flavor) => mailEngineCommand(flavor, `rm -f ${args}`), {

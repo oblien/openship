@@ -129,11 +129,14 @@ export interface PrepareAppConfig {
   rootDirectory: string;
   productionPaths: string[];
   port: number;
+  hasServer?: boolean;
+  hasBuild?: boolean;
+}
+
+export interface PrepareSingleAppCandidate extends PrepareAppConfig {
   hasServer: boolean;
   hasBuild: boolean;
 }
-
-export type PrepareSingleAppCandidate = PrepareAppConfig;
 
 /** One deployable sub-app discovered inside a monorepo. */
 export interface PrepareMonorepoApp {
@@ -172,6 +175,15 @@ export interface PrepareMonorepoWorkspace {
    * user can chain codegen / schema sync with `&&`.
    */
   prepareCommand: string;
+}
+
+/** One Compose key the scan found that OpenShip does not apply to the service. */
+export interface PrepareComposeUnsupportedField {
+  service: string;
+  /** The key as the Compose file spells it (`cap_add`, `working_dir`). */
+  field: string;
+  /** Operator-facing explanation written by the API parser. */
+  reason: string;
 }
 
 export interface PrepareProjectResponse extends PrepareAppConfig {
@@ -245,6 +257,12 @@ export interface PrepareProjectResponse extends PrepareAppConfig {
    * controller change because /deployments/prepare spreads ProjectInfo raw.
    */
   configDiagnostics?: { errors: string[]; warnings: string[]; wholeFile?: true };
+  /**
+   * Compose keys the file declares that OpenShip does not apply. Advisory: the
+   * services still deploy without them. Keys that would change what deploys
+   * refuse the scan instead and never arrive here.
+   */
+  unsupportedCompose?: PrepareComposeUnsupportedField[];
   error?: string;
   current_status?: string;
   exists?: boolean;

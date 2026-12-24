@@ -1,0 +1,30 @@
+---
+title: "Transforme uma falha de implantação em um rascunho de pull request"
+description: "Configure um agente do OpenShip para investigar uma falha de build, apresentar evidências e propor uma alteração para revisão no GitHub."
+date: "2026-12-18"
+category: "Guide"
+imageAlt: "Rascunho de pull request que corrige a importação de Cart na página de pagamento"
+author: "OpenShip Team"
+---
+
+O build da loja falha com `Cannot find module './Cart'`. A versão anterior continua atendendo os clientes. Reiniciá-la poderia interromper o serviço e o erro de importação persistiria no próximo build.
+
+## Comece pelo log do build
+
+Em **AI Agents → Automations**, crie um gatilho **Deployment failed** para o app de homologação. Escolha um [agente com acesso de leitura](/blog/mcp-agent-permissions), permita que ele leia os caminhos relevantes e selecione **Investigate & notify**. Dê uma tarefa específica.
+
+> Encontre o primeiro erro no build que falhou. Cite a linha do log, identifique o commit e compare a importação com os arquivos desse commit. Se não puder confirmar a causa, diga o que falta.
+
+Ative o fluxo para a próxima falha. No exemplo, `src/checkout.tsx` importa `./Cart`, mas o arquivo foi movido para `src/ui/Cart.tsx`. Basta mudar uma linha.
+
+## Revise a proposta
+
+Para as próximas falhas, escolha **Ask before fixing** e permita **Open a pull request**. Conecte o repositório do GitHub e conceda escrita apenas nos caminhos que o agente pode alterar. Após mudar as permissões, revise e reative o fluxo.
+
+Confira o commit base e as diferenças na conversa ou em **Run history**. Aqui, só a importação deve mudar para `./ui/Cart`. Se a base mudou, investigue o commit mais recente.
+
+## Teste em homologação
+
+A aprovação cria uma branch e um rascunho de PR. Execute o build, teste o pagamento e revise as alterações antes do merge. Após a [implantação em homologação](/blog/deploy-with-ai-agent), confirme que o novo commit está no ar.
+
+Para um app que para de responder, use uma [automação separada de monitoramento](/docs/dashboard/assistant#automations).

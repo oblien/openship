@@ -136,7 +136,6 @@
     "connectPrompt": "Connectez votre compte GitHub pour déployer des dépôts",
     "checkingConnection": "Vérification de la connexion…",
     "addAccount": "Ajouter un compte",
-    "installApp": "Installer la GitHub App",
     "manageOnGithub": "Gérer sur GitHub",
     "disconnect": "Déconnecter",
     "disconnectTitle": "Déconnecter {label}",

@@ -14,7 +14,7 @@ import { Button } from "@/components/ui/button";
 import { useResourceScope, useScopedMutation, useScopedResource } from "@/hooks/use-scoped-resource";
 import { managedMailApi } from "@/lib/api/managed-mail";
 import { useSendingApi } from "../mail-sending-context";
-import { SendingQuotaCard, useSendingUsage } from "./sending-usage";
+import { SendingActivity, SendingQuotaCard, useSendingQueue, useSendingUsage } from "./sending-usage";
 import { SendingLimitRow, useSendingLimits } from "./sending-limits";
 import { RecipientPacks } from "./recipient-packs";
 import { SendingSmtpSettings } from "./mailbox-smtp-passwords";
@@ -48,6 +48,7 @@ export function ManagedSending(props: SendingProps) {
 
 function SendingWorkspace({ initialDomain, senderId, openSmtp, serviceId, webmailReady, canAddDomain = true, configured, allowance, selectedDomain, dnsHref, onConfigured }: SendingProps & { senderId?: string; openSmtp: boolean }) {
   const sendingApi = useSendingApi();
+  const canManageBilling = sendingApi.canManageMailBilling !== false;
   const senderHref = useSenderHref();
   const router = useRouter();
   const { t } = useI18n();
@@ -79,26 +80,27 @@ function SendingWorkspace({ initialDomain, senderId, openSmtp, serviceId, webmai
     }
   }, [status, configured, onConfigured]);
   const keys = useScopedResource(useCallback(() => enabled ? sendingApi.keys() : Promise.resolve(null), [sendingApi, enabled]));
-  const mailboxDomain = status?.state === "ready" && webmailReady ? status.domain : undefined;
+  const mailboxDomain = canManageBilling && status?.state === "ready" && webmailReady ? status.domain : undefined;
   const installed = useScopedResource(useCallback(() => serviceId && mailboxDomain
     ? managedMailApi.webmailKey(serviceId, mailboxDomain) : Promise.resolve(null), [serviceId, mailboxDomain]));
-  const hostedId = canAddDomain && webmailReady === undefined && status?.state === "ready" ? status.id : undefined;
+  const hostedId = canManageBilling && canAddDomain && webmailReady === undefined && status?.state === "ready" ? status.id : undefined;
   const hosted = useScopedResource(useCallback(() => serviceId && hostedId
     ? managedMailApi.hostedSending(serviceId, hostedId) : Promise.resolve(null), [serviceId, hostedId]));
   const installedKey = installed.data?.sending;
   const activeKey = hosted.data?.configured || (!!installedKey?.apiOrigin && keys.data?.data.some(key => key.id === installedKey.keyId && key.domainId === selectedId));
-  const nativeDomainId = webmailReady !== undefined && status?.state === "ready" ? status.id : undefined;
+  const nativeDomainId = canManageBilling && webmailReady !== undefined && status?.state === "ready" ? status.id : undefined;
   const relay = useScopedResource(useCallback(() => serviceId && nativeDomainId
     ? sendingApi.apiRelay(serviceId, nativeDomainId) : Promise.resolve(null), [sendingApi, serviceId, nativeDomainId]));
   const apiRelayEnabled = !!relay.data?.keyId && keys.data?.data.some(key => key.id === relay.data?.keyId && key.domainId === nativeDomainId);
-  const usage = useSendingUsage(enabled);
+  const usage = useSendingUsage(enabled, true);
+  const queue = useSendingQueue(enabled);
   const caps = useSendingLimits("domains", enabled, usage.data?.policy.period ?? allowance);
   const { busy, error, execute } = useScopedMutation();
 
   function refresh() {
     if (!enabled) setRequested(true);
     else {
-      domains.refresh(); keys.refresh(); usage.refresh(); caps.refresh();
+      domains.refresh(); keys.refresh(); usage.refresh(); queue.refresh(); caps.refresh();
       if (selectedId) sender.refresh();
       if (hostedId) hosted.refresh();
     }
@@ -147,23 +149,23 @@ function SendingWorkspace({ initialDomain, senderId, openSmtp, serviceId, webmai
                 picker={picker}
                 limit={<div className="flex items-center gap-2">
                   <SendingLimitRow kind="domains" identity={status.domain} limits={caps.limits} />
-                  <RowActionsMenu label={interpolate(t.emailsAdmin.shared.rowActions, { name: status.domain })} actions={[
+                  {(canManageBilling || (mailboxService && canAddDomain)) && <RowActionsMenu label={interpolate(t.emailsAdmin.shared.rowActions, { name: status.domain })} actions={[
                     ...(mailboxService && canAddDomain ? [{ id: "add", label: c.addSenderOnly,
                       icon: <Icon name="plus" className="size-4" />, onClick: () => setAdding(true) }] : []),
-                    { id: "release", label: c.release, variant: "danger", disabled: busy,
+                    ...(canManageBilling ? [{ id: "release", label: c.release, variant: "danger" as const, disabled: busy,
                       icon: <Icon name="trash" className="size-4" />,
-                      onClick: () => void release(status) },
-                  ]} />
+                      onClick: () => void release(status) }] : []),
+                  ]} />}
                 </div>}
                 onVerified={result => { sender.update(result); domains.refresh(); }}>
-                {canAddDomain && <Button size="sm" variant="secondary" disabled={busy || status.state === "disabled" || status.state === "verification_failed"} onClick={() => setTesting(status.id)}>
+                {canManageBilling && canAddDomain && <Button size="sm" variant="secondary" disabled={busy || status.state === "disabled" || status.state === "verification_failed"} onClick={() => setTesting(status.id)}>
                   <Icon name="send" />{t.emailsAdmin.test.sendButton}
                 </Button>}
                 {mailboxService && inboxes.data && !currentInbox && (
                   <AddDomainButton serverId={mailboxService} initialSender={status}
                     onCreated={() => { inboxes.refresh(); sender.refresh(); }} size="sm" variant="secondary" />
                 )}
-                {canAddDomain && status.state === "ready" && serviceId && (!mailboxService || currentInbox?.active) && (webmailReady === false ? (
+                {canManageBilling && canAddDomain && status.state === "ready" && serviceId && (!mailboxService || currentInbox?.active) && (webmailReady === false ? (
                   <Button size="sm" variant="secondary" asChild><Link href={`/deploy/mail?serverId=${encodeURIComponent(serviceId)}`}>{t.emailsAdmin.overview.deployWebmail}</Link></Button>
                 ) : (
                   <Button size="sm" variant="secondary" disabled={busy || activeKey || !!hosted.error || (webmailReady ? installed.loading || keys.loading : hosted.loading)} onClick={() => void execute(async () => {
@@ -209,13 +211,13 @@ function SendingWorkspace({ initialDomain, senderId, openSmtp, serviceId, webmai
             </>}
           </section>
           {adding && <SenderDomainDrawer onClose={() => setAdding(false)} onConnected={connected} />}
-          <SendingSmtpSettings
+          {canManageBilling && <SendingSmtpSettings
             initiallyOpen={openSmtp}
             serverId={mailboxService}
             domain={currentInbox?.domain}
             loading={loading || (!!selectedId && sender.loading)}
             onRetry={inboxes.error ? inboxes.refresh : sender.error ? sender.refresh : undefined}
-          />
+          />}
           <MailApiKeys key={selectedId ?? activeDomain} domain={status} domainId={selectedId} canCreate={canAddDomain}
             keys={keys.data} loading={loading || (enabled && keys.loading)} onChanged={keys.refresh}
             refreshAction={(configured !== false || enabled) && (
@@ -238,13 +240,14 @@ function SendingWorkspace({ initialDomain, senderId, openSmtp, serviceId, webmai
               )}
             </div>
           )}
+          {enabled && <SendingActivity queue={queue} usage={usage.data} loading={usage.loading} />}
           <MailApiQuickstart domain={status?.state === "ready" ? status.domain : undefined} />
         </div>
       </div>
       {caps.editor}
       {status && testing === status.id && (
         <SendTestMailModal key={status.id} open onClose={() => setTesting(undefined)} managedDomain={status} onStatus={sender.update}
-          onSubmitted={() => { usage.refresh(); caps.refresh(); }} />
+          onSubmitted={() => { usage.refresh(); queue.refresh(); caps.refresh(); }} />
       )}
       {inboxes.error && <p role="alert" className="text-sm text-danger">
         {inboxes.error} <Button size="sm" variant="ghost" onClick={inboxes.refresh}>{t.actions.retry}</Button>

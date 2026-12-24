@@ -59,7 +59,7 @@
   },
   "features": {
     "everythingIn": "Alles aus {inherited}, plus:",
-    "staticOnly": "Nur statische Websites – SSG, SPA und reines HTML",
+    "staticOnly": "{maxProjects} statisches Projekt aus einem fertigen Ordner",
     "anyWorkload": "Beliebige Workloads – Container, Compose, Worker, Postgres, Redis",
     "runningServices": "{runningServices} laufende Apps, Datenbanken oder Worker",
     "buildMinutes": "{buildMinutes} Build-Minuten pro Monat",

@@ -565,5 +565,9 @@
     "refused": "Abgelehnt",
     "unrecognized": "Nicht erkannt",
     "hint": "Prüfe die genannten Konfigurationsdateien und aktualisiere nicht unterstützte Einstellungen vor dem nächsten Deployment."
+  },
+  "composeUnsupported": {
+    "title": "Einige Compose-Optionen werden nicht angewendet",
+    "description": "Diese Services werden trotzdem bereitgestellt, jedoch ohne die unten aufgeführten Optionen. Prüfe, ob deine App davon abhängt."
   }
 }

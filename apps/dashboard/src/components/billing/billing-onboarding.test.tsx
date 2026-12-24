@@ -677,6 +677,17 @@ describe("customer credit limits", () => {
     expect(visibleText()).toContain(copy.resourceOverview.measuredUsage);
     expect(visibleText()).not.toContain("3,000 min");
   });
+  it("uses the catalog's static allowance on Free and handles older plans with no projects", async () => {
+    const plan: ApiPlan = {
+      ...hobby, id: "free", limits: PLANS.free.limits,
+      featureKeys: ["communitySupport", "staticOnly"], features: ["Community", "1 static project from a built folder"],
+    };
+    await render(<PlanResources plan={plan} />);
+    expect(visibleText()).toContain(plan.features[1]);
+    expect(visibleText()).not.toContain(copy.resourcesGuide.setupHint);
+    await render(<PlanResources plan={{ ...plan, limits: { ...plan.limits, maxProjects: 0 } }} />);
+    expect(visibleText()).toContain(copy.resourcesGuide.setupHint);
+  });
   it("displays the supplied offer's total capacity without claiming unlimited build time", async () => {
     await render(<PlanResources plan={{ ...hobby, resourceLimits: { ...PLANS.pro.oblienLimits,
       max_total_vcpus: 7, max_total_ram_mb: 10240, max_total_disk_gb: 192 } }} />);

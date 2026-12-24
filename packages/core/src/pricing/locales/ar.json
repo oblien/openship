@@ -59,7 +59,7 @@
   },
   "features": {
     "everythingIn": "كل ما في خطة «{inherited}»، بالإضافة إلى:",
-    "staticOnly": "المواقع الثابتة فقط — SSG وSPA وHTML عادي",
+    "staticOnly": "نشر {maxProjects} مشروع ثابت من مجلد جاهز",
     "anyWorkload": "شغّل أي شيء — حاويات وCompose وعمليات خلفية وPostgres وRedis",
     "runningServices": "{runningServices} تطبيق أو قاعدة بيانات أو عملية خلفية قيد التشغيل",
     "buildMinutes": "{buildMinutes} دقيقة بناء شهريًا",

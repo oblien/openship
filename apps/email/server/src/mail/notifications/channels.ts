@@ -4,13 +4,20 @@ import { z } from 'zod';
 import { db, schema } from '../../db';
 import { decryptSecret, encryptSecret } from '../../lib/crypto';
 import { withImap } from '../../lib/imap';
+import { createRateLimiter } from '../../lib/rate-limit';
 import { env } from '../../env';
 import { isPinnedImapHost, mailHostingPlacement } from '../sending-settings';
 import { defaultMailHosts } from '../../lib/session';
 import { mailboxAuth, mailboxCredentials, mailboxId, type MailboxCredentials } from '../identity';
 import type { ChannelApproval } from './authorization';
 import { allowsWebhook, deliver, destination } from './delivery';
-import { hubspot, publicHubSpot } from './hubspot';
+import { hubspot, publicHubSpot, type HubSpotOptions } from './hubspot';
+
+const tests = createRateLimiter({ windowMs: 60_000, max: 6 });
+export function limitTests(owner: string) {
+  if (!tests.hit(owner).ok)
+    throw new TRPCError({ code: 'TOO_MANY_REQUESTS', message: 'Try again in a minute.' });
+}
 
 export const channels = schema.notificationChannel;
 export type Channel = typeof channels.$inferSelect;
@@ -225,10 +232,19 @@ export const change = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('edit'), preferences }),
 ]);
 
+export const manageInput = z.object({ id: z.uuid(), change });
+
 export const paused = { credentials: null, nextAt: null, pending: null, failures: 0, issue: null };
 
-export async function manage(mailbox: MailboxCredentials, id: string, input: z.infer<typeof change>) {
-  const row = find({ mailboxId: mailboxId(mailbox), id });
+export async function manage(
+  mailbox: MailboxCredentials,
+  id: string,
+  input: z.infer<typeof change>,
+  authorize?: (sync?: HubSpotOptions) => void,
+) {
+  const owner = mailboxId(mailbox);
+  if (input.action === 'test') limitTests(owner);
+  const row = find({ mailboxId: owner, id });
   if (input.action === 'remove') {
     db.delete(channels).where(owned(row)).run();
     return;
@@ -243,6 +259,8 @@ export async function manage(mailbox: MailboxCredentials, id: string, input: z.i
   }
   const config = requireConfig(row, mailbox);
   if (input.action === 'test') return sendTest(mailbox, config);
+  const sync = config.destination.kind === 'hubspot' ? config.destination.options : undefined;
+  authorize?.(sync);
   if (input.action === 'edit') {
     // Preserve delivery progress on a rename. A changed filter must re-evaluate
     // any pending range before sending a previously matched count.
@@ -260,6 +278,8 @@ export async function manage(mailbox: MailboxCredentials, id: string, input: z.i
   }
   if (row.credentials) return;
   const cursor = await startAtInbox(mailbox, config.destination);
+  // Resuming opens the inbox asynchronously. A grant may change during that work.
+  authorize?.(sync);
   const result = db
     .update(channels)
     .set({

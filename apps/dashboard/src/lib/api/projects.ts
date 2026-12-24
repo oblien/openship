@@ -193,6 +193,7 @@ export interface ScanProjectResponse {
   rootEnv?: PrepareProjectResponse["rootEnv"];
   openshipEnvKeys?: PrepareProjectResponse["openshipEnvKeys"];
   configDiagnostics?: PrepareProjectResponse["configDiagnostics"];
+  unsupportedCompose?: PrepareProjectResponse["unsupportedCompose"];
   workerPlan?: PrepareProjectResponse["workerPlan"];
 }
 

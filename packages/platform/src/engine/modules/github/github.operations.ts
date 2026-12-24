@@ -1,6 +1,6 @@
 import type { GitHubDependencies } from "../../../github";
 import type { ExecutionContext } from "../../../context";
-import { AppError, NotFoundError } from "@repo/core";
+import { AppError, hasOrganizationRole, NotFoundError } from "@repo/core";
 import { GitHubCollectionSchemas, type GitHubOperations } from "@repo/contracts";
 import { authorization } from "../../lib/authorization";
 import { instanceAuthorization } from "../../lib/instance-authorization";
@@ -15,7 +15,7 @@ function localOnly() {
 }
 function ownerOnly(ctx: ExecutionContext) {
   localOnly();
-  if (ctx.role !== "owner" || ctx.tokenScope) throw new AppError("An organization owner is required", 403, "ORG_OWNER_REQUIRED");
+  if (!hasOrganizationRole(ctx, "owner")) throw new AppError("An organization owner is required", 403, "ORG_OWNER_REQUIRED");
 }
 const sourceMethods = new Set(["listSources", "beginManifest", "convertManifest", "createManualSource", "claimInstallation"]);
 const instanceMethods = new Set(["getLocalStatus", "pollConnect", "setInstanceToken"]);
