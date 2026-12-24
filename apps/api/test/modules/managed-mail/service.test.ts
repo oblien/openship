@@ -386,7 +386,7 @@ it("activates one private engine through the Cloud router and isolates its accou
     }
     if (url.pathname.endsWith("/domains") && init.method === "POST") {
       const body = JSON.parse(String(init.body));
-      expect(body.createPostmaster).toBe(false);
+      expect(body).toEqual({ domain: "customer.test", createPostmaster: false });
       domains.push({ domain: body.domain });
       return Response.json({ domain: { domain: body.domain } });
     }
@@ -446,9 +446,12 @@ it("activates one private engine through the Cloud router and isolates its accou
   const admin = "/admin/" + first.id;
   expect((await call(owner, admin + "/domains", { domain: "invalid" })).status).toBe(400);
   expect(h.proof).not.toHaveBeenCalled();
+  expect((await call(owner, admin + "/domains", { domain: "customer.test", senderId: 42 })).status).toBe(400);
   h.proof.mockResolvedValueOnce([]).mockResolvedValueOnce([["openship-mail=" + first.id]]);
   expect((await call(owner, admin + "/domains", { domain: "customer.test" })).status).toBe(409);
-  expect((await call(owner, admin + "/domains", { domain: "customer.test" })).status).toBe(201);
+  expect((await call(owner, admin + "/domains", {
+    domain: "customer.test", createPostmaster: true, postmasterAlias: "admin@customer.test",
+  })).status).toBe(201);
   const created = await call(owner, admin + "/mailboxes", {
     domain: "customer.test",
     localPart: "person",

@@ -1,5 +1,5 @@
 /**
- * Short-lived upload capabilities, bound to an organization, server and project.
+ * Short-lived uploads are private to their creator, organization, server and project.
  * The upload service owns staging and cleanup; deployment code only reads records.
  * A process restart expires outstanding uploads. Running releases keep their artifacts.
  */
@@ -7,7 +7,8 @@
 import { randomBytes } from "node:crypto";
 // Type-only — keeps this module runtime-dependency-free (see the note above).
 import type { DeployableService } from "../../../lib/deployable-service";
-import type { OpenshipEnv } from "@repo/core";
+import type { ExecutionContext } from "../../../../context";
+import { SOURCE_UPLOAD, type OpenshipEnv } from "@repo/core";
 
 export type FolderUploadMode = "api-relay";
 
@@ -26,6 +27,9 @@ export interface FolderSession {
   /** Private staging directory on the API host and its single-use upload ticket. */
   stagingDir?: string;
   uploadTicket?: string;
+  /** The server narrows this list once, when an ambiguous upload is selected. */
+  artifactUpload?: boolean;
+  artifacts?: import("../../../../artifacts/prepare").PreparedArtifact[];
   /** True only after the upload has been extracted and validated. */
   uploaded: boolean;
   uploading?: boolean;
@@ -47,7 +51,7 @@ export interface FolderSession {
 const sessions = new Map<string, FolderSession>();
 
 export function newFolderSessionId(): string {
-  return randomBytes(18).toString("base64url");
+  return randomBytes(SOURCE_UPLOAD.sessionBytes).toString("base64url");
 }
 
 export function putFolderSession(session: FolderSession): void {
@@ -62,6 +66,24 @@ export function getFolderSession(sessionId: string): FolderSession | undefined {
     return undefined;
   }
   return s;
+}
+
+/** Session IDs appear in audit records and URLs. They do not grant access
+ * to another member's staged source, unmasked settings or entry selection. */
+export function ownedFolderSession(id: string, ctx: ExecutionContext) {
+  const session = getFolderSession(id);
+  if (session && session.orgId === ctx.organizationId && session.userId === ctx.userId) return session;
+}
+
+/** Check both the persisted project and the actual build target. A deployment
+ * override must never move the staged source onto a different server. */
+export function matchesUploadDestination(
+  session: FolderSession,
+  project: { serverId: string | null; workspaceId: string | null },
+  serverId: string | undefined,
+) {
+  return !!serverId && session.serverId === serverId && project.serverId === serverId &&
+    session.managedWorkspaceId === project.workspaceId;
 }
 
 export function deleteFolderSession(id: string): FolderSession | undefined {

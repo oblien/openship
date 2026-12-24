@@ -118,7 +118,13 @@ export const ProjectDeletionPreviewSchema = Type.Object({
 });
 const message = Type.Object({ success: Type.Boolean(), message: Type.String() });
 
+/** Optional precondition for actions reviewed against a particular live release. */
+export const ProjectDeploymentGuard = Type.Object({
+  expectedDeploymentId: Type.Optional(Type.String({ minLength: 1, maxLength: 256 })),
+});
+
 export const RemoveProjectSchema = Type.Object({
+  ...ProjectDeploymentGuard.properties,
   force: Type.Optional(Type.Boolean()),
   forceOrphan: Type.Optional(Type.Boolean()),
   wipeVolumes: Type.Optional(Type.Boolean()),
@@ -612,7 +618,7 @@ export const ProjectControlSchemas = {
     output: Type.Object({ success: Type.Boolean(), branch: Type.String() }),
   },
   enable: { action: "write", output: message },
-  disable: { action: "write", output: message },
+  disable: { action: "write", input: ProjectDeploymentGuard, optionalInput: true, output: message },
   retryRouting: {
     action: "write",
     output: Type.Object({

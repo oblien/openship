@@ -44,8 +44,8 @@ export interface ReadinessProbeVerdict {
 /**
  * Dial a just-deployed workload and say whether it answered.
  *
- * Never throws: a probe is a diagnostic, and every way it can fail to reach a verdict
- * comes back as `skipped` rather than as an exception or a false failure.
+ * Optional probes can report an unavailable diagnostic. For a replica group,
+ * every member must be reachable independently of the gateway.
  */
 interface ReadinessProbeArgs {
   runtime: RuntimeAdapter;
@@ -58,7 +58,6 @@ interface ReadinessProbeArgs {
   log: (message: string, level?: "info" | "warn") => void;
   /** "the app", or a service name — whatever the message should call this workload. */
   subject?: string;
-  strict?: boolean;
 }
 
 export async function probeDeployedReadiness(
@@ -79,7 +78,7 @@ export async function probeDeployedReadiness(
         .map((containerId, index) =>
           probeOne({
             ...args,
-            strict: true,
+            probe: { ...args.probe, required: true },
             containerId,
             subject: `${args.subject ?? "the app"} instance ${offset + index + 1}`,
           }),
@@ -99,19 +98,15 @@ async function probeOne(args: ReadinessProbeArgs): Promise<ReadinessProbeVerdict
   const { runtime, containerId, primaryPort, probe, targetExecutor, log } = args;
   const subject = args.subject ?? "the app";
 
-  let address: { host: string; port: number };
-  try {
-    address = await resolveReadinessTarget({
-      runtime,
-      containerId,
-      primaryPort,
-      probePort: probe.port,
-      strict: args.strict,
-    });
-  } catch (error) {
-    // diagnostics-ignore: the target resolver reports provider errors; the pipeline records this failure verdict.
-    return { failure: `${subject}: ${safeErrorMessage(error)}` };
-  }
+  const address = await resolveReadinessTarget({
+    runtime,
+    containerId,
+    primaryPort,
+    probePort: probe.port,
+    requireContainerAddress: probe.required,
+  });
+  if (!address)
+    return { failure: `Cannot verify a running container address for ${subject}'s required health check.` };
   const { host, port } = address;
   // Name the address actually dialed. Reporting `primaryPort` here sent operators to look
   // at the app's own port (3000) when the probe had really been talking to the published

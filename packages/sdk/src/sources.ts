@@ -2,8 +2,8 @@
 import { createReadStream, existsSync } from "node:fs";
 import { basename, join } from "node:path";
 import { Readable } from "node:stream";
-import { prepareSourceDirectory, archiveSourceDirectory, assertSourceStagingOutside } from "@repo/platform/source-files";
-import type { StageSourceInput, StagedSource } from "@repo/contracts";
+import { prepareArtifactFile, prepareSourceDirectory, archiveSourceDirectory, assertSourceStagingOutside } from "@repo/platform/source-files";
+import type { FolderSessionInput, StageSourceInput, StagedSource } from "@repo/contracts";
 import type { HttpClient } from "./http";
 import { requestSourceSession } from "./source-client";
 
@@ -25,6 +25,28 @@ function detectStack(dir: string): string | undefined {
 export async function stageRemoteSource(http: HttpClient, input: StageSourceInput, options: { signal?: AbortSignal; onStep?: (message: string) => void } = {}): Promise<StagedSource> {
   const { signal, onStep } = options;
   signal?.throwIfAborted();
+  async function upload(file: { path: string; size: number }, hints: FolderSessionInput) {
+    onStep?.("Creating upload session");
+    const result = await requestSourceSession(http, {
+      projectId: input.projectId, serverId: input.serverId, ...hints,
+    }, signal);
+    const stream = createReadStream(file.path);
+    try {
+      onStep?.("Uploading source");
+      // A known length lets the API relay stream large archives through its byte limiter.
+      const target = result.upload.requiresAuth
+        ? { ...result.upload, headers: { ...result.upload.headers, "Content-Length": String(file.size) } }
+        : result.upload;
+      await http.upload(target, Readable.toWeb(stream) as ReadableStream<Uint8Array>, {
+        signal, duplex: "half",
+      });
+    } finally { stream.destroy(); }
+    return { sessionId: result.sessionId, serverId: result.serverId, workspaceId: result.workspaceId, expiresAt: result.expiresAt };
+  }
+  if (input.source.type === "artifact") {
+    const file = await prepareArtifactFile(input.source.path);
+    return upload(file, { name: input.name ?? file.name, artifact: true });
+  }
   const source = await prepareSourceDirectory(input.source, {
     signal,
     validatePath: async path => (await assertSourceStagingOutside(path)).directory,
@@ -33,21 +55,11 @@ export async function stageRemoteSource(http: HttpClient, input: StageSourceInpu
     onStep?.("Packaging folder");
     const archive = await archiveSourceDirectory(source.directory, { signal });
     try {
-      // Provision only after packaging succeeds, so invalid sources cannot create
-      // unused remote sessions and large archives do not consume their expiry.
-      onStep?.("Creating upload session");
-      const result = await requestSourceSession(http, {
+      return await upload(archive, {
         name: input.name ?? (source.temporary ? "app" : basename(source.directory)),
-        projectId: input.projectId,
-        serverId: input.serverId,
-        packageManager: input.packageManager ?? detectPackageManager(source.directory), stack: input.stack ?? detectStack(source.directory),
-      }, signal);
-      const stream = createReadStream(archive.path);
-      try {
-        onStep?.("Uploading source");
-        await http.upload(result.upload, Readable.toWeb(stream) as ReadableStream<Uint8Array>, { signal, duplex: "half" });
-      } finally { stream.destroy(); }
-      return { sessionId: result.sessionId, serverId: result.serverId, workspaceId: result.workspaceId, expiresAt: result.expiresAt };
+        packageManager: input.packageManager ?? detectPackageManager(source.directory),
+        stack: input.stack ?? detectStack(source.directory),
+      });
     } finally { await archive.dispose(); }
   } finally { await source.dispose(); }
 }

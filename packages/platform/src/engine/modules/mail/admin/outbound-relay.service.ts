@@ -276,6 +276,11 @@ function validate(input: ConfigureRelayInput): void {
   }
 }
 
+/** A selected-sender relay does not automatically carry new domains. */
+export function relayForNewDomain(relay?: OutboundRelay) {
+  return relay?.enabled && relay.scope !== "selected" ? relay : undefined;
+}
+
 /**
  * The SPF `include:` token a relay needs on every domain it sends for — the
  * operator's override, else the provider registry's known token, else none (see

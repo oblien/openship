@@ -15,7 +15,7 @@ describe("replica configuration persistence", () => {
         "CREATE TABLE project (id text PRIMARY KEY); CREATE TABLE service (id text PRIMARY KEY); INSERT INTO project VALUES ('old'); INSERT INTO service VALUES ('old');",
       );
       await db.exec(
-        await readFile(new URL("../drizzle/0273_workload_replicas.sql", import.meta.url), "utf8"),
+        await readFile(new URL("../drizzle/0274_workload_replicas.sql", import.meta.url), "utf8"),
       );
       expect((await db.query("SELECT replicas FROM project")).rows).toEqual([{ replicas: 1 }]);
       expect((await db.query("SELECT replicas FROM service")).rows).toEqual([{ replicas: null }]);

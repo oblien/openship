@@ -6,14 +6,13 @@ interface ReadinessTargetOptions {
   containerId: string;
   primaryPort: number;
   probePort?: number;
-  /** An individual replica must never fall back to an unrelated host listener. */
-  strict?: boolean;
+  requireContainerAddress?: boolean;
 }
 
 /** Resolve the address the deployment host can actually dial for readiness. */
 export async function resolveReadinessTarget(
   options: ReadinessTargetOptions,
-): Promise<{ host: string; port: number }> {
+): Promise<{ host: string; port: number } | null> {
   const containerPort = options.probePort ?? options.primaryPort;
   if (options.runtime.name === "bare") {
     return { host: "127.0.0.1", port: containerPort };
@@ -21,8 +20,7 @@ export async function resolveReadinessTarget(
 
   try {
     const info = await options.runtime.getContainerInfo(options.containerId);
-    if (options.strict && info?.status !== "running")
-      throw new Error("The application instance is not running.");
+    if (options.requireContainerAddress && info?.status !== "running") return null;
     // `readiness.port` names a workload/container port. The primary container
     // port is published on the host port, even when it was explicitly selected.
     if (info?.hostPort && containerPort === options.primaryPort) {
@@ -34,13 +32,10 @@ export async function resolveReadinessTarget(
     }
   } catch (diagnosticFailure) {
     observeCaughtError(diagnosticFailure, "platform/engine/modules/deployments/readiness-target");
-    if (options.strict)
-      throw new Error("The application instance's readiness address could not be verified.");
     // The readiness gate reports the exact fallback address if this also fails.
   }
 
-  if (options.strict)
-    throw new Error("The application instance has no reachable readiness address.");
-
+  // An unrelated process can listen on the same numeric port on the host.
+  if (options.requireContainerAddress) return null;
   return { host: "127.0.0.1", port: containerPort };
 }

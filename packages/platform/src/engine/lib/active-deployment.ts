@@ -1,7 +1,18 @@
 import { repos, type Deployment, type Project } from "@repo/db";
-import { deploymentBelongsToProject } from "@repo/core";
+import { AppError, deploymentBelongsToProject } from "@repo/core";
 
 type ActiveProject = Pick<Project, "id" | "organizationId" | "activeDeploymentId">;
+
+/** Check under the runtime lock, before changing the reviewed workload. */
+export function assertExpectedDeployment(project: ActiveProject, expectedId?: string) {
+  if (expectedId && project.activeDeploymentId !== expectedId) {
+    throw new AppError(
+      "The active deployment changed. Review the current deployment before retrying.",
+      409,
+      "DEPLOYMENT_NOT_ACTIVE",
+    );
+  }
+}
 
 /** Validate a preloaded candidate too: batch maps may contain other projects. */
 export function activeDeploymentForProject(

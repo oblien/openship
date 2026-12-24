@@ -37,6 +37,7 @@ describe("deploy requires folder upload opt-in (#853)", () => {
 
   it.each([
     { flags: ["--folder"], inRepo: true },
+    { flags: ["--artifact", "Demo.zip", "--entry", "Demo.dll"], inRepo: true },
     { flags: ["--name", "local-app"], inRepo: false },
     { flags: ["."], inRepo: true },
     { flags: ["."], inRepo: false },
@@ -44,12 +45,14 @@ describe("deploy requires folder upload opt-in (#853)", () => {
     { flags: ["<relative-source-directory>"], inRepo: false },
   ])("uploads source with explicit opt-in: $flags", async ({ flags, inRepo }) => {
     const sourceDir = mkdtempSync(join(tmpdir(), "openship-folder-command-"));
-    writeFileSync(join(sourceDir, "index.html"), "site");
+    const artifact = flags.includes("--artifact");
+    writeFileSync(join(sourceDir, artifact ? "Demo.zip" : "index.html"), "site");
     const externalPath = flags.some((flag) => flag.includes("source-directory>"));
     vi.spyOn(process, "cwd").mockReturnValue(externalPath ? tmpdir() : sourceDir);
     gitState.inRepo = inRepo;
     fetchStub = stubFetch((req) => {
       if (req.url.endsWith("/projects/folder/session")) {
+        if (artifact) expect(req.body).toMatchObject({ artifact: true });
         return {
           json: {
             sessionId: "session-1",
@@ -58,7 +61,7 @@ describe("deploy requires folder upload opt-in (#853)", () => {
               url: "/folder-upload",
               absoluteUrl: "http://api.test/folder-upload",
               method: "POST",
-              headers: {},
+              headers: artifact ? { "Content-Type": "application/zip" } : {},
               requiresAuth: true,
               withCredentials: true,
             },
@@ -66,13 +69,18 @@ describe("deploy requires folder upload opt-in (#853)", () => {
         };
       }
       if (req.url.endsWith("/folder-upload")) return { json: { success: true } };
-      if (req.url.endsWith("/projects/folder/scan/session-1"))
+      if (req.url.endsWith("/projects/folder/scan/session-1")) {
+        if (artifact) expect(req.body).toMatchObject({ entry: "Demo.dll" });
         return {
           json: {
             success: true,
             name: "local-app",
-            stack: "static",
-            projectType: "app",
+            stack: artifact ? "docker" : "static",
+            projectType: artifact ? "docker" : "app",
+            ...(artifact && {
+              artifact: { entry: "Demo.dll", runtime: "ASP.NET Core 10.0", kind: "dotnet", digest: "a".repeat(64) },
+              port: 8080,
+            }),
             packageManager: "npm",
             installCommand: "",
             buildCommand: "",
@@ -82,7 +90,9 @@ describe("deploy requires folder upload opt-in (#853)", () => {
             rootDirectory: "",
           },
         };
+      }
       if (req.url.endsWith("/projects/ensure")) {
+        if (artifact) expect(req.body).toMatchObject({ uploadSessionId: "session-1", framework: "docker", hasServer: true, port: 8080 });
         expect(req.body).toMatchObject({ projectId: "p1", gitProvider: "upload" });
         return { json: { success: true, project_id: "p1", created: false } };
       }
@@ -90,7 +100,7 @@ describe("deploy requires folder upload opt-in (#853)", () => {
         expect(req.body).toMatchObject({
           projectId: "p1",
           uploadSessionId: "session-1",
-          serviceIds: ["svc1"],
+          ...(!artifact && { serviceIds: ["svc1"] }),
         });
         return { json: { success: true, deployment_id: "d1", project_id: "p1" } };
       }
@@ -106,8 +116,7 @@ describe("deploy requires folder upload opt-in (#853)", () => {
         }),
         "--project",
         "p1",
-        "--service-ids",
-        "svc1",
+        ...(artifact ? [] : ["--service-ids", "svc1"]),
       ]);
       expect(result.code).toBe(0);
       expect(result.out + result.err).toContain("d1");
@@ -159,6 +168,21 @@ describe("deploy requires folder upload opt-in (#853)", () => {
     ]);
     expect(result.code).toBe(0);
     expect(fetchStub.calls).toHaveLength(1);
+  });
+
+  it.each([
+    ["--entry", "Demo.dll"],
+    ["--artifact", ""],
+    ["--artifact", "Demo.zip", "--folder"],
+    ["--artifact", "Demo.zip", "--commit", "abc123"],
+    ["--artifact", "Demo.zip", "--service-ids", "a,b"],
+  ])("rejects incompatible artifact flags before any request: %s %s %s", async (...flags) => {
+    fetchStub = stubFetch(() => { throw new Error("must not send a request"); });
+    const { deployCommand } = await import("../../src/commands/deploy");
+    const result = await runCommand(deployCommand, flags);
+    expect(result.code).toBe(1);
+    expect(result.err).toContain("--artifact");
+    expect(fetchStub.calls).toEqual([]);
   });
 
   it.each([["--folder"], ["."]])("rejects Git-only options with source opt-in %s before making requests", async (source) => {

@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import { assertManagementAccess } from "../modules/billing/management.service";
 import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
 import {
@@ -5,6 +6,7 @@ import {
   currentManagedCommandTracking,
   DockerRuntime,
   BareRuntime,
+  STATIC_RELEASE_BASE,
   isHostChannelUnavailableError,
   peekPlatform,
   resolveStaticOutputPath,
@@ -27,6 +29,7 @@ import {
   safeErrorMessage,
   type DeployTarget,
   type RuntimeMode,
+  type WorkloadType,
 } from "@repo/core";
 import { env } from "../config/index";
 import { trackBackgroundWork } from "./background-work";
@@ -63,6 +66,8 @@ export interface DeploymentMeta {
   routingDnsPlan?: import("../modules/deployments/deployment-dns").DeploymentDnsPlan;
   deployTarget?: DeployTarget;
   runtimeMode?: RuntimeMode;
+  workload?: WorkloadType;
+  hasServer?: boolean;
   serviceDeploymentMode?: "single" | "services";
   serverId?: string;
   clusterId?: string;
@@ -521,6 +526,22 @@ function resolveServerHostPortTarget(
   });
 }
 
+/** Static deployment and lifecycle operations must agree on the release root. */
+export function staticReleaseBase(target: DeployTarget) {
+  return process.env.OPENSHIP_NATIVE === "true" && target === "local"
+    ? join(process.env.OPENSHIP_DATA_DIR!, "workloads", "static")
+    : STATIC_RELEASE_BASE;
+}
+
+export function createStaticFileRuntime(target: DeployTarget, executor?: CommandExecutor) {
+  return new BareRuntime({ workDir: staticReleaseBase(target), executor, allowHostBuild: false });
+}
+
+function isNativeStaticRelease(snapshot: DeploymentMeta) {
+  return process.env.OPENSHIP_NATIVE === "true" && snapshot.runtimeMode === "bare" &&
+    typeof snapshot.staticServeOutputDir === "string" && resolveWorkload(snapshot.workload, snapshot.hasServer) === "static";
+}
+
 /**
  * Resolve one local/server deployment target once and derive every consumer
  * from it: platform, concrete server id, and physical host-port identity.
@@ -528,13 +549,17 @@ function resolveServerHostPortTarget(
 async function resolveSelfHostedDeploymentTarget(
   target: "local" | "server",
   runtimeMode: RuntimeMode,
-  serverId: string | undefined,
+  snapshot: DeploymentMeta,
   organizationId: string | undefined,
   server?: OrgServer | null,
 ): Promise<Pick<ResolvedDeploymentPlatform, "platform" | "serverId" | "hostPortTarget">> {
   if (target === "local") {
+    // A Docker-built site records "bare" for its file lifecycle. Authorize the
+    // installed runtime first, then reopen the same instance-owned static store.
+    const staticFiles = isNativeStaticRelease(snapshot) && platform().runtime.name === "docker";
+    const local = await resolveTargetPlatform("local", staticFiles ? "docker" : runtimeMode, undefined, organizationId);
     return {
-      platform: await resolveTargetPlatform("local", runtimeMode, undefined, organizationId),
+      platform: staticFiles ? { ...local, runtime: createStaticFileRuntime(target) } : local,
       serverId: null,
       hostPortTarget: LOCAL_HOST_PORT_TARGET,
     };
@@ -542,7 +567,7 @@ async function resolveSelfHostedDeploymentTarget(
 
   const resolvedServer = server
     ? await createServerExecutor(await serverTargetTopology(server, organizationId))
-    : await resolveServerExecutor(serverId, organizationId);
+    : await resolveServerExecutor(snapshot.serverId, organizationId);
   const resolvedPlatform = await createPlatformForResolvedServer(resolvedServer, runtimeMode, organizationId);
   try {
     return {
@@ -581,7 +606,7 @@ async function createDeploymentPlatform(
     const resolvedTarget = await resolveSelfHostedDeploymentTarget(
       effectiveTarget,
       runtimeMode,
-      snapshot.serverId,
+      snapshot,
       opts?.organizationId,
       destination.server,
     );
@@ -1455,7 +1480,7 @@ export async function resolveDeploymentRuntimeForRead(
       throw error;
     }
   }
-  if (effectiveTarget === "local") {
+  if (effectiveTarget === "local" && !isNativeStaticRelease(snapshot)) {
     await assertLocalDeploymentAccess(dep.organizationId);
     const runtime = runtimeMode === "docker"
       ? await DockerRuntime.create({ transport: "socket" })

@@ -24,6 +24,8 @@ The **desktop app** is the exception: it reads your folder straight from disk an
 
 ## In the dashboard
 
+For a single page, drop one HTML file or pick it with **Choose HTML** (on self-hosted installations, **HTML or ZIP**). OpenShip stages it as `index.html`. To include stylesheets, scripts or images, choose the entire site folder.
+
 Open the **Library** page (the **New project** button lands you here too) and choose the **Folder** tab.
 Folder uploads are available on OpenShip Cloud and self-hosted instances without connecting Git.
 
@@ -174,6 +176,62 @@ openship deploy --folder # uploads this folder to the linked project
 `openship init` writes a small `.openship/project.json` file so later commands know which project this folder
 belongs to. It links to a project that **already exists**, so create one first — with a folder deploy, or in
 the dashboard — then run `openship init` to pin future deploys to it.
+
+## Deploy an application ZIP
+
+Build your application in CI or on your own machine and deploy the result to self-hosted Linux Docker. OpenShip currently recognizes framework-dependent ASP.NET Core output. The destination only needs the runtime image.
+Run these commands on your build machine, with the CLI connected over HTTP:
+
+```bash
+dotnet publish -c Release --no-self-contained -p:UseAppHost=false -o publish
+zip -qr release.zip publish
+openship deploy --artifact release.zip --name reports --watch
+```
+
+In a self-hosted browser dashboard, open **New Project > Folder > HTML or ZIP**, choose
+the archive and press **Inspect ZIP**. Check the DLL and ASP.NET Core version
+before continuing to the deployment screen. If several applications match,
+choose an entry from the list. The scan uses the same uploaded files. In the CLI, add `--entry publish/Reports.dll`.
+
+Keep the DLL, matching `.runtimeconfig.json` and `.deps.json` together at the
+archive root or one directory below it. The selected directory becomes the
+content root, including nested static files and templates. OpenShip selects
+the matching ASP.NET runtime image for .NET 6, 8, 9 or 10 and listens on the
+configured port (8080 by default). Use .NET 10 for production. Versions 6, 8 and 9 have [reached end of support](https://dotnet.microsoft.com/en-us/platform/support/policy/dotnet-core).
+For portable output, omit the runtime identifier. If you set `-r linux-x64` or `-r linux-arm64`,
+choose a server with the same architecture. OpenShip checks the destination Docker daemon before building or switching traffic.
+Windows, self-contained, single-file and native AOT publishes are unsupported.
+
+The ZIP uses the same authenticated upload session and server selection as a folder.
+Before switching traffic, OpenShip requires an HTTP response below 500 from the new app.
+It checks \`/\` by default. Enable a readiness path such as \`/ready\` if your app needs a different check.
+The CLI preserves existing routes and leaves a new app private. Add a domain in the dashboard to make it public.
+OpenShip generates the runtime Dockerfile. Files inside the ZIP, including `openship.json`,
+are application data. Keep secrets out of the ZIP and set them in the project environment.
+
+The upload limit is 300 MB, with up to 100,000 entries and 1 GiB expanded.
+On the built-in dashboard route, Edge allows 300,000,000 bytes for folder
+uploads and 30 minutes of inactivity between body reads or upstream reads
+and writes. Other routes keep their existing limits (50 MiB by default).
+Explicit proxy settings still apply. A separate reverse proxy may enforce a
+lower limit or shorter timeout. The CLI allows 30 minutes for the transfer.
+
+For another version, upload with
+the same project name or use `--project`. Redeploys check the retained ZIP and
+Docker input. Rollback uses the retained release image when available. Keep
+the controller's published-apps directory under the OpenShip data directory
+on persistent storage. Budget space for both archives per admitted upload.
+OpenShip reclaims the ZIP and Docker context together when the last release
+that needs them expires. Active, pinned, in-progress, retryable and retained
+rollback releases keep their input. A failed build with a completed image can
+therefore keep its input until a newer attempt supersedes its retry.
+
+Project deletion clears the project's owned publish files after the database
+row is removed. The scheduled **Deployment artifact cleanup** job retries
+interrupted cleanup. Unrecognized directories, uncertain ownership and
+incomplete inventories defer removal. Temporary upload sessions expire
+separately after one hour. If a release's input has expired, upload its
+original ZIP again.
 
 ## MCP
 

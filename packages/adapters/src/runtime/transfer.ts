@@ -36,9 +36,8 @@ export async function transferLocalDirectory(
   logger: BuildLogger,
   options?: DirectoryTransferOptions,
 ): Promise<void> {
-  logger.log(`Transferring ${localPath} → ${target.path}...\n`);
-
   if (target.kind === "executor") {
+    logger.log(`Transferring ${localPath} → ${target.path}...\n`);
     await target.executor.transferIn(localPath, target.path, logger.callback, {
       excludes: options?.excludes,
       includes: options?.includes,
@@ -50,14 +49,16 @@ export async function transferLocalDirectory(
     return;
   }
 
+  logger.log("Uploading files to the Cloud workspace...\n");
   const tarBuffer = await createTarball(localPath, options);
   const result = await target.runtime.transfer.upload({
     body: tarBuffer,
     dest: target.path,
   });
 
-  if (!result.files_extracted || result.files_extracted === 0) {
-    throw new Error("Transfer produced 0 files - upload may have failed silently");
+  // A failed extraction can report a positive count for files already written.
+  if (!result || result.success === false || !Number.isSafeInteger(result.files_extracted) || result.files_extracted < 1) {
+    throw new Error("Cloud upload failed or did not extract any files");
   }
 
   logger.log(`Uploaded ${result.files_extracted} files.\n`);

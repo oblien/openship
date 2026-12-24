@@ -224,8 +224,8 @@ export function createProjectControls(
       updated(ctx, id, { action: "enabled" });
       return data;
     },
-    async disable(ctx, id) {
-      const data = await (await service()).disableProject(id, ctx.organizationId);
+    async disable(ctx, id, input) {
+      const data = await (await service()).disableProject(id, ctx.organizationId, input?.expectedDeploymentId);
       updated(ctx, id, { action: "disabled" });
       return data;
     },

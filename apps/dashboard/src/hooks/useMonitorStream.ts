@@ -3,7 +3,10 @@
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { parseSSE } from "@repo/core";
-import { ResourceUsageSampleSchema, parseInput, type ResourceUsageSample } from "@repo/contracts";
+import {
+  ResourceUsageSampleSchema, ServerUsageConsumersSchema, parseInput,
+  type ResourceUsageSample, type ServerMonitorOptions, type ServerUsageConsumers,
+} from "@repo/contracts";
 import {
   ApiError,
   getActiveOrganizationId,
@@ -16,6 +19,7 @@ import type { ServerStats } from "@/lib/api/system";
 
 export interface UseMonitorStreamReturn {
   stats: ServerStats | null;
+  consumers: ServerUsageConsumers | null;
   usage: ResourceUsageSample | null;
   history: ResourceUsageSample[];
   paused: boolean;
@@ -29,7 +33,7 @@ export interface UseMonitorStreamReturn {
 export function useMonitorStream(
   serverId: string | null,
   enabled = true,
-  format: "stats" | "usage" = "stats",
+  format: ServerMonitorOptions["format"] = "stats",
 ): UseMonitorStreamReturn {
   const scope = useCloudResourceKey();
   const resourceKey = `${scope}\0${serverId ?? ""}\0${format}`;
@@ -40,9 +44,10 @@ export function useMonitorStream(
     key: string;
     history: ResourceUsageSample[];
   } | null>(null);
-  const active = enabled && (format !== "usage" || visible);
+  const [consumers, setConsumers] = useState<{ key: string; data: ServerUsageConsumers } | null>(null);
+  const active = enabled && (format === "stats" || visible);
   useEffect(() => {
-    if (format !== "usage") return;
+    if (format === "stats") return;
     const update = () => setVisible(document.visibilityState !== "hidden");
     update();
     document.addEventListener("visibilitychange", update);
@@ -76,10 +81,10 @@ export function useMonitorStream(
       !abort.signal.aborted && abortRef.current === abort && targetRef.current === resourceKey;
     setConnection({ key: resourceKey, connected: false, error: null });
     const params = new URLSearchParams({ serverId });
-    if (format === "usage") params.set("format", format);
+    if (format !== "stats") params.set("format", format);
     let deadline: ReturnType<typeof setTimeout> | undefined;
     const arm = () => {
-      if (format !== "usage") return;
+      if (format === "stats") return;
       clearTimeout(deadline);
       deadline = setTimeout(() => {
         if (!current()) return;
@@ -89,7 +94,7 @@ export function useMonitorStream(
           error: "Live usage is delayed. Retry to reconnect.",
         });
         abort.abort();
-      }, 45_000);
+      }, format === "usage" ? 45_000 : 75_000);
     };
     arm();
     const organizationId = getActiveOrganizationId();
@@ -121,7 +126,7 @@ export function useMonitorStream(
         );
       if (
         !response.body ||
-        (format === "usage" && !response.headers.get("content-type")?.includes("text/event-stream"))
+        (format !== "stats" && !response.headers.get("content-type")?.includes("text/event-stream"))
       )
         throw new Error("Live monitoring is unavailable. Retry to reconnect.");
       setConnection({ key: resourceKey, connected: format === "stats", error: null });
@@ -144,19 +149,24 @@ export function useMonitorStream(
               -60,
             ),
           }));
-          arm();
-          streamError = null;
-          setConnection({ key: resourceKey, connected: true, error: null });
+        } else if (event.event === "consumers" && (format === "compute" || format === "disk")) {
+          const reading = parseInput(ServerUsageConsumersSchema, data);
+          if (!Number.isFinite(Date.parse(reading.measuredAt))) throw new Error("Invalid live usage sample");
+          setConsumers({ key: resourceKey, data: reading });
         } else if (event.event === "stats" && format === "stats") {
           setSample({ key: resourceKey, stats: data as ServerStats });
-          streamError = null;
-          setConnection({ key: resourceKey, connected: true, error: null });
         } else if (event.event === "error") {
           streamError =
             typeof data?.error === "string" ? data.error : "Live monitoring is unavailable.";
           setConnection({ key: resourceKey, connected: false, error: streamError });
-          if (format === "usage") break;
+          if (format !== "stats") break;
+          continue;
+        } else {
+          continue;
         }
+        arm();
+        streamError = null;
+        setConnection({ key: resourceKey, connected: true, error: null });
       }
       if (current())
         setConnection({
@@ -194,7 +204,8 @@ export function useMonitorStream(
   return {
     usage: history.at(-1) ?? null,
     history,
-    paused: enabled && format === "usage" && !visible,
+    consumers: consumers?.key === resourceKey ? consumers.data : null,
+    paused: enabled && format !== "stats" && !visible,
     stats: sample?.key === resourceKey ? sample.stats : null,
     isConnected: active && connection?.key === resourceKey && connection.connected,
     error: connection?.key === resourceKey ? connection.error : null,

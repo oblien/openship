@@ -32,6 +32,7 @@ import { scanInstanceContainers } from "@repo/platform/engine/modules/system/ser
 import { runHealthWatch, pruneResolvedIncidents } from "@repo/platform/engine/modules/monitoring/health-watch";
 import { HEALTH_WATCH_JOB } from "../monitoring/health-watch-policy";
 import { runUsageSampleSweep } from "@repo/platform/engine/modules/monitoring/usage-sampler";
+import { runServerUsageSampleSweep } from "@repo/platform/engine/modules/monitoring/server-usage-sampler";
 import { runAnalyticsScrapeSweep } from "@repo/platform/engine/modules/system/analytics-scraper";
 import { runDueOnceJobs } from "@repo/platform/engine/modules/jobs/job-command";
 import { runBuildCacheGcSweep } from "@repo/platform/engine/modules/deployments/build-cache-gc";
@@ -202,6 +203,15 @@ export const SYSTEM_JOB_DEFS: SystemJobDef[] = [
     run: async () => runUsageSampleSweep(),
   },
   {
+    key: "servers:usage-sample",
+    label: "Server usage sampling",
+    // Two minutes behind resources:sample so the two sweeps do not open their SSH
+    // sessions to the same server in the same second. Same 5-minute bucket either way.
+    defaultCron: "3-59/5 * * * *",
+    available: () => platform().target !== "desktop",
+    run: async () => runServerUsageSampleSweep(),
+  },
+  {
     key: "analytics:retention-prune",
     label: "Traffic analytics prune",
     defaultCron: "23 4 * * *",
@@ -235,7 +245,10 @@ export const SYSTEM_JOB_DEFS: SystemJobDef[] = [
       const cutoffMinute = Math.floor(
         (Date.now() - RESOURCE_USAGE_RETENTION_DAYS * 24 * 60 * 60 * 1000) / 60_000,
       );
-      return { deleted: await repos.resourceUsage.pruneOlderThan(cutoffMinute) };
+      return {
+        deleted: await repos.resourceUsage.pruneOlderThan(cutoffMinute),
+        serverSamples: await repos.serverUsage.pruneOlderThan(cutoffMinute),
+      };
     },
   },
   {

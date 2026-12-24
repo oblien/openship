@@ -48,6 +48,7 @@ export function createProjectLifecycleOperations(
         wipeVolumes,
         recordOnly,
         deleteDnsRecords,
+        expectedDeploymentId: input?.expectedDeploymentId,
       });
       // Typed pre-step rejections short-circuit before we record a
       // `project.deleted` row. Each gets its own audit event + HTTP code.

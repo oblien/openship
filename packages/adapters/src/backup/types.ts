@@ -202,6 +202,13 @@ export interface ReceiveStreamOpts {
    * reaps the helper.
    */
   signal?: AbortSignal;
+  /**
+   * Runs after the archive is fully staged and before the destination is mounted
+   * or modified. Only a receiver that can keep the target untouched until this
+   * resolves may call it. A rejection leaves the destination unchanged.
+   * Receivers that write while reading do not call it.
+   */
+  beforeReplace?: () => Promise<void>;
 }
 
 /** Executor — the runtime-shaped axis. Speaks "run this command inside
@@ -213,6 +220,12 @@ export interface BackupExecutor {
   readonly runtimeName: "docker" | "bare";
   /** False when stopping the service also stops access to its filesystem. */
   readonly supportsOfflineVolumeRestore?: boolean;
+  /**
+   * True when receiveStream stages the archive and awaits beforeReplace before
+   * it mounts or changes the destination. Unset when the receiver writes as it
+   * reads, so those restores keep streaming verification.
+   */
+  readonly defersDestinationWrite?: boolean;
 
   /** Discover what's backupable inside a service. */
   listSources(service: ServiceHandle): Promise<BackupSource[]>;
@@ -590,6 +603,14 @@ export interface ListOpts {
   continuationToken?: string;
 }
 
+/** Operations scoped to one incremental artifact, including its reuse checks. */
+export interface BackupUploadSession {
+  put: BackupDestination["put"];
+  head: BackupDestination["head"];
+  /** Read exactly one bounded stored block; reject shorter or longer objects. */
+  readBlock(key: string, size: number): Promise<Buffer>;
+}
+
 /** Destination — the storage-backend axis. */
 export interface BackupDestination {
   readonly kind: DestinationKind;
@@ -601,8 +622,7 @@ export interface BackupDestination {
   preflight(): Promise<{ ok: true } | { ok: false; reason: string }>;
 
   put(key: string, body: Readable, opts: PutOpts): Promise<PutResult>;
-  /** Reuse transport for a series of awaited puts within one upload. */
-  withUploadSession?<T>(work: (put: BackupDestination["put"]) => Promise<T>): Promise<T>;
+  withUploadSession?<T>(work: (session: BackupUploadSession) => Promise<T>): Promise<T>;
   /** Ranges require the rangedGet capability; offsets are inclusive. */
   get(key: string, options?: { range?: { start: number; end: number } }): Promise<Readable>;
   head(key: string): Promise<HeadInfo | null>;

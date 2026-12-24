@@ -35,7 +35,7 @@ import {
   STORAGE_NODE,
 } from "./maildir";
 import { recountDomain } from "./domain-counts";
-import { validateMailDomain as validateDomain } from "../mail-domain";
+import { normalizeEmail, validateLocalPart, validateMailDomain as validateDomain } from "../mail-domain";
 import {
   buildInsertMailboxSql,
   buildInsertSelfForwardingSql,
@@ -43,9 +43,6 @@ import {
 } from "./platform-mailbox.service";
 import { AppError, safeErrorMessage } from "@repo/core";
 import { readState } from "../mail-state";
-
-const EMAIL_RE = /^[a-z0-9._+-]+@[a-z0-9.-]+\.[a-z]{2,}$/;
-const LOCAL_PART_RE = /^[a-z0-9._+-]+$/;
 
 export interface MailboxRow {
   username: string;
@@ -96,27 +93,6 @@ export interface UpdateMailboxInput {
   password?: string;
   quotaMB?: number;
   active?: boolean;
-}
-
-function validateEmail(email: string): void {
-  if (!EMAIL_RE.test(email) || email.length > 255) {
-    throw new Error(`Invalid email: ${email}`);
-  }
-}
-
-/** Trim + lowercase an address, then validate it. Returns the normalized form. */
-function normalizeEmail(email: string): string {
-  const e = email.trim().toLowerCase();
-  if (!EMAIL_RE.test(e) || e.length > 255) {
-    throw new Error(`Invalid email: ${email}`);
-  }
-  return e;
-}
-
-function validateLocalPart(local: string): void {
-  if (!LOCAL_PART_RE.test(local) || local.length === 0 || local.length > 64) {
-    throw new Error(`Invalid local-part: ${local}`);
-  }
 }
 
 function validateQuotaMB(quota: number): void {
@@ -230,8 +206,7 @@ export async function createMailbox(
   const quotaMB = input.quotaMB ?? 0;
   validateQuotaMB(quotaMB);
 
-  const username = `${input.localPart}@${input.domain}`.toLowerCase();
-  validateEmail(username);
+  const username = normalizeEmail(`${input.localPart}@${input.domain}`);
 
   // Duplicate check (friendlier than letting Postgres' unique constraint fire).
   const existing = await getMailbox(serverId, username, namespace);

@@ -21,10 +21,11 @@ function serviceWith(env: Record<string, string>): ServiceHandle {
   };
 }
 
-/** Records the argv of the first execStream/pipeIntoCommand call. */
-function captureExecutor(): { executor: BackupExecutor; lastCmd: () => string[] } {
+/** Records the argv of the latest execStream/pipeIntoCommand call. */
+function captureExecutor(
+  exit: ExecExitInfo = { code: 0, stderr: "" },
+): { executor: BackupExecutor; lastCmd: () => string[] } {
   let captured: string[] = [];
-  const exit: ExecExitInfo = { code: 0, stderr: "" };
   const executor = {
     runtimeName: "docker",
     async execStream(_service: ServiceHandle, cmd: string[]) {
@@ -144,7 +145,7 @@ describe("MySQL and MariaDB command selection", () => {
         for await (const artifact of MysqlDumpProducer.produce(svc, executor, {})) {
           expect(artifact.metadata.mysqlDatabase).toBe(database);
           expect(run()).toBe(
-            `${dump} ${password} --single-transaction --routines --triggers -u root --databases ${database}`,
+            `${dump} ${password} --events --single-transaction --routines --triggers -u root --databases ${database}`,
           );
         }
         await MysqlDumpProducer.restore(
@@ -187,6 +188,66 @@ describe("MySQL and MariaDB command selection", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it.each([
+    [
+      "mysql:8",
+      "mysqldump",
+      "shop",
+      { MYSQL_ROOT_PASSWORD: "rootpw", MYSQL_DATABASE: "shop" },
+      "--databases shop",
+    ],
+    ["mysql:8", "mysqldump", "(all)", { MYSQL_ROOT_PASSWORD: "rootpw" }, "--all-databases"],
+    [
+      "mariadb:11",
+      "mariadb-dump",
+      "app",
+      { MARIADB_ROOT_PASSWORD: "native", MARIADB_DATABASE: "app" },
+      "--databases app",
+    ],
+    ["mariadb:11", "mariadb-dump", "(all)", { MARIADB_ROOT_PASSWORD: "native" }, "--all-databases"],
+  ])(
+    "requests events for %s via %s on %s and reports a client failure",
+    async (image, tool, recorded, env, scope) => {
+      const dir = mkdtempSync(join(tmpdir(), "mysql-events-"));
+      try {
+        writeFileSync(
+          join(dir, tool),
+          '#!/bin/sh\necho "${0##*/} $MYSQL_PWD $*"\n',
+          { mode: 0o755 },
+        );
+        const svc = { ...serviceWith(env), image };
+        const { executor, lastCmd } = captureExecutor();
+        const run = () =>
+          spawnSync("/bin/sh", lastCmd().slice(1), { env: { PATH: dir }, encoding: "utf8" });
+        for await (const artifact of MysqlDumpProducer.produce(svc, executor, {})) {
+          expect(artifact.metadata.mysqlDatabase).toBe(recorded);
+          const listed = run();
+          expect(listed.status, listed.stderr).toBe(0);
+          const password =
+            "MARIADB_ROOT_PASSWORD" in env ? env.MARIADB_ROOT_PASSWORD : env.MYSQL_ROOT_PASSWORD;
+          expect(listed.stdout.trim()).toBe(
+            `${tool} ${password} --events --single-transaction --routines --triggers -u root ${scope}`,
+          );
+        }
+        writeFileSync(join(dir, tool), "#!/bin/sh\nexit 7\n", { mode: 0o755 });
+        const failed = run();
+        expect(failed.status).toBe(7);
+
+        const denied = captureExecutor({ code: 7, stderr: "Access denied; EVENT privilege" });
+        const scopeInScript = recorded === "(all)" ? "--all-databases" : `--databases '${recorded}'`;
+        await expect(async () => {
+          for await (const _artifact of MysqlDumpProducer.produce(svc, denied.executor, {})) {
+            const script = denied.lastCmd()[2] ?? "";
+            expect(script).toContain("--events --single-transaction --routines --triggers");
+            expect(script).toContain(scopeInScript);
+          }
+        }).rejects.toThrow("MySQL/MariaDB dump exited 7: Access denied; EVENT privilege");
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
 
   it("pairs a MariaDB application user with its own password when root is absent", async () => {
     const svc = {

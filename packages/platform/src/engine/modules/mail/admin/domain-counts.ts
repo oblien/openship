@@ -8,19 +8,16 @@ import { ownedDomain } from "./tenant-domains";
  * accurate even when iRedMail's own scripts touch the tables outside our
  * UI.
  */
-export async function recountDomain(
-  serverId: string,
-  domain: string,
-  namespace?: string,
-): Promise<void> {
+export function recountDomainSql(domain: string, namespace?: string): string {
   validateMailDomain(domain);
   const d = domain.toLowerCase();
-  await execute(
-    serverId,
-    `UPDATE domain SET
+  return `UPDATE domain SET
        mailboxes = (SELECT COUNT(*) FROM mailbox WHERE domain = ${q(d)} AND active = 1),
        aliases   = (SELECT COUNT(*) FROM forwardings WHERE domain = ${q(d)} AND is_alias = 1 AND active = 1),
        modified  = NOW()
-     WHERE domain = ${q(d)}${ownedDomain(namespace)}`,
-  );
+     WHERE domain = ${q(d)}${ownedDomain(namespace)}`;
+}
+
+export async function recountDomain(serverId: string, domain: string, namespace?: string): Promise<void> {
+  await execute(serverId, recountDomainSql(domain, namespace));
 }

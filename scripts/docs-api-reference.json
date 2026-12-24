@@ -189,7 +189,7 @@
     "projects.remove": {
       "page": "projects",
       "section": "Lifecycle",
-      "description": "Tear down the project and remove its records; inspect the returned steps.",
+      "description": "Tear down the project and inspect the returned steps. Pass expectedDeploymentId to require the reviewed release.",
       "route": "DELETE /api/projects/:id"
     },
     "projects.getInfo": {
@@ -507,7 +507,7 @@
     "projects.disable": {
       "page": "projects",
       "section": "Lifecycle",
-      "description": "Disable the project runtime.",
+      "description": "Disable the project runtime. Pass expectedDeploymentId to stop only the reviewed release.",
       "route": "POST /api/projects/:id/disable"
     },
     "projects.retryRouting": {
@@ -3101,6 +3101,18 @@
       "section": "Managed servers",
       "description": "Link an existing Cloud server to this organization after verifying its administrator and account identity; return the local serverId for deployments.",
       "route": "POST /api/system/servers/managed/connect"
+    },
+    "servers.usageConsumers": {
+      "page": "servers",
+      "section": "Server lifecycle",
+      "description": "Inspect connected server CPU and memory consumers or Docker storage by readable project on demand.",
+      "route": "GET /api/system/servers/:id/usage/consumers"
+    },
+    "servers.usageHistory": {
+      "page": "servers",
+      "section": "Server lifecycle",
+      "description": "Read connected server usage history with readable projects and top processes.",
+      "route": "GET /api/system/servers/:id/usage/history"
     },
     "servers.usage": {
       "page": "servers",

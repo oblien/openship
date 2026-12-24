@@ -25,6 +25,7 @@
  *   the client.
  */
 
+import { uploadContentLengthLimit } from "@repo/core";
 import { diagnosticId, reportError, type ErrorContext } from "@repo/core/diagnostics";
 import type { NextRequest } from "next/server";
 
@@ -139,12 +140,12 @@ async function proxy(req: NextRequest, pathSegments: string[]): Promise<Response
   const upstream = buildUpstreamUrl(req, pathSegments);
   const headers = buildForwardedHeaders(req, upstream);
   headers.set("X-Request-ID", requestId);
-  // Blob clients sign/declare chunk lengths. Keep their validated bound when
-  // forwarding this stream; the Actions endpoint verifies the actual byte count.
-  if (upstream.pathname.startsWith("/api/actions/runtime/") && ["PUT", "PATCH"].includes(req.method)) {
-    const length = req.headers.get("content-length");
-    if (length && /^\d+$/.test(length) && Number(length) <= 64 * 1024 * 1024) headers.set("content-length", length);
-  }
+  // Preserve bounded lengths on streaming uploads. Both receivers also limit
+  // the actual bytes read. All other routes keep the normal proxy policy.
+  const limit = uploadContentLengthLimit(req.method, upstream.pathname);
+  const length = req.headers.get("content-length");
+  if (limit && length && /^\d+$/.test(length) && Number(length) <= limit)
+    headers.set("content-length", length);
 
   // Body: pass through directly. fetch accepts a ReadableStream and
   // won't double-buffer it.  duplex:'half' lets the body stream upstream

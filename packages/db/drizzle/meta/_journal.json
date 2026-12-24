@@ -1907,10 +1907,24 @@
       "breakpoints": true
     },
     {
+      "idx": 272,
+      "version": "7",
+      "when": 1795223453002,
+      "tag": "0272_application_failure_reminder",
+      "breakpoints": true
+    },
+    {
       "idx": 273,
       "version": "7",
       "when": 1795223453003,
-      "tag": "0273_workload_replicas",
+      "tag": "0273_server_usage",
+      "breakpoints": true
+    },
+    {
+      "idx": 274,
+      "version": "7",
+      "when": 1795223453004,
+      "tag": "0274_workload_replicas",
       "breakpoints": true
     }
   ]

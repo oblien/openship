@@ -15,6 +15,16 @@
  * Isomorphic: no `node:*`, no measuring. Facts and shapes only.
  */
 
+/** Raw process reading. CPU is per core, so 200 means two full cores. */
+export interface HostProcessSample {
+  pid: number;
+  name: string;
+  cpuPercent: number;
+  memoryMb: number;
+  threads?: number;
+  cpuSeconds?: number;
+}
+
 // ─── The unions ──────────────────────────────────────────────────────────────
 
 export type SystemOs = "linux" | "darwin" | "unknown";

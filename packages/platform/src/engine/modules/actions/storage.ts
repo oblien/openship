@@ -1,4 +1,4 @@
-import { AppError, NotFoundError, actionFinished } from "@repo/core";
+import { ACTIONS_RUNTIME_PATH, AppError, NotFoundError, actionFinished } from "@repo/core";
 import { diagnostics } from "@repo/core/diagnostics";
 import { resolveDestination } from "@repo/adapters";
 import { repos, type ActionJob, type ActionRun } from "@repo/db";
@@ -44,7 +44,7 @@ export function actionRuntimeUrl(): string {
       503,
       "ACTIONS_RUNTIME_URL_INVALID",
     );
-  return `${url.origin}/api/actions/runtime/`;
+  return `${url.origin}${ACTIONS_RUNTIME_PATH}`;
 }
 
 export async function actionStorageDestination(organizationId: string, id: string) {

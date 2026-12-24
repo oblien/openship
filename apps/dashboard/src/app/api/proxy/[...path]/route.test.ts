@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { NextRequest } from "next/server";
 import { errorReporter, consoleErrorSink, type ErrorEvent } from "@repo/core/diagnostics";
 
-import { GET, POST } from "./route";
+import { GET, PATCH, POST, PUT } from "./route";
 
 const upstreamFetch = vi.fn<typeof fetch>();
 const events: ErrorEvent[] = [];
@@ -28,19 +28,42 @@ afterEach(async () => {
   upstreamFetch.mockReset();
 });
 
+const uploadPath = "api/projects/folder/upload/abcdefghijklmnopqrstuv_-";
+
 it("streams folder uploads larger than the middleware default without changing their bytes", async () => {
-  const bytes = new Uint8Array(12 * 1024 * 1024).fill(117);
+  const bytes = new Uint8Array(51 * 1024 * 1024).fill(117);
   upstreamFetch.mockImplementationOnce(async (_url, init) => {
+    expect(new Headers(init?.headers).get("content-length")).toBe(String(bytes.length));
     const received = new Uint8Array(await new Response(init?.body).arrayBuffer());
     expect(createHash("sha256").update(received).digest("hex")).toBe(createHash("sha256").update(bytes).digest("hex"));
     expect(new Headers(init?.headers).get("authorization")).toBe("Bearer upload-test");
     return Response.json({ received: received.length });
   });
-  const response = await POST(new NextRequest("https://ops.example.com/api/proxy/api/projects/folder/upload/session", {
-    method: "POST", headers: { authorization: "Bearer upload-test", "Content-Type": "application/gzip" }, body: bytes,
-  }), { params: Promise.resolve({ path: ["api", "projects", "folder", "upload", "session"] }) });
+  const response = await POST(new NextRequest(`https://ops.example.com/api/proxy/${uploadPath}`, {
+    method: "POST", headers: { "content-length": String(bytes.length), authorization: "Bearer upload-test", "Content-Type": "application/gzip" }, body: bytes,
+  }), { params: Promise.resolve({ path: uploadPath.split("/") }) });
   expect(response.status).toBe(200);
   expect(await response.json()).toEqual({ received: bytes.length });
+});
+
+it.each([
+  ["POST", uploadPath, "300000000", true],
+  ["POST", uploadPath, "300000001", false],
+  ["POST", uploadPath, "1e5", false],
+  ["POST", uploadPath.slice(0, -1), "100", false],
+  ["POST", uploadPath + "x", "100", false],
+  ["POST", uploadPath + "/scan", "100", false],
+  ["PUT", uploadPath, "100", false],
+  ["PUT", "api/actions/runtime/objects/1", "67108864", true],
+  ["PATCH", "api/actions/runtime/objects/1", "67108865", false],
+  ["POST", "api/actions/runtime/objects/1", "100", false],
+] as const)("bounds forwarded lengths for %s %s (%s)", async (method, path, length, forwarded) => {
+  const handler = { POST, PUT, PATCH }[method];
+  await handler(new NextRequest(`https://ops.example.com/api/proxy/${path}`, {
+    method, headers: { "content-length": length }, body: "bytes",
+  }), { params: Promise.resolve({ path: path.split("/") }) });
+  const headers = new Headers(upstreamFetch.mock.calls[0]![1]?.headers);
+  expect(headers.get("content-length")).toBe(forwarded ? length : null);
 });
 
 it("correlates proxy network failures without logging credentials or request contents", async () => {

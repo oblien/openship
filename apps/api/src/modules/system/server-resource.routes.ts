@@ -188,6 +188,30 @@ r.get(
   },
   serversCtrl.serverUsage,
 );
+r.get(
+  "/servers/:id/usage/consumers",
+  {
+    tag: "server:read",
+    authorizationHandledByOperation: true,
+    mcp: {
+      description:
+        "Inspect connected server consumers on demand. Use compute for CPU, memory and host processes, or disk for Docker writable layers and named volumes by project.",
+    },
+  },
+  serversCtrl.serverUsageConsumers,
+);
+r.get(
+  "/servers/:id/usage/history",
+  {
+    tag: "server:read",
+    authorizationHandledByOperation: true,
+    mcp: {
+      description:
+        "Read stored CPU, memory, load, disk, network and disk I/O history for a connected server, with each readable project's share, the unexplained remainder and the top processes per interval. Optional from and to are ISO timestamps; the default is the last 24 hours. Intervals with no sample have hasData false. Samples are kept for 30 days.",
+    },
+  },
+  serversCtrl.serverUsageHistory,
+);
 r.post(
   "/servers/:id/ensure",
   {
