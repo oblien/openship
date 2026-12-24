@@ -103,8 +103,8 @@ vi.mock("@repo/platform/engine/lib/edge-management", () => ({
 }));
 
 vi.mock("@repo/platform/engine/modules/monitoring/slow-routes", () => ({
-  alertSlowRoutes: vi.fn(async (serverId: string, routes: Map<string, unknown>) => {
-    h.alerts.push({ serverId, routes: [...routes.values()], storedDays: h.geoUpserts.length });
+  alertSlowRoutes: vi.fn(async (serverId: string, routes: [string, unknown][]) => {
+    h.alerts.push({ serverId, routes: routes.map(([, report]) => report), storedDays: h.geoUpserts.length });
   }),
 }));
 
@@ -323,23 +323,26 @@ describe("paths and visitors", () => {
 
 describe("slow routes", () => {
   it("hands both days' slow routes to the alert after the counters are stored", async () => {
-    const collected = (route: string) => {
-      const c = structuredClone(COLLECTED);
-      Object.assign(c.domains["shop.example.com"].rollup, {
-        slow_routes: { [route]: { count: 1, max_ms: 13_020 } },
-      });
-      return c;
-    };
-    const yesterday = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10).replace(/-/g, "");
-    h.collected = collected("GET /today");
-    h.collectedByDay[yesterday] = collected("GET /just-before-midnight");
+    const collected = (day: string, route: string) => ({
+      domains: {
+        "shop.example.com": {
+          rollup: {
+            day, visitors: 1,
+            slow_routes: { project_id: "app", routes: { [route]: { count: 1, max_ms: 13_020 } } },
+          },
+        },
+      },
+    });
+    const today = collected("20260803", "GET /today");
+    const yesterday = collected("20260802", "GET /just-before-midnight");
+    h.collected = today;
+    h.collectedByDay["20260802"] = yesterday;
     h.alerts = [];
     await scrapeServer("s1");
-    // Both days are stored first, so a failing alert cannot cost any counters.
-    expect(h.alerts).toEqual([
-      { serverId: "s1", storedDays: 2, routes: [{ "GET /today": { count: 1, max_ms: 13_020 } }] },
-      { serverId: "s1", storedDays: 2, routes: [{ "GET /just-before-midnight": { count: 1, max_ms: 13_020 } }] },
-    ]);
+    expect(h.alerts).toEqual([{
+      serverId: "s1", storedDays: 2,
+      routes: [today, yesterday].map(c => c.domains["shop.example.com"].rollup.slow_routes),
+    }]);
   });
 });
 

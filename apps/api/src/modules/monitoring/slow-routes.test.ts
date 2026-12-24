@@ -14,7 +14,7 @@ const KEEP = "POST /api/todos/:id/keep";
 async function seedProject(id: string, hostnames: string[], environment = "production") {
   const owner = { id, name: id, slug: id, organizationId: "org" };
   await db.insert(schema.projectGroup).values(owner);
-  await db.insert(schema.project).values({ ...owner, groupId: id, activeDeploymentId: `dep-${id}` });
+  await db.insert(schema.project).values({ ...owner, groupId: id, collectPaths: id !== "disabled", activeDeploymentId: `dep-${id}` });
   await db.insert(schema.deployment).values({
     id: `dep-${id}`,
     projectId: id,
@@ -27,7 +27,7 @@ async function seedProject(id: string, hostnames: string[], environment = "produ
   for (const hostname of hostnames) {
     await db
       .insert(schema.domain)
-      .values({ id: `dom-${hostname}`, projectId: id, hostname, verificationToken: hostname });
+      .values({ id: `dom-${hostname}`, projectId: id, hostname, verificationToken: hostname, verified: hostname !== "pending.test" });
   }
 }
 
@@ -35,8 +35,8 @@ const alerts = async () =>
   (await db.select().from(schema.notificationDelivery)).map(
     ({ payload }) => payload as Record<string, unknown>,
   );
-const run = (routes: EdgeSlowRoutes, nowMs = NOW, domain = "app.test", serverId = "s1") =>
-  alertSlowRoutes(serverId, new Map([[domain, routes]]), nowMs);
+const run = (routes: EdgeSlowRoutes["routes"], nowMs = NOW, domain = "app.test", serverId = "s1", projectId = "app") =>
+  alertSlowRoutes(serverId, [[domain, { project_id: projectId, routes }]], nowMs);
 
 describe("alertSlowRoutes", () => {
   beforeAll(async () => {
@@ -53,7 +53,8 @@ describe("alertSlowRoutes", () => {
       label: "hook",
       verified: true,
     });
-    for (const project of ["app", "preview", "stopped"]) {
+    await db.insert(schema.servers).values({ id: "s1", organizationId: "org", sshHost: "192.0.2.10" });
+    for (const project of ["app", "preview", "stopped", "disabled"]) {
       await repos.notificationSubscription.upsert({
         userId: "owner",
         organizationId: "org",
@@ -62,7 +63,9 @@ describe("alertSlowRoutes", () => {
         enabled: true,
       });
     }
-    await seedProject("app", ["app.test", "www.shop.test"]);
+    await seedProject("app", ["app.test", "www.shop.test", "ambiguous.test", "pending.test"]);
+    await seedProject("disabled", ["disabled.test"]);
+    await seedProject("different", ["www.ambiguous.test"]);
     await seedProject("preview", ["preview.test"], "preview");
     await seedProject("unwatched", ["unwatched.test"]);
     await seedProject("stopped", ["stopped.test"]);
@@ -122,16 +125,40 @@ describe("alertSlowRoutes", () => {
 
   it("stays quiet for previews, stopped and unwatched projects, other servers and unknown hosts", async () => {
     const slow = { [KEEP]: { count: 1, max_ms: 13_000 } };
-    await run(slow, NOW, "preview.test");
-    await run(slow, NOW, "stopped.test");
-    await run(slow, NOW, "unwatched.test");
+    await run(slow, NOW, "preview.test", "s1", "preview");
+    await run(slow, NOW, "stopped.test", "s1", "stopped");
+    await run(slow, NOW, "unwatched.test", "s1", "unwatched");
     await run(slow, NOW, "app.test", "s2");
     await run(slow, NOW, "unknown.test");
+    await run(slow, NOW, "pending.test");
+    await run(slow, NOW, "ambiguous.test");
+    await run(slow, NOW, "disabled.test", "s1", "disabled");
+    await run(slow, NOW, "app.test", "s1", "different");
     expect(await alerts()).toEqual([]);
   });
 
   it("does not pass markup or links from a visitor's path into the alert", async () => {
     await run({ "GET /<!here>|*x*[a](https://b.test)": { count: 1, max_ms: 13_000 } });
-    expect((await alerts())[0]!.route).toBe("GET /__here___x__a__https_//b.test_");
+    await run({ "GET /token?secret=never": { count: 1, max_ms: 13_000 } });
+    expect(await alerts()).toEqual([]);
+  });
+
+  it("sends one batch across days and aliases without losing the worst wait", async () => {
+    const sample = (max_ms: number) => ({ project_id: "app", routes: { [KEEP]: { count: 1, max_ms } } });
+    await alertSlowRoutes("s1", [
+      ["app.test", sample(12_000)], ["app.test", sample(18_000)], ["shop.test", sample(11_000)],
+    ], NOW);
+    expect(await alerts()).toEqual([expect.objectContaining({ route: KEEP, count: 3, maxMs: 18_000 })]);
+  });
+
+  it("cannot notify from a server owned by another organization even with matching deployment metadata", async () => {
+    await db.insert(schema.organization).values({ id: "other", name: "other" });
+    await db.update(schema.servers).set({ organizationId: "other" }).where(eq(schema.servers.id, "s1"));
+    try {
+      await run({ [KEEP]: { count: 1, max_ms: 13_000 } });
+      expect(await alerts()).toEqual([]);
+    } finally {
+      await db.update(schema.servers).set({ organizationId: "org" }).where(eq(schema.servers.id, "s1"));
+    }
   });
 });

@@ -126,7 +126,7 @@ export async function reconcileAnalyticsConfig(): Promise<{ servers: number; hos
       if (src.kind !== "self-hosted") continue;
       const key = src.serverId ?? "";
       const slot = byServer.get(key) ?? { hosts: [], organizationId: p.organizationId };
-      slot.hosts.push(hostConfig(src.domain, p.id, p.collectPaths === true));
+      slot.hosts.push(hostConfig(normalizeTrackedDomain(src.domain), p.id, p.collectPaths === true));
       byServer.set(key, slot);
     }
   }

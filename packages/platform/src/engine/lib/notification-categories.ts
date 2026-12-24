@@ -121,7 +121,7 @@ export const CATEGORIES: readonly NotificationCategory[] = [
     id: "application.slow",
     group: "app_health",
     label: "Slow responses",
-    description: "A production app took 10 seconds or longer to start answering a request. Includes the route and the longest wait, at most once a week per route.",
+    description: "A production route took at least 10 seconds to start answering. Sends at most once a week per route. Requires Top Paths on a self-hosted edge.",
     defaultEnabled: false,
   },
 

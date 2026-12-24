@@ -47,7 +47,6 @@ import { systemDebug, formatDuration } from "@repo/platform/engine/lib/system-de
 import { fetchMgmt, postMgmtJson, probeMgmt } from "@repo/platform/engine/lib/edge-management";
 import { safeErrorMessage } from "@repo/core";
 import { reconcileAnalyticsConfig } from "@repo/platform/engine/modules/analytics/analytics-config.service";
-
 import { alertSlowRoutes, type EdgeSlowRoutes } from "@repo/platform/engine/modules/monitoring/slow-routes";
 
 function debug(msg: string): void {
@@ -128,7 +127,7 @@ async function scrapeServer(serverId: string, store: CacheStore<number>): Promis
   // 4. Yesterday kept counting after its last scrape, and the edge holds it for 48
   //    hours. Its minutes were just drained, so ask for an empty window: walking 1440
   //    minutes per domain again would block the nginx worker for nothing.
-  const slowRoutes = new Map<string, EdgeSlowRoutes>();
+  const slowRoutes: [string, EdgeSlowRoutes][] = [];
   await collectDay(serverId, dayKey(nowMs), requested, slowRoutes);
   const previous = dayKey(nowMs - 86_400_000);
   const key = `finalized:${serverId}:${previous}`;
@@ -157,7 +156,7 @@ async function collectDay(
   serverId: string,
   day: string,
   requested: { domain: string; from: number; to: number }[],
-  slowRoutes: Map<string, EdgeSlowRoutes>,
+  slowRoutes: [string, EdgeSlowRoutes][],
 ): Promise<boolean> {
   const collected = await postMgmtJson(serverId, "/analytics/collect", {
     day,
@@ -202,7 +201,7 @@ async function collectDay(
       complete = false;
       continue;
     }
-    if (rollup.slow_routes) slowRoutes.set(domain, rollup.slow_routes);
+    if (rollup.slow_routes) slowRoutes.push([domain, rollup.slow_routes]);
     const countries = rollup.countries ?? {};
     const paths = rollup.paths ?? {};
     const statuses = rollup.statuses ?? {};

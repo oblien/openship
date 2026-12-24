@@ -62,6 +62,11 @@ export function parseLogTimestampMs(timestamp: unknown): number | null {
   return Number.isFinite(ms) ? ms : null;
 }
 
+/** Route labels can reach chat, webhooks and HTML mail. Only accept bounded plain labels. */
+export function isSafeApplicationJourney(value: string): boolean {
+  return !value.includes("://") && JOURNEY_RE.test(value);
+}
+
 export function parseApplicationFailureLine(message: unknown): ParsedApplicationFailure | null {
   if (typeof message !== "string") return null;
   const line = message.endsWith("\r") ? message.slice(0, -1) : message;
@@ -86,7 +91,7 @@ export function parseApplicationFailureLine(message: unknown): ParsedApplication
   if (row.openship !== "application.failure" || (row.level !== "warn" && row.level !== "error"))
     return null;
   if (typeof row.journey !== "string" || typeof row.code !== "string") return null;
-  if (row.journey.includes("://") || !JOURNEY_RE.test(row.journey) || !CODE_RE.test(row.code))
+  if (!isSafeApplicationJourney(row.journey) || !CODE_RE.test(row.code))
     return null;
   return { level: row.level, journey: row.journey, code: row.code };
 }

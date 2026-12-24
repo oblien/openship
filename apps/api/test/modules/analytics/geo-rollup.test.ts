@@ -26,6 +26,9 @@ const h = vi.hoisted(() => ({
 vi.mock("@repo/db", () => ({
   repos: {
     project: { findById: vi.fn(async () => h.project) },
+    domain: {
+      findByHostname: vi.fn(async (host: string) => host === "a.com" ? { projectId: "p1", verified: true } : undefined),
+    },
     analytics: {
       queryGeoRange: vi.fn(async () => h.geoRows),
     },
@@ -80,6 +83,24 @@ beforeEach(() => {
 });
 
 describe("self-hosted daily rollup", () => {
+  it("shows only valid project-scoped timings while path collection is enabled", async () => {
+    const routes = {
+      "GET /runs/:id": { count: 3, max_ms: 12_000 },
+      "GET /bad?key=private": { count: 2, max_ms: 11_000 },
+      "GET /bad": null,
+      "GET /negative": { count: -1, max_ms: 12_000 },
+      "GET /fast": { count: 2, max_ms: 200 },
+    };
+    const read = async (project_id: string) => {
+      h.mgmt.set("/analytics/geo", { slow_routes: { project_id, routes } });
+      return (await getProjectGeo(ctx, "p1")).slowRoutes;
+    };
+    expect(await read("p1")).toEqual([]);
+    h.project!.collectPaths = true;
+    expect(await read("another-project")).toEqual([]);
+    expect(await read("p1")).toEqual([{ route: "GET /runs/:id", count: 3, maxMs: 12_000 }]);
+  });
+
   it("does not query a reserved Cloud domain before the first deployment is published", async () => {
     h.project!.activeDeploymentId = null;
     h.sources = [{ kind: "cloud", domain: "a.com", deployTarget: "cloud" }];

@@ -29,7 +29,7 @@ import { NotFoundError } from "@repo/core";
 import { resolveProjectTrafficSources, type ProjectTrafficSource } from "@repo/platform/engine/lib/project-analytics";
 import { fetchMgmt } from "@repo/platform/engine/lib/edge-management";
 import { scrapeServerIfStale } from "@repo/platform/engine/modules/system/analytics-scraper";
-import { addSlowRoute, type EdgeSlowRoutes } from "@repo/platform/engine/modules/monitoring/slow-routes";
+import { addSlowRoute, ownsSlowRoutes, readSlowRoutes, type EdgeSlowRoutes } from "@repo/platform/engine/modules/monitoring/slow-routes";
 import type { SlowRoute } from "@repo/platform/engine/modules/notifications/slow-route";
 import type { ExecutionContext as RequestContext } from "@repo/platform";
 
@@ -205,6 +205,7 @@ async function collectSelfHosted(
   fromMs: number,
   toMs: number,
   pathsEnabled: boolean,
+  projectId: string,
 ): Promise<ProjectGeoResult> {
   const today = dayKey(Date.now());
   const fromDay = dayKey(fromMs);
@@ -263,8 +264,9 @@ async function collectSelfHosted(
         addInto(countries, liveToday.countries);
         addInto(paths, liveToday.paths);
         addInto(statuses, liveToday.statuses);
-        for (const [route, { count, max_ms }] of Object.entries(liveToday.slow_routes ?? {})) {
-          addSlowRoute(slowRoutes, { route, count, maxMs: max_ms });
+        const report = liveToday.slow_routes;
+        if (pathsEnabled && report?.project_id === projectId && await ownsSlowRoutes(domain, projectId)) {
+          for (const sample of readSlowRoutes(report)) addSlowRoute(slowRoutes, sample);
         }
         const v = typeof liveToday.visitors === "number" ? liveToday.visitors : 0;
         visitorDays += v;
@@ -337,5 +339,5 @@ export async function getProjectGeo(
     (s): s is Extract<ProjectTrafficSource, { kind: "self-hosted" }> => s.kind === "self-hosted",
   );
   if (!selfHosted.length) return { ...EMPTY, source: "cloud", geoAvailable: false };
-  return collectSelfHosted(selfHosted, fromMs, toMs, project.collectPaths === true);
+  return collectSelfHosted(selfHosted, fromMs, toMs, project.collectPaths === true, projectId);
 }
