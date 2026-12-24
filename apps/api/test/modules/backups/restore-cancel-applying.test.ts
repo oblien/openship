@@ -62,6 +62,7 @@ const h = vi.hoisted(() => {
     };
   };
   return {
+    recordProgress: vi.fn(async () => {}),
     makeGate,
     gate: makeGate(),
     /** Which point in the run parks at the gate. */
@@ -105,6 +106,7 @@ vi.mock("@repo/db", () => ({
       findById: async () => ({ id: "dst_1", organizationId: "org_1", name: "local" }),
     },
     backupRestore: {
+      recordProgress: h.recordProgress,
       findActiveByRunId: async () => undefined,
       create: async (row: Record<string, unknown>) => {
         h.row = { ...row, meta: null };
@@ -330,6 +332,7 @@ async function cancelAtGate(
 const metaOf = (tr: Tr) => (tr.patch?.meta ?? {}) as Record<string, unknown>;
 
 beforeEach(() => {
+  h.recordProgress.mockClear();
   h.gate = h.makeGate();
   h.gateAt = null;
   h.abortThrows = true;
@@ -528,6 +531,9 @@ describe("the two cancels that decline", () => {
     const { last } = await cancelAtGate("receive-end", { abortThrows: false });
 
     expect(last.status).toBe("succeeded");
+    expect(h.recordProgress).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({
+      phase: "applying", bytesProcessed: ARCHIVE.length, totalBytes: ARCHIVE.length,
+    }));
     expect(metaOf(last)).toMatchObject({
       destructive: true,
       cancelDeclined: "after-last-write",
