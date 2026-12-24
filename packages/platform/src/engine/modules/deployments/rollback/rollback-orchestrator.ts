@@ -17,7 +17,7 @@
  *
  * ── Restore ──────────────────────────────────────────────────────────────
  *
- * `rollback(id)` asks `planRestore` how this particular release can come back
+ * `rollback(id)` asks `resolveRestorePlan` how this particular release can come back
  * (see restore-plan.ts for the modes and why), then executes:
  *
  *   redeploy-pinned / reacquire-image / rebuild → ONE `triggerDeployment` call
@@ -52,16 +52,18 @@ import {
   triggerDeployment,
   type DeploymentConfigSnapshot,
 } from "../build.service";
-import { buildBackgroundContext } from "../../../lib/background-context";
+import type { ExecutionContext } from "@repo/platform";
 import { retainedArtifacts, effectiveServiceArtifacts } from "../retained-artifacts";
 import { withRetentionLock } from "../retention-lock";
 import { reclaimAutomaticRollbackArtifacts } from "../automatic-retention";
 import { getHostDisk } from "../../../lib/host-disk";
-import { withoutPinnedArtifacts } from "../pinned-artifacts";
+import { snapshotNeedsGitSource } from "../pinned-artifacts";
+import { freezeResolvedServicePipeline } from "../compose/project-services";
 import { roleTeardownTimeoutMs } from "../role-runtime";
 import {
-  planRestore,
-  planNeedsRepository,
+  missingRestoreCommit,
+  selectRestoreArtifacts,
+  restoreSnapshot,
   shouldRetainArtifact,
   staticReleaseDir,
   ROLLBACK_ERROR_CODES,
@@ -215,7 +217,7 @@ export async function resolveRestorePlan(targetDeploymentId: string): Promise<{
     );
   }
 
-  const plan = planRestore({
+  const plan = selectRestoreArtifacts({
     target,
     project,
     unitRestore,
@@ -223,6 +225,20 @@ export async function resolveRestorePlan(targetDeploymentId: string): Promise<{
     imagePresent: (ref) => presence.get(ref) === true,
     pathPresent: () => staticDirPresent,
   });
+
+  // Admission discovers services even without historical rows and reclassifies
+  // the primary app even for frozen lists. Only its current primary can use
+  // the app image in place of a service pin.
+  const frozen = target.meta as DeploymentConfigSnapshot;
+  if (plan.mode === "redeploy-pinned" && !plan.handoverStaticDir) {
+    const { resolveServicePipelineMode } = await import("../build-pipeline");
+    const replay = restoreSnapshot(frozen, plan);
+    freezeResolvedServicePipeline(replay, await resolveServicePipelineMode(project, replay));
+    plan.needsRepository = snapshotNeedsGitSource(replay);
+    if (plan.needsRepository && !target.commitSha?.trim()) {
+      return { target, project, plan: missingRestoreCommit };
+    }
+  }
 
   return { target, project, plan };
 }
@@ -250,7 +266,7 @@ async function resolveEffectiveServiceImages(
 /**
  * User-triggered rollback. Resolves the plan, then executes it.
  */
-export async function rollback(targetDeploymentId: string): Promise<void> {
+export async function rollback(ctx: ExecutionContext, targetDeploymentId: string): Promise<void> {
   const { target, project, plan } = await resolveRestorePlan(targetDeploymentId);
 
   if (plan.mode === "ineligible") {
@@ -268,7 +284,7 @@ export async function rollback(targetDeploymentId: string): Promise<void> {
     });
     return;
   }
-  await restoreViaRedeploy(target, project, plan);
+  await restoreViaRedeploy(ctx, target, project, plan);
 }
 
 /**
@@ -282,6 +298,7 @@ export async function rollback(targetDeploymentId: string): Promise<void> {
  * deploy↔rollback edge is build-pipeline's DYNAMIC import of `onDeploymentReady`.
  */
 async function restoreViaRedeploy(
+  ctx: ExecutionContext,
   target: Deployment,
   project: NonNullable<Awaited<ReturnType<typeof repos.project.findById>>>,
   plan: Extract<RestorePlan, { mode: "redeploy-pinned" | "reacquire-image" | "rebuild" }>,
@@ -307,12 +324,9 @@ async function restoreViaRedeploy(
   // fields we overwrite: handover fields pin retained artifacts; the reacquire
   // branch reasserts the exact release ref selected from this same snapshot.
   const frozen = (target.meta ?? {}) as DeploymentConfigSnapshot;
-  const meta = withoutPinnedArtifacts({ ...frozen });
-  if (plan.mode === "redeploy-pinned") {
-    if (Object.keys(plan.handoverImages).length > 0) meta.handoverImages = plan.handoverImages;
-    if (plan.handoverAppImage) meta.handoverAppImage = plan.handoverAppImage;
-    if (plan.handoverStaticDir) meta.handoverStaticDir = plan.handoverStaticDir;
-  } else if (plan.mode === "reacquire-image") {
+  const meta = restoreSnapshot(frozen, plan);
+  meta.rollbackSecretSourceId = target.id;
+  if (plan.mode === "reacquire-image") {
     // Carry the ref selected by the pure plan back onto the cloned snapshot. Do
     // not call the release resolver here: today's project template/source may
     // differ, while this digest is the artifact the target actually ran.
@@ -330,18 +344,9 @@ async function restoreViaRedeploy(
       ? (typeof meta.branch === "string" && meta.branch.trim()) || target.branch?.trim() || "main"
       : target.branch;
 
-  // Attribute the deploy to an org member so token resolution has an actor; the
-  // triggerer is the system.
-  const orgMembers = await repos.member
-    .listByOrganization(target.organizationId)
-    .catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/deployments/rollback/rollback-orchestrator"); return [] as Array<{ userId: string }>; });
-  const rollbackCtx = buildBackgroundContext({
-    userId: orgMembers[0]?.userId ?? "",
-    organizationId: target.organizationId,
-    label: "rollback:trigger",
-  });
-
-  await triggerDeployment(rollbackCtx, {
+  // A restore can rebuild from source. Preserve the caller's credential scope
+  // and repository permissions through the same checks as a new deployment.
+  await triggerDeployment(ctx, {
     projectId: target.projectId,
     // Supplying a concrete frozen/default branch also prevents the generic
     // trigger path from asking today's linked repository for its default branch.

@@ -1,0 +1,36 @@
+---
+title: "Почему Docker COPY не работает в монорепозитории"
+description: "Подключите общий файл к сборке из вложенного Dockerfile."
+date: "2026-12-16"
+category: "Docker"
+imageAlt: "COPY завершается ошибкой в apps/api и работает из корня"
+author: "OpenShip Team"
+---
+
+Последний путь задаёт контекст, а `-f` выбирает Dockerfile. COPY отсчитывает пути от корня контекста.
+
+## Проверка
+
+Откройте новый терминал. Точка в конце команды включает оба каталога, и контейнер выводит `shared-ok`.
+
+```sh
+work=$(mktemp -d)
+cd "$work" || exit 1
+mkdir -p apps/api packages
+echo shared-ok > packages/message.txt
+cat > apps/api/Dockerfile <<'EOF'
+FROM alpine:3.21
+COPY packages/message.txt /message.txt
+CMD ["cat", "/message.txt"]
+EOF
+image=$(docker build -q -f apps/api/Dockerfile .) &&
+  docker run --rm "$image"
+```
+
+## Что проверить
+
+Замените точку в команде сборки на `apps/api`. Копирование завершится ошибкой. Проверьте `.dockerignore` в корне контекста и исключите секреты.
+
+[Руководство OpenShip](/docs/guides/compose-multi-service)
+
+Источник · [Docker build context](https://docs.docker.com/build/concepts/context/)

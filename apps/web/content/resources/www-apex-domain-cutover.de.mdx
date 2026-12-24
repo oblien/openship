@@ -1,0 +1,31 @@
+---
+title: "Die Hauptdomain läuft, www nicht. Woran liegt das?"
+description: "Prüfe Zertifikat und Ziel für beide Namen."
+date: "2026-12-16"
+category: "Migrations"
+imageAlt: "Hauptdomain, Zielport und SSL-Status"
+author: "OpenShip Team"
+---
+
+Der Browser muss www erreichen, bevor er einer Weiterleitung folgt. DNS oder ein Zertifikatsfehler können das verhindern.
+
+## Ausprobieren
+
+Ersetze die Adresse durch eine öffentliche Seite deiner Domain. Der erste Abruf zeigt die Kopfzeilen, der zweite folgt bis zu fünf Umleitungen.
+
+```sh
+for host in example.com www.example.com; do
+  url="https://$host/docs/start?ref=check"
+  curl -sS -o /dev/null -D - "$url"
+  curl -sSL --max-redirs 5 -o /dev/null \
+    -w '%{http_code} %{num_redirects} %{url_effective}\n' "$url"
+done
+```
+
+## Worauf es ankommt
+
+Prüfe DNS, Zertifikat und bei 404 die Zuordnung zur Anwendung. Kontrolliere, ob Pfad und Parameter erhalten bleiben und keine Schleife entsteht.
+
+[OpenShip-Anleitung](/docs/cloud/dns-cutover)
+
+Quelle · [curl](https://curl.se/docs/manpage.html#--location)

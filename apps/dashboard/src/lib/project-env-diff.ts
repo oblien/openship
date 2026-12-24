@@ -1,6 +1,7 @@
-import { ENV_MASK, isMaskedValue, looksLikeSecretKey } from "@repo/core";
+import { type EnvPhase, type EnvPhases, ENV_MASK, isMaskedValue, looksLikeSecretKey } from "@repo/core";
 
 export interface EditableProjectEnvRow {
+  phase?: EnvPhase;
   key: string;
   value: string;
   visible: boolean;
@@ -13,6 +14,7 @@ export interface EditableProjectEnvRow {
 }
 
 export interface PersistedProjectEnv {
+  phase?: EnvPhase;
   key: string;
   /** Plaintext for readable rows; ENV_MASK for secrets. */
   value: string;
@@ -20,6 +22,7 @@ export interface PersistedProjectEnv {
 }
 
 export interface ProjectEnvDiff {
+  envPhases?: EnvPhases;
   upserts: Array<{ key: string; value: string; isSecret: boolean }>;
   deletes: string[];
 }
@@ -34,6 +37,8 @@ export interface ProjectEnvEditState {
 }
 
 type EnvApiRow = {
+  externalSecret?: unknown;
+  phase?: EnvPhase;
   key: string;
   value: string;
   isSecret: boolean;
@@ -57,9 +62,10 @@ export function createProjectEnvEditState(
   environment = "production",
 ): ProjectEnvEditState {
   const baseline = apiRows
-    .filter((row) => row.environment === environment)
+    .filter((row) => row.environment === environment && !row.externalSecret)
     .map((row) => ({
       key: row.key,
+      ...(row.phase && { phase: row.phase }),
       value: row.isSecret ? ENV_MASK : row.value,
       isSecret: row.isSecret,
     }));
@@ -69,6 +75,7 @@ export function createProjectEnvEditState(
     rows: baseline.map((row) => ({
       key: row.key,
       originalKey: row.key,
+      ...(row.phase && { phase: row.phase }),
       value: row.isSecret ? "" : row.value,
       visible: true,
       preserveValue: row.isSecret || undefined,
@@ -148,6 +155,7 @@ export function computeProjectEnvDiff(
     baselineByKey.set(saved.key, saved);
   }
 
+  const changedPhases = new Map<string, EnvPhase>();
   const claimedOriginalKeys = new Set<string>();
   const keptOriginalKeys = new Set<string>();
   const upserts: ProjectEnvDiff["upserts"] = [];
@@ -170,6 +178,9 @@ export function computeProjectEnvDiff(
     }
     if (originalKey) claimedOriginalKeys.add(originalKey);
 
+    const phase = row.phase ?? original?.phase ?? "both";
+    const savedPhase = baselineByKey.get(row.key)?.phase ?? "both";
+    if (phase !== savedPhase && (original || !row.preserveValue)) changedPhases.set(row.key, phase);
     const preserved = Boolean(row.preserveValue) || isMaskedValue(row.value);
     if (!original) {
       if (preserved) {
@@ -208,5 +219,5 @@ export function computeProjectEnvDiff(
     .map((row) => row.key)
     .filter((key) => !keptOriginalKeys.has(key) && !upsertKeys.has(key));
 
-  return { ok: true, diff: { upserts, deletes } };
+  return { ok: true, diff: { upserts, deletes, ...(changedPhases.size > 0 && { envPhases: Object.fromEntries(changedPhases) }) } };
 }

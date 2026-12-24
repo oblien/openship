@@ -438,6 +438,18 @@
       "description": "Create an environment from the supplied configuration.",
       "route": "POST /api/projects/:id/environments"
     },
+    "projects.externalSecretOptions": {
+      "page": "projects",
+      "section": "Environments and settings",
+      "description": "List secret stores granted to a project environment.",
+      "route": "GET /api/projects/:id/env/external-secrets"
+    },
+    "projects.linkExternalSecret": {
+      "page": "projects",
+      "section": "Environments and settings",
+      "description": "Link or unlink a runtime environment variable in an external secret store.",
+      "route": "PUT /api/projects/:id/env/external-secrets"
+    },
     "projects.listEnvVars": {
       "page": "projects",
       "section": "Environments and settings",
@@ -593,6 +605,60 @@
       "section": "Routing and monitoring",
       "description": "Read open and resolved health incidents.",
       "route": "GET /api/projects/:id/incidents"
+    },
+    "projects.getDeliveryTopology": {
+      "page": "projects",
+      "section": "Routing and monitoring",
+      "description": "Inspect the active release’s delivery routes, edge services and origins.",
+      "route": "GET /api/projects/:id/topology/delivery"
+    },
+    "projects.updateHostingRoutes": {
+      "page": "projects",
+      "section": "Routing and monitoring",
+      "description": "Update public paths and ports on an active deployment that supports in-place routing, without rebuilding images.",
+      "route": "POST /api/projects/:id/hosting/routes"
+    },
+    "projects.setHostingPrimaryDomain": {
+      "page": "projects",
+      "section": "Routing and monitoring",
+      "description": "Choose the active hostname to use as the primary project URL.",
+      "route": "POST /api/projects/:id/hosting/domains/primary"
+    },
+    "projects.getHostingDomains": {
+      "page": "projects",
+      "section": "Routing and monitoring",
+      "description": "List custom domains and propagation status from the active hosting provider.",
+      "route": "GET /api/projects/:id/hosting/domains"
+    },
+    "projects.attachHostingDomain": {
+      "page": "projects",
+      "section": "Routing and monitoring",
+      "description": "Attach a hostname to the active distribution using a matching TLS certificate.",
+      "route": "POST /api/projects/:id/hosting/domains"
+    },
+    "projects.detachHostingDomain": {
+      "page": "projects",
+      "section": "Routing and monitoring",
+      "description": "Detach an OpenShip-managed hostname from the active hosting provider.",
+      "route": "POST /api/projects/:id/hosting/domains/detach"
+    },
+    "projects.retryHostingDomainVerification": {
+      "page": "projects",
+      "section": "Routing and monitoring",
+      "description": "Retry pending domain verification for the active release.",
+      "route": "POST /api/projects/:id/hosting/domains/verify"
+    },
+    "projects.getHostingDomainDns": {
+      "page": "projects",
+      "section": "Routing and monitoring",
+      "description": "Inspect the DNS target, connected zone and available actions for an attached hostname.",
+      "route": "GET /api/projects/:id/hosting/domains/dns"
+    },
+    "projects.configureHostingDomainDns": {
+      "page": "projects",
+      "section": "Routing and monitoring",
+      "description": "Create the missing DNS record in the connected zone, with optional provider proxying.",
+      "route": "POST /api/projects/:id/hosting/domains/dns"
     },
     "projects.connectDomain": {
       "page": "projects",
@@ -1026,6 +1092,18 @@
       "description": "List the organization’s DNS credentials.",
       "route": "GET /api/dns/credentials"
     },
+    "dns.inspectRoute": {
+      "page": "dns",
+      "section": "Operations",
+      "description": "Review the selected hostname’s traffic records and whether they can be replaced at deploy time.",
+      "route": "POST /api/dns/inspect-route"
+    },
+    "dns.listCredentialZones": {
+      "page": "dns",
+      "section": "Operations",
+      "description": "List zones visible through the selected Cloudflare or DigitalOcean DNS connection.",
+      "route": "GET /api/dns/credentials/:id/zones"
+    },
     "dns.getCredential": {
       "page": "dns",
       "section": "Operations",
@@ -1053,7 +1131,7 @@
     "credentials.authorize": {
       "page": "credentials",
       "section": "Operations",
-      "description": "Begin a GitLab, Railway or Vercel organization connection through OAuth. Open the returned authorization URL. Desktop clients can set `desktop` to receive the callback in the app.",
+      "description": "Begin an organization connection through OAuth. For Cloudflare, set workerAccess to read or deploy separately from dnsAccess. Open the returned authorization URL. Desktop clients can set `desktop` to receive the callback in the app.",
       "route": "POST /api/credentials/authorization"
     },
     "credentials.connectCli": {
@@ -1091,6 +1169,30 @@
       "section": "Operations",
       "description": "Read one masked credential.",
       "route": "GET /api/credentials/:id"
+    },
+    "credentials.workerPreview": {
+      "page": "credentials",
+      "section": "Operations",
+      "description": "Build a selected Git revision in an isolated container and review its Cloudflare CLI requirements. Requires administrator access and runs project code.",
+      "route": "POST /api/credentials/:id/worker-preview"
+    },
+    "credentials.cloudflareInventory": {
+      "page": "credentials",
+      "section": "Operations",
+      "description": "List one kind of Cloudflare resource. Use Account on a pending multi-account grant, then update the connection with values.accountId. Requires administrator access.",
+      "route": "POST /api/credentials/:id/cloudflare-inventory"
+    },
+    "credentials.workerReview": {
+      "page": "credentials",
+      "section": "Operations",
+      "description": "Inspect an existing Worker version, binding names, routes and triggers before linking. Requires administrator access.",
+      "route": "POST /api/credentials/:id/worker-review"
+    },
+    "credentials.workerStorage": {
+      "page": "credentials",
+      "section": "Operations",
+      "description": "List or create D1 databases, KV namespaces, R2 buckets or queues in the selected Cloudflare account. Creation is immediate and may incur charges.",
+      "route": "POST /api/credentials/:id/worker-storage"
     },
     "credentials.update": {
       "page": "credentials",
@@ -1253,6 +1355,66 @@
       "section": "Private networks",
       "description": "Revise the private connection policy of stopped setup using its current progress sequence and an idempotent request ID.",
       "route": "PATCH /api/system/networks/preparations/:preparationId/connections"
+    },
+    "providers.estimateComputeDestination": {
+      "page": "servers",
+      "section": "Compute destinations",
+      "description": "Read public regional USD rates for a Linux VM, its boot disk and public IPv4 address.",
+      "route": "POST /api/system/compute-destinations/estimate"
+    },
+    "providers.listComputeSizes": {
+      "page": "servers",
+      "section": "Compute destinations",
+      "description": "Read VM size IDs, vCPUs and memory in GiB for a connected account and region.",
+      "route": "POST /api/system/compute-destinations/sizes"
+    },
+    "providers.listComputeMachines": {
+      "page": "servers",
+      "section": "Compute destinations",
+      "description": "Browse Linux VMs in a connected account, or resolve a selected VM for SSH setup.",
+      "route": "POST /api/system/compute-destinations/machines"
+    },
+    "providers.listComputeDestinations": {
+      "page": "servers",
+      "section": "Compute destinations",
+      "description": "List provider destinations and their current provisioning state.",
+      "route": "GET /api/system/compute-destinations"
+    },
+    "providers.createComputeDestination": {
+      "page": "servers",
+      "section": "Compute destinations",
+      "description": "Provision a destination in a connected provider account using an idempotent request ID.",
+      "route": "POST /api/system/compute-destinations"
+    },
+    "providers.resizeComputeDestination": {
+      "page": "servers",
+      "section": "Compute destinations",
+      "description": "Update the VM size, ingress rules or controller management address at the expected revision.",
+      "route": "POST /api/system/compute-destinations/resize"
+    },
+    "providers.retryComputeDestination": {
+      "page": "servers",
+      "section": "Compute destinations",
+      "description": "Resume a failed destination operation against its existing provider resource.",
+      "route": "POST /api/system/compute-destinations/retry"
+    },
+    "providers.removeComputeDestination": {
+      "page": "servers",
+      "section": "Compute destinations",
+      "description": "Remove an unused destination and its associated provider resources.",
+      "route": "POST /api/system/compute-destinations/remove"
+    },
+    "providers.publishComputeWorker": {
+      "page": "servers",
+      "section": "Compute destinations",
+      "description": "Publish a bundled Worker module or static assets to the bound Cloudflare account.",
+      "route": "POST /api/system/compute-destinations/worker/publish"
+    },
+    "providers.setComputeWorkerDomain": {
+      "page": "servers",
+      "section": "Compute destinations",
+      "description": "Connect or disconnect a custom hostname on a published Cloudflare Worker.",
+      "route": "POST /api/system/compute-destinations/worker/domain"
     },
     "servers.listComputeClusters": {
       "page": "servers",
@@ -2706,6 +2868,12 @@
       "description": "Test the channel’s delivery configuration.",
       "route": "POST /api/notifications/channels/:id/test"
     },
+    "notifications.authorizeX": {
+      "page": "notifications",
+      "section": "Operations",
+      "description": "Start connecting an X account to an X channel; returns the X consent URL.",
+      "route": "POST /api/notifications/channels/:id/x/authorize"
+    },
     "notifications.removeChannel": {
       "page": "notifications",
       "section": "Operations",
@@ -3411,6 +3579,46 @@
       "description": "Test a public SSH source without saving it and return its host fingerprint.",
       "route": "POST /api/migration/sources/test"
     },
+    "migrations.discoverProvider": {
+      "page": "migration",
+      "description": "Plan an account scan or read a signed page of resources, relationships, and coverage issues.",
+      "route": "POST /api/migration/providers/discover"
+    },
+    "migrations.providerInventory": {
+      "page": "migration",
+      "description": "List deployments visible to an AWS or Cloudflare connection and identify projects already linked in this workspace.",
+      "route": "POST /api/migration/providers/inventory"
+    },
+    "migrations.reviewProvider": {
+      "page": "migration",
+      "description": "Inspect a deployment. For ECS, discover the cluster first and review the selected services and resources for a proof.",
+      "route": "POST /api/migration/providers/review"
+    },
+    "migrations.importProvider": {
+      "page": "migration",
+      "description": "Link a reviewed deployment in place or create a separate private Compose draft for selected ECS services.",
+      "route": "POST /api/migration/providers/import"
+    },
+    "migrations.providerControls": {
+      "page": "migration",
+      "description": "Review live targets and available operations on a linked deployment.",
+      "route": "POST /api/migration/providers/controls"
+    },
+    "migrations.changeProvider": {
+      "page": "migration",
+      "description": "Apply a confirmed operation to the original provider deployment with a fresh review proof.",
+      "route": "POST /api/migration/providers/change"
+    },
+    "migrations.refreshProvider": {
+      "page": "migration",
+      "description": "Refresh the linked project’s details from the same provider account.",
+      "route": "POST /api/migration/providers/refresh"
+    },
+    "migrations.unlinkProvider": {
+      "page": "migration",
+      "description": "Remove a project link from OpenShip and leave the original deployment in place.",
+      "route": "POST /api/migration/providers/unlink"
+    },
     "migrations.platformProjects": {
       "page": "migration",
       "description": "List projects and environments accessible through a selected Railway or Vercel connection.",
@@ -3553,7 +3761,7 @@
     },
     "instance.exposeTunnel": {
       "page": "data-transfer",
-      "description": "Expose this instance via an edge tunnel.",
+      "description": "Hosted Edge Tunnels have been retired (HTTP 410).",
       "route": "POST /api/system/migration/start-tunnel"
     },
     "instance.switchBack": {
@@ -3916,8 +4124,14 @@
     "billing.getManagement": {
       "page": "billing",
       "section": "Hosted management",
-      "description": "Read hosted management pricing, paid access and the connected-server allowance.",
+      "description": "Read hosted management pricing, trial eligibility, access and the connected-server allowance.",
       "route": "GET /api/billing/manage"
+    },
+    "billing.startManagementTrial": {
+      "page": "billing",
+      "section": "Hosted management",
+      "description": "Start a one-month Manage Basic trial as the verified workspace owner. No card required.",
+      "route": "POST /api/billing/manage/trial"
     },
     "billing.purchaseManagement": {
       "page": "billing",
@@ -3996,6 +4210,12 @@
       "section": "Operations",
       "description": "Revoke your link for new referrals; accepted contracts retain their terms.",
       "route": "POST /api/referral-program/offers/revoke"
+    },
+    "referralProgram.deleteOffer": {
+      "page": "referrals",
+      "section": "Operations",
+      "description": "Remove a revoked link from your list while preserving referral and earnings history.",
+      "route": "POST /api/referral-program/offers/delete"
     },
     "referralProgram.referrals": {
       "page": "referrals",
@@ -4132,8 +4352,68 @@
     "mail.send": {
       "page": "mail",
       "section": "Managed sending",
-      "description": "Submit text or HTML with a domain-scoped OpenShip API key. The response confirms acceptance for delivery.",
+      "description": "Send transactional or approved list mail with a domain-scoped OpenShip API key. The response confirms acceptance for delivery.",
       "route": "POST /api/mail/send"
+    },
+    "servers.getFirewall": {
+      "page": "servers",
+      "section": "Connected VMs",
+      "description": "Read the connected VM’s private, Edge and public TCP firewall rules, with its firewall revision. The VM owner must grant firewall read access.",
+      "route": "GET /api/system/servers/:id/firewall"
+    },
+    "providers.getComputeMachine": {
+      "page": "servers",
+      "section": "Compute destinations",
+      "description": "Read the provider’s live machine size and power state for a managed VM.",
+      "route": "POST /api/system/compute-destinations/machine"
+    },
+    "providers.setComputePower": {
+      "page": "servers",
+      "section": "Compute destinations",
+      "description": "Start or stop a managed VM. OpenShip checks the destination revision and tracks the change until the provider confirms its power state.",
+      "route": "POST /api/system/compute-destinations/power"
+    },
+    "providers.releasePricing": {
+      "page": "servers",
+      "section": "Compute destinations",
+      "description": "Estimate build and hosting costs using public provider rates.",
+      "route": "GET /api/system/provider-resources/release-pricing"
+    },
+    "providers.listProviderResources": {
+      "page": "servers",
+      "section": "Compute destinations",
+      "description": "List accessible resources linked to connected provider accounts. Each hosted project is listed once across releases.",
+      "route": "GET /api/system/provider-resources"
+    },
+    "providers.listProviderAttachments": {
+      "page": "servers",
+      "section": "Compute destinations",
+      "description": "List deployment servers linked to the selected cloud account.",
+      "route": "GET /api/system/provider-resources/attached-servers"
+    },
+    "providers.getConnectedVmPower": {
+      "page": "servers",
+      "section": "Compute destinations",
+      "description": "Read the state of the authorized Oblien VM and the actions allowed by its grant.",
+      "route": "POST /api/system/provider-resources/vm/power-state"
+    },
+    "providers.setConnectedVmPower": {
+      "page": "servers",
+      "section": "Compute destinations",
+      "description": "Start or stop the VM selected by its owner in Oblien. Requires a VM power grant.",
+      "route": "POST /api/system/provider-resources/vm/power"
+    },
+    "billing.listProviderBilling": {
+      "page": "billing",
+      "section": "Provider billing",
+      "description": "List monthly account reports with costs, usage, invoice summaries and access status.",
+      "route": "GET /api/billing/provider-reports"
+    },
+    "billing.importProviderBilling": {
+      "page": "billing",
+      "section": "Provider billing",
+      "description": "Import a month of billing data from the selected provider account.",
+      "route": "POST /api/billing/provider-reports/import"
     }
   },
   "http": {
@@ -4398,6 +4678,10 @@
       "page": "cloud",
       "description": "Cloud deployment preflight — slug / custom-domain availability."
     },
+    "POST /api/cloud/resource-access": {
+      "page": "cloud",
+      "description": "Confirm access to one resource in the linked Cloud organization without returning its contents."
+    },
     "POST /api/cloud/resource-proxy": {
       "page": "cloud",
       "description": "Run an allowed Pages or routing action after verifying customer namespace ownership."
@@ -4485,6 +4769,18 @@
     "POST /api/projects/folder/files": {
       "page": "sources",
       "description": "Stage UTF-8 source files through JSON or MCP without Git (4 MB JSON limit)."
+    },
+    "GET /api/projects/folder/static": {
+      "page": "sources",
+      "description": "Check free upload availability and read the project, primary address and active deployment."
+    },
+    "POST /api/projects/folder/static/session": {
+      "page": "sources",
+      "description": "Reserve the project and get a private upload permit for a built site."
+    },
+    "POST /api/projects/folder/static/publish": {
+      "page": "sources",
+      "description": "Publish the completed upload with its signed session ID."
     },
     "POST /api/projects/folder/upload/:sessionId": {
       "page": "sources",
@@ -5000,6 +5296,11 @@
       "availability": "Desktop, self-hosted, Cloud",
       "description": "Complete consent after validating PKCE, state, account and workspace."
     },
+    "GET /api/notifications/x/callback": {
+      "page": "notifications",
+      "availability": "Desktop, self-hosted, Cloud",
+      "description": "Complete X account consent as the signed-in channel owner with single-use state and PKCE."
+    },
     "POST /api/assistant/disable": {
       "page": "assistant",
       "availability": "Desktop, self-hosted, Cloud",
@@ -5298,6 +5599,10 @@
       "page": "referrals",
       "description": "Compatibility alias for POST /api/referral-program/offers/revoke. New clients use the referral-program route."
     },
+    "POST /api/affiliates/offers/delete": {
+      "page": "referrals",
+      "description": "Compatibility alias for POST /api/referral-program/offers/delete. New clients use the referral-program route."
+    },
     "GET /api/affiliates/referrals": {
       "page": "referrals",
       "description": "Compatibility alias for GET /api/referral-program/referrals. New clients use the referral-program route."
@@ -5373,6 +5678,11 @@
       "page": "mail",
       "section": "Worker administration",
       "description": "Install the domain’s managed sending configuration in webmail."
+    },
+    "POST /api/mail/marketing-webhook/:namespace": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "Receive signed newsletter pause events for one workspace."
     },
     "GET /api/mail/discovery": {
       "page": "mail",
@@ -5532,7 +5842,7 @@
     "POST /api/mail/managed/:serverId/sending/:id/smtp": {
       "page": "mail",
       "section": "Managed sending",
-      "description": "Configure SMTP delivery for this sender domain on a linked server."
+      "description": "Route authenticated SMTP submissions through the OpenShip API relay on a linked server."
     },
     "PUT /api/mail/sending/caps/domains": {
       "page": "mail",
@@ -5579,10 +5889,25 @@
       "section": "Managed sending",
       "description": "Apply the sender domain’s DNS records using the workspace’s connected provider."
     },
+    "GET /api/mail/managed/services/:serverId/mailboxes/:email/smtp-passwords": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "Read the hosted mailbox SMTP login settings and list any previous device credentials. Requires a signed-in mail service and billing administrator."
+    },
+    "POST /api/mail/managed/services/:serverId/mailboxes/:email/smtp-passwords": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "Retired. Returns HTTP 409. Use the mailbox login on the managed SMTP server."
+    },
+    "DELETE /api/mail/managed/services/:serverId/mailboxes/:email/smtp-passwords/:id": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "Revoke the named device credential after checking that its sender and domain belong to this mailbox."
+    },
     "POST /api/mail/sending/domains/:id/smtp-key": {
       "page": "mail",
       "section": "Managed sending",
-      "description": "Issue an SMTP relay credential for the linked installation."
+      "description": "Retired. Returns HTTP 409. Enable the API relay on the linked installation."
     },
     "POST /api/mail/sending/domains/:id/test-email": {
       "page": "mail",
@@ -5612,12 +5937,17 @@
     "POST /api/mail/sending/recipient-packs": {
       "page": "mail",
       "section": "Managed sending",
-      "description": "Open a one-time checkout for extra recipients on the selected plan. Send the pack size in thousands and a UUID v4 purchaseId. Reuse that purchaseId when retrying the same checkout."
+      "description": "Open a one-time checkout for extra sends on the selected plan. Send the pack size in thousands and a UUID v4 purchaseId. Reuse that purchaseId when retrying the same checkout."
     },
     "GET /api/mail/sending/recipient-packs/:id": {
       "page": "mail",
       "section": "Managed sending",
-      "description": "Read the purchase state, credited recipient count, and UTC allowance month for this plan’s pack. Use the mailPack ID from the checkout return URL."
+      "description": "Read the purchase state, credited sends, and UTC allowance month for this plan’s pack. Use the mailPack ID from the checkout return URL."
+    },
+    "GET /api/mail/sending/queue": {
+      "page": "mail",
+      "section": "Managed sending",
+      "description": "Read the workspace sending queue, newsletter capacity and delivery outcomes."
     },
     "GET /api/mail/sending/usage": {
       "page": "mail",
@@ -5743,6 +6073,26 @@
       "page": "mail",
       "section": "Tenant-scoped worker endpoints",
       "description": "Install the domain’s managed sending configuration in webmail."
+    },
+    "POST /api/billing/namespace-link": {
+      "page": "billing",
+      "section": "Hosted account management",
+      "description": "Open a single-use dashboard link for the selected partner-owned namespace. Requires an authorized organization administrator and a signed-in browser session."
+    },
+    "POST /api/billing/namespace-purchase": {
+      "page": "billing",
+      "section": "Hosted account management",
+      "description": "Exchange a short-lived partner order ticket for a quote or checkout within the namespace bound to the ticket."
+    },
+    "GET /api/system/servers/purchase-providers": {
+      "page": "servers",
+      "section": "Connected VMs",
+      "description": "List the providers and regions offering server checkout to the current organization. An empty list means this installation has no purchase provider."
+    },
+    "POST /api/system/servers/purchase-link": {
+      "page": "servers",
+      "section": "Connected VMs",
+      "description": "Create a hosted checkout link for a listed provider and region. Requires an organization administrator using a signed-in browser session."
     }
   }
 }

@@ -233,14 +233,16 @@ export interface PersistedDnsRecord {
 }
 
 /**
- * Set of records published per domain. The primary install records use
- * a superset of this (plus A/AAAA host records on the mail subdomain).
+ * Set of records published per domain. The primary install also includes
+ * A/AAAA host records on the mail subdomain.
  * Additional domains added through the admin panel only need MX/SPF/DMARC
  * - DKIM stays optional because we don't auto-provision a keypair for
  * every new domain; iRedMail's `amavisd genrsa` is a manual operator
  * action when the operator wants signed mail from that domain.
  */
 export interface DnsRecordSet {
+  a?: PersistedDnsRecord;
+  aaaa?: PersistedDnsRecord;
   mx: PersistedDnsRecord;
   spf?: PersistedDnsRecord;
   dkim?: PersistedDnsRecord;
@@ -252,6 +254,13 @@ export interface DnsRecordSet {
    * `dnsRecords.extraRecords`.
    */
   extraRecords?: PersistedDnsRecord[];
+}
+
+/** Scans and provider previews must select the same records. Older installs
+ * can have incomplete record sets. Never fall back to the primary domain. */
+export function mailDnsRecords(state: MailServerState, domain: string): Partial<DnsRecordSet> | null {
+  if (domain === state.domain) return state.dnsRecords;
+  return state.additionalDomains?.[domain]?.records ?? null;
 }
 
 /**

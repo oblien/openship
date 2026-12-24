@@ -142,6 +142,46 @@ describe("fenced orphaned build sessions (#1682)", () => {
     });
   });
 
+  it.each(["aws", "cloudflare"])("reserves claimed %s work for provider recovery across restarts", async (deployTarget) => {
+    await claim("building");
+    await db.update(schema.deployment).set({ meta: { deployTarget } });
+    expect(await repo.sweepStaleInFlight("Restart")).toBe(0);
+    expect(await repo.listUnfinishedFencedBuildExecutions(undefined, 200, "managedRestart"))
+      .toEqual([{ ...input, providerManaged: true }]);
+    expect(await repo.listUnfinishedFencedBuildExecutions(undefined, 200, "managed")).toEqual([]);
+    expect(await repo.recoverFencedBuildExecution({ ...input, recoverInterrupted: true })).toBe(false);
+    expect(await repo.findBuildSession("build")).toMatchObject({ finishedAt: null, status: "building", logs });
+    await db.update(schema.deployment).set({ status: "cancelled" });
+    expect(await repo.sweepStaleInFlight("Restart")).toBe(0);
+    expect(await repo.recoverFencedBuildExecution({ ...input, reconciledProviderStatus: "building" })).toBe(false);
+    expect(await repo.hasLiveBuildExecution("dep", "project")).toBe(true);
+    expect(await repo.recoverFencedBuildExecution({ ...input, reconciledProviderStatus: "cancelled" })).toBe(true);
+  });
+
+  it("rolls back the ready receipt if the project cannot advance", async () => {
+    await claim("deploying");
+    await db.update(schema.project).set({ activeDeploymentId: null });
+    await db.update(schema.deployment).set({ meta: { deployTarget: "aws", awsBuildId: "job" } });
+    const url = "https://site.cloudfront.net";
+    const publication = {
+      id: "dep", projectId: "project", organizationId: "org", provider: "aws" as const, url,
+      receipt: { url, resource: "site", revision: "one" },
+    };
+    await client.exec("ALTER TABLE project ADD CONSTRAINT block_publication CHECK (active_deployment_id IS NULL)");
+    try {
+      await expect(repo.recordManagedPublication(publication)).rejects.toThrow();
+      expect(await repo.findById("dep")).toMatchObject({ status: "deploying", url: null });
+      expect(await repo.hasLiveBuildExecution("dep", "project")).toBe(true);
+    } finally {
+      await client.exec("ALTER TABLE project DROP CONSTRAINT block_publication");
+    }
+    await repo.recordManagedPublication(publication);
+    expect(await repo.findById("dep")).toMatchObject({
+      status: "ready", url, meta: { awsBuildId: "job", awsPublication: publication.receipt },
+    });
+    expect((await db.select().from(schema.project))[0].activeDeploymentId).toBe("dep");
+  });
+
   it("does not rewrite an already-finished session", async () => {
     await claim();
     await repo.acknowledgeBuildExecutionFinished("build");

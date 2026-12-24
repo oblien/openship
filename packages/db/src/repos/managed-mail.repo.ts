@@ -67,7 +67,7 @@ export function createManagedMailRepo(db: Database) {
       data: Partial<
         Pick<
           typeof accounts.$inferInsert,
-          "change" | "checkout" | "sendingBaseline" | "namespaceReady" | "sendingEnabled"
+          "change" | "checkout" | "sendingBaseline" | "namespaceReady" | "sendingEnabled" | "newsletterSetup"
         >
       >,
     ) {
@@ -121,7 +121,7 @@ export function createManagedMailRepo(db: Database) {
     async reserveSubmission(row: typeof submissions.$inferInsert) {
       await db.insert(submissions).values(row);
     },
-    async updateSubmission(org: string, request: string, patch: Pick<Partial<typeof submissions.$inferInsert>, "receiptId" | "status" | "createdAt" | "checkedAt">) {
+    async updateSubmission(org: string, request: string, patch: Pick<Partial<typeof submissions.$inferInsert>, "receiptId" | "status" | "createdAt" | "checkedAt" | "replayEncrypted" | "replayExpiresAt">) {
       await db.update(submissions).set(patch).where(and(eq(submissions.organizationId, org), eq(submissions.requestId, request)));
     },
     async settleReceipt(org: string, receipt: string, status: typeof submissions.$inferSelect.status) {
@@ -130,14 +130,26 @@ export function createManagedMailRepo(db: Database) {
       await db.update(submissions).set({ status }).where(and(eq(submissions.organizationId, org), eq(submissions.receiptId, receipt),
         status === "released" ? ne(submissions.status, "released") : eq(submissions.status, "pending")));
     },
+    // Keep the batch small and read ciphertext only after taking the workspace lock.
+    async dueReplays(limit: number, before: Date) {
+      return db.select({ organizationId: submissions.organizationId, requestId: submissions.requestId })
+        .from(submissions).where(and(isNotNull(submissions.replayExpiresAt), lt(submissions.checkedAt, before)))
+        .orderBy(submissions.checkedAt).limit(limit);
+    },
+    async expireReplays(before: Date) {
+      const rows = await db.update(submissions).set({ replayEncrypted: null, replayExpiresAt: null })
+        .where(lte(submissions.replayExpiresAt, before))
+        .returning();
+      return rows.map(({ organizationId, requestId }) => ({ organizationId, requestId }));
+    },
     async pendingReceipts(limit: number, before: Date) {
       return db.select().from(submissions).where(and(eq(submissions.status, "pending"), isNotNull(submissions.receiptId), lt(submissions.checkedAt, before)))
         .orderBy(submissions.checkedAt).limit(limit);
     },
     async submissionTotals(org: string, serviceId: string | undefined, month: Date, day: Date) {
       const [totals] = await db.select({
-        accepted: sql<number>`coalesce(sum(${submissions.recipients}) filter (where ${submissions.status} = 'accepted' and ${submissions.createdAt} >= ${month.toISOString()}), 0)`.mapWith(Number),
-        pending: sql<number>`coalesce(sum(${submissions.recipients}) filter (where ${submissions.status} = 'pending' and ${submissions.createdAt} >= ${month.toISOString()}), 0)`.mapWith(Number),
+        accepted: sql<number>`coalesce(sum(${submissions.recipients} + ${submissions.attachmentSends}) filter (where ${submissions.status} = 'accepted' and ${submissions.createdAt} >= ${month.toISOString()}), 0)`.mapWith(Number),
+        pending: sql<number>`coalesce(sum(${submissions.recipients} + ${submissions.attachmentSends}) filter (where ${submissions.status} = 'pending' and ${submissions.createdAt} >= ${month.toISOString()}), 0)`.mapWith(Number),
         day: sql<number>`coalesce(sum(${submissions.recipients}) filter (where ${submissions.createdAt} >= ${day.toISOString()}), 0)`.mapWith(Number),
         pendingDay: sql<number>`coalesce(sum(${submissions.recipients}) filter (where ${submissions.status} = 'pending' and ${submissions.createdAt} >= ${day.toISOString()}), 0)`.mapWith(Number),
         firstInDay: sql<string | null>`min(${submissions.createdAt}) filter (where ${submissions.createdAt} >= ${day.toISOString()})`,
@@ -146,7 +158,7 @@ export function createManagedMailRepo(db: Database) {
       return totals!;
     },
     async outstandingRecipients(org: string, serviceId?: string) {
-      const [row] = await db.select({ count: sql<number>`coalesce(sum(${submissions.recipients}), 0)`.mapWith(Number) }).from(submissions)
+      const [row] = await db.select({ count: sql<number>`coalesce(sum(${submissions.recipients} + ${submissions.attachmentSends}), 0)`.mapWith(Number) }).from(submissions)
         .where(and(eq(submissions.organizationId, org), serviceId ? eq(submissions.serviceId, serviceId) : isNull(submissions.serviceId), eq(submissions.status, "pending")));
       return row!.count;
     },

@@ -8,6 +8,7 @@ import { posix } from "node:path";
 import type { Runtime } from "oblien";
 import { AppError, type ManagedCommandRef } from "@repo/core";
 import type { CommandExecutor, LogCallback, ShellOptions, ShellSession } from "../../types";
+import { mkdirCommand } from "../../system/local-shell";
 import { BuildLogger, sq } from "../build-pipeline";
 import { transferLocalDirectory } from "../transfer";
 import { openCloudShell } from "./shell";
@@ -259,7 +260,7 @@ export class CloudWorkspaceExecutor implements CommandExecutor {
   async exists(path: string): Promise<boolean> {
     return (await this.exec(`if [ -e ${sq(path)} ]; then printf yes; else printf no; fi`)).trim() === "yes";
   }
-  async mkdir(path: string): Promise<void> { await this.exec(`mkdir -p ${sq(path)}`); }
+  async mkdir(path: string, opts?: { mode?: number }): Promise<void> { await this.exec(mkdirCommand(path, opts?.mode)); }
   async rm(path: string): Promise<void> {
     if (!path.startsWith("/") || posix.normalize(path) === "/" || path.split("/").includes("..")) throw new Error("Invalid workspace removal path");
     await this.exec(`rm -rf -- ${sq(path)}`);

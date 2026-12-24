@@ -1,14 +1,372 @@
 # Changelog
 
-All notable changes to OpenShip. Versions follow [semver](https://semver.org);
-the in-app updater surfaces critical advisories from `release-advisories.json`.
+All notable changes to OpenShip. Versions follow [semver](https://semver.org).
+The in-app updater shows recommended and critical advisories from `release-advisories.json`.
 Runtime security notices use the signed feed published from `security-advisories.json`.
 
-## Unreleased
+## 2.1.2
 
-- Fix the Monitoring badge staying stuck after removing an unreachable server:
-  deleting a server now resolves its open incidents, and the health watch closes
-  incidents already orphaned by an earlier removal.
+### Backups and restores
+
+- Volume restores check the physical store again before writing. If a mount
+  disappeared or its name is ambiguous, OpenShip stops and asks you to
+  review it. Backup policies also check that they still point to the selected
+  store before capture.
+- Folder replacement checks the downloaded archive before clearing files.
+  If you change which folders to replace after reviewing a restore, prepare
+  it again. A failed clear now stops extraction.
+- Redis and Valkey backups and restores check that the server uses
+  `/data/dump.rdb`. Restores verify the staged download before replacing
+  the snapshot and restore the previous save schedule if staging fails.
+- MariaDB backups recognize `MARIADB_*` settings. MySQL and MariaDB use the
+  available dump and restore tools without retrying a failed SQL import.
+- The CLI follows every run in a backup batch and reports failures. It also
+  rejects malformed `--retain-count` and `--retain-days` values.
+
+### Deployments and migrations
+
+- Compose builds resolve relative paths from the declared Compose file.
+  Service sync preserves health checks and startup conditions, and short
+  `depends_on` lists support environment variables. Strict deployments skip
+  image lookups for services outside the selection.
+- Rollbacks reuse available images. When a rebuild needs Git, OpenShip checks
+  repository access and requires the original commit. A missing commit now
+  stops the rollback before it can build a newer revision.
+- Docker stops allow time for the configured shutdown period. Cloud checks
+  ownership and stops the exact container it inspected. OpenShip retries
+  temporary inspection failures and tries to undo partial project starts
+  and stops.
+- Migrations preserve multiple cloned volumes on a service, reject
+  overlapping destinations and compare file contents during direct transfers.
+  Streamed Docker volume replacements wait for the source export to succeed.
+
+### Actions and CLI
+
+- GitHub runners can pick up jobs while workflow history syncs. The assignment
+  timeout starts when the worker starts. OpenShip checks the five-minute
+  minimum between scheduled runs across hours and dates.
+- Stored build logs honor `--tail`. Following a failed domain verification or
+  routing retry now returns a nonzero exit code.
+- Setup skips invalid API and dashboard ports. Bare-service dry runs show the
+  selected ports, and SSH checks honor a successful remote sudo check.
+  `openship.json` rejects fractions in integer fields and still allows
+  fractional CPU cores.
+
+### Mail and Webmail
+
+- In **Settings → AI & agents**, mailbox owners can grant Assistant and MCP
+  connections individual permissions, including sending without approval.
+  Existing permissions stay unchanged.
+- In **Settings → Notifications**, connect Telegram, Slack or Discord, or
+  sync mailbox activity to HubSpot. Dedicated and standalone Webmail also
+  support HTTPS webhooks with optional signing.
+- Mail setup uses the same DNS review as project domains. The Sending tab
+  groups settings by domain. New Webmail installs use the latest stable
+  image. Existing installs keep their configured image.
+
+### Cloud and website
+
+- Referral links default to all eligible plans. Retrying an unchanged
+  request reuses the original request ID.
+- Metered VM usage no longer triggers a subscription check on every debit.
+  OpenShip also reduces repeated access alerts.
+- The website adds a cloud provider guide, app templates and mail plan
+  comparisons. Website analytics now use BytesMap. Backend reporting
+  requires explicit enablement on OpenShip Cloud and stays off on Desktop
+  and self-hosted installations.
+- Compare platforms side by side and explore ten Cloud guides and 30
+  illustrated blog posts. Pricing shows project limits and uptime guarantees
+  for each plan. The support page offers email and dashboard requests.
+- The API reference removes the retired `POST /api/cloud/telemetry` route.
+
+## 2.1.1
+
+### Self-hosted updates
+
+- On Linux, `openship update` now keeps running if the terminal disconnects
+  while Docker Compose replaces the API. When upgrading from an older CLI,
+  use a separate SSH session and run `openship status` afterward.
+- If an image pull fails, OpenShip restores the previous configuration. If
+  replacement services fail their readiness checks, OpenShip tries to restore
+  the previous API, dashboard and edge images from the local Docker cache.
+  The control plane may be briefly unavailable during replacement.
+- With the new CLI, run `openship update --recover` to retry an interrupted
+  rollback or repair a replacement left behind by an older updater. Recovery
+  works offline and leaves data volumes in place. Back up before upgrading
+  because recovery cannot undo database migrations.
+
+### Dashboard and CLI
+
+- The dashboard keeps your current URL when it temporarily cannot verify
+  your session. The sign-in page also picks up the new login mode immediately
+  after you create the first administrator.
+- Running `curl -fsSL https://get.openship.io | sh` in an interactive terminal
+  now opens the CLI menu after installation. CI and unattended installs still
+  exit automatically. To install only, run
+  `curl -fsSL https://get.openship.io | OPENSHIP_NO_LAUNCH=1 sh`.
+
+[Upgrade and recovery guide](https://github.com/oblien/openship/blob/v2.1.1/apps/web/content/docs/guides/updating.mdx) · [#2051](https://github.com/oblien/openship/pull/2051)
+
+## 2.1.0
+
+**Critical security update.** Update Desktop and self-hosted installations,
+especially those shared by several users. Review the build location and
+permissions below before your next deployment.
+
+### Deployment permissions
+
+- Desktop now builds remote server projects on the selected server, even
+  with a saved local build preference. Check that the destination has the
+  tools and repository access your build needs. Self-hosted operators keep
+  their build preferences.
+- Reading or deploying from a folder on the controller requires instance
+  administrator access. This includes local Compose scans, queued builds
+  and redeployments from saved folders. For workspace-scoped automation,
+  upload the project files or use a Git repository.
+- Running commands directly on a host in bare mode requires an instance
+  administrator on self-hosted installations or an organization administrator
+  on managed Cloud. The checks also apply when a deployment is retried.
+  Native SDK integrations running bare builds need a trusted instance
+  administrator as well as the host execution policy. Existing identities
+  retain their roles. Docker builds keep their existing runtime permissions.
+- Rollbacks and restores triggered by rejecting a deployment now carry the
+  requesting user's permissions through the build, including token limits.
+- Linked Cloud requests now verify the selected resource in the connected
+  organization before acting for another member. Applying DNS changes through
+  a linked Cloud account requires an organization owner or administrator.
+  Members with read access can still preview the plan.
+
+### Cloudflare
+
+- Connect Cloudflare through OAuth, choose an authorized account and browse
+  Workers, storage, queues and domains. Choose read access to inspect resources
+  or deployment access to publish Workers. Existing API tokens still work.
+  Thanks to Mahmoud Salem for [#2047](https://github.com/oblien/openship/pull/2047).
+
+### Dashboard
+
+- Export the full project topology as a PNG. Updated node colors, status
+  indicators and lighter connections improve readability in light and dark
+  themes. [#2049](https://github.com/oblien/openship/pull/2049)
+- Payment returns keep the billing page layout and workspace selection.
+  Retry a temporary connection failure or sign in again if your session
+  expired. [#2050](https://github.com/oblien/openship/pull/2050)
+
+## 2.0.2
+
+**Recommended update.** Self-hosted OpenShip can now deploy native Cloudflare
+Workers from Git. Choose a new Worker or connect an existing HTTP Worker after
+reviewing what will change. Thanks to Mahmoud Salem for [#2045](https://github.com/oblien/openship/pull/2045).
+
+### Deploy from Git
+
+- Open a repository with a Wrangler configuration, choose the Cloudflare
+  account and environment, and review the required resources. For
+  `cloudflare.config.ts`, an administrator can explicitly run a Docker preview.
+  It executes repository code with the build variables you supply.
+- Select D1 databases, Workers KV namespaces, R2 buckets and queues. Review
+  supported consumers, cron schedules and Durable Object declarations. Creating
+  storage during setup immediately creates it in Cloudflare and may incur charges.
+- Browse resources in **Providers**, check which project owns a Worker and
+  return to that project from the import screen.
+
+### Existing Workers
+
+- Use **Import existing project** to inspect a Worker without changing code,
+  domains or traffic. Choose **Connect an existing Worker** in a Git deployment
+  to replace its live code and configuration on the first approved deploy.
+- OpenShip checks the reviewed version, routes and bindings before reserving the
+  name and again before uploading. Credentials for the same Cloudflare account
+  share ownership checks within an organization.
+- Existing secret values stay in Cloudflare unless an administrator explicitly
+  transfers or removes them. A retry checks the live version and saved progress
+  before continuing. Deleting the OpenShip project preserves a linked Worker.
+
+See the [Cloudflare deployment guide](https://github.com/oblien/openship/blob/v2.0.2/docs/cloudflare-deployments.md)
+for permissions, supported configurations and recovery steps.
+
+## 2.0.1
+
+**Recommended update.** Bring existing AWS and Cloudflare applications into
+OpenShip, catch startup failures before switching traffic on your own servers,
+and send attachments from webmail and the mail API.
+
+### Import existing applications
+
+- Choose **New Project → Import existing project** to link Cloudflare Workers,
+  static assets, Pages sites and supported AWS deployments. Review the project
+  before importing. Code, secrets, DNS and traffic stay in your account.
+- Discover AWS applications across regions and review suggested relationships.
+  Select services from a shared ECS cluster and check their database, cache,
+  storage and load balancer connections in Topology. Supporting resources such
+  as certificates and DNS zones appear alongside the application.
+- Review changes to the original deployment separately. Supported actions include
+  scaling ECS services, switching Worker versions or Lambda aliases, rolling back
+  Pages and invalidating CloudFront caches. You can also start a private Compose
+  draft from selected ECS services.
+- Topology uses flatter cards, clearer labels and more space for connections.
+
+### Deployment and recovery
+
+- Self-hosted and remote Docker deployments now check startup stability before
+  publishing a release as ready. This catches containers that repeatedly restart.
+- Next.js monorepos launch the standalone server when the output directory
+  points to the standalone bundle.
+- Compose volume handling preserves combined options such as `ro,Z` and
+  `ro,nocopy` across deployment and backup discovery. AWS Compose accepts
+  supported combinations on named volumes.
+- Automatic PostgreSQL backups now recognize pgvector and Supabase PostgreSQL images.
+- GitHub auto-deploy verifies signed pings and checks that project domains can
+  reach the controller. For desktop deployments to a remote server, set
+  `OPENSHIP_PUBLIC_URL` to the controller's public HTTPS address or connect a
+  GitHub App with a reachable endpoint. Check recent webhook deliveries after updating.
+
+### Mail and Assistant
+
+- Webmail and the API support up to 10 attachments, including inline images,
+  with a 2 MiB limit per file and 5 MiB combined. Replies retain threading headers.
+  Cloud mail counts one send per recipient plus 10 sends per MiB of decoded
+  attachments, rounded up once per recipient.
+- Connect MCP clients from shared inboxes, choose mailbox permissions and review
+  proposed sends in the redesigned webmail settings.
+- Self-hosted installations can run Assistant agents on a connected server
+  they administer. Cloud and self-hosted installations now use the SDK's
+  public Mindwire daemon download location by default.
+
+### Upgrade notes
+
+- Back up your database before updating. Existing server deployments stay on
+  their current servers. Importing a cloud project is optional.
+- **Managed Cloud mail operators** should apply migration 0268 before rolling
+  out the API, drain older replicas that issue direct provider keys and run
+  `bun run --cwd apps/api cloud:check --mail-sending` in the SaaS environment.
+  Move clients to mailbox SMTP or a domain-scoped OpenShip key, verify delivery,
+  revoke old direct credentials in Sending and repeat the check until it passes.
+  Keep the instance secret consistent across replicas for encrypted retries.
+
+## 2.0.0
+
+**Recommended update.** OpenShip can now deploy applications directly into
+your cloud accounts. Choose a destination, review resources and estimated costs,
+and manage the release from the same project dashboard you use for a VPS.
+
+**Already running on a server?** Your projects stay on their current servers.
+Updating OpenShip does not move your workloads, change your proxy owner, or
+provision new cloud resources.
+
+### Deployment destinations
+
+- **AWS Compose** — run web apps and workers on ECS Fargate, migrations as
+  one-off tasks, and scheduled jobs through EventBridge Scheduler. CodeBuild
+  builds Dockerfiles and publishes images to private ECR repositories. Stacks
+  using prebuilt images can skip the build.
+- **Data and storage** — choose RDS or Aurora for PostgreSQL and MySQL,
+  ElastiCache for Valkey, existing endpoints, and EFS for shared files.
+  New managed databases start empty. Import existing data separately.
+- **AWS sites and applications** — publish static assets through S3 and
+  CloudFront or run supported server applications on Lambda. Follow builds,
+  certificate validation, DNS setup and distribution changes in OpenShip.
+- **Cloudflare** — publish static sites, supported Node.js HTTP apps and
+  Next.js projects to Workers and Static Assets. OpenShip checks Next.js
+  compatibility in a temporary checkout and respects existing OpenNext setups.
+  Test dynamic routes and image handling before switching a production domain.
+- **Virtual machines** — create and manage supported machines on AWS, Azure,
+  Google Cloud and Oblien. Connected VMs use the standard server workflow.
+  Review the region, machine size and estimated charges before provisioning.
+
+[Deploy Compose on AWS](https://github.com/oblien/openship/blob/v2.0.0/docs/aws-compose.md) · [Deploy to Cloudflare](https://github.com/oblien/openship/blob/v2.0.0/docs/cloudflare-deployments.md) · [Connect an Oblien VM](https://github.com/oblien/openship/blob/v2.0.0/docs/oblien-connected-servers.md)
+
+### Building and operating projects
+
+- **Deploy wizard** — save a draft, configure each service, choose public
+  routes and review the topology and costs. Compare managed AWS containers
+  with running the stack on a VM. Estimates depend on usage and region.
+- **Sources** — connect self-hosted GitLab and Gitea instances or deploy a
+  local folder from the browser, desktop app or CLI. Private GitHub image
+  releases use repository authorization (#1970, #1890, #1967).
+- **Compose** — import `env_file` variables, respect multi-stage Dockerfile
+  `build.target` selections and include `docker-compose.override.yml` in CLI
+  runs. Review service changes while keeping saved overrides (#1878, #1933, #2002).
+- **Builds and rollbacks** — configure a runtime install command, scope
+  variables to build or runtime, and link external secrets. Fix protected
+  builds on OrbStack and clean up pulled images outside the rollback window
+  (#1899, #1943, #1956).
+- **Server compatibility** — align PHP upload limits with the web edge, fix
+  MinIO S3 redirect loops and check dashboard readiness before routing traffic
+  (#1885, #1958, #1963).
+- **Operations** — inspect service resources, task logs, traffic and health
+  from the project dashboard. Review usage, charges and invoices where the
+  connected provider and account permissions support them.
+
+### Networking, domains and backups
+
+- **Live routing** — change public paths and ports on AWS Compose projects
+  without rebuilding images. Choose a primary hostname and follow DNS,
+  certificate and routing retries from Domains & Routes. Routing uses the
+  active deployment's provider and account (#2027).
+- **Self-hosted proxies** — external TLS can still forward to OpenShip.
+  If your own proxy manages the origin too, opt in per hostname. Deploy,
+  retry and removal leave that proxy configuration to you. Disconnect an
+  OpenShip-managed tunnel and remove local password protection before handing
+  off a route. You handle cleanup of existing proxy files. Other hostnames
+  keep their existing settings (#2026).
+- **Server networking** — add IPv6 support on the web edge, honor real IP
+  headers, return rate-limit headers on route-rule rejections, and diagnose
+  stale container addresses. DNS and TLS use the serving server. Fix HTTP-01
+  and DNS-01 challenges on containerized edges (#1999, #1975, #1813, #1881,
+  #1931, #1965, #1983).
+- **DNS cleanup** — track records created by OpenShip and verify ownership
+  before removing them during project cleanup. Tunnel settings identify the
+  connected Cloudflare account responsible for DNS (#1887, #1964, #2027).
+- **Backups** — create private S3 or R2 destinations from connected accounts
+  and estimate storage costs. Reuse SFTP sessions for incremental transfers.
+  When pause-while-copying is enabled, Docker stays paused across all selected
+  volumes (#2016, #2025).
+
+### Mail, Cloud and integrations
+
+- **Mail** — add shared and dedicated Cloud mail plans, guided DNS and mailbox
+  setup, usage and recipient allowances, and plan upgrades. Self-hosted mail
+  setup remains available. Manage SMTP passwords per mailbox, edit sender
+  display names and find incoming and outgoing settings together (#1891,
+  #1908, #1959, #2019, #2020, #2024).
+- **Webmail and billing** — improve dark mode and sender selection, show
+  usage per mailbox and send invoices for paid mail subscriptions (#1937,
+  #1947, #2010).
+- **Cloud** — recover abandoned workspace locks, report proxied DNS correctly,
+  honor renewal grace for existing VMs, and prevent competing subscription
+  checkouts (#1888, #2014, #2011, #2000).
+- **Security** — patch the OpenResty edge, scope provider operations and
+  cluster access to the owning organization, and improve credential masking
+  and error reporting. Runtime security advisories now appear in Monitoring
+  (#1961, #1973, #2027).
+- **Dashboard and desktop** — close stale monitoring incidents when servers
+  are removed, improve mobile and translated screens, and restore the desktop
+  window after a renderer crash. Make project recovery easier to find after
+  reinstalling the desktop app and improve navigation for restricted accounts
+  (#1882, #1957, #1962).
+- **Integrations** — send notifications to X and Telegram topics. Improve MCP
+  authorization and action review, and refresh HTTP, SDK, CLI and MCP references
+  (#1986, #2023, #1918, #1883).
+- **Documentation** — refresh installation instructions, provider comparisons,
+  pricing, mail setup, migration and deployment guides (#1974, #2004, #2006,
+  #2008).
+
+### Upgrading from 1.x
+
+- Back up the database and configuration. Keep the existing encryption secret
+  so saved credentials remain readable. Update the API and dashboard together.
+  For a manual installation, apply the included migrations before serving traffic.
+- If you ran a managed mail preview, check that existing mail assignments have
+  a verified hostname before migrating.
+- Direct DNS API clients must send the plan ID returned by preview in the
+  apply request body, along with the selected server ID when applicable.
+  The dashboard supplies these fields automatically.
+- Managed hosting and backup destinations are optional. Your provider bills
+  the resources you create. For AWS Compose, use a dedicated account for
+  trusted workloads and review the requested administrator access.
+
+[All changes since v1.0.2](https://github.com/oblien/openship/compare/v1.0.2...v2.0.0)
 
 ## 1.0.2
 

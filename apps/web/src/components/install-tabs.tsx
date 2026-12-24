@@ -4,18 +4,8 @@ import { useEffect, useState } from "react";
 import { Icon } from "@repo/ui/icons";
 import { reportCaughtError } from "@repo/core/diagnostics";
 import { usePlatform } from "@/hooks/use-platform";
+import { installMethods, type InstallMethod } from "@/lib/install-commands";
 
-// Shared by the documentation and download page. Commands are never translated.
-const METHODS = [
-  { key: "unix", label: "macOS / Linux", prompt: "$", cmd: "curl -fsSL https://get.openship.io | sh" },
-  { key: "windows", label: "Windows", prompt: "PS>", cmd: "irm https://git.openship.io/windows | iex" },
-  { key: "npm", label: "npm", prompt: "$", cmd: "npm i -g openship" },
-  { key: "pnpm", label: "pnpm", prompt: "$", cmd: "pnpm add -g openship" },
-  { key: "yarn", label: "yarn", prompt: "$", cmd: "yarn global add openship" },
-  { key: "bun", label: "bun", prompt: "$", cmd: "bun add -g openship" },
-] as const;
-
-type Method = (typeof METHODS)[number]["key"];
 const DEFAULT_LABELS = {
   methods: "Install method",
   copy: "Copy install command",
@@ -31,9 +21,9 @@ export function InstallTabs({
   labels?: typeof DEFAULT_LABELS;
 }) {
   const { platform } = usePlatform();
-  const [selection, setSelection] = useState<Method | null>(null);
+  const [selection, setSelection] = useState<InstallMethod | null>(null);
   const [feedback, setFeedback] = useState<{ command: string; status: "copied" | "error" } | null>(null);
-  const methods = includePackageManagers ? METHODS : METHODS.slice(0, 2);
+  const methods = installMethods(includePackageManagers);
   const active = selection ?? (platform === "windows" ? "windows" : "unix");
   const method = methods.find((item) => item.key === active) ?? methods[0];
   const status = feedback?.command === method.cmd ? feedback.status : null;

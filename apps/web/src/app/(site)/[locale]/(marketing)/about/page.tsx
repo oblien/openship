@@ -4,7 +4,7 @@ import { localizedMetadata } from "@/i18n/metadata";
 import type { Metadata, ResolvingMetadata } from "next";
 import { inheritSocialImages } from "@/lib/social-metadata";
 import { Link } from "@/i18n/Link";
-import { ArrowRight } from "lucide-react";
+import { Icon } from "@repo/ui/icons";
 import { Navbar, Footer } from "@/components/landing";
 import { MarketingIntro } from "@/components/marketing/marketing-intro";
 import { MarketingSection } from "@/components/marketing/marketing-section";
@@ -102,7 +102,7 @@ export default function AboutPage() {
               </p>
               <a href="https://github.com/oblien/openship" className="marketing-text-link">
                 {copy("Explore the source ")}
-                <ArrowRight size={16} aria-hidden="true" />
+                <Icon name="arrow-right" size={16} aria-hidden="true" />
               </a>
             </div>
           </MarketingSection>
@@ -126,7 +126,7 @@ export default function AboutPage() {
               </p>
               <Link href="/contact" className="marketing-text-link">
                 {copy("Talk to the team ")}
-                <ArrowRight size={16} aria-hidden="true" />
+                <Icon name="arrow-right" size={16} aria-hidden="true" />
               </Link>
             </div>
           </MarketingSection>

@@ -26,12 +26,10 @@ import { buildKitBuildSpec, pinnedBuildKitImage } from "@repo/platform/engine/li
 import { deliverManagedImage } from "@repo/platform/engine/lib/deliver-managed-image";
 import { shutdownJobRunner } from "@repo/platform/engine/lib/job-runner/index";
 import { enforceRouteScanAtBoot } from "./lib/route-scanner";
-import { attachTunnelingLifecycle, type TunnelingLifecycle } from "./modules/tunneling";
 
 import {
   controllerIsActive,
   registerControllerRestart,
-  registerControllerTransport,
 } from "./modules/system/instance/controller-state";
 
 const port = env.PORT;
@@ -40,9 +38,7 @@ const port = env.PORT;
 // reaches the API — the API itself is never publicly exposed.
 const hostname = process.env.OPENSHIP_API_HOST?.trim() || undefined;
 
-// Hand the adapters' backup-credential decrypt the SAME resolved secret the API
-// encrypts with (env applies the BETTER_AUTH_SECRET default; process.env may
-// not). Single source, no process.env mutation — see backup/common/credentials.
+// Backup destinations must use the same installation secret as the API.
 setBackupCredentialSecret(env.BETTER_AUTH_SECRET);
 
 // Same pattern, same reason: adapters can't derive the pinned edge image (it comes
@@ -112,24 +108,6 @@ if (await controllerIsActive()) void reportHostChannelAtBoot().catch((diagnostic
   observeCaughtError(diagnosticFailure, "api/server");
 });
 
-// Attach the tunnel agent lifecycle if this instance has been migrated
-// via Path C (teamMode === "tunneled"). Local-API-only by design —
-// CLOUD_MODE returns a no-op handle without touching state. Lives after
-// `serve` so the local HTTP listener is bound before we publish the
-// public URL via the broker.
-let tunneling: TunnelingLifecycle = { stop: () => {}, attached: false };
-const tunnelTransport = {
-  async start() {
-    if (!tunneling.attached) tunneling = await attachTunnelingLifecycle();
-  },
-  stop() {
-    tunneling.stop();
-    tunneling = { stop: () => {}, attached: false };
-  },
-};
-registerControllerTransport(tunnelTransport);
-if (await controllerIsActive()) await tunnelTransport.start();
-
 // WebSocket support is needed for:
 //   - interactive server terminal (self-hosted only)
 //   - interactive service terminal (cloud + self-hosted — adapter
@@ -171,16 +149,6 @@ async function shutdown(signal: NodeJS.Signals, exitCode = 0): Promise<void> {
     process.exit(1);
   }, 30_000);
   deadline.unref();
-
-  // Close the tunnel agent BEFORE the HTTP server so in-flight
-  // dashboard requests routed through the broker stop arriving while
-  // the local listener is still up to drain whatever's mid-flight.
-  // No-op on CLOUD_MODE (the attached handle is the frozen no-op).
-  try {
-    tunneling.stop();
-  } catch (err) {
-    errorDiagnostics.warn("api/server", "[shutdown] tunnel close failed:", err);
-  }
 
   // A dev `--watch` reload is a RACE, not a graceful stop: the successor process
   // is already up and will SIGKILL us after DEV_LOCK_TAKEOVER_GRACE_MS to claim

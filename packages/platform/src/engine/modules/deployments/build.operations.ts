@@ -1,7 +1,7 @@
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { join } from "node:path";
 import { assertCloudProxyScope } from "../../lib/cloud/scope";
-import { DEFAULT_GIT_PROVIDER, AppError, NotFoundError, ValidationError, CLOUD_UNREACHABLE_CODE } from "@repo/core";
+import { DEFAULT_GIT_PROVIDER, AppError, ValidationError, CLOUD_UNREACHABLE_CODE } from "@repo/core";
 import { isAcceptedDeploymentResult, type PrepareDeploymentInput } from "@repo/contracts";
 import type { BuildDependencies } from "../../../builds";
 import type { ExecutionContext } from "../../../context";
@@ -31,7 +31,11 @@ async function preparationSource(ctx: ExecutionContext, body: PrepareDeploymentI
       // Values can combine Compose, .env and openship.json. A deployment or
       // metadata grant alone must not expose the contents of those files.
       const { ok } = await getGitProvider(body.provider ?? DEFAULT_GIT_PROVIDER).access.checkSource(ctx, { owner: body.owner, repo: body.repo }, "content-whole", "");
-      if (!ok) throw new NotFoundError("repository", `${body.owner}/${body.repo}`);
+      if (!ok) throw new AppError(
+        "Repository not found or inaccessible. Check the URL and this workspace’s Git connection. To import environment values, ask the workspace owner for read access to all files in this repository.",
+        404,
+        "NOT_FOUND",
+      );
     }
     return {
       source: "git",
@@ -49,9 +53,8 @@ async function preparationSource(ctx: ExecutionContext, body: PrepareDeploymentI
   if (source === "local") {
     if (env.CLOUD_MODE) throw new AppError("Local projects are not available in cloud mode", 403);
     if (!body.path) throw new ValidationError("path is required");
-    // A local path reads server-side files. Native callers are confined to
-    // sourceRoots; outside that runtime, revealing values needs instance authority.
-    if (body.includeEnv) await assertLocalSourceContentAccess(ctx);
+    // Compose resolves source values before the response is filtered.
+    await assertLocalSourceContentAccess(ctx);
     const native = process.env.OPENSHIP_NATIVE === "true";
     const path = native ? await assertNativeSourcePath(body.path) : body.path;
     // A relative folder can resolve through a symlink beyond the approved roots.
@@ -67,7 +70,7 @@ export const buildDependencies: BuildDependencies = {
     const project = body.projectId ? await repos.project.findById(body.projectId) : undefined;
     if (body.projectId) assertResourceInOrg(project, "Project", ctx.organizationId, body.projectId);
     const storedEnv = project
-      ? decryptEnvMap(await repos.project.getEnvMap(project.id, "production", null))
+      ? decryptEnvMap(await repos.project.getEnvMap(project.id, "production", null, "build"))
       : undefined;
     const input = await preparationSource(ctx, {
       ...body,
@@ -118,8 +121,8 @@ export const buildDependencies: BuildDependencies = {
     const service = await import("./build.service");
     return service.requestBuildAccess(ctx, input);
   },
-  async start(_ctx, id) {
-    return (await import("./build.service")).startBuild(id);
+  async start(ctx, id) {
+    return (await import("./build.service")).startBuild(ctx, id);
   },
   recordAudit(ctx, id, after) {
     audit.recordAsync({ organizationId: ctx.organizationId, actorUserId: ctx.userId, source: ctx.source ?? "api", ipAddress: ctx.clientIp, userAgent: ctx.userAgent, sourceClientId: ctx.sourceClientId }, { eventType: "deployment:write", resourceType: "deployment", resourceId: id, ...(after && { after }) });

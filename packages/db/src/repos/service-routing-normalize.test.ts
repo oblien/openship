@@ -22,6 +22,26 @@ describe("Compose dependency condition ownership", () => {
       .toBeUndefined();
   });
 });
+
+describe("Compose healthcheck ownership", () => {
+  const parsed = { name: "db" };
+  const advanced = { healthcheck: { test: "pg_isready" } };
+  const importedSpec = toComposeSpec({ ...parsed, advanced });
+
+  it("clears a previously imported check only on an authoritative re-sync", () => {
+    const stored = { advanced, importedSpec };
+    expect(composeWritePatch(parsed, stored, true).advanced.healthcheck).toBeUndefined();
+    expect(composeWritePatch(parsed, stored).advanced.healthcheck).toEqual(advanced.healthcheck);
+  });
+
+  it("preserves manual checks and edits to an imported check", () => {
+    const edited = { healthcheck: { test: "custom" } };
+    for (const stored of [{ advanced: edited }, { advanced: edited, importedSpec }]) {
+      expect(composeWritePatch(parsed, stored, true).advanced.healthcheck).toEqual(edited.healthcheck);
+    }
+  });
+});
+
 const configuration = createConfigurationSecrets(testEncryption);
 
 /** Record the resulting row, including columns a partial update preserves. */

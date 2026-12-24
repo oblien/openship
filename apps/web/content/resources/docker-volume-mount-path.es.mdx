@@ -1,0 +1,35 @@
+---
+title: "¿Por qué se pierden archivos al volver a desplegar Docker?"
+description: "Comprueba qué ruta sobrevive al reemplazo del contenedor."
+date: "2026-12-16"
+category: "Docker"
+imageAlt: "El archivo de /data sobrevive y el de /tmp desaparece"
+author: "OpenShip Team"
+---
+
+Un volumen en `/data` no conserva archivos de otros directorios.
+
+## Haz la prueba
+
+Ejecuta el bloque en una sola terminal de desarrollo. Crea y retira su propio volumen.
+
+```sh
+vol=$(docker volume create) &&
+docker run --rm -v "$vol:/data" alpine:3.21 sh -c '
+  echo saved > /data/photo
+  echo transient > /tmp/photo
+' &&
+docker run --rm -v "$vol:/data:ro" alpine:3.21 sh -c '
+  cat /data/photo
+  test -f /tmp/photo || echo missing
+' &&
+docker volume rm "$vol"
+```
+
+## Qué comprobar
+
+Espera `saved` y `missing`. Verifica la ruta real de subida y copia los archivos existentes antes de cambiar el montaje.
+
+[Guía de OpenShip](/docs/guides/persistent-storage)
+
+Referencia · [Docker · Volumes](https://docs.docker.com/engine/storage/volumes/)

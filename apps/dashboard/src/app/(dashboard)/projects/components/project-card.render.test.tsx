@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { I18nProvider } from "@/components/i18n-provider";
 import { ModalProvider } from "@/context/ModalContext";
 import type { Project } from "@/constants/mock";
+import { encodeProjectSlug } from "@/utils/repoSlug";
 import ProjectCard from "./ProjectCard";
 import ProjectGridCard from "./ProjectGridCard";
 
@@ -40,6 +41,14 @@ function render(p: Project & { primaryDomain?: string | null }) {
   );
 }
 
+function renderGrid(p: Project) {
+  return renderToStaticMarkup(
+    <I18nProvider>
+      <ProjectGridCard project={p} />
+    </I18nProvider>,
+  );
+}
+
 /** Strip tags so assertions read against what the user actually sees. */
 function text(html: string) {
   return html
@@ -50,6 +59,18 @@ function text(html: string) {
     .replace(/\s+/g, " ")
     .trim();
 }
+
+it.each([
+  ["docker-compose", "services"],
+  ["unknown", "app"],
+])("uses the same neutral %s artwork in grid and list", (framework, kind) => {
+  const row = project({ framework });
+  for (const html of [render(row), renderGrid(row)]) {
+    expect(html).toContain(`data-illustration="project-${kind}"`);
+    expect(html).not.toContain("--project-hue");
+    expect(html).not.toContain("project-icon-tile");
+  }
+});
 
 describe("ProjectCard — hostname", () => {
   it("prints no hostname for a project with no persisted route", () => {
@@ -123,11 +144,33 @@ describe("ProjectCard — status pill", () => {
 });
 
 
+describe("Project destination branding", () => {
+  it.each([
+    ["aws", undefined, "AWS managed", "aws"],
+    ["cloudflare", undefined, "Cloudflare Workers", "cloudflare"],
+    ["server", "azure", "Production", "azure"],
+    ["server", "oblien", "Production", "oblien"],
+    ["server", "aws", "Production", "aws"],
+  ] as const)("shows the %s destination with the matching logo (%s) in both views", (deployTarget, serverProvider, label, logo) => {
+    const p = project({ deployTarget, serverProvider, serverName: "Production", iconUrl: "/custom.svg" });
+    for (const html of [render(p), renderGrid(p)]) {
+      expect(html).toContain('src="/custom.svg"');
+      expect(html).toContain(`src="/provider-logos/${logo}.svg"`);
+      expect(text(html)).toContain(label);
+      if (deployTarget === "server") expect(text(html)).not.toContain("AWS managed");
+    }
+  });
+
+  it("keeps an ordinary server's name without guessing a provider", () => {
+    const html = render(project({ deployTarget: "server", serverName: "AWS staging" }));
+    expect(text(html)).toContain("AWS staging");
+    expect(html).not.toContain("/provider-logos/aws.svg");
+  });
+});
+
 describe("ProjectGridCard — management shortcuts", () => {
   function grid(over: Partial<Project>) {
-    return renderToStaticMarkup(
-      <I18nProvider><ProjectGridCard project={project(over)} /></I18nProvider>,
-    );
+    return renderGrid(project(over));
   }
 
   it("links to project services, deployments and logs with persisted counts", () => {
@@ -144,14 +187,33 @@ describe("ProjectGridCard — management shortcuts", () => {
   });
 
   it.each([undefined, 0, -1, NaN])("hides the services shortcut when count is %s", (serviceCount) => {
-    const html = grid({ serviceCount });
+    const html = grid({ activeDeploymentId: "d1", serviceCount });
     expect(html).not.toContain('aria-label="Convex: Services"');
     expect(text(html)).toContain("Deployments Logs");
   });
 
-  it("opens topology for a draft with known services", () => {
-    const html = grid({ serviceCount: 2 });
+  it("opens topology and the saved wizard for a draft with known services", () => {
+    const html = grid({ serviceCount: 2, deployTarget: "aws", gitOwner: "dev", gitRepo: "app", gitBranch: "feature" });
     expect(html).toContain('href="/projects/p1/topology"');
     expect(text(html)).toContain("Services 2");
+    expect(text(html)).toContain("feature");
+    expect(text(html)).toContain("Review & deploy");
+    expect(html).toContain(`href="/deploy/${encodeProjectSlug("p1")}"`);
+    expect(html).not.toContain('href="/projects/p1/logs"');
+    expect(html).not.toContain('href="/projects/p1/deployments"');
+  });
+
+  it("opens configuration if the draft has no source", () => {
+    const html = grid({});
+    expect(text(html)).toContain("Connect a source");
+    expect(html).toContain(`href="/deploy/${encodeProjectSlug("p1")}?projectId=p1&amp;mode=config"`);
+  });
+
+  it("keeps attention actionable, including when the project has an active version", () => {
+    const html = grid({ activeDeploymentId: "d1", activeVersion: 11, routingUnsynced: true });
+    expect(text(html)).toContain("Action Required");
+    expect(html).toContain('href="/projects/p1/domains"');
+    expect(text(html)).toContain("Deployments v11");
+    expect(text(html)).not.toContain("Live");
   });
 });

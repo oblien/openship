@@ -14,7 +14,8 @@ vi.mock("@repo/platform/engine/modules/managed-mail/service", () => ({
   customerEngine: state.account,
   requireMailEntitlement: state.plan,
 }));
-vi.mock("@repo/platform/engine/modules/managed-mail/engine-client", () => ({
+vi.mock("@repo/platform/engine/modules/managed-mail/engine-client", async original => ({
+  ...await original<object>(),
   engineRequest: state.engine,
 }));
 vi.mock("@repo/platform/engine/lib/provision-lock", () => ({

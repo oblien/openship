@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef } from "react";
 import type { MailChangeSelection, MailPlanChangeQuote, MailPlanAllowance, PaidMailPlan } from "@repo/contracts";
-import { useI18n } from "@/components/i18n-provider";
+import { interpolate, useI18n } from "@/components/i18n-provider";
 import { Button } from "@/components/ui/button";
 import { useScopedResource } from "@/hooks/use-scoped-resource";
 import { managedMailApi } from "@/lib/api/managed-mail";
@@ -116,6 +116,7 @@ function MailAllowanceChanges({ allowances }: Pick<MailPlanChangeQuote, "allowan
   const labels: Record<keyof MailPlanAllowance, string> = {
     domains: c.domainsLabel,
     recipients: c.recipientsLabel,
+    recipientsPerMinute: c.planRate,
     storageGB: c.storageLabel,
     mailboxes: c.mailboxesLabel,
   };
@@ -137,8 +138,9 @@ function MailAllowanceChanges({ allowances }: Pick<MailPlanChangeQuote, "allowan
           const before = allowances.current[key],
             after = allowances.next[key];
           if (after === undefined || before === after) return null;
-          const format = (value: number) =>
-            value.toLocaleString(locale) + (key === "storageGB" ? " GB" : "");
+          const format = (value: number) => key === "recipientsPerMinute"
+            ? interpolate(c.minuteRate, { amount: value.toLocaleString(locale) })
+            : value.toLocaleString(locale) + (key === "storageGB" ? " GB" : "");
           return (
             <tr key={key}>
               <th scope="row" className="py-1 text-start font-normal text-muted-foreground">

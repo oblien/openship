@@ -36,6 +36,21 @@ export function affectsScope(path: string, scope: string): boolean {
     path === ".github/actions/release-resume/action.yml"
   )
     return false;
+  // These files only orchestrate CI or inspect GitHub checks. They are not
+  // inputs to the real-host scaling tests. The job signature and all app,
+  // fixture, dependency and runner inputs must still match on a resumed tag.
+  if (
+    ["application", "storage", "databases"].includes(scope) &&
+    [
+      ".github/workflows/ci.yml",
+      ".github/workflows/api-tests.yml",
+      "scripts/verify-vps-cli-update.mjs",
+      "scripts/docker-images-ready.ts",
+      "scripts/buildkit-release.test.ts",
+      "scripts/update-geoip.test.ts",
+    ].includes(path)
+  )
+    return false;
   // Native/API archives can contain source and fixture files. Builds retain the
   // full tree as input; only the installed SDK excludes the API's test tree.
   if (scope === "sdk" && path.startsWith("apps/api/test/")) return false;

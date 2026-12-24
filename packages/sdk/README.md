@@ -33,17 +33,18 @@ const ship = await createShip({
 
 try {
   const mapped = await ship.operator!.ensureIdentity({
-    issuer: "my-product", subject: "customer-123", email: "customer@example.com",
+    issuer: "my-product", subject: "host-operator", email: "operator@example.test",
+    instanceAdmin: true,
   });
   const assertion = randomUUID();
   sessions.set(assertion, { user: mapped.user, sessionId: assertion });
   await ship.start();
-  const customer = await ship.scope({ identity: assertion, organizationId: mapped.personalOrganizationId });
-  const submitted = await customer.deploy({
+  const operatorScope = await ship.scope({ identity: assertion, organizationId: mapped.personalOrganizationId });
+  const submitted = await operatorScope.deploy({
     name: "generated-app",
     source: { type: "files", files: { "index.html": "<h1>Hello</h1>" } },
   });
-  const outcome = await customer.deployment(submitted.deployment_id).wait({ timeoutMs: 60_000 });
+  const outcome = await operatorScope.deployment(submitted.deployment_id).wait({ timeoutMs: 60_000 });
   console.log(outcome.status);
 } finally {
   await ship.close({ mode: "drain" });
@@ -51,6 +52,11 @@ try {
 ```
 
 Set a persistent UTF-8 encryption secret of 32–4096 bytes. A database is bound to its `instanceId` and key fingerprint; reopening it with a different identity/key fails. Native storage never defaults to the user's existing CLI database. Runtime files are kept under `stateDirectory/instanceId`; PGlite uses the separately specified `dataDir`. PGlite supports `memory://` for ephemeral installations. PostgreSQL uses `{ driver: "postgres", url, migrations: "verify" | "apply" }` and defaults to verifying migrations.
+
+Bare builds run directly on the host. Use a trusted operator account with
+`instanceAdmin: true` when creating its identity and explicitly enable
+`policy.allowHostExecution`. Existing identities keep their assigned role.
+Use isolated builds for code submitted by customers.
 
 Host execution is disabled by default. Local builds and managed local routing require `policy.allowHostExecution: true`. `routing: "none"` is available with the bare runtime. Docker, registered SSH servers, and cloud use the existing providers; provider-specific validation and release gates remain in the plan. Generated application code is a workload; a scoped context alone does not sandbox code that the host explicitly allows to run locally.
 

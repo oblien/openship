@@ -1,3 +1,4 @@
+import { useI18n, interpolate } from "@/components/i18n-provider";
 import { Icon } from "@repo/ui/icons";
 import { Button } from "./button";
 import { Input } from "./input";
@@ -29,6 +30,7 @@ export function NumberStepper({
   onChange,
   onBlur,
 }: Props) {
+  const { t } = useI18n();
   const buttonClasses = "size-8 shrink-0 rounded-lg";
   return (
     <div className="flex items-center rounded-xl bg-background p-1">
@@ -37,7 +39,7 @@ export function NumberStepper({
         variant="ghost"
         size="icon"
         className={buttonClasses}
-        aria-label={`Decrease ${label.toLowerCase()}`}
+        aria-label={interpolate(t.scale.decrease, { name: label.toLowerCase() })}
         disabled={disabled || stepFrom <= min}
         onClick={() => onChange(String(Math.max(min, Math.min(max, Math.ceil(stepFrom) - step))))}
       >
@@ -63,7 +65,7 @@ export function NumberStepper({
         variant="ghost"
         size="icon"
         className={buttonClasses}
-        aria-label={`Increase ${label.toLowerCase()}`}
+        aria-label={interpolate(t.scale.increase, { name: label.toLowerCase() })}
         disabled={disabled || stepFrom >= max}
         onClick={() => onChange(String(Math.min(max, Math.max(min, Math.floor(stepFrom) + step))))}
       >

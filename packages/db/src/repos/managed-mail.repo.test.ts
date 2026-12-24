@@ -103,3 +103,16 @@ it("enforces the same organization on sender ownership and recipient reservation
   expect(await repo.senderBindings(owner)).toEqual([]);
   expect(await repo.submission(owner, message.requestId)).toBeUndefined();
 });
+
+it("cannot retain a recovery copy after settling a reservation or attaching a receipt", async () => {
+  const repo = repos.managedMail;
+  const org = "replay-workspace";
+  await connection.db.insert(schema.organization).values({ id: org, name: org });
+  const message = { organizationId: org, requestId: "encrypted", payloadHash: "hash", recipients: 1, replayEncrypted: "sealed", replayExpiresAt: new Date(Date.now() + 60000) };
+  await repo.reserveSubmission(message);
+  for (const patch of [{ status: "released" }, { status: "accepted" }, { receiptId: "receipt" }] as const)
+    await expect(repo.updateSubmission(org, "encrypted", patch)).rejects.toThrow();
+  expect(await repo.submission(org, "encrypted")).toMatchObject({ ...message, status: "pending", receiptId: null });
+  await repo.updateSubmission(org, "encrypted", { status: "accepted", receiptId: "receipt", replayEncrypted: null, replayExpiresAt: null });
+  expect(await repo.submission(org, "encrypted")).toMatchObject({ status: "accepted", receiptId: "receipt", replayEncrypted: null, replayExpiresAt: null });
+});

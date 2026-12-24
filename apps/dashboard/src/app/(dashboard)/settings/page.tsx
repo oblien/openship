@@ -65,17 +65,12 @@ import {
   useSettingsTabs,
 } from "./_components/SettingsSidebar";
 import { PageContainer } from "@/components/ui/PageContainer";
+import SettingsSkeleton from "./loading";
 import { HelpMenu } from "@/components/HelpMenu";
 
 export default function SettingsPage() {
   return (
-    <Suspense
-      fallback={
-        <PageContainer>
-          <UiIcon name="spinner" className="size-6 animate-spin text-muted-foreground" />
-        </PageContainer>
-      }
-    >
+    <Suspense fallback={<SettingsSkeleton />}>
       <SettingsPageInner />
     </Suspense>
   );

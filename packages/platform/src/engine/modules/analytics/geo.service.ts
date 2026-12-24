@@ -94,7 +94,8 @@ export interface ProjectGeoResult {
    * to opt into there.
    */
   pathsEnabled: boolean;
-  source: "self-hosted" | "cloud" | "none";
+  visits?: number;
+  source: "self-hosted" | "cloud" | "cloudflare" | "none";
 }
 
 const EMPTY: ProjectGeoResult = {
@@ -313,6 +314,14 @@ export async function getProjectGeo(
   const sources = await resolveProjectTrafficSources(projectId, { domain });
   if (sources.length === 0) return EMPTY;
 
+  const source = sources[0];
+  if (source.kind === "cloudfront" || source.kind === "worker") {
+    if (!source.alias) return EMPTY;
+    const { hostedGeo } = await import("./hosted-traffic");
+    const pathsEnabled = project.collectPaths === true;
+    const data = await hostedGeo(ctx.organizationId, project.id, source, fromMs, toMs, pathsEnabled);
+    return data ? { ...EMPTY, ...data, approximate: true, source: "cloudflare", pathsEnabled } : EMPTY;
+  }
   const selfHosted = sources.filter(
     (s): s is Extract<ProjectTrafficSource, { kind: "self-hosted" }> => s.kind === "self-hosted",
   );

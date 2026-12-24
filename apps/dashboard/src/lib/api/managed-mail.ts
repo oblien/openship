@@ -1,8 +1,11 @@
+import type { CheckoutReturnMode } from "@repo/core";
 import { mailSendingPath } from "@repo/contracts/managed-mail";
 import type {
   BillingPlanChange,
   MailPlanChangeQuote,
   MailChangeSelection,
+  MailboxSmtpPasswords,
+  MailboxSmtpSettings,
   ManagedMailSummary,
   InboxDnsRequest,
   ManagedMailReceipt,
@@ -13,6 +16,7 @@ import type {
   PaidMailPlan,
   SendingDomainStatus,
   SendingIdentityKind,
+  MailQueueSnapshot,
   SendingUsageSnapshot,
 } from "@repo/contracts";
 import type { DnsPlanResult, DnsProvisionResult } from "./dns";
@@ -24,6 +28,17 @@ const changePath = (target: string) =>
   "mail/managed/plans/" + encodeURIComponent(target) + "/change";
 
 const inboxDomainPath = (id: string) => "mail/managed/services/" + encodeURIComponent(id) + "/inbox-domain";
+
+const mailboxPasswordsPath = (serverId: string, email: string) =>
+  `mail/managed/services/${encodeURIComponent(serverId)}/mailboxes/${encodeURIComponent(email)}/smtp-passwords`;
+
+export const mailboxSmtpApi = {
+  list: (serverId: string, email: string) => api.get<MailboxSmtpPasswords>(mailboxPasswordsPath(serverId, email)),
+  generate: (serverId: string, email: string, label: string) =>
+    api.post<{ settings: MailboxSmtpSettings; secret: string }>(mailboxPasswordsPath(serverId, email), { label }),
+  revoke: (serverId: string, email: string, id: string) =>
+    api.delete(mailboxPasswordsPath(serverId, email) + "/" + encodeURIComponent(id)),
+};
 
 export function createManagedMailApi(serviceId?: string) {
   const scoped = (path: string) => mailSendingPath(path, serviceId);
@@ -41,8 +56,8 @@ export function createManagedMailApi(serviceId?: string) {
     checkout: (
       plan: PaidMailPlan,
       product: MailProduct = "mailboxes",
-      dedicated?: { storageGB: number; purchaseId: string; expectedMonthlyCents: number },
-    ) => api.post<{ url: string }>("mail/managed/checkout", { plan, product, ...dedicated }),
+      options?: { storageGB: number; purchaseId: string; expectedMonthlyCents: number } | { returnMode: CheckoutReturnMode },
+    ) => api.post<{ url: string }>("mail/managed/checkout", { plan, product, ...options }),
     portal: () => api.post<{ url: string }>("mail/managed/portal"),
     cancelCheckout: () => api.post("mail/managed/checkout/cancel"),
     domains: () =>
@@ -58,10 +73,10 @@ export function createManagedMailApi(serviceId?: string) {
         "mail/managed/services/" + encodeURIComponent(id) + "/webmail-app"),
     configureInboxDomain: (id: string, domain: string, draft?: true, senderId?: string) =>
       api.put<{ domain: string }>(inboxDomainPath(id), { domain, ...(draft && { draft }), ...(senderId && { senderId }) }),
-    inboxDnsPlan: (id: string, input: InboxDnsRequest) =>
-      api.post<{ data: DnsPlanResult }>(inboxDomainPath(id) + "/dns/plan", input),
-    inboxDnsApply: (id: string, input: InboxDnsRequest) =>
-      api.post<{ data: DnsProvisionResult }>(inboxDomainPath(id) + "/dns/apply", input),
+    inboxDnsPlan: (id: string, input: InboxDnsRequest, credentialId: string) =>
+      api.post<{ data: DnsPlanResult }>(inboxDomainPath(id) + "/dns/plan", input, { params: { credentialId } }),
+    inboxDnsApply: (id: string, input: InboxDnsRequest, planId: string) =>
+      api.post<{ data: DnsProvisionResult }>(inboxDomainPath(id) + "/dns/apply", { ...input, planId }),
     order: (id: string, action: "resume" | "portal") =>
       api.post<{ url: string }>("mail/managed/services/" + encodeURIComponent(id) + "/" + action),
     cancelOrder: (id: string) =>
@@ -76,8 +91,10 @@ export function createManagedMailApi(serviceId?: string) {
     domain: (domain: string) => api.post<SendingDomainStatus>(scoped("mail/sending/domains"), { domain }),
     sender: (id: string) =>
       api.get<SendingDomainStatus>(scoped(senderPath(id))),
-    senderDnsPlan: (id: string) => api.post<{ data: DnsPlanResult }>(scoped(senderPath(id) + "/dns/plan")),
-    senderDnsApply: (id: string) => api.post<{ data: DnsProvisionResult }>(scoped(senderPath(id) + "/dns/apply")),
+    senderDnsPlan: (id: string, credentialId: string) =>
+      api.post<{ data: DnsPlanResult }>(scoped(senderPath(id) + "/dns/plan"), undefined, { params: { credentialId } }),
+    senderDnsApply: (id: string, planId: string) =>
+      api.post<{ data: DnsProvisionResult }>(scoped(senderPath(id) + "/dns/apply"), { planId }),
     verify: (id: string) =>
       api.post<SendingDomainStatus>(scoped(senderPath(id) + "/verify")),
     testEmail: (id: string, input: ManagedTestEmailRequest) =>
@@ -112,8 +129,22 @@ export function createManagedMailApi(serviceId?: string) {
       api.post<{ url: string }>(scoped("mail/sending/recipient-packs"), { thousands, purchaseId }),
     recipientPack: (id: string) =>
       api.get<{ state: string; granted: number; month: string | null }>(scoped("mail/sending/recipient-packs/" + encodeURIComponent(id))),
+    queue: () => api.get<{ queue: MailQueueSnapshot | null }>(scoped("mail/sending/queue")),
     usage: () =>
-      api.get<{ usedPeriod: number; reservedPeriod: number; policy: { period: number }; recipientPacks?: MailPricing["recipientPacks"] }>(
+      api.get<{
+        usedPeriod: number;
+        reservedPeriod: number;
+        used24h: number;
+        reserved24h: number;
+        policy: {
+          period: number;
+          daily: number;
+          burst: number;
+          recipientsPerMinute?: number;
+          marketing?: { maxPerSecond: number; paused: boolean; reservedPercent: number; queueSeconds?: number };
+        };
+        recipientPacks?: MailPricing["recipientPacks"];
+      }>(
         scoped("mail/sending/usage"),
       ),
     identityUsage: (kind: SendingIdentityKind) =>

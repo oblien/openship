@@ -1,10 +1,10 @@
 "use client";
 
-import { Icon as UiIcon } from "@repo/ui/icons";
-import { useId, useState, type ReactNode } from "react";
+import { SkeletonBlock, SkeletonRegion } from "@/components/ui/Skeleton";
+import type { ReactNode } from "react";
 import { interpolate, useI18n } from "@/components/i18n-provider";
 import { formatBillingNumber } from "@/lib/billing-usage";
-import { DismissiblePopover } from "@/components/ui/Popover";
+import { HintPopover } from "@/components/ui/HintPopover";
 
 export function ResourceLabel({
   label,
@@ -13,48 +13,8 @@ export function ResourceLabel({
   label: string;
   hint?: ReactNode;
 }) {
-  const [mode, setMode] = useState<"hover" | "pinned" | null>(null);
-  const id = useId();
   if (!hint) return <p className="text-xs font-medium text-muted-foreground">{label}</p>;
-  return (
-    <DismissiblePopover
-      open={mode !== null}
-      onOpenChange={() => setMode(null)}
-      className="relative w-fit"
-    >
-      <div
-        onPointerEnter={(event) => {
-          if (event.pointerType === "mouse") setMode((current) => current ?? "hover");
-        }}
-        onPointerLeave={(event) => {
-          if (event.pointerType === "mouse")
-            setMode((current) => (current === "hover" ? null : current));
-        }}
-      >
-        <button
-          type="button"
-          aria-expanded={mode !== null}
-          aria-describedby={mode ? id : undefined}
-          onClick={() => setMode((current) => (current === "pinned" ? null : "pinned"))}
-          className="-my-1 flex items-center gap-1 rounded py-1 text-start text-xs font-medium text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-        >
-          {label}
-          <UiIcon name="help-circle" className="size-3.5 shrink-0" aria-hidden="true" />
-        </button>
-        {mode && (
-          <div className="absolute start-0 top-full z-30 w-max max-w-[min(14rem,75vw)] pt-1.5">
-            <div
-              id={id}
-              role="tooltip"
-              className="rounded-xl border border-border/50 bg-popover px-3 py-2 text-start text-xs font-normal leading-relaxed text-popover-foreground shadow-lg"
-            >
-              {hint}
-            </div>
-          </div>
-        )}
-      </div>
-    </DismissiblePopover>
-  );
+  return <HintPopover label={label}>{hint}</HintPopover>;
 }
 
 /** Unknown limits stay empty; only a finite, positive allowance has progress. */
@@ -173,7 +133,10 @@ export function ResourceMeter({
       <div className="min-w-0 flex-1">
         <ResourceLabel label={label} hint={hint} />
         {loading ? (
-          <div className="mt-2 h-6 w-24 max-w-full animate-pulse rounded bg-muted" />
+          <SkeletonRegion label={t.billing.usage.breakdown.loading} className="mt-2 space-y-1.5">
+            <SkeletonBlock className="h-6 w-24 max-w-full" />
+            {note && <SkeletonBlock className="h-3 w-28 max-w-full" />}
+          </SkeletonRegion>
         ) : (
           <p
             className="mt-1 flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 tabular-nums"
@@ -191,9 +154,9 @@ export function ResourceMeter({
             )}
           </p>
         )}
-        {note && (
+        {!loading && note && (
           <p className="mt-0.5 text-xs text-muted-foreground">
-            {loading ? t.billing.usage.breakdown.loading : note}
+            {note}
           </p>
         )}
       </div>

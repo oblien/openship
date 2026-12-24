@@ -28,7 +28,7 @@ export function createRemoteDomainOperations(http: HttpClient): DomainOperations
       verify: { method: "POST", path: id => `${domain(id)}/verify`, inputLocation: "query", resultStatuses: [422] },
       records: { method: "GET", path: id => `${domain(id)}/records`, envelope: "data" },
       dnsPlan: { method: "GET", path: id => `${domain(id)}/dns/plan`, envelope: "data" },
-      dnsApply: { method: "POST", path: id => `${domain(id)}/dns/apply`, inputLocation: "query", envelope: "data" },
+      dnsApply: { method: "POST", path: (id) => `${domain(id)}/dns/apply`, envelope: "data" },
       dnsChallenge: { method: "GET", path: id => `${domain(id)}/dns/challenge`, envelope: "data" },
       startDnsChallenge: { method: "POST", path: id => `${domain(id)}/dns/challenge`, envelope: "data" },
       checkDnsChallenge: { method: "POST", path: id => `${domain(id)}/dns/challenge/check`, envelope: "data" },

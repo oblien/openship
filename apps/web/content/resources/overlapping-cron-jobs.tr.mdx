@@ -1,0 +1,41 @@
+---
+title: "Beş dakikada bir çalışan görev yedi dakika sürerse"
+description: "PostgreSQL ile çakışan görevleri önleyin."
+date: "2026-12-16"
+category: "Engineering"
+imageAlt: "Beş dakikada bir sipariş toplamlarını yenileyen görev"
+author: "OpenShip Team"
+---
+
+Bir istatistik güncellemesi atlanabilir. Her fatura ayrı işleniyorsa kuyruk kullanın.
+
+## Deneyin
+
+Aynı veritabanında iki oturum açın. A işlemi açıkken B’yi deneyin.
+
+```sql
+-- A
+BEGIN;
+SELECT pg_try_advisory_xact_lock(8241, 1);
+
+-- B
+BEGIN;
+SELECT pg_try_advisory_xact_lock(8241, 1);
+ROLLBACK;
+
+-- A
+COMMIT;
+
+-- B
+BEGIN;
+SELECT pg_try_advisory_xact_lock(8241, 1);
+COMMIT;
+```
+
+## Neyi kontrol etmeli?
+
+B false döndürür. İki işlemi bitirip tekrar deneyin. Güncellemeyi kilidi alan bağlantıda çalıştırın.
+
+[OpenShip rehberi](/docs/guides/jobs)
+
+Kaynak · [PostgreSQL · Advisory locks](https://www.postgresql.org/docs/current/explicit-locking.html#ADVISORY-LOCKS)

@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { ExecutionContext } from "@repo/platform";
 
 const { cloudClient, runCloudPreflight, preflightFn } = vi.hoisted(() => ({
   cloudClient: vi.fn(),
@@ -40,6 +41,7 @@ vi.mock("@repo/platform/engine/lib/dns-resolver", () => ({
   lookupAddresses: vi.fn().mockResolvedValue([]),
 }));
 
+import { resolveRecords } from "@repo/platform/engine/lib/dns-resolver";
 import { runPreflightChecks } from "@repo/platform/engine/modules/deployments/preflight";
 import { isCloudConnectedForOrg } from "@repo/platform/engine/lib/cloud/session";
 
@@ -64,6 +66,42 @@ describe("runPreflightChecks", () => {
     runCloudPreflight.mockImplementation(async (_userId: string, input: { slug?: string }) =>
       preflightFn(input),
     );
+  });
+
+  describe("Cloud custom domain DNS", () => {
+    const snapshot = {
+      deployTarget: "cloud", organizationId: "org-1", hasServer: true, port: 3000,
+    } as Parameters<typeof runPreflightChecks>[0];
+    const ctx = { userId: "user-1", organizationId: "org-1" } as ExecutionContext;
+    const customDomain = "app.example.com";
+
+    it.each([{ answers: [] }, { answers: ["old.example.org."] }])("recommends the Oblien edge for CNAME answers $answers", async ({ answers }) => {
+      vi.mocked(resolveRecords).mockResolvedValueOnce(answers);
+      const result = await runPreflightChecks(snapshot, { ctx, customDomain });
+      expect(result.checks.find(check => check.id === "domain")).toMatchObject({
+        status: "warn", message: expect.stringContaining("edge.oblien.com"),
+      });
+    });
+
+    it("accepts a fully qualified Oblien CNAME on a Compose service", async () => {
+      vi.mocked(resolveRecords).mockResolvedValueOnce(["Edge.Oblien.Com."]);
+      const result = await runPreflightChecks(snapshot, {
+        ctx, multiService: true, composeServices: [{
+          name: "web", image: "nginx", enabled: true, exposed: true, exposedPort: "80",
+          domainType: "custom", customDomain, dependsOn: [], ports: [], volumes: [], environment: {},
+        }],
+      });
+      expect(result.checks.find(check => check.id === "service-domain-web")?.status).toBe("pass");
+    });
+
+    it("uses the provider's DNS instructions before the public CNAME fallback", async () => {
+      vi.mocked(resolveRecords).mockClear();
+      const message = "Add CNAME app.example.com → regional.example.org.";
+      preflightFn.mockResolvedValueOnce({ runtime: { ok: true }, customDomain: { verified: false, message } });
+      const result = await runPreflightChecks(snapshot, { ctx, customDomain });
+      expect(result.checks.find(check => check.id === "domain")).toMatchObject({ status: "warn", message });
+      expect(resolveRecords).not.toHaveBeenCalled();
+    });
   });
 
   it("checks Compose service hostname availability before starting a deployment", async () => {

@@ -1,0 +1,27 @@
+---
+title: "Por que o Redis removeu uma chave antes do TTL?"
+description: "Diferencie expiração e remoção por falta de memória."
+date: "2026-12-16"
+category: "Databases"
+imageAlt: "Redis registra 1.476 remoções e nenhuma expiração"
+author: "OpenShip Team"
+---
+
+O Redis pode liberar espaço antes do vencimento. Compare os contadores do mesmo nó após um minuto sem reinicialização.
+
+## Faça o teste
+
+Em um teste com limite de 2 MB e `allkeys-lru`, houve 1.476 remoções por memória e nenhuma expiração.
+
+```sh
+redis-cli INFO stats | grep -E '^(evicted_keys|expired_keys|keyspace_hits|keyspace_misses):'
+redis-cli INFO memory | grep -E '^(used_memory|maxmemory|maxmemory_policy):'
+```
+
+## O que verificar
+
+900 acertos e 100 falhas dão 90%. Com 98% seriam apenas 20 falhas. Separe sessões e tarefas essenciais dos dados descartáveis do cache.
+
+[Guia da OpenShip](/docs/guides/logs-monitoring)
+
+Referência · [Redis eviction policies](https://redis.io/docs/latest/develop/reference/eviction/)

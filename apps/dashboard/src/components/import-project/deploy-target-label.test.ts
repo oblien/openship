@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { baseDictionary } from "@/i18n";
 import { DeployTargetSummary } from "@/app/(dashboard)/(deployment)/deploy/[slug]/components/DeployTargetStep";
+import { DeployTargetValue } from "./DeployTargetValue";
 import { describeBuildStrategy, resolveBuildLocation } from "./deploy-target-label";
 
 vi.mock("@/components/i18n-provider", () => ({
@@ -14,6 +15,20 @@ vi.mock("@/components/i18n-provider", () => ({
 const dp = baseDictionary.importProject.deploymentProcessing;
 
 describe("build location", () => {
+  it.each([["static", "Workers Static Assets"], ["node", "Cloudflare Workers"]] as const)("shows the %s Cloudflare target separately from the builder", (kind, label) => {
+    const config = { deployTarget: "cloudflare", buildStrategy: "server", cloudflareRelease: { kind, credentialId: "account" } };
+    const html = renderToStaticMarkup(createElement(DeployTargetValue, { config }));
+    expect(html).toContain(label);
+    expect(html).toContain("cloudflare.svg");
+    expect(describeBuildStrategy(config, baseDictionary)).toBe("OpenShip · Docker");
+  });
+  it.each([["static", "S3 + CloudFront"], ["node", "AWS Lambda"], ["compose", "ECS Fargate"]] as const)("shows the recorded %s AWS target and provider logo", (kind, label) => {
+    const config = { deployTarget: "aws", buildStrategy: "local", awsRelease: { kind, credentialId: "account", region: "eu-west-1" } };
+    const html = renderToStaticMarkup(createElement(DeployTargetValue, { config }));
+    expect(html).toContain(label);
+    expect(html).toContain("aws.svg");
+    expect(describeBuildStrategy(config, baseDictionary)).toBe("AWS CodeBuild");
+  });
   it("reports a Docker server build as running on the server even when This Machine was picked", () => {
     const config = { deployTarget: "server", buildStrategy: "local", runtimeMode: "docker" };
     expect(resolveBuildLocation(config)).toBe("target");
@@ -23,6 +38,9 @@ describe("build location", () => {
 
   it("keeps a local build where the runtime really builds on this machine", () => {
     const bare = { deployTarget: "server", buildStrategy: "local", runtimeMode: "bare" };
+    const desktop = { ...bare, deployMode: "desktop" };
+    expect(resolveBuildLocation(desktop)).toBe("target");
+    expect(describeBuildStrategy(desktop, baseDictionary)).toBe(dp.strategyServer);
     expect(resolveBuildLocation(bare)).toBe("local");
     expect(describeBuildStrategy(bare, baseDictionary)).toBe(dp.strategyLocal);
     expect(
@@ -38,6 +56,7 @@ describe("build location", () => {
     const summary = (runtimeMode: "docker" | "bare") =>
       renderToStaticMarkup(
         createElement(DeployTargetSummary, {
+          deployMode: "selfhosted",
           deployTarget: "server",
           buildStrategy: "local",
           runtimeMode,
@@ -100,6 +119,7 @@ describe("build location", () => {
       for (const variant of ["inline", "preview"] as const) {
         const html = renderToStaticMarkup(
           createElement(DeployTargetSummary, {
+            deployMode: "selfhosted",
             deployTarget: "server",
             buildStrategy: "local",
             runtimeMode: "bare",
@@ -111,6 +131,9 @@ describe("build location", () => {
         expect(html).toContain(
           baseDictionary.deploy.summary.buildAndDeploy.replaceAll("&", "&amp;"),
         );
+        if (variant === "preview") {
+          expect(html.includes(`>${baseDictionary.deploy.runtime.heading}</dt>`)).toBe(props.isServices === true);
+        }
       }
     },
   );

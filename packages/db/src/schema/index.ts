@@ -14,7 +14,7 @@ export { gitInstallation } from "./github";
 export { githubInstallState, type GithubInstallStatePayload } from "./github-install-state";
 export { projectGroup, project, envVar } from "./project";
 export { deployment, deploymentRegistryCleanup, buildSession } from "./deployment";
-export { domain } from "./domain";
+export { domain, hostedDnsRecord } from "./domain";
 export { acmeAccount, domainDnsChallenge } from "./domain-dns-challenge";
 export { routeProtection } from "./route-protection";
 export { routeRule } from "./route-rule";
@@ -134,3 +134,5 @@ export * from "./assistant-agents";
 export * from "./oauth-provider";
 
 export { managedMailService, managedMailAccount, managedMailPack, managedMailSender, managedMailSubmission, managedMailHost, mailTenantAccess } from "./managed-mail";
+export * from "./compute-destination";
+export * from "./provider-billing";

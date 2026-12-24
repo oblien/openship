@@ -1,27 +1,27 @@
 import { useCopy } from "@/i18n/use-copy";
 
 import { Link } from "@/i18n/Link";
-import { ArrowRight } from "lucide-react";
+import { Icon } from "@repo/ui/icons";
 import { FeatureIllustration, type FeatureIllustrationName } from "@repo/ui/illustrations";
 
-const COMMITMENTS = [
+const SUPPORT_DETAILS = [
   {
     illustration: "resource-permissions",
-    title: "Support starts with your approval.",
+    title: "Your permission",
     description:
       "Our team reviews technical details only when you ask for help or approve a review.",
   },
   {
-    illustration: "secrets-credentials",
-    title: "Technical details only.",
+    illustration: "audit-log",
+    title: "Deployment details",
     description:
-      "Relevant deployment metadata and sanitized failure diagnostics. Your code, database contents, files, and secret values stay out of support review.",
+      "We check the deployment status, resource usage and settings related to the problem you reported.",
   },
   {
-    illustration: "audit-log",
-    title: "A commitment in writing.",
+    illustration: "secrets-credentials",
+    title: "Error reports",
     description:
-      "Our Privacy Policy and Terms set out how we handle your data, alongside your rights under applicable data protection law.",
+      "Support sees what failed in a report with sensitive values removed. Your passwords and API keys stay private.",
   },
 ] satisfies {
   illustration: FeatureIllustrationName;
@@ -36,35 +36,32 @@ export function DataPrivacy() {
     <section id="data-privacy" className="privacy-section" aria-labelledby="privacy-title">
       <div className="site-container privacy-layout">
         <div className="privacy-intro">
-          <p className="privacy-eyebrow">{copy("Our privacy commitment")}</p>
           <h2 id="privacy-title" className="privacy-title">
-            {copy("Your data.")}
-            <br />
-            <span>{copy("Your business.")}</span>
+            {copy("What can support see?")}
           </h2>
           <p className="privacy-description">
             {copy(
-              "We don’t browse your private code, databases, or files. When you need help, support stays focused on the technical issue you ask us to investigate.",
+              "If a deployment fails, you can ask us to investigate without sharing your source code, files or database contents.",
             )}
           </p>
           <div className="privacy-links">
-            <Link href="/privacy#support-access">
-              {copy("Read our privacy policy ")}
-              <ArrowRight className="size-4" aria-hidden="true" />
+            <Link href="/privacy#support-access" className="th-btn rounded-full px-6 py-3">
+              {copy("Read our privacy policy")}
+              <Icon name="arrow-right" className="size-4" aria-hidden="true" />
             </Link>
             <Link href="/terms#your-content">
-              {copy("Terms of service ")}
-              <ArrowRight className="size-4" aria-hidden="true" />
+              {copy("Terms of service")}
+              <Icon name="arrow-right" className="size-4" aria-hidden="true" />
             </Link>
           </div>
         </div>
-        <ul className="privacy-commitments" aria-label={copy("Customer privacy commitments")}>
-          {COMMITMENTS.map((commitment) => (
-            <li key={commitment.title} className="privacy-commitment">
-              <FeatureIllustration name={commitment.illustration} className="privacy-art" />
+        <ul className="privacy-commitments">
+          {SUPPORT_DETAILS.map(({ title, description, illustration }) => (
+            <li key={title} className="privacy-commitment">
+              <FeatureIllustration name={illustration} className="privacy-art" />
               <div>
-                <h3>{copy(commitment.title)}</h3>
-                <p>{copy(commitment.description)}</p>
+                <h3>{copy(title)}</h3>
+                <p>{copy(description)}</p>
               </div>
             </li>
           ))}

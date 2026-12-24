@@ -12,13 +12,14 @@
  * the reconcile in this still-running OLD process would apply the OLD template.
  *
  *   openship update            update if a newer release exists
+ *   openship update --recover  repair an interrupted Compose update offline
  *   openship update --check    report current/latest only (no install)
  *   openship update --via npm  force the package manager (npm-package installs only)
  *
  * TARBALL installs (scripts/install.sh / install.ps1, marked by
  * ~/.openship/cli-install.json) take yet another path: instead of `bun add -g`/
  * `npm i -g`, `openship update` re-downloads the verified payload tarball and
- * repoints cli/current (lib/cli-payload.ts), refreshing the Node runtime first
+ * activates the verified payload and its Node runtime together
  * so a release that raises the Node floor self-heals. This is the default
  * `curl … | sh` distribution — Node is the runtime, never the user's global Bun.
  *
@@ -34,12 +35,12 @@ import { spawnSync } from "node:child_process";
 import { resolveCliUpdatePlan, cliInstallCommand, type CliPackageManager } from "@repo/core";
 import { resolveLatestTag } from "../lib/github-releases";
 import { restart as restartService, selfInvocation } from "../lib/service";
-import { readInstallMethod, composeUpdate } from "../lib/compose";
+import { readInstallMethod, composeUpdate, recoverComposeUpdate } from "../lib/compose";
 import { err, info, isJsonMode, ok, printJson } from "../lib/output";
 import { shortSha } from "../lib/from-source";
-import { readCliInstall, writeCliInstall, type CliInstall } from "../lib/cli-install";
-import { ensureCliPayload } from "../lib/cli-payload";
-import { ensureNodeRuntime, writeLauncher } from "../lib/node-runtime";
+import { readCliInstall, type CliInstall } from "../lib/cli-install";
+import { installCliRelease, repairCliRuntime } from "../lib/cli-activation";
+import { runUpdateWorker, UPDATE_WORKER } from "../lib/update-worker";
 import { applyOnlyArgv, isReexecChild, REEXEC_ENV } from "../lib/update-reexec";
 import {
   readSourceInstall,
@@ -54,22 +55,11 @@ interface UpdateOpts {
   check?: boolean;
   via?: string;
   rebuild?: boolean;
+  recover?: boolean;
   /** Internal: skip the fetch, just run the service reconcile with THIS bundle. */
   applyOnly?: boolean;
 }
 
-/**
- * Reconcile the running install onto the currently-loaded CLI bundle: regenerate
- * the compose stack (new template + .env, recreate) or restart the process
- * service. This is the SECOND phase of an update — it runs in the freshly-fetched
- * binary (see reexecApply), so the NEW template/unit is what gets applied.
- *
- * Dispatches on the stable install-method marker ONLY (readInstallMethod) — never
- * `openship up`'s planMethod/ensureDocker, so the method can't flip bare→compose
- * and Docker is never auto-installed. A bare install has no marker (null) → the
- * else branch, which is correct. No prompts: composeUpdate → composeUp skips the
- * edge preflight, and restart doesn't prompt.
- */
 /**
  * Re-probe the container→host SSH channel after a recreate.
  *
@@ -91,18 +81,36 @@ export async function verifyHostChannelAfterUpdate(): Promise<void> {
   });
 }
 
-async function runReconcile(): Promise<boolean> {
+/** Apply with the freshly installed CLI, using the saved install method only. */
+async function runReconcile(recover = false): Promise<boolean> {
   if (readInstallMethod() === "compose") {
+    // Older CLIs already invoke this version with --apply-only. Detach here
+    // (also on a same-version retry) so the old parent cannot take us down.
+    const worker = process.env[UPDATE_WORKER] === "1";
+    if (!worker && process.platform !== "win32") {
+      if (!recover) info("The update continues if this terminal disconnects. Check progress with `openship status`.");
+      const status = await runUpdateWorker(selfInvocation(), isJsonMode(), recover);
+      process.exitCode = status;
+      if (status === 0 && !recover) await verifyHostChannelAfterUpdate();
+      return status === 0;
+    }
+    if (recover) {
+      const recovered = await recoverComposeUpdate();
+      if (isJsonMode()) printJson({ recovered, method: "compose" });
+      else ok(recovered ? "Recovered the interrupted update. Run `openship status` to check the services." : "No interrupted update found.");
+      return true;
+    }
     const { applied, refused } = await composeUpdate();
     if (isJsonMode()) printJson({ reconciled: applied, refused, method: "compose" });
     else if (applied) ok("Compose stack regenerated, images pulled, services recreated.");
     // A refusal already printed what's wrong and what to do; "retry" would contradict it.
     else if (!refused)
-      err("Bringing the compose stack up failed. Re-run `openship update`, or `openship up` to retry.");
-    if (applied) await verifyHostChannelAfterUpdate();
+      err("The update did not complete. Check `openship status` before retrying `openship update`.");
+    if (applied && !worker) await verifyHostChannelAfterUpdate();
     if (!applied) process.exitCode = 1;
     return applied;
   }
+  if (recover) throw new Error("Update recovery requires an existing Compose installation.");
   const { restarted } = restartService();
   if (isJsonMode()) printJson({ reconciled: restarted, method: "bare" });
   else if (restarted) ok("Restarted the service onto the new version.");
@@ -131,9 +139,9 @@ async function reconcileCurrentCompose(): Promise<void> {
  * spawned=false (only on a spawn failure, e.g. ENOENT) tells the caller to fall
  * back to an in-process reconcile so the box is never left un-reconciled.
  */
-function reexecApply(): { spawned: boolean; status: number | null } {
+function reexecApply(invocation?: ReturnType<typeof selfInvocation>): { spawned: boolean; status: number | null } {
   if (isReexecChild()) return { spawned: false, status: null };
-  const { runtime, args } = selfInvocation();
+  const { runtime, args } = invocation ?? selfInvocation();
   const argv = applyOnlyArgv(args, isJsonMode());
   const res = spawnSync(runtime, argv, {
     stdio: "inherit",
@@ -191,6 +199,10 @@ async function runSourceUpdate(source: SourceInstall, opts: UpdateOpts): Promise
     return;
   }
 
+  if (readInstallMethod() === "compose") {
+    await runReconcile();
+    return;
+  }
   const { restarted } = restartService();
   if (isJsonMode()) {
     printJson({ updated: true, source: true, ref: source.ref, from: current, to: sha, restarted });
@@ -205,7 +217,7 @@ const REINSTALL_HINT = "curl -fsSL https://get.openship.io | sh";
 
 /**
  * Update a tarball install: re-download the verified payload for the latest tag
- * and repoint cli/current, refreshing the Node runtime + launcher first so a
+ * and publish a complete payload + runtime pair so a
  * release that raises the Node floor self-heals. Mirrors the release path's
  * check/plan/reconcile, swapping `bun add -g`/`npm i -g` for the payload fetch —
  * the CLI never touches the user's global runtime.
@@ -236,6 +248,10 @@ async function runTarballUpdate(install: CliInstall, opts: UpdateOpts): Promise<
   }
 
   if (plan.action === "up-to-date") {
+    if (await repairCliRuntime(install, "v" + current, info)) {
+      await runReconcile();
+      return;
+    }
     ok(`Already on the latest version (v${current}).`);
     await reconcileCurrentCompose();
     return;
@@ -244,52 +260,27 @@ async function runTarballUpdate(install: CliInstall, opts: UpdateOpts): Promise<
   const tag = `v${latest}`;
   info(`Updating v${current} → v${latest} (verified payload)…`);
 
-  // Refresh Node first so the new bundle lands on a runtime that satisfies it.
-  // Best-effort: a satisfying system node is a no-op; a vendor failure (offline,
-  // or Windows where provisioning lives in install.ps1) keeps the current
-  // runtime rather than aborting an otherwise-valid CLI update.
-  let runtime = install.runtime;
+  let installed: ReturnType<typeof selfInvocation>;
   try {
-    runtime = (await ensureNodeRuntime((m) => info(m))).source;
+    installed = await installCliRelease(tag, info);
   } catch (e) {
-    observeCaughtError(e, "cli/commands/update");
-    info(`Keeping the current Node runtime (couldn't refresh it: ${(e as Error).message}).`);
-  }
-
-  try {
-    await ensureCliPayload(tag);
-    if (process.platform !== "win32") writeLauncher();
-  } catch (e) {
-    err(`Update failed: ${(e as Error).message} Reinstall: ${REINSTALL_HINT}`);
+    err(`Update failed: ${(e as Error).message}. Retry with openship update.`);
     process.exitCode = 1;
     return;
   }
-  writeCliInstall({ ...install, tag, runtime });
 
   // Re-exec the freshly-repointed binary so ITS code runs the reconcile — the
   // NEW compose template / service unit lands in this same command. Fall back to
   // an in-process reconcile only if the spawn fails (box never left un-reconciled).
-  const applyViaChild = reexecApply();
+  // Windows cannot spawn a .cmd launcher without a shell. Use the verified pair directly.
+  const applyViaChild = reexecApply(process.platform === "win32" ? installed : undefined);
   if (applyViaChild.spawned) {
     process.exitCode = applyViaChild.status ?? 1;
     return;
   }
 
-  // Same service reconcile as the release path: compose stack regen, or restart
-  // the process service onto the freshly-repointed cli/current bundle.
   if (readInstallMethod() === "compose") {
-    const { applied, refused } = await composeUpdate(latest);
-    if (isJsonMode()) {
-      printJson({ updated: true, from: current, to: latest, method: "compose", applied, refused });
-    } else if (applied) {
-      ok(`Updated to v${latest} — compose stack regenerated, images pulled, services recreated.`);
-    } else {
-      if (refused) err(`Updated the CLI to v${latest}, but the stack was left as it is — see above.`);
-      else
-        err(`Updated the CLI to v${latest}, but bringing the compose stack up failed. Re-run \`openship update\`, or \`openship up\` to retry.`);
-      process.exitCode = 1;
-    }
-    if (applied) await verifyHostChannelAfterUpdate();
+    await runReconcile();
     return;
   }
 
@@ -313,16 +304,21 @@ function detectPackageManager(override?: string): CliPackageManager {
 export const updateCommand = new Command("update")
   .description("Update the Openship CLI + bundled server to the latest release")
   .option("--check", "Only report the current + latest version; don't install")
+  .addOption(new Option("--recover", "Recover an interrupted Compose update without downloading a release").conflicts(["check", "via", "rebuild", "applyOnly"]))
   .option("--via <manager>", "Package manager to update with: bun | npm")
   .option("--rebuild", "From-source installs: rebuild even if already at the remote tip")
   // Internal, hidden: phase 2 of the update — reconcile the service onto THIS
   // (freshly-fetched) bundle. Set by reexecApply after the fetch; not for users.
   .addOption(new Option("--apply-only").hideHelp())
   .action(async (opts: UpdateOpts) => {
-    // Phase 2: the new binary re-exec'd itself to apply its own template/unit.
-    // Skip every fetch path and just reconcile.
-    if (opts.applyOnly) {
-      await runReconcile();
+    // A pre-ML-KEM launcher may have installed this bundle under Node 22.
+    // The detached worker inherits the repaired launcher. Recovery stays offline.
+    if (opts.applyOnly && process.env[UPDATE_WORKER] !== "1") {
+      const install = readCliInstall();
+      if (install) await repairCliRuntime(install, "v" + __CLI_VERSION__, info);
+    }
+    if (opts.applyOnly || opts.recover) {
+      await runReconcile(opts.recover);
       return;
     }
 
@@ -386,40 +382,11 @@ export const updateCommand = new Command("update")
       return;
     }
 
-    // Compose install → the FULL reconcile: regenerate the compose file + .env
-    // from the new CLI (carrying every operator setting forward), pull the
-    // new-version images, and recreate. Nothing needs to be run after this —
-    // `openship up` afterwards used to be the thing that broke installs, because
-    // it re-rendered .env from flags it wasn't given. Bare install → restart the
-    // process service so it picks up the new bundle.
     if (readInstallMethod() === "compose") {
-      const { applied, refused } = await composeUpdate(latest);
-      if (isJsonMode()) {
-        printJson({
-          updated: true,
-          from: current,
-          to: latest,
-          via: pm,
-          method: "compose",
-          applied,
-          refused,
-        });
-      } else if (applied) {
-        ok(`Updated to v${latest} — compose stack regenerated, images pulled, services recreated.`);
-      } else {
-        if (refused) err(`Updated the CLI to v${latest}, but the stack was left as it is — see above.`);
-        else
-          err(`Updated the CLI to v${latest}, but bringing the compose stack up failed. Re-run \`openship update\`, or \`openship up\` to retry.`);
-        process.exitCode = 1;
-      }
-      if (applied) await verifyHostChannelAfterUpdate();
+      await runReconcile();
       return;
     }
 
-    // Redeploy: restart the installed service so it picks up the new bundle.
-    // No service installed (e.g. `openship up --foreground`) → tell them to
-    // relaunch. The service manager (KeepAlive / Restart=always) handles the
-    // brief blip while the new version boots.
     const { restarted } = restartService();
 
     if (isJsonMode()) {

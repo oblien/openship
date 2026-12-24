@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { AppError } from "@repo/core";
+import { AppError, cloudProjectActivityScope } from "@repo/core";
 import type { CloudBuildActivityIdentity } from "@repo/db";
 
 export const cloudBuildActivityContext = new AsyncLocalStorage<{
@@ -25,7 +25,7 @@ export function sharesCloudBuildAdmission(
   if (
     workspaceId !== state.identity.workspaceId ||
     options.lifecycle ||
-    options.scope !== `project:${state.identity.projectId}`
+    options.scope !== cloudProjectActivityScope(state.identity.projectId)
   )
     throw new AppError(
       "Shared build admission cannot acquire exclusive server activity",

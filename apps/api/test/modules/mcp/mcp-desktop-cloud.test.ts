@@ -15,6 +15,12 @@ const h = vi.hoisted(() => ({
   >(),
   owners: new Map<string, string>(),
 }));
+// Desktop initializes the host adapter before serving MCP. Exercise the real
+// runtime resolver with that host identity, including its bare local default.
+vi.mock("@repo/platform/engine/lib/platform-config", async (original) => ({
+  ...await original<typeof import("@repo/platform/engine/lib/platform-config")>(),
+  platform: () => ({ target: "desktop", runtime: { name: "bare" } }),
+}));
 vi.mock("../../../src/app", () => ({ app: { fetch: h.dispatch } }));
 vi.mock("@repo/platform/engine/lib/cloud/transport", async (original) => ({
   ...(await original<typeof import("@repo/platform/engine/lib/cloud/transport")>()),
@@ -281,7 +287,7 @@ describe("desktop MCP Cloud workflow", () => {
     async (explicit) => {
       const client = await agent();
       const created = await client.call<{ data: { id: string } }>("post_projects", {
-        body: { name: "Local", gitProvider: "local", localPath: folder, publicEndpoints: [] },
+        body: { name: "Local", gitProvider: "upload", publicEndpoints: [] },
       });
       const result = await client.result<{ code: string; error: string }>(
         "post_projects_by_id_transfer_to_cloud",

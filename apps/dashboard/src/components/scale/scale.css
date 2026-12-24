@@ -131,7 +131,7 @@
   }
 
   .scale-toolbar[data-scope="cluster"] .scale-toolbar-actions > button,
-  .scale-toolbar[data-scope="cluster"] [aria-label="History"] button {
+  .scale-toolbar[data-scope="cluster"] .scale-toolbar-history button {
     width: 28px;
   }
 

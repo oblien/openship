@@ -7,7 +7,9 @@ export async function clientLoader({ request }: Route.ClientLoaderArgs) {
   const session = await authProxy.api.getSession({ headers: request.headers });
 
   if (!session) {
-    throw replace('/login');
+    const url = new URL(request.url);
+    const resume = url.pathname === '/settings/agents' && url.searchParams.has('client_id');
+    throw replace(resume ? '/login' + url.search : '/login');
   }
 
   return null;

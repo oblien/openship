@@ -1,0 +1,34 @@
+---
+title: "Warum der Browser 900 ms misst und die App nur 120 ms"
+description: "Eine Anfrage durch mehrere Protokolle verfolgen."
+date: "2026-12-16"
+category: "Engineering"
+imageAlt: "Ressourcenverlauf mit einer Lücke in den Beispieldaten"
+author: "OpenShip Team"
+---
+
+Der Browser misst auch Zeit vor und nach der Verarbeitung.
+
+## Ausprobieren
+
+Suchen Sie dieselbe Anfrage-ID im Proxy und in der Anwendung. Alle Werte sind in Millisekunden.
+
+```http
+X-Request-ID: r41
+Server-Timing: app;dur=120, db;dur=36
+```
+
+```text
+r41  browser   900 ms
+r41    edge    810 ms
+r41      app   120 ms
+r41        db   36 ms
+```
+
+## Worauf es ankommt
+
+Vom Proxy gemessene 810 ms enthalten 120 ms App-Zeit. Prüfen Sie die übrigen 690 ms auf Wartezeiten, Verbindungsaufbau und Übertragung. Die Datenbankzeit ist bereits enthalten.
+
+[OpenShip-Anleitung](/docs/guides/logs-monitoring)
+
+Quelle · [MDN · Server-Timing](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Server-Timing)

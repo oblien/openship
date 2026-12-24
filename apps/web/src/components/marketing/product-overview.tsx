@@ -1,5 +1,5 @@
 import { DisclosureSummary } from "@repo/ui/disclosure";
-import { ArrowRight } from "lucide-react";
+import { Icon } from "@repo/ui/icons";
 import { useCopy } from "@/i18n/use-copy";
 import { Link } from "@/i18n/Link";
 import {
@@ -7,6 +7,7 @@ import {
   PRODUCT_ADVANTAGES,
   PRODUCT_QUESTIONS,
   type ProductAdvantage,
+  type ProductQuestion,
 } from "@/lib/product";
 import { MarketingSection } from "./marketing-section";
 
@@ -22,7 +23,7 @@ export function ProductAdvantages({ items }: { items: readonly ProductAdvantage[
             <p>{copy(item.description)}</p>
             <Link href={`/features/${item.feature}`} className="marketing-text-link">
               {copy("Explore this capability")}
-              <ArrowRight size={16} aria-hidden="true" />
+              <Icon name="arrow-right" size={16} aria-hidden="true" />
             </Link>
           </article>
         );
@@ -46,7 +47,7 @@ export function ControlPlaneModes() {
             <p>{copy(mode.description)}</p>
             <Link href={mode.href} className="marketing-text-link">
               {copy("Get started")}
-              <ArrowRight size={16} aria-hidden="true" />
+              <Icon name="arrow-right" size={16} aria-hidden="true" />
             </Link>
           </article>
         ))}
@@ -55,16 +56,20 @@ export function ControlPlaneModes() {
   );
 }
 
-export function ProductQuestions() {
+export function ProductQuestions({
+  questions = PRODUCT_QUESTIONS,
+  title = "Know the platform",
+  description = "Deployment choices, performance and recovery, explained.",
+}: {
+  questions?: readonly ProductQuestion[];
+  title?: string;
+  description?: string;
+}) {
   const copy = useCopy();
   return (
-    <MarketingSection
-      id="platform-questions"
-      title="Know the platform"
-      description="Deployment choices, performance and recovery, explained."
-    >
+    <MarketingSection id="platform-questions" title={title} description={description}>
       <div className="product-questions">
-        {PRODUCT_QUESTIONS.map(({ question, answer }) => (
+        {questions.map(({ question, answer }) => (
           <details key={question}>
             <DisclosureSummary>{copy(question)}</DisclosureSummary>
             <p>{copy(answer)}</p>

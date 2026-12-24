@@ -1,0 +1,36 @@
+---
+title: "モノレポで Docker の COPY が失敗する理由"
+description: "サブディレクトリの Dockerfile から共有ファイルを使います。"
+date: "2026-12-16"
+category: "Docker"
+imageAlt: "apps/api で失敗しルートで成功した COPY"
+author: "OpenShip Team"
+---
+
+最後のパスがビルドコンテキストで、`-f` が Dockerfile を選びます。COPY の起点はコンテキストのルートです。
+
+## 試してみる
+
+新しいシェルで試します。末尾のドットで両方のフォルダーが入り、`shared-ok` と表示されます。
+
+```sh
+work=$(mktemp -d)
+cd "$work" || exit 1
+mkdir -p apps/api packages
+echo shared-ok > packages/message.txt
+cat > apps/api/Dockerfile <<'EOF'
+FROM alpine:3.21
+COPY packages/message.txt /message.txt
+CMD ["cat", "/message.txt"]
+EOF
+image=$(docker build -q -f apps/api/Dockerfile .) &&
+  docker run --rm "$image"
+```
+
+## 確認のポイント
+
+ビルドの末尾を `apps/api` に変えるとコピーが失敗します。ルートの `.dockerignore` を確認し、機密情報は除外します。
+
+[OpenShip ガイド](/docs/guides/compose-multi-service)
+
+参考 · [Docker build context](https://docs.docker.com/build/concepts/context/)

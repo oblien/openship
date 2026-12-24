@@ -28,8 +28,24 @@ export function createRemoteCredentialOperations(http: HttpClient): CredentialOp
     }),
     ...createRemoteResourceOperations(http, CredentialResourceSchemas, {
       get: { method: "GET", path, envelope: "data" },
+      workerPreview: {
+        method: "POST",
+        path: (id) => path(id) + "/worker-preview",
+        envelope: "data",
+      },
+      cloudflareInventory: {
+        method: "POST",
+        path: (id) => path(id) + "/cloudflare-inventory",
+        envelope: "data",
+      },
+      workerReview: { method: "POST", path: (id) => path(id) + "/worker-review", envelope: "data" },
+      workerStorage: {
+        method: "POST",
+        path: (id) => path(id) + "/worker-storage",
+        envelope: "data",
+      },
       update: { method: "PATCH", path, envelope: "data" },
-      remove: { method: "DELETE", path },
+      remove: { method: "DELETE", path, inputLocation: "query" },
       verify: { method: "POST", path: (id) => path(id) + "/verify", envelope: "data" },
     }),
   });

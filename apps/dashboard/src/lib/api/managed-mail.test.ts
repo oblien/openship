@@ -9,9 +9,10 @@ it("keeps each plan bound to its own sending routes across interleaved requests"
   const shared = createManagedMailApi("managed-mail-shared");
   dedicated.domains();
   shared.usage();
+  dedicated.queue();
   managedMailApi.domains();
   dedicated.keys();
-  dedicated.senderDnsApply("sender");
+  dedicated.senderDnsApply("sender", "reviewed-plan");
   dedicated.testEmail("sender", { to: "a@example.test", idempotencyKey: "test-submission-key" });
   dedicated.enableApiRelay("local-vps", "sender");
   dedicated.connect("local-vps", "sender");
@@ -19,6 +20,7 @@ it("keeps each plan bound to its own sending routes across interleaved requests"
   dedicated.revoke("pat_test");
   expect(vi.mocked(api.get).mock.calls.map(args => args[0])).toEqual([
     "mail/sending/domains?serviceId=managed-mail-business", "mail/sending/usage?serviceId=managed-mail-shared",
+    "mail/sending/queue?serviceId=managed-mail-business",
     "mail/sending/domains", "mail/sending/keys?serviceId=managed-mail-business",
   ]);
   expect(vi.mocked(api.post).mock.calls.map(args => args[0])).toEqual([

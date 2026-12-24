@@ -1,0 +1,51 @@
+---
+title: Switch DNS after a migration and verify HTTPS
+description: Test a destination before changing DNS, preserve mail records, verify both apex and www hostnames and decide when a rollback is safe.
+---
+
+Move traffic after the destination can serve the right application and your data checks pass. Importing a project leaves DNS under your control. An imported custom hostname still needs verification. Provider-owned addresses such as `*.vercel.app` and `*.up.railway.app` must be replaced.
+
+## Before the change window
+
+Record the current DNS values, TTLs, proxy settings and service targets for each affected name. Check the root domain and `www` independently. Add any API, asset or webhook hostnames to the list. Save a copy of your zone and keep mail records such as MX, SPF, DKIM and DMARC intact.
+
+If you intend to reduce the [DNS TTL](https://developers.cloudflare.com/dns/manage-dns-records/reference/ttl/), allow time for the previous TTL to expire before the move. Reducing a TTL from an hour to five minutes moments before cutover leaves some resolvers using the earlier answer.
+
+## Test the destination
+
+Open **Domains & Routes** and check that each name maps to the intended service and port. Follow the records shown for this destination. A managed Cloud route and a directly connected server can require different records.
+
+Use a temporary test hostname when possible. If you operate a direct origin that already has a valid certificate for the final name, [curl's resolve option](https://curl.se/docs/manpage.html#--resolve) lets you direct one request there while sending the intended hostname. Replace the example values below.
+
+```sh
+curl --resolve app.example.com:443:192.0.2.20 \
+  --silent --show-error --max-time 10 --output /dev/null \
+  --write-out 'status=%{http_code} address=%{remote_ip}\n' \
+  https://app.example.com/health
+```
+
+This tests that one route. It bypasses public DNS resolution for the name, so repeat the request without `--resolve` after the change. Keep certificate checks enabled. If your origin accepts traffic only through a managed proxy, test through the supported hostname instead of opening the origin.
+
+## Switch one hostname at a time
+
+1. Verify that the destination is the only environment allowed to accept new writes if the databases are separate. Keep the old host in maintenance mode while clients still have cached answers.
+2. Apply the routing records shown by OpenShip and any required ownership TXT. Replace conflicting old records for that hostname. Check for an old AAAA record that sends IPv6 clients elsewhere.
+3. Verify the hostname and wait for HTTPS in OpenShip. For external ingress, verify the certificate at the proxy terminating TLS.
+4. Compare DNS from more than one network. In the commands below, use your own domain. If you use a CDN, a public address can belong to the proxy. Check the configured origin there as well.
+
+```sh
+dig +short app.example.com A
+dig +short app.example.com AAAA
+dig +short app.example.com CNAME
+curl --silent --show-error --max-time 10 --output /dev/null \
+  --write-out 'status=%{http_code} address=%{remote_ip}\n' \
+  https://app.example.com/health
+```
+
+Confirm a version-specific response, sign-in, the expected redirect between root and `www`, and one application read. Check logs on the new host. If TLS succeeds but the app returns 502, [test the upstream](/docs/cloud/diagnose-502).
+
+## When can I switch back?
+
+If both releases use the same compatible database, restore the previous route after checking job ownership. If data was copied and the destination has accepted writes, pause writers and reconcile the differences first. Changing records cannot merge two databases.
+
+When the checks pass, mark the [migration cutover](/docs/guides/migrate-from-railway-vercel#move-domains-and-traffic) complete. Restore normal TTLs once traffic has settled and retire old resources only after verifying recovery.

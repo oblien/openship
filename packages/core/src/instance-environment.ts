@@ -1,3 +1,14 @@
+/** Validate before opening storage, including in processes that skip API boot. */
+export function requireEncryptionSecret(secret: string | undefined): string {
+  if (typeof secret !== "string" || !secret.trim() || secret.trim() === "change-me-in-production") {
+    throw new TypeError(
+      "BETTER_AUTH_SECRET is missing or set to the old example value. Generate a private secret for a new installation. Existing installations must retain their original key until encrypted data has been migrated.",
+    );
+  }
+  // Whitespace is significant for keys already used to encrypt data.
+  return secret;
+}
+
 /** Portable integration configuration, never process authority, database
  * addresses, host paths, Cloud reseller credentials, or encryption keys. */
 export const INSTANCE_ENVIRONMENT_KEYS = [

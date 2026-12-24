@@ -351,3 +351,11 @@ describe("guards", () => {
     expect(r.reason).toMatch(/no active deployment/i);
   });
 });
+
+it("keeps AWS managed releases out of host container monitoring", async () => {
+  h.deployment!.meta = { deployTarget: "aws" };
+  const result = await collectProjectUsage(ctx, "p1");
+  expect(result.supported).toBe(false);
+  expect(h.listCalls).toBe(0);
+  expect(h.getUsage).not.toHaveBeenCalled();
+});

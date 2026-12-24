@@ -9,6 +9,7 @@ import { parse as parseYaml } from "yaml";
 import {
   commandToArgv,
   readComposeBuildOptions,
+  composeDependencyNames,
   composeMountIssues,
   composeMountToSpec,
   composePortToSpec,
@@ -23,14 +24,15 @@ import {
   resolveComposeValue,
   resolveBareEnvironmentKey,
   createComposeInterpolationDiagnostics,
+  readComposeDependsOnConditions,
   readComposeGpuConfig,
+  readComposeHealthcheckConfig,
   readComposeShmConfig,
   readComposeReplicas, readComposeExposedPorts,
   normalizeProjectRootDirectory,
 } from "@repo/core";
 import type {
   ComposeAdvanced,
-  ComposeHealthcheck,
   ComposeNamespaceField,
   ComposeMissingVariable,
   ComposeEnvironmentMeta,
@@ -308,7 +310,9 @@ export function parseComposeFile(
       ...(build.args && { buildArgs: build.args }),
       ports: parsePorts(svc.ports, interpolationEnv),
       ...(exposePorts.length > 0 && { expose: exposePorts }),
-      dependsOn: parseDependsOn(svc.depends_on),
+      dependsOn: composeDependencyNames(svc.depends_on, (name) =>
+        interpolateComposeString(name, interpolationEnv),
+      ),
       environment: environmentValues,
       ...(Object.keys(environment.templates).length > 0 && {
         environmentTemplates: environment.templates,
@@ -466,12 +470,6 @@ function parsePorts(ports: unknown, env: Record<string, string>): string[] {
     }
     return String(p);
   });
-}
-
-function parseDependsOn(deps: unknown): string[] {
-  if (Array.isArray(deps)) return deps.filter((d): d is string => typeof d === "string");
-  if (deps && typeof deps === "object") return Object.keys(deps);
-  return [];
 }
 
 function parseEnvironment(
@@ -649,29 +647,23 @@ function parseAdvanced(
   const advanced: ComposeAdvanced = {};
 
   if (Object.hasOwn(svc, "depends_on")) {
-    const conditions: NonNullable<ComposeAdvanced["dependsOnConditions"]> = {};
-    const dependencies = svc.depends_on;
-    if (dependencies && typeof dependencies === "object" && !Array.isArray(dependencies)) {
-      for (const [name, raw] of Object.entries(dependencies)) {
-        const settings = raw && typeof raw === "object" ? raw as Record<string, unknown> : {};
-        const condition = settings.condition ?? "service_started";
-        if (condition === "service_started" || condition === "service_healthy" || condition === "service_completed_successfully") {
-          if (condition !== "service_started") conditions[name] = condition;
-        } else {
-          unsupported.push({ service: serviceName, field: "depends_on", blocking: true,
-            reason: "A dependency has an unsupported startup condition." });
-        }
-        if (settings.required === false || settings.restart === true) {
-          unsupported.push({ service: serviceName, field: "depends_on",
-            reason: "Optional dependencies and automatic dependency restarts are not modeled; dependencies remain required startup dependencies." });
-        }
-      }
-    }
-    if (Object.keys(conditions).length) advanced.dependsOnConditions = conditions;
+    const dependsOn = readComposeDependsOnConditions(svc.depends_on);
+    Object.assign(advanced, dependsOn.config);
+    unsupported.push(...dependsOn.issues.map((issue) => ({ service: serviceName, ...issue })));
   }
 
-  const healthcheck = parseHealthcheck(svc.healthcheck, env);
-  if (healthcheck) advanced.healthcheck = healthcheck;
+  const interpolates = (input: unknown) =>
+    (Array.isArray(input) ? input : [input]).some(
+      part => typeof part === "string" && hasComposeInterpolation(part.replaceAll("$$", "")),
+    );
+  if (interpolates(svc.entrypoint)) advanced.interpolatedTaskFields = ["entrypoint"];
+  if (interpolates((svc.healthcheck as { test?: unknown } | undefined)?.test))
+    (advanced.interpolatedTaskFields ??= []).push("healthcheck");
+
+  const healthcheck = readComposeHealthcheckConfig(svc.healthcheck, (value) =>
+    interpolateComposeString(value, env),
+  );
+  Object.assign(advanced, healthcheck.config);
 
   const resources = parseServiceResources(svc, env);
   if (resources) advanced.resources = resources;
@@ -1207,64 +1199,6 @@ function parseServiceResources(
     ...(cpuCores !== undefined && { cpuCores }),
     ...(memoryMb !== undefined && { memoryMb }),
   };
-}
-
-/**
- * Normalize a compose `healthcheck` block. The `test` field is reduced to the
- * form the runtime re-wraps: a shell string (compose `test: "…"` or the
- * `CMD-SHELL` array form) or an argv array (the `CMD` array form). `["NONE"]`
- * and `disable: true` both collapse to `disable`. Durations are kept as compose
- * strings ("30s") — the runtime converts to nanoseconds at create time.
- */
-function parseHealthcheck(
-  hc: unknown,
-  env: Record<string, string>,
-): ComposeHealthcheck | undefined {
-  if (!hc || typeof hc !== "object") return undefined;
-  const h = hc as Record<string, unknown>;
-  const result: ComposeHealthcheck = {};
-
-  if (h.disable === true) result.disable = true;
-
-  const rawTest = h.test;
-  if (typeof rawTest === "string") {
-    result.test = interpolateComposeString(rawTest, env);
-  } else if (Array.isArray(rawTest)) {
-    const parts = rawTest.map((p) => interpolateComposeString(String(p), env));
-    const head = parts[0];
-    if (head === "NONE") {
-      result.disable = true;
-    } else if (head === "CMD-SHELL") {
-      result.test = parts.slice(1).join(" ");
-    } else if (head === "CMD") {
-      result.test = parts.slice(1);
-    } else {
-      result.test = parts;
-    }
-  }
-
-  const dur = (v: unknown): string | undefined =>
-    typeof v === "string"
-      ? interpolateComposeString(v, env)
-      : typeof v === "number"
-        ? String(v)
-        : undefined;
-
-  const interval = dur(h.interval);
-  if (interval) result.interval = interval;
-  const timeout = dur(h.timeout);
-  if (timeout) result.timeout = timeout;
-  const startPeriod = dur(h.start_period);
-  if (startPeriod) result.startPeriod = startPeriod;
-
-  if (typeof h.retries === "number" && Number.isInteger(h.retries) && h.retries >= 0) {
-    result.retries = h.retries;
-  } else if (typeof h.retries === "string") {
-    const n = Number(interpolateComposeString(h.retries, env));
-    if (Number.isInteger(n) && n >= 0) result.retries = n;
-  }
-
-  return Object.keys(result).length > 0 ? result : undefined;
 }
 
 // ─── Docker Compose interpolation ────────────────────────────────────────────

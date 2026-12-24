@@ -76,6 +76,7 @@ vi.mock("@repo/db", () => ({
       findById: async (id: string) => ({ id, workspaceId: null }),
       getEnvMap: async () => ({}),
       listEnvVarChangeMeta: async () => [],
+      listEnvironmentKeys: async () => [],
     },
     domain: {
       listByProject: async () => [],

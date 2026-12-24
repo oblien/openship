@@ -20,7 +20,7 @@ import { authorization } from "../../lib/authorization";
  */
 
 import { repos } from "@repo/db";
-import { NotFoundError, AppError, safeErrorMessage } from "@repo/core";
+import { isGrantRestricted, NotFoundError, AppError, safeErrorMessage } from "@repo/core";
 import type { ResourceUsage } from "@repo/adapters";
 import { resolveDeploymentRuntimeForRead, disposeRuntime } from "@repo/platform/engine/lib/deployment-runtime";
 import { livePrimaryContainerId } from "@repo/platform/engine/modules/services/service-container";
@@ -357,14 +357,14 @@ export interface AnalyticsSummary {
    * was reported as `uniqueVisitors` and then relabelled "Unique IPs" in the
    * dashboard, which it never was. Named for what it is.
    */
-  pageRequests: number;
+  pageRequests: number | null;
   /** Unavailable for aggregate-only cloud traffic. Self-hosted visitor counts live in the geo response. */
   uniqueVisitors: number | null;
   /** Bandwidth in bytes */
   bandwidthIn: number;
   bandwidthOut: number;
   /** Average response time in ms */
-  avgResponseTimeMs: number;
+  avgResponseTimeMs: number | null;
   /** Last flush timestamp */
   lastUpdated: string | null;
 }
@@ -375,10 +375,10 @@ export interface AnalyticsPeriod {
   /** Period end */
   to: string;
   requests: number;
-  uniqueVisitors: number;
+  uniqueVisitors: number | null;
   bandwidthIn: number;
   bandwidthOut: number;
-  avgResponseTimeMs: number;
+  avgResponseTimeMs: number | null;
   /**
    * ALWAYS EMPTY, and structurally so — not a stub waiting to be filled.
    *
@@ -458,6 +458,26 @@ export async function getAnalyticsOverview(
 
   const toMs = to ? new Date(to).getTime() : Date.now();
   const fromMs = from ? new Date(from).getTime() : toMs - 24 * 60 * 60 * 1000;
+  const source = sources[0];
+  if (source.kind === "cloudfront" || source.kind === "worker") {
+    const { hostedHours } = await import("./hosted-traffic");
+    try {
+      const hours = await hostedHours(project.organizationId, project.id, source, fromMs, toMs);
+      const buckets = hours.map(hour => ({
+        timestamp: hour.timestamp, requests: hour.requests, bandwidth_in: hour.upload ?? 0, bandwidth_out: hour.download ?? 0, response_time_sum: 0,
+      }));
+      return {
+        summary: { ...summariseCloudBuckets(buckets, new Date(toMs).toISOString()), pageRequests: null, avgResponseTimeMs: null },
+        periods: buckets.length ? buildCloudHourlyPeriods(buckets, fromMs, toMs).map(period => ({
+          ...period, avgResponseTimeMs: null, uniqueVisitors: null,
+        })) : [],
+      };
+    } catch (error) {
+      if (error instanceof AppError) throw error;
+      const name = source.kind === "worker" ? "Cloudflare" : "CloudFront";
+      throw new AppError(`${name} traffic is unavailable: ${safeErrorMessage(error)}`, 502, "ANALYTICS_UPSTREAM_UNAVAILABLE");
+    }
+  }
   if (sources.every((source) => source.kind === "cloud")) {
     const params = { from: fromMs, to: toMs, interval: "hour" as const };
     // Do NOT swallow a cloud fetch failure into an empty summary — that made an
@@ -657,7 +677,7 @@ export async function getContainerInfo(ctx: RequestContext, projectId: string) {
  */
 export async function getDashboardStats(ctx: RequestContext) {
   let projectIds: string[] | undefined;
-  if (ctx.tokenScope || ctx.role === "restricted") {
+  if (isGrantRestricted(ctx)) {
     projectIds = [];
     // Count only visible projects, before aggregation; a project grant is not
     // permission to discover the rest of an organization's deployment activity.

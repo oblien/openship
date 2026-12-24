@@ -26,6 +26,7 @@ function optionsOf(config: Config): ProjectOptionsBody {
     runtimeInstallCommand: options.runtimeInstallCommand ?? "",
     buildCommand: options.buildCommand ?? "",
     startCommand: options.startCommand ?? "",
+    releaseCommands: config.releaseCommands ?? null,
     outputDirectory: options.outputDirectory ?? "",
     productionPaths: options.productionPaths ?? "",
     rootDirectory: options.rootDirectory ?? "",

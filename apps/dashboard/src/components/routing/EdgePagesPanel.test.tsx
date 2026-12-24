@@ -57,9 +57,10 @@ it.each(["project", "server"] as const)(
         ),
       ),
     );
-    expect(container.querySelector('[role="status"][aria-busy="true"]')?.textContent).toContain(
-      "Loading pages…",
-    );
+    expect(
+      container.querySelector('[role="status"][aria-busy="true"]')?.getAttribute("aria-label"),
+    ).toBe("Loading pages…");
+    expect(container.textContent).not.toContain("Loading pages…");
     expect(container.querySelector<HTMLButtonElement>("button")?.disabled).toBe(true);
     expect(container.textContent).not.toContain("Add file");
     await click("Save & apply");
@@ -94,7 +95,10 @@ it("ends a timed-out project read with Retry and loads the saved settings on ret
       }),
   );
   await act(async () => root.render(<EdgePagesPanel projectId="project" hostnames={[]} />));
-  expect(container.textContent).toContain("Loading pages…");
+  expect(
+    container.querySelector('[role="status"][aria-busy="true"]')?.getAttribute("aria-label"),
+  ).toBe("Loading pages…");
+  expect(container.textContent).not.toContain("Loading pages…");
   await act(async () => fail(new Error("Request timed out. The server took too long to respond.")));
   expect(container.textContent).not.toContain("Loading pages…");
   expect(container.querySelector('[role="alert"]')?.textContent).toContain("Request timed out.");
@@ -168,7 +172,10 @@ it("keeps the draft visible and disables changes until a reload succeeds", async
       }),
   );
   await click("Discard draft & reload");
-  expect(container.textContent).toContain("Loading pages…");
+  expect(
+    container.querySelector('[role="status"][aria-busy="true"]')?.getAttribute("aria-label"),
+  ).toBe("Loading pages…");
+  expect(container.textContent).not.toContain("Loading pages…");
   expect(container.textContent).toContain("HTML files");
   expect(container.querySelector<HTMLButtonElement>("button")?.disabled).toBe(true);
   const toggle = container.querySelector<HTMLButtonElement>('[role="switch"]')!;

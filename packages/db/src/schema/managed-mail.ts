@@ -1,4 +1,5 @@
 import type { CloudSubscriptionChangeIntent, CloudWorkspaceOperation } from "./cloud-workspace";
+import type { CheckoutReturnMode } from "@repo/core";
 import type { MailPlacement, MailProduct, PaidMailPlan, WebmailAddress } from "@repo/core/managed-mail";
 import {
   index, integer, timestamp,
@@ -138,12 +139,15 @@ export const managedMailAccount = pgTable("managed_mail_account", {
   namespace: text("namespace").notNull().unique(),
   namespaceReady: boolean("namespace_ready").notNull().default(false),
   sendingEnabled: boolean("sending_enabled").notNull().default(false),
+  // A completed setup never opts back in automatically. Live holds belong to the provider.
+  newsletterSetup: text("newsletter_setup", { enum: ["pending", "configured", "paused"] }).notNull().default("pending"),
   change: jsonb("subscription_change").$type<MailChangeIntent>(),
   sendingBaseline: jsonb("sending_baseline").$type<{ at: string; month: number; pending: number; day: number; pendingDay?: number; outstanding?: number }>(),
   checkout: jsonb("checkout").$type<{
     key: string;
     plan: PaidMailPlan;
     product?: Exclude<MailProduct, "dedicated">;
+    returnMode?: CheckoutReturnMode;
     id?: string;
   }>(),
 });
@@ -163,15 +167,23 @@ export const managedMailSubmission = pgTable("managed_mail_submission", {
   requestId: text("request_id").notNull(),
   serviceId: text("service_id"),
   payloadHash: text("payload_hash").notNull(),
+  replayEncrypted: text("replay_encrypted"),
+  replayExpiresAt: timestamp("replay_expires_at", { withTimezone: true }),
   recipients: integer("recipients").notNull(),
+  attachmentSends: integer("attachment_sends").notNull().default(0),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   receiptId: text("receipt_id"),
   checkedAt: timestamp("checked_at", { withTimezone: true }).notNull().defaultNow(),
   status: text("status").$type<"pending" | "accepted" | "released">().notNull().default("pending"),
 }, t => [primaryKey({ columns: [t.organizationId, t.requestId] }), unique().on(t.organizationId, t.receiptId),
   foreignKey({ columns: [t.organizationId, t.serviceId], foreignColumns: [managedMailService.organizationId, managedMailService.id] }),
+  check("managed_mail_submission_attachment_sends", sql`${t.attachmentSends} >= 0`),
   check("managed_mail_submission_recipients", sql`${t.recipients} > 0`),
   check("managed_mail_submission_status", sql`${t.status} IN ('pending', 'accepted', 'released')`),
+  check("managed_mail_submission_replay", sql`
+    (${t.replayEncrypted} IS NULL AND ${t.replayExpiresAt} IS NULL) OR
+    (${t.replayEncrypted} IS NOT NULL AND ${t.replayExpiresAt} IS NOT NULL AND ${t.status} = 'pending' AND ${t.receiptId} IS NULL)`),
+  index("managed_mail_submission_replay_due").on(t.checkedAt).where(sql`${t.replayExpiresAt} IS NOT NULL`),
   index("managed_mail_submission_pending").on(t.checkedAt).where(sql`${t.status} = 'pending' AND ${t.receiptId} IS NOT NULL`),
   index("managed_mail_submission_usage").on(t.organizationId, t.serviceId, t.createdAt)]);
 

@@ -116,7 +116,7 @@ describe("source release transfer entry points (#869)", () => {
     await mkdir(join(directory, "api/src"));
     await mkdir(join(directory, "dashboard/apps/dashboard"), { recursive: true });
     const child = (name: string) => `import { writeFileSync } from "node:fs";
-writeFileSync(${JSON.stringify(join(directory, name))}, JSON.stringify({ assets: process.env.OPENSHIP_PGLITE_ASSETS_DIR ?? null, ordinary: process.env.AUDIT_INHERITED, port: process.env.PORT }));
+writeFileSync(${JSON.stringify(join(directory, name))}, JSON.stringify({ bun: !!process.versions.bun, assets: process.env.OPENSHIP_PGLITE_ASSETS_DIR ?? null, ordinary: process.env.AUDIT_INHERITED, port: process.env.PORT }));
 setInterval(() => {}, 1000);`;
     await writeFile(join(directory, "api/src/index.ts"), child("api.json"));
     await writeFile(
@@ -139,11 +139,13 @@ setInterval(() => {}, 1000);`;
           expect(JSON.parse(await readFile(join(directory, "api.json"), "utf8"))).toEqual({
             assets: null,
             ordinary: "kept",
+            bun: false,
             port: "4000",
           });
           expect(JSON.parse(await readFile(join(directory, "dashboard.json"), "utf8"))).toEqual({
             assets: null,
             ordinary: "kept",
+            bun: false,
             port: "3000",
           });
         },

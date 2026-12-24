@@ -68,6 +68,23 @@ for (const [name, Card] of [["list", ProjectCard], ["grid", ProjectGridCard]] as
       expect(container.querySelector('img[alt=""]')?.getAttribute("src")).toBe(fallback);
     });
 
+    it("uses the services illustration when a catalog logo fails to load", async () => {
+      complete = false;
+      root = createRoot(container);
+      const stack = { ...project, framework: "docker-compose", isApp: true, appTemplateId: "mongodb" };
+      await act(async () => root!.render(
+        <I18nProvider>
+          <ModalProvider>
+            <Card project={stack} />
+          </ModalProvider>
+        </I18nProvider>,
+      ));
+      const logo = container.querySelector('img[src="/app-logos/mongodb.svg"]');
+      expect(logo).not.toBeNull();
+      await act(async () => { logo!.dispatchEvent(new Event("error")); });
+      expect(container.querySelector('svg[data-illustration="project-services"]')).not.toBeNull();
+    });
+
     it("falls back when the image failed before hydration attached its error listener", async () => {
       const view = render();
       container.innerHTML = renderToString(view);
@@ -103,7 +120,7 @@ it("opens the grid More menu independently and navigates to the selected project
   push.mockClear();
   root = createRoot(container);
   await act(async () => root!.render(
-    <I18nProvider><ProjectGridCard project={project} /></I18nProvider>,
+    <I18nProvider><ProjectGridCard project={{ ...project, activeDeploymentId: "d1" }} /></I18nProvider>,
   ));
   const trigger = container.querySelector<HTMLButtonElement>('button[aria-label="App: More"]')!;
   await act(async () => trigger.click());

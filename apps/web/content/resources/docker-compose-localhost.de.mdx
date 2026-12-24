@@ -1,0 +1,39 @@
+---
+title: "Warum localhost in Docker Compose ins Leere führt"
+description: "Eine Redis-Verbindung vom Host und aus einem Container prüfen."
+date: "2026-12-16"
+category: "Docker"
+imageAlt: "Compose-Client erhält PONG von cache auf Port 6379"
+author: "OpenShip Team"
+---
+
+Im API-Container verweist localhost auf die API selbst. Redis ist über den Dienstnamen erreichbar.
+
+## Ausprobieren
+
+Das Beispiel als `compose.yaml` in einem leeren Verzeichnis speichern und Redis starten.
+
+```yaml
+services:
+  cache:
+    image: redis:7-alpine
+    ports:
+      - "127.0.0.1:16379:6379"
+  client:
+    image: redis:7-alpine
+    command: ["redis-cli", "-h", "cache", "-p", "6379", "ping"]
+```
+
+```sh
+docker compose up -d cache
+docker compose run --rm client
+docker compose down
+```
+
+## Worauf es ankommt
+
+Der Test sollte `PONG` liefern. Im Container gilt `redis://cache:6379`. Port 16379 ist für den Host.
+
+[OpenShip-Anleitung](/docs/guides/compose-multi-service)
+
+Quelle · [Docker · Compose networking](https://docs.docker.com/compose/how-tos/networking/)

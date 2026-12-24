@@ -78,10 +78,12 @@ it("resets a Cloud password with the code submitted through the SDK without SMTP
   expect(key).toBeTruthy();
   expect(key).not.toBe(new Headers(signupRequest!.headers).get("Idempotency-Key"));
   const mail = JSON.parse(String(resetRequest!.body));
+  expect(JSON.parse(String(signupRequest!.body)).fromName).toBe("OpenShip Accounts");
   const code = mail.subject.match(/\b\d{6}\b/)?.[0];
   expect(code).toBeTruthy();
   expect(mail).toMatchObject({
     from: "noreply@openship.io",
+    fromName: "OpenShip Password Reset",
     to: [email],
     text: expect.stringContaining(code),
     html: expect.stringContaining(code),
@@ -327,6 +329,7 @@ it("keeps the outbox identity and payload on retry, including the no-reply sende
   expect(retry!.body).toBe(first!.body);
   expect(JSON.parse(String(retry!.body))).toEqual({
     from: "noreply@openship.io",
+    fromName: "OpenShip",
     replyTo: [mail.replyTo],
     to: [mail.to],
     subject: mail.subject,

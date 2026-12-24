@@ -73,6 +73,7 @@
     "serverSelector": {
       "serverLabel": "الخادم",
       "loadingServers": "جارٍ تحميل الخوادم…",
+      "loadFailed": "تعذّر تحميل الخوادم",
       "noServerConnected": "لا يوجد خادم متصل",
       "connectServerFirst": "أضف خادمًا الآن دون مغادرة هذه الصفحة.",
       "addServer": "إضافة خادم",
@@ -609,6 +610,7 @@
       "recommended": "موصى به",
       "info": "إرشادي"
     },
+    "useExternalTerminal": "شغّل الأمر عبر SSH أو من وحدة تحكم الخادم. سينقطع اتصال لوحة التحكم لفترة وجيزة.",
     "viewChangelog": "عرض سجل التغييرات",
     "available": "متاح",
     "youreOn": "· أنت على {version}",

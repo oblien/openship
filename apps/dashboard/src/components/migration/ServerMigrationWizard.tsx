@@ -1,6 +1,9 @@
 "use client";
 
-import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
+import {
+  reportCaughtError as observeCaughtError,
+  diagnostics as errorDiagnostics,
+} from "@repo/core/diagnostics";
 import { Icon as UiIcon } from "@repo/ui/icons";
 
 import { useState, useEffect, useMemo, useRef } from "react";
@@ -469,9 +472,13 @@ export function ServerMigrationWizard({
   // terminal/failed run it's just "Close".
   const cancelRun = () => {
     const active = run && !["succeeded", "failed", "rolled_back"].includes(run.status);
-    if (migrationId && active) void dockerMigrationApi.cancel(migrationId).catch((diagnosticFailure) => {
-      observeCaughtError(diagnosticFailure, "dashboard/components/migration/ServerMigrationWizard");
-    });
+    if (migrationId && active)
+      void dockerMigrationApi.cancel(migrationId).catch((diagnosticFailure) => {
+        observeCaughtError(
+          diagnosticFailure,
+          "dashboard/components/migration/ServerMigrationWizard",
+        );
+      });
     close();
   };
 
@@ -623,7 +630,11 @@ export function ServerMigrationWizard({
           // Recovered, but an operator's proxy is still misconfigured — say so
           // somewhere rather than hiding it behind a scan that silently got slower.
           // The aborted scan also keeps running server-side; it's read-only.
-          errorDiagnostics.warn("dashboard/components/migration/ServerMigrationWizard", `[migration] ${(e as Error).message} — falling back to a plain scan`, e);
+          errorDiagnostics.warn(
+            "dashboard/components/migration/ServerMigrationWizard",
+            `[migration] ${(e as Error).message} — falling back to a plain scan`,
+            e,
+          );
           return (await dockerMigrationApi.scan(selectedId, { flatDocker: flat })).stack;
         });
       if (stale()) return;
@@ -772,7 +783,12 @@ export function ServerMigrationWizard({
     }
     setParsingRepo(projectId);
     try {
-      const res = await dockerMigrationApi.parseRepoCompose(repo.owner, repo.repo, repo.branch, repo.provider);
+      const res = await dockerMigrationApi.parseRepoCompose(
+        repo.owner,
+        repo.repo,
+        repo.branch,
+        repo.provider,
+      );
       if (!isCurrent()) return;
       const services = res?.services ?? [];
       const names = services.map((s) => s.name);
@@ -1444,7 +1460,10 @@ export function ServerMigrationWizard({
         setRun(res.run);
       })
       .catch((diagnosticFailure) => {
-        observeCaughtError(diagnosticFailure, "dashboard/components/migration/ServerMigrationWizard");
+        observeCaughtError(
+          diagnosticFailure,
+          "dashboard/components/migration/ServerMigrationWizard",
+        );
       });
     return () => {
       live = false;
@@ -1509,7 +1528,10 @@ export function ServerMigrationWizard({
           setProgress(res.progress ?? null);
         }
       } catch (diagnosticFailure) {
-        observeCaughtError(diagnosticFailure, "dashboard/components/migration/ServerMigrationWizard");
+        observeCaughtError(
+          diagnosticFailure,
+          "dashboard/components/migration/ServerMigrationWizard",
+        );
         /* transient — keep polling */
       } finally {
         fetching = false;
@@ -1565,7 +1587,10 @@ export function ServerMigrationWizard({
             : undefined,
         });
       } catch (diagnosticFailure) {
-        observeCaughtError(diagnosticFailure, "dashboard/components/migration/ServerMigrationWizard");
+        observeCaughtError(
+          diagnosticFailure,
+          "dashboard/components/migration/ServerMigrationWizard",
+        );
         /* transient */
       }
     };
@@ -2547,7 +2572,12 @@ function RepoSourceCard({
       return;
     }
     setUrlError(null);
-    onRepoChange({ provider: parsed.provider, owner: parsed.owner, repo: parsed.repo, branch: "main" });
+    onRepoChange({
+      provider: parsed.provider,
+      owner: parsed.owner,
+      repo: parsed.repo,
+      branch: "main",
+    });
     setUrlInput("");
   };
 
@@ -2562,7 +2592,7 @@ function RepoSourceCard({
 
       {!git.connected ? (
         <Button onClick={() => void git.connect()} className="w-full">
-          {`Connect ${git.definition.name}`}
+          {interpolate(t.migration.platform.wizard.connectNamed, { name: git.definition.name })}
         </Button>
       ) : !repo ? (
         <div className="space-y-2">

@@ -1,0 +1,43 @@
+---
+title: Move a Vercel app and decide where PostgreSQL should live
+description: Compare keeping a connected PostgreSQL database with copying it during a Vercel migration. Check builds, secrets, callbacks and recovery.
+---
+
+You can move a supported GitHub-backed app from Vercel to OpenShip and keep its current PostgreSQL database. Copy the database when you need a new data location or want to retire the original service. Keeping it in place can reduce downtime, but both deployments may then write to the same tables.
+
+## Choose a database path
+
+| Question | Keep the current database | Copy to the destination |
+| --- | --- | --- |
+| What moves? | App source and supported settings | The app plus a logical copy of the selected database |
+| What can interrupt writes? | Network rules, a schema change, or competing workers | All writers must remain paused for the copy and cutover |
+| What survives a traffic reversal? | Both revisions see the same data, provided their schemas are compatible | Writes on the new database need reconciliation |
+| What must stay available? | Existing database service and network access | Original data until recovery is verified |
+
+For a shop that can move only its frontend this week, keep the database and test the network path from the chosen region. If the goal is to close the old account, list every bucket, scheduled task and integration first. A successful database import alone cannot replace those services.
+
+## Check the production deployment
+
+In **New project → Import existing project → Vercel**, choose the correct account, project and environment. Review the latest ready deployment. Confirm its Git revision, repository root, package manager and build output. A preview project can point to a different database even when it uses the same code.
+
+![Vercel import review with the Storefront application and its connected PostgreSQL database selected for copying](/migrations/vercel-review.webp)
+
+Supply missing sensitive variables through OpenShip. For Next.js, check [build-time and runtime values](/docs/cloud/nextjs-docker) separately. Inventory Vercel Blob, Edge Config, platform functions and cron jobs. Replace or explicitly keep each dependency and test it from the new runtime.
+
+## If you keep the database
+
+Check the database's network policy and TLS requirements. Verify a read from the destination using the app's own restricted role. Count both deployments in the [connection pool budget](/docs/cloud/postgres-connection-pools). Keep background work and outgoing webhooks active in only one environment. Use an additive schema change if you expect both releases to read the same records.
+
+## If you copy PostgreSQL
+
+The [import workflow](/docs/guides/migrate-from-railway-vercel) needs the database major version and a direct public TLS connection URL. A connection pooler's address may look similar. Confirm the endpoint with the database provider. If direct access is unavailable, keep the existing connection or arrange a supported transfer with the operator. Avoid opening unrestricted access to a private database.
+
+1. [Rehearse recovery](/docs/cloud/postgres-restore-drill) before the change. Inventory required roles, extensions and other databases separately.
+2. Pause writes from Vercel, workers, webhooks and other clients. Record row counts for small critical tables and sample IDs for larger ones. Keep writers paused through the copy.
+3. Run **Check import**, review the data selection and start the move. Compare records through the destination app, verify permissions, and make a controlled test write with external side effects disabled.
+
+## Test more than the homepage
+
+Verify a deep link, an authenticated session, an uploaded file and a webhook delivery. Register the new callback URL with your identity provider before switching sign-in traffic. You cannot transfer a `vercel.app` address. Use your own hostname, then [verify DNS and HTTPS](/docs/cloud/dns-cutover). Re-enable production jobs once, and keep the old service until you can account for every new write.
+
+[See Vercel import options](/migrate/from-vercel).

@@ -44,7 +44,7 @@ export async function resolveProjectBackupSource(projectId: string | null, organ
     projectId: project.id,
     name: project.slug,
     image: usableRef(deployment.imageRef),
-    env: decryptEnvMap(await repos.project.getEnvMap(project.id, deployment.environment, null)),
+    env: decryptEnvMap(await repos.project.getEnvMap(project.id, deployment.environment, null, "runtime")),
     volumes,
     containerId: usableRef(deployment.containerId),
     containerRunning: null,

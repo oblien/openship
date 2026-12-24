@@ -16,6 +16,26 @@ const src = (id: string, source: string, target = "/data"): BackupSource => ({
 });
 
 describe("matchBackupSource", () => {
+  it("uses the recorded store across mount reordering and refuses a change of type", () => {
+    const current = src("db-1", "db");
+    expect(matchBackupSource([current], "db-0", { volumeSource: "db", volumeType: "volume" })).toBe(current);
+    expect(matchBackupSource([current], "db-1", { volumeSource: "db", volumeType: "bind" })).toBeNull();
+  });
+
+  it("does not guess at numeric aliases for archives with no physical identity", () => {
+    const fallback = src("db-0", "db");
+    expect(matchBackupSource([fallback], "db-0", {})).toBeNull();
+    expect(matchBackupSource([fallback, src("db-0-1", "db-0")], "db-0", {})).toBeNull();
+    expect(matchBackupSource([src("db", "db")], "db-16", {})).toBeNull();
+    expect(matchBackupSource([fallback], "db", {})).toBe(fallback);
+  });
+
+  it("honors the recorded type even on a legacy archive without a physical name", () => {
+    const current = src("db", "db");
+    expect(matchBackupSource([current], "db", { volumeType: "bind" })).toBeNull();
+    expect(matchBackupSource([current], "db", { volumeType: "volume" })).toBe(current);
+  });
+
   it("prefers an exact id match", () => {
     const sources = [src("proj_data", "proj_data"), src("proj_data-0", "other")];
     expect(matchBackupSource(sources, "proj_data")?.source).toBe("proj_data");

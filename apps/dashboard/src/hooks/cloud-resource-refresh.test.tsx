@@ -8,7 +8,7 @@ vi.mock("@/lib/api", () => ({ projectsApi: { getHome: h.home, getInfo: h.info, g
 vi.mock("@/lib/api/system", () => ({ systemApi: { listServerDestinations: h.servers } }));
 vi.mock("@/lib/api/client", async original => ({ ...await original<typeof import("@/lib/api/client")>(), api: { post: h.checkout } }));
 vi.mock("@/context/PlatformContext", () => ({ usePlatform: () => ({ selfHosted: true }) }));
-vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: vi.fn(), push: vi.fn() }) }));
+vi.mock("next/navigation", () => ({ usePathname: () => null, useRouter: () => ({ replace: vi.fn(), push: vi.fn() }) }));
 import { CloudResourceContext } from "@/context/CloudResourceContext";
 import { ProjectSettingsProvider, useProjectSettings } from "@/context/ProjectSettingsContext";
 import { I18nProvider } from "@/components/i18n-provider";

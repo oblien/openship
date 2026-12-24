@@ -13,10 +13,9 @@
  *   const plain  = decrypt(sealed); // "my secret"
  */
 
+import { requireEncryptionSecret } from "@repo/core";
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
-
-export const DEFAULT_ENCRYPTION_SECRET = "change-me-in-production";
 
 // ─── Key derivation ──────────────────────────────────────────────────────────
 
@@ -70,10 +69,8 @@ export function decryptBytesWithKey(key: Buffer, sealed: Uint8Array): Buffer {
 }
 
 /** One installation's secrets. The existing ciphertext format and key derivation are unchanged. */
-export function createEncryption(secret: string) {
-  if (typeof secret !== "string" || !secret)
-    throw new TypeError("An explicit encryption secret is required");
-  const key = createHash("sha256").update(secret).digest();
+export function createEncryption(secret: string | undefined) {
+  const key = createHash("sha256").update(requireEncryptionSecret(secret)).digest();
   let closed = false;
   function getKey(): Buffer {
     if (closed) throw new Error("Encryption context is closed");

@@ -31,6 +31,24 @@ function setup(body: unknown, status = 200) {
   return { api, fetcher };
 }
 describe("Oblien billing SDK and transport contract", () => {
+  it("retries a throttled read within the same deadline but never replays a billing change", async () => {
+    const { api, fetcher } = setup(subscription);
+    const throttle = () => Response.json({ error: "rate_limit" }, { status: 429, headers: { "Retry-After": "0" } });
+    fetcher.mockResolvedValueOnce(throttle());
+    await expect(api.getSubscription("os-one")).resolves.toMatchObject({ namespace: "os-one" });
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(fetcher.mock.calls[1]![1]?.signal).toBe(fetcher.mock.calls[0]![1]?.signal);
+    fetcher.mockResolvedValueOnce(throttle());
+    await expect(api.cancelSubscription("os-one")).rejects.toMatchObject({ statusCode: 429 });
+    expect(fetcher).toHaveBeenCalledTimes(3);
+  });
+  it("preserves the initial throttle when Retry-After cannot fit the billing deadline", async () => {
+    const fetcher = vi.fn<typeof fetch>(async () =>
+      Response.json({ error: "rate_limit" }, { status: 429, headers: { "Retry-After": "1" } }));
+    const api = new OblienBillingApi({ clientId: "test-id", clientSecret: "test-secret", fetch: fetcher, timeoutMs: 100 });
+    await expect(api.getSubscription("os-one")).rejects.toMatchObject({ statusCode: 429 });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
   it.each([
     ["affiliate_payout_destination_required", 400, "Add a payout account before requesting a payout."],
     ["affiliate_payout_destination_changed", 409, "Your payout account changed. Review it before trying again."],

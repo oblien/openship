@@ -1,0 +1,39 @@
+---
+title: "Почему localhost не работает в Docker Compose"
+description: "Проверьте подключение к Redis с хоста и из контейнера."
+date: "2026-12-16"
+category: "Docker"
+imageAlt: "Клиент получил PONG от cache на порту 6379"
+author: "OpenShip Team"
+---
+
+Внутри контейнера API адрес localhost указывает на сам контейнер. Используйте имя сервиса Redis.
+
+## Проверка
+
+Сохраните `compose.yaml` в пустой папке и дождитесь запуска Redis.
+
+```yaml
+services:
+  cache:
+    image: redis:7-alpine
+    ports:
+      - "127.0.0.1:16379:6379"
+  client:
+    image: redis:7-alpine
+    command: ["redis-cli", "-h", "cache", "-p", "6379", "ping"]
+```
+
+```sh
+docker compose up -d cache
+docker compose run --rm client
+docker compose down
+```
+
+## Что проверить
+
+Ожидаемый ответ — `PONG`. Внутри сети используйте `redis://cache:6379`, с хоста — порт 16379.
+
+[Руководство OpenShip](/docs/guides/compose-multi-service)
+
+Источник · [Docker · Compose networking](https://docs.docker.com/compose/how-tos/networking/)

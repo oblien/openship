@@ -18,6 +18,7 @@ export * from "./project-inputs";
 export * from "./deployment-inputs";
 export * from "./projects";
 export * from "./sources";
+export * from "./compute/cloudflare/events";
 export * from "./builds";
 export * from "./resource-operations";
 export * from "./project-controls";
@@ -28,6 +29,7 @@ export * from "./project-local";
 export * from "./service-inputs";
 export * from "./environment-scope";
 export * from "./env-reveal";
+export * from "./external-secrets";
 export * from "./exec";
 export * from "./services";
 export * from "./domain-inputs";
@@ -112,6 +114,7 @@ export * from "./action-routes";
 export * from "./ingress";
 
 export * from "./management-billing";
+export * from "./service-renewal";
 
 export * from "./assistant";
 export * from "./assistant-transcript";
@@ -127,6 +130,7 @@ export * from "./assistant-agents";
 
 export * from "./server-security";
 export * from "./platform-migration";
+export * from "./provider-import";
 
 export * from "./edge-pages";
 
@@ -136,3 +140,12 @@ export type { GitRepositorySummary, GitRepositoryInfo } from "./git-types";
 export * from "./git";
 
 export * from "./managed-mail";
+export * from "./compute/destinations";
+export { ComputeDestinationCreate, ComputeDestinationSchema, SourceMachineSchema, vmPowerActionSchema } from "./compute/schemas";
+export type { ComputeDestinationCreateInput, ComputeDestinationSummary, ComputeMachineSize, ComputePriceEstimate, DiscoveredMachine, MachineInventoryPage, MachineInventorySelection, ManagedMachine } from "./compute/schemas";
+export { WorkerAssetSchema, WorkerBundleSchema, type WorkerBundle } from "./compute/cloudflare/workers";
+export * from "./provider-paths";
+export * from "./providers";
+export * from "./provider-billing";
+export * from "./hosting-domains";
+export * from "./delivery-topology";

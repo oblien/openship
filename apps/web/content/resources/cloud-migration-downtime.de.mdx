@@ -1,0 +1,33 @@
+---
+title: "Wie lange dauert eine Cloud-Migration?"
+description: "Eine Datenbank mit 80 GiB und ein Wartungsfenster von 45 Minuten."
+date: "2026-12-16"
+category: "Migrations"
+imageAlt: "Railway-Import mit Webdienst, PostgreSQL und Redis"
+author: "OpenShip Team"
+---
+
+Für den Shop zählt die Zeit vom letzten Schreibzugriff bis zur erfolgreichen Testbestellung am Ziel.
+
+## Jede Phase messen
+
+In diesem Beispiel erreicht die Kopie beim Probelauf 64 MiB/s. Die Wiederherstellung beginnt erst nach dem Transfer. Schreibpause und Prüfung gehören ebenfalls in die Rechnung.
+
+```text
+80 GiB = 81,920 MiB
+81,920 MiB ÷ 64 MiB/s = 1,280 s
+
+00:00  pause writes
+00:40  start copy        +21:20
+22:00  restore           +09:00
+31:00  verify            +04:00
+35:00  reopen
+```
+
+## Wann abbrechen?
+
+Dauern die ersten 8 GiB vier Minuten und 16 Sekunden, sinkt die Rate auf 32 MiB/s. Allein der Transfer braucht 42 Minuten und 40 Sekunden. Insgesamt sind es 56 Minuten und 20 Sekunden. Solange das Ziel keine Änderungen angenommen hat, kann der Shop am Ursprung wieder öffnen.
+
+[DNS umstellen und das Ziel prüfen](/docs/cloud/dns-cutover)
+
+[Was passiert beim Rollback mit neuen Bestellungen?](/blog/cloud-migration-rollback)

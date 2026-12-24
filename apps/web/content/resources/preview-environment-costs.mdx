@@ -1,0 +1,34 @@
+---
+title: "What does a pull request preview cost after the weekend?"
+description: "Calculate environment hours, retained data and build minutes separately for a realistic preview budget."
+date: "2026-12-16"
+category: "Cloud"
+imageAlt: "Choosing a repository for a new project in OpenShip"
+author: "OpenShip Team"
+---
+
+A designer needs a preview for two hours on Friday. The team merges the pull request on Monday. If the environment runs the entire time, the difference between review time and running time is almost three days.
+
+## Count environment hours
+
+Start with twelve previews. Nine run for four hours, three stay online for 72 hours each. The three weekend previews consume nearly 86 percent of the total time. These are resource hours, not a quoted OpenShip rate.
+
+```text
+9 × 4 h  =   36 h  ███
+3 × 72 h =  216 h  ██████████████████
+
+36 + 216 = 252 h
+36 +  72 = 108 h
+```
+
+## Which cleanup policy would help?
+
+Capping those three previews at 24 hours reduces total time to 108 hours. That saves 144 environment hours. On fixed monthly hardware that frees capacity for other builds. On a metered provider, multiply by the actual rate for the resources released.
+
+## Check one closed pull request
+
+Follow the preview link after closing a disposable pull request. Check whether the route disappeared, whether compute stopped and whether any preview volume remains. Those events need not happen together. Assign an owner and expiry to any intentionally retained data.
+
+Count build minutes separately. A branch pushed ten times can consume more build capacity than a quiet weekend preview. If reviews happen in a predictable window, an on-demand preview plus an explicit extension for long reviews can be a better fit than a blanket expiration rule.
+
+[Review how pull request previews work](/docs/guides/preview-environments)

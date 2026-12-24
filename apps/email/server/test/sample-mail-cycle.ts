@@ -101,7 +101,9 @@ while (!(await sam.mail.listThreads.query({ folder: "inbox", q })).threads.lengt
   await Bun.sleep(500);
 }
 
+const { mailboxId } = await alex.mailAgents.list.query();
 const grant = await alex.mailAgents.create.mutate({
+  mailboxId,
   name: "Cycle check",
   scopes: ["mail:read"],
   expiresInDays: 1,
@@ -117,7 +119,7 @@ const mcp = (token: string) =>
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }),
   });
 assert.equal((await mcp(grant.token)).status, 200);
-await alex.mailAgents.revoke.mutate({ id: grant.id });
+await alex.mailAgents.revoke.mutate({ mailboxId, id: grant.id });
 assert.equal((await mcp(grant.token)).status, 401);
 
 console.log(

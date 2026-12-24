@@ -1,3 +1,4 @@
+import { ProviderImportSchema } from "./provider-import";
 import { Type, type Static } from "@sinclair/typebox";
 import { Value } from "@sinclair/typebox/value";
 import { EnsureProjectBody, type TCreateProjectBody, type TEnsureProjectBody, type TUpdateProjectBody } from "./project-inputs";
@@ -30,20 +31,30 @@ export const ProjectSchema = Type.Object({
   runtimeImage: EnsureProjectBody.properties.runtimeImage,
   packageManager: Type.Optional(nullableString()),
   localPath: Type.Optional(nullableString()),
+  providerImport: Type.Optional(Type.Union([ProviderImportSchema, Type.Null()])),
   serverId: Type.Optional(nullableString()),
+  serverName: Type.Optional(nullableString()),
+  serverProvider: Type.Optional(nullableString()),
   workspaceId: Type.Optional(nullableString()),
   clusterId: Type.Optional(nullableString()),
   replicas: Type.Optional(WorkloadReplicaCountSchema),
   activeDeploymentId: Type.Optional(nullableString()),
+  primaryUrl: Type.Optional(nullableString()),
+  providerUrl: Type.Optional(nullableString()),
   /** Current open workload incident on the active release; not a live health probe. */
   runtimeUnhealthy: Type.Optional(Type.Boolean()),
   deletionInProgress: Type.Optional(Type.Boolean()),
   lifecycleOperation: Type.Optional(
     Type.Union([
       Type.Null(),
-      Type.Object({ kind: Type.Literal("delete"), status: Type.Literal("running") }),
       Type.Object({
-        kind: Type.Literal("delete"),
+        kind: Type.Union([Type.Literal("delete"), Type.Literal("pause"), Type.Literal("resume"), Type.Literal("routing")]),
+        status: Type.Literal("running"),
+        progress: Type.Optional(Type.String()),
+        checkedAt: Type.Optional(Type.String()),
+      }),
+      Type.Object({
+        kind: Type.Union([Type.Literal("delete"), Type.Literal("pause"), Type.Literal("resume"), Type.Literal("routing")]),
         status: Type.Literal("failed"),
         error: Type.String(),
       }),

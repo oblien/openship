@@ -39,6 +39,7 @@ import {
   resolveSubAppRecipe,
   resolveSubAppImages,
 } from "../../../lib/deployable-service";
+import { parseDeclaredComposePath } from "./path";
 import { normalizeProjectRootDirectory } from "../../../lib/project-root-detector";
 import {
   resolveComposeEnvironmentTemplates,
@@ -309,6 +310,16 @@ export function resolveComposeBuildContext(composeDirectory: string, context: st
   return resolved.join("/");
 }
 
+/** A declared file or folder takes precedence, including an explicit repository root. */
+export function composeBuildDirectory(snapshot: {
+  rootDirectory?: string;
+  composePath?: string;
+}): string {
+  return snapshot.composePath?.trim()
+    ? parseDeclaredComposePath(snapshot.composePath).directory
+    : (snapshot.rootDirectory ?? "");
+}
+
 /**
  * Resolve a monorepo sub-app's build overrides on top of the project-level
  * snapshot, with a SINGLE, NAMED precedence rule:
@@ -455,6 +466,7 @@ export async function buildComposeImages(opts: {
   buildEnvVars: Record<string, string>;
   buildResources: ResourceConfig;
   gitToken?: string;
+  gitTokenIdentity?: BuildConfig["gitTokenIdentity"];
   gitTokenRepositories?: string[];
   /** Relay helper path on the build host — desktop clone-on-server credential. */
   gitCredentialHelperPath?: string;
@@ -473,7 +485,7 @@ export async function buildComposeImages(opts: {
   refreshServiceIds?: Set<string>;
   signal?: AbortSignal;
   /** Freeze the image phase before temporary build-context cleanup, including throws. */
-  onBuildMeasured?: (durationMs: number) => void;
+  onBuildMeasured?: (durationMs: number) => void | Promise<void>;
 }): Promise<ComposeBuildImagesResult> {
   const services = await repos.service.listByProject(opts.project.id);
   const enabled = services.filter((service) => service.enabled);
@@ -497,12 +509,13 @@ export async function buildComposeImages(opts: {
   const cancelledServices = new Set<string>();
   const startedAt = Date.now();
   let durationMs = 0;
+  let storedMeasurement: Promise<void> | void = undefined;
   let measured = false;
   const measureBuild = () => {
     if (measured) return;
     measured = true;
     durationMs = Math.max(0, Date.now() - startedAt);
-    opts.onBuildMeasured?.(durationMs);
+    storedMeasurement = opts.onBuildMeasured?.(durationMs);
   };
   let imagePreparation: ComposeImagePreparation | undefined;
   let prepareImages: ((signal: AbortSignal) => Promise<void>) | undefined;
@@ -572,8 +585,11 @@ export async function buildComposeImages(opts: {
           (hasSourceBuildRecipe(resolveSubAppRecipe(service, opts.snapshot)) ||
             isStaticService(resolveSubAppRecipe(service, opts.snapshot))))),
   );
+  // Ordinary partial deploys may revive siblings. Only strict targets exclude them.
+  const strictTargets = opts.snapshot.strictServiceScope ? opts.targetServiceIds : undefined;
   const external = enabled.filter(
     (service) =>
+      (!strictTargets || strictTargets.has(service.id)) &&
       !isHandedOver(service) &&
       !service.build &&
       !hasInlineBuild(service) &&
@@ -620,6 +636,8 @@ export async function buildComposeImages(opts: {
       });
       if (opts.gitSsh) sourceConfig.gitSsh = opts.gitSsh;
       if (opts.gitAmbient) sourceConfig.gitAmbient = opts.gitAmbient;
+      sourceConfig.gitTokenIdentity = opts.gitTokenIdentity;
+      sourceConfig.gitTokenRepositories = opts.gitTokenRepositories;
       const prepare = () => cloudDocker.prepareComposeSource(sourceConfig, opts.logger);
       // Image-only operations need source only when mounting repository files.
       // Select that source after the shared planner has chosen the services.
@@ -740,6 +758,7 @@ export async function buildComposeImages(opts: {
     const frozenEnv = decryptEnvMap((opts.dep.envVars ?? {}) as Record<string, string>);
     for (const service of buildable) {
       const layered = await loadServiceDeployEnvironment({
+        phase: "build",
         projectId: opts.project.id,
         dep: opts.dep,
         service,
@@ -774,7 +793,7 @@ export async function buildComposeImages(opts: {
       const context = inlineBuild
         ? ""
         : service.build != null
-          ? resolveComposeBuildContext(opts.snapshot.rootDirectory ?? "", service.build)
+          ? resolveComposeBuildContext(composeBuildDirectory(opts.snapshot), service.build)
           : (service.rootDirectory ?? opts.snapshot.rootDirectory);
       // #634: `build` is a build CONTEXT, so the runtime must point docker AT it —
       // not merely resolve the Dockerfile inside it while building the whole clone.
@@ -930,6 +949,7 @@ export async function buildComposeImages(opts: {
       }
       if (opts.gitSsh) buildConfig.gitSsh = opts.gitSsh;
       if (opts.gitAmbient) buildConfig.gitAmbient = opts.gitAmbient;
+      buildConfig.gitTokenIdentity = opts.gitTokenIdentity;
       buildConfig.gitTokenRepositories = opts.gitTokenRepositories;
 
       return { service, buildConfig, serviceLogger };
@@ -1112,7 +1132,11 @@ export async function buildComposeImages(opts: {
     }
   } finally {
     measureBuild();
-    await inlineBuilds.cleanup();
+    try {
+      await storedMeasurement;
+    } finally {
+      await inlineBuilds.cleanup();
+    }
   }
 
   return {

@@ -1,6 +1,7 @@
 "use client";
 
-import { Icon } from "@repo/ui/icons";
+import { FREE_DOMAIN_SUFFIX } from "@repo/core";
+import { PricingBenefit, PricingFacts } from "./PricingCard";
 import { useI18n, interpolate } from "@/components/i18n-provider";
 import { formatBillingNumber } from "@/lib/billing-usage";
 import type { ApiPlan } from "./PricingCards";
@@ -24,14 +25,24 @@ export function PlanCapacity({ plan, workspaceScoped = false, compact = false }:
 export function PlanResources({ plan, compact = false, workspaceScoped = false }: { plan: ApiPlan; compact?: boolean; workspaceScoped?: boolean }) {
   const { t, locale } = useI18n();
   const copy = t.billing.resourcesGuide;
-  if (plan.id === "free")
-    return <p className="text-xs leading-relaxed text-muted-foreground">{copy.setupHint}</p>;
+  const feature = (key: string) => {
+    const index = plan.featureKeys?.indexOf(key) ?? -1;
+    return index < 0 ? undefined : plan.features?.[index];
+  };
+  if (plan.id === "free") {
+    const included = plan.limits.maxProjects === 0 ? undefined : feature("staticOnly");
+    return <p className="text-xs leading-relaxed text-muted-foreground">{included ?? copy.setupHint}</p>;
+  }
   const buildMinutes = plan.limits.buildMinutesPerMonth;
   const facts = [
+    ...(plan.limits.freeSubdomains !== undefined ? [{
+      label: interpolate(copy.freeSubdomains, { suffix: FREE_DOMAIN_SUFFIX }),
+      value: plan.limits.freeSubdomains === null ? copy.unlimited : formatBillingNumber(plan.limits.freeSubdomains, locale),
+    }] : []),
     ...(plan.limits.maxProjects != null ? [{ label: copy.projects, value: formatBillingNumber(plan.limits.maxProjects, locale) }] : []),
     ...(plan.limits.runningServices != null ? [{ label: t.billing.capacity.runningServices, value: formatBillingNumber(plan.limits.runningServices, locale) }] : []),
     ...(plan.limits.concurrentBuilds != null ? [{ label: copy.concurrentBuilds, value: formatBillingNumber(plan.limits.concurrentBuilds, locale) }] : []),
-    ...(buildMinutes !== null ? [{
+    ...(buildMinutes != null ? [{
       label: copy.buildTime,
       value: buildMinutes === 0
         ? copy.notIncluded
@@ -45,30 +56,15 @@ export function PlanResources({ plan, compact = false, workspaceScoped = false }
     }] : []),
   ];
   // Use the offer's localized support feature, not a guessed benefit for its tier name.
-  const supportIndex = plan.featureKeys?.indexOf(`${plan.support}Support`) ?? -1;
-  const support = supportIndex >= 0 ? plan.features[supportIndex] : undefined;
+  const support = feature(`${plan.support}Support`);
 
   if (compact) return <PlanCapacity plan={plan} />;
 
   return (
-    <div className="space-y-4 py-4">
+    <div className="space-y-5">
       <PlanCapacity plan={plan} workspaceScoped={workspaceScoped} />
-      {facts.length > 0 && <dl className="space-y-2.5">
-        {facts.map(({ label, value }) => (
-          <div key={label} className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-3">
-            <dt className="text-sm text-muted-foreground">{label}</dt>
-            <dd className="max-w-40 text-end text-sm font-medium tabular-nums text-foreground">
-              <bdi>{value}</bdi>
-            </dd>
-          </div>
-        ))}
-      </dl>}
-      {support && (
-        <p className="flex items-center gap-2 text-sm text-muted-foreground">
-          <Icon name="check" className="size-3.5 shrink-0" aria-hidden="true" />
-          {support}
-        </p>
-      )}
+      {facts.length > 0 && <PricingFacts facts={facts} />}
+      {support && <PricingBenefit>{support}</PricingBenefit>}
     </div>
   );
 }

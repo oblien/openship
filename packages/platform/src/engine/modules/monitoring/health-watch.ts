@@ -82,6 +82,12 @@ import {
   type WorkloadTarget,
 } from "@repo/platform/engine/modules/monitoring/incident.service";
 import { HEALTH_WATCH_JOB, healthWatchActive, isManagedServerIdle } from "./health-watch-policy";
+import {
+  isProductionApplicationTarget,
+  pruneApplicationFailureState,
+  scanServerGroupApplicationFailures,
+  type ApplicationFailureProjectTarget,
+} from "./application-failures";
 import { desktopNetworkDisconnected } from "../../lib/desktop-network";
 import { isNetworkUnavailableError } from "../../lib/remote-state";
 import { projectRuntimeLockKey } from "../../lib/project-runtime-lock";
@@ -769,6 +775,7 @@ async function sweepOnce(opts?: HealthSweepOptions): Promise<HealthWatchSummary>
     countedWorkloads,
     summary,
     currentOnly: opts?.currentOnly === true,
+    filtered: Boolean(filtered),
     inspectedByServer: new Map<string, number>(),
     unreachableServers: new Set<string>(),
   };
@@ -869,6 +876,12 @@ async function sweepOnce(opts?: HealthSweepOptions): Promise<HealthWatchSummary>
       if (visited.has(key)) continue;
       if (settled(projectIdFromMemoryKey(key))) MEMORY.delete(key);
     }
+    // Only prune retired or deleted projects here, never active swept projects,
+    // so quiet-period suppression persists across healthy sweeps.
+    pruneApplicationFailureState(
+      Date.now(),
+      (projectId) => retired.has(projectId) || !known.has(projectId),
+    );
   }
 
   // The poll owns the event layer's lifecycle: each full pass renews the leases of
@@ -908,6 +921,7 @@ interface GroupContext {
   countedWorkloads: Set<string>;
   summary: HealthWatchSummary;
   currentOnly: boolean;
+  filtered: boolean;
   inspectedByServer: Map<string, number>;
   unreachableServers: Set<string>;
 }
@@ -1096,6 +1110,7 @@ async function sweepServerGroup(ctx: GroupContext): Promise<void> {
 
   /** Published the moment it exists, so the `finally` still disposes it on timeout. */
   const handle: GroupHandle = {};
+  const deadline = Date.now() + GROUP_DEADLINE_MS;
   try {
     await withTimeout(
       readServerGroup(ctx, first, { serverId, organizationId, handle }),
@@ -1201,6 +1216,20 @@ async function sweepServerGroup(ctx: GroupContext): Promise<void> {
       });
     }
   } finally {
+    if (
+      handle.listed &&
+      !handle.abandoned &&
+      !ctx.currentOnly &&
+      !ctx.filtered &&
+      handle.runtime &&
+      handle.appFailureTargets?.length
+    ) {
+      await scanServerGroupApplicationFailures({
+        runtime: handle.runtime,
+        targets: handle.appFailureTargets,
+        remainingMs: deadline - Date.now(),
+      });
+    }
     // Tears down the SSH loopback bridge; a no-op on the socket transport. On a
     // deadline this is also what unwedges the transport — `withTimeout` races the
     // body, it cannot cancel it.
@@ -1239,6 +1268,8 @@ interface GroupHandle {
    * false page `AGREE_TICKS` exists to prevent.
    */
   abandoned?: boolean;
+  /** Running production containers eligible for opt-in application failure log reads. */
+  appFailureTargets?: ApplicationFailureProjectTarget[];
 }
 
 async function readServerGroup(
@@ -1337,6 +1368,8 @@ async function readServerGroup(
     // that order is stable. Hence: everything the list view can't explain goes first.
     pending.sort((a, b) => inspectRank(a.container) - inspectRank(b.container));
 
+    const appFailureTargets = new Map<string, ApplicationFailureProjectTarget>();
+
     await mapWithLimit(pending, INSPECT_CONCURRENCY, async ({ candidate, workload, container }) => {
       // `mapWithLimit` is pull-based: an item behind a wedged worker is picked up only
       // when that worker answers, which on a deadline is long after this group was
@@ -1380,6 +1413,36 @@ async function readServerGroup(
       // line at which a sample from a dead tick can be dropped instead of acted on.
       if (handle.abandoned) return;
 
+      if (
+        !ctx.currentOnly &&
+        !ctx.filtered &&
+        container &&
+        workload.expectRunning &&
+        isProductionApplicationTarget({
+          environmentType: candidate.project.environmentType,
+          deploymentEnvironment: candidate.dep.environment,
+        })
+      ) {
+        const effectiveState = (sample?.state ?? container.state ?? "").toLowerCase().trim();
+        if (effectiveState === "running") {
+          const existingTarget = appFailureTargets.get(candidate.project.id);
+          if (existingTarget) {
+            existingTarget.containerIds.push(workload.containerId);
+          } else {
+            appFailureTargets.set(candidate.project.id, {
+              organizationId: candidate.dep.organizationId,
+              projectId: candidate.project.id,
+              projectSlug: candidate.project.slug,
+              projectName: candidate.project.name,
+              deploymentId: candidate.dep.id,
+              environmentType: candidate.project.environmentType,
+              deploymentEnvironment: candidate.dep.environment,
+              containerIds: [workload.containerId],
+            });
+          }
+        }
+      }
+
       try {
         await evaluate({
           candidate,
@@ -1410,6 +1473,10 @@ async function readServerGroup(
         );
       }
     });
+
+    if (!handle.abandoned) {
+      handle.appFailureTargets = [...appFailureTargets.values()];
+    }
   }
 }
 

@@ -43,8 +43,9 @@ try {
   // 1. The host provisions users; each SDK scope selects an authorized tenant.
   ship = await createShip(options);
   assert.ok(ship.operator);
+  // Alice is the trusted host operator. Only she may run this bare workload.
   const alice = await ship.operator.ensureIdentity({
-    issuer: "sdk-example", subject: "alice", email: "alice@example.test",
+    issuer: "sdk-example", subject: "alice", email: "alice@example.test", instanceAdmin: true,
   });
   const bob = await ship.operator.ensureIdentity({
     issuer: "sdk-example", subject: "bob", email: "bob@example.test",
@@ -54,7 +55,7 @@ try {
   sessions.set(aliceSession, { user: alice.user, sessionId: aliceSession });
   sessions.set(bobSession, { user: bob.user, sessionId: bobSession });
   await ship.start();
-  const customer = await ship.scope({
+  const operatorScope = await ship.scope({
     identity: aliceSession, organizationId: alice.personalOrganizationId,
   });
   const otherCustomer = await ship.scope({
@@ -64,21 +65,21 @@ try {
 
   // 2. Deploy generated files through the normal source/build pipeline.
   // With routing: none, this produces a static release without a public URL.
-  const first = await customer.deploy({
+  const first = await operatorScope.deploy({
     name: "generated-site",
     source: { type: "files", files: { "index.html": "<h1>Hello from version 1</h1>" } },
     onStep: (message) => console.log(message),
   });
-  const firstDeployment = await waitUntilReady(customer.deployment(first.deployment_id));
+  const firstDeployment = await waitUntilReady(operatorScope.deployment(first.deployment_id));
   assert.equal(firstDeployment.projectId, first.project_id);
-  const project = await customer.projects.get(first.project_id);
+  const project = await operatorScope.projects.get(first.project_id);
   assert.equal(project.organizationId, alice.personalOrganizationId);
   assert.equal(project.activeDeploymentId, first.deployment_id);
   console.log(`Deployed project ${project.id}.`);
 
   // 3. Update configuration and deploy changed code into the SAME project.
   const secret = randomBytes(24).toString("hex");
-  await customer.projects.mergeEnvVars(project.id, {
+  await operatorScope.projects.mergeEnvVars(project.id, {
     environment: "production",
     upserts: [
       { key: "APP_MESSAGE", value: "Hello from version 2", isSecret: false },
@@ -86,15 +87,15 @@ try {
     ],
     deletes: [],
   });
-  const second = await customer.deploy({
+  const second = await operatorScope.deploy({
     projectId: project.id,
     source: { type: "files", files: { "index.html": "<h1>Hello from version 2</h1>" } },
   });
   assert.equal(second.project_id, project.id);
   assert.notEqual(second.deployment_id, first.deployment_id);
-  await waitUntilReady(customer.deployment(second.deployment_id));
-  assert.equal((await customer.projects.get(project.id)).activeDeploymentId, second.deployment_id);
-  const history = await customer.deployments.list({ projectId: project.id });
+  await waitUntilReady(operatorScope.deployment(second.deployment_id));
+  assert.equal((await operatorScope.projects.get(project.id)).activeDeploymentId, second.deployment_id);
+  const history = await operatorScope.deployments.list({ projectId: project.id });
   assert.equal(history.total, 2);
   assert.deepEqual(new Set(history.data.map((item) => item.id)), new Set([first.deployment_id, second.deployment_id]));
   console.log("Updated configuration and deployed version 2; both releases are in history.");
@@ -111,7 +112,7 @@ try {
   // 5. Close, then reopen with the same installation ID, storage, and key.
   await ship.close({ mode: "drain" });
   ship = undefined;
-  await assert.rejects(customer.projects.list(), { code: "PLATFORM_CLOSED" });
+  await assert.rejects(operatorScope.projects.list(), { code: "PLATFORM_CLOSED" });
   ship = await createShip({ ...options, storage: { ...options.storage, migrations: "verify" } });
   assert.ok(ship.operator);
   const restored = await ship.operator.resolveIdentity({ issuer: "sdk-example", subject: "alice" });

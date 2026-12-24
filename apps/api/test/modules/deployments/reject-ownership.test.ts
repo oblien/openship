@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { buildBackgroundContext } from "@repo/platform/engine/lib/background-context";
 import { repos } from "@repo/db";
 import { seedOrg, seedProject, seedDeployment } from "../../helpers/seed";
 
@@ -35,7 +36,7 @@ describe("rollback predecessor ownership", () => {
         meta: { previousActiveDeploymentId: foreign.id },
       });
 
-      await expect(rejectDeployment(rejected.id, org.organizationId)).rejects.toMatchObject({
+      await expect(rejectDeployment(buildBackgroundContext(org), rejected.id)).rejects.toMatchObject({
         code: "NOT_FOUND",
       });
       expect(h.rollback).not.toHaveBeenCalled();

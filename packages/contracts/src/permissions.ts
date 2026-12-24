@@ -1,4 +1,5 @@
 import { Type, type Static } from "@sinclair/typebox";
+import { GitNamespace } from "./git-inputs";
 import { TokenSourceScopeSchema } from "./token-inputs";
 import type { ResourceOperationSchema, ScopedOperations, ResourceOperations } from "./resource-operations";
 
@@ -58,7 +59,7 @@ export const PermissionCollectionSchemas = {
   listWorkspaces: { action: "read", output: WorkspaceListSchema },
   requestAccess: { action: "read", input: accessRequestInput, output: PermissionAccessRequestSchema },
   orgMeta: { action: "read", output: Type.Object({ organizationId: Type.String(), isTeam: Type.Boolean(), memberCount: Type.Integer() }) },
-  listResources: { action: "read", input: Type.Object({ type: Type.String({ minLength: 1, maxLength: 100 }), owner: Type.Optional(Type.String({ maxLength: 100 })) }), output: Type.Array(Type.Object({ id: Type.String(), label: Type.String(), meta: Type.Optional(Type.Record(Type.String(), Type.Unknown())) })) },
+  listResources: { action: "read", input: Type.Object({ type: Type.String({ minLength: 1, maxLength: 100 }), owner: Type.Optional(GitNamespace) }), output: Type.Array(Type.Object({ id: Type.String(), label: Type.String(), meta: Type.Optional(Type.Record(Type.String(), Type.Unknown())) })) },
   createTeamOrg: { action: "write", input: Type.Object({ name: Type.String({ minLength: 1, maxLength: 200 }), slug: Type.Optional(Type.String({ minLength: 1, maxLength: 100, pattern: "^[a-z0-9]+(?:-[a-z0-9]+)*$" })) }), output: Type.Object({ id: Type.String(), name: Type.String(), isTeam: Type.Literal(true) }) },
   listGrants: { action: "read", input: Type.Object({ userId: Type.String({ minLength: 1, maxLength: 512 }) }), output: Type.Array(ResourceGrantSchema) },
   upsertGrant: { action: "write", input: Type.Composite([PermissionGrantSchema, Type.Object({ userId: Type.String({ minLength: 1, maxLength: 512 }) })]), output: Type.Union([ResourceGrantSchema, Type.Null()]) },

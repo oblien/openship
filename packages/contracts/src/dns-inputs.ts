@@ -33,4 +33,14 @@ export const VerifyZoneBody = Type.Object({
   hostname: Hostname,
 });
 
+export const DnsRouteRecordType = Type.Union([Type.Literal("A"), Type.Literal("AAAA"), Type.Literal("CNAME")]);
+export const DnsReplacementReview = Type.String({ pattern: "^[0-9a-f]{64}$" });
+export const InspectDnsRouteBody = Type.Object({
+  credentialId: Type.String({ minLength: 1, maxLength: 128 }),
+  zoneId: Type.Optional(Type.String({ minLength: 1, maxLength: 128 })),
+  hostname: Type.String({ minLength: 1, maxLength: 253 }),
+  recordType: DnsRouteRecordType,
+  projectId: Type.Optional(Type.String({ minLength: 1, maxLength: 128 })),
+}, { additionalProperties: false });
+
 export type TVerifyZoneBody = Static<typeof VerifyZoneBody>;

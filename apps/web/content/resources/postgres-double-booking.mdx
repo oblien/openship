@@ -1,0 +1,46 @@
+---
+title: "Two checkouts, one seat. Which reservation wins?"
+description: "Enforce one booking per seat in PostgreSQL, even when two copies of your API accept requests at once."
+date: "2026-12-16"
+category: "Databases"
+imageAlt: "PostgreSQL inserts seat B12 once and ignores the second booking"
+author: "OpenShip Team"
+---
+
+Both customers see seat B12 as available. Both click Book. Each API process reads an empty result before either process writes. A lock held in one application process cannot coordinate a second container.
+
+## Make the seat identity explicit
+
+The rule is one seat per performance. The same chair is available again tomorrow. Use both values as the database key. Run this example in one disposable session. It simulates the winning reservation followed by the conflicting one.
+
+```sql
+CREATE TEMP TABLE booking (
+  show_id integer,
+  seat text,
+  PRIMARY KEY (show_id, seat)
+);
+
+INSERT INTO booking VALUES (42, 'B12')
+ON CONFLICT (show_id, seat) DO NOTHING
+RETURNING *;
+
+INSERT INTO booking VALUES (42, 'B12')
+ON CONFLICT (show_id, seat) DO NOTHING
+RETURNING *;
+
+SELECT count(*) FROM booking;
+```
+
+## Use the returned row to decide
+
+The first insert returns 42 and B12. The second returns no rows. The final query still shows one reservation. Only confirm success after the transaction commits. For an empty result, ask the customer to choose another seat.
+
+## Test the real race
+
+For a concurrency test, use a shared test table in an isolated database. A temporary table is visible only inside the connection that created it. Begin a transaction in session A and insert the row. In session B, try the same insert. It can wait for A to finish. Commit A and B should return no rows. Repeat with a new seat and roll A back. Now B can claim the seat.
+
+A retry from the same customer needs a separate request identifier so you can return their existing reservation. A seat conflict alone cannot tell you whether the same person pressed Book twice. Never charge on the strength of the initial availability check.
+
+[Plan the database migration](/docs/guides/database-migrations)
+
+Reference · [PostgreSQL · INSERT](https://www.postgresql.org/docs/current/sql-insert.html)

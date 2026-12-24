@@ -54,20 +54,25 @@ it("submits welcomes and no-reply mail through the configured plan with a stable
   const welcome = { ...message, sender: "support" as const, replyTo: "support@openship.io", messageId: "<welcome>" };
   await expect(sendMail(welcome)).resolves.toBe(true);
   await sendMail(welcome);
-  await sendMail({ ...message, messageId: "<invoice>" });
+  await sendMail({ ...message, fromName: "OpenShip Billing", messageId: "<invoice>" });
+  await sendMail({ ...welcome, messageId: "<manage-reminder>" });
   const [url, options] = submit.mock.calls[0]!;
   expect(url).toBe("http://127.0.0.1:4051/api/mail/send");
   expect(options).toMatchObject({
     method: "POST", redirect: "error",
     headers: { authorization: "Bearer fixture-domain-key", "content-type": "application/json" },
   });
-  const [first, retry, invoice] = submit.mock.calls.map(([, init]) => JSON.parse(String(init?.body)));
-  expect(first).toMatchObject({ from: "support@openship.io", replyTo: ["support@openship.io"], to: [message.to] });
+  const [first, retry, invoice, reminder] = submit.mock.calls.map(([, init]) => JSON.parse(String(init?.body)));
+  expect(first).toMatchObject({ from: "support@openship.io", fromName: "OpenShip Support", replyTo: ["support@openship.io"], to: [message.to] });
   expect(first.idempotencyKey).toMatch(/^[a-f0-9]{64}$/);
   expect(retry).toEqual(first);
-  expect(invoice.from).toBe("noreply@openship.io");
+  expect(invoice).toMatchObject({ from: "noreply@openship.io", fromName: "OpenShip Billing" });
   expect(invoice.idempotencyKey).not.toBe(first.idempotencyKey);
   expect(invoice).not.toHaveProperty("replyTo");
+  expect(reminder).toMatchObject({
+    from: "support@openship.io", fromName: "OpenShip Support", replyTo: ["support@openship.io"],
+  });
+  expect(reminder.idempotencyKey).not.toBe(first.idempotencyKey);
 });
 
 it.each([

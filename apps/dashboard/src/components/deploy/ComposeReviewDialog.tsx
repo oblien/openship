@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 import type { ComposeChanges, ComposeReview, ComposeServiceDiff } from "@repo/contracts";
+import { ENV_MASK } from "@repo/core";
 import { Icon } from "@repo/ui/icons";
 import { useI18n } from "@/components/i18n-provider";
 import { Button } from "@/components/ui/button";
@@ -35,50 +36,86 @@ export function ComposeChangeSummary({ changes }: { changes?: ComposeChanges }) 
   );
 }
 
+function isPrivateField({ path, before, after }: ComposeServiceDiff["fields"][number]) {
+  return (
+    path.startsWith("environment.") ||
+    path.startsWith("build.args.") ||
+    before === ENV_MASK ||
+    after === ENV_MASK
+  );
+}
+
 function ServiceDiff({ service }: { service: ComposeServiceDiff }) {
   const { t } = useI18n();
   const copy = t.projects.redeploy.composeReview;
   return (
     <section className="overflow-hidden rounded-2xl bg-card" aria-label={service.name}>
-      <div className="flex items-center justify-between gap-4 px-5 py-4">
-        <h3 className="min-w-0 break-all text-sm font-medium text-foreground">{service.name}</h3>
-        <span className="shrink-0 text-xs text-muted-foreground">{copy[service.kind]}</span>
-      </div>
-      <div
-        className="mx-5 mb-5 overflow-hidden rounded-xl bg-background/60 font-mono text-xs leading-6"
-        dir="ltr"
-      >
-        {service.fields.map((field) => (
-          <div key={field.path} className="border-t border-border/40 first:border-0">
-            <div className="px-4 py-2 text-muted-foreground">{field.path}</div>
-            {field.before !== null && (
-              <div className="flex gap-3 bg-danger-bg px-4 py-1.5 text-danger">
-                <span className="select-none" aria-hidden="true">
-                  −
-                </span>
-                <span className="sr-only">{copy.before}: </span>
-                <pre className="min-w-0 whitespace-pre-wrap break-all font-inherit">
-                  {field.before}
-                </pre>
-              </div>
-            )}
-            {field.after !== null && (
-              <div className="flex gap-3 bg-success-bg px-4 py-1.5 text-success">
-                <span className="select-none" aria-hidden="true">
-                  +
-                </span>
-                <span className="sr-only">{copy.after}: </span>
-                <pre className="min-w-0 whitespace-pre-wrap break-all font-inherit">
-                  {field.after}
-                </pre>
-              </div>
-            )}
-          </div>
-        ))}
-        {!service.fields.length && (
-          <p className="px-4 py-3 font-sans text-muted-foreground">{copy.settingsChanged}</p>
+      <div className="flex items-center gap-2.5 px-4 py-3.5 sm:px-5">
+        <Icon name="docker" className="size-4 shrink-0 text-muted-foreground" />
+        <h3 className="min-w-0 flex-1 break-all text-sm font-semibold">{service.name}</h3>
+        {service.kind !== "changed" && (
+          <span className="text-xs text-muted-foreground">{copy[service.kind]}</span>
         )}
       </div>
+      {service.fields.map((field) => {
+        const { path, before, after } = field;
+        // Keep secrets out of the DOM even if an older API sends literal values.
+        const hidden = isPrivateField(field);
+        const status = before === null ? "added" : after === null ? "removed" : "changed";
+        return (
+          <div key={path} className="border-t border-border/50 px-4 py-3 sm:px-5">
+            {path === "advanced" ? (
+              <p className="text-sm text-muted-foreground">{copy.settingsChanged}</p>
+            ) : (
+              <>
+                <div className="flex items-center justify-between gap-3">
+                  <code dir="ltr" className="min-w-0 text-xs [overflow-wrap:anywhere]">
+                    {path}
+                  </code>
+                  {hidden && (
+                    <span className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
+                      <Icon name="lock" className="size-3.5" />
+                      {copy[status]}
+                    </span>
+                  )}
+                </div>
+                {!hidden && (
+                  <div
+                    className="mt-2 overflow-hidden rounded-lg font-mono text-xs leading-5"
+                    dir="ltr"
+                  >
+                    {(
+                      [
+                        ["before", before],
+                        ["after", after],
+                      ] as const
+                    ).map(
+                      ([side, value]) =>
+                        value !== null && (
+                          <div
+                            key={side}
+                            className={`flex gap-3 px-3 py-1.5 ${side === "before" ? "bg-danger-bg text-danger" : "bg-success-bg text-success"}`}
+                          >
+                            <span className="select-none" aria-hidden="true">
+                              {side === "before" ? "−" : "+"}
+                            </span>
+                            <span className="sr-only">{copy[side]}</span>
+                            <pre className="min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]">
+                              {value}
+                            </pre>
+                          </div>
+                        ),
+                    )}
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+        );
+      })}
+      {!service.fields.length && (
+        <p className="px-5 pb-4 text-sm text-muted-foreground">{copy.settingsChanged}</p>
+      )}
     </section>
   );
 }
@@ -110,6 +147,9 @@ export function ComposeReviewDialog({
   const inFlight = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [changedAgain, setChangedAgain] = useState(false);
+  const hasHiddenValues = review.composeDiff?.some((service) =>
+    service.fields.some(isPrivateField),
+  );
   const canApply = onApply && /^[a-f0-9]{64}$/.test(review.composeRevision ?? "");
   const apply = async () => {
     if (!canApply || inFlight.current) return;
@@ -167,15 +207,13 @@ export function ComposeReviewDialog({
       aria-busy={pending}
       className="flex max-h-[calc(100dvh-2rem)] flex-col text-foreground outline-none"
     >
-      <header className="shrink-0 px-5 pb-5 pt-6 sm:px-8 sm:pt-8">
+      <header className="shrink-0 px-5 py-5 sm:px-6">
         <div className="flex items-start justify-between gap-4">
           <div>
-            <h2 id={headingId} className="text-xl font-semibold tracking-tight sm:text-2xl">
+            <h2 id={headingId} className="text-lg font-semibold tracking-tight">
               {copy.title}
             </h2>
-            <p className="mt-2 max-w-2xl text-sm leading-relaxed text-muted-foreground">
-              {copy.description}
-            </p>
+            <p className="mt-1 text-sm leading-5 text-muted-foreground">{copy.description}</p>
           </div>
           <Button
             variant="ghost"
@@ -187,21 +225,27 @@ export function ComposeReviewDialog({
             <Icon name="close" aria-hidden="true" />
           </Button>
         </div>
-        <div className="mt-5 flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-muted-foreground">
-          {(["changed", "added", "removed"] as const).map((kind) =>
-            review.composeChanges?.[kind]?.length ? (
-              <span key={kind}>
-                <span className="me-1.5 font-medium text-foreground">
-                  {review.composeChanges[kind].length}
+        <div className="flex flex-wrap items-center gap-x-4 text-xs text-muted-foreground">
+          {(review.composeDiff?.length ?? 0) > 1 &&
+            (["changed", "added", "removed"] as const).map((kind) =>
+              review.composeChanges?.[kind]?.length ? (
+                <span key={kind} className="mt-3">
+                  <span className="me-1.5 font-medium text-foreground">
+                    {review.composeChanges[kind].length}
+                  </span>
+                  {copy[kind]}
                 </span>
-                {copy[kind]}
-              </span>
-            ) : null,
+              ) : null,
+            )}
+          {hasHiddenValues && (
+            <span className="mt-3 flex items-center gap-1.5">
+              <Icon name="lock" className="size-3.5" />
+              {copy.secretsHidden}
+            </span>
           )}
-          <span className="ms-auto">{copy.secretsHidden}</span>
         </div>
       </header>
-      <div className="min-h-0 overflow-y-auto overscroll-contain px-5 pb-6 sm:px-8">
+      <div className="min-h-0 overflow-y-auto overscroll-contain px-5 pb-5 sm:px-6">
         {changedAgain && (
           <p role="status" className="mb-4 rounded-xl bg-warning-bg p-4 text-sm text-warning">
             {copy.changedAgain}
@@ -222,11 +266,13 @@ export function ComposeReviewDialog({
           </p>
         )}
       </div>
-      <footer className="shrink-0 border-t border-border/50 px-5 py-5 sm:px-8">
-        <p className="mb-5 text-xs leading-relaxed text-muted-foreground">
-          {copy.preservationHint}
-        </p>
-        <div className="flex flex-wrap items-center justify-end gap-2">
+      <footer className="shrink-0 border-t border-border/50 px-5 py-4 sm:px-6">
+        {!!review.composeChanges?.removed?.length && (
+          <p className="mb-3 text-xs leading-relaxed text-muted-foreground">
+            {copy.preservationHint}
+          </p>
+        )}
+        <div className="flex flex-wrap items-center justify-end gap-2 max-sm:[&>button]:grow max-sm:[&>button]:px-2">
           <Button variant="ghost" className="me-auto" disabled={pending} onClick={onClose}>
             {copy.cancel}
           </Button>

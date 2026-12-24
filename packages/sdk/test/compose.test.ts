@@ -9,6 +9,92 @@ it("preserves replica counts and private ports through normalized Compose sync",
   expect(() => normalizeComposeServices({ services: { api: { image: "app:stable", scale: 2, deploy: { replicas: 3 } } } }, "/tmp")).toThrow(/agree/);
 });
 
+// `docker compose config` normalizes every healthcheck to the explicit array
+// form (`["CMD-SHELL", ...]`) and every depends_on entry to `{condition, ...}`.
+// The sync mapper used to drop both — a synced stack deployed without its
+// health checks and without the healthy-ordered startup the file declared.
+it("preserves healthcheck and long-form depends_on conditions in CLI and SDK Compose sync", () => {
+  const [db, api] = normalizeComposeServices(
+    {
+      services: {
+        db: {
+          image: "postgres:16",
+          healthcheck: {
+            test: ["CMD-SHELL", "pg_isready -U app"],
+            interval: "5s",
+            timeout: "3s",
+            retries: 12,
+            start_period: "10s",
+          },
+        },
+        api: {
+          image: "api:test",
+          depends_on: {
+            db: { condition: "service_healthy", required: true },
+            migrate: { condition: "service_completed_successfully" },
+          },
+        },
+      },
+    },
+    "/tmp",
+  );
+  expect(db?.advanced?.healthcheck).toEqual({
+    test: "pg_isready -U app",
+    interval: "5s",
+    timeout: "3s",
+    retries: 12,
+    startPeriod: "10s",
+  });
+  expect(api?.dependsOn).toEqual(["db", "migrate"]);
+  expect(api?.advanced?.dependsOnConditions).toEqual({
+    db: "service_healthy",
+    migrate: "service_completed_successfully",
+  });
+});
+
+it("keeps service_started dependencies unconditional in CLI and SDK Compose sync", () => {
+  const [service] = normalizeComposeServices(
+    {
+      services: {
+        api: {
+          image: "api:test",
+          depends_on: { db: { condition: "service_started", required: true } },
+        },
+      },
+    },
+    "/tmp",
+  );
+  expect(service?.dependsOn).toEqual(["db"]);
+  expect(service?.advanced?.dependsOnConditions).toBeUndefined();
+});
+
+it("normalizes healthcheck test forms the way the import wizard does", () => {
+  const [exec, disabled] = normalizeComposeServices(
+    {
+      services: {
+        exec: { image: "app:test", healthcheck: { test: ["CMD", "/bin/check", "--flag"] } },
+        disabled: { image: "app:test", healthcheck: { test: ["NONE"] } },
+      },
+    },
+    "/tmp",
+  );
+  expect(exec?.advanced?.healthcheck?.test).toEqual(["/bin/check", "--flag"]);
+  expect(disabled?.advanced?.healthcheck).toEqual({ disable: true });
+});
+
+it("refuses an unsupported depends_on condition instead of dropping it", () => {
+  expect(() =>
+    normalizeComposeServices(
+      {
+        services: {
+          api: { image: "api:test", depends_on: { db: { condition: "service_restarted" } } },
+        },
+      },
+      "/tmp",
+    ),
+  ).toThrow(/cannot deploy faithfully/);
+});
+
 it("preserves private shared memory for CLI and SDK Compose sync", () => {
   const [service] = normalizeComposeServices({ services: { vllm: { image: "vllm:test", shm_size: "2g", gpus: "all" } } }, "/tmp");
   expect(service?.advanced?.shmSize).toBe(2147483648);
@@ -78,4 +164,42 @@ it.each([
       "/tmp",
     ),
   ).toThrow(/cannot deploy faithfully/);
+});
+
+it("keeps combined long-form volume modes in CLI and SDK Compose sync", () => {
+  const [service] = normalizeComposeServices(
+    {
+      services: {
+        app: {
+          image: "app:test",
+          volumes: [
+            {
+              type: "bind",
+              source: "/host/data",
+              target: "/data",
+              read_only: true,
+              bind: { selinux: "z" },
+            },
+            {
+              type: "volume",
+              source: "cache",
+              target: "/cache",
+              read_only: true,
+              volume: { nocopy: true },
+            },
+          ],
+        },
+      },
+    },
+    "/tmp",
+  );
+  expect(service?.volumes).toEqual(["/host/data:/data:ro,z", "cache:/cache:ro,nocopy"]);
+});
+
+it("keeps dependency names from normalized Compose JSON literal", () => {
+  const [service] = normalizeComposeServices(
+    { services: { api: { image: "app", depends_on: ["$db", "cache"] } } },
+    "/repo",
+  );
+  expect(service?.dependsOn).toEqual(["$db", "cache"]);
 });

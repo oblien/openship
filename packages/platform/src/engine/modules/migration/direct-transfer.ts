@@ -330,8 +330,12 @@ export function rsyncCommand(
   // The reviewed destination is an empty/owned copy (or an explicitly
   // approved overwrite). Remove stale destination files after a successful
   // directory copy, matching the streamed transport's replacement semantics.
+  // --checksum compares contents when sizes match. Size and mtime alone keep
+  // a different file that was copied with the same timestamp. The read is
+  // repeated on every resume attempt: a retry without it would skip that
+  // file and leave the old bytes in place.
   // Keep progress counters machine-readable across rsync versions and locales.
-  const flags = `-a --protect-args --partial --partial-dir=.openship-partial --info=progress2 --no-human-readable --timeout=60${dir ? " --delete-delay" : ""}${compress ? " -z" : ""}`;
+  const flags = `-a --checksum --protect-args --partial --partial-dir=.openship-partial --info=progress2 --no-human-readable --timeout=60${dir ? " --delete-delay" : ""}${compress ? " -z" : ""}`;
   const dash_e = `-e ${sq(sshCommand)}`;
   const slash = dir ? "/" : "";
   const local = `${sq(localPath)}${slash}`;

@@ -1,0 +1,35 @@
+---
+title: "Почему загрузки исчезают после повторного развёртывания Docker?"
+description: "Проверьте путь к файлам в двух контейнерах."
+date: "2026-12-16"
+category: "Docker"
+imageAlt: "После замены контейнера остался только файл в /data"
+author: "OpenShip Team"
+---
+
+Том в `/data` не сохраняет файлы, записанные за его пределами.
+
+## Проверка
+
+Выполните команды в одной оболочке на тестовой машине. Пример создаёт и удаляет собственный том.
+
+```sh
+vol=$(docker volume create) &&
+docker run --rm -v "$vol:/data" alpine:3.21 sh -c '
+  echo saved > /data/photo
+  echo transient > /tmp/photo
+' &&
+docker run --rm -v "$vol:/data:ro" alpine:3.21 sh -c '
+  cat /data/photo
+  test -f /tmp/photo || echo missing
+' &&
+docker volume rm "$vol"
+```
+
+## Что проверить
+
+Ожидайте `saved` и `missing`. До смены пути проверьте место загрузки и сохраните старые файлы.
+
+[Руководство OpenShip](/docs/guides/persistent-storage)
+
+Источник · [Docker · Volumes](https://docs.docker.com/engine/storage/volumes/)

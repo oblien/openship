@@ -1420,11 +1420,23 @@ describe("cluster setup pages", () => {
     ).not.toBeNull();
     expect(host.querySelector("input")).toBeNull();
   });
+  it("offers only the organization’s eligible providers when choosing hosted network members", async () => {
+    h.capabilities.mockResolvedValue({ ...clusterCapabilitiesFixture(), serverIds: ["server-a"] });
+    await render(undefined, "cloud", false);
+    await fill(host.querySelector(`input[placeholder="${c.namePlaceholder}"]`), "Production");
+    await click(c.continue);
+    expect(host.textContent).toContain("Alpha");
+    expect(host.textContent).not.toContain("Beta");
+    expect(host.textContent).not.toContain("Add server");
+    expect(h.capabilities).toHaveBeenCalledOnce();
+  });
+
   it.each([undefined, "cluster-a"])("blocks direct Cloud access for clusterId=%s", async (id) => {
+    h.capabilities.mockResolvedValue({ ...clusterCapabilitiesFixture(), available: false, serverIds: [] });
     await render(id, "cloud", false);
     expect(host.textContent).toContain(c.selfHostedOnly);
     expect(host.querySelector("input")).toBeNull();
-    expect(h.capabilities).not.toHaveBeenCalled();
+    expect(h.capabilities).toHaveBeenCalledOnce();
     expect(h.get).not.toHaveBeenCalled();
     expect(h.servers).not.toHaveBeenCalled();
   });

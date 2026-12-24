@@ -50,8 +50,10 @@ export default {
 };
 ```
 
-This trusted host file selects one local user. A multi-user integration should verify identities through
-its own authentication service. Retain the same key, instance ID, and storage when reopening.
+This configuration creates an ordinary local user for project management. For bare builds,
+use a trusted host operator created with `instanceAdmin: true`. Calling `ensureIdentity`
+again keeps the existing role. Multi-user integrations should verify identities through
+their own authentication service. Retain the same key, instance ID, and storage when reopening.
 
 ## Run a command
 

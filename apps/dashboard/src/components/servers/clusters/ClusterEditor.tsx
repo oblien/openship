@@ -14,7 +14,7 @@ import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/Checkbox";
 import { CustomSelect } from "@/components/ui/CustomSelect";
 import { BlurIp } from "@/components/BlurIp";
-import { usePlatform } from "@/context/PlatformContext";
+import { useClusterAccess } from "@/hooks/use-cluster-access";
 import { getApiErrorMessage } from "@/lib/api";
 import { privateNetworksApi } from "@/lib/api/private-networks";
 import { computeClustersApi } from "@/lib/api/compute-clusters";
@@ -33,8 +33,7 @@ interface EditorData {
 export function ClusterEditor({ id, networkId }: { id?: string; networkId?: string }) {
   const { t } = useI18n();
   const c = t.servers.clusters;
-  const { selfHosted, deployMode } = usePlatform();
-  const eligible = selfHosted && deployMode !== "cloud";
+  const { eligible, loadCapabilities } = useClusterAccess();
   const [data, setData] = useState<EditorData | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -45,7 +44,7 @@ export function ClusterEditor({ id, networkId }: { id?: string; networkId?: stri
     if (eligible)
       void (async () => {
         try {
-          const capabilities = await privateNetworksApi.capabilities();
+          const capabilities = await loadCapabilities();
           const [networks, clusters, initial] =
             capabilities.available && capabilities.canManage
               ? await Promise.all([
@@ -62,7 +61,7 @@ export function ClusterEditor({ id, networkId }: { id?: string; networkId?: stri
     return () => {
       active = false;
     };
-  }, [id, eligible, attempt]);
+  }, [id, eligible, loadCapabilities, attempt]);
   const unavailable =
     !eligible || (data && !data.capabilities.available)
       ? c.selfHostedOnly

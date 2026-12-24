@@ -352,13 +352,20 @@ it("restores integration credentials before auth initialization in the packaged 
   await run(
     "bun",
     [
-      "build",
-      join(repo, "apps/api/src/index.ts"),
-      "--target=node",
-      `--outfile=${entry}`,
-      "--external=cpu-features",
-      "--external=ssh2",
-      "--external=dockerode",
+      "--eval",
+      `
+        import { jsoncParserPlugin } from "./packages/platform/node-bundle.mjs";
+        const result = await Bun.build({
+          entrypoints: ["./apps/api/src/index.ts"],
+          target: "node",
+          outdir: process.argv[1],
+          naming: "index.mjs",
+          plugins: [jsoncParserPlugin],
+          external: ["cpu-features", "ssh2", "dockerode"],
+        });
+        if (!result.success) throw new AggregateError(result.logs, "API bundle failed");
+      `,
+      bundle,
     ],
     {
       cwd: repo,

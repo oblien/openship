@@ -3,6 +3,8 @@ import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import {
   PRICING,
+  managementIncludedServers,
+  managementPricing,
   resolveMailPricing,
   PLANS,
   PLAN_IDS,
@@ -26,6 +28,7 @@ import {
   pricingUi,
   activeCampaign,
   effectiveMonthlyPrice,
+  annualSavingsPercent,
   type PlanTierId,
   type PricingLocale,
 } from "./index";
@@ -61,6 +64,7 @@ describe("pricing catalog (pricing.json)", () => {
       .toEqual([[300, 5000], [900, 40000], [1900, 100000], [4900, 300000]]);
     expect(catalog.tiers.map(tier => [tier.sendingMonthlyCents, mailTierRecipients(tier, "sending")]))
       .toEqual([[100, 5000], [500, 25000], [1500, 75000], [4000, 200000]]);
+    expect(catalog.tiers.map(tier => tier.recipientsPerMinute)).toEqual([120, 240, 360, 600]);
     const packs = catalog.recipientPacks;
     expect(packs.thousands.map(n => [n * 1000, n * packs.centsPerThousand]))
       .toEqual([[2000, 100], [10000, 500], [50000, 2500]]);
@@ -91,12 +95,38 @@ describe("pricing catalog (pricing.json)", () => {
     expect(PLAN_IDS).toEqual(union);
   });
 
-  it("prices monthly compute from $12 and keeps management at $5", () => {
+  it("prices monthly compute from $12 and distinguishes Basic and Priority server allowances", () => {
     expect(PRICING.plans.map((p) => p.price.monthly)).toEqual([0, 1200, 2400, 4700, 11900, null]);
-    expect(PRICING.management.monthlyCents).toBe(500);
-    expect(PRICING.management.priorityMonthlyCents).toBe(2000);
+    expect(PRICING.management).toMatchObject({
+      monthlyCents: 500,
+      priorityMonthlyCents: 1000,
+      includedServers: 3,
+      priorityIncludedServers: 5,
+      extraServerMonthlyCents: 300,
+    });
     expect(resolvePlan("hobby").support).toBe("email");
     expect(resolvePlan("hobby").features).toContain("Email support");
+  });
+
+  it("offers two months off Manage plans and extra servers only with yearly checkout", () => {
+    expect(managementPricing(false).annual).toBeUndefined();
+    const { annual, monthlyCents } = managementPricing(true);
+    expect(annual).toEqual({ basicCents: 5000, priorityCents: 10000, extraServerCents: 3000 });
+    expect(annualSavingsPercent(monthlyCents, annual!.basicCents)).toBe(17);
+  });
+
+  it("uses the shared allowance only for catalogs without a separate Priority allowance", () => {
+    expect(managementIncludedServers(PRICING.management, "basic")).toBe(3);
+    expect(managementIncludedServers(PRICING.management, "priority")).toBe(5);
+    expect(managementIncludedServers({ includedServers: 2 }, "priority")).toBe(2);
+  });
+
+  it("rejects a Priority allowance outside the supported range", () => {
+    const catalog = structuredClone(PRICING);
+    for (const count of [catalog.management.includedServers - 1, catalog.management.maxServers + 1]) {
+      catalog.management.priorityIncludedServers = count;
+      expect(pricingCatalogSchema.safeParse(catalog).success).toBe(false);
+    }
   });
 
   it("ships exactly one popular tier", () => {
@@ -149,8 +179,10 @@ describe("pricing catalog (pricing.json)", () => {
     expect(planAllowsServices("free")).toBe(false);
   });
 
-  it("requires a subscription for Cloud projects and compute while retaining connected-server addresses", () => {
-    expect(planLimits("free").maxProjects).toBe(0);
+  it("includes one static project without compute, cloud builds or running services", () => {
+    expect(planLimits("free").maxProjects).toBe(1);
+    expect(planLimits("free").concurrentBuilds).toBe(0);
+    expect(resolvePlan("free").oblienLimits.max_workspaces).toBe(0);
     expect(planLimits("free").buildMinutesPerMonth).toBe(0);
     expect(planLimits("free").runningServices).toBe(0);
     expect(planLimits("free").freeSubdomains).toBe(10);
@@ -158,9 +190,12 @@ describe("pricing catalog (pricing.json)", () => {
     expect(planMonthlyCredits("free")).toBe(0);
   });
 
-  it("uses singular service copy for the one-service Hobby allowance", () => {
+  it("uses singular copy for one project or one running service", () => {
     for (const plan of PRICING.plans) {
-      expect(plan.limits.maxProjects, `${plan.id}.maxProjects`).not.toBe(1);
+      if (plan.limits.maxProjects === 1) {
+        expect(plan.features).toContain("staticOnly");
+        expect(plan.features).not.toContain("projects");
+      }
       if (plan.limits.runningServices === 1) expect(plan.features).toContain("oneRunningService");
       else expect(plan.features).not.toContain("oneRunningService");
     }
@@ -175,7 +210,7 @@ describe("pricing catalog (pricing.json)", () => {
       "workloads", // plan-guard: assertPlanAllowsDeployShape
       "services", // plan-guard: assertPlanAllowsServices
       "runningServices", // Oblien max_workspaces + plan-guard
-      "maxProjects", // plan-guard: assertProjectQuota
+      "maxProjects", // plan-guard: assertCloudProjectQuota
       "concurrentBuilds", // cloud-build-queue admission
       "maxResourceTier", // saved preset ceiling, plan-guard
       "maxServiceResources", // explicit per-service CPU/RAM, plan-guard
@@ -655,6 +690,7 @@ describe("pricing copy (locales/*.json)", () => {
 describe("pricing resolution", () => {
   it("interpolates limits into localized feature copy", () => {
     const free = resolvePlan("free", "en");
+    expect(free.features).toContain("1 static project from a built folder");
     expect(free.features).toContain("0 build minutes per month");
     expect(free.features).toContain("10 free .opsh.io subdomains");
     expect(free.features.join(" ")).not.toMatch(/\{[a-z]/i);
@@ -875,3 +911,24 @@ describe("locale coverage matches the dashboard", () => {
 // Type-level guard: PricingLocale must stay assignable from the file list.
 const _localeCheck: PricingLocale = "en";
 void _localeCheck;
+
+describe("annualSavingsPercent", () => {
+  it("rounds the saving of a year against twelve months", () => {
+    expect(annualSavingsPercent(1200, 12000)).toBe(17);
+    expect(annualSavingsPercent(1000, 9000)).toBe(25);
+  });
+
+  it("covers every published plan with an annual price", () => {
+    for (const plan of PRICING.plans) {
+      const { monthly, annual } = plan.price;
+      if (monthly && annual) expect(annualSavingsPercent(monthly, annual)).toBeGreaterThan(0);
+    }
+  });
+
+  it("returns null when there is no saving to show", () => {
+    expect(annualSavingsPercent(1200, 14400)).toBeNull();
+    expect(annualSavingsPercent(1200, null)).toBeNull();
+    expect(annualSavingsPercent(null, 12000)).toBeNull();
+    expect(annualSavingsPercent(0, 0)).toBeNull();
+  });
+});

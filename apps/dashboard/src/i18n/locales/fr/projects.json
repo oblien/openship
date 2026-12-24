@@ -45,6 +45,8 @@
     "updateAvailable": "Update"
   },
   "hosting": {
+    "aws": "Géré par AWS",
+    "cluster": "Cluster de serveurs",
     "cloud": "Cloud",
     "server": "Serveur",
     "local": "Local"
@@ -234,12 +236,13 @@
   },
   "stats": {
     "serverRequests": "Requêtes serveur",
-    "uniqueIPs": "IP uniques",
+    "providerRequests": "Requêtes {provider}",
+    "pageRequests": "Requêtes de pages",
     "avgResponse": "Réponse moy.",
     "bandwidthOut": "Bande passante sortante",
     "bandwidth": "Bande passante",
     "requestsSubtext": "{total} au total, {avg}/h en moyenne",
-    "uniqueIPsSubtext": "{pct} % du total",
+    "pageRequestsSubtext": "{pct} % du total",
     "responseTime": "Temps de réponse",
     "bandwidthInSubtext": "{value} entrant",
     "loading": "Chargement…",
@@ -256,6 +259,7 @@
   },
   "monitoring": {
     "noDataTitle": "Aucune donnée de surveillance pour le moment",
+    "trafficUnsupported": "Les statistiques de trafic ne sont pas disponibles pour ce déploiement.",
     "noDataDescription": "Les analyses apparaîtront ici une fois que l'application déployée commencera à recevoir du trafic.",
     "resourcesTitle": "Utilisation des ressources",
     "resourcesSubtitle": "En direct, actualisé toutes les quelques secondes",
@@ -272,6 +276,7 @@
     "reconnect": "Reconnecter",
     "live": "En direct",
     "offline": "Déconnecté",
+    "visits": "Visites",
     "visitorsTitle": "Visiteurs par pays",
     "visitorsSubtitle": "{total} requêtes depuis {countries} pays",
     "visitors": "Visiteurs",

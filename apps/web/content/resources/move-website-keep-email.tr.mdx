@@ -1,0 +1,31 @@
+---
+title: "E-postayı kesmeden site taşıma"
+description: "IP değişmeden önce MX hedefini izleyin."
+date: "2026-12-16"
+category: "Guide"
+imageAlt: "OpenShip Mail örnek posta kutuları"
+author: "OpenShip Team"
+---
+
+MX kaydı aynı kalsa bile posta farklı bir IP adresine gidebilir.
+
+## Deneyin
+
+Alan adınızı girin. MX yanıtındaki her posta sunucusunun adreslerini kaydedip DNS bölgesini dışa aktarın.
+
+```sh
+domain=example.com
+dig +short MX "$domain"
+dig +short A "$domain"
+dig +short AAAA "$domain"
+dig +short TXT "$domain"
+dig +short TXT "_dmarc.$domain"
+```
+
+## Neyi kontrol etmeli?
+
+Hedef kök alan adıysa değişikliği posta sağlayıcınızla görüşün. SPF, DKIM ve DMARC kayıtlarını koruyun. Dışarıdan ileti gönderip yanıtı doğrulayın.
+
+[OpenShip rehberi](/docs/guides/custom-domains)
+
+Kaynak · [Cloudflare email records](https://developers.cloudflare.com/dns/manage-dns-records/how-to/email-records/)

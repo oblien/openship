@@ -26,6 +26,7 @@ import { getOblienClient } from "./oblien-client";
 import { ensureLinkedCloudServer } from "./cloud/server-connection";
 import { createProvisionLock } from "./provision-lock";
 import {
+  assertCloudCanDeploy,
   assertCloudCanSpend,
   syncOblienEntitlement,
 } from "../modules/billing/billing-oblien-quota";
@@ -307,7 +308,9 @@ async function ensureDockerHost(
       );
     }
     if (managed.remote) throw new AppError("A Cloud server cannot delegate its subscription", 409, "CLOUD_SERVER_LINK_INVALID");
-    await assertCloudCanSpend(input.organizationId, managed.id);
+    if (existing?.state === "ready" && existing.workspaceId)
+      await assertCloudCanDeploy(input.organizationId, managed.id, existing.workspaceId);
+    else await assertCloudCanSpend(input.organizationId, managed.id);
     const { client, namespace } = await getNamespaceClient(input.organizationId, managed.id);
     const requested =
       existing?.resources ??

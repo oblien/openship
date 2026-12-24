@@ -1,0 +1,31 @@
+---
+title: "Почему основной домен работает, а www нет"
+description: "Проверьте сертификат и конечный адрес обоих имён."
+date: "2026-12-16"
+category: "Migrations"
+imageAlt: "Основной домен, порт и состояние SSL"
+author: "OpenShip Team"
+---
+
+Перед перенаправлением браузер подключается к www. Ошибка DNS или сертификата прерывает переход.
+
+## Проверка
+
+Подставьте свою открытую страницу. Первый запрос выводит заголовки, второй проходит до пяти перенаправлений.
+
+```sh
+for host in example.com www.example.com; do
+  url="https://$host/docs/start?ref=check"
+  curl -sS -o /dev/null -D - "$url"
+  curl -sSL --max-redirs 5 -o /dev/null \
+    -w '%{http_code} %{num_redirects} %{url_effective}\n' "$url"
+done
+```
+
+## Что проверить
+
+Проверьте DNS и сертификат, а при 404 привязку домена. Убедитесь, что нет цикла и путь с параметрами сохранился.
+
+[Руководство OpenShip](/docs/cloud/dns-cutover)
+
+Источник · [curl](https://curl.se/docs/manpage.html#--location)

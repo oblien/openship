@@ -104,6 +104,23 @@ describe("project.repo env writes (PGlite)", () => {
     expect(rows.map((r) => r.key).sort()).toEqual(["DELETEME", "KEEP"]);
   });
 
+  it("keeps linked keys out of build inputs and protects them from source defaults", async () => {
+    const ref = { connectionId: "store", path: "billing", field: "password" };
+    await ctx.repo.mergeEnvVarScopes("p1", "production", [{
+      serviceId: null, deletes: [], upserts: [{ key: "SECRET", value: "encrypted empty", isSecret: true, externalSecret: ref }],
+    }]);
+    expect(await ctx.repo.getEnvMap("p1", "production", null)).not.toHaveProperty("SECRET");
+    expect(await ctx.repo.fillMissingEnvVars("p1", "production", [
+      { key: "SECRET", value: "source-default", isSecret: false },
+      { key: "SECRET", serviceId: "svc1", value: "service-default", isSecret: false },
+    ])).toEqual([]);
+    const rows = await ctx.repo.listEnvVars("p1", "production", null);
+    expect(rows.find(row => row.key === "SECRET")).toMatchObject({ externalSecret: ref, value: "encrypted empty" });
+    await expect(ctx.repo.mergeEnvVarScopes("p1", "production", [{ deletes: ["SECRET"], upserts: [] }],
+      () => { throw new Error("stale edit"); })).rejects.toThrow("stale edit");
+    expect((await ctx.repo.listEnvVars("p1", "production", null)).find(row => row.key === "SECRET")?.externalSecret).toEqual(ref);
+  });
+
   it("bulkSetEnvVars REPLACES the project-level production scope only", async () => {
     await ctx.repo.bulkSetEnvVars("p1", "production", [{ key: "ONLY", value: "1", isSecret: false }]);
 

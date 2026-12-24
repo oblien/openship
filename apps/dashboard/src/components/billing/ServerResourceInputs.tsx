@@ -6,6 +6,7 @@ import type { CustomServerResources } from "@repo/core";
 import { Icon, type IconName } from "@repo/ui/icons";
 import { interpolate, useI18n } from "@/components/i18n-provider";
 import { Input } from "@/components/ui/input";
+import { RangeInput } from "@/components/ui/RangeInput";
 import { cn } from "@/lib/utils";
 
 export type ServerResourceValues = Record<keyof CustomServerResources, string>;
@@ -116,8 +117,7 @@ export function ServerResourceInputs({
                   </span>
                 </div>
               </div>
-              <input
-                type="range"
+              <RangeInput
                 min={min}
                 max={max}
                 step={step}
@@ -125,7 +125,7 @@ export function ServerResourceInputs({
                 aria-label={label}
                 disabled={disabled}
                 onChange={(event) => onChange({ ...values, [key]: event.target.value })}
-                className="mt-4 h-1.5 w-full cursor-pointer appearance-none rounded-full bg-muted focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring disabled:cursor-wait [&::-webkit-slider-thumb]:size-3.5 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-primary [&::-moz-range-thumb]:size-3.5 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:border-0 [&::-moz-range-thumb]:bg-primary"
+                className="mt-4"
               />
               <p
                 id={`${id}-${key}-range`}

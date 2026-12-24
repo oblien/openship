@@ -8,7 +8,7 @@ import { BillingPlanSummary } from "@/app/(dashboard)/billing/_components/billin
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { PricingCards } from "@/components/billing/PricingCards";
-import { BillingIntervalPicker } from "./BillingIntervalPicker";
+import { BillingIntervalPicker, annualSavingsLabel } from "./BillingIntervalPicker";
 import type { PlanTierId } from "@repo/core";
 import { useI18n } from "@/components/i18n-provider";
 import type { BillingSubscription } from "@repo/contracts";
@@ -105,7 +105,7 @@ function PlanPicker({
   const { payload, loading, error, retry } = useCloudPlans();
   // Preserve an explicit website choice; new purchases start with monthly billing.
   const [purchaseInterval, setInterval] = useState<"monthly" | "annual">(requestedInterval ?? "monthly");
-  const annualSavings = payload && payload.annual.monthsFree > 0 ? payload.ui.monthsFree : undefined;
+  const annualSavings = payload ? annualSavingsLabel(payload.plans, t) : undefined;
   const interval =
     subscription && subscription.status !== "canceled" ? subscription.interval : !complimentary && payload?.annual.enabled ? purchaseInterval : "monthly";
   const hasPlan = !needsCloudPlan({ tier: currentPlan, subscription, complimentary });
@@ -296,7 +296,7 @@ function PlanPicker({
   const showIntroduction = !preserveProject && !(canChooseMode && purchase.tabs === "header");
 
   const controls = (
-    <div className="flex flex-wrap items-center justify-end gap-3">
+    <div className={`flex flex-wrap items-center gap-3 ${preserveProject ? "justify-start" : "sm:justify-end"}`}>
       {showRequestedPlan && (
         <Button
           type="button"
@@ -323,13 +323,13 @@ function PlanPicker({
       )}
       {payload.annual.enabled && !complimentary &&
         (!subscription || subscription.status === "canceled") && (
-          <BillingIntervalPicker value={interval} onChange={setInterval} disabled={busy} />
+          <BillingIntervalPicker value={interval} onChange={setInterval} disabled={busy} annualBadge={annualSavings} />
         )}
       {payload.custom && visiblePlans.length > 0 && (
         <div
           role="group"
           aria-label={t.billing.custom.configuration}
-          className="inline-flex gap-1 rounded-xl bg-muted/40 p-1"
+          className="inline-flex max-w-full flex-wrap gap-1 rounded-xl bg-muted/40 p-1"
         >
           {(["plans", "custom"] as const).map((value) => (
             <Button
@@ -391,7 +391,7 @@ function PlanPicker({
         >
           {canChooseMode && purchase.tabs === "inline" && !purchase.management && <CloudPurchaseTabs />}
           {canChooseMode ? (
-            <CloudPurchaseHeaderContent details={details} controls={controls} />
+            <CloudPurchaseHeaderContent mode="monthly" details={details} controls={controls} />
           ) : (
             details
           )}
@@ -459,7 +459,6 @@ function PlanPicker({
                 purchasesDisabled={!selectable || changes.busy || purchaseDisabled || managing || Boolean(checkoutUrl) || (canPurchase && !referral.ready)}
                 selectionLabel={canModify ? t.billing.planChange.review : undefined}
                 interval={interval}
-                annualSavings={annualSavings}
                 workspaceScoped={workspaceScoped}
               />
             ) : (

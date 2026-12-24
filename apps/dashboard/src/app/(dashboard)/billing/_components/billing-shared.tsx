@@ -7,7 +7,7 @@ import { PendingCheckoutsPanel } from "@/components/billing/CheckoutRecovery";
 import { PLANS, type CloudAllocation } from "@repo/core";
 import { CapacitySummary } from "@/components/shared/CapacitySummary";
 import type { BillingState } from "@/lib/api/billing";
-import { isNewCloudCustomer, needsCloudPlan } from "@/lib/billing-presentation";
+import { isNewCloudCustomer, monthlyCoverageStatus, needsCloudPlan } from "@/lib/billing-presentation";
 import { useI18n, interpolate } from "@/components/i18n-provider";
 import { Button } from "@/components/ui/button";
 import { CloudPlanOffer } from "@/components/billing/CloudPlanOffer";
@@ -69,9 +69,7 @@ export function BillingPlanSummary({
   const price = plan?.price[interval];
   const status =
     state.compute?.billingMode === "monthly"
-      ? state.compute.covered
-        ? t.billing.compute.covered
-        : t.billing.compute.needsAttention
+      ? t.billing.compute[monthlyCoverageStatus(state.compute)]
       : hasPlan
         ? ((t.billing.sidebar.statuses as Record<string, string>)[state.status] ??
           state.status.replace(/_/g, " "))

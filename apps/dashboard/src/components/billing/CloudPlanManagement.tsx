@@ -1,5 +1,6 @@
 "use client";
 
+import { SkeletonList } from "@/components/ui/Skeleton";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -25,11 +26,13 @@ import { BillingUsage } from "./BillingUsage";
 import { BillingTopups } from "./BillingTopups";
 import { PendingCheckoutsProvider, usePendingCheckouts } from "./PendingCheckoutsContext";
 import {
+  hasCheckoutStatus,
   isMonthlyCloudPlan,
   isNewCloudCustomer,
   subscriptionNeedsPayment,
 } from "@/lib/billing-presentation";
 import { cloudSpaceHref, type CloudPlanTab } from "@/lib/cloud-spaces";
+import { NamespaceDashboardLink } from "@/components/servers/NamespaceDashboardLink";
 import { CloudPlanPicker } from "./CloudPlanPicker";
 
 type PlanProps = {
@@ -85,8 +88,12 @@ function PlanContent({
   }, [workspaceId, refreshKey]);
   const billing = useScopedResource(load, 60_000);
   const state = billing.data;
-  const pendingPurchase =
-    pending.count > 0 ? pending.items.find((item) => item.kind === "subscription") : undefined;
+  const pendingPurchase = pending.attentionCount > 0
+    ? pending.items.find((item) => item.kind === "subscription" && hasCheckoutStatus(item))
+    : undefined;
+  const hasBillingHistory = state
+    ? !isNewCloudCustomer(state)
+    : Boolean(billing.error && server.planTierId !== "free");
   const topups = Boolean(state && !isMonthlyCloudPlan(state) && state.topups?.available);
   const requested = query.get("tab");
   const tab: CloudPlanTab =
@@ -116,10 +123,13 @@ function PlanContent({
       {header(
         state?.plan?.name ?? (server.planTierId === "free" ? pendingPurchase?.name : undefined),
       )}
+      {state?.capabilities?.namespaceDashboard && (
+        <NamespaceDashboardLink key={workspaceId} workspaceId={workspaceId} />
+      )}
       <PlanDetailTabs
         value={tab}
         href={href}
-        pending={pending.count}
+        pending={pending.attentionCount}
         extra={[
           { key: "activity", label: t.servers.detail.tabs.activity, icon: "clock" },
           { key: "topups", label: t.billing.tabs.topups, icon: "coins", hidden: !topups },
@@ -141,8 +151,8 @@ function PlanContent({
           }
         />
       )}
-      {(pending.count > 0 ||
-        subscriptionNeedsPayment(state?.subscription?.status ?? state?.status)) && (
+      {(pending.attentionCount > 0 ||
+        subscriptionNeedsPayment(state?.subscription?.status ?? state?.status ?? server.subscriptionStatus)) && (
         <section
           role="alert"
           className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-danger/10 p-4 text-sm text-danger"
@@ -211,9 +221,7 @@ function PlanContent({
                 <h2 className="text-base font-medium">{t.servers.resources.capacity}</h2>
                 {resources && <CapacitySummary resources={resources} />}
                 {billing.loading && (
-                  <p role="status" className="text-sm text-muted-foreground">
-                    {t.billing.workspaces.loading}
-                  </p>
+                  <SkeletonList label={t.billing.workspaces.loading} count={2} />
                 )}
               </section>
             )}
@@ -230,15 +238,13 @@ function PlanContent({
             {tab === "topups" && <BillingTopups state={state} />}
           </>
         ) : tab !== "overview" && tab !== "activity" && billing.loading ? (
-          <p role="status" className="text-sm text-muted-foreground">
-            {t.billing.workspaces.loading}
-          </p>
+          <SkeletonList label={t.billing.workspaces.loading} count={2} />
         ) : null}
         {tab === "payment" && (
           <BillingPaymentsPanel
             workspaceId={workspaceId}
-            portalAvailable={state?.capabilities?.portal === true}
-            hasHistory={Boolean(state && !isNewCloudCustomer(state))}
+            portalAvailable={state ? state.capabilities?.portal === true : hasBillingHistory}
+            hasHistory={hasBillingHistory}
           >
             {state?.subscription && (
               <BillingSubscriptionControls

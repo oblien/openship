@@ -60,8 +60,8 @@ import {
 } from "./maildir";
 import { recountDomain } from "./domain-counts";
 
-export { MAIL_DOMAIN_RE as DOMAIN_RE } from "../mail-domain";
-export const PLATFORM_LOCAL_PART = "openship";
+import { PLATFORM_LOCAL_PART } from "../mail-domain";
+export { MAIL_DOMAIN_RE as DOMAIN_RE, PLATFORM_LOCAL_PART } from "../mail-domain";
 
 export class PlatformMailboxError extends Error {}
 

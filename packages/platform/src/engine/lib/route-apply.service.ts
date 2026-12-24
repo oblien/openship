@@ -48,7 +48,7 @@ import {
   removeCloudProjectRoute,
   type CloudRouteProject,
 } from "./cloud-route.service";
-import { webhookProxyTarget } from "../config/index";
+import { webhookRouteOptions } from "./webhook-route";
 import type { HostPortTargetIdentity } from "./host-port-target";
 import {
   loopbackHostPortFromUrl,
@@ -94,13 +94,6 @@ export interface RouteRegister {
   port?: number;
   isCustomDomain: boolean;
   /**
-   * Force (`true`) or suppress (`false`) the `/_openship/hooks/` webhook-proxy
-   * location. Omit to auto-detect from the project's `webhookDomain` — callers
-   * setting the webhook domain pass it explicitly because the project row isn't
-   * updated yet at call time.
-   */
-  webhook?: boolean;
-  /**
    * Composite single-domain routing compiled from the project's vercel.json
    * (`compileVercelRouting`): extra path-proxy locations (e.g. `/api/` → backend),
    * redirects, and response headers. Passed straight to `registerRoute`.
@@ -129,6 +122,16 @@ export interface RouteRegister {
   observedLoopbackPublishes?: ObservedLoopbackPublish[];
 }
 
+export interface WebhookRouteEdit {
+  hostname: string;
+  enabled: boolean;
+}
+
+/** Only a completed edge write counts. A skipped or failed vhost is absent. */
+export interface AppliedRoutes {
+  appliedHostnames: ReadonlySet<string>;
+}
+
 export interface RouteRemove {
   hostname: string;
   isCustomDomain: boolean;
@@ -150,19 +153,23 @@ export async function reconcileProjectRoutes(
     /** The control plane's dashboard port; set only for the self-app's own routes. */
     controlPlanePort?: number;
     registers?: RouteRegister[];
+    webhookEdit?: WebhookRouteEdit;
     removes?: RouteRemove[];
     /** Repair actions surface best-effort failures without rolling back saved routes. */
     onWarning?: (message: string) => void;
     onLog?: (message: string) => void;
   },
-): Promise<void> {
+): Promise<AppliedRoutes | void> {
   const warn = (message: string) => {
     errorDiagnostics.warn("platform/engine/lib/route-apply.service", message);
     opts.onWarning?.(message);
   };
-  const registers = opts.registers ?? [];
-  const removes = opts.removes ?? [];
-  if (registers.length === 0 && removes.length === 0) return;
+  const edit = opts.webhookEdit;
+  const requested = edit
+    ? (opts.registers ?? []).filter(r => r.hostname.toLowerCase() === edit.hostname)
+    : opts.registers ?? [];
+  const dropped = edit ? [] : opts.removes ?? [];
+  if (requested.length === 0 && dropped.length === 0) return;
 
   if (opts.deployment && !activeDeploymentForProject(project, opts.deployment)) {
     throw new AppError("The active deployment changed. Refresh the project and retry routing.", 409, "DEPLOYMENT_CHANGED");
@@ -175,16 +182,25 @@ export async function reconcileProjectRoutes(
   // Cloud: page/workspace primitives. The webhook proxy is an nginx concern, so
   // it does not apply here (cloud webhook delivery uses a different path).
   if (target.deployTarget === "cloud") {
-    for (const r of removes) await removeCloudProjectRoute(project, r);
-    if (registers.length) {
+    for (const r of dropped) await removeCloudProjectRoute(project, r);
+    if (requested.length) {
       // Recompile the desired project table once. A per-domain root-only write
       // would erase rewrites, headers and composite service routes during retry.
       const { applyProjectRouting } = await import("../modules/domains/routing-apply.service");
       await applyProjectRouting(project.id, { onWarning: opts.onWarning, onLog: opts.onLog });
-      for (const route of registers) opts.onLog?.(`Applied route ${route.hostname}.`);
+      for (const route of requested) opts.onLog?.(`Applied route ${route.hostname}.`);
     }
     return;
   }
+
+  // Apply ownership before resolving a server, including fallback removals and
+  // callers that build register/remove lists directly from endpoint changes.
+  const domains = await repos.domain.listByProject(project.id);
+  const operators = new Set(domains.filter(d => d.operatorManagedOrigin).map(d => d.hostname.toLowerCase()));
+  const managed = (route: { hostname: string }) => !operators.has(route.hostname.toLowerCase());
+  const registers = requested.filter(managed);
+  const removes = dropped.filter(managed);
+  if (!registers.length && !removes.length) return;
 
   // Self-hosted: the deployment's own routing provider, resolved once.
   //
@@ -312,6 +328,7 @@ export async function reconcileProjectRoutes(
       loopbackGuard = { target: hostPortTarget, edgeProxy, publishes };
     }
 
+    const appliedHostnames = new Set<string>();
     const applyRoutes = async () => {
       if (loopbackGuard) {
         // A legacy/deleted DB row can leave a vhost with no durable claim. Import
@@ -333,7 +350,9 @@ export async function reconcileProjectRoutes(
         });
       }
 
-      const webhookHost = project.webhookDomain?.trim().toLowerCase() || null;
+      const webhook = webhookRouteOptions(
+        edit ? (edit.enabled ? edit.hostname : null) : project.webhookDomain, hostPortTarget,
+      );
       // Sanitized here, not trusted from the row: the API validates on write, but a
       // value could also have been seeded from a repo config or an older schema, and
       // this string is interpolated into generated nginx config.
@@ -341,7 +360,7 @@ export async function reconcileProjectRoutes(
       const successfulPublishes: ObservedLoopbackPublish[] = [];
 
       const externalHosts = new Set(
-        (registers.length ? await repos.domain.listByProject(project.id) : [])
+        domains
           .filter(d => d.externalIngress).map(d => d.hostname),
       );
 
@@ -364,7 +383,8 @@ export async function reconcileProjectRoutes(
           );
           continue;
         }
-        const isWebhook = r.webhook ?? (!!webhookHost && r.hostname.toLowerCase() === webhookHost);
+        const isWebhook = webhook && !r.redirectHost && r.hostname.toLowerCase() === webhook.webhookDomain;
+        if (edit?.enabled && !isWebhook) continue;
         try {
           await registerProjectRoute(project, routing, {
             domain: r.hostname,
@@ -387,7 +407,7 @@ export async function reconcileProjectRoutes(
             // limit takes effect on save rather than waiting for a redeploy — the same
             // treatment a domain/port edit already gets.
             ...(proxy ? { proxy } : {}),
-            ...(isWebhook ? { webhookProxy: webhookProxyTarget } : {}),
+            ...(isWebhook ? { webhookProxy: webhook.webhookProxy } : {}),
             ...(r.proxyLocations?.length ? { proxyLocations: r.proxyLocations } : {}),
             ...(r.redirects?.length ? { redirects: r.redirects } : {}),
             ...(r.headerRules?.length ? { headerRules: r.headerRules } : {}),
@@ -396,6 +416,7 @@ export async function reconcileProjectRoutes(
             ...(r.trailingSlash === undefined ? {} : { trailingSlash: r.trailingSlash }),
             ...(r.redirectHost ? { redirectHost: r.redirectHost } : {}),
           });
+          appliedHostnames.add(r.hostname.toLowerCase());
           opts.onLog?.(`Applied route ${r.hostname} → ${r.notFound ? "configured paths (404 otherwise)" : r.staticRoot ?? r.targetUrl}.`);
           successfulPublishes.push(...(loopbackPublishesByRegister.get(r) ?? []));
         } catch (err) {
@@ -434,6 +455,7 @@ export async function reconcileProjectRoutes(
     } else {
       await applyRoutes();
     }
+    return { appliedHostnames };
   } finally {
     // Only ours to release when we resolved it — a caller-supplied `opts.routing`
     // belongs to whoever built it and may still be in use after we return.

@@ -34,7 +34,7 @@ import { resolveEdgeProviderOptions } from "../../lib/edge-provider-options";
 import { manageDomainSsl, tlsIssuedElsewhere } from "../../lib/domain-ssl";
 import { withLiveProjectRuntimeMutation } from "../../lib/project-runtime-lock";
 import { createProvisionLock } from "../../lib/provision-lock";
-import { sshManager } from "../../lib/ssh-manager";
+import { withServerExecution } from "../../lib/server-execution";
 import { canRouteSelfApp } from "../../lib/self-app-routing";
 import { findLocalServer } from "../../lib/startup/self-server";
 import { resolveProjectLiveDeployTarget } from "../projects/project-deploy-target";
@@ -110,6 +110,7 @@ export async function staleProjectEdgeUpstreams(
   const addCandidate = (domain: Domain, ref: string | null | undefined, containerPort: number | undefined) => {
     const hostname = domain.hostname.toLowerCase();
     const containerId = usableRef(ref);
+    if (domain.operatorManagedOrigin) return;
     if (containerId && containerPort && !isArtifactRef(containerId) && !topologyHosts.has(hostname) && !domain.targetPath) {
       candidates.push({ hostname, containerId, containerPort });
     }
@@ -121,7 +122,7 @@ export async function staleProjectEdgeUpstreams(
   const serviceHostnames = plans.map(({ route }) => route.hostname);
   for (const { service, route } of plans) {
     const domain = domainByHostname.get(route.hostname.toLowerCase());
-    if (!domain || domain.serviceId !== service.id || resolveRouteRedirect(route, serviceHostnames)) continue;
+    if (!domain || domain.serviceId !== service.id || resolveRouteRedirect(route, serviceHostnames, domainByHostname)) continue;
     const row = rowByService.get(service.id);
     if (row && !isArtifactRef(row.imageRef)) addCandidate(domain, row.containerId, route.targetPort);
   }
@@ -130,7 +131,7 @@ export async function staleProjectEdgeUpstreams(
   const projectHostnames = projectDomains.map((domain) => domain.hostname);
   for (const domain of projectDomains) {
     const port = domain.targetPort ?? (defs.length ? null : project.port);
-    if (!port || resolveRouteRedirect(domain, projectHostnames)) continue;
+    if (!port || resolveRouteRedirect(domain, projectHostnames, domainByHostname)) continue;
     const owner = pickProjectPortOwner({ port, services: defs, rowByService, domainRows: domains });
     const containerId = owner ? rowByService.get(owner.serviceId)?.containerId : deployment.containerId;
     addCandidate(domain, containerId, owner?.containerPort ?? port);
@@ -221,7 +222,7 @@ export async function prepareServerEdge(
   }
   const scope = server.isLocal ? "provision:local" : `provision:server:${serverId}`;
   await createProvisionLock(scope).run(() =>
-    sshManager.withExecutor(serverId, async (executor) => {
+    withServerExecution(organizationId, serverId, async (executor) => {
       await recoverInterruptedTakeover(executor, opts.onLog);
       await deliverManagedImage({
         kind: "edge",

@@ -1,7 +1,7 @@
 import { assertServiceRedirects } from "../../lib/service-redirects";
 import { resolveRouteRedirect } from "../../lib/domain-redirect";
 import { isMaterializedAppRow } from "./materialized-app-row";
-import { primaryAppWithInfrastructure, isMultiServiceProject } from "../deployments/compose/project-services";
+import { hasComposeFileSource, primaryAppWithInfrastructure, isMultiServiceProject } from "../deployments/compose/project-services";
 export { isMaterializedAppRow } from "./materialized-app-row";
 /**
  * Service business logic - CRUD and compose sync.
@@ -146,6 +146,7 @@ import type {
 } from "@repo/contracts";
 import { withLiveProjectRuntimeMutation, withProjectRuntimeLock } from "../../lib/project-runtime-lock";
 import { assertServiceAccess } from "./service-access";
+import { activeServiceSecrets } from "../external-secrets/runtime";
 import { getServiceEnvironment } from "./service-environment-state";
 import { OperationError, parseOptionalEnvironmentScope } from "@repo/contracts";
 
@@ -1121,7 +1122,7 @@ export async function updateService(
       const routingFields = compileProjectRoutingFields(project.routingConfig);
       const redirectHosts = [...domainByHostname.keys(), ...nextByHost.keys()];
       const registers: RouteRegister[] = nextRoutes.map((route, i) => {
-        const redirect = resolveRouteRedirect(route, redirectHosts);
+        const redirect = resolveRouteRedirect(route, redirectHosts, domainByHostname);
         const observed = route.targetPort
           ? observedLoopbackPublishFromUrl({
               targetUrl: targetUrls[i],
@@ -1368,10 +1369,10 @@ export async function listServiceEnvVars(
   await assertServiceAccess(ctx, projectId, serviceId);
 
   const vars = await repos.project.listEnvVars(projectId, environment, serviceId);
-  // Decrypt and mask secrets
-  return vars.map((v) => ({
-    ...v,
-    value: v.isSecret ? ENV_MASK : decrypt(v.value),
+  return vars.map(({ externalSecret, ...row }) => ({
+    ...row,
+    ...(externalSecret && { externalSecret }),
+    value: row.isSecret || externalSecret ? ENV_MASK : decrypt(row.value),
   }));
 }
 
@@ -1417,7 +1418,7 @@ async function setServiceEnvVarsUnlocked(
     }
     if (v.value === ENV_MASK) {
       if (!prior?.isSecret) throw new Error(`masked-env-without-source:${v.key}`);
-      return { key: v.key, value: prior.value, isSecret: v.isSecret ?? prior.isSecret };
+      return { key: v.key, value: prior.value, isSecret: prior.externalSecret ? true : v.isSecret ?? prior.isSecret, externalSecret: prior.externalSecret };
     }
     return {
       key: v.key,
@@ -1439,7 +1440,7 @@ export async function revealServiceEnvVars(
 ): Promise<Record<string, string>> {
   await assertServiceAccess(ctx, projectId, serviceId);
   const rows = await repos.project.listEnvVars(projectId, environment, serviceId);
-  return Object.fromEntries(rows.map((row) => [row.key, decrypt(row.value)]));
+  return Object.fromEntries(rows.filter(row => !row.externalSecret).map((row) => [row.key, decrypt(row.value)]));
 }
 
 // ─── Compose Sync ────────────────────────────────────────────────────────────
@@ -2054,7 +2055,7 @@ export async function getServiceVolumeSizes(
  * (it's the only key an adopted container with a foreign name has) — see
  * live-state.ts for the resolution order.
  */
-async function resolveServiceContainer(
+async function serviceRuntimeTarget(
   ctx: RequestContext,
   projectId: string,
   serviceId: string,
@@ -2078,6 +2079,16 @@ async function resolveServiceContainer(
   const svc = (await repos.service.listByProject(projectId)).find((s) => s.id === serviceId);
   if (!svc) throw new Error("Service not found");
 
+  return { project, dep, svc };
+}
+
+async function resolveServiceContainer(
+  ctx: RequestContext,
+  projectId: string,
+  serviceId: string,
+  target?: Awaited<ReturnType<typeof serviceRuntimeTarget>>,
+) {
+  const { project, dep, svc } = target ?? await serviceRuntimeTarget(ctx, projectId, serviceId);
   const rows = await repos.service.listByDeployment(dep.id);
   const row = rows.find((r) => r.serviceId === serviceId);
 
@@ -2175,6 +2186,7 @@ async function provisionServiceContainer(
     throw new AppError(`"${service.name}" builds from source — use Redeploy to build and start it.`,
       409, "SERVICE_BUILD_REQUIRED");
   }
+  const runtimeSecrets = await activeServiceSecrets(dep, service);
   if (!service.enabled) {
     await repos.service.update(serviceId, { enabled: true });
   }
@@ -2199,6 +2211,7 @@ async function provisionServiceContainer(
     if (entry.level === "error" || entry.level === "warn") errorDiagnostics.error("platform/engine/modules/services/service.service", tag, line);
     else console.log(tag, line);
   });
+  if (runtimeSecrets) logger.protectSecrets(runtimeSecrets.values());
   const snapshot = (dep.meta ?? {}) as DeploymentConfigSnapshot;
   if (snapshot.managedServer) {
     if (snapshot.managedServer.projectId !== projectId) {
@@ -2234,6 +2247,7 @@ async function provisionServiceContainer(
   }
   try {
     const result = await deployComposeServices(project, dep, runtime, logger, {
+      runtimeSecrets,
       // The project's own caps. Omitting this fell back to the cloud free tier
       // inside createServiceDeployConfig, so adding/starting a single service
       // always produced a 512 MB container no matter what the project was set to.
@@ -2465,7 +2479,11 @@ export async function getServiceRuntimeLogs(
   tail?: number,
   deploymentId?: string,
 ) {
-  const { runtime, containerId } = await resolveServiceContainer(ctx, projectId, serviceId, deploymentId);
+  const target = await serviceRuntimeTarget(ctx, projectId, serviceId, deploymentId);
+  const { composeMonitor } = await import("../monitoring/aws/compose");
+  const monitor = await composeMonitor(target.project, target.dep);
+  if (monitor) return monitor.logs(tail, target.svc.name);
+  const { runtime, containerId } = await resolveServiceContainer(ctx, projectId, serviceId, target);
   try {
     return await runtime.getRuntimeLogs(containerId, tail);
   } finally {
@@ -2525,11 +2543,15 @@ export async function streamServiceRuntimeLogs(
   onLog: (entry: LogEntry) => void,
   opts?: RuntimeLogStreamOptions & Pick<RuntimeLogsInput, "deploymentId">,
 ) {
+  const target = await serviceRuntimeTarget(ctx, projectId, serviceId, opts?.deploymentId);
+  const { composeMonitor } = await import("../monitoring/aws/compose");
+  const monitor = await composeMonitor(target.project, target.dep);
+  if (monitor) return monitor.stream(onLog, opts, target.svc.name);
   const { runtime, containerId, serverId } = await resolveServiceContainer(
     ctx,
     projectId,
     serviceId,
-    opts?.deploymentId,
+    target,
   );
   try {
     const stop = await runtime.streamRuntimeLogs(containerId, onLog, opts);

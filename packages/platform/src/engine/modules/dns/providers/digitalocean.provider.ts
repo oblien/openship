@@ -1,3 +1,5 @@
+import { routingDnsSupportsApexCname } from "@repo/core";
+import { dnsApiToken } from "../types";
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 /**
  * DigitalOcean DNS provider.
@@ -44,6 +46,7 @@ import {
   DnsRecordConflictError,
   OPENSHIP_RECORD_COMMENT,
   isOpenshipManaged,
+  checkDnsRecordSnapshot,
   selectDnsRecord,
 } from "../types";
 
@@ -62,7 +65,7 @@ const OWNER_LABEL = "_openship-owner";
 /** Stands in for `*` in a marker name: a wildcard label is only valid leftmost. */
 const WILDCARD_OWNER_LABEL = "_openship-owner-wildcard";
 
-const MARKER_PATTERN = /^openship-owner;type=([A-Z]+);id=(\d+)$/;
+const MARKER_PATTERN = /^openship-owner;type=([A-Z]+);id=(\d+)(?:;project=([a-zA-Z0-9_-]+)|;(acm))?$/;
 
 /** The name servers a domain must be delegated to for DigitalOcean to answer for it. */
 const DIGITALOCEAN_NAMESERVERS = new Set([
@@ -184,13 +187,17 @@ export function ownerMarkerName(fqdn: string): string {
     : `${OWNER_LABEL}.${name}`;
 }
 
-export function ownerMarkerValue(type: DnsRecordType, id: string): string {
-  return `openship-owner;type=${type};id=${id}`;
+export function ownerMarkerValue(type: DnsRecordType, id: string, comment?: string): string {
+  const project = /^Managed by OpenShip project ([a-zA-Z0-9_-]+)$/.exec(comment ?? "");
+  const suffix = project ? `;project=${project[1]}` : comment === "AWS certificate validation" ? ";acm" : "";
+  return `openship-owner;type=${type};id=${id}${suffix}`;
 }
 
-export function parseOwnerMarker(value: string): { type: string; id: string } | null {
+export function parseOwnerMarker(value: string): { type: string; id: string; comment?: string } | null {
   const match = MARKER_PATTERN.exec(dnsTxtValue(value).trim());
-  return match ? { type: match[1]!, id: match[2]! } : null;
+  return match ? { type: match[1]!, id: match[2]!,
+    ...(match[3] ? { comment: `Managed by OpenShip project ${match[3]}` } : match[4] ? { comment: "AWS certificate validation" } : {}),
+  } : null;
 }
 
 function isMarkerName(fqdn: string): boolean {
@@ -217,7 +224,7 @@ function formatContent(type: DnsRecordType, content: string): string {
   return type === "TXT" ? dnsTxtValue(content) : content;
 }
 
-function toRecord(item: DoRecordItem, zone: string, owned: boolean): DnsRecord {
+function toRecord(item: DoRecordItem, zone: string, owned: boolean | string): DnsRecord {
   const type = item.type as DnsRecordType;
   const content =
     type === "CNAME" || type === "MX"
@@ -236,7 +243,7 @@ function toRecord(item: DoRecordItem, zone: string, owned: boolean): DnsRecord {
     ttl: item.ttl,
     proxied: false,
     ...(typeof item.priority === "number" ? { priority: item.priority } : {}),
-    ...(owned ? { comment: OPENSHIP_RECORD_COMMENT } : {}),
+    ...(owned ? { comment: typeof owned === "string" ? owned : OPENSHIP_RECORD_COMMENT } : {}),
   };
 }
 
@@ -270,14 +277,14 @@ async function listOwned(
     if (filter?.type) items = items.filter((r) => r.type === filter.type);
   }
 
-  const owned = new Set<string>();
+  const owned = new Map<string, string>();
   for (const marker of markers) {
     const parsed = parseOwnerMarker(marker.data);
-    if (parsed) owned.add(`${toFqdn(marker.name, zone)}|${parsed.type}|${parsed.id}`);
+    if (parsed) owned.set(`${toFqdn(marker.name, zone)}|${parsed.type}|${parsed.id}`, parsed.comment ?? OPENSHIP_RECORD_COMMENT);
   }
   return items.map((item) => {
     const fqdn = toFqdn(item.name, zone);
-    return toRecord(item, zone, owned.has(`${ownerMarkerName(fqdn)}|${item.type}|${item.id}`));
+    return toRecord(item, zone, owned.get(`${ownerMarkerName(fqdn)}|${item.type}|${item.id}`) ?? false);
   });
 }
 
@@ -329,8 +336,44 @@ async function dropMarkersFor(
   }
 }
 
+async function createRecord(credentials: DnsProviderCredentials, zoneId: string, input: DnsRecordInput) {
+  const token = dnsApiToken(credentials);
+  const fqdn = normalizeName(input.name);
+  // Nothing was there, so this record IS ours — and only this branch writes a
+  // marker, which is what makes the marker mean "Openship created this".
+  const created = await doRequest<{ domain_record: DoRecordItem }>(token, recordsPath(zoneId), {
+    method: "POST",
+    body: JSON.stringify({ type: input.type, name: toRelativeName(fqdn, zoneId), data: formatContent(input.type, input.content),
+      ttl: Math.max(MIN_TTL, input.ttl ?? DEFAULT_TTL), ...(input.priority != null && { priority: input.priority }) }),
+  });
+  const id = String(created.domain_record.id);
+  try {
+    await doRequest(token, recordsPath(zoneId), {
+      method: "POST",
+      body: JSON.stringify({
+        type: "TXT",
+        name: toRelativeName(ownerMarkerName(fqdn), zoneId),
+        data: ownerMarkerValue(input.type, id, input.comment),
+        ttl: DEFAULT_TTL,
+      }),
+    });
+  } catch (err) {
+    // An unmarked record we created would outlive the domain: nothing could
+    // prove it is ours. Take it back down and report the original failure.
+    await deleteById(token, zoneId, id).catch((cleanupFailure) =>
+      observeCaughtError(cleanupFailure, SOURCE),
+    );
+    throw err;
+  }
+  return toRecord(created.domain_record, zoneId, input.comment ?? true);
+}
+
 export const digitaloceanDnsProvider: DnsProvider = {
   name: "digitalocean",
+  async listZones(credentials) {
+    const domains = await doList<DoDomainItem>(dnsApiToken(credentials), "/domains", "domains");
+    return domains.map(({ name }) => ({ id: name, name }));
+  },
 
   formatContent,
 
@@ -344,7 +387,7 @@ export const digitaloceanDnsProvider: DnsProvider = {
   },
 
   async preflight(credentials: DnsProviderCredentials) {
-    if (!credentials.apiToken.trim()) {
+    if (!dnsApiToken(credentials).trim()) {
       return { ok: false, reason: "DigitalOcean API token is missing." };
     }
 
@@ -353,7 +396,7 @@ export const digitaloceanDnsProvider: DnsProvider = {
     // write, through `doRequest`'s 403 mapping.
     try {
       // Not /account: that needs account:read, which a DNS-only token rightly lacks.
-      await doRequest(credentials.apiToken, "/domains?per_page=1", { method: "GET" });
+      await doRequest(dnsApiToken(credentials), "/domains?per_page=1", { method: "GET" });
       return {
         ok: true,
         detail:
@@ -376,7 +419,7 @@ export const digitaloceanDnsProvider: DnsProvider = {
     if (candidates.length === 0) return null;
     // One paginated list instead of a GET per suffix. Not caught: an auth failure
     // or a 429 must reach the caller, or it reads as "no provider manages this".
-    const domains = await doList<DoDomainItem>(credentials.apiToken, "/domains", "domains");
+    const domains = await doList<DoDomainItem>(dnsApiToken(credentials), "/domains", "domains");
     const hosted = new Set(domains.map((d) => normalizeName(d.name)));
     // Candidates run most specific first, so the longest hosted suffix wins.
     const zone = candidates.find((candidate) => hosted.has(candidate));
@@ -384,25 +427,30 @@ export const digitaloceanDnsProvider: DnsProvider = {
     return { id: zone, name: zone, status: await delegationStatus(zone) };
   },
 
+  supportsApexCname: routingDnsSupportsApexCname.digitalocean,
+  createRecord,
+
   async listRecords(
     credentials: DnsProviderCredentials,
     zoneId: string,
     filter?: { name?: string; type?: DnsRecordType },
   ): Promise<DnsRecord[]> {
-    return listOwned(credentials.apiToken, zoneId, filter);
+    return listOwned(dnsApiToken(credentials), zoneId, filter);
   },
 
   async upsertRecord(
     credentials: DnsProviderCredentials,
     zoneId: string,
     input: DnsRecordInput,
+    expectedRecords?: string,
   ): Promise<DnsRecord> {
-    const token = credentials.apiToken;
+    const token = dnsApiToken(credentials);
     const fqdn = normalizeName(input.name);
     const data = formatContent(input.type, input.content);
 
     const existing = await listOwned(token, zoneId, { name: fqdn, type: input.type });
 
+    checkDnsRecordSnapshot(existing, expectedRecords);
     const { target, conflict } = selectDnsRecord(existing, data, input);
     if (conflict) throw new DnsRecordConflictError(fqdn, input.type, existing.length);
     if (target && input.append) return target;
@@ -433,32 +481,7 @@ export const digitaloceanDnsProvider: DnsProvider = {
       return toRecord(updated.domain_record, zoneId, isOpenshipManaged(target));
     }
 
-    // Nothing was there, so this record IS ours — and only this branch writes a
-    // marker, which is what makes the marker mean "Openship created this".
-    const created = await doRequest<{ domain_record: DoRecordItem }>(token, recordsPath(zoneId), {
-      method: "POST",
-      body: JSON.stringify(body),
-    });
-    const id = String(created.domain_record.id);
-    try {
-      await doRequest(token, recordsPath(zoneId), {
-        method: "POST",
-        body: JSON.stringify({
-          type: "TXT",
-          name: toRelativeName(ownerMarkerName(fqdn), zoneId),
-          data: ownerMarkerValue(input.type, id),
-          ttl: DEFAULT_TTL,
-        }),
-      });
-    } catch (err) {
-      // An unmarked record we created would outlive the domain: nothing could
-      // prove it is ours. Take it back down and report the original failure.
-      await deleteById(token, zoneId, id).catch((cleanupFailure) =>
-        observeCaughtError(cleanupFailure, SOURCE),
-      );
-      throw err;
-    }
-    return toRecord(created.domain_record, zoneId, true);
+    return createRecord(credentials, zoneId, input);
   },
 
   async deleteRecord(
@@ -466,7 +489,7 @@ export const digitaloceanDnsProvider: DnsProvider = {
     zoneId: string,
     recordId: string,
   ): Promise<void> {
-    const token = credentials.apiToken;
+    const token = dnsApiToken(credentials);
     let record: DoRecordItem;
     try {
       const body = await doRequest<{ domain_record: DoRecordItem }>(
@@ -494,7 +517,7 @@ export const digitaloceanDnsProvider: DnsProvider = {
     zoneId: string,
     name: string,
   ): Promise<void> {
-    const token = credentials.apiToken;
+    const token = dnsApiToken(credentials);
     const fqdn = normalizeName(name);
     const markers = await doList<DoRecordItem>(
       token,

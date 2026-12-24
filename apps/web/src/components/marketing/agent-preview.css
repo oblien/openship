@@ -1,0 +1,52 @@
+.agent-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 18px 28px;
+}
+.agent-canvas {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: center;
+  position: relative;
+  isolation: isolate;
+  border-radius: 36px;
+  background: #f6f6f9;
+}
+.agent-canvas::before,
+.agent-canvas::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  z-index: -1;
+}
+.agent-canvas::after {
+  background: radial-gradient(circle, #34324b24 0.9px, transparent 1px) center / 16px 16px;
+  mask-image: linear-gradient(transparent, black 28%, black 82%, transparent);
+}
+.agent-canvas img[src$="/codex-dark.svg"] {
+  filter: invert(1);
+}
+.agent-canvas .preview-tabs {
+  background: #1616190f;
+  max-width: 100%;
+}
+.agent-canvas .preview-tabs label {
+  color: #595963;
+  overflow-wrap: normal;
+  text-wrap: balance;
+}
+.agent-canvas .preview-tabs label:hover {
+  color: #141418;
+}
+.agent-canvas .preview-tabs label:has(:checked) {
+  background: white;
+  color: #141418;
+  box-shadow: 0 2px 6px #22224b12;
+}
+.agent-canvas .preview-tabs label:has(:focus-visible) {
+  outline: 2px solid #57566c;
+  outline-offset: 1px;
+  text-decoration: none;
+}

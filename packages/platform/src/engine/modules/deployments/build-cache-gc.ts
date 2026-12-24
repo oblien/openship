@@ -18,7 +18,7 @@ import {
   type BuildCachePruneResult,
 } from "@repo/adapters";
 import { repos, withAdvisoryLock, type Project, type Server } from "@repo/db";
-import { AppError, safeErrorMessage } from "@repo/core";
+import { AppError, safeErrorMessage, isHostedTarget } from "@repo/core";
 import { createServerDockerRuntime } from "@repo/platform/engine/lib/deployment-runtime";
 import { withKeyedMutex } from "@repo/platform/engine/lib/provision-lock";
 import { resolveProjectDeployTarget } from "@repo/platform/engine/modules/projects/project-deploy-target";
@@ -56,7 +56,7 @@ export interface BuildCacheGcDependencies {
   ): Promise<Pick<Server, "id" | "isLocal"> | undefined>;
   resolveProjectTarget(
     project: CacheProject,
-  ): Promise<{ deployTarget: "local" | "server" | "cloud" | "cluster" | null; serverId: string | null }>;
+  ): Promise<{ deployTarget: import("@repo/core").DeployTarget | null; serverId: string | null }>;
   resolveClusterBuildServer?(project: CacheProject): Promise<string>;
   createRuntime(target: BuildCacheTarget): Promise<BuildCacheRuntime>;
   runLocked<T>(targetKey: string, run: () => Promise<T>): Promise<T>;
@@ -181,7 +181,7 @@ export async function clearProjectBuildCache(
   deps: BuildCacheGcDependencies = defaultDependencies,
 ): Promise<BuildCachePruneResult & { target: "local" | "server"; serverId: string | null }> {
   const resolved = await deps.resolveProjectTarget(project);
-  if (resolved.deployTarget === "cloud" || project.workspaceId) {
+  if (isHostedTarget(resolved.deployTarget) || resolved.deployTarget === "cloud" || project.workspaceId) {
     throw new AppError(
       "Cloud build cache is managed by the cloud runtime and cannot be cleared from this host.",
       409,

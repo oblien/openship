@@ -112,6 +112,23 @@ const h = vi.hoisted(() => {
     disconnected: false,
     disconnectOnList: false,
     logLines: ["panic: dial tcp 127.0.0.1:5432: connect: connection refused"],
+    applicationFailureProjects: new Set<string>(),
+    applicationFailureEnabledThrows: new Set<string>(),
+    notifyApplicationFailureThrows: new Set<string>(),
+    applicationFailureEnabled: vi.fn(async (_org: string, projectId: string) => {
+      if (h.applicationFailureEnabledThrows.has(projectId)) {
+        throw new Error(`opt-in lookup failed for ${projectId}`);
+      }
+      return h.applicationFailureProjects.has(projectId);
+    }),
+    notifyApplicationFailure: vi.fn(async (input: { projectId: string }) => {
+      if (h.notifyApplicationFailureThrows.has(input.projectId)) {
+        throw new Error(`notify failed for ${input.projectId}`);
+      }
+    }),
+    containerLogs: new Map<string, Array<{ timestamp?: string; message: string; level?: string }>>(),
+    logReads: [] as Array<{ containerId: string; tail?: number }>,
+    logThrows: new Map<string, string>(),
   };
 });
 
@@ -293,6 +310,10 @@ vi.mock("@repo/adapters", async (importOriginal) => ({
 }));
 
 vi.mock("@repo/platform/engine/lib/notification-dispatcher", () => ({ notification: { emit: h.emit } }));
+vi.mock("@repo/platform/engine/modules/notifications/application-failure", () => ({
+  applicationFailureCheck: () => h.applicationFailureEnabled,
+  notifyApplicationFailure: h.notifyApplicationFailure,
+}));
 vi.mock("@repo/platform/engine/lib/desktop-network", () => ({
   desktopNetworkDisconnected: () => h.platformTarget === "desktop" && h.disconnected,
 }));
@@ -388,7 +409,13 @@ function fakeRuntime(box: string | null = null) {
         ...h.samples.get(id),
       };
     },
-    getRuntimeLogs: async () => h.logLines.map((message) => ({ message })),
+    getRuntimeLogs: async (id: string, tail?: number) => {
+      h.logReads.push({ containerId: id, tail });
+      const throwMsg = h.logThrows.get(id);
+      if (throwMsg) throw new Error(throwMsg);
+      if (h.containerLogs.has(id)) return h.containerLogs.get(id)!;
+      return h.logLines.map((message) => ({ message }));
+    },
     dispose: async () => {
       h.disposed();
     },
@@ -416,6 +443,8 @@ interface SeedOpts {
    */
   hostBox?: string;
   disabledAt?: Date | null;
+  environmentType?: string;
+  deploymentEnvironment?: string;
 }
 
 /**
@@ -448,6 +477,7 @@ function seedApp(opts: SeedOpts = {}) {
     activeDeploymentId: depId,
     workspaceId: opts.workspaceId ?? null,
     disabledAt: opts.disabledAt ?? null,
+    ...(opts.environmentType ? { environmentType: opts.environmentType } : {}),
   });
   h.deployments.push({
     id: depId,
@@ -455,6 +485,7 @@ function seedApp(opts: SeedOpts = {}) {
     organizationId,
     status: opts.status ?? "ready",
     containerId,
+    ...(opts.deploymentEnvironment ? { environment: opts.deploymentEnvironment } : {}),
     meta: {
       serverId: box,
       runtimeMode: opts.runtimeMode ?? "docker",
@@ -651,6 +682,14 @@ beforeEach(() => {
   h.runtimeBusy = false;
   h.disconnected = false;
   h.disconnectOnList = false;
+  h.applicationFailureProjects.clear();
+  h.applicationFailureEnabledThrows.clear();
+  h.notifyApplicationFailureThrows.clear();
+  h.applicationFailureEnabled.mockClear();
+  h.notifyApplicationFailure.mockClear();
+  h.containerLogs.clear();
+  h.logReads.length = 0;
+  h.logThrows.clear();
 });
 
 describe("runtime role monitoring", () => {
@@ -2929,5 +2968,172 @@ describe("project attention from the existing watcher", () => {
     expect(openFor(projectId)).toHaveLength(0);
     expect((await loadProjectRuntimeHealth([project as never])).size).toBe(0);
     expect(h.deployments.find(dep => dep.projectId === projectId)?.status).toBe("ready");
+  });
+});
+
+describe("application failure log monitoring", () => {
+  const failureLine = (
+    overrides: Partial<{ level: "warn" | "error"; journey: string; code: string }> = {},
+  ) =>
+    JSON.stringify({
+      openship: "application.failure",
+      level: "error",
+      journey: "answer",
+      code: "upstream_failed",
+      ...overrides,
+    });
+
+  it("notifies once per quiet period for an opted-in production container and re-notifies after quiet elapses", async () => {
+    const app = seedApp();
+    h.applicationFailureProjects.add(app.projectId);
+    const eventTime = new Date(Date.now()).toISOString();
+    h.containerLogs.set(app.containerId, [{ timestamp: eventTime, message: failureLine(), level: "error" }]);
+
+    const first = await tick();
+    expect(first.errors).toBe(0);
+    expect(h.notifyApplicationFailure).toHaveBeenCalledTimes(1);
+    expect(h.notifyApplicationFailure).toHaveBeenCalledWith({
+      organizationId: "org1",
+      projectName: h.projects.find((p) => p.id === app.projectId)!.name,
+      projectId: app.projectId,
+      deploymentId: app.depId,
+      level: "error",
+      journey: "answer",
+      code: "upstream_failed",
+      count: 1,
+      latestEventAtMs: Date.parse(eventTime),
+    });
+
+    await tick();
+    expect(h.notifyApplicationFailure).toHaveBeenCalledTimes(1);
+
+    const later = new Date(Date.now() + 16 * 60_000).toISOString();
+    h.containerLogs.set(app.containerId, [{ timestamp: later, message: failureLine(), level: "error" }]);
+    await tick({ afterMs: 16 * 60_000 });
+    expect(h.notifyApplicationFailure).toHaveBeenCalledTimes(2);
+  });
+
+  it("skips non-opted-in projects and excludes preview and development targets", async () => {
+    const prodOff = seedApp();
+    const previewProj = seedApp({ environmentType: "preview", deploymentEnvironment: "production" });
+    const devProj = seedApp({ environmentType: "development", deploymentEnvironment: "production" });
+    const previewDep = seedApp({ environmentType: "production", deploymentEnvironment: "preview" });
+    for (const item of [previewProj, devProj, previewDep]) {
+      h.applicationFailureProjects.add(item.projectId);
+    }
+
+    await tick();
+    const checkedProjectIds = h.applicationFailureEnabled.mock.calls.map(([, pid]) => pid);
+    expect(checkedProjectIds).toEqual([prodOff.projectId]);
+    expect(h.logReads).toEqual([]);
+    expect(h.notifyApplicationFailure).not.toHaveBeenCalled();
+  });
+
+  it("skips non-running containers and operator-stopped compose services", async () => {
+    const exitedApp = seedApp();
+    h.applicationFailureProjects.add(exitedApp.projectId);
+    setState(exitedApp.containerId, "exited", { exitCode: 1 });
+
+    const stoppedCompose = seedComposeService({ serviceStatus: "stopped" });
+    h.applicationFailureProjects.add(stoppedCompose.projectId);
+
+    await tick();
+    expect(h.applicationFailureEnabled).not.toHaveBeenCalled();
+    expect(h.logReads).toEqual([]);
+    expect(h.notifyApplicationFailure).not.toHaveBeenCalled();
+  });
+
+  it("checks opt-in once per compose project and aggregates warns across live containers", async () => {
+    const stack = seedComposeService({ services: 2 });
+    const [web, worker] = stack.all;
+    h.applicationFailureProjects.add(stack.projectId);
+    const warn = failureLine({ level: "warn", journey: "POST /api/chat", code: "slow_stream" });
+    const nowIso = new Date(Date.now()).toISOString();
+    h.containerLogs.set(web!.containerId, [
+      { timestamp: nowIso, message: warn, level: "warn" },
+      { timestamp: nowIso, message: warn, level: "warn" },
+    ]);
+    h.containerLogs.set(worker!.containerId, [
+      { timestamp: nowIso, message: warn, level: "warn" },
+    ]);
+
+    await tick();
+    expect(h.applicationFailureEnabled).toHaveBeenCalledTimes(1);
+    expect(h.logReads.map((read) => read.containerId).sort()).toEqual(
+      [web!.containerId, worker!.containerId].sort(),
+    );
+    expect(h.notifyApplicationFailure).toHaveBeenCalledTimes(1);
+    expect(h.notifyApplicationFailure).toHaveBeenCalledWith({
+      organizationId: "org1",
+      projectName: h.projects.find((p) => p.id === stack.projectId)!.name,
+      projectId: stack.projectId,
+      deploymentId: h.projects.find((p) => p.id === stack.projectId)!.activeDeploymentId,
+      level: "warn",
+      journey: "POST /api/chat",
+      code: "slow_stream",
+      count: 3,
+      latestEventAtMs: Date.parse(nowIso),
+    });
+  });
+
+  it("skips application failure reads during manual current scans and filtered event runs", async () => {
+    const app = seedApp();
+    h.applicationFailureProjects.add(app.projectId);
+    h.containerLogs.set(app.containerId, [{ timestamp: new Date(Date.now()).toISOString(), message: failureLine(), level: "error" }]);
+
+    await checkCurrent();
+    await tick({ onlyServerKeys: new Set([await groupKey("srv1")]) });
+
+    expect(h.applicationFailureEnabled).not.toHaveBeenCalled();
+    expect(h.logReads).toEqual([]);
+    expect(h.notifyApplicationFailure).not.toHaveBeenCalled();
+  });
+
+  it("isolates opt-in, log read, and notify failures from health verdicts and real incidents", async () => {
+    const badOptIn = seedApp();
+    const badLogs = seedApp();
+    const badNotify = seedApp();
+    const failingHealth = seedApp();
+    for (const app of [badOptIn, badLogs, badNotify]) {
+      h.applicationFailureProjects.add(app.projectId);
+    }
+    h.applicationFailureEnabledThrows.add(badOptIn.projectId);
+    h.logThrows.set(badLogs.containerId, "daemon log stream failed");
+    h.notifyApplicationFailureThrows.add(badNotify.projectId);
+    h.containerLogs.set(badNotify.containerId, [
+      { timestamp: new Date(Date.now()).toISOString(), message: failureLine(), level: "error" },
+    ]);
+    setState(failingHealth.containerId, "exited", { exitCode: 1 });
+
+    const { listWorkloadHealthSnapshots } = await import("@repo/platform/engine/modules/monitoring/health-watch");
+    const first = await tick();
+    expect(first.errors).toBe(0);
+    expect(first.unreachable).toBe(0);
+    for (const app of [badOptIn, badLogs, badNotify]) {
+      expect(listWorkloadHealthSnapshots("org1").find((row) => row.projectId === app.projectId)?.state).toBe("healthy");
+    }
+
+    const second = await tick();
+    expect(second.errors).toBe(0);
+    expect(second.opened).toBe(1);
+    expect(openFor(failingHealth.projectId)).toHaveLength(1);
+  });
+
+  it("prunes suppression state when a project is disabled on a full sweep", async () => {
+    const app = seedApp();
+    h.applicationFailureProjects.add(app.projectId);
+    const ts = new Date(Date.now()).toISOString();
+    h.containerLogs.set(app.containerId, [{ timestamp: ts, message: failureLine(), level: "error" }]);
+
+    await tick();
+    expect(h.notifyApplicationFailure).toHaveBeenCalledTimes(1);
+
+    const project = h.projects.find((p) => p.id === app.projectId)!;
+    project.disabledAt = new Date();
+    await tick();
+
+    project.disabledAt = null;
+    await tick();
+    expect(h.notifyApplicationFailure).toHaveBeenCalledTimes(2);
   });
 });

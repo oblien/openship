@@ -1,4 +1,6 @@
 import { isValidCustomHostname, mailHostname } from "@repo/core";
+import { CheckoutReturnModeSchema } from "./billing-inputs";
+import type { ServiceRenewalGrace } from "./service-renewal";
 import type { BillingPlanChangeQuote } from "./billing";
 import { Type, type Static } from "@sinclair/typebox";
 
@@ -43,6 +45,7 @@ export const MailPricingSchema = Type.Object({
       mailboxes: count,
       storageMB: count,
       recipients: count,
+      recipientsPerMinute: Type.Optional(count),
       mailboxRecipients: Type.Optional(count),
     }),
     { minItems: 1 },
@@ -122,20 +125,30 @@ export interface ManagedMailSummary {
     needsSetup?: boolean;
   }>;
   subscriptionTarget?: string;
-  subscriptionPlan?: { plan: PaidMailPlan; product: Exclude<MailProduct, "dedicated"> };
+  subscriptionPlan?: {
+    plan: PaidMailPlan;
+    product: Exclude<MailProduct, "dedicated">;
+    renewalGrace?: ServiceRenewalGrace;
+  };
   defaultProduct?: Exclude<MailProduct, "dedicated">;
   /** Workspace plans, independent of the service selected in this response. */
   accountPlans?: { sending?: MailPlan; mailboxes?: MailPlan; mailboxServiceId?: string };
   mailboxPlan?: MailPlan | null;
   plan: MailPlan | null;
-  limits?: { storageMB: number; mailboxes: number | null; domains: number; recipients: number };
+  limits?: { storageMB: number; mailboxes: number | null; domains: number; recipients: number; recipientsPerMinute?: number };
   billingUnavailable?: boolean;
+  /** Mailbox activation, plan changes and management of all senders' credentials. */
+  canManageMailBilling?: boolean;
+  /** Workspace sender setup and personal, domain-scoped application keys. */
+  canManageSenders?: boolean;
   checkoutEnabled?: boolean;
   hostedEnrollmentEnabled?: boolean;
   dedicatedEnrollmentEnabled?: boolean;
   hasBillingAccount?: boolean;
   sendingConfigured?: boolean;
   sendingAllowance?: number;
+  /** The sender entitlement can differ from the mailbox domain allowance. */
+  sendingDomainLimit?: number;
   pendingPlan?: PaidMailPlan;
   pendingProduct?: MailProduct;
   product?: MailProduct;
@@ -153,6 +166,7 @@ export interface ManagedMailSummary {
 export const MailCheckoutInput = Type.Object(
   {
     plan: paidPlan,
+    returnMode: Type.Optional(CheckoutReturnModeSchema),
     product: Type.Optional(Type.Union(MAIL_PRODUCTS.map((product) => Type.Literal(product)))),
     storageGB: Type.Optional(count),
     expectedMonthlyCents: Type.Optional(cents),
@@ -178,6 +192,11 @@ export const SendingDomainInput = Type.Object(
   { additionalProperties: false },
 );
 export const mailSenderId = Type.String({ pattern: "^[A-Za-z0-9_-]{1,64}$" });
+export const ManagedSetupRelayInput = Type.Object({
+  senderId: mailSenderId,
+  serviceId: Type.Optional(Type.String({ pattern: "^[A-Za-z0-9_-]{1,128}$" })),
+}, { additionalProperties: false });
+export type ManagedSetupRelay = Static<typeof ManagedSetupRelayInput>;
 export const DedicatedInboxDomainInput = Type.Object({
   ...SendingDomainInput.properties,
   draft: Type.Optional(Type.Literal(true)),
@@ -191,13 +210,63 @@ export const InboxDnsInput = Type.Object({
 export type InboxDnsRequest = Static<typeof InboxDnsInput>;
 
 export type SendingDomainRequest = Static<typeof SendingDomainInput>;
+export const MailboxSmtpPasswordInput = Type.Object({
+  label: Type.String({ minLength: 1, maxLength: 100, pattern: "^[^\\u0000-\\u001f\\u007f]+$" }),
+}, { additionalProperties: false });
+
+export interface MailboxSmtpSettings {
+  host: string;
+  port: number;
+  security: "STARTTLS required";
+  username: string;
+  from: string;
+}
+
+export interface MailboxSmtpPasswords {
+  mailboxLogin?: MailboxSmtpSettings;
+  settings: MailboxSmtpSettings;
+  unavailable: "mail-server" | "verify-domain" | "inactive" | null;
+  passwords: Array<{ id: string; label: string }>;
+}
+
 export const MailRelayKeyInput = Type.Object({
   installation: Type.String({ pattern: "^[a-f0-9]{64}$" }),
   installedId: Type.Optional(Type.String({ minLength: 1, maxLength: 64 })),
 }, { additionalProperties: false });
 export const MAIL_SEND_PATH = "/mail/send";
 const address = Type.String({ maxLength: 254, pattern: "^[a-zA-Z0-9._+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$" });
+export const MAIL_ATTACHMENT_LIMITS = {
+  files: 10, perFile: 2 * 1024 * 1024, combined: 5 * 1024 * 1024,
+  // Includes base64, message bodies and JSON overhead.
+  submission: 8 * 1024 * 1024,
+} as const;
+// Visible ASCII excluding angle brackets and @ on either side of the single separator.
+const threadId = Type.String({ maxLength: 254, pattern: "^<[!-;=?A-~]+@[!-;=?A-~]+>$" });
+const mailAttachment = Type.Object({
+  filename: Type.String({ minLength: 1, maxLength: 255, pattern: "^[^/\\\\\\x00-\\x1f\\x7f-\\x9f\\u2028\\u2029]+$" }),
+  contentType: Type.String({ maxLength: 78, pattern: "^[a-zA-Z0-9!#$&^_.+-]+/[a-zA-Z0-9!#$&^_.+-]+$" }),
+  content: Type.String({ minLength: 4, maxLength: 4 * Math.ceil(MAIL_ATTACHMENT_LIMITS.perFile / 3),
+    description: "Standard base64 file bytes, without a data URL prefix." }),
+  disposition: Type.Optional(Type.Union([Type.Literal("attachment"), Type.Literal("inline")])),
+  contentId: Type.Optional(Type.String({ maxLength: 78, pattern: "^[a-zA-Z0-9_.+@-]+$" })),
+}, { additionalProperties: false });
 export const MailSendInput = Type.Object({
+  category: Type.Optional(Type.Union([Type.Literal("transactional"), Type.Literal("marketing")], {
+    description: "Defaults to transactional. An unsubscribe URL implies marketing.",
+  })),
+  unsubscribeUrl: Type.Optional(Type.String({
+    minLength: 1, maxLength: 868,
+    description: "Personal HTTPS one-click endpoint for one subscriber and list. Use a signed, opaque token.",
+  })),
+  listId: Type.Optional(Type.String({
+    minLength: 3, maxLength: 253, pattern: "^[a-zA-Z0-9.-]+$",
+    description: "Stable list name under the exact sending domain, such as news.example.com.",
+  })),
+  metadata: Type.Optional(Type.Record(
+    Type.String({ pattern: "^(?!constructor$|prototype$)[A-Za-z][A-Za-z0-9_-]{0,47}$" }),
+    Type.String({ pattern: "^[A-Za-z0-9_.:-]{1,128}$" }),
+    { minProperties: 1, maxProperties: 8, additionalProperties: false, description: "Private correlation tags. Use opaque IDs without recipient data or secrets." },
+  )),
   from: address,
   fromName: Type.Optional(Type.String({
     minLength: 1, maxLength: 128, pattern: "^(?=\\s*\\S)[^\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029]+$",
@@ -207,6 +276,9 @@ export const MailSendInput = Type.Object({
   cc: Type.Optional(Type.Array(address, { maxItems: 50 })),
   bcc: Type.Optional(Type.Array(address, { maxItems: 50 })),
   replyTo: Type.Optional(Type.Array(address, { maxItems: 50 })),
+  inReplyTo: Type.Optional(threadId),
+  references: Type.Optional(Type.Array(threadId, { minItems: 1, maxItems: 32 })),
+  attachments: Type.Optional(Type.Array(mailAttachment, { maxItems: MAIL_ATTACHMENT_LIMITS.files })),
   subject: Type.String({ minLength: 1, maxLength: 998, pattern: "^[^\\x00-\\x1f\\x7f]+$" }),
   text: Type.Optional(Type.String({ minLength: 1, maxLength: 250000 })),
   html: Type.Optional(Type.String({ minLength: 1, maxLength: 250000 })),
@@ -220,6 +292,8 @@ export const ManagedTestEmailInput = Type.Object({
 export type ManagedTestEmailRequest = Static<typeof ManagedTestEmailInput>;
 export interface ManagedMailReceipt {
   id: string;
+  category?: MailSendRequest["category"];
+  metadata?: MailSendRequest["metadata"];
   state: "queued" | "dispatching" | "unknown" | "accepted" | "delivered" | "delayed" | "bounced" | "complained" | "suppressed" | "failed";
   reason: string | null;
 }
@@ -247,6 +321,36 @@ export interface SendingIdentityUsage {
   pending: number;
   monthlyCap: number | null;
 }
+/** Workspace totals. Plan usage and recipient billing remain separate. */
+export interface MailQueueCounters {
+  pendingRecipients: number;
+  oldestPendingAgeSeconds: number | null;
+  unknownMessages: number;
+  acceptedRecipients: number;
+  recipientsPerSecond: number;
+  submissionFailures: number;
+  deliveryFailures: number;
+  bounces: number;
+  complaints: number;
+  suppressed: number;
+}
+
+export interface MailQueueSnapshot {
+  asOf: string;
+  total: MailQueueCounters;
+  transactional: MailQueueCounters;
+  marketing: MailQueueCounters;
+  marketingLimit: {
+    enabled: boolean;
+    paused: boolean;
+    hold: "operator" | "hard_bounce_rate" | "complaint_rate" | null;
+    effectivePerSecond: number;
+    queueSeconds: number;
+    maxPendingRecipients: number;
+    availableRecipients: number;
+  };
+}
+
 export interface SendingUsageSnapshot {
   canEdit: boolean;
   usage: {
@@ -300,6 +404,7 @@ export const MailChangeCancelInput = Type.Object(
 export interface MailPlanAllowance {
   domains: number;
   recipients: number;
+  recipientsPerMinute?: number;
   mailboxes?: number;
   storageGB?: number;
 }

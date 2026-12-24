@@ -1,0 +1,24 @@
+{
+  "resourcePicker": {
+    "service": "Сервис",
+    "serviceDescription": "Разверните приложение, воркер или сервис на сервере этого проекта.",
+    "database": "База данных",
+    "databaseDescription": "PostgreSQL или Redis в кластере с репликацией и резервным копированием.",
+    "sharedFiles": "Общие файлы",
+    "sharedFilesDescription": "Общая папка для всех экземпляров приложения.",
+    "addResource": "Добавить ресурс",
+    "closeAddResource": "Закрыть добавление ресурса",
+    "chooseResource": "Выберите, что добавить в этот проект."
+  },
+  "placement": {
+    "loadingMigration": "Загрузка переноса…",
+    "duplicateService": "Дублировать {name}",
+    "duplicateEnvironment": "Дублировать окружение",
+    "moveEnvironment": "Перенести окружение",
+    "production": "Продакшен"
+  },
+  "scalingSetup": {
+    "unavailable": "Масштабирование недоступно для этого экземпляра.",
+    "readinessChanged": "Состояние готовности к масштабированию изменилось. Обновите настройки перед продолжением."
+  }
+}

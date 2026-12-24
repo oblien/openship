@@ -67,7 +67,7 @@ export function useComposeReview(projectId?: string | null) {
             }}
           />
         ),
-        width: "920px",
+        width: "760px",
         maxWidth: "calc(100vw - 2rem)",
         maxHeight: "calc(100dvh - 2rem)",
         overflow: "hidden",

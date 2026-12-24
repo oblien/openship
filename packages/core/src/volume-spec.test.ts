@@ -3,6 +3,8 @@ import { formatVolumeMount, parseVolumeMount, parseVolumeSpec } from "./volume-s
 
 describe("editing service mounts without losing their storage or options", () => {
   it.each([
+    ["cache:/cache:ro,nocopy", "cache", "/cache", ["ro", "nocopy"], "named"],
+    ["/srv/data:/data:rw,cached,z", "/srv/data", "/data", ["rw", "cached", "z"], "bind"],
     ["data:/app/data:rw,cached", "data", "/app/data", ["rw", "cached"], "named"],
     ["../files:/files:ro,z", "../files", "/files", ["ro", "z"], "bind"],
     ["~/config:/config:ro", "~/config", "/config", ["ro"], "bind"],
@@ -18,6 +20,13 @@ describe("editing service mounts without losing their storage or options", () =>
       readOnly: (options as readonly string[]).includes("ro"),
     });
     expect(formatVolumeMount(parseVolumeMount(spec))).toBe(spec);
+  });
+
+  it("does not partially strip an unknown mode list", () => {
+    const spec = "cache:/cache:ro,unknown";
+    const mount = parseVolumeMount(spec);
+    expect(mount.options).toEqual([]);
+    expect(formatVolumeMount(mount)).toBe(spec);
   });
 
   it("changes only the requested path and preserves every existing option", () => {

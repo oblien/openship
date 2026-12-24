@@ -1,3 +1,5 @@
+import { COMPOSE_FILES } from "@repo/core";
+
 export interface ChangedFilesResult {
   files: Set<string>;
   forceAll: boolean;
@@ -10,10 +12,7 @@ export interface ChangedFilesResult {
 /** Shared path routing for manual deployments and provider webhook events. */
 const ROOT_CONFIG_FILES = new Set([
   "Dockerfile",
-  "docker-compose.yml",
-  "docker-compose.yaml",
-  "compose.yml",
-  "compose.yaml",
+  ...COMPOSE_FILES,
   ".dockerignore",
   ".npmrc",
   ".yarnrc",

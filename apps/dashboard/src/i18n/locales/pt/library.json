@@ -59,7 +59,9 @@
     "installationPicker": {
       "title": "Escolher acesso ao GitHub",
       "description": "Selecione uma instalação existente da App para este espaço de trabalho.",
-      "sharedHint": "As suas outras ligações do OpenShip serão mantidas.",
+      "allRepositories": "Todos os repositórios",
+      "selectedRepositories": "Repositórios selecionados",
+      "sharedHint": "Este espaço de trabalho poderá usar todos os repositórios autorizados para esta instalação. Confira as permissões no GitHub antes de conectar.",
       "connect": "Usar esta conta",
       "connected": "Já ligada",
       "installAnother": "Instalar noutra conta do GitHub",
@@ -78,21 +80,35 @@
     }
   },
   "folderUpload": {
+    "hosting": {
+      "hint": "Um site estático grátis · 25 MB · Endereço .opsh.io · Sem cartão",
+      "public": "Qualquer pessoa com o link pode ver esses arquivos. Publique apenas arquivos públicos.",
+      "publish": "Publicar grátis",
+      "replace": "Substituir site",
+      "confirmReplace": "Substituir todos os arquivos publicados? O link continuará igual.",
+      "advanced": "Assistente de implantação",
+      "live": "Seu site gratuito está no ar",
+      "pending": "Endereço reservado. Envie a pasta novamente para concluir a publicação.",
+      "openProject": "Abrir projeto",
+      "publishing": "Publicando site…",
+      "tooLarge": "Sites gratuitos podem ter até 25 MB. Escolha uma pasta menor ou continue com a implantação.",
+      "tooMany": "Sites gratuitos podem ter até 1.000 arquivos. Escolha uma pasta menor ou continue com a implantação.",
+      "unsupported": "A hospedagem gratuita não aceita este caminho. Selecione a pasta do site pronto para publicar."
+    },
     "emptyFolder": "Essa pasta parece vazia (ou tudo foi ignorado). Escolha uma pasta de projeto.",
     "uploadError": "Falha ao enviar a pasta",
-    "stackTitle": "O que você está implantando?",
-    "stackDesc": "Escolha a stack para a sua pasta — isso define o ambiente de build. Você fará o envio em seguida.",
-    "backToStack": "Voltar à seleção de stack",
-    "uploadTitle": "Envie a sua pasta {stack}",
     "uploadSubtitle": "Empacotado no seu navegador — node_modules, .git e a saída de build são ignorados",
     "dropTitle": "Solte a pasta do seu projeto ou clique para navegar",
-    "dropSubtitle": "A pasta inteira é enviada e compilada como um app {stack}",
+    "dropSubtitle": "O OpenShip detecta as configurações do projeto. Revise-as antes de implantar.",
     "filesSingular": "{count} arquivo",
     "filesPlural": "{count} arquivos",
     "clearSelection": "Limpar seleção",
     "packing": "Empacotando pasta…",
     "uploading": "Enviando…",
-    "continue": "Continuar"
+    "continue": "Enviar e analisar",
+    "reading": "Lendo a pasta…",
+    "singleFolder": "Solte uma pasta de projeto por vez.",
+    "readError": "Não foi possível ler a pasta. Tente selecioná-la pelo navegador."
   },
   "localProjects": {
     "title": "Projetos Locais",
@@ -146,9 +162,9 @@
       "stars": "Estrelas"
     },
     "addAccount": "Adicionar conta do {provider}",
-    "installTitle": "Instalar o GitHub App",
-    "installDesc": "Instale o GitHub App na sua conta ou organização para conceder acesso aos seus repositórios.",
-    "installButton": "Instalar o GitHub App",
+    "installTitle": "Nenhum repositório visível neste espaço de trabalho",
+    "installDesc": "Conecte uma instalação existente do GitHub App ou instale o aplicativo. Se já estiver conectado, peça ao proprietário que conceda acesso ao repositório nas configurações da equipe.",
+    "installButton": "Conectar GitHub App",
     "noMatching": "Nenhum repositório correspondente",
     "noRepos": "Nenhum repositório encontrado",
     "noMatchingDesc": "Tente um termo de busca diferente ou ajuste seus filtros",
@@ -171,6 +187,10 @@
     }
   },
   "sidebar": {
+    "selfHosted": "Servidor próprio",
+    "customGit": "Git personalizado",
+    "importClone": "Importar uma pasta clonada",
+    "giteaSetup": "Conecte seu servidor Gitea com o endereço HTTPS e um token de acesso.",
     "overview": "Visão geral",
     "total": "Total",
     "public": "Públicos",

@@ -3,7 +3,7 @@ import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createPublicEndpoint, type PublicEndpoint } from "@/context/deployment/types";
-import { RoutingModePicker } from "./RoutingModePicker";
+import { RoutingModePicker, type RoutingMode } from "./RoutingModePicker";
 
 vi.mock("@/context/PlatformContext", () => ({
   usePlatform: () => ({ selfHosted: true, baseDomain: "opsh.test" }),
@@ -25,11 +25,12 @@ function Harness({
   hasServer?: boolean;
 }) {
   const [value, setValue] = useState(endpoints);
+  const [mode, setMode] = useState<RoutingMode>("custom");
   endpoints = value;
   return (
     <RoutingModePicker
-      mode="custom"
-      onModeChange={() => {}}
+      mode={mode}
+      onModeChange={setMode}
       labels={{ noneLabel: "None", noneDesc: "Internal" }}
       projectName="site"
       endpoints={value}
@@ -71,6 +72,18 @@ afterEach(async () => {
   await act(async () => root.unmount());
   container.remove();
   vi.unstubAllGlobals();
+});
+
+it("shows one selected routing mode as the user switches between Free, Custom and None", async () => {
+  await act(async () => root.render(<Harness />));
+  const tabs = container.querySelector('[role="group"][aria-label="Routing"]')!;
+  const controls = [...tabs.querySelectorAll("button")];
+  for (const label of ["Custom", "None", "Free", "Custom"]) {
+    const control = controls.find(item => item.textContent === label)!;
+    await act(async () => control.click());
+    expect([...tabs.querySelectorAll('[aria-pressed="true"]')]).toEqual([control]);
+    expect(container.textContent?.includes("Internal")).toBe(label === "None");
+  }
 });
 
 it("adds a default redirect, displays its role and switches primary or serves both", async () => {

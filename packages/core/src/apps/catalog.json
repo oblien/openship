@@ -244,7 +244,7 @@
         },
         {
           "name": "storage",
-          "image": "supabase/storage-api:v1.81.0",
+          "image": "supabase/storage-api:v1.98.7",
           "resources": {
             "cpuCores": 0.5,
             "memoryMb": 512,
@@ -319,7 +319,7 @@
         },
         {
           "name": "meta",
-          "image": "supabase/postgres-meta:v0.100.0",
+          "image": "supabase/postgres-meta:v0.100.1",
           "resources": {
             "cpuCores": 0.25,
             "memoryMb": 256,
@@ -341,7 +341,7 @@
         },
         {
           "name": "studio",
-          "image": "supabase/studio:2026.10.12-sha-3699278",
+          "image": "supabase/studio:2026.11.30-sha-2135b29",
           "resources": {
             "cpuCores": 0.5,
             "memoryMb": 1024,
@@ -4336,7 +4336,7 @@
       "services": [
         {
           "name": "webmail",
-          "image": "ghcr.io/oblien/openship-webmail:webmail-20261204.2",
+          "image": "ghcr.io/oblien/openship-webmail:latest",
           "secretEnv": [
             "OPENSHIP_SENDING_KEY"
           ],
@@ -4997,7 +4997,7 @@
             "description": "Manage access and agent sessions in one place."
           }
         ],
-        "article": "## Retired container template\n\nMindwire no longer publishes the Console and runtime images used by this template. It is unavailable for new installations. Its definition remains in the catalog for existing project configuration.\n\n## Connect a computer to Mindwire\n\nInstall the current runtime from checksum-verified [GitHub Releases](https://github.com/oblien/mindwire/releases) using the [runtime installation guide](https://mindwire.sh/docs/guides/destinations). Manage your account and Cloud Computers in the [hosted portal](https://console.mindwire.sh).\n\nSee [Mindwire's deployment documentation](https://github.com/oblien/mindwire/blob/main/docker/README.md) for the supported distribution model. Existing deployments and their stored data are not migrated by this catalog change."
+        "article": "## Retired container template\n\nMindwire no longer publishes the Console and runtime images used by this template. It is unavailable for new installations. Its definition remains in the catalog for existing project configuration.\n\n## Connect a computer to Mindwire\n\nInstall the current runtime from checksum-verified [GitHub Releases](https://github.com/oblien/mindwire/releases) using the [runtime installation guide](https://mindwire.sh/docs/guides/destinations). Manage your account and Cloud Computers in the [hosted portal](https://console.mindwire.sh).\n\nExisting deployments and their stored data are not migrated by this catalog change."
       }
     },
     {

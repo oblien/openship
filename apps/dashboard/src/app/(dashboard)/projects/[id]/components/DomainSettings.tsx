@@ -1,10 +1,18 @@
 "use client";
 
+import type { DomainDnsRecord } from "@/lib/api/domains";
+
+import { Switch } from "@/components/ui/Switch";
 import { RouteProtectionButton } from "@/components/routing/RouteProtectionButton";
 import { DomainIngressMenu, IngressDestinationNotice } from "@/components/ingress/DomainIngressSettings";
 import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
-import { Icon as UiIcon, type IconName } from "@repo/ui/icons";
-import { getPortCheckIssue } from "@repo/core";
+import { Icon as UiIcon } from "@repo/ui/icons";
+import { ActionButton, AddDomainCard, ProjectDomainRoutes, SectionCard } from "./ProjectDomainRoutes";
+import { useHostingDomains } from "./useHostingDomains";
+import { DomainVerificationProgress, HostingCertificateFields, HostingDomainDnsControls } from "./HostingDomainControls";
+import { SkeletonList } from "@/components/ui/Skeleton";
+import { AwsComposeRoutes, type RoutingEditor } from "./AwsComposeRoutes";
+import { awsComposeRoutes, isCloudFrontRelease, getPortCheckIssue, projectDomainCapabilities } from "@repo/core";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -18,7 +26,7 @@ import { getApiErrorMessage, projectsApi, deployApi, domainsApi, servicesApi, ty
 import { useToast } from "@/context/ToastContext";
 import { useI18n, interpolate } from "@/components/i18n-provider";
 import type { Dictionary } from "@/i18n";
-import type { DomainDiagnostics } from "@repo/contracts";
+import type { Domain, DomainDiagnostics } from "@repo/contracts";
 import { usePlatform } from "@/context/PlatformContext";
 import { useCloud } from "@/context/CloudContext";
 import { useCloudResourceKey } from "@/context/CloudResourceContext";
@@ -34,6 +42,9 @@ import {
   type SystemPrepareOptions,
 } from "@/hooks/useSystemPrepareModal";
 import { useLocalhostForward } from "@/hooks/useLocalhostForward";
+import { HostedDomainPicker } from "@/components/domains/HostedDomainPicker";
+import { hostingRouteIssue } from "@/lib/deployment-dns";
+import { routingProgress } from "@/lib/aws/compose-editor";
 import DropdownMenu, { type MenuAction } from "@/components/ui/DropdownMenu";
 import { CustomSelect } from "@/components/ui/CustomSelect";
 import { ServiceIcon } from "@/components/services/ServiceIcon";
@@ -51,15 +62,6 @@ import {
 import { buildOptimisticDomainRow, findLoadedDomainRow } from "./optimistic-domain-row";
 import { configuredServiceEndpoints, defaultServiceRoutePort, serviceEndpointsPatch, servicePortTargets, type ServiceEndpoint } from "@/lib/service-endpoints";
 import { getWwwDomainRouting } from "@/lib/www-domain-routing";
-
-interface DnsRecord {
-  type: "CNAME" | "A" | "TXT";
-  host: string;
-  /** Fully-qualified record name — always correct; shown as the fallback when
-   *  the provider won't take the relative host (multi-part TLDs like co.uk). */
-  name?: string;
-  value: string;
-}
 
 type RoutingEndpoint = Parameters<typeof resolvePublicEndpointHostname>[0];
 
@@ -110,6 +112,8 @@ interface DomainSummaryItem {
    * still valid and stays offered.
    */
   externalIngress?: boolean;
+  operatorManagedOrigin?: boolean;
+  manualSsl?: boolean;
   /** Canonical redirect: this hostname answers a 30x to `redirectTo` instead of
    *  serving. Shown on the card so a domain that deliberately serves nothing
    *  doesn't read as broken. */
@@ -128,6 +132,22 @@ interface DomainSummaryItem {
    * pills become pressable and open the diagnosis.
    */
   diagnosis?: DomainDiagnosis;
+}
+
+// Every card uses the persisted hostname's ownership and redirect settings.
+// An endpoint without a saved domain can only describe a redirect.
+function domainRouteSettings(
+  domain?: Pick<Domain, "externalIngress" | "operatorManagedOrigin" | "manualSsl" | "redirectTo" | "redirectStatus"> | null,
+  endpoint?: Pick<ServiceEndpoint, "redirectTo" | "redirectStatus">,
+) {
+  const route = domain ?? endpoint;
+  return {
+    externalIngress: domain?.externalIngress === true,
+    operatorManagedOrigin: domain?.operatorManagedOrigin === true,
+    manualSsl: domain?.manualSsl === true,
+    redirectTo: route?.redirectTo || undefined,
+    redirectStatus: route?.redirectStatus ?? undefined,
+  };
 }
 
 interface DomainDiagnosis extends Omit<DomainDiagnostics, "reason" | "retryAction"> {
@@ -345,7 +365,347 @@ interface DomainSettingsProps {
   onRoutesChanged?: () => void | Promise<void>;
 }
 
-export const DomainSettings = ({ applicationScope = false, serviceScope, onRoutesChanged }: DomainSettingsProps = {}) => {
+function OriginRouteSwitch({ checked, onChange, disabled }: {
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+  disabled?: boolean;
+}) {
+  const { t } = useI18n();
+  const copy = t.projectSettings.domains.add;
+  return (
+    <div className="flex items-center justify-between gap-4 rounded-xl bg-muted/25 px-4 py-3">
+      <div>
+        <p className="text-[13px] font-medium text-foreground">{copy.operatorOrigin}</p>
+        <p className="text-xs text-muted-foreground">{copy.operatorOriginHint}</p>
+      </div>
+      <Switch checked={checked} onChange={onChange} ariaLabel={copy.operatorOrigin} disabled={disabled} size="lg" />
+    </div>
+  );
+}
+
+export function DomainSettings(props: DomainSettingsProps = {}) {
+  const { projectData, access } = useProjectSettings();
+  const { t } = useI18n();
+  const link = projectData.providerImport;
+  if (link) {
+    const d = t.projectSettings.domains;
+    return <ProjectDomainRoutes>
+      {link.domains.map((hostname, index) =>
+        <DomainOverviewCard key={hostname} domain={{
+          id: hostname,
+          title: index === 0 ? d.primaryDomainTitle : interpolate(d.domainNTitle, { n: String(index + 1) }),
+          hostname,
+          isPrimary: index === 0,
+          liveUrl: "https://" + hostname,
+          typeLabel: t.migration.linked.linked,
+          mappedLabel: link.name,
+        }} />
+      )}
+    </ProjectDomainRoutes>;
+  }
+  const providerUrl = projectData.providerUrl ?? access?.url;
+  const { hosting, customDomains, selfHostedEdge } = projectDomainCapabilities({ ...projectData, providerUrl });
+  if (hosting !== "openship") {
+    if (props.serviceScope || props.applicationScope) return null;
+    const plan = projectData.awsRelease?.kind === "compose" && projectData.awsRelease.compose;
+    if (plan && (!providerUrl || !projectData.activeDeploymentId)) {
+      return <AwsComposeRoutes key={projectData.id} plan={plan} />;
+    }
+    return (
+      <HostedProjectRoutes
+        key={[projectData.id, projectData.activeDeploymentId, providerUrl].join(":")}
+        id={projectData.id}
+        url={providerUrl ?? null}
+        primaryUrl={access?.url ?? providerUrl ?? null}
+        customDomains={plan ? isCloudFrontRelease(providerUrl!) : customDomains}
+        plan={plan || undefined}
+        workerCredentialId={projectData.cloudflareRelease?.credentialId}
+      />
+    );
+  }
+  return <OpenShipDomainSettings {...props} selfHostedEdge={selfHostedEdge} />;
+}
+
+/** Bind live hosting data to the same project route list and editor used for server routes. */
+function HostedProjectRoutes({
+  id,
+  url,
+  primaryUrl,
+  customDomains,
+  plan,
+  workerCredentialId,
+}: {
+  id: string;
+  url: string | null;
+  primaryUrl: string | null;
+  customDomains: boolean;
+  plan?: import("@repo/core").AwsComposeOptions;
+  workerCredentialId?: string;
+}) {
+  const { t } = useI18n();
+  const d = t.projectSettings.domains;
+  const copy = t.projectSettings.hostingDomains;
+  const editable = Boolean(url && customDomains);
+  const model = useHostingDomains(id, editable);
+  const routingEditor = useRef<RoutingEditor>(null);
+  const [removal, setRemoval] = useState<{ hostname: string; revision: string }>();
+  const hostingLabel = workerCredentialId ? "Cloudflare Workers" : "Amazon CloudFront";
+  const { site } = model;
+  const provider = site?.domain ?? (url ? new URL(url).hostname : undefined);
+  const savedPrimary = primaryUrl ? new URL(primaryUrl).hostname : undefined;
+  const primaryHost = site?.primaryHostname ?? (
+    !site || (!workerCredentialId && savedPrimary && site.aliases.includes(savedPrimary)) ? savedPrimary : provider
+  );
+  const liveUrl = primaryHost ? "https://" + primaryHost : url;
+  const loaded = !!site;
+  useEffect(() => {
+    if (loaded && liveUrl !== primaryUrl) invalidateProjectCaches(id);
+  }, [id, loaded, liveUrl, primaryUrl]);
+  const verification = site?.verification;
+  const verifyingHosts = verification?.hostnames ?? [];
+  const aliases = [...new Set([...(site?.aliases ?? []), ...verifyingHosts])].filter(host => host !== provider);
+  const addresses = [...new Set([primaryHost, ...aliases, provider])].filter(
+    (host): host is string => !!host && (host !== provider || !site?.defaultAddressDisabled || verifyingHosts.includes(host)),
+  );
+  const { pendingDomainAction, setPendingDomainAction, projectData } = useProjectSettings();
+  const routing = routingProgress(projectData.lifecycleOperation) === "running";
+  const wasRouting = useRef(routing);
+  useEffect(() => {
+    if (wasRouting.current && !routing) model.refresh();
+    wasRouting.current = routing;
+  }, [routing, model.refresh]);
+  const setupBusy = !!site?.pending || routing || (!!verification && verification.phase !== "failed");
+  const existing = aliases.map(hostname => ({ id: hostname, hostname }));
+  const problem = hostingRouteIssue(model.route, existing);
+  const busy = model.saving || setupBusy;
+  useEffect(() => {
+    if (pendingDomainAction !== "add") return;
+    if (editable && !site) return;
+    if (editable && !model.open) model.toggleSetup();
+    setPendingDomainAction(null);
+  }, [pendingDomainAction, editable, site, model.open, model.toggleSetup, setPendingDomainAction]);
+
+  const routes = projectData.activeAwsRoutes ?? awsComposeRoutes(plan);
+  const dedicated = (host: string) => routes.find(route => route.hostnames?.includes(host));
+  const shared = routes.find(route => !route.hostnames && route.path === "/");
+  const replacement = verification?.replacementHostname;
+  const removingDefault = !!removal && removal.hostname === provider;
+  const moveFrom = removal && dedicated(removal.hostname);
+  const needsPrimary = removingDefault && primaryHost === provider && !replacement;
+  // Removing the only public address must offer a usable next step. Do not
+  // drop traffic or silently choose between multiple replacement domains.
+  function removalOptions(hostname: string) {
+    if (needsPrimary) {
+      const failed = verification?.phase === "failed" && verifyingHosts.find(host => host !== provider);
+      if (failed) return {
+        description: `Finish connecting ${failed} first. Retrying checks DNS and HTTPS while your default address stays live.`,
+        confirmLabel: t.projects.routingRetry.retry,
+        action: () => model.retryVerification(failed),
+      };
+      const candidates = aliases.filter(host => !dedicated(host) && !host.startsWith("*."));
+      if (candidates.length === 1 && !busy) {
+        const candidate = candidates[0]!;
+        return {
+          description: `Make ${candidate} primary first. Then you can remove the default address.`,
+          confirmLabel: d.menu.setPrimary,
+          action: async () => {
+            if (await model.makePrimary(candidate)) invalidateProjectCaches(id);
+          },
+        };
+      }
+      if (!candidates.length && !busy) return {
+        description: "Connect a custom domain before removing the default address. Your current address will stay live during setup.",
+        confirmLabel: d.actions.addDomain,
+        action: () => { if (!model.open) model.toggleSetup(); },
+      };
+      return {
+        description: "Choose a custom domain and set it as primary before removing the default address.",
+        disabled: true,
+      };
+    }
+    if (removingDefault) return replacement ? {
+      description: `The default address stays live until HTTPS and DNS are ready for ${replacement}. Then direct requests to ${provider} will be blocked.`,
+      confirmLabel: "Remove after verification",
+    } : {
+      description: `Direct requests to ${provider} will stop. ${primaryHost} stays live. Keep the CloudFront address as your DNS target.`,
+    };
+    if (moveFrom) return {
+      description: `Remove this hostname from the ${moveFrom.name} service route first.`,
+      confirmLabel: d.menu.editRoute,
+      action: () => routingEditor.current?.editRoute(moveFrom.name),
+    };
+    if (hostname === primaryHost && site?.defaultAddressDisabled) return {
+      description: "Choose another primary domain or restore the default address before removing this domain.",
+      confirmLabel: "Restore default address",
+      action: model.restore,
+    };
+    return {
+      description: workerCredentialId ? undefined :
+        "This will stop routing this domain to your project. OpenShip removes only DNS records it created and still manages.",
+    };
+  }
+  const options = removal && removalOptions(removal.hostname);
+  const providerActions: MenuAction[] = site ? [
+    {
+      id: "console",
+      label: workerCredentialId ? hostingLabel : copy.distribution,
+      icon: <UiIcon name="external-link" className="size-4" />,
+      onClick: () => window.open(site.consoleUrl, "_blank", "noopener,noreferrer"),
+    },
+    { id: "refresh", label: copy.refresh, icon: <UiIcon name="refresh" className="size-4" />, onClick: model.refresh },
+  ] : [];
+  return (
+    <div className="space-y-5">
+      {plan && <AwsComposeRoutes ref={routingEditor} plan={plan} site={site} />}
+      {model.error && (
+        <div role="alert" className="flex items-center justify-between gap-3 text-sm text-danger">
+          {model.error}
+          <ActionButton label={copy.refresh} icon="refresh" onClick={model.refresh} />
+        </div>
+      )}
+      <ProjectDomainRoutes
+        title={d.toast.domainsTitle}
+        tools={site?.defaultAddressDisabled && verification?.defaultAddressEnabled === undefined && (
+          <ActionButton label="Restore default address" icon="refresh" onClick={model.restore} disabled={busy} />
+        )}
+        setup={
+          <AddDomainCard
+            hostname={model.hostname}
+            hostnamePicker={
+              <HostedDomainPicker
+                compact
+                replacementLabel="Approve replacement"
+                route={model.route}
+                routes={existing}
+                workerCredentialId={workerCredentialId}
+                projectId={id}
+                disabled={busy}
+                onChange={model.setRoute}
+              />
+            }
+            onHostnameChange={hostname => model.setRoute({ id: "new", hostname })}
+            onSubmit={model.attach}
+            disabled={!site || busy || !!problem}
+            busy={model.saving}
+          >
+            {!workerCredentialId && model.hostname && !problem && (
+              <p className="text-sm text-muted-foreground">
+                {model.route.dnsCredentialId
+                  ? "OpenShip verifies HTTPS and updates DNS after CloudFront is ready."
+                  : "OpenShip prepares HTTPS. Add the DNS records shown here to finish connecting your domain."}
+                {liveUrl === url && model.route.dnsCredentialId && " This domain will become your primary URL."}
+              </p>
+            )}
+            {!workerCredentialId && site?.certificateSetup && model.hostname && !model.route.dnsCredentialId && (
+              <HostingCertificateFields
+                setup={site.certificateSetup}
+                value={model.certificate}
+                onChange={model.setCertificate}
+              />
+            )}
+            {model.formError && (
+              <p role="alert" className="text-sm text-danger">
+                {model.formError}
+              </p>
+            )}
+          </AddDomainCard>
+        }
+        toggleSetup={editable ? model.toggleSetup : undefined}
+        setupOpen={model.open}
+        addDisabled={model.saving || (!model.open && (!site || setupBusy))}
+      >
+        {!url && (
+          <SectionCard title={t.projectDetail.general.productionUrl.title} icon="globe">
+            <InfoRow label={d.overview.status} value={t.projects.sidebar.noDomain} />
+          </SectionCard>
+        )}
+        {editable && !site && !model.error && <SkeletonList label={copy.title} count={1} />}
+        {addresses.map((hostname, index) => {
+          const isDefault = hostname === provider;
+          const primary = hostname === primaryHost;
+          const ownRoute = dedicated(hostname);
+          const route = ownRoute ?? shared;
+          const check = verifyingHosts.includes(hostname) ? verification : undefined;
+          const validation = check?.validationRecords?.find(record => record.hostname === hostname);
+          const changing = !!check || (!isDefault && !primary && !!site?.pending);
+          const ready = !changing || (isDefault && !site?.defaultAddressDisabled);
+          const removing = isDefault && verification?.removeDefaultAfter;
+          const failed = check?.phase === "failed";
+          const status = failed ? d.status.failed
+            : removing ? "Removing after verification"
+            : check?.defaultAddressEnabled !== undefined ? (check.defaultAddressEnabled ? "Restoring address" : d.status.removing)
+            : check ? copy.verification[check.phase] : changing ? copy.updating : d.status.active;
+          return (
+            <DomainOverviewCard
+              key={hostname}
+              domain={{
+                id: hostname,
+                title: primary ? d.primaryDomainTitle : interpolate(d.domainNTitle, { n: String(index + 1) }),
+                isPrimary: primary,
+                hostname,
+                liveUrl: ready ? "https://" + hostname : "",
+                status: { label: status, tone: failed ? "danger" : changing || removing ? "neutral" : "success" },
+                typeLabel: isDefault ? hostingLabel : d.typeCustom,
+                mappedLabel: route && [route.name, route.port && interpolate(d.portLabel, { port: String(route.port) })].filter(Boolean).join(" · "),
+                ssl: isDefault ? { label: d.ssl.includedByHost, tone: "success" }
+                  : resolveDomainSsl(hostname, {
+                      sslStatus: ready || check?.phase === "dns" || (site?.aliases.includes(hostname) && !site.pending)
+                        ? "active" : failed ? "error" : "provisioning",
+                    }, "", t),
+              }}
+              actions={site ? {
+                disabled: busy,
+                onEdit: plan && projectData.activeDeploymentId ? () => routingEditor.current?.editRoute(route?.name) : undefined,
+                onSetPrimary: !primary && !ownRoute && !check ? async () => {
+                  if (await model.makePrimary(hostname)) invalidateProjectCaches(id);
+                } : undefined,
+                onRemove: isDefault && (workerCredentialId || removing || check) ? undefined :
+                  () => setRemoval({ hostname, revision: site.revision }),
+                removeDisabled: model.saving || routing || (isDefault ? setupBusy && !replacement
+                  : !!site.pending || (setupBusy && !check)),
+              } : undefined}
+              activity={check ? retry => (
+                <DomainVerificationProgress hostname={hostname} verification={check} retry={retry} />
+              ) : undefined}
+              onRetryRouting={failed ? () => void model.retryVerification(hostname) : undefined}
+              retryBusy={model.saving}
+              menuActions={isDefault ? providerActions : undefined}
+              autoOpenRecords={!!validation || (!changing && !site?.pending && model.addedHost === hostname)}
+              dnsControls={workerCredentialId || isDefault ? undefined :
+                validation ? (
+                  <DnsRecordCard
+                    record={{ type: "CNAME", host: validation.name, value: validation.value }}
+                    purpose={interpolate(copy.validationCname, { hostname })}
+                  />
+                ) : site && !changing && !hostname.startsWith("*.") ? (
+                  <HostingDomainDnsControls id={id} hostname={hostname} onConfigured={model.refresh} />
+                ) : undefined
+              }
+            />
+          );
+        })}
+      </ProjectDomainRoutes>
+      {removal && options && (
+        <RemoveRouteModal
+          hostname={removal.hostname}
+          removing={model.saving}
+          description={options.description}
+          confirmLabel={options.confirmLabel}
+          prerequisite={!!options.action}
+          disabled={options.disabled || removal.revision !== site?.revision}
+          onClose={() => setRemoval(undefined)}
+          onConfirm={async () => {
+            if (options.action) await options.action();
+            else if (await model.detach(removal.hostname, removal.revision)) invalidateProjectCaches(id);
+            setRemoval(undefined);
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+const OpenShipDomainSettings = ({ applicationScope = false, serviceScope, onRoutesChanged, selfHostedEdge }: DomainSettingsProps & { selfHostedEdge: boolean }) => {
   const {
     domainsData,
     updateDomains,
@@ -511,9 +871,27 @@ export const DomainSettings = ({ applicationScope = false, serviceScope, onRoute
   // TLS + ingress handled upstream (Cloudflare Tunnel / LB): verify via TXT
   // only, skip certbot, serve plain HTTP. The domain need not resolve to us.
   const [externalIngress, setExternalIngress] = useState(false);
+  const [operatorOrigin, setOperatorOrigin] = useState(false);
+  const [savingOrigin, setSavingOrigin] = useState(false);
+  const supportsOperatorOrigin = selfHosted && selfHostedEdge && projectData.appTemplateId !== "openship";
+  const useOperatorOrigin = supportsOperatorOrigin && externalIngress && operatorOrigin;
+  const saveOrigin = async (hostname: string, checked: boolean) => {
+    if (!id || savingOrigin) return;
+    setSavingOrigin(true);
+    try {
+      await domainsApi.setOriginOwner(id, hostname, checked);
+      invalidateProjectCaches(id);
+      const copy = t.projectSettings.domains.add;
+      showToast(checked ? interpolate(copy.operatorOriginSaved, { hostname }) : copy.openshipOriginSaved, "success");
+    } catch (error) {
+      showToast(getApiErrorMessage(error, t.projectSettings.domains.toast.routingUpdateFailed), "error");
+    } finally {
+      setSavingOrigin(false);
+    }
+  };
   const wildcardDomain = newDomain.trim().toLowerCase().startsWith("*.");
   const effectiveSslChallenge = wildcardDomain ? "dns-01" : sslChallenge;
-  const effectiveIncludeWww = wildcardDomain ? false : includeWww;
+  const effectiveIncludeWww = !wildcardDomain && !useOperatorOrigin && includeWww;
   const [isSubmitting, setIsSubmitting] = useState(false);
   // Hostname of the row currently running its Renew action. Null when no
   // renew is in flight. Per-row so multi-domain projects can renew one
@@ -527,16 +905,8 @@ export const DomainSettings = ({ applicationScope = false, serviceScope, onRoute
   const [certPem, setCertPem] = useState("");
   const [keyPem, setKeyPem] = useState("");
   const [isUploadingCert, setIsUploadingCert] = useState(false);
-  const [dnsRecords, setDnsRecords] = useState<DnsRecord[]>([]);
-  // Live preview of the DNS records the user will need to apply, derived
-  // from the hostname they're typing. For self-hosted projects the
-  // records are fully deterministic (server's A record + HMAC-derived
-  // TXT challenge) so we can render them BEFORE Connect — the user can
-  // copy them into their DNS provider while we wait for them to commit
-  // the row. For cloud projects, preview is skipped: the CNAME target
-  // comes from Oblien, which requires a network round trip per keystroke,
-  // so we keep the "Connect first" flow there.
-  const [previewedRecords, setPreviewedRecords] = useState<DnsRecord[]>([]);
+  const [dnsRecords, setDnsRecords] = useState<DomainDnsRecord[]>([]);
+  const [previewedRecords, setPreviewedRecords] = useState<DomainDnsRecord[]>([]);
   // The domain row that the DNS Records panel below is currently showing
   // records for. Populated on successful connectDomain so the panel's
   // bottom CTA can re-run verify against the exact row the user just
@@ -696,11 +1066,7 @@ export const DomainSettings = ({ applicationScope = false, serviceScope, onRoute
           needsVerify,
           ...describeDomainStatus(domain, projectData, t),
           ssl: resolveDomainSsl(hostname, domain, baseDomain, t),
-          // Read from the persisted ROW: a redirecting host still verifies and
-          // certs like any other, so the card must say why it serves no content.
-          redirectTo: typeof domain?.redirectTo === "string" ? domain.redirectTo : undefined,
-          redirectStatus:
-            typeof domain?.redirectStatus === "number" ? domain.redirectStatus : undefined,
+          ...domainRouteSettings(domain, endpoint),
         };
       })
       .filter((domain): domain is DomainSummaryItem => domain !== null);
@@ -965,29 +1331,12 @@ export const DomainSettings = ({ applicationScope = false, serviceScope, onRoute
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editingRouteTarget]);
 
-  // Live-preview DNS records as the user types — self-hosted only.
-  //
-  // For a self-hosted API the verification text is fully deterministic:
-  //   - A record points to env.SERVER_IP (no API call needed)
-  //   - TXT challenge is HMAC(hostname, BETTER_AUTH_SECRET) — also no
-  //     external call
-  //
-  // So we can show the records BEFORE the user clicks Connect — they
-  // can copy them into their DNS provider, propagation starts ticking,
-  // and Connect just commits the row to the DB. For cloud projects the
-  // CNAME target comes from Oblien (one network call per keystroke),
-  // so we keep the "Connect first" flow there to avoid hammering Oblien.
-  //
-  // Local validity guard mirrors the backend (addDomain): must have a
-  // dot, not end with the managed suffix, not be an IP literal. We
-  // skip preview for invalid input rather than firing a doomed request.
+  // Use the live project binding on the API. The next deployment may target
+  // a different server. Cloud-owned projects obtain records on connect.
   useEffect(() => {
-    // Only custom domains have records to preview — free subdomains are
-    // host-managed (no DNS to apply).
-    if (!showCustomDomainSection || !selfHosted || newDomainType !== "custom") {
-      setPreviewedRecords([]);
-      return;
-    }
+    // Hide the previous destination's records during the debounce and lookup.
+    setPreviewedRecords([]);
+    if (!showCustomDomainSection || !selfHosted || isCloudProject || !id || newDomainType !== "custom") return;
     const trimmed = newDomain.trim().toLowerCase();
     const baseLower = baseDomain.toLowerCase();
     const looksValid =
@@ -999,27 +1348,15 @@ export const DomainSettings = ({ applicationScope = false, serviceScope, onRoute
       trimmed !== baseLower &&
       !trimmed.endsWith(`.${baseLower}`);
 
-    if (!looksValid) {
-      setPreviewedRecords([]);
-      return;
-    }
+    if (!looksValid) return;
 
     let cancelled = false;
     const timer = setTimeout(async () => {
       try {
-        const result = await domainsApi.previewRecords(trimmed, effectiveIncludeWww);
-        if (cancelled) return;
-        if (result?.data?.records) {
-          setPreviewedRecords(result.data.records);
-        } else {
-          setPreviewedRecords([]);
-        }
+        const result = await domainsApi.previewRecords(trimmed, effectiveIncludeWww, undefined, id);
+        if (!cancelled && result?.data?.records) setPreviewedRecords(result.data.records);
       } catch (diagnosticFailure) {
         observeCaughtError(diagnosticFailure, "dashboard/app/(dashboard)/projects/[id]/components/DomainSettings");
-        // Preview is best-effort — a failed lookup just hides the panel.
-        // The user can still click Connect and see records via the
-        // canonical /connect path's response.
-        if (!cancelled) setPreviewedRecords([]);
       }
     }, 350);
 
@@ -1030,7 +1367,7 @@ export const DomainSettings = ({ applicationScope = false, serviceScope, onRoute
     // `includeWww` is a real dependency: toggling it changes WHICH records the
     // user has to add, so the panel must re-fetch instead of showing the apex
     // record alone while the toggle says www is included.
-  }, [newDomain, newDomainType, selfHosted, showCustomDomainSection, baseDomain, effectiveIncludeWww]);
+  }, [id, projectData.activeDeploymentId, projectData.serverId, newDomain, newDomainType, selfHosted, isCloudProject, showCustomDomainSection, baseDomain, effectiveIncludeWww]);
 
   // Add a domain = add a ROUTE (the same model services use): pick free/custom,
   // the host, and the port (server) / path (static) it maps to. It lands in the
@@ -1073,6 +1410,7 @@ export const DomainSettings = ({ applicationScope = false, serviceScope, onRoute
           domain: host,
           includeWww: effectiveIncludeWww,
           externalIngress,
+          ...(useOperatorOrigin && { operatorManagedOrigin: true }),
           sslChallenge: effectiveSslChallenge,
         });
         if (!result.success) {
@@ -1153,6 +1491,7 @@ export const DomainSettings = ({ applicationScope = false, serviceScope, onRoute
       setNewDomainPath("/");
       setIncludeWww(false);
       setExternalIngress(false);
+      setOperatorOrigin(false);
       if (!isCustom) {
         setShowCustomDomainSection(false);
         setDnsRecords([]);
@@ -1828,7 +2167,7 @@ export const DomainSettings = ({ applicationScope = false, serviceScope, onRoute
               liveUrl: `https://${hostname}`,
               isPrimary: domain?.isPrimary ?? false,
               needsVerify: !!domain && domain.verified === false,
-              externalIngress: domain?.externalIngress === true,
+              ...domainRouteSettings(domain, endpoint),
               ...describeDomainStatus(statusSource, projectData, t, service.enabled && service.exposed),
               ssl: resolveDomainSsl(hostname, statusSource, baseDomain, t),
             },
@@ -1870,7 +2209,7 @@ export const DomainSettings = ({ applicationScope = false, serviceScope, onRoute
         liveUrl: `https://${domain?.hostname ?? hostname}`,
         isPrimary: domain?.isPrimary ?? false,
         needsVerify: domain?.verified === false,
-        externalIngress: domain?.externalIngress === true,
+        ...domainRouteSettings(domain),
         ...describeDomainStatus(domain, projectData, t),
         ssl: resolveDomainSsl(hostname, domain, baseDomain, t),
       }));
@@ -1884,33 +2223,16 @@ export const DomainSettings = ({ applicationScope = false, serviceScope, onRoute
   const visibleServiceRoutes = serviceRouteCards.filter(({ summary }) => inServiceScope(summary));
   const visibleOrphanRoutes = orphanDomainCards.filter(inServiceScope);
 
-  // Build the ⋯ menu items for a domain card. Shared by the single-app and
-  // service route cards so both collapse the same way. Visit is NOT here — it's
-  // the card's header icon. `onEditRoute` adds the per-service "Edit route" item.
+  // Destination-specific certificate actions extend the shared route menu.
   const buildDomainMenuActions = (opts: {
     domain: DomainSummaryItem;
     isManagedRow: boolean;
     isRenewing: boolean;
     isRechecking: boolean;
-    onEditRoute?: () => void;
-    onSetPrimary?: () => void;
-    isSettingPrimary?: boolean;
   }): MenuAction[] => {
-    const { domain, isManagedRow, isRenewing, isRechecking, onEditRoute, onSetPrimary, isSettingPrimary } = opts;
+    const { domain, isManagedRow, isRenewing, isRechecking } = opts;
     const m = t.projectSettings.domains.menu;
     const items: MenuAction[] = [];
-    if (onEditRoute) {
-      items.push({ id: "edit", label: m.editRoute, icon: <UiIcon name="edit" className="size-4" />, onClick: onEditRoute });
-    }
-    if (onSetPrimary && !domain.hostname.startsWith("*.")) {
-      items.push({
-        id: "set-primary",
-        label: isSettingPrimary ? m.settingPrimary : m.setPrimary,
-        icon: <UiIcon name="star" className={isSettingPrimary ? "size-4 animate-pulse" : "size-4"} />,
-        onClick: onSetPrimary,
-        disabled: isSettingPrimary,
-      });
-    }
     // Verify is NOT in this menu — pending cards render a direct inline Verify
     // button instead (see DomainOverviewCard), so it's never a scavenger hunt.
     //
@@ -1925,7 +2247,7 @@ export const DomainSettings = ({ applicationScope = false, serviceScope, onRoute
     //     request isn't proxied from a self-hosted box, so a local certbot
     //     recheck would mislead ("provisioning" for a cert that's actually live
     //     on Oblien) — skip recheck there rather than show a wrong result.
-    const sslActionable = !domain.needsVerify && !!domain.domainId;
+    const sslActionable = !domain.operatorManagedOrigin && !domain.needsVerify && !!domain.domainId;
     const certbotOwned = !isCloudProject && !isManagedRow; // self-hosted custom domain
     const canRecheck = isCloudProject || !isManagedRow; // everything except self-hosted free
     //   • BYO / external-ingress row → TLS terminates at the operator's own
@@ -1968,18 +2290,6 @@ export const DomainSettings = ({ applicationScope = false, serviceScope, onRoute
         onClick: () => setCertUploadDomain({ domainId: domain.domainId!, hostname: domain.hostname }),
       });
     }
-    // Remove route — ALWAYS offered for a real route, including a PENDING one
-    // with no persisted domain row (domainId undefined). That was the gap: a
-    // stuck-pending route (a publicEndpoint whose domain claim failed) had no
-    // delete affordance, so it could never be cleared. confirmRemoveRoute routes
-    // the two cases (row delete vs endpoint removal) to the right teardown.
-    items.push({
-      id: "delete",
-      label: "Remove route",
-      icon: <UiIcon name="trash" className="size-4" />,
-      variant: "danger",
-      onClick: () => void handleDeleteDomain(domain),
-    });
     return items;
   };
 
@@ -2008,9 +2318,6 @@ export const DomainSettings = ({ applicationScope = false, serviceScope, onRoute
       isManagedRow: item.hostname.toLowerCase().endsWith(`.${baseDomain}`),
       isRenewing,
       isRechecking,
-      onEditRoute: opts.onEdit,
-      onSetPrimary: opts.onSetPrimary,
-      isSettingPrimary: settingPrimaryId === item.id,
     });
     if (projectData.activeDeploymentId && !projectData.awaitingDecision) {
       menuActions.push({
@@ -2025,6 +2332,10 @@ export const DomainSettings = ({ applicationScope = false, serviceScope, onRoute
       <DomainOverviewCard
         key={item.id}
         domain={item}
+        originControl={supportsOperatorOrigin && item.domainId && item.externalIngress && !item.redirectTo && !item.manualSsl ? (
+          <OriginRouteSwitch checked={!!item.operatorManagedOrigin} disabled={savingOrigin}
+            onChange={(checked) => void saveOrigin(item.hostname, checked)} />
+        ) : undefined}
         responseRoutes={item.domainId && !isCloudProject && selfHosted &&
           projectData.deployTarget !== "cluster" && !item.externalIngress && !item.redirectTo &&
           !item.hostname.toLowerCase().endsWith(`.${baseDomain}`) ? (
@@ -2032,6 +2343,7 @@ export const DomainSettings = ({ applicationScope = false, serviceScope, onRoute
         ) : undefined}
         protectionControl={<RouteProtectionButton hostname={item.hostname} projectId={String(id)}
           unsupported={isCloudProject || projectData.deployTarget === "cluster" || !selfHosted || !!item.externalIngress || item.hostname.endsWith(`.${baseDomain}`) || item.hostname.startsWith("*.")} />}
+        actions={{ ...opts, isSettingPrimary: settingPrimaryId === item.id, onRemove: () => void handleDeleteDomain(item) }}
         menuActions={menuActions}
         sslActionBusy={isRenewing || isRechecking}
         sslActionLabel={
@@ -2062,7 +2374,7 @@ export const DomainSettings = ({ applicationScope = false, serviceScope, onRoute
         portHint={portHintFor(item.mappedPort, item.serviceId)}
         outputHint={outputHintFor(item.targetPath)}
         ingressSettings={
-          item.domainId &&
+          item.domainId && !item.operatorManagedOrigin &&
           projectData.serverId &&
           !isCloudProject &&
           !item.hostname.toLowerCase().endsWith(`.${baseDomain}`)
@@ -2287,14 +2599,16 @@ export const DomainSettings = ({ applicationScope = false, serviceScope, onRoute
         // backend returns real records (post-Connect), so there's no
         // placeholder noise before the user has done anything.
         <div className={`grid grid-cols-1 gap-5 ${hasDnsRecords ? "lg:grid-cols-2" : ""}`}>
-          <SectionCard
-            title={t.projectSettings.domains.add.title}
+          <AddDomainCard
+            hostname={newDomain}
+            onHostnameChange={setNewDomain}
+            onSubmit={handleSubmitDomains}
+            disabled={isSubmitting || (hasProjectServer && !newDomainPort.trim()) || newDomainHasWww}
+            busy={isSubmitting}
+            free={newDomainType === "free" ? { suffix: baseDomain, placeholder: projectLabel } : undefined}
+            fieldError={newDomainHasWww ? t.projectSettings.domains.add.noWww : undefined}
             description={t.projectSettings.domains.add.description}
-            icon={"plus"}
-            iconTone="blue"
-          >
-            <div className="space-y-4">
-              {/* Route type — free (host-managed) vs custom (DNS-verified). */}
+            typePicker={(
               <div className="flex items-center gap-2">
                 {(["free", "custom"] as const).map((type) => (
                   <button
@@ -2314,27 +2628,8 @@ export const DomainSettings = ({ applicationScope = false, serviceScope, onRoute
                   </button>
                 ))}
               </div>
-
-              <div className="space-y-2">
-                <label className="text-[13px] font-medium text-foreground">
-                  {newDomainType === "custom" ? t.projectSettings.domains.add.domainName : t.projectSettings.domains.add.subdomain}
-                </label>
-                <div className="flex items-center overflow-hidden rounded-xl border border-border bg-background transition-colors focus-within:border-primary/40">
-                  <input
-                    placeholder={newDomainType === "custom" ? t.projectSettings.domains.add.customPlaceholder : projectLabel || t.projectSettings.domains.add.defaultAppName}
-                    value={newDomain}
-                    onChange={(e) => setNewDomain(e.target.value)}
-                    className="flex-1 bg-transparent px-4 py-3 text-sm text-foreground outline-none placeholder:text-muted-foreground/60"
-                  />
-                  {newDomainType === "free" && (
-                    <span className="shrink-0 pe-4 text-sm text-muted-foreground">.{baseDomain}</span>
-                  )}
-                </div>
-                {newDomainHasWww && (
-                  <p className="text-xs text-danger">{t.projectSettings.domains.add.noWww}</p>
-                )}
-              </div>
-
+            )}
+          >
               {hasProjectServer ? (
                 <div className="space-y-2">
                   <label className="text-[13px] font-medium text-foreground">{t.projectSettings.domains.add.mapsToPort}</label>
@@ -2360,8 +2655,8 @@ export const DomainSettings = ({ applicationScope = false, serviceScope, onRoute
                 </div>
               )}
 
-              {newDomainType === "custom" && <IngressDestinationNotice serverId={projectData.serverId} />}
-              {newDomainType === "custom" && (
+              {newDomainType === "custom" && !useOperatorOrigin && <IngressDestinationNotice serverId={projectData.serverId} />}
+              {newDomainType === "custom" && !useOperatorOrigin && (
                 <div className="flex items-center justify-between gap-4 rounded-xl border border-border/50 bg-muted/25 px-4 py-3">
                   <div className="min-w-0">
                     <p className="text-[13px] font-medium text-foreground">{t.projectSettings.domains.add.includeWww}</p>
@@ -2369,7 +2664,7 @@ export const DomainSettings = ({ applicationScope = false, serviceScope, onRoute
                       {interpolate(t.projectSettings.domains.add.includeWwwDesc, { domain: newDomain || t.projectSettings.domains.add.includeWwwFallback })}
                     </p>
                   </div>
-                  <button
+                  <button type="button"
                     onClick={() => setIncludeWww((value) => !value)}
                     aria-label={t.projectSettings.domains.add.includeWww}
                     disabled={wildcardDomain}
@@ -2415,38 +2710,15 @@ export const DomainSettings = ({ applicationScope = false, serviceScope, onRoute
                       {t.projectSettings.domains.add.externalIngressDesc}
                     </p>
                   </div>
-                  <button
-                    onClick={() => setExternalIngress((value) => !value)}
-                    className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${externalIngress ? "bg-primary" : "bg-muted"}`}
-                  >
-                    <span
-                      className={`inline-block h-4 w-4 transform rounded-full bg-background transition-transform ${externalIngress ? "translate-x-6" : "translate-x-1"}`}
-                    />
-                  </button>
+                  <Switch checked={externalIngress} ariaLabel={t.projectSettings.domains.add.externalIngress} size="lg"
+                    onChange={(checked) => { setExternalIngress(checked); setOperatorOrigin(false); }} />
                 </div>
               )}
+              {newDomainType === "custom" && supportsOperatorOrigin && externalIngress && (
+                <OriginRouteSwitch checked={operatorOrigin} onChange={setOperatorOrigin} />
+              )}
 
-              <div className="flex justify-end">
-                <button
-                  onClick={handleSubmitDomains}
-                  disabled={
-                    !newDomain.trim() ||
-                    (hasProjectServer && !newDomainPort.trim()) ||
-                    isSubmitting ||
-                    newDomainHasWww
-                  }
-                  className="inline-flex items-center gap-2 rounded-xl bg-foreground px-4 py-2.5 text-[13px] font-medium text-background transition-colors hover:bg-foreground/90 disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  {isSubmitting ? (
-                    <UiIcon name="spinner" className="size-4 animate-spin" />
-                  ) : (
-                    <UiIcon name="plus" className="size-4" />
-                  )}
-                  {isSubmitting ? t.projectSettings.domains.add.adding : t.projectSettings.domains.add.submit}
-                </button>
-              </div>
-            </div>
-          </SectionCard>
+          </AddDomainCard>
 
           {hasDnsRecords ? (
             <SectionCard
@@ -2541,20 +2813,11 @@ export const DomainSettings = ({ applicationScope = false, serviceScope, onRoute
         // attached to the project, free OR custom, gets a route card. Services
         // projects route per-service and render their own cards below instead —
         // no auto project "primary" domain for them.
-        <div className="space-y-3">
-          {/* Unified with the compose/services toolbar: just the edge status +
-              one Add button. Visit lives on each card's header icon and Edit /
-              Set-primary / Remove live in each card's ⋯ menu — no separate
-              Visit / Edit-domains top buttons. */}
-          <div className="flex flex-wrap items-center justify-end gap-2">
-            {renderEdgeControl()}
-            <ActionButton
-              label={showCustomDomainSection ? t.projectSettings.domains.actions.hideSetup : t.projectSettings.domains.actions.addDomain}
-              icon={"plus"}
-              onClick={handleToggleCustomDomain}
-            />
-          </div>
-          <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+        <ProjectDomainRoutes
+          tools={renderEdgeControl()}
+          toggleSetup={handleToggleCustomDomain}
+          setupOpen={showCustomDomainSection}
+        >
             {domainSummaries.map((domain) =>
               renderRouteCard(domain, {
                 // Per-card Edit → the project's edit-domains mode (Phase 2 will
@@ -2567,8 +2830,7 @@ export const DomainSettings = ({ applicationScope = false, serviceScope, onRoute
                     : undefined,
               }),
             )}
-          </div>
-        </div>
+        </ProjectDomainRoutes>
       ) : null}
 
       {hasProjectLevelRouting && isEditingDomains ? (
@@ -2605,6 +2867,7 @@ export const DomainSettings = ({ applicationScope = false, serviceScope, onRoute
 
             <fieldset className="min-h-0 min-w-0 overflow-y-auto px-5 py-5" disabled={isSavingPublicEndpoints}>
               <PublicEndpointsCard
+                projectId={id}
                 projectName={projectLabel}
                 endpoints={publicEndpoints}
                 hasServer={hasProjectServer}
@@ -2692,6 +2955,7 @@ export const DomainSettings = ({ applicationScope = false, serviceScope, onRoute
               )}
               <fieldset disabled={addRouteSaving || servicesLoading}>
                 <PublicEndpointsCard
+                  projectId={id}
                   projectName={projectLabel}
                   endpoints={addRouteDraft}
                   hasServer
@@ -2783,6 +3047,7 @@ export const DomainSettings = ({ applicationScope = false, serviceScope, onRoute
             <div className="min-h-0 overflow-y-auto px-5 py-5">
               <fieldset className="min-w-0" disabled={routeSaving}>
                 <PublicEndpointsCard
+                  projectId={id}
                   projectName={projectLabel}
                   endpoints={routeDraft}
                   hasServer
@@ -2887,94 +3152,69 @@ export const DomainSettings = ({ applicationScope = false, serviceScope, onRoute
       )}
 
       {removeTarget && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-background/80 p-4 backdrop-blur-sm"
-          onClick={() => !removing && setRemoveTarget(null)}
-        >
-          <div
-            className="w-full max-w-md overflow-hidden rounded-2xl border border-border/60 bg-card shadow-xl"
-            onClick={(event) => event.stopPropagation()}
-          >
-            <div className="flex items-start gap-3 px-5 pt-5">
-              <span className="mt-0.5 inline-flex size-9 shrink-0 items-center justify-center rounded-xl bg-danger-bg text-danger">
-                <UiIcon name="trash" className="size-4" />
-              </span>
-              <div className="min-w-0">
-                <h3 className="text-[14px] font-semibold text-foreground">{t.projectSettings.domains.removeRoute.title}</h3>
-                <p className="mt-0.5 break-all text-[12px] text-muted-foreground">{removeTarget.hostname}</p>
-              </div>
-            </div>
-            <p className="px-5 pt-3 text-[12px] leading-relaxed text-muted-foreground">
-              {t.projectSettings.domains.removeRoute.description}
-            </p>
-            <div className="mt-5 flex justify-end gap-2 border-t border-border/40 px-5 py-4">
-              <button
-                type="button"
-                onClick={() => setRemoveTarget(null)}
-                disabled={removing}
-                className="inline-flex min-h-9 items-center rounded-xl bg-foreground/[0.06] px-3 text-[12px] font-medium text-foreground transition-colors hover:bg-foreground/[0.1] disabled:opacity-50"
-              >
-                {t.projectSettings.domains.edit.cancel}
-              </button>
-              <button
-                type="button"
-                onClick={() => void confirmRemoveRoute()}
-                disabled={removing}
-                className="inline-flex min-h-9 items-center gap-2 rounded-xl bg-danger-solid px-4 text-[12px] font-medium text-white transition-colors hover:bg-danger-solid/90 disabled:opacity-50"
-              >
-                {removing && <UiIcon name="spinner" className="size-4 animate-spin" />}
-                {removing ? t.projectSettings.domains.removeRoute.removing : t.projectSettings.domains.removeRoute.confirm}
-              </button>
-            </div>
-          </div>
-        </div>
+        <RemoveRouteModal hostname={removeTarget.hostname} removing={removing} onClose={() => setRemoveTarget(null)} onConfirm={confirmRemoveRoute} />
       )}
     </div>
   );
 };
 
-const ICON_TONES = {
-  primary: "bg-primary/10 text-primary",
-  emerald: "bg-success-bg text-success",
-  blue: "bg-blue-500/10 text-blue-500",
-  orange: "bg-orange-500/10 text-orange-500",
-} as const;
-
-function SectionCard({
-  title,
-  description,
-  icon: Icon,
-  iconTone = "primary",
-  headerBadge,
-  actions,
-  children,
-}: {
-  title: string;
-  description: string;
-  icon: IconName;
-  iconTone?: keyof typeof ICON_TONES;
-  headerBadge?: React.ReactNode;
-  actions?: React.ReactNode;
-  children: React.ReactNode;
+function RemoveRouteModal({ hostname, removing, onClose, onConfirm, description, confirmLabel, disabled, prerequisite }: {
+  prerequisite?: boolean;
+  description?: string;
+  confirmLabel?: string;
+  disabled?: boolean;
+  hostname: string;
+  removing: boolean;
+  onClose: () => void;
+  onConfirm: () => void;
 }) {
+  const { t } = useI18n();
   return (
-    <div className="rounded-2xl border border-border/50 bg-card">
-      <div className="border-b border-border/40 px-5 py-4">
-        <div className="flex min-w-0 items-start justify-between gap-3">
-          <div
-            className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${ICON_TONES[iconTone]}`}
-          >
-            <UiIcon name={Icon} className="size-4" />
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-background/80 p-4 backdrop-blur-sm"
+      onClick={() => !removing && onClose()}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={t.projectSettings.domains.removeRoute.title}
+        className="w-full max-w-md overflow-hidden rounded-2xl border border-border/60 bg-card shadow-xl"
+        onClick={(event) => event.stopPropagation()}
+      >
+        <div className="flex items-start gap-3 px-5 pt-5">
+          <span className="mt-0.5 inline-flex size-9 shrink-0 items-center justify-center rounded-xl bg-danger-bg text-danger">
+            <UiIcon name="trash" className="size-4" />
+          </span>
+          <div className="min-w-0">
+            <h3 className="text-[14px] font-semibold text-foreground">{t.projectSettings.domains.removeRoute.title}</h3>
+            <p className="mt-0.5 break-all text-[12px] text-muted-foreground">{hostname}</p>
           </div>
-          <div className="min-w-0 flex-1">
-            <h3 className="text-[14px] font-semibold text-foreground">{title}</h3>
-            <p className="mt-0.5 text-[12px] text-muted-foreground">{description}</p>
-          </div>
-          {headerBadge ? <div className="shrink-0 self-start">{headerBadge}</div> : null}
         </div>
-        {actions ? <div className="mt-4">{actions}</div> : null}
+        <p className="px-5 pt-3 text-[12px] leading-relaxed text-muted-foreground">
+          {description ?? t.projectSettings.domains.removeRoute.description}
+        </p>
+        <div className="mt-5 flex justify-end gap-2 border-t border-border/40 px-5 py-4">
+          <button
+            type="button"
+            onClick={() => onClose()}
+            disabled={removing}
+            className="inline-flex min-h-9 items-center rounded-xl bg-foreground/[0.06] px-3 text-[12px] font-medium text-foreground transition-colors hover:bg-foreground/[0.1] disabled:opacity-50"
+          >
+            {t.projectSettings.domains.edit.cancel}
+          </button>
+          <button
+            type="button"
+            onClick={() => void onConfirm()}
+            disabled={removing || disabled}
+            className={`inline-flex min-h-9 items-center gap-2 rounded-xl px-4 text-[12px] font-medium transition-colors disabled:opacity-50 ${
+              prerequisite ? "bg-primary text-primary-foreground hover:bg-primary/90" : "bg-danger-solid text-white hover:bg-danger-solid/90"
+            }`}
+          >
+            {removing && <UiIcon name="spinner" className="size-4 animate-spin" />}
+            {removing ? t.projectSettings.domains.removeRoute.removing : confirmLabel ?? t.projectSettings.domains.removeRoute.confirm}
+          </button>
+        </div>
       </div>
-      <div className="space-y-4 px-5 py-4">{children}</div>
     </div>
   );
 }
@@ -3030,43 +3270,6 @@ function StatusPill({
   );
 }
 
-function ActionButton({
-  label,
-  icon: Icon,
-  href,
-  onClick,
-  disabled,
-  spinning,
-}: {
-  label: string;
-  icon: IconName;
-  href?: string;
-  onClick?: () => void;
-  disabled?: boolean;
-  /** Animate the icon (use with a Loader2 icon for in-flight actions). */
-  spinning?: boolean;
-}) {
-  const className =
-    "inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-foreground/[0.06] px-3 py-2 text-[13px] font-medium text-foreground transition-colors hover:bg-foreground/[0.1] disabled:cursor-not-allowed disabled:opacity-50";
-  const iconClassName = spinning ? "size-3.5 animate-spin" : "size-3.5";
-
-  if (href) {
-    return (
-      <a href={href} target="_blank" rel="noopener noreferrer" className={className}>
-        <UiIcon name={Icon} className={iconClassName} />
-        {label}
-      </a>
-    );
-  }
-
-  return (
-    <button onClick={onClick} disabled={disabled} className={className}>
-      <UiIcon name={Icon} className={iconClassName} />
-      {label}
-    </button>
-  );
-}
-
 /** Container port from the first compose `ports` mapping: "8080:80" → "80",
  *  "80" → "80", "80/tcp" → "80". Mirrors RoutingSettingsCard's portOptions so
  *  the edit-route field pre-fills the same value the datalist suggests. */
@@ -3112,9 +3315,13 @@ function DiagnosablePill({
 
 function DomainOverviewCard({
   domain,
+  originControl,
   responseRoutes,
+  dnsControls,
   protectionControl,
-  menuActions = [],
+  actions,
+  activity,
+  menuActions: extraActions = [],
   sslActionBusy = false,
   sslActionLabel,
   onVerify,
@@ -3131,11 +3338,22 @@ function DomainOverviewCard({
   outputHint,
   ingressSettings,
 }: {
-  domain: DomainSummaryItem;
+  domain: Pick<DomainSummaryItem, "id" | "title" | "hostname" | "liveUrl"> & Partial<DomainSummaryItem>;
+  dnsControls?: React.ReactNode;
+  originControl?: React.ReactNode;
   responseRoutes?: React.ReactNode;
   protectionControl?: React.ReactNode;
   /** Secondary actions (edit, renew, …) collapsed into a ⋯ menu. Visit is a
    *  plain icon; Verify is a direct inline button below, not a menu item. */
+  actions?: {
+    onEdit?: () => void;
+    onSetPrimary?: () => void;
+    isSettingPrimary?: boolean;
+    onRemove?: () => void;
+    disabled?: boolean;
+    removeDisabled?: boolean;
+  };
+  activity?: (retry: React.ReactNode) => React.ReactNode;
   menuActions?: MenuAction[];
   /** An SSL action (renew / recheck) is running for this row. The action lives in
    *  the ⋯ menu, which closes on click, so the feedback has to surface here. */
@@ -3151,7 +3369,7 @@ function DomainOverviewCard({
   /** Message naming the DNS record that still isn't resolving after a fail. */
   verifyHint?: string | null;
   /** Lazy-fetch the DNS records for this row (pending custom domains only). */
-  loadRecords?: () => Promise<DnsRecord[]>;
+  loadRecords?: () => Promise<DomainDnsRecord[]>;
   onCopy?: (text: string) => void | Promise<void>;
   /** Open the records section immediately (used right after a failed verify). */
   autoOpenRecords?: boolean;
@@ -3163,13 +3381,39 @@ function DomainOverviewCard({
 }) {
   const { t, locale } = useI18n();
   const d = t.projectSettings.domains;
+  const menuActions: MenuAction[] = [];
+  if (actions?.onEdit) menuActions.push({
+    id: "edit", label: d.menu.editRoute, icon: <UiIcon name="edit" className="size-4" />,
+    onClick: actions.onEdit, disabled: actions.disabled,
+  });
+  if (actions?.onSetPrimary && !domain.hostname.startsWith("*.")) menuActions.push({
+    id: "set-primary", label: actions.isSettingPrimary ? d.menu.settingPrimary : d.menu.setPrimary,
+    icon: <UiIcon name="star" className={actions.isSettingPrimary ? "size-4 animate-pulse" : "size-4"} />,
+    onClick: actions.onSetPrimary, disabled: actions.disabled || actions.isSettingPrimary,
+  });
+  menuActions.push(...extraActions);
+  if (actions?.onRemove) menuActions.push({
+    id: "delete", label: d.removeRoute.confirm, icon: <UiIcon name="trash" className="size-4" />,
+    variant: "danger", onClick: actions.onRemove, disabled: actions.removeDisabled ?? actions.disabled,
+  });
   const canVerify = domain.needsVerify && !!domain.domainId && !!onVerify;
   const canRetryRouting = !domain.domainId && !!onRetryRouting;
+  const retryAction = canRetryRouting ? (
+    <button
+      type="button"
+      onClick={onRetryRouting}
+      disabled={retryBusy}
+      className="inline-flex min-h-9 items-center gap-1.5 rounded-xl bg-primary px-3.5 text-[13px] font-medium text-primary-foreground disabled:cursor-not-allowed disabled:opacity-50"
+    >
+      <UiIcon name="refresh" className="size-3.5" />
+      {t.projects.routingRetry.retry}
+    </button>
+  ) : null;
   const showDiagnosisAction = !!onRetryDiagnosis && !canRetryRouting
     && !(canVerify && domain.diagnosis?.retryAction === "verify");
   const [diagnosisOpen, setDiagnosisOpen] = useState(false);
   const [recordsOpen, setRecordsOpen] = useState(false);
-  const [records, setRecords] = useState<DnsRecord[] | null>(null);
+  const [records, setRecords] = useState<DomainDnsRecord[] | null>(null);
   const [recordsLoading, setRecordsLoading] = useState(false);
   /**
    * The fetch FAILED, as opposed to succeeding with nothing to add.
@@ -3223,7 +3467,7 @@ function DomainOverviewCard({
               </span>
             ) : null}
           </div>
-          <p className="mt-1 text-[12px] text-muted-foreground">{domain.typeLabel}</p>
+          {domain.typeLabel && <p className="mt-1 text-[12px] text-muted-foreground">{domain.typeLabel}</p>}
         </div>
         <div className="flex shrink-0 items-center gap-0.5">
           {protectionControl}
@@ -3260,6 +3504,7 @@ function DomainOverviewCard({
 
       <div className="space-y-4 px-5 py-4">
         <div className="break-all text-[15px] font-semibold text-foreground">{domain.hostname}</div>
+        {originControl}
         {/* A redirecting host serves no content, so "mapped to port 3000" would be
             a lie — name the destination instead. It still shows its own status +
             SSL rows below, because it still verifies and holds its own cert. */}
@@ -3274,7 +3519,7 @@ function DomainOverviewCard({
         ) : domain.mappedLabel ? (
           <InfoRow label={d.overview.mappedTo} value={domain.mappedLabel} />
         ) : null}
-        <InfoRow
+        {domain.status && <InfoRow
           label={d.overview.status}
           value={
             <DiagnosablePill
@@ -3286,8 +3531,8 @@ function DomainOverviewCard({
               t={t}
             />
           }
-        />
-        <InfoRow
+        />}
+        {domain.ssl && <InfoRow
           label={d.overview.ssl}
           value={
             <DiagnosablePill
@@ -3299,7 +3544,7 @@ function DomainOverviewCard({
               t={t}
             />
           }
-        />
+        />}
         {/* SSL action feedback. The renew/recheck triggers live in the ⋯ menu,
             which unmounts the moment it's clicked — so without this the operator
             gets no signal for the seconds the request takes. Sits next to the SSL
@@ -3421,22 +3666,12 @@ function DomainOverviewCard({
           </div>
         ) : null}
 
-        {canRetryRouting ? (
-          <button
-            type="button"
-            onClick={onRetryRouting}
-            disabled={retryBusy}
-            className="inline-flex min-h-9 items-center gap-1.5 rounded-xl bg-primary px-3.5 text-[13px] font-medium text-primary-foreground disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            <UiIcon name="refresh" className="size-3.5" />
-            {t.projects.routingRetry.retry}
-          </button>
-        ) : null}
+        {activity ? activity(retryAction) : retryAction}
 
-        {canVerify ? (
+        {canVerify || dnsControls ? (
           <div className="space-y-3 border-t border-border/40 pt-3">
             <div className="flex flex-wrap items-center gap-2">
-              <button
+              {canVerify && <button
                 type="button"
                 onClick={onVerify}
                 disabled={verifying || retryBusy}
@@ -3444,10 +3679,11 @@ function DomainOverviewCard({
               >
                 {verifying ? <UiIcon name="spinner" className="size-3.5 animate-spin" /> : <UiIcon name="refresh" className="size-3.5" />}
                 {verifying ? d.menu.verifying : verifyLabel ?? d.menu.verify}
-              </button>
-              {loadRecords ? (
+              </button>}
+              {loadRecords || dnsControls ? (
                 <button
                   type="button"
+                  aria-expanded={recordsOpen}
                   onClick={() => (recordsOpen ? setRecordsOpen(false) : void openRecords())}
                   className="inline-flex min-h-9 items-center gap-1.5 rounded-xl bg-foreground/[0.06] px-3.5 text-[13px] font-medium text-foreground transition-colors hover:bg-foreground/[0.1]"
                 >
@@ -3460,12 +3696,14 @@ function DomainOverviewCard({
 
             {verifyHint ? <p className="text-[12px] text-warning">{verifyHint}</p> : null}
 
-            {recordsOpen ? (
+            {recordsOpen && (dnsControls ?? (
               <div className="space-y-2">
                 {domain.domainId ? (
                   <AutoDnsPanel
                     plan={() => domainsApi.dnsPlan(domain.domainId!).then((r) => r.data)}
-                    apply={() => domainsApi.dnsApply(domain.domainId!).then((r) => r.data)}
+                    apply={(plan) =>
+                      domainsApi.dnsApply(domain.domainId!, plan.planId).then((r) => r.data)
+                    }
                     reloadKey={domain.domainId}
                   />
                 ) : null}
@@ -3502,7 +3740,7 @@ function DomainOverviewCard({
                   <p className="py-2 text-[12px] text-muted-foreground">{d.records.none}</p>
                 )}
               </div>
-            ) : null}
+            ))}
           </div>
         ) : null}
       </div>

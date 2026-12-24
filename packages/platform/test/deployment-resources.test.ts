@@ -81,6 +81,12 @@ describe("shared deployment lifecycle", () => {
     expect(s.resources.rollback).not.toHaveBeenCalled();
   });
 
+  it.each(["reject", "rollback"] as const)("passes the authorized caller through %s", async (operation) => {
+    const s = await setup();
+    const result = await s.platform.deployments[operation](s.ctx, "dep-project-a");
+    expect(s.resources[operation]).toHaveBeenCalledWith(result.context, "dep-project-a");
+  });
+
   it("requires repository access only when rollback needs to rebuild from source", async () => {
     const s = await setup();
     await s.platform.deployments.rollback(s.ctx, "dep-project-a");

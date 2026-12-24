@@ -1,0 +1,26 @@
+---
+title: "¿Se puede volver a una imagen Docker si cambió su etiqueta?"
+description: "Guarda el identificador del artefacto y prueba su compatibilidad."
+date: "2026-12-16"
+category: "Engineering"
+imageAlt: "Docker muestra la arquitectura y el digest de la imagen de Node"
+author: "OpenShip Team"
+---
+
+Sí, si conservas la imagen y puede trabajar con los datos actuales. Una etiqueta puede apuntar a otra versión.
+
+## Haz la prueba
+
+Ejecuta el ejemplo con una imagen de Node descargada. Para la aplicación usa el ID que registraste al desplegar.
+
+```sh
+docker image inspect --format '{{.Os}}/{{.Architecture}} {{json .RepoDigests}}' node:22-alpine
+```
+
+## Qué comprobar
+
+Guarda la referencia completa junto con la arquitectura y la configuración. Si una imagen local carece de digest del registro, conserva una instantánea. Prueba la versión antigua con datos recientes.
+
+[Guía de OpenShip](/docs/guides/rollback-redeploy)
+
+Referencia · [Docker image digests](https://docs.docker.com/dhi/core-concepts/digests/)

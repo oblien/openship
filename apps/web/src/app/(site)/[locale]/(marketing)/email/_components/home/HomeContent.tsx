@@ -1,18 +1,33 @@
+import { Icon } from '@repo/ui/icons';
 import { CLOUD_DASHBOARD_URL } from '@repo/core';
 import { Link } from '@/i18n/Link';
 import { useCopy } from '@/i18n/use-copy';
-import { ArrowRight, GmailColor, Mail, OutlookColor, CurvedArrow } from '../icons';
+import { ArrowRight, GmailColor, Mail, OutlookColor } from '../icons';
 import MailFooter from './footer';
 import { MailAdministration, MailHosting } from './mail-administration';
 import { MailAssistantPreview } from './mail-assistant-preview';
-import { MailPricing } from './mail-pricing';
+import { MailAgents, MailNotifications } from './mail-integrations';
+import { PublicMailPlans } from '../../../pricing/public-mail-plans';
 import { PixelatedBackground, PixelatedLeft, PixelatedRight } from './pixelated-bg';
 import '../../mail.css';
 
 const guides = [
-  { title: 'iOS & macOS Mail', slug: 'ios', Icon: Mail },
-  { title: 'Android Gmail app', slug: 'android', Icon: GmailColor },
-  { title: 'Desktop clients', slug: 'desktop', Icon: OutlookColor },
+  {
+    title: 'Setup guides',
+    links: [
+      { title: 'iOS & macOS Mail', href: '/email/setup-guide/ios', icon: <Icon name="mail" size={20} /> },
+      { title: 'Android Gmail app', href: '/email/setup-guide/android', icon: <GmailColor className="size-5 fill-white" /> },
+      { title: 'Desktop clients', href: '/email/setup-guide/desktop', icon: <OutlookColor className="size-5 fill-white" /> },
+    ],
+  },
+  {
+    title: 'Send from your code',
+    links: [
+      { title: 'Mail API', href: '/docs/api/mail', icon: <Icon name="send" size={20} /> },
+      { title: 'TypeScript SDK', href: '/docs/api/mail#sdk-example', icon: <Icon name="code" size={20} /> },
+      { title: 'Nodemailer', href: '/email/setup-guide/nodemailer', icon: <Icon name="file-code" size={20} /> },
+    ],
+  },
 ] as const;
 
 export default function HomeContent() {
@@ -54,44 +69,29 @@ export default function HomeContent() {
 
       <MailHosting />
       <MailAssistantPreview />
+      <MailAgents />
+      <MailNotifications />
       <MailAdministration />
-      <MailPricing />
+      <PublicMailPlans compare />
 
       <section id="mail-clients" aria-labelledby="mail-clients-title" className="mail-section">
         <div id="setup-guides" className="scroll-mt-24">
           <h2 id="mail-clients-title" className="mail-heading">{copy("Use the mail app you already know.")}</h2>
           <p className="mail-intro">{copy("Read mail in your browser or connect Apple Mail, Gmail or Outlook with IMAP and SMTP.")}</p>
           <div className="bg-panelDark mx-auto mt-8 grid max-w-[920px] overflow-hidden rounded-2xl text-start shadow-md md:grid-cols-2">
-            <div className="flex flex-col gap-1 border-b border-[#303030] p-4 md:border-b-0 md:border-e">
-              <p className="px-2 pb-2 text-sm text-[#aaa]">{copy("Setup guides")}</p>
-              {guides.map(({ title, slug, Icon }) => (
-                <Link key={slug} href={`/email/setup-guide/${slug}`} className="flex items-center gap-3 rounded-lg px-2 py-2 hover:bg-white/5">
-                  <span className="grid size-9 place-items-center rounded-lg bg-[#242424]"><Icon className="size-5 fill-white" /></span>
-                  {copy(title)} <ArrowRight className="ms-auto size-3.5 fill-[#999] rtl:rotate-180" />
-                </Link>
-              ))}
-            </div>
-            <div className="p-5">
-              <p className="flex items-center gap-2 text-sm text-[#aaa]"><CurvedArrow className="size-4 fill-current" />{copy("Send from your code")}</p>
-              <pre dir="ltr" className="my-3 overflow-x-auto rounded-lg bg-[#141414] p-3 text-xs leading-relaxed text-[#b7b7b7]"><code>{`import { OpenshipClient } from "openship/client";
-
-const client = new OpenshipClient({
-  baseUrl: "https://api.openship.io",
-  token: process.env.OPENSHIP_MAIL_API_KEY,
-});
-
-await client.mail.send({
-  from: "hello@example.com",
-  to: ["reader@example.org"],
-  subject: "Welcome",
-  text: "Your inbox is ready.",
-  idempotencyKey: "welcome-user-123",
-});`}</code></pre>
-              <div className="flex flex-wrap gap-4 text-sm">
-                <Link href="/email/setup-guide/nodemailer" className="mail-inline-link">{copy("Nodemailer")} <ArrowRight className="size-3.5 fill-current rtl:rotate-180" /></Link>
-                <Link href="/docs/api/mail" className="mail-inline-link">{copy("Mail API")} <ArrowRight className="size-3.5 fill-current rtl:rotate-180" /></Link>
+            {guides.map(({ title, links }) => (
+              <div key={title} className="flex flex-col gap-1 p-4 first:border-b first:border-[#303030] md:first:border-b-0 md:first:border-e">
+                <h3 className="px-2 pb-2 text-sm text-[#aaa]">{copy(title)}</h3>
+                {links.map(({ title, href, icon }) => (
+                  <Link key={href} href={href} className="flex items-center gap-3 rounded-lg px-2 py-2 hover:bg-white/5">
+                    <span className="grid size-9 place-items-center rounded-lg bg-[#242424]">
+                      {icon}
+                    </span>
+                    {copy(title)} <ArrowRight className="ms-auto size-3.5 fill-[#999] rtl:rotate-180" />
+                  </Link>
+                ))}
               </div>
-            </div>
+            ))}
           </div>
           <a href={new URL('/apps/new/webmail', CLOUD_DASHBOARD_URL).href} className="mail-inline-link mt-5 text-sm text-[#b7b7b7]">
             {copy("Connect an existing inbox")} <ArrowRight className="size-3.5 fill-current rtl:rotate-180" />

@@ -59,7 +59,7 @@
   },
   "features": {
     "everythingIn": "包含 {inherited} 的全部功能,另有:",
-    "staticOnly": "仅支持静态站点:SSG、SPA 和纯 HTML",
+    "staticOnly": "从构建好的文件夹发布 {maxProjects} 个静态项目",
     "anyWorkload": "任意工作负载:容器、Compose、后台任务、Postgres、Redis",
     "runningServices": "{runningServices} 个同时运行的应用、数据库或后台任务",
     "buildMinutes": "每月 {buildMinutes} 分钟构建时长",

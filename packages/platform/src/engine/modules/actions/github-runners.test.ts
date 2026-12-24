@@ -6,7 +6,12 @@ import {
   eq,
   type DatabaseConnection,
 } from "@repo/db/factory";
-import { AppError, generateId, actionRunnerAdmissionKey } from "@repo/core";
+import {
+  ACTIONS_MAX_JOB_SECONDS,
+  AppError,
+  generateId,
+  actionRunnerAdmissionKey,
+} from "@repo/core";
 
 const state = vi.hoisted(() => ({
   repo: null as any,
@@ -77,14 +82,24 @@ beforeEach(() => {
   state.deregister.mockResolvedValue({ success: true });
   state.authorize.mockResolvedValue(undefined);
 });
-async function fixture(finished = true) {
+async function fixture(finished = true, destination: "cloud" | "server" = "cloud") {
   const org = (state.organizationId = generateId("org"));
   await connection.db.insert(schema.organization).values({ id: org, name: "Isolated" });
+  const serverId = destination === "server" ? generateId("srv") : null;
+  if (serverId)
+    await connection.db.insert(schema.servers).values({
+      id: serverId,
+      organizationId: org,
+      name: "Build host",
+      sshHost: "runner.example",
+      sshUser: "runner",
+    });
   const runner = await repo.saveRunner({
     id: generateId("runner"),
     organizationId: org,
     name: "Temporary",
-    cloudPoolId: generateId("pool"),
+    serverId,
+    cloudPoolId: serverId ? null : generateId("pool"),
     config: {
       mode: "container",
       image: "node:22",
@@ -241,7 +256,16 @@ async function fixture(finished = true) {
     .update(schema.actionJob)
     .set({ status: "success", finishedAt: new Date() })
     .where(eq(schema.actionJob.id, jobId));
-  return { org, id, runner, workflow, runId, jobId, get: () => repo.runnerSession(org, id) };
+  return {
+    org,
+    id,
+    runner,
+    workflow,
+    runId,
+    jobId,
+    serverId,
+    get: () => repo.runnerSession(org, id),
+  };
 }
 async function assignmentFixture() {
   const f = await fixture(false);
@@ -622,6 +646,310 @@ describe("official GitHub runner reconciliation", () => {
     });
     expect((await f.get())?.finishedAt).toBeTruthy();
   });
+  const assignmentIdleError =
+    "GitHub did not assign a job within 10 minutes. Check its runs-on labels and rerun the job.";
+  const provisioningError =
+    "The GitHub runner did not become ready within 15 minutes. Temporary resources are being removed.";
+  const lifetimeError = "GitHub runner exceeded its maximum lifetime.";
+
+  /** Freeze Date.now so expiry is a function of persisted timestamps, not test duration. */
+  function controlledClock() {
+    const now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+    return {
+      now,
+      at: (msAgo: number) => new Date(now - msAgo),
+      restore: () => clock.mockRestore(),
+    };
+  }
+
+  async function clockSession(
+    clock: ReturnType<typeof controlledClock>,
+    patch: Partial<{
+      state: "preparing" | "listening" | "running";
+      createdAt: Date;
+      workerStartedAt: Date | null;
+      providerRequestedAt: Date | null;
+      busy: boolean;
+      registered: boolean;
+      server: boolean;
+    }>,
+  ) {
+    const f = await fixture(false, patch.server ? "server" : "cloud");
+    const actor = { provider: "github" as const, id: "42", login: "owner" };
+    const run = (await repo.run(f.org, f.runId))!;
+    await connection.db
+      .update(schema.actionRun)
+      .set({
+        finishedAt: null,
+        github: { ...run.github!, status: "queued", actor, triggeringActor: actor },
+      })
+      .where(eq(schema.actionRun.id, f.runId));
+    await connection.db
+      .update(schema.actionJob)
+      .set({ status: "queued", finishedAt: null })
+      .where(eq(schema.actionJob.id, f.jobId));
+    await connection.db
+      .update(schema.actionRunnerSession)
+      .set({
+        state: patch.state ?? "listening",
+        createdAt: patch.createdAt ?? clock.at(2 * 60 * 60_000),
+        workerStartedAt:
+          patch.workerStartedAt === undefined ? clock.at(60_000) : patch.workerStartedAt,
+        providerRequestedAt: patch.providerRequestedAt ?? null,
+        finishedAt: null,
+        cleanedAt: null,
+        error: null,
+        cancelRequestedAt: null,
+        githubRunnerId: null,
+        ...(patch.server
+          ? { providerWorkspaceId: null, workerBinary: null, directory: null }
+          : {}),
+      })
+      .where(eq(schema.actionRunnerSession.id, f.id));
+    state.open.mockReset();
+    state.open.mockResolvedValue(null);
+    state.registrations.mockResolvedValue(
+      patch.registered === false
+        ? []
+        : [{ id: 10, name: `openship-${f.id}`, busy: patch.busy ?? false }],
+    );
+    return f;
+  }
+
+  it("keeps the assignment window open when a runner becomes ready long after it was reserved", async () => {
+    const clock = controlledClock();
+    try {
+      const f = await clockSession(clock, {
+        state: "listening",
+        createdAt: clock.at(2 * 60 * 60_000),
+        workerStartedAt: clock.at(60_000),
+      });
+      await reconcileGitHubRunners();
+      expect(await f.get()).toMatchObject({
+        state: "listening",
+        error: null,
+        cleanedAt: null,
+      });
+      expect(state.remove).not.toHaveBeenCalled();
+    } finally {
+      clock.restore();
+    }
+  });
+
+  it("does not expire a worker that has just started while GitHub has not listed it", async () => {
+    const clock = controlledClock();
+    try {
+      const f = await clockSession(clock, {
+        state: "preparing",
+        createdAt: clock.at(2 * 60 * 60_000),
+        workerStartedAt: clock.at(60_000),
+        registered: false,
+      });
+      await reconcileGitHubRunners();
+      expect(await f.get()).toMatchObject({ state: "preparing", error: null, cleanedAt: null });
+    } finally {
+      clock.restore();
+    }
+  });
+
+  it("stops a ready runner that stays unassigned for 10 minutes without moving that clock on observation", async () => {
+    const clock = controlledClock();
+    try {
+      const f = await clockSession(clock, {
+        state: "listening",
+        createdAt: clock.at(12 * 60_000),
+        workerStartedAt: clock.at(11 * 60_000),
+      });
+      await connection.db
+        .update(schema.actionRunnerSession)
+        .set({ updatedAt: clock.at(0) })
+        .where(eq(schema.actionRunnerSession.id, f.id));
+      await reconcileGitHubRunners();
+      expect(await f.get()).toMatchObject({
+        state: "stopping",
+        error: assignmentIdleError,
+        cleanedAt: null,
+      });
+      expect(state.remove).not.toHaveBeenCalled();
+    } finally {
+      clock.restore();
+    }
+  });
+
+  it("reports stalled provisioning separately when no worker ever starts", async () => {
+    const clock = controlledClock();
+    try {
+      const f = await clockSession(clock, {
+        state: "preparing",
+        createdAt: clock.at(2 * 60 * 60_000),
+        workerStartedAt: null,
+        providerRequestedAt: clock.at(16 * 60_000),
+        registered: false,
+      });
+      await reconcileGitHubRunners();
+      const session = await f.get();
+      expect(session?.error).toBe(provisioningError);
+      expect(session?.error).not.toBe(assignmentIdleError);
+      expect(session?.cleanedAt).toBeTruthy();
+      expect(state.remove).toHaveBeenCalledOnce();
+    } finally {
+      clock.restore();
+    }
+  });
+
+  it("keeps a reserved session that is still inside the provisioning bound", async () => {
+    const clock = controlledClock();
+    try {
+      const recent = await clockSession(clock, {
+        state: "preparing",
+        createdAt: clock.at(2 * 60 * 60_000),
+        workerStartedAt: null,
+        providerRequestedAt: clock.at(14 * 60_000),
+        registered: false,
+      });
+      await reconcileGitHubRunners();
+      expect(await recent.get()).toMatchObject({
+        state: "preparing",
+        error: null,
+        cleanedAt: null,
+      });
+
+      const notRequested = await clockSession(clock, {
+        state: "preparing",
+        createdAt: clock.at(30 * 60_000),
+        workerStartedAt: null,
+        providerRequestedAt: null,
+        registered: false,
+      });
+      await reconcileGitHubRunners();
+      expect(await notRequested.get()).toMatchObject({
+        state: "preparing",
+        error: null,
+        cleanedAt: null,
+      });
+      expect(await recent.get()).toMatchObject({ state: "preparing", error: null });
+    } finally {
+      clock.restore();
+    }
+  });
+
+  it("releases a self-hosted server that never starts a worker once readiness exceeds 15 minutes", async () => {
+    const clock = controlledClock();
+    try {
+      const f = await clockSession(clock, {
+        state: "preparing",
+        createdAt: clock.at(15 * 60_000 + 1),
+        workerStartedAt: null,
+        providerRequestedAt: null,
+        registered: false,
+        server: true,
+      });
+      expect(f.runner).toMatchObject({ serverId: f.serverId, cloudPoolId: null });
+      expect(await f.get()).toMatchObject({
+        state: "preparing",
+        workerStartedAt: null,
+        providerRequestedAt: null,
+        providerWorkspaceId: null,
+        workerBinary: null,
+        directory: null,
+        cleanedAt: null,
+      });
+      expect(await repo.runnerBusy(f.org, f.runner.id)).toBe(true);
+      await reconcileGitHubRunners();
+      const session = await f.get();
+      expect(session).toMatchObject({
+        state: "finished",
+        error: provisioningError,
+        registration: null,
+      });
+      expect(session?.cleanedAt).toBeTruthy();
+      expect(session?.finishedAt).toBeTruthy();
+      expect(session?.error).not.toBe(assignmentIdleError);
+      expect(session?.error).not.toBe(lifetimeError);
+      expect(await repo.runnerBusy(f.org, f.runner.id)).toBe(false);
+      expect(state.open).not.toHaveBeenCalled();
+      expect(state.deregister).not.toHaveBeenCalled();
+      expect(state.remove).toHaveBeenCalledOnce();
+      const [allocation, removedRunner] = state.remove.mock.calls[0]!;
+      expect(allocation).toMatchObject({
+        id: f.id,
+        workerStartedAt: null,
+        providerRequestedAt: null,
+        providerWorkspaceId: null,
+        workerBinary: null,
+        directory: null,
+      });
+      expect(removedRunner).toMatchObject({
+        id: f.runner.id,
+        serverId: f.serverId,
+        cloudPoolId: null,
+      });
+    } finally {
+      clock.restore();
+    }
+  });
+
+  it("keeps a self-hosted server that has had no worker for exactly 15 minutes", async () => {
+    const clock = controlledClock();
+    try {
+      const f = await clockSession(clock, {
+        state: "preparing",
+        createdAt: clock.at(15 * 60_000),
+        workerStartedAt: null,
+        providerRequestedAt: null,
+        registered: false,
+        server: true,
+      });
+      await reconcileGitHubRunners();
+      expect(await f.get()).toMatchObject({
+        state: "preparing",
+        error: null,
+        cleanedAt: null,
+        finishedAt: null,
+      });
+      expect(await repo.runnerBusy(f.org, f.runner.id)).toBe(true);
+      expect(state.remove).not.toHaveBeenCalled();
+      expect(state.deregister).not.toHaveBeenCalled();
+    } finally {
+      clock.restore();
+    }
+  });
+
+  it("applies the hard lifetime cap to an assigned job and not the idle assignment error", async () => {
+    const clock = controlledClock();
+    try {
+      const assigned = await clockSession(clock, {
+        state: "running",
+        createdAt: clock.at(30 * 60_000),
+        workerStartedAt: clock.at(30 * 60_000),
+        busy: true,
+      });
+      await reconcileGitHubRunners();
+      expect(await assigned.get()).toMatchObject({
+        state: "running",
+        error: null,
+        cleanedAt: null,
+      });
+
+      const expired = await clockSession(clock, {
+        state: "running",
+        createdAt: clock.at((ACTIONS_MAX_JOB_SECONDS + 900 + 60) * 1000),
+        workerStartedAt: clock.at(60_000),
+        busy: true,
+      });
+      await reconcileGitHubRunners();
+      expect(await expired.get()).toMatchObject({
+        state: "stopping",
+        error: lifetimeError,
+        cleanedAt: null,
+      });
+      expect(state.remove).not.toHaveBeenCalled();
+    } finally {
+      clock.restore();
+    }
+  });
+
   it("removes paid runtime even after credentials are revoked, then reconciles registration", async () => {
     const f = await fixture(false);
     state.registrations.mockRejectedValueOnce(

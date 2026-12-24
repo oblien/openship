@@ -1,7 +1,8 @@
 /** Shared inputs for mail administration and the resumable setup wizard. */
 import { Type } from "@sinclair/typebox";
 import { RELAY_PROVIDER_IDS } from "@repo/core";
-import { mailSenderId } from "./managed-mail";
+import { DnsReviewInputSchema } from "./domains";
+import { InboxDnsInput, ManagedSetupRelayInput, mailSenderId } from "./managed-mail";
 import { ResourceIdSchema } from "./deployment-resources";
 import { CreateBackupPolicySchema } from "./backups";
 import { Fail2banIpSchema, Fail2banJailSchema } from "./mail-security";
@@ -36,9 +37,14 @@ const inboundFields = {
 };
 
 export const MailRequestSchemas = {
+  applyInboxDns: Type.Object({
+    ...InboxDnsInput.properties,
+    ...DnsReviewInputSchema.properties,
+  }, { additionalProperties: false }),
   setup: Type.Object({
     serverId: ResourceIdSchema, domain: Type.String({ minLength: 1 }),
     startStep: Type.Optional(Type.Integer({ minimum: 1 })),
+    managedRelay: Type.Optional(ManagedSetupRelayInput),
     outboundDelivery: Type.Optional(Type.Union([Type.Literal("direct"), Type.Literal("relay")])),
     config: Type.Optional(Type.Object({
       compose: Type.Optional(Type.Boolean()),

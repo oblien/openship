@@ -1,0 +1,22 @@
+---
+title: "OpenShip で Ubuntu のセキュリティパッチを確認する"
+description: "変更されるパッケージと再起動後のカーネルを確認する手順です。"
+date: "2026-12-17"
+category: "Security"
+imageAlt: "パッケージ更新と再起動を個別に確認する Ubuntu サーバー"
+author: "OpenShip Team"
+---
+
+アプリが正常に動いていても、ホストのパッケージに警告が出ることがあります。勧告に表示されたサーバーを開きます。
+
+## 更新計画を確認する
+
+モニタリングのセキュリティ画面からサーバーの実行履歴に進みます。再チェックで観測結果を更新し、パッチの確認画面で依存関係を含む APT の各バージョンを確認します。対応する自己管理の Ubuntu ホスト、Python 3、`python3-apt` と管理権限が必要です。
+
+バックアップと作業時間を確認します。承認は操作者、接続先、勧告、計画にひも付き、10 分で失効します。計画が変われば再確認します。
+
+## 稼働中のカーネルを確認する
+
+インストール後も古いカーネルが動き続ける場合があります。再起動は別途承認します。復帰後にカーネルのバージョンを確認し、実際にアプリにリクエストを送ります。
+
+[サーバーの保守](https://github.com/oblien/openship/blob/main/docs/security-advisories.md#customer-operated-server-maintenance) · [Ubuntu の自動更新](https://documentation.ubuntu.com/server/how-to/software/automatic-updates/)

@@ -3,17 +3,21 @@ import { resolve6 } from "node:dns/promises";
 import {
   dedicatedInboxRecords,
   managedMailDomainProof,
+  managedInboxMx,
   isValidInboxDomain,
   type InboxDnsRequest,
 } from "@repo/contracts/managed-mail";
+import type { DomainRow } from "@repo/platform/engine/modules/mail/admin/domains.service";
 import type { DnsRecordInput } from "@repo/platform/engine/modules/dns/types";
 import { AppError, isValidCustomHostname, mailHostname } from "@repo/core";
 import { repos } from "@repo/db";
 import { dedicated, dedicatedCoverage, orderLock, requireDedicatedSetupPlan } from "@repo/platform/engine/modules/managed-mail/dedicated";
+import { engineRequest, hostedMailboxScope } from "@repo/platform/engine/modules/managed-mail/engine-client";
 import { enrolledMailEngine } from "@repo/platform/engine/modules/managed-mail/dedicated-fleet";
 import { customerEngine, engineIdentity, requireMailEntitlement } from "@repo/platform/engine/modules/managed-mail/service";
 import { getSendingDomain, verifySenderOwnership } from "@repo/platform/engine/modules/managed-mail/sending";
 import { senderDnsRecords } from "./sender-dns";
+import { matchesDedicatedMailHost } from "../mail/admin/dns-scan.service";
 import { verifyMailDomainOwnership } from "../mail/domain-proof";
 
 async function inboxSetupRow(org: string, serviceId: string, input: string) {
@@ -47,14 +51,39 @@ async function inboxSender(org: string, serviceId: string, id: string, domain: s
   return sender;
 }
 
+async function inboxEngine(org: string, serviceId: string, domain: string) {
+  if (domain.startsWith("*") || !isValidCustomHostname(domain))
+    throw new AppError("Enter a valid mailbox domain.", 400);
+  await requireMailEntitlement(org, serviceId);
+  return customerEngine(org, serviceId);
+}
+
+/** Re-read both sides of a saved domain for every preview and apply. The
+ * worker authorizes the mailbox domain and the plan owns the sender identity. */
+async function savedDomainRecords(org: string, serviceId: string, domain: string, senderId: string): Promise<DnsRecordInput[]> {
+  const engine = await inboxEngine(org, serviceId, domain);
+  const { primary, ownsPrimary } = hostedMailboxScope(engine);
+  if (!ownsPrimary && domain === primary) throw new AppError("Mail domain not found.", 404);
+  const { domain: inbox } = await engineRequest<{ domain: DomainRow }>(
+    engine, "/admin/" + encodeURIComponent(engine.serverId) + "/domains/" + encodeURIComponent(domain),
+  );
+  if (inbox.domain !== domain || !inbox.active) throw new AppError("Mail domain not found.", 404);
+  if (!(inbox.mailboxes > 0)) throw new AppError("Create a mailbox before routing incoming mail here.", 409);
+  const sender = await inboxSender(org, serviceId, senderId, domain);
+  const sending = senderDnsRecords(sender);
+  if (ownsPrimary && domain === primary) {
+    const receiving = await dedicatedDnsRecords(org, serviceId, domain, { stage: "receiving", domain });
+    return [...receiving, ...sending];
+  }
+  const mx = managedInboxMx(domain, engine.publicHostname ?? engine.hostname);
+  return [{ type: mx.type, name: mx.name, content: mx.value, priority: mx.priority }, ...sending];
+}
+
 /** Resolve only records authorized for the current setup step. MX is a separate cutover. */
 export async function inboxDnsRecords(org: string, serviceId: string, input: InboxDnsRequest): Promise<DnsRecordInput[]> {
   const domain = input.domain.trim().toLowerCase();
   if (input.stage === "ownership") {
-    if (domain.startsWith("*") || !isValidCustomHostname(domain))
-      throw new AppError("Enter a valid mailbox domain.", 400);
-    await requireMailEntitlement(org, serviceId);
-    await customerEngine(org, serviceId);
+    await inboxEngine(org, serviceId, domain);
     if (input.senderId) {
       return senderDnsRecords(await inboxSender(org, serviceId, input.senderId, domain));
     }
@@ -63,6 +92,12 @@ export async function inboxDnsRecords(org: string, serviceId: string, input: Inb
     return [{ type: "TXT", name: proof.name, content: proof.value, append: true }];
   }
 
+  if (input.stage === "receiving" && input.senderId)
+    return savedDomainRecords(org, serviceId, domain, input.senderId);
+  return dedicatedDnsRecords(org, serviceId, domain, input);
+}
+
+async function dedicatedDnsRecords(org: string, serviceId: string, domain: string, input: InboxDnsRequest): Promise<DnsRecordInput[]> {
   const setup = await inboxSetupRow(org, serviceId, domain);
   const ownerRecords = async (): Promise<DnsRecordInput[]> => {
     if (input.senderId) {
@@ -133,11 +168,7 @@ export async function configureInboxDomain(org: string, serviceId: string, input
       if (e.code === "ENODATA" || e.code === "ENOTFOUND") return [];
       throw new AppError("DNS lookup is temporarily unavailable. Try again.", 503);
     });
-    const expected = new URL("http://[" + dns.ipv6 + "]").hostname;
-    if (
-      !addresses.length ||
-      addresses.some((ip) => new URL("http://[" + ip + "]").hostname !== expected)
-    )
+    if (!matchesDedicatedMailHost(addresses, dns.ipv6))
       throw new AppError(
         `Set the AAAA record for ${hostname} to ${dns.ipv6}, then verify again.`,
         409,

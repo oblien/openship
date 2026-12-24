@@ -18,7 +18,7 @@ import { Modal } from "@/components/ui/Modal";
 import { Tabs } from "@/components/ui/Tabs";
 import { BlurIp } from "@/components/BlurIp";
 import { useI18n, interpolate } from "@/components/i18n-provider";
-import { usePlatform } from "@/context/PlatformContext";
+import { useClusterAccess } from "@/hooks/use-cluster-access";
 import { getApiErrorMessage } from "@/lib/api";
 import { computeClustersApi } from "@/lib/api/compute-clusters";
 import { privateNetworksApi } from "@/lib/api/private-networks";
@@ -35,8 +35,7 @@ export function NetworkDetail({ id }: { id: string }) {
   const c = t.servers.networks;
   const router = useRouter();
   const params = useSearchParams();
-  const { selfHosted, deployMode } = usePlatform();
-  const eligible = selfHosted && deployMode !== "cloud";
+  const { eligible, loadCapabilities } = useClusterAccess();
   const [cluster, setCluster] = useState<ServerCluster | null>(null);
   const [references, setReferences] = useState<ComputeCluster[]>([]);
   const [capabilities, setCapabilities] = useState<ClusterCapabilities | null>(null);
@@ -52,7 +51,7 @@ export function NetworkDetail({ id }: { id: string }) {
     try {
       const [next, caps, groups] = await Promise.all([
         privateNetworksApi.get(id),
-        privateNetworksApi.capabilities(),
+        loadCapabilities(),
         computeClustersApi.list(),
       ]);
       if (alive.current) {
@@ -64,7 +63,7 @@ export function NetworkDetail({ id }: { id: string }) {
     } catch (err) {
       if (alive.current) setError(getApiErrorMessage(err));
     }
-  }, [id]);
+  }, [id, loadCapabilities]);
   useEffect(() => {
     alive.current = true;
     if (eligible) void refresh();

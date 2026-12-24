@@ -3,13 +3,14 @@ import { z } from "zod";
 import { createPrivateKey } from "crypto";
 import { assertCloudBillingEnvironment } from "./cloud-billing-env";
 import { oidcEndpointAllowed } from "../lib/oidc-endpoint";
-import { DEFAULT_ENCRYPTION_SECRET as DEFAULT_BETTER_AUTH_SECRET } from "@repo/db/encryption";
 import {
+  requireEncryptionSecret,
   runtimeTarget,
   runtimeTargetId,
   cloudRuntimeTarget,
   cloudRuntimeTargetId,
   dashboardRuntimeOrigins,
+  AWS_IAM_ROLE_ARN,
   LOCAL_WEB_URL,
 } from "@repo/core";
 
@@ -228,7 +229,7 @@ const envSchema = z.object({
   OPENSHIP_PRODUCT: z.enum(["platform", "mail"]).default("platform"),
 
   /* ---------- Auth (Better Auth) ---------- */
-  BETTER_AUTH_SECRET: z.string().default(DEFAULT_BETTER_AUTH_SECRET),
+  BETTER_AUTH_SECRET: z.string().transform(requireEncryptionSecret),
   BETTER_AUTH_COOKIE_DOMAIN: z.string().optional(),
   /**
    * Gate that ENABLES the option to toggle `authMode → "none"` (zero-auth)
@@ -284,6 +285,15 @@ const envSchema = z.object({
   OIDC_CLIENT_SECRET: z.string().optional(),
   /** Login button label. Defaults to "SSO" when the provider is registered. */
   OIDC_DISPLAY_NAME: z.string().optional(),
+
+  /**
+   * X (Twitter) OAuth 2.0 app for the X notification channel. The client id is
+   * required to offer "Connect X"; the secret is only set for a confidential
+   * client (X "Web App" type) and is sent as HTTP Basic on token requests. The
+   * app's callback URL must be `<API public URL>/api/notifications/x/callback`.
+   */
+  X_CLIENT_ID: z.string().optional(),
+  X_CLIENT_SECRET: z.string().optional(),
 
   /* ---------- GitHub Auth Strategy ---------- */
   /**
@@ -367,6 +377,9 @@ const envSchema = z.object({
    */
   HOST_DOMAIN: z.string().optional(),
 
+  /** Public controller IAM role shown in the cross-account setup instructions. */
+  OPENSHIP_AWS_PROVISIONER_ROLE_ARN: z.string().trim().regex(AWS_IAM_ROLE_ARN).optional(),
+
   /* ---------- Oblien Cloud ---------- */
   OPENSHIP_MAIL_DEDICATED_FLEET: z.string().optional(),
   OPENSHIP_MAIL_DEDICATED_PROVISIONER_TOKEN_ID: z.string().min(1).optional(),
@@ -378,6 +391,8 @@ const envSchema = z.object({
   OPENSHIP_SYSTEM_MAIL_API_KEY: z.string().min(1).optional(),
   OBLIEN_CLIENT_ID: z.string().optional(),
   OBLIEN_CLIENT_SECRET: z.string().optional(),
+  /** Enable once Oblien enforces direct-upload limits in customer workspaces. */
+  OPENSHIP_STATIC_UPLOADS_ENABLED: envBool("false"),
   /** Control-plane endpoint. Override only for an Oblien staging installation. */
   OBLIEN_API_URL: z.url().optional(),
   OBLIEN_RUNTIME_URL: z.url().default("https://vm.oblien.com"),
@@ -629,18 +644,6 @@ export const REDIS_REQUIRED =
     : requireRedisRaw === "false" || requireRedisRaw === "0"
       ? false
       : env.CLOUD_MODE;
-
-// Safety guard — never boot on a deployable target with the placeholder
-// auth secret. `local` is allowed because that's pure-dev / desktop.
-// The secret is a real secret in every saas-shaped deployment.
-if (
-  runtimeTargetId !== "local" &&
-  env.BETTER_AUTH_SECRET === DEFAULT_BETTER_AUTH_SECRET
-) {
-  throw new Error(
-    `BETTER_AUTH_SECRET must be set to a secure value when OPENSHIP_TARGET="${runtimeTargetId}".`,
-  );
-}
 
 // ─── INTERNAL_TOKEN required outside desktop (CRITICAL #5) ─────────────────
 //

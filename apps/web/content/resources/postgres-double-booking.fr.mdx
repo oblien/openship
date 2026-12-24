@@ -1,0 +1,40 @@
+---
+title: "Deux acheteurs pour une seule place"
+description: "Éviter les doubles réservations avec plusieurs instances de l’API."
+date: "2026-12-16"
+category: "Databases"
+imageAlt: "PostgreSQL enregistre une seule réservation pour B12"
+author: "OpenShip Team"
+---
+
+Deux clients voient B12 disponible. La clé PostgreSQL doit inclure la séance et le siège.
+
+## Faire le test
+
+Exécutez cet exemple dans une même session de test. Seule la première insertion renvoie une ligne.
+
+```sql
+CREATE TEMP TABLE booking (
+  show_id integer,
+  seat text,
+  PRIMARY KEY (show_id, seat)
+);
+
+INSERT INTO booking VALUES (42, 'B12')
+ON CONFLICT (show_id, seat) DO NOTHING
+RETURNING *;
+
+INSERT INTO booking VALUES (42, 'B12')
+ON CONFLICT (show_id, seat) DO NOTHING
+RETURNING *;
+
+SELECT count(*) FROM booking;
+```
+
+## Points à vérifier
+
+Confirmez la réservation après validation de la transaction. Pour la séance 43, B12 redevient disponible.
+
+[Guide OpenShip](/docs/guides/database-migrations)
+
+Référence · [PostgreSQL · INSERT](https://www.postgresql.org/docs/current/sql-insert.html)

@@ -305,7 +305,7 @@ function runtimeNotices(overview: SecurityOverview, scope: string): RuntimeAdvis
 }
 
 // Operator announcements for Desktop and self-hosted instances. Managed Cloud's
-// update banner uses verified workload-security notices, so it skips this feed.
+// Monitoring page uses verified workload-security notices, so it skips this feed.
 async function fetchNotices(): Promise<AdvisoryManifest> {
   try {
     const res = await fetch(`${getRestApiBaseUrl()}/notices`, {
@@ -330,6 +330,7 @@ export interface UseUpdates {
   latest: LatestRelease | null;
   securityOverview: SecurityOverview;
   runtimeAdvisories: RuntimeAdvisory[];
+  affectedResourceCount: number;
   /** null while loading; false when no trustworthy snapshot is available. */
   securityAvailable: boolean | null;
   muted: boolean;
@@ -610,6 +611,11 @@ export function useUpdates(): UseUpdates {
     securityOverview,
     securityAvailable: currentResult?.securityAvailable ?? null,
     runtimeAdvisories,
+    affectedResourceCount:
+      securityOverview.checksEnabled === false
+        ? 0
+        : securityOverview.projects.filter((project) => project.findings.length > 0).length +
+          (securityOverview.servers ?? []).filter((server) => server.findings.length > 0).length,
     muted,
     desktop: isDesktop(),
     mode,

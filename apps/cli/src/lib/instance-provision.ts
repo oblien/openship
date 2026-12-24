@@ -157,8 +157,6 @@ async function bootstrapOrReset(
   return { ok: false, message: boot.message || "bootstrap failed" };
 }
 
-/** Drain a self-register provisioning SSE stream best-effort (custom domain ACME).
- *  Never throws — the site serves over HTTP until the cert is ready. */
 /**
  * Follow the provisioning SSE stream: print each step as it happens and return as
  * soon as the session reports a terminal event.
@@ -171,9 +169,10 @@ async function bootstrapOrReset(
  * fixes both — live progress, and we stop on `complete`/`end` instead of waiting
  * for a socket close that may be a minute away.
  *
- * Certs are best-effort by design, so the deadline is a bound, not a contract: if
- * it expires we say the work continues in the background rather than implying
- * failure.
+ * `completed` is true only when the session reports a completed status. A failed
+ * session, an evicted/removed session, or a stream that never reaches a terminal
+ * event all return false — the caller decides whether that is fatal (a custom
+ * domain's certificate is; see `httpsError`).
  */
 async function drainProvisionStream(
   port: string,
@@ -216,7 +215,9 @@ async function drainProvisionStream(
           } else if (event === "complete") {
             return { completed: d.status === "completed", detail };
           } else if (event === "end") {
-            return { completed: true, detail };
+            // `end` also closes the stream when the session is evicted or removed
+            // (no status, or a failed one). Only a completed status is success.
+            return { completed: d.status === "completed", detail };
           }
         } catch {
           /* a malformed frame is not worth failing the install over */
@@ -242,6 +243,13 @@ export interface ProvisionResult {
   domainRegistered: boolean;
   liveUrl?: string;
   warnings: string[];
+  /**
+   * Set when a custom domain was registered but its HTTPS certificate was NOT
+   * issued. This is a hard failure, not a warning: the edge serves the
+   * hostname with its self-signed default certificate, so every browser shows
+   * a TLS error. Callers must not report the instance as live on `liveUrl`.
+   */
+  httpsError?: string;
 }
 
 /**
@@ -297,6 +305,7 @@ export async function provisionInstanceDomain(opts: {
   const d = opts.domain;
   let liveUrl: string | undefined;
   let domainRegistered = false;
+  let httpsError: string | undefined;
 
   log(`Registering domain (${d.kind})…`);
   if (d.kind === "none") {
@@ -337,7 +346,7 @@ export async function provisionInstanceDomain(opts: {
     domainRegistered = res.ok;
     liveUrl = res.data?.url ?? `https://${d.hostname}`;
     if (res.ok && res.data?.sessionId) {
-      log("Issuing HTTPS certificate (Let's Encrypt) — best-effort…");
+      log("Issuing HTTPS certificate (Let's Encrypt)…");
       // Stream each step through `log` so this step SHOWS its work. Certbot can
       // take a while (DNS propagation, ACME retry backoffs) and a single static
       // line for a minute-plus reads as a hang — which is exactly how a run that
@@ -346,11 +355,11 @@ export async function provisionInstanceDomain(opts: {
         log(`  ${m}`),
       );
       if (!cert.completed) {
-        warnings.push(
-          cert.detail
-            ? `HTTPS certificate not issued yet: ${cert.detail}`
-            : "HTTPS certificate not issued yet — it retries in the background and on the next boot.",
-        );
+        // Not a warning: without the cert the edge answers this hostname with its
+        // self-signed default, so "Openship is live" on https:// would be false.
+        httpsError = cert.detail
+          ? `HTTPS certificate for ${d.hostname} was not issued: ${cert.detail}`
+          : `HTTPS certificate for ${d.hostname} was not issued`;
       }
     } else if (!res.ok) {
       warnings.push(`Custom domain provisioning returned: ${res.data?.error || "failed"}`);
@@ -406,5 +415,5 @@ export async function provisionInstanceDomain(opts: {
     }
   }
 
-  return { domainRegistered, liveUrl, warnings };
+  return { domainRegistered, liveUrl, warnings, ...(httpsError ? { httpsError } : {}) };
 }

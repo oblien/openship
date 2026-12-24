@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getCredentialProvider } from "@repo/core";
 import type { PlatformDiscovery, PlatformMigrationPlan } from "@repo/contracts";
+import { Connections } from "@/app/(dashboard)/settings/_components/Connections";
 import { I18nProvider } from "@/components/i18n-provider";
 import type { Credential } from "@/lib/api/credentials";
 import { PlatformMigrationWizard } from "./PlatformMigrationWizard";
@@ -23,12 +24,17 @@ const h = vi.hoisted(() => ({
   confirmCutover: vi.fn(),
   cancel: vi.fn(),
   push: vi.fn(),
+  replace: vi.fn(),
   toast: vi.fn(),
 }));
 vi.mock("@/lib/api/credentials", () => ({ credentialsApi: h }));
 vi.mock("@/lib/api/platform-migration", () => ({ platformMigrationApi: h }));
 vi.mock("@/lib/api/server-migration", () => ({ dockerMigrationApi: h }));
-vi.mock("next/navigation", () => ({ useRouter: () => ({ push: h.push }) }));
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: h.push, replace: h.replace }),
+  useSearchParams: () => new URLSearchParams("provider=vercel&view=add&from=migration"),
+}));
+vi.mock("@/lib/auth-client", () => ({ useSession: () => ({ data: null }) }));
 vi.mock("@/context/ToastContext", () => ({ useToast: () => ({ showToast: h.toast }) }));
 vi.mock("@/components/shared/ServerSelector", () => ({
   default: ({
@@ -125,13 +131,34 @@ async function fill(input: HTMLInputElement, value: string) {
     input.dispatchEvent(new Event("input", { bubbles: true }));
   });
 }
-async function render(provider: "railway" | "vercel" = "railway", initialRunId?: string) {
+async function openConnectionSettings() {
+  await render("vercel");
+  expect(host.querySelector("form")).toBeNull();
+  await click("Add connection");
+  expect(h.push).toHaveBeenCalledWith(
+    "/settings?tab=connections&provider=vercel&view=add&from=migration",
+  );
+  await act(async () =>
+    root.render(
+      <I18nProvider>
+        <Connections />
+      </I18nProvider>,
+    ),
+  );
+}
+
+async function render(
+  provider: "railway" | "vercel" = "railway",
+  initialRunId?: string,
+  initialConnectionId?: string,
+) {
   await act(async () =>
     root.render(
       <I18nProvider>
         <PlatformMigrationWizard
           provider={provider}
           initialRunId={initialRunId}
+          initialConnectionId={initialConnectionId}
           initialTargetId="server-a"
           onBack={() => {}}
         />
@@ -417,7 +444,7 @@ describe("platform import flow", () => {
   });
 
   it("accepts OAuth completion only from its own popup and unlocks the next step", async () => {
-    h.list.mockResolvedValueOnce({ data: [] });
+    h.list.mockResolvedValue({ data: [] });
     h.providers.mockResolvedValue({
       data: [{ ...getCredentialProvider("vercel"), authorization: { available: true } }],
     });
@@ -432,7 +459,7 @@ describe("platform import flow", () => {
       state: "oauth-state",
       url: "https://vercel.com/oauth/authorize",
     });
-    await render("vercel");
+    await openConnectionSettings();
     // One tab chooses authorization and the submit button starts it.
     await act(async () => host.querySelector<HTMLButtonElement>('button[type="submit"]')!.click());
     expect(popup.location.href).toBe("https://vercel.com/oauth/authorize");
@@ -448,7 +475,7 @@ describe("platform import flow", () => {
       finish("https://unrelated.example", popup);
       finish(window.location.origin, window);
     });
-    expect(h.list).toHaveBeenCalledTimes(1);
+    expect(h.list).toHaveBeenCalledTimes(2);
     h.list.mockResolvedValue({
       data: [
         {
@@ -461,27 +488,33 @@ describe("platform import flow", () => {
     });
     await act(async () => finish(window.location.origin, popup));
     expect(popup.close).toHaveBeenCalled();
+    expect(h.replace).toHaveBeenCalledWith("/library/migrate?from=vercel&connectionId=connection");
+    await render("vercel", undefined, "connection");
     expect(host.textContent).toContain("Project access verified");
     expect(button("Choose services").disabled).toBe(false);
     expect(h.create).not.toHaveBeenCalled();
   });
 
-  it("opens the shared connection form when none exist and verifies project access after saving", async () => {
+  it("adds a connection only in Settings, then verifies the returned account among several", async () => {
     h.list.mockResolvedValue({ data: [] });
-    h.create.mockResolvedValue({ data: { ...credential, provider: "vercel" } });
-    await render("vercel");
-    expect(host.textContent).toContain("Connect Vercel");
+    const added = { ...credential, provider: "vercel" };
+    h.create.mockResolvedValue({ data: added });
+    await openConnectionSettings();
     const token = host.querySelector<HTMLInputElement>('input[id$="-apiToken"]')!;
     expect(token.type).toBe("text");
     expect(token.autocomplete).toBe("off");
-    expect(button("Test & connect").form).toBe(token.form);
-    await click("Test & connect");
-    expect(h.create).not.toHaveBeenCalled(); // External submit still validates required fields.
+    const submit = host.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+    expect(submit.form).toBe(token.form);
+    await act(async () => submit.click());
+    expect(h.create).not.toHaveBeenCalled();
     await fill(token, "test-token");
-    await click("Test & connect");
+    await act(async () => submit.click());
     expect(h.create).toHaveBeenCalledWith(
       expect.objectContaining({ provider: "vercel", values: { apiToken: "test-token" } }),
     );
+    expect(h.replace).toHaveBeenCalledWith("/library/migrate?from=vercel&connectionId=connection");
+    h.list.mockResolvedValue({ data: [{ ...added, id: "other" }, added] });
+    await render("vercel", undefined, added.id);
     expect(h.projects).toHaveBeenCalledWith("connection");
     expect(host.textContent).toContain("Project access verified");
     expect(button("Choose services").disabled).toBe(false);

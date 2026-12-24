@@ -18,6 +18,7 @@ const h = vi.hoisted(() => ({
   modal: vi.fn(),
   toast: vi.fn(),
 }));
+vi.mock("@/lib/auth-client", () => ({ useSession: () => ({ data: null }) }));
 vi.mock("@/context/CloudContext", () => ({ useCloud: () => ({ connected: false }) }));
 vi.mock("@/context/PlatformContext", () => ({ usePlatform: () => ({ selfHosted: h.selfHosted, deployMode: h.deployMode }) }));
 vi.mock("next/navigation", () => ({

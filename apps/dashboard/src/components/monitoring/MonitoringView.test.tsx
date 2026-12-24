@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
+import { projectTrafficCapabilities } from "@repo/core";
 import { I18nProvider } from "@/components/i18n-provider";
 import { MonitoringView } from "./MonitoringView";
 import { ResponseMix } from "./ResponseMix";
@@ -127,6 +128,19 @@ describe("analytics blocks are actually rendered", () => {
 describe("resource block visibility", () => {
   /** The resources heading is the marker for the whole block. */
   const RESOURCES_MARKER = "Resource usage";
+
+  it("shows private ECS task usage without traffic, disk or network cards", () => {
+    const capabilities = projectTrafficCapabilities({
+      deployTarget: "aws",
+      awsRelease: { kind: "compose", compose: { confirmed: true, services: { worker: { target: "fargate" } } } },
+    });
+    const html = render({ capabilities, awsCompose: true, analytics: null, geo: null });
+    expect(html).toContain("Amazon CloudWatch");
+    expect(html).toContain("Memory");
+    expect(html).not.toContain("Traffic overview");
+    expect(html).not.toContain("Disk I/O");
+    expect(html).not.toContain("Network");
+  });
 
   it("KEEPS resources for a compose stack", () => {
     expect(render()).toContain(RESOURCES_MARKER);

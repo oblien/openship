@@ -41,6 +41,9 @@ vi.mock("@repo/platform/engine/lib/server-target", async (importOriginal) => ({
   resolveInstancePublicIp,
 }));
 
+const { providerAddress } = vi.hoisted(() => ({ providerAddress: vi.fn() }));
+vi.mock("@repo/platform/engine/lib/connected-oblien-vm", () => ({ oblienEdgeAddress: providerAddress }));
+
 import { resolveEdgeTargetHost } from "@repo/platform/engine/lib/edge-target";
 
 const ORG = "org_1";
@@ -224,4 +227,12 @@ describe("resolveEdgeTargetHost — a remote server row", () => {
     expect(result.host).toBeNull();
     expect(result.reason).toContain("not publicly reachable");
   });
+});
+
+it("resolves the bound provider VM over IPv6 and refuses a private origin", async () => {
+  getInOrganization.mockResolvedValue({ isLocal: false, sshHost: null, oblienVmId: "vm", oblienCredentialId: "grant" });
+  providerAddress.mockResolvedValueOnce("2606:4700:4700::1111").mockResolvedValueOnce("::ffff:127.0.0.1");
+  expect(await resolveEdgeTargetHost(ORG, { serverId: "srv" })).toEqual({ host: "[2606:4700:4700::1111]" });
+  expect(providerAddress).toHaveBeenCalledWith(ORG, "grant", "vm");
+  expect((await resolveEdgeTargetHost(ORG, { serverId: "srv" })).host).toBeNull();
 });

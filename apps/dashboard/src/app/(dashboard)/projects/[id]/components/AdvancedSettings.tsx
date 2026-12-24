@@ -1,6 +1,9 @@
+import type { RemoveProjectInput } from "@repo/contracts";
+import { managedReleaseTarget } from "@repo/core";
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { Icon as UiIcon, type IconName } from "@repo/ui/icons";
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import { ProviderSettings } from "./ProviderProject";
 import { useProjectSettings } from "@/context/ProjectSettingsContext";
 import { DeletionModal } from "./DeletionModal";
 import { ProjectRenameModal } from "./ProjectRenameModal";
@@ -13,7 +16,7 @@ import { invalidateProjectCaches } from "@/hooks/useProjectEndpoints";
 import { getProjectStatus, migrationNeedsOperator } from "@/utils/project-status";
 import { formatBytes } from "@/lib/formatBytes";
 import type { RouteStrategy } from "@/lib/api/settings";
-import { isServicesFramework, type OpenshipReadiness } from "@repo/core";
+import { CLOUD_ACCOUNTS, projectLifecycleCapabilities, isServicesFramework, type OpenshipReadiness } from "@repo/core";
 import { workloadOf } from "@/context/deployment/types";
 import ReadinessSection from "@/components/project-settings/ReadinessSection";
 import { ProjectMigrationCard } from "@/components/migration/ProjectMigrationCard";
@@ -31,7 +34,7 @@ import { ProjectIconSetting } from "@/components/project-settings/ProjectIconSet
 import { RuntimeSourceUpdateDialog } from "@/components/updates/RuntimeSourceUpdate";
 
 interface Props {
-  onDeleteProject: (wipeVolumes?: boolean, recordOnly?: boolean) => void;
+  onDeleteProject: (options: RemoveProjectInput) => void;
 }
 
 const ICON_TONES = {
@@ -117,13 +120,24 @@ function SectionCard({
   );
 }
 
-export const AdvancedSettings = ({ onDeleteProject }: Props) => {
+export const AdvancedSettings = (props: Props) => {
+  const { projectData } = useProjectSettings();
+  if (projectData.providerImport) return <ProviderSettings key={projectData.id} link={projectData.providerImport} />;
+  return <RuntimeSettings {...props} />;
+};
+
+const RuntimeSettings = ({ onDeleteProject }: Props) => {
   const { showToast } = useToast();
   const { user } = useAuth();
   const { selfHosted } = usePlatform();
   const { t } = useI18n();
   const { projectData, servicesData } = useProjectSettings();
   const isDeleting = getProjectStatus(projectData) === "deleting";
+  const { managedDelivery: managedRelease, toggle: supportsToggle } = projectLifecycleCapabilities(projectData);
+  const managedStatus = projectData.lifecycleOperation?.status === "failed" ? projectData.lifecycleOperation.error
+    : projectData.awsRelease?.kind === "compose"
+      ? "Pausing stops ECS services and disables schedules and public routes. AWS may still charge for databases, storage and networking."
+      : "Public access is controlled by your hosting provider. Edge changes can take a few minutes.";
   // `enabled` is the server's answer (derived from disabled_at in enrichProject).
   // This local copy exists only so the button flips the instant the call returns;
   // the effect below re-seeds it from the payload, so a refresh — or a toggle that
@@ -223,10 +237,13 @@ export const AdvancedSettings = ({ onDeleteProject }: Props) => {
     const next = !isProjectActive;
     const ok = await runAction(
       "disableProject",
-      () => projectsApi.toggle(projectData.id, next),
+      async () => {
+        const result = await projectsApi.toggle(projectData.id, next);
+        if (managedRelease && result?.message) showToast(result.message, "info");
+      },
       t.projectSettings.advanced.toast.toggleFailed,
     );
-    if (!ok) return;
+    if (!ok) { invalidateProjectCaches(String(projectData.id)); return; }
     setIsProjectActive(next);
     // The action stops/starts containers, so the whole project payload (status
     // pill, access URL, health) is stale — invalidate rather than patch one field,
@@ -301,15 +318,15 @@ export const AdvancedSettings = ({ onDeleteProject }: Props) => {
       onClick: () => openProjectDialog("source"),
       divider: true,
     }] : []),
-    {
+    ...(supportsToggle ? [{
       id: "toggle",
       label: isProjectActive ? menu.pause : menu.resume,
       icon: isProjectActive ? <UiIcon name="pause" className="size-4" /> : <UiIcon name="play" className="size-4" />,
       onClick: () => void handleDisableProject(),
       disabled: loading.disableProject,
-      variant: isProjectActive ? "warning" : "success",
+      variant: isProjectActive ? "warning" as const : "success" as const,
       divider: true,
-    },
+    }] : []),
     {
       id: "delete",
       label: isDeleting ? t.projects.status.deleting : menu.delete,
@@ -349,7 +366,7 @@ export const AdvancedSettings = ({ onDeleteProject }: Props) => {
           a third of the width, which is narrower than their own content wants, and the
           Migration card needs the most room of the three (a picker, a mode switch and a
           button). It moved below as a collapsed row instead. */}
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+      <div className={!supportsToggle ? "" : "grid grid-cols-1 gap-5 lg:grid-cols-2"}>
       {/* Project Info — no `overflow-hidden` (unlike the SectionCards below): the
           header's ⋮ opens an absolutely-positioned menu, which a clipping ancestor
           would cut off. Nothing here needs the clip — the header's rule sits well
@@ -397,7 +414,7 @@ export const AdvancedSettings = ({ onDeleteProject }: Props) => {
             <MetricRow
               label={t.projectSettings.advanced.metric.hostedOn}
               value={
-                projectData.deployTarget === "cloud"
+                managedRelease ? CLOUD_ACCOUNTS[managedReleaseTarget(projectData)!].label : projectData.deployTarget === "cloud"
                   ? t.projectSettings.advanced.hostedCloud
                   : projectData.deployTarget === "server"
                     ? projectData.serverName || t.projectSettings.advanced.hostedServer
@@ -409,7 +426,7 @@ export const AdvancedSettings = ({ onDeleteProject }: Props) => {
       </div>
 
       {/* Project Status */}
-      <SectionCard
+      {supportsToggle && <SectionCard
         title={t.projectSettings.advanced.projectStatus.title}
         description={t.projectSettings.advanced.projectStatus.description}
         icon={"sliders"}
@@ -447,6 +464,8 @@ export const AdvancedSettings = ({ onDeleteProject }: Props) => {
                       either would be wrong. */}
                   {activeRun
                     ? t.projectSettings.advanced.projectStatus.migratingHint
+                    : managedRelease
+                      ? managedStatus
                     : isProjectActive
                       ? t.projectSettings.advanced.projectStatus.liveAccessible
                       : t.projectSettings.advanced.projectStatus.pausedInaccessible}
@@ -473,7 +492,7 @@ export const AdvancedSettings = ({ onDeleteProject }: Props) => {
               )}
             </button>
           </div>
-        </SectionCard>
+        </SectionCard>}
 
       </div>
 
@@ -483,8 +502,9 @@ export const AdvancedSettings = ({ onDeleteProject }: Props) => {
         <BuildSettings />
       )}
 
-      <SectionCard
+      {!managedRelease && <SectionCard
         title={t.projectSettings.git.rollbackHistory.title}
+        collapsible
         description={t.projectSettings.git.rollbackHistory.retentionHint}
         icon={"rotate-left"}
         iconTone="primary"
@@ -497,7 +517,7 @@ export const AdvancedSettings = ({ onDeleteProject }: Props) => {
             hasServer: projectData.hasServer ?? projectData.options?.hasServer,
           }) === "static" && (servicesData?.services?.length ?? 0) === 0 ? "files" : "image"}
         />
-      </SectionCard>
+      </SectionCard>}
 
         {/* Migration — a COLLAPSED full-width row, like Routing and Health checks below.
             Collapsed because you migrate a project rarely and read this tab often, and
@@ -592,7 +612,7 @@ export const AdvancedSettings = ({ onDeleteProject }: Props) => {
 
         {/* Routing (edge → app upstream) — self-hosted only; cloud handles its
             own ingress. Advanced opt-in; loopback-port is the safe default. */}
-        {projectData?.deployTarget !== "cloud" && (
+        {!managedRelease && projectData?.deployTarget !== "cloud" && (
           <SectionCard
             title={t.projectSettings.advanced.routing.title}
             description={t.projectSettings.advanced.routing.description}
@@ -610,7 +630,7 @@ export const AdvancedSettings = ({ onDeleteProject }: Props) => {
         {/* Internal hostname (east-west alias) — single-app, self-hosted, with a
             running container only. Compose projects set this per service in the
             service form; static/cloud apps have no private container to name. */}
-        {projectData?.deployTarget !== "cloud" &&
+        {!managedRelease && projectData?.deployTarget !== "cloud" &&
           (projectData?.serviceCount ?? 0) === 0 &&
           workloadOf({
             workloadType: projectData?.workloadType ?? projectData?.options?.workloadType,
@@ -633,7 +653,7 @@ export const AdvancedSettings = ({ onDeleteProject }: Props) => {
 
         {/* Health checks — collapsed, and off unless opted into. Reuses the
             wizard's section so the form and its copy exist once. */}
-        <SectionCard
+        {!managedRelease && <SectionCard
           title={t.importProject.buildSettings.healthCheck.title}
           description={t.importProject.buildSettings.healthCheck.subtitle}
           icon={"activity"}
@@ -644,11 +664,11 @@ export const AdvancedSettings = ({ onDeleteProject }: Props) => {
             projectId={projectData.id}
             initial={(projectData?.readiness as OpenshipReadiness | null) ?? null}
           />
-        </SectionCard>
+        </SectionCard>}
 
         {/* BuildKit cache is daemon-wide, so this is hidden for cloud projects
             and its copy/confirmation explicitly name the host-wide scope. */}
-        {user?.role === "admin" && projectData?.deployTarget !== "cloud" && (
+        {user?.role === "admin" && !managedRelease && projectData?.deployTarget !== "cloud" && (
         <SectionCard
           title={t.projectSettings.advanced.cache.title}
           description={t.projectSettings.advanced.cache.description}
@@ -751,7 +771,9 @@ export const AdvancedSettings = ({ onDeleteProject }: Props) => {
         onConfirm={onDeleteProject}
         projectName={projectData?.name || projectData?.domain}
         projectId={projectData?.id}
-        selfHosted={projectData?.deployTarget !== "cloud"}
+        managedProvider={managedReleaseTarget(projectData)}
+        awsCompose={projectData.awsRelease?.compose}
+          selfHosted={projectData?.deployTarget !== "cloud"}
       />
     </div>
   );

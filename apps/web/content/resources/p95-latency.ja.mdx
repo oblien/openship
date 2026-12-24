@@ -1,0 +1,29 @@
+---
+title: "平均が速くても p95 が2秒になる理由"
+description: "100件のリクエストで95パーセンタイルを計算します。"
+date: "2026-12-16"
+category: "Cloud"
+imageAlt: "平均214ミリ秒と p95 の2,000ミリ秒"
+author: "OpenShip Team"
+---
+
+94件が100ミリ秒、残り6件が2,000ミリ秒でも、平均値は速く見えます。
+
+## 試してみる
+
+値を小さい順に並べて95番目を選びます。Python の添字は0から始まるため1を引きます。
+
+```python
+from math import ceil
+from statistics import mean
+
+ms = [100] * 94 + [2000] * 6
+rank = ceil(0.95 * len(ms))
+print(mean(ms), sorted(ms)[rank - 1])
+```
+
+## 確認のポイント
+
+平均は214ミリ秒、p95 は2,000ミリ秒です。遅い6件のキャッシュミスや待ち時間を調べます。全体の p95 は元の計測値を合わせて計算します。
+
+[OpenShip ガイド](/docs/guides/logs-monitoring)

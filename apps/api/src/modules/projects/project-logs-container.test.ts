@@ -1,3 +1,4 @@
+import type { LogEntry } from "@repo/adapters";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
@@ -25,6 +26,8 @@ const h = vi.hoisted(() => ({
   serviceRows: [] as Array<{ id: string; serviceId: string; containerId: string | null }>,
   live: [] as Array<{ id: string; names: string[]; state: string; labels: Record<string, string> }>,
   logTargets: [] as string[],
+  logTail: undefined as number | undefined,
+  buildSession: null as { logs: LogEntry[] } | null,
   healed: [] as Array<{ rowId: string; containerId: string }>,
   listByProjectCalls: 0,
   listByDeploymentCalls: 0,
@@ -52,7 +55,7 @@ vi.mock("@repo/db", async (original) => ({
         roleContainers: h.roleContainers,
         meta: { deployTarget: "server", serverId: "srv_1", ...h.deploymentMeta },
       }),
-      findBuildSessionByDeploymentId: async () => null,
+      findBuildSessionByDeploymentId: async () => h.buildSession,
     },
     service: {
       listByProject: async () => {
@@ -79,7 +82,8 @@ vi.mock("@repo/platform/engine/lib/deployment-runtime", () => ({
     fn({
       supports: (cap: string) => cap === "hostContainerQuery",
       listAllContainers: async () => h.live,
-      getRuntimeLogs: async (id: string) => {
+      getRuntimeLogs: async (id: string, tail?: number) => {
+        h.logTail = tail;
         h.logTargets.push(id);
         return [];
       },
@@ -169,6 +173,8 @@ beforeEach(() => {
   h.serviceRows = [];
   h.live = [];
   h.logTargets = [];
+  h.logTail = undefined;
+  h.buildSession = null;
   h.healed = [];
   h.roleContainers = [];
   h.listByProjectCalls = 0;
@@ -176,6 +182,58 @@ beforeEach(() => {
   h.stream.mockReset().mockResolvedValue(h.stop);
   h.stop.mockReset();
   h.dispose.mockReset();
+});
+
+describe("deployment log snapshots", () => {
+  const entry = (message: string): LogEntry => ({
+    message,
+    timestamp: "2026-01-01T00:00:00Z",
+    level: "warn",
+    serviceName: "web",
+  });
+
+  it("returns the last requested lines in order and keeps full history when omitted", async () => {
+    const logs = ["one", "two", "three", "four", "five"].map(entry);
+    h.buildSession = { logs };
+    expect(await getDeploymentLogs("dep_1", "org_1", 2)).toEqual([entry("four"), entry("five")]);
+    expect(await getDeploymentLogs("dep_1", "org_1")).toHaveLength(5);
+    expect(h.logTargets).toEqual([]);
+  });
+
+  it("cuts only the first retained message and counts a final newline as a terminator", async () => {
+    h.buildSession = { logs: [entry("one\r\ntwo\r\nthree\r\n"), entry("four\n")] };
+    expect(await getDeploymentLogs("dep_1", "org_1", 3)).toEqual([
+      entry("two\r\nthree\r\n"),
+      entry("four\n"),
+    ]);
+    expect(await getDeploymentLogs("dep_1", "org_1", 10)).toEqual([
+      entry("one\r\ntwo\r\nthree\r\n"),
+      entry("four\n"),
+    ]);
+  });
+
+  it("counts blank lines and an unterminated final line", async () => {
+    h.buildSession = { logs: [entry("one\n\nthree"), entry("")] };
+    expect(await getDeploymentLogs("dep_1", "org_1", 3)).toEqual([entry("\nthree"), entry("")]);
+  });
+
+  it("keeps an empty stored snapshot without querying the container", async () => {
+    h.buildSession = { logs: [] };
+    expect(await getDeploymentLogs("dep_1", "org_1", 2)).toEqual([]);
+    expect(h.logTargets).toEqual([]);
+  });
+
+  it("uses the instance log for adopted deployments even with a saved session", async () => {
+    vi.stubEnv("OPENSHIP_INSTANCE_LOG", "");
+    try {
+      h.deploymentMeta = { adopt: true };
+      h.buildSession = { logs: [entry("unused")] };
+      expect(await getDeploymentLogs("dep_1", "org_1", 1)).toEqual([]);
+      expect(h.logTargets).toEqual([]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
 });
 
 describe("project logs target the primary service, not the recorded database", () => {
@@ -307,8 +365,9 @@ describe("project logs target the primary service, not the recorded database", (
     h.serviceRows = [{ id: "row_app", serviceId: "svc_app", containerId: "cid-v3" }];
     h.live = [container("app", "cid-v7")];
 
-    await getDeploymentLogs("dep_1", "org_1");
+    await getDeploymentLogs("dep_1", "org_1", 2);
 
+    expect(h.logTail).toBe(2);
     expect(h.logTargets).toEqual(["cid-v3"]);
     expect(h.healed).toEqual([]);
   });

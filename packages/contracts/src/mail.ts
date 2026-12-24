@@ -3,7 +3,7 @@ import type { MailCertificateHealth, MailCertificateStatus } from "@repo/core";
 import { MailRequestSchemas as input } from "./mail-inputs";
 import { MailFail2banStatusSchema, MailFail2banActionSchema } from "./mail-security";
 import { BackupPolicySchema, BackupRunSchema } from "./backups";
-import { DomainDnsPlanSchema, DomainDnsApplySchema } from "./domains";
+import { DnsPlanSelectionSchema, DnsReviewInputSchema, DomainDnsPlanSchema, DomainDnsApplySchema } from "./domains";
 import type { DeploymentEvent } from "./deployment-resources";
 import type {
   ResourceOperationSchema,
@@ -542,8 +542,8 @@ export const MailDomainSchemas = {
   domainDependents: { action: "read", output: Type.Object({ mailboxes: count, aliases: count }) },
   getDomainDns: { action: "read", output: MailDomainDnsSchema },
   acknowledgeDomainDns: { action: "write", output: ok },
-  planDomainDns: { action: "read", output: DomainDnsPlanSchema },
-  applyDomainDns: { action: "write", output: DomainDnsApplySchema },
+  planDomainDns: { action: "read", input: DnsPlanSelectionSchema, optionalInput: true, output: DomainDnsPlanSchema },
+  applyDomainDns: { action: "write", input: DnsReviewInputSchema, output: DomainDnsApplySchema },
 } as const satisfies Record<string, ResourceOperationSchema>;
 export const MailMailboxSchemas = {
   getMailbox: { action: "read", output: MailMailboxSchema },

@@ -1,0 +1,31 @@
+---
+title: "主域名正常，为什么 www 打不开？"
+description: "检查两个域名的证书、首次响应和最终地址。"
+date: "2026-12-16"
+category: "Migrations"
+imageAlt: "主域名、目标端口和 SSL 状态"
+author: "OpenShip Team"
+---
+
+浏览器必须先连接 www 才能跟随重定向。DNS 或证书错误都会阻止这一步。
+
+## 动手验证
+
+换成自己的公开页面。第一次请求输出响应头，第二次最多跟随五次重定向。
+
+```sh
+for host in example.com www.example.com; do
+  url="https://$host/docs/start?ref=check"
+  curl -sS -o /dev/null -D - "$url"
+  curl -sSL --max-redirs 5 -o /dev/null \
+    -w '%{http_code} %{num_redirects} %{url_effective}\n' "$url"
+done
+```
+
+## 检查要点
+
+检查 DNS 和证书。如果返回 404，确认域名绑定。排除循环跳转，确认最终 URL 保留路径和参数。
+
+[OpenShip 指南](/docs/cloud/dns-cutover)
+
+参考资料 · [curl](https://curl.se/docs/manpage.html#--location)
