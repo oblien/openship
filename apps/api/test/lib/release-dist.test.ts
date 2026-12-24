@@ -71,6 +71,23 @@ describe("release cache boundaries", () => {
     },
   );
 
+  it("keeps the asset prefix while isolating projects with the same slug", async () => {
+    const spec = {
+      name: "store", projectId: "project-1", version: "2.4.0", dataDir: root,
+      source: { mode: "github", repo: "acme/store" } as const,
+    };
+    const cacheDir = join(root, "project-1-dist");
+    const path = join(cacheDir, "v2.4.0");
+    fetchMock.mockResolvedValue({ path });
+    await expect(resolveReleaseDist(spec)).resolves.toMatchObject({
+      dir: path, asset: "store-v2.4.0-linux-amd64.tar.gz",
+    });
+    expect(fetchMock).toHaveBeenCalledWith(expect.objectContaining({ cacheDir }));
+    mkdirSync(path, { recursive: true });
+    expect(resolveReleaseDistOrNull(spec)).toBe(path);
+    expect(resolveReleaseDistOrNull({ ...spec, projectId: "project-2" })).toBeNull();
+  });
+
   it("rejects linked cache roots and linked version directories", async () => {
     const spec = { name: "app", version: "1.2.3", source: github, dataDir: root };
     mkdirSync(join(root, "app-dist"));

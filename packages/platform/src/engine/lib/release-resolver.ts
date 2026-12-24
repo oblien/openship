@@ -8,7 +8,7 @@
  * Three-slot resolution (unchanged from the originals):
  *   1. env override           → point at a local dist (Docker/CI/air-gapped)
  *   2. repo-local dev path     → the checkout's built dist
- *   3. <dataDir>/<name>-dist/v<version>/ → cache; downloaded on miss, from a
+ *   3. <dataDir>/<project ID or built-in name>-dist/v<version>/ → cache; downloaded on miss, from a
  *      GitHub release asset OR an external HTTPS tarball, sha256-verified.
  *
  * Also exposes the "latest version" lookup used by the release-drift banner,
@@ -88,8 +88,10 @@ export class ReleaseDistMissingError extends Error {
 }
 
 export interface ReleaseDistSpec {
-  /** Cache subdir + error text, e.g. "openship" | "email" | project slug. */
+  /** Default asset prefix and display name, e.g. "openship" or a project slug. */
   name: string;
+  /** Project archives use an immutable namespace. Built-in distributions use name. */
+  projectId?: string;
   /** Semver (leading "v" tolerated). */
   version: string;
   source: ReleaseSource;
@@ -132,7 +134,7 @@ export async function resolveReleaseDist(spec: ReleaseDistSpec): Promise<Release
   }
 
   // Slot 3: cache; download on miss.
-  const cacheDir = releaseCacheDir(spec.name, spec.dataDir);
+  const cacheDir = releaseCacheDir(spec.projectId ?? spec.name, spec.dataDir);
   const { target: cachedTarget, exists } = releaseCacheEntry(cacheDir, tag);
   if (exists) return { dir: cachedTarget, version, origin: "cache-hit" };
 
@@ -168,6 +170,7 @@ export async function resolveReleaseDist(spec: ReleaseDistSpec): Promise<Release
 /** Non-throwing, no-download variant (env + repo-local + already-cached only). */
 export function resolveReleaseDistOrNull(spec: ReleaseDistSpec): string | null {
   const version = spec.version.replace(/^v/i, "");
+  if (!RELEASE_VERSION_PATTERN.test(version)) return null;
   if (spec.envOverride) {
     const raw = process.env[spec.envOverride];
     if (raw) {
@@ -176,11 +179,11 @@ export function resolveReleaseDistOrNull(spec: ReleaseDistSpec): string | null {
     }
   }
   if (spec.repoLocalPath && existsSync(spec.repoLocalPath)) return spec.repoLocalPath;
-  if (!RELEASE_VERSION_PATTERN.test(version)) return null;
   try {
-    const entry = releaseCacheEntry(releaseCacheDir(spec.name, spec.dataDir), `v${version}`);
+    const entry = releaseCacheEntry(releaseCacheDir(spec.projectId ?? spec.name, spec.dataDir), `v${version}`);
     return entry.exists ? entry.target : null;
-  } catch {
+  } catch (err) {
+    observeCaughtError(err, "platform/engine/lib/release-resolver");
     return null;
   }
 }

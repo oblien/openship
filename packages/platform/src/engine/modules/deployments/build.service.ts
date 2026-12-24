@@ -721,8 +721,8 @@ export async function applyReleaseSourceToSnapshot(
   }
 
   const result = await resolveReleaseDist({
-    // Slugs can be reused in another workspace and by built-in distributions.
-    name: project.id,
+    name: project.slug || project.id,
+    projectId: project.id,
     version: release.version,
     source,
   });
