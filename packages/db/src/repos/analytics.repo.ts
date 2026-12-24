@@ -1,4 +1,4 @@
-import { eq, and, gte, lte, lt, desc, sql } from "drizzle-orm";
+import { eq, and, gte, lte, lt, desc, sql, type SQLWrapper } from "drizzle-orm";
 import type { Database } from "../client";
 import { serverAnalytics, serverAnalyticsGeo } from "../schema";
 
@@ -8,6 +8,10 @@ export type ServerAnalyticsRow = typeof serverAnalytics.$inferSelect;
 export type NewServerAnalytics = typeof serverAnalytics.$inferInsert;
 export type ServerAnalyticsGeoRow = typeof serverAnalyticsGeo.$inferSelect;
 export type NewServerAnalyticsGeo = typeof serverAnalyticsGeo.$inferInsert;
+
+/** Every request adds one to a status, so their sum is the day's request count. */
+const requestTotal = (statuses: SQLWrapper) =>
+  sql`(select coalesce(sum(value::bigint), 0) from jsonb_each_text(${statuses}))`;
 
 // ─── Repository ──────────────────────────────────────────────────────────────
 
@@ -94,9 +98,12 @@ export function createAnalyticsRepo(db: Database) {
     /**
      * Upsert a day's rollup (countries + visitors + paths + statuses).
      *
-     * LAST WRITE WINS, deliberately: the edge holds each day's counters as running
+     * OVERWRITES, deliberately: the edge holds each day's counters as running
      * totals with a 48h TTL, so every scrape re-reads the whole day rather than a
      * delta. Adding here would multiply-count the same requests on each scrape.
+     *
+     * Unless the day shrank. Its request count only grows, so a smaller one means
+     * the edge restarted and lost its counters, and the stored row is better.
      *
      * Every column is in the `set`, not just `countries` — a partial set silently
      * froze the other three at whatever the row was first created with.
@@ -115,6 +122,7 @@ export function createAnalyticsRepo(db: Database) {
               paths: sql`excluded.paths`,
               statuses: sql`excluded.statuses`,
             },
+            setWhere: lte(requestTotal(serverAnalyticsGeo.statuses), requestTotal(sql`excluded.statuses`)),
           });
       }
     },
