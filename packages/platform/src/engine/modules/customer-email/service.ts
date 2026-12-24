@@ -104,7 +104,6 @@ export class CustomerEmailService {
       return {
         ...base,
         sender: "support",
-        fromName: "Osama from OpenShip",
         replyTo: SUPPORT_EMAIL,
         ...manageTrialReminder(
           recipient.name,
