@@ -32,7 +32,7 @@
 import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
 import { repos, createNotificationDeliveryRepo, type Database, type NotificationDelivery } from "@repo/db";
 import type { ChannelKind } from "@repo/db";
-import { categoryForEventType, findCategory } from "./notification-categories";
+import { applicationFailureSubscription, categoryForEventType, findCategory } from "./notification-categories";
 import { fireJobTriggers } from "../modules/jobs/job-events";
 import { captureAssistantAutomationEvent } from "../modules/assistant/automation-events";
 import { trackBackgroundWork } from "./background-work";
@@ -104,7 +104,10 @@ async function dispatch(input: NotificationEmitInput, prepared?: PendingDelivery
     if (channel?.enabled && channel.verified) await enqueue(channel.userId, channel);
   });
   if (input.destinations && !input.destinations.includeSubscriptions) return;
-  const subs = await read(source.notificationSubscription.listEnabledForDispatch(org, category), []);
+  const keys = category === "application.failure" && input.resourceType === "project" && input.resourceId
+    ? [category, applicationFailureSubscription(input.resourceId)]
+    : category;
+  const subs = await read(source.notificationSubscription.listEnabledForDispatch(org, keys), []);
   for (const sub of subs) await tolerate(async () => {
     const channel = await source.notificationChannel.findById(sub.channelId);
     if (channel?.enabled && channel.verified) await enqueue(sub.userId, channel);
@@ -125,7 +128,7 @@ async function dispatch(input: NotificationEmitInput, prepared?: PendingDelivery
       for (const channel of channels) if (!explicit.has(`${channel.userId}:${channel.id}`)) await tolerate(() => enqueue(channel.userId, channel));
       return;
     }
-    const touched = new Set(await read(source.notificationSubscription.listUserIdsWithSubscription(org, category), []));
+    const touched = new Set(await read(source.notificationSubscription.listUserIdsWithSubscription(org, keys), []));
     const members = await read(source.member.listByOrganization(org), []);
     const untouched = members.map(m => m.userId).filter(id => !touched.has(id));
     if (strict) for (const userId of untouched) {
@@ -139,13 +142,14 @@ async function dispatch(input: NotificationEmitInput, prepared?: PendingDelivery
 export const notification = {
   /** Resolve access/preferences outside the transaction; queue with its checkpoint.
    * Workers revalidate membership and destinations before every external send. */
-  async prepare(input: NotificationEmitInput & { idempotencyKey: string }): Promise<(database: Database) => Promise<void>> {
+  async prepare(input: NotificationEmitInput & { idempotencyKey: string }): Promise<((database: Database) => Promise<void>) & { count: number }> {
     const prepared: PendingDelivery[] = [];
     await dispatch(input, prepared);
-    return async database => {
+    const save = async (database: Database) => {
       const delivery = createNotificationDeliveryRepo(database);
       for (const data of prepared) await delivery.createOnce(input.idempotencyKey, data);
     };
+    return Object.assign(save, { count: prepared.length });
   },
   /**
    * Fire-and-forget. Resolves immediately; the dispatch + delivery

@@ -1,13 +1,14 @@
-import { useLayoutEffect, useRef } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { useEditor, type KeyboardShortcutCommand, Extension, generateJSON } from '@tiptap/react';
 import { AutoComplete } from '@/components/create/editor-autocomplete';
-import { defaultExtensions, formattingExtensions } from '@/components/create/extensions';
+import { defaultExtensions } from '@/components/create/extensions';
 import Emoji, { gitHubEmojis } from '@tiptap/extension-emoji';
 import { FileHandler } from '@tiptap/extension-file-handler';
 import Placeholder from '@tiptap/extension-placeholder';
 import { Plugin, PluginKey } from '@tiptap/pm/state';
 import { TextSelection } from 'prosemirror-state';
-import { Image } from '@tiptap/extension-image';
+import { inlineImageTypes, readInlineImage } from '@/lib/image-compression';
+import { toast } from 'sonner';
 import { Markdown } from 'tiptap-markdown';
 import { isObjectType } from 'remeda';
 import { cn } from '@/lib/utils';
@@ -106,6 +107,18 @@ const AutoCompleteExtension = ({
   });
 };
 
+async function insertImages(editor: import('@tiptap/core').Editor, files: File[], position: number) {
+  try {
+    const images = await Promise.all(files.map(async (file) => ({
+      type: 'image',
+      attrs: { src: await readInlineImage(file), alt: file.name },
+    })));
+    if (!editor.isDestroyed) editor.chain().insertContentAt(position, images).focus().run();
+  } catch (error) {
+    toast.error(error instanceof Error ? error.message : 'Could not insert the image.');
+  }
+}
+
 const useComposeEditor = ({
   initialValue,
   isReadOnly,
@@ -122,16 +135,13 @@ const useComposeEditor = ({
   sender,
   autofocus = false,
   ariaLabel,
-  formattingOnly,
 }: {
-  formattingOnly?: boolean;
   ariaLabel?: string;
   initialValue?: Record<string, unknown> | string | null;
   isReadOnly?: boolean;
   placeholder?: string;
   // Events
   onChange?: (content: Record<string, unknown>) => void | Promise<void>;
-  onAttachmentsChange?: (attachments: File[]) => void | Promise<void>;
   onLengthChange?: (length: number) => void | Promise<void>;
   onBlur?: NonNullable<Parameters<typeof useEditor>[0]>['onBlur'];
   onFocus?: NonNullable<Parameters<typeof useEditor>[0]>['onFocus'];
@@ -158,57 +168,14 @@ const useComposeEditor = ({
     sendShortcut.current = onModEnter;
   }, [onModEnter]);
 
-  const extensions = formattingOnly ? [
-    ...formattingExtensions,
-    Placeholder.configure({ placeholder }),
-  ] : [
+  const extensions = [
     ...defaultExtensions,
     Markdown,
-    Image,
     FileHandler.configure({
-      allowedMimeTypes: ['image/png', 'image/jpeg', 'image/gif', 'image/webp'],
-      onDrop: (currentEditor, files, pos) => {
-        files.forEach((file) => {
-          const fileReader = new FileReader();
-
-          fileReader.readAsDataURL(file);
-          fileReader.onload = () => {
-            currentEditor
-              .chain()
-              .insertContentAt(pos, {
-                type: 'image',
-                attrs: {
-                  src: fileReader.result,
-                },
-              })
-              .focus()
-              .run();
-          };
-        });
-      },
-      onPaste: (currentEditor, files, htmlContent) => {
-        files.forEach((file) => {
-          if (htmlContent) {
-            console.log(htmlContent); // eslint-disable-line no-console
-            return false;
-          }
-
-          const fileReader = new FileReader();
-
-          fileReader.readAsDataURL(file);
-          fileReader.onload = () => {
-            currentEditor
-              .chain()
-              .insertContentAt(currentEditor.state.selection.anchor, {
-                type: 'image',
-                attrs: {
-                  src: fileReader.result,
-                },
-              })
-              .focus()
-              .run();
-          };
-        });
+      allowedMimeTypes: inlineImageTypes,
+      onDrop: (editor, files, position) => void insertImages(editor, files, position),
+      onPaste: (editor, files, html) => {
+        if (!html) void insertImages(editor, files, editor.state.selection.anchor);
       },
     }),
     AutoCompleteExtension({
@@ -232,15 +199,12 @@ const useComposeEditor = ({
       enableEmoticons: true,
       // suggestion,
     }),
-    // breaks the image upload
-    // ...(onAttachmentsChange
-    //   ? [
-    //       PreventNavigateOnDragOver((files) => {
-    //         onAttachmentsChange(files);
-    //       }),
-    //     ]
-    //   : []),
   ];
+
+  // Parse the initial draft once. Live edits belong to the editor.
+  const [content] = useState(() => initialValue
+    ? isObjectType(initialValue) ? initialValue : generateJSON(initialValue, extensions)
+    : undefined);
 
   return useEditor({
     editable: !isReadOnly,
@@ -266,11 +230,7 @@ const useComposeEditor = ({
         void onLengthChange(content.length);
       }
     },
-    content: initialValue
-      ? formattingOnly || isObjectType(initialValue)
-        ? initialValue
-        : generateJSON(initialValue, extensions)
-      : undefined,
+    content,
     immediatelyRender: true,
     shouldRerenderOnTransaction: false,
     extensions,

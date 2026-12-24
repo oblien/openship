@@ -5,11 +5,12 @@ import type { Repositories } from "@repo/db/factory";
 import { env, runtimeTarget } from "../../config/env";
 import { getOblienClient } from "../../lib/oblien-client";
 import { oblienWebhookUrl } from "../../lib/oblien-webhook-config";
-import { sendingNamespace } from "./sending-policy";
+import { mailMarketingPolicy, sendingLockKey, sendingNamespace } from "./sending-policy";
 
 export const marketingPauseEvent = "mail.marketing.paused";
 const description = "OpenShip Mail marketing holds";
 type Accounts = Pick<Repositories["managedMail"], "billingOwner">;
+export type NewsletterAccessChange = { action: "pause" } | { action: "enable"; rate: number; queueSeconds?: number };
 
 // A credential for one mail namespace cannot sign billing events or another
 // workspace's notifications. Only the derived secret goes to the provider.
@@ -31,19 +32,23 @@ export async function mailOrganization(accounts: Accounts, namespace: string) {
 export async function ensureMarketingWebhook(
   namespace: string, accounts: Accounts,
   lock: (key: string, work: () => Promise<void>) => Promise<void>,
+  mode: "operator" | "automatic" = "operator",
 ) {
   const secret = marketingSigningSecret(namespace);
   await mailOrganization(accounts, namespace);
-  await lock("mail:marketing:" + namespace, () => register(namespace, secret));
+  await lock("mail:marketing:" + namespace, () => register(namespace, secret, mode));
 }
 
-async function register(namespace: string, secret: string) {
+async function register(namespace: string, secret: string, mode: "operator" | "automatic") {
   const billing = oblienWebhookUrl(env.OBLIEN_WEBHOOK_URL, runtimeTarget.api);
   // Preserve any reverse proxy prefix on the public API address.
   const url = new URL("../mail/marketing-webhook/" + namespace, billing).href;
   const client = getOblienClient();
-  const { marketingLimit } = await client.mail.queue.get(namespace);
+  const { marketingLimit, marketing } = await client.mail.queue.get(namespace);
   if (marketingLimit.hold) throw new AppError("Resolve the provider marketing hold before enabling newsletters.", 409);
+  if (mode === "automatic" && (marketingLimit.hold !== null || marketingLimit.enabled !== false ||
+    marketingLimit.paused !== true || marketing.pendingRecipients !== 0 || marketing.unknownMessages !== 0))
+    throw new AppError("The newsletter queue requires review before automatic setup.", 409);
   const hooks = client.webhooks;
   const { webhooks } = await hooks.list({ namespace });
   // The marker stays the same when the Cloud API hostname changes.
@@ -58,6 +63,27 @@ async function register(namespace: string, secret: string) {
     ? await hooks.update(existing.id, { ...config, active: true })
     : await hooks.create({ ...config, description });
   const hook = result.webhook;
-  if (!result.success || !hook?.active || hook.namespace !== namespace || hook.url !== url)
+  const subscribed = typeof hook?.events === "string" ? JSON.parse(hook.events) : hook?.events;
+  if (!result.success || !hook?.active || hook.namespace !== namespace || hook.url !== url ||
+    !Array.isArray(subscribed) || subscribed.length !== 1 || subscribed[0] !== marketingPauseEvent)
     throw new AppError("Could not confirm a signed marketing webhook for this workspace.", 502);
+}
+
+/** Operator only. Share the lock used for sends, automatic setup and renewals. */
+export async function setNewsletterAccess(
+  org: string,
+  change: NewsletterAccessChange,
+  accounts: Pick<Repositories["managedMail"], "billingOwner" | "updateAccount">,
+  lock: <T>(key: string, work: () => Promise<T>) => Promise<T>,
+) {
+  return lock(sendingLockKey(org), async () => {
+    await mailOrganization(accounts, sendingNamespace(org));
+    // Persist the veto first. A failed remote pause is retried during reconciliation.
+    if (change.action === "pause") await accounts.updateAccount(org, { newsletterSetup: "paused" });
+    const policy = await mailMarketingPolicy(getOblienClient().mail.tenants, org, change.action === "pause" ? change : {
+      ...change, subscribe: namespace => ensureMarketingWebhook(namespace, accounts, lock),
+    });
+    if (change.action === "enable") await accounts.updateAccount(org, { newsletterSetup: "configured" });
+    return policy;
+  });
 }

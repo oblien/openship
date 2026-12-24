@@ -40,7 +40,7 @@ vi.mock("@repo/platform/engine/modules/billing/billing-oblien-quota", () => ({
   assertNamespaceHasQuota: h.assertPolicy, ensureOblienDefaultQuota: h.defaults,
 }));
 vi.mock("@repo/platform/engine/lib/cloud-resource-limits", () => ({
-  initialCloudNamespaceLimits: async () => ({ max_workspaces: 2, max_vcpus: 4, max_ram_mb: 8192, max_disk_gb: 32 }),
+  initialCloudNamespacePolicy: () => ({ resource_limits: { max_vms: 2, max_vcpus: 4, max_ram_mb: 8192, max_disk_gb: 32 } }),
 }));
 
 import { ensureNamespace, ensureNamespaceWithQuota, issueNamespaceToken } from "@repo/platform/engine/lib/openship-cloud";
@@ -92,7 +92,7 @@ describe("cloud namespace and billing boundary", () => {
     h.workspace.namespace = null;
     await ensureNamespace("org_1", null);
     expect(h.ensure).toHaveBeenCalledWith(expect.objectContaining({
-      resource_limits: { max_workspaces: 2, max_vcpus: 4, max_ram_mb: 8192, max_disk_gb: 32 },
+      resource_limits: { max_vms: 2, max_vcpus: 4, max_ram_mb: 8192, max_disk_gb: 32 },
     }));
   });
   it("never aliases server identities through prefix stripping or case folding", async () => {

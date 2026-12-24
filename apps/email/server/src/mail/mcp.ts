@@ -66,8 +66,14 @@ export function createMailMcpServer(token: string, resource?: string) {
           try {
             const { mailbox, grant } = permitted(scopes);
             const args = inputSchema.parse(input);
-            if (scopes.includes("mail:newsletters") && !(await canReadMailboxData(mailboxAuth(mailbox).imap))) {
-              throw new TRPCError({ code: "FORBIDDEN", message: "Mailbox access is no longer valid." });
+            if (scopes.includes("mail:newsletters") || scopes.includes("mail:notifications")) {
+              if (!(await canReadMailboxData(mailboxAuth(mailbox).imap)))
+                throw new TRPCError({
+                  code: "FORBIDDEN",
+                  message: "Mailbox access is no longer valid.",
+                });
+              // A hosted IMAP probe may outlive the grant. Recheck before any synchronous write.
+              permitted(scopes);
             }
             const result = await execute(mailbox, args, grant.id);
             // Withhold data if consent changed during an asynchronous operation.
@@ -90,7 +96,11 @@ export function createMailMcpServer(token: string, resource?: string) {
         },
       });
     },
-    (scopes) => permitted(scopes).grant,
+    (scopes) => {
+      const { grant } = permitted(scopes);
+      return grant.parentId ?? grant.id;
+    },
+    resource ? new URL(resource).origin : undefined,
   );
 
   server.setRequestHandler(ListToolsRequestSchema, async () => ({

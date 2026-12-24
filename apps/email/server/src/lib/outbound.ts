@@ -185,7 +185,7 @@ export async function deliverMailboxMessage(smtp: SmtpAuth, imap: ImapAuth, inpu
       if (code === 'mail_marketing_paused')
         throw new SendRejected('Marketing is paused for this workspace. Check Emails → Sending in OpenShip before resuming.');
       if (code === 'mail_marketing_disabled')
-        throw new SendRejected('Newsletters are not enabled for this workspace. Contact OpenShip support to request access.');
+        throw new SendRejected('Newsletters are not ready yet. Check your sending plan and verified domain in Emails → Sending. If this continues after 15 minutes, contact OpenShip support.');
       if (code === 'mail_quota_exhausted') throw new SendRejected('Your sending allowance has been used up.');
       // Both rate throttles and mail_marketing_queue_full share the same durable workspace delay.
       if (response.status === 429)

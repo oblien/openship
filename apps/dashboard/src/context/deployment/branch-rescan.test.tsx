@@ -1445,27 +1445,97 @@ describe("deploy branch detection", () => {
     expect(current.config.releaseCommands).toEqual(["node migrate.js"]);
   });
 
-  it("imports commands from an uploaded folder even when a stack was selected", async () => {
-    api.folderScan.mockResolvedValue({ ...scan("main"), name: "Uploaded app", releaseCommands: ["node migrate.js"] });
+  it("uses detected folder commands, workload and destination in the deploy wizard", async () => {
+    api.folderScan.mockResolvedValue({
+      ...scan("main"),
+      name: "Uploaded app",
+      packageManager: "pnpm",
+      buildCommand: "pnpm run build",
+      startCommand: "pnpm run worker",
+      workloadType: "worker",
+      releaseCommands: ["node migrate.js"],
+      serverId: "server-1",
+      workspaceId: "workspace-1",
+    });
     await act(async () => {
-      const result = await current.initializeFromUpload("upload-1", { stack: "node", name: "Uploaded app" });
+      const result = await current.initializeFromUpload("upload-1");
       expect(result.success).toBe(true);
     });
-    expect(current.config.releaseCommands).toEqual(["node migrate.js"]);
-    expect(current.config.framework).toBe("node");
+    expect(api.folderScan).toHaveBeenCalledWith("upload-1", { includeEnv: true });
+    expect(current.config).toMatchObject({
+      uploadSessionId: "upload-1",
+      serverId: "server-1",
+      workspaceId: "workspace-1",
+      framework: "node",
+      packageManager: "pnpm",
+      releaseCommands: ["node migrate.js"],
+      options: {
+        buildCommand: "pnpm run build",
+        startCommand: "pnpm run worker",
+        workloadType: "worker",
+        hasServer: false,
+      },
+    });
   });
 
-  it.each([
-    { label: "with a stack selected", context: { stack: "node", name: "Uploaded app" } },
-    { label: "with the stack detected", context: undefined },
-  ])("imports roles from an uploaded folder $label", async ({ context }) => {
+  it("leaves an undetected folder editable in the normal wizard", async () => {
+    api.folderScan.mockResolvedValueOnce({
+      ...scan("main", { stack: "unknown", buildCommand: "", startCommand: "" }),
+      name: "new-app",
+    });
+    await act(async () => {
+      const result = await current.initializeFromUpload("unknown-folder");
+      expect(result.success).toBe(true);
+    });
+    expect(current.config.framework).toBe("unknown");
+    expect(current.config.detectedFramework).toBeNull();
+    expect(current.config.options.buildCommand).toBe("");
+  });
+
+  it("imports roles from an uploaded folder", async () => {
     const roles = [{ name: "jobs", kind: "worker", command: "bin/jobs" }];
     api.folderScan.mockResolvedValue({ ...scan("main"), name: "Uploaded app", roles });
     await act(async () => {
-      const result = await current.initializeFromUpload("upload-1", context);
+      const result = await current.initializeFromUpload("upload-1");
       expect(result.success).toBe(true);
     });
     expect(current.config.roles).toEqual(roles);
+  });
+
+  it("carries unapplied Compose keys from the scan and clears them when a rescan reports none", async () => {
+    const unsupportedCompose = [
+      { service: "app", field: "user", reason: "user is not modeled" },
+      { service: "db", field: "secrets", reason: "secrets is not modeled" },
+    ];
+    const compose: Partial<PrepareProjectResponse> = {
+      stack: "docker-compose",
+      projectType: "services",
+      services: [],
+    };
+    api.prepare.mockResolvedValueOnce(scan("main", { ...compose, unsupportedCompose }));
+    await act(async () => {
+      await current.initializeFromRepo("example", "fresh");
+    });
+    expect(current.config.unsupportedCompose).toEqual(unsupportedCompose);
+
+    // The other branch's Compose file no longer declares those keys.
+    api.prepare.mockResolvedValueOnce(scan("openship", compose));
+    await selectBranch("openship");
+    expect(current.config.unsupportedCompose).toBeUndefined();
+  });
+
+  it("carries unapplied Compose keys from an uploaded folder", async () => {
+    const unsupportedCompose = [{ service: "app", field: "user", reason: "user is not modeled" }];
+    api.folderScan.mockResolvedValue({
+      ...scan("main", { stack: "docker-compose", projectType: "services", services: [] }),
+      name: "Uploaded stack",
+      unsupportedCompose,
+    });
+    await act(async () => {
+      const result = await current.initializeFromUpload("upload-1");
+      expect(result.success).toBe(true);
+    });
+    expect(current.config.unsupportedCompose).toEqual(unsupportedCompose);
   });
 
   it("rescans from the branch dropdown, replaces compose defaults, and preserves project edits", async () => {
@@ -2071,7 +2141,7 @@ describe("AWS Compose deployment draft", () => {
     api.folderScan.mockResolvedValueOnce({
       ...scan("main", { projectType: "services", services: rows }), name: "Uploaded Compose",
     });
-    await act(async () => { await current.initializeFromUpload("uploaded-folder", { stack: "docker-compose" }); });
+    await act(async () => { await current.initializeFromUpload("uploaded-folder"); });
     await act(async () => current.updateConfig({
       deployTarget: "aws", awsRelease: { ...destination, compose: { ...destination.compose, confirmed: false } },
     }));

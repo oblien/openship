@@ -16,17 +16,21 @@ import {
 import { z } from "zod";
 import { db, schema, type DB } from "../../db";
 import { env } from "../../env";
+import { createRateLimiter } from "../../lib/rate-limit";
 import { decryptSecret, encryptSecret, newsletterDigest } from "../../lib/crypto";
+import { escapeHtml } from "../../lib/escape-html";
+import { detachImages, maxDesignLength, resolveDesign } from "../../lib/compose-content";
 import {
   newsletterButtonUrl,
-  newsletterMarkup,
+  newsletterImageUsage,
   type NewsletterContent,
 } from "../../lib/newsletter-content";
 import { mailboxCredentials, mailboxId, type MailboxCredentials } from "../identity";
 import { mailboxFromAddress, mailboxSender } from "../messages";
 import { scheduledTime } from "../outbox";
-import { isPinnedImapHost, relayWorkspace, usesOpenShipRelay } from "../sending-settings";
+import { isPinnedImapHost, relayWorkspace } from "../sending-settings";
 import {
+  campaignAuthContext,
   checkQueueCapacity,
   inQueue,
   newsletterWrite,
@@ -52,6 +56,16 @@ const line = (max: number) =>
     .max(max)
     .regex(/^[^\p{Cc}\u2028\u2029]+$/u);
 const id = z.uuid();
+// Both Webmail and MCP perform synchronous imports and audience snapshots.
+export const bulkWrites = createRateLimiter({ windowMs: 60_000, max: 10 });
+function checkBulkWrite(owner: string) {
+  if (!bulkWrites.hit(owner).ok)
+    throw new TRPCError({
+      code: "TOO_MANY_REQUESTS",
+      message: "Too many bulk updates. Try again in a minute.",
+    });
+}
+
 export const page = z.object({ offset: z.number().int().min(0).max(1_000_000).default(0) });
 export const overviewInput = page.extend({ queueOnly: z.boolean().optional() });
 export const listInput = z.object({ name: line(72) });
@@ -78,7 +92,10 @@ export const saveInput = z.object({
   existing: version.optional(),
   listId: id,
   subject: line(160),
-  body: z.union([z.string().trim().min(1).max(25_000), z.object({ html: z.string().max(80_000) })]),
+  body: z.union([
+    z.string().trim().min(1).max(25_000),
+    z.object({ html: z.string().max(maxDesignLength) }),
+  ]),
   button: z
     .object({
       label: line(60),
@@ -88,6 +105,7 @@ export const saveInput = z.object({
         .refine(newsletterButtonUrl, "Use an HTTPS link without credentials."),
     })
     .optional(),
+  hideHeading: z.boolean().optional(),
 });
 export const changeInput = version.extend({
   action: z.enum(["send", "pause", "resume", "cancel", "discard"]),
@@ -129,7 +147,7 @@ export function contactEmail(row: Pick<typeof contacts.$inferSelect, "id" | "add
 export function deliverySetup(mailbox: MailboxCredentials, origin?: string) {
   const sender = mailboxSender(mailbox);
   const issue =
-    !isPinnedImapHost(mailbox.imapHost, mailbox.imapPort) || !usesOpenShipRelay(mailbox.email)
+    !isPinnedImapHost(mailbox.imapHost, mailbox.imapPort) || !sender.managedSending
       ? "Enable mailbox sending for this domain in OpenShip → Emails → Sending to send newsletters."
       : !origin || !origin.startsWith("https://") || new URL(origin).port
         ? "Configure the public HTTPS webmail address for unsubscribe links."
@@ -158,6 +176,7 @@ export function addMembers(
   { emails, listId }: z.output<typeof importInput>,
 ) {
   const owner = mailboxId(mailbox);
+  if (emails.length > 1) checkBulkWrite(owner);
   return newsletterWrite((tx) => {
     ownedList(tx, owner, listId);
     const joinedAt = Date.now();
@@ -203,10 +222,14 @@ export function removeMember(
   { listId, memberId }: z.output<typeof removeInput>,
 ) {
   ownedList(db, mailboxId(mailbox), listId);
-  db.update(members)
-    .set({ leftAt: Date.now() })
-    .where(and(eq(members.id, memberId), eq(members.listId, listId), isNull(members.leftAt)))
-    .run();
+  // A retry keeps the original opt-out time. A mismatched group must never report success.
+  const match = db
+    .update(members)
+    .set({ leftAt: sql`coalesce(${members.leftAt}, ${Date.now()})` })
+    .where(and(eq(members.id, memberId), eq(members.listId, listId)))
+    .returning({ id: members.id })
+    .get();
+  if (!match) throw new TRPCError({ code: "NOT_FOUND", message: "Membership not found." });
 }
 
 const perPage = 25;
@@ -373,6 +396,17 @@ export function overview(
   };
 }
 
+/** Agents get image references instead of the encoded files. */
+export function campaignSummary(
+  mailbox: MailboxCredentials,
+  input: z.output<typeof campaignInput>,
+) {
+  const details = campaignDetails(mailbox, input);
+  return details.formatted
+    ? { ...details, formatted: detachImages(details.formatted).html }
+    : details;
+}
+
 export function campaignDetails(
   mailbox: MailboxCredentials,
   { id, offset, result }: z.output<typeof campaignInput>,
@@ -438,25 +472,70 @@ function checkVersion(campaign: Campaign, revision: number) {
 
 // Derive both alternatives from one message so readers of text-only email
 // get the same content as the HTML preview.
-function messageBody(value: z.output<typeof saveInput>["body"]) {
+function messageBody(value: z.output<typeof saveInput>["body"], savedImages: () => string[]) {
   if (typeof value === "string") return { body: value };
-  const formatted = newsletterMarkup(value.html);
-  const document = load(formatted, null, false);
-  document("br").replaceWith("\n");
-  document("p,li,h1,h2,h3,blockquote,pre").append("\n");
-  const body = document.root().text().trim();
+  const design = resolveDesign(value.html, /cid:/i.test(value.html) ? savedImages() : []);
+  if (design.html === undefined) throw invalid(design.error);
+  const formatted = design.html;
+  const { html: markup, images } = detachImages(formatted);
+  const { error } = newsletterImageUsage(images);
+  if (error) throw invalid(error);
+  const body = plainText(markup);
   if (!body) throw invalid("Write a message before saving.");
-  if (body.length > 25_000 || formatted.length > 80_000)
+  if (body.length > 25_000 || markup.length > 80_000)
     throw invalid("Shorten your message to 25,000 characters or simplify the formatting.");
   return { body, formatted };
 }
 
+function plainText(html: string) {
+  const document = load(html, null, false);
+  document("*")
+    .contents()
+    .each((_, node) => {
+      if (node.type === "text" && !document(node).closest("pre").length)
+        node.data = node.data.replace(/[\t\n\r ]+/g, " ");
+    });
+  // Hidden preview lines belong in the inbox list, not the message.
+  document("[style]")
+    .filter((_, node) => /(?:^|;)display:none/i.test(document(node).attr("style")!))
+    .remove();
+  document("img").each((_, node) => {
+    const image = document(node);
+    // Keep the description apart from whatever follows the image.
+    image.closest("a").after(" ");
+    image.replaceWith(escapeHtml(image.attr("alt") ?? "") + (image.parent().length ? "" : "\n"));
+  });
+  document("a[href]").each((_, node) => {
+    const href = document(node).attr("href")!;
+    const label = document(node).text().trim();
+    if (label && href.replace(/^(?:mailto|tel):/i, "") !== label)
+      document(node).append(escapeHtml(" (" + href + ")"));
+  });
+  document("br").replaceWith("\n");
+  document("td,th").append(" ");
+  document("p,li,h1,h2,h3,h4,blockquote,pre,div,tr").append("\n");
+  return document
+    .root()
+    .text()
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/\n (?! )/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
 export function saveDraft(
   mailbox: MailboxCredentials,
-  { existing, listId, subject, body, button }: z.output<typeof saveInput>,
+  { existing, listId, subject, body, button, hideHeading }: z.output<typeof saveInput>,
 ) {
   const owner = mailboxId(mailbox);
-  const content = JSON.stringify({ subject, ...messageBody(body), button });
+  const savedImages = () =>
+    existing
+      ? detachImages(
+          campaignContent(ownedCampaign(db, owner, existing.id).campaign).formatted ?? "",
+        ).images
+      : [];
+  const message = messageBody(body, savedImages);
+  const content = JSON.stringify({ subject, ...message, button, hideHeading });
   return newsletterWrite((tx) => {
     ownedList(tx, owner, listId);
     const id = existing?.id ?? randomUUID();
@@ -485,10 +564,14 @@ export function changeCampaign(
   mailbox: MailboxCredentials,
   input: z.output<typeof changeInput>,
   origin?: string,
+  authorizeDelivery?: () => string,
 ) {
   const { id, revision, action } = input;
   const owner = mailboxId(mailbox);
+  if (action === "send") checkBulkWrite(owner);
   return newsletterWrite((tx) => {
+    // Serialize authorization with grant changes and the queue write.
+    const grantId = authorizeDelivery?.() ?? null;
     const { campaign } = ownedCampaign(tx, owner, id);
     checkVersion(campaign, revision);
     const active = campaign.state === "sending" || campaign.state === "scheduled";
@@ -510,11 +593,12 @@ export function changeCampaign(
       update({
         state: cancel ? "cancelled" : "paused",
         credentials: null,
+        grantId: null,
         issue: null,
         finishedAt: cancel ? Date.now() : null,
         nextAt: campaign.lease ? campaign.nextAt : null,
       });
-      return;
+      return { id, revision: revision + 1, state: cancel ? "cancelled" : "paused" };
     }
     if (
       !(action === "send" && campaign.state === "draft") &&
@@ -570,10 +654,12 @@ export function changeCampaign(
       origin,
       lease: null,
       content,
+      grantId,
       credentials: encryptSecret(
         JSON.stringify(mailboxCredentials(mailbox)),
-        "newsletter/auth/" + id,
+        campaignAuthContext(id, grantId),
       ),
     });
+    return { id, revision: revision + 1, state: "scheduled", scheduledAt };
   });
 }

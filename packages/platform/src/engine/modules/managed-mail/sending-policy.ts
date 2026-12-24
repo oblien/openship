@@ -5,6 +5,11 @@ import type { Oblien } from "@repo/adapters";
 export const sendingNamespace = (org: string) =>
   "openship-mail-" + createHash("sha256").update(org).digest("hex").slice(0, 32);
 
+export const sendingLockKey = (org: string) => "managed-mail:sending:" + org;
+
+type Tenants = Pick<Oblien["mail"]["tenants"], "getPolicy" | "updatePolicy">;
+export type SendingPolicy = Awaited<ReturnType<Tenants["getPolicy"]>>;
+
 type MarketingAction = { action: "status" | "pause" } | {
   action: "enable";
   rate: number;
@@ -12,15 +17,16 @@ type MarketingAction = { action: "status" | "pause" } | {
   subscribe: (namespace: string) => Promise<void>;
 };
 
-/** Operator only. The provider revision protects concurrent plan renewals and pauses. */
+/** Use the revision read under the sending lock. Never retry over a concurrent pause. */
 export async function mailMarketingPolicy(
-  tenants: Pick<Oblien["mail"]["tenants"], "getPolicy" | "updatePolicy">,
+  tenants: Tenants,
   organizationId: string,
   command: MarketingAction,
+  snapshot?: SendingPolicy,
 ) {
   if (!/^org_[a-zA-Z0-9_-]+$/.test(organizationId)) throw new AppError("Supply one OpenShip organization ID.", 400);
   const namespace = sendingNamespace(organizationId);
-  const current = await tenants.getPolicy(namespace);
+  const current = snapshot ?? await tenants.getPolicy(namespace);
   const { marketing, periodStart, periodEnd } = current;
   if (!marketing) throw new AppError("This mail provider does not expose a marketing policy.", 400);
   if (command.action === "status") return current;
@@ -44,8 +50,11 @@ export async function mailMarketingPolicy(
   }
   if (marketing.paused === paused && marketing.maxPerSecond === maxPerSecond && marketing.queueSeconds === queueSeconds)
     return current;
-  return tenants.updatePolicy(namespace, {
+  const updated = await tenants.updatePolicy(namespace, {
     ...current, periodStart, periodEnd,
     marketing: { ...marketing, maxPerSecond, paused, ...(queueSeconds !== undefined && { queueSeconds }) },
   });
+  if (updated.marketing?.paused !== paused || updated.marketing.maxPerSecond !== maxPerSecond)
+    throw new AppError("Could not confirm the newsletter policy.", 502);
+  return updated;
 }

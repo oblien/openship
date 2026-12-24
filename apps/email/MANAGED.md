@@ -173,9 +173,9 @@ The OpenShip API relay converts mixed, alternative and related MIME messages int
 
 ### Newsletter queue
 
-Enable mailbox sending through the OpenShip API, approve marketing for the workspace, and configure the public HTTPS webmail origin. Preserve the webmail database and encryption key on restart. Route GET and POST on `/api/newsletters/unsubscribe/*` directly to webmail without authentication or a browser challenge. Redact these paths from request logs.
+Enable mailbox sending through the OpenShip API, verify the sender domain and configure the public HTTPS webmail origin. Preserve the webmail database and encryption key on restart. Route GET and POST on `/api/newsletters/unsubscribe/*` directly to webmail without authentication or a browser challenge. Redact these paths from request logs.
 
-The [Cloud approval command](../../docs/openship-cloud-launch.md#approve-or-pause-list-mail) registers one signed pause webhook for the workspace. Choose a 30–60 second newsletter buffer at the provider. The default is 45 seconds. The provider controls all senders in that workspace across installations. Webmail hands off one recipient at a time and keeps its sending key scoped to the domain.
+Cloud [sets up newsletters](../../docs/openship-cloud-launch.md#manage-newsletter-access) for eligible workspaces and registers a signed pause webhook. All installations for the workspace share an initial rate of one recipient per second and a queue of 45 seconds by default. Webmail hands off one recipient at a time and keeps its sending key scoped to the domain.
 
 If the provider queue fills, webmail waits for `Retry-After` and resubmits the same message with the original idempotency key. A marketing suspension pauses the affected campaign for review. Check **Emails → Sending → Workspace queue** in Cloud, resolve the hold, then resume the campaign in webmail. Regular messages can continue within their own limits.
 

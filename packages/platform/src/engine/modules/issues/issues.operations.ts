@@ -2,7 +2,7 @@ import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostic
 import { randomUUID } from "node:crypto";
 import { getPlatform } from "@repo/adapters";
 import { repos } from "@repo/db";
-import { AppError, safeErrorMessage, withTimeout } from "@repo/core";
+import { AppError, hasOrganizationRole, safeErrorMessage, withTimeout } from "@repo/core";
 import type { IssueRescan } from "@repo/contracts";
 import type { IssueDependencies } from "../../../issues";
 import type { ExecutionContext } from "../../../context";
@@ -26,7 +26,7 @@ async function hasFullProjectRead(ctx: ExecutionContext) {
 }
 
 async function canClearHistory(ctx: ExecutionContext) {
-  return !env.CLOUD_MODE && !ctx.tokenScope && ["owner", "admin"].includes(ctx.role) &&
+  return !env.CLOUD_MODE && hasOrganizationRole(ctx, "admin") &&
     await authorization.checkPermissionOnResource({ ...ctx, scopeMode: "fixed" }, {
       resourceType: "project",
       resourceId: "*",

@@ -371,7 +371,7 @@
       "remediation": "Sunucu dinliyor ancak bir veya daha fazla genel port kullanılamıyor. Hem ana makine güvenlik duvarında hem de sağlayıcı güvenlik duvarı/güvenlik grubu/NSG’de TCP 25, 465, 587 ve 993’e izin verin.",
       "reachableHint": "Ana makinede dinliyor ve kontrol düzleminden erişilebilir.",
       "blockedHint": "Ana makinede dinliyor ancak genel bağlantı reddedildi.",
-      "blockedTimeoutHint": "Ana makinede dinliyor ancak genel bağlantı zaman aşımına uğradı — genellikle sağlayıcı güvenlik duvarı nedeniyle.",
+      "blockedTimeoutHint": "Ana makinede dinliyor ancak genel bağlantı zaman aşımına uğradı.",
       "notListeningHint": "Bu portta dinleyen işlem yok.",
       "notExposedHint": "Yalnızca loopback üzerinde dinliyor; uzak istemciler bağlanamaz.",
       "unknownHint": "Genel erişilebilirlik doğrulanamadı.",

@@ -2,7 +2,9 @@
 import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nProvider } from "@/components/i18n-provider";
-import { PLANS, pricingUi } from "@repo/core";
+import { FREE_DOMAIN_SUFFIX, PLANS, pricingUi, resolveMailPricing } from "@repo/core";
+import { mailTierPrice, mailTierRecipients, type MailProduct } from "@repo/core/managed-mail";
+import { MailTierCard } from "@/components/billing/EmailPlans";
 import { BillingSidebar } from "./billing-shared";
 import { PricingCards, type ApiPlan } from "@/components/billing/PricingCards";
 import type { BillingState } from "@/lib/api/billing";
@@ -104,6 +106,22 @@ describe("custom plan presentation", () => {
 });
 
 describe("plan comparison", () => {
+  it("uses the offer's subdomain limit and support copy without adding a Mail bundle", () => {
+    const offer = {
+      ...plan("starter", 2400),
+      limits: { ...PLANS.starter.limits, freeSubdomains: 17 },
+      featureKeys: ["emailSupport"],
+      features: ["Support for this offer"],
+    };
+    const view = (freeSubdomains: number | null) => text(render(
+      <PricingCards plans={[{ ...offer, limits: { ...offer.limits, freeSubdomains } }]} ui={ui} />,
+    ));
+    expect(view(17)).toContain(`Free ${FREE_DOMAIN_SUFFIX} subdomains 17`);
+    expect(view(null)).toContain(`Free ${FREE_DOMAIN_SUFFIX} subdomains No set limit`);
+    expect(view(17)).toContain(offer.features[0]);
+    expect(view(17)).not.toMatch(/free email|mailboxes|sends\/mo/i);
+  });
+
   it("keeps the cards focused on resources and places shared information below the comparison", () => {
     const plans = (["starter", "pro", "team"] as const).map((id) => ({
       ...PLANS[id], features: [...PLANS[id].features], resourceLimits: PLANS[id].oblienLimits,
@@ -133,5 +151,43 @@ describe("plan comparison", () => {
     expect(out).not.toMatch(/<details\b[^>]*\bopen(?:=|>|\s)/);
     expect(out.indexOf("<section")).toBeGreaterThan(out.lastIndexOf("</article>"));
     expect(text(out)).not.toContain(copy.creditAllowances);
+  });
+});
+
+describe("Mail catalog cards", () => {
+  const catalog = resolveMailPricing("en");
+  const tier = catalog.tiers.find((item) => item.id === "team")!;
+  const storage = catalog.dedicatedStorage[0]!;
+  const card = (mode: MailProduct, offer = catalog) => text(render(
+    <MailTierCard tier={tier} mode={mode} catalog={offer} baseStorage={storage}>
+      <button>Choose</button>
+    </MailTierCard>,
+  ));
+
+  it.each(["mailboxes", "sending", "dedicated"] as const)("uses the %s price and sending allowance", (mode) => {
+    const out = card(mode);
+    const amount = mailTierPrice(tier, mode, storage);
+    expect(out).toContain(`$${amount / 100} / month`);
+    expect(out).toContain(`Monthly sends ${mailTierRecipients(tier, mode).toLocaleString("en")}`);
+    expect(out).toContain(`${mode === "mailboxes" ? "Mail" : "Sending"} domains ${tier.domains}`);
+    if (mode === "sending") {
+      expect(out).not.toMatch(/Mailboxes|Storage|IMAP/);
+      expect(out).toContain("Track sending usage");
+    } else if (mode === "dedicated") {
+      expect(out).toContain(`$${storage.vmMonthlyCents / 100} VM · $${tier.sendingMonthlyCents / 100} ${catalog.products.sending.name}`);
+      expect(out).toContain("Mailboxes VM capacity");
+      expect(out).toContain(`Storage ${storage.storageGB} GB`);
+    } else {
+      expect(out).toContain(`Mailboxes ${tier.mailboxes}`);
+      expect(out).toContain(`Storage ${tier.storageMB / 1024} GB`);
+    }
+  });
+
+  it("only advertises the assistant when the product includes it", () => {
+    const assistant = baseDictionary.billing.mailPricing.assistant;
+    expect(card("dedicated")).toContain(assistant);
+    expect(card("mailboxes")).not.toContain(assistant);
+    const dedicated = catalog.features.dedicated.filter((feature) => feature !== "mail-assistant");
+    expect(card("dedicated", { ...catalog, features: { ...catalog.features, dedicated } })).not.toContain(assistant);
   });
 });

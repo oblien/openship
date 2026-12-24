@@ -70,6 +70,21 @@ it("opens a granted plan with its actual allowances and takes the owner to their
   expect(h.post).not.toHaveBeenCalled();
 });
 
+it("offers payment review on a retry without allowing a plan change", async () => {
+  h.get.mockResolvedValue({
+    ...business, hasBillingAccount: true, subscriptionTarget: "account",
+    subscriptionPlan: { plan: "business", product: "mailboxes", renewalGrace: {
+      phase: "retrying", paidThrough: "2027-01-20T12:30:00Z", deadline: "2027-01-22T12:30:00Z",
+    } },
+  });
+  await render();
+  const notice = host.querySelector('[role="status"]');
+  expect(notice?.textContent).toContain("Check your payment method");
+  expect(notice?.querySelector("a")?.getAttribute("href")).toBe("/resources?product=email&organizationId=org-a&tab=payment");
+  expect(host.querySelector('a[href*="changeMail"]')).toBeNull();
+  expect(h.post).not.toHaveBeenCalled();
+});
+
 it("shows shared mailbox hosting and the sending allowance without presenting the platform host as a plan", async () => {
   h.get.mockResolvedValue({
     ...business,

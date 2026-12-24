@@ -381,7 +381,7 @@ export async function mailServiceSummary(
         ? "account"
         : undefined,
     subscriptionPlan: billed
-      ? { plan: billed.plan, product: billed.sendingOnly ? "sending" : "mailboxes" }
+      ? { plan: billed.plan, product: billed.sendingOnly ? "sending" : "mailboxes", renewalGrace: billed.renewalGrace }
       : undefined,
     defaultProduct,
     accountPlans,

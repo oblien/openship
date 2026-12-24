@@ -66,6 +66,47 @@ single sub-tab labelled **Requests**. On a **self-hosted** static deploy there's
 Logs tab simply reads *"No runtime logs."* That's expected, not a bug.
 </Callout>
 
+## Application failure alerts
+
+A container can stay healthy while an operation inside it fails. To get an alert when that happens,
+enable **Application failures** for a verified channel in **Settings → Notifications**. To watch just one
+project, use a [project subscription](/docs/api/notifications#application-failure-subscriptions) instead.
+
+Have your production app write a single line like this to its runtime logs when the operation fails:
+
+```text
+{"openship":"application.failure","level":"error","journey":"checkout","code":"payment_failed"}
+```
+
+Use exactly these four fields. Write the JSON object on one line, at most 512 characters long,
+without a timestamp prefix, extra fields or surrounding spaces. The scanner uses the container log
+timestamp. If your logger adds fields automatically, write the serialized object directly to stdout.
+
+- `level` must be `error` or `warn`. One error triggers an alert. Warnings need three matching entries
+  in five minutes for the same deployment, journey and code.
+- `journey` identifies the operation. Use a stable name such as `checkout` or a route such as
+  `POST /orders`. Leave out customer data, query strings and full URLs.
+- `code` must start with a lowercase letter and contain only lowercase letters, digits and underscores
+  (48 characters maximum).
+
+### Check that an alert arrived
+
+Use a test project with a production deployment and a channel you control. After deployment settles,
+wait two minutes, then have the app emit the example once. Check **Logs → Terminal** for the exact
+line, then check your [delivery history](/docs/api/notifications#read-the-alert-feed) after the next
+scheduled health check. Look for `checkout` and `payment_failed`. A channel test alone only checks
+delivery to the destination.
+
+If the line is visible but there's no alert, check the following:
+
+- The scanner reads running production containers on scheduled checks. Manual and filtered checks
+  skip this scan. Scanning also pauses during deployment and for two minutes afterward.
+- Only the latest 500 lines per scanned container are read. A burst of logs can push a failure
+  out of view before the five-minute window ends. Each scan reads at most 60 containers per server group. With a
+  stable scan order, containers beyond that limit can be missed repeatedly.
+- Repeated matches for the same deployment, level, journey and code are suppressed until the group
+  has been quiet for 15 minutes.
+
 ## Request logs — the **Server** sub-tab
 
 The **Server** sub-tab (titled **HTTP Request Logs**) shows one line for every web request that reached your app.

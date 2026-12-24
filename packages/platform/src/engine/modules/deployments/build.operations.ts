@@ -1,7 +1,7 @@
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { join } from "node:path";
 import { assertCloudProxyScope } from "../../lib/cloud/scope";
-import { DEFAULT_GIT_PROVIDER, AppError, NotFoundError, ValidationError, CLOUD_UNREACHABLE_CODE } from "@repo/core";
+import { DEFAULT_GIT_PROVIDER, AppError, ValidationError, CLOUD_UNREACHABLE_CODE } from "@repo/core";
 import { isAcceptedDeploymentResult, type PrepareDeploymentInput } from "@repo/contracts";
 import type { BuildDependencies } from "../../../builds";
 import type { ExecutionContext } from "../../../context";
@@ -31,7 +31,11 @@ async function preparationSource(ctx: ExecutionContext, body: PrepareDeploymentI
       // Values can combine Compose, .env and openship.json. A deployment or
       // metadata grant alone must not expose the contents of those files.
       const { ok } = await getGitProvider(body.provider ?? DEFAULT_GIT_PROVIDER).access.checkSource(ctx, { owner: body.owner, repo: body.repo }, "content-whole", "");
-      if (!ok) throw new NotFoundError("repository", `${body.owner}/${body.repo}`);
+      if (!ok) throw new AppError(
+        "Repository not found or inaccessible. Check the URL and this workspace’s Git connection. To import environment values, ask the workspace owner for read access to all files in this repository.",
+        404,
+        "NOT_FOUND",
+      );
     }
     return {
       source: "git",

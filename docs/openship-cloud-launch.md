@@ -1,5 +1,64 @@
 # Openship Cloud release gate
 
+## Free static hosting
+
+A verified member with permission to deploy can publish a prebuilt folder from
+**Library → Folder**. OpenShip reserves a normal project and free hostname in
+the selected Cloud space. The browser uploads directly to Oblien using a permit
+for one ZIP. The API keeps the namespace token and verifies the staged upload’s
+namespace, purpose, status, digest, compressed size, file count and unpacked
+bytes against the signed receipt. Oblien validates the ZIP contents.
+
+The project uses the space’s own namespace. No VM, compute credits or payment
+card are required. Source uploads keep their usual scan and build process.
+Managed static builds export the build directory from the VM to Pages.
+Self-hosted folder deployments keep their existing path.
+
+### Limits
+
+- OpenShip allows one prebuilt site per organization across all spaces. It
+  consumes a project slot and a free subdomain. Each revision can contain up to
+  1,000 public files and 25,000,000 bytes before compression. The ZIP limit is
+  27,097,152 bytes including overhead. Each organization can request up to 15
+  upload tickets and 10 publication attempts per hour.
+- In a free namespace, OpenShip sets a limit of one Page, 25 MB of Pages storage,
+  100 successful deployments, two pending uploads and 1 GB of sealed uploads.
+  Deployment and sealed upload counters reset each UTC calendar month. A
+  replacement counts as a deployment. Upload limits cover all staged transfers
+  in the namespace, even if a sealed upload is never published.
+- Stricter operator settings, including zero, take precedence. On a paid upgrade,
+  OpenShip restores the prior value of each unchanged cap it set. Namespace
+  metadata records these changes alongside the limits. Operator edits and
+  untracked caps stay in place. Shared account and platform limits still apply.
+
+### Rollout
+
+1. Apply migration `0270_project_static_publisher`. Check the Oblien account’s
+   access to `opsh.io`, private uploads and namespace publishing limits with
+   SDK 5.6.0. Allow browser uploads to `https://cdn.oblien.com`. Reconcile any
+   test sites from the earlier shared publisher before switching. An existing
+   binding cannot automatically move to another namespace, hostname or API origin.
+2. Set `OPENSHIP_STATIC_UPLOADS_ENABLED=true` on the Cloud API. The feature is
+   off by default. The API reads usage before issuing a permit and Oblien
+   enforces capacity during upload and publication. Free spaces cannot request
+   a raw namespace token through the linked server relay.
+3. In staging, use a verified member with project creation and server deployment
+   grants in a free space with zero compute balance. Check that
+   `GET /api/projects/folder/static` reports `available`. Publish a folder,
+   starting the upload within five minutes and requesting publication within
+   ten minutes. Check that only Oblien receives file bytes and that the Page
+   belongs to this space. Verify the public HTTPS URL and a nested asset.
+4. Replace the site at the same URL, check both releases in project history
+   and confirm that no VM or checkout was created. Check the counters. Pause
+   uploads and delete the project, then verify the route and hostname are
+   released. Repeat on a paid space with an existing VM export.
+
+To pause uploads and publishing, unset the flag and restart the Cloud API.
+Existing sites remain live and project deletion stays available with the same
+Oblien credentials and API origin. A failed first upload leaves the project
+and address available for a retry. Disable abusive Pages at the provider.
+OpenShip refuses to publish over a disabled Page.
+
 ## Current contract — monthly servers, 2026-10-04
 
 New v9 offers keep $5 / $20 / $39 / $99 retail prices and cover one managed
@@ -796,13 +855,21 @@ Provider references: [index](https://oblien.com/llms.txt),
 [Pages](https://oblien.com/docs/api/pages),
 [scoped tokens](https://oblien.com/docs/api/scoped-tokens).
 
-## Approve or pause list mail
+## Manage newsletter access
 
-Marketing starts paused. Review the sender's opt-in process, visible unsubscribe link and
-[one-click endpoint](https://www.rfc-editor.org/rfc/rfc8058.html) before approval. Check that the
-provider has enabled one-click delivery and signed the unsubscribe headers with DKIM.
-Approval covers every domain sending key in the organization, including dedicated mail plans.
-SMTP and ordinary API messages remain transactional.
+Cloud enables newsletters once for each workspace with an active sending plan and a verified
+domain ready to send on that plan. The initial limit is one recipient per second. All sending
+domains in the workspace share it, including those on dedicated servers. Each submission still
+requires a ready domain and its own plan allowance. SMTP and ordinary email remain transactional.
+
+The API checks eligibility during sender setup and every 15 minutes during renewal. Existing
+workspaces are included. Setup waits for provider holds to clear, an empty marketing queue
+and the removal of legacy direct sending keys. Switch old senders to the OpenShip API relay
+before revoking those keys. Setup preserves existing rates, operator pauses and provider holds.
+It never starts or resumes a webmail campaign.
+
+Require subscriber opt-in, a visible unsubscribe link and a working [one-click endpoint](https://www.rfc-editor.org/rfc/rfc8058.html).
+Check that the provider signs the unsubscribe headers with DKIM.
 
 Run one command at a time from the repository root with the trusted Cloud API environment.
 Replace `org_ID` with the verified organization ID. The example enables one marketing recipient
@@ -819,16 +886,17 @@ from the application root with the same arguments. Read the status again after a
 Use 30 to 60 whole seconds for the newsletter queue. Omitting the option keeps the current
 duration. Oblien defaults to 45 seconds. The command preserves the transactional reserve and
 plan limits. If another operator or renewal changes the policy concurrently, review the
-latest revision before trying again. Pausing blocks new campaign submissions. Messages
-already handed off for delivery cannot be recalled.
+latest revision before trying again. A pause blocks new newsletter submissions immediately,
+even if the provider is unreachable. Cloud retries the provider pause on renewal. Only an
+explicit enable clears the local pause. Messages already handed off for delivery cannot be recalled.
 
-Approval registers a signed `mail.marketing.paused` subscription for that exact Mail namespace.
+Setup registers a signed `mail.marketing.paused` subscription for that exact Mail namespace.
 Set `DATABASE_URL` to the Cloud Postgres database and configure `OBLIEN_WEBHOOK_SECRET`.
-Approval verifies the installed schema and serializes registration per namespace. It reuses
+The operator command verifies the installed schema and serializes registration per namespace. It reuses
 the existing OpenShip subscription and stops on conflicting registrations. Make the public HTTPS route
 `/api/mail/marketing-webhook/:namespace` reachable alongside the billing callback. The signing
-secret is derived separately for each namespace. Re-run enable with the approved rate for
-existing approved senders and after secret rotation. If registration fails, resolve the
+secret is derived separately for each namespace. After secret rotation, run enable with the
+current rate for each active workspace. If registration fails, resolve the
 webhook error before enabling a new sender. Check **Emails → Sending** for the live hold
 and queue. A marketing hold is recorded in the workspace audit log. Resolve it with Oblien
 before resuming newsletters. Transactional sending remains subject to its own limits.

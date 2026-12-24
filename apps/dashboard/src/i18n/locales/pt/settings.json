@@ -136,7 +136,6 @@
     "connectPrompt": "Conecte sua conta do GitHub para implantar repositórios",
     "checkingConnection": "Verificando conexão…",
     "addAccount": "Adicionar conta",
-    "installApp": "Instalar GitHub App",
     "manageOnGithub": "Gerenciar no GitHub",
     "disconnect": "Desconectar",
     "disconnectTitle": "Desconectar {label}",

@@ -59,6 +59,7 @@ import {
 import { getGitProvider } from "../git/provider";
 import { GIT_PREFLIGHT_ERROR_CODES } from "../git/preflight-types";
 import { resolveRecords, lookupAddresses } from "../../lib/dns-resolver";
+import { normalizeName } from "../dns/names";
 import type { ExecutionContext as RequestContext } from "@repo/platform";
 import { getTrustedHostCapacity } from "../../lib/host-capacity";
 import { gpuTargetCheck, servicesRequestingGpu } from "../../lib/gpu-target";
@@ -868,7 +869,6 @@ async function checkSlug(slug: string, cloud: CloudPreflightData | null): Promis
   return { id: "slug-available", label: "Subdomain availability", status: "pass" };
 }
 
-const CLOUD_EDGE_CNAME = "edge.openship.io";
 const DOMAIN_CHECK_TIMEOUT_MS = 4_000;
 
 /**
@@ -981,25 +981,22 @@ async function checkCustomDomainSelfHosted(
  * stays attached so the deploy still ships.
  */
 async function checkCustomDomainCloudCname(customDomain: string): Promise<PreflightCheck> {
+  const target = "edge.oblien.com";
   const records = await resolveRecords(customDomain, "CNAME", {
     timeoutMs: DOMAIN_CHECK_TIMEOUT_MS,
   });
-  if (records.length === 0) {
-    return {
-      id: "domain",
-      label: "Domain DNS",
-      status: "warn",
-      message: `No CNAME record found for ${customDomain} yet. Add a CNAME pointing to ${CLOUD_EDGE_CNAME}, then click Verify on the Domains tab. Deploy continues on the free .opsh.io domain.`,
-    };
-  }
-  if (records.some((record) => record.toLowerCase() === CLOUD_EDGE_CNAME)) {
+  if (records.some((record) => normalizeName(record) === target)) {
     return { id: "domain", label: "Domain DNS", status: "pass" };
   }
+  // A proxy or apex flattening can hide an existing CNAME from public lookups.
+  const reason = records.length
+    ? `The CNAME for ${customDomain} points to ${records.join(", ")}.`
+    : `Couldn't confirm the CNAME for ${customDomain}.`;
   return {
     id: "domain",
     label: "Domain DNS",
     status: "warn",
-    message: `CNAME for ${customDomain} doesn't point to ${CLOUD_EDGE_CNAME} yet (current: ${records.join(", ")}). Deploy continues on the free .opsh.io domain; fix DNS and verify from the Domains tab to attach the custom domain.`,
+    message: `${reason} Check that it points to ${target}, then select Verify in Domains. Deployment continues on the free .opsh.io domain.`,
   };
 }
 

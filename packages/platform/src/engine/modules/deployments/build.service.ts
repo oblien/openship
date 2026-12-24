@@ -65,7 +65,7 @@ import {
 import type { LogEntry, ResourceConfig } from "@repo/adapters";
 import { decodeResources } from "../../lib/resources";
 import { resolveEnvDirtyServiceIds } from "./env-drift";
-import { withProjectStateLock } from "../../lib/project-runtime-lock";
+import { staticUploadProjectError, withProjectStateLock } from "../../lib/project-runtime-lock";
 import { resolveDeploymentEnvironment } from "./deployment-environment";
 import type { DeploymentHostingDomain, HostingDomainSetupPhase, HostingValidationRecord, TBuildAccessBody } from "@repo/contracts";
 import type { DeploymentDnsPlan } from "./deployment-dns";
@@ -1671,6 +1671,7 @@ async function createQueuedDeploymentUnlocked(opts: {
     if (env.CLOUD_MODE && resolveEffectiveTarget("cloud", meta) === "cloud") {
       const project = await repos.project.findByIdInOrganization(opts.projectId, opts.organizationId);
       if (!project) throw new AppError("Project not found", 404, "PROJECT_NOT_FOUND");
+      if (project.staticPublisherKey) throw staticUploadProjectError();
       const mode = await resolveServicePipelineMode(project, meta);
       if (mode.useServicePipeline) {
         // An exclusive migration/service deployment must not validate dormant
@@ -2600,7 +2601,8 @@ export async function cancelBuildSession(
 ) {
   const { dep, project } = await loadDeployment(deploymentId);
 
-  if (isManagedReleasePublishing((dep.meta as DeploymentConfigSnapshot | null)?.deployTarget, dep.status))
+  if ((project.staticPublisherKey && dep.status === "deploying") ||
+      isManagedReleasePublishing((dep.meta as DeploymentConfigSnapshot | null)?.deployTarget, dep.status))
     throw new AppError("The provider has started publishing this release. Wait for the endpoint update to finish.", 409, "MANAGED_RELEASE_PUBLISHING");
 
   if (opts.automaticRequest && !["queued", "building"].includes(dep.status))

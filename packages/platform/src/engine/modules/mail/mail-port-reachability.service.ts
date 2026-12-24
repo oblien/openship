@@ -11,9 +11,10 @@
  */
 
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
-import { isIPv6 } from "node:net";
+import { BlockList, isIPv6 } from "node:net";
 import { networkInterfaces } from "node:os";
 import { scanPorts, type CommandExecutor, type TcpProbeFailure } from "@repo/adapters";
+import { CLOUDFLARE_IPV4, CLOUDFLARE_IPV6 } from "@repo/adapters/cloudflare-ips";
 import { isSyntheticDnsAddress } from "../../lib/dns-address";
 import { probePortsFromControlPlane } from "../../lib/port-reachability";
 import { createPublicDnsResolver } from "../../lib/public-dns";
@@ -39,6 +40,33 @@ const SMTP_INBOUND_UNVERIFIED_DETAIL =
   "an independent host or send a test message from another mail provider before " +
   "relying on inbound delivery. An SMTP relay in the Sending tab handles " +
   "outgoing mail only.";
+
+// Use the vendored edge ranges. An address match alone cannot distinguish the
+// default HTTP proxy from a Spectrum application that accepts mail traffic.
+const cloudflareProxy = new BlockList();
+for (const [ranges, family] of [[CLOUDFLARE_IPV4, "ipv4"], [CLOUDFLARE_IPV6, "ipv6"]] as const) {
+  for (const cidr of ranges) {
+    const [prefix, bits] = cidr.split("/");
+    cloudflareProxy.addSubnet(prefix!, Number(bits), family);
+  }
+}
+
+function cloudflareProxyDetail(
+  hostname: string,
+  address: string,
+  ports: readonly MailPortReachabilityCheck[],
+): string | undefined {
+  if (!cloudflareProxy.check(address, isIPv6(address) ? "ipv6" : "ipv4")) return undefined;
+
+  const resolved = `${hostname} resolves to Cloudflare (${address}).`;
+  if (ports.some((port) => port.status === "reachable")) {
+    return `${resolved} Some mail ports responded. Check the blocked ports on your mail server and in Cloudflare Spectrum if configured.`;
+  }
+  return (
+    `${resolved} Cloudflare's standard proxy does not forward mail. ` +
+    `Set the mail hostname to "DNS only" and retry. If you use Spectrum, check its port forwarding instead.`
+  );
+}
 
 export type MailPortReachabilityStatus =
   | "reachable"
@@ -283,18 +311,15 @@ async function runMailPortReachability(
   });
 
   const smtpInboundUnverified = isSmtpInboundUnverified(ports);
-  const hardFailure = ports.some((port) => {
-    if (smtpInboundUnverified && port.port === SMTP_INBOUND_PORT) {
-      return false;
-    }
-    return (
-      port.status === "blocked" || port.status === "not_listening" || port.status === "not_exposed"
-    );
-  });
-  // Preserve the failed probe in the per-port reading. The aggregate is unknown,
-  // never healthy, while setup can use its existing warning path to continue.
+  const blocked = !smtpInboundUnverified && ports.some((port) => port.status === "blocked");
+  const hardFailure =
+    blocked || ports.some((port) => port.status === "not_listening" || port.status === "not_exposed");
   const unknown = smtpInboundUnverified || ports.some((port) => port.status === "unknown");
+
+  // Keep individual socket results intact. Diagnose the public route once,
+  // after separating local listener failures and inconclusive SMTP probes.
   const detail = smtpInboundUnverified ? SMTP_INBOUND_UNVERIFIED_DETAIL
+    : blocked && address ? cloudflareProxyDetail(hostname, address, ports)
     : localIPv6Unavailable ? observerDetail : resolutionDetail;
   return {
     hostname,
@@ -331,7 +356,9 @@ export function mailReachabilityFailureMessage(
       `Local mail listener problem: ${ports}. Start the relevant mail daemon and make sure it binds to a non-loopback interface.`,
     );
   }
-  if (blocked.length > 0) {
+  if (blocked.length > 0 && result.detail) {
+    messages.push(result.detail);
+  } else if (blocked.length > 0) {
     const ports = blocked.map((port) => port.port).join(", ");
     messages.push(
       `The mail daemon is listening, but TCP ${ports} cannot be reached through the public address. ` +

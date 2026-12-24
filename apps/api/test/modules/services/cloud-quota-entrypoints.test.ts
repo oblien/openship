@@ -386,12 +386,12 @@ describe("Cloud quotas at real application mutation boundaries", () => {
     expect(results.find(result => result.status === "rejected")).toMatchObject({ reason: { reason: "project-limit" } });
     expect((await repos.projectGroup.listByOrganization(organizationId, { page: 1, perPage: 1 })).total).toBe(10);
   });
-  it("requires a plan before saving the first Cloud project and leaves no project records behind", async () => {
+  it("requires compute for a service project even with an unused static project slot", async () => {
     h.tier = "free";
     const owner = await seedOwner();
     const name = id("no-plan");
     await expect(createServicesProjectWithId({ id: name, name, slug: name, organizationId: owner.orgId }))
-      .rejects.toMatchObject({ code: "PLAN_UPGRADE_REQUIRED", statusCode: 402, reason: "project-limit", message: "Choose a Cloud plan to create projects." });
+      .rejects.toMatchObject({ code: "PLAN_UPGRADE_REQUIRED", statusCode: 402, reason: "project-limit", message: "Choose a Cloud compute plan for projects that need a build or a server." });
     expect((await repos.projectGroup.listByOrganization(owner.orgId, { page: 1, perPage: 1 })).total).toBe(0);
     expect(await repos.project.findById(name)).toBeUndefined();
     expect(h.readRuntime).not.toHaveBeenCalled();

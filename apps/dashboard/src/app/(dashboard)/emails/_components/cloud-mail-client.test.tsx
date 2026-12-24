@@ -8,6 +8,8 @@ import * as clipboard from "@/lib/clipboard";
 import { PlatformProvider } from "@/context/PlatformContext";
 import { ModalProvider } from "@/context/ModalContext";
 import { EmailPlans } from "@/components/billing/EmailPlans";
+import { CloudPurchaseProvider, CloudPurchaseTabs } from "@/components/billing/CloudPurchaseContext";
+import { BillingHeader } from "../../billing/_components/BillingHeader";
 import { DedicatedMailAppStatus } from "./dedicated-mail-installation";
 import { MailConsole } from "./mail-console";
 import { DnsHoldBanner } from "./dns-hold-banner";
@@ -203,6 +205,43 @@ it.each([
   expect(container.textContent).not.toContain("Host my own mail server");
   for (const request of [h.registry, h.status, h.setup, h.external, h.managed])
     expect(request).not.toHaveBeenCalled();
+});
+
+it("shows the included plan but directs setup to the owner when the member lacks sender access", async () => {
+  h.query = "tab=domains";
+  h.summary.mockResolvedValue({ plan: "included", service: null, canManageMailBilling: false, canManageSenders: false });
+  await act(async () => root.render(
+    <PlatformProvider selfHosted={false} deployMode="cloud" authMode="cloud">
+      <I18nProvider><MailConsole /></I18nProvider>
+    </PlatformProvider>,
+  ));
+  expect(container.textContent).toContain("Included with compute");
+  expect(container.textContent).toContain("Ask your workspace owner");
+  expect(container.textContent).not.toContain("Activate mailboxes");
+  expect(container.querySelector('input[aria-label="Sender domain"]')).toBeNull();
+  expect(h.sendingDomains).not.toHaveBeenCalled();
+});
+
+it("lets a workspace admin configure included sending without offering billing or mailbox activation", async () => {
+  const summary = { plan: "included", service: null, canManageMailBilling: false, canManageSenders: true };
+  h.summary.mockResolvedValue(summary);
+  await renderView("tab=domains");
+  expect(container.querySelector('input[aria-label="Sender domain"]')).not.toBeNull();
+  await renderView("tab=mailboxes");
+  expect(container.textContent).toContain("workspace owner can activate mailboxes");
+  expect(container.textContent).not.toContain("Activate mailboxes");
+  const domain = { id: "sender-admin", domain: "app.example", state: "ready", records: [] };
+  h.summary.mockResolvedValue({ ...summary, sendingConfigured: true });
+  h.sendingDomains.mockResolvedValue({ data: [domain] });
+  h.sendingKeys.mockResolvedValue({ data: [] });
+  h.sender.mockResolvedValue(domain);
+  h.identityUsage.mockResolvedValue({ usage: null, canEdit: false });
+  await renderView("tab=sending&senderId=sender-admin");
+  expect(buttonNamed("Create API key").disabled).toBe(false);
+  expect(container.textContent).not.toContain("Change plan");
+  expect(container.textContent).not.toContain("Send test email");
+  expect(h.activate).not.toHaveBeenCalled();
+  expect(h.checkout).not.toHaveBeenCalled();
 });
 
 it("opens hosted webmail after activation and offers client settings once a mailbox exists", async () => {
@@ -542,6 +581,24 @@ it("offers mailbox capacity when a hosted mailbox cannot be created and keeps th
   await act(async () => dialog.querySelector<HTMLButtonElement>('button[aria-label="Close"]')!.click());
   expect(localPart.value).toBe("support");
   expect(password.isConnected).toBe(true);
+});
+
+it.each([true, false])("limits renewal details and actions to billing managers (access %s)", async canManageMailBilling => {
+  mockMailPlans();
+  h.summary.mockResolvedValue({
+    plan: "solo", product: "sending", mailboxPlan: null, service: null, canManageMailBilling,
+    subscriptionTarget: "account", subscriptionPlan: { product: "sending", plan: "solo", renewalGrace: {
+      phase: "processing", paidThrough: "2027-01-20T12:30:00Z", deadline: "2027-01-22T12:30:00Z",
+    } },
+  });
+  h.changeStatus.mockResolvedValue({ change: null, pending: false });
+  h.sendingDomains.mockResolvedValue({ data: [] });
+  h.sendingKeys.mockResolvedValue({ data: [] });
+  await renderView("tab=sending&mailProduct=sending");
+  expect(container.textContent?.includes("Renewal processing")).toBe(canManageMailBilling);
+  expect(container.textContent).not.toContain("Change plan");
+  expect(container.textContent).not.toContain("Review payment");
+  expect(h.checkout).not.toHaveBeenCalled();
 });
 
 it.each(["more domains", "at maximum", "ownership conflict"])("handles a paid sender registration with %s", async scenario => {
@@ -2341,6 +2398,47 @@ it.each(["mailboxes", "sending", "dedicated"] as const)("shows the catalog rate 
   await act(async () => root.render(<I18nProvider><EmailPlans requestedProduct={product} /></I18nProvider>));
   const card = buttonNamed("Choose Team").closest("article")!;
   expect(card.textContent).toContain("240 recipients/min");
+});
+
+it("keeps the loading announcement accessible and replaces the plan skeleton with live offers", async () => {
+  h.summary.mockResolvedValue({ plan: null, service: null });
+  const renderPlans = () => act(async () => root.render(<I18nProvider><EmailPlans /></I18nProvider>));
+  await renderPlans();
+  const status = () => container.querySelector('#email-plans [role="status"][aria-busy="true"]');
+  expect(status()?.getAttribute("aria-label")).toBe("Loading email plans…");
+  expect(container.textContent).not.toContain("Loading email plans");
+  expect(container.querySelector("#email-plans button")).toBeNull();
+  mockMailPlans();
+  await renderPlans();
+  expect(status()).toBeNull();
+  expect(buttonNamed("Choose Team")).toBeDefined();
+  expect(h.checkout).not.toHaveBeenCalled();
+});
+
+it("puts one Mail switch beside the billing tabs and updates the cards in place", async () => {
+  mockMailPlans();
+  await act(async () => root.render(
+    <I18nProvider>
+      <CloudPurchaseProvider tabs="header" management product="email" navigateProduct={h.navigate}>
+        <BillingHeader />
+        <CloudPurchaseTabs />
+        <EmailPlans requestedProduct="dedicated" />
+      </CloudPurchaseProvider>
+    </I18nProvider>,
+  ));
+  const bar = container.querySelector('[role="tablist"]')!.closest("fieldset")!;
+  const options = [...bar.querySelectorAll<HTMLButtonElement>('[role="group"] button')];
+  expect(options.map(button => button.value)).toEqual(["mailboxes", "sending", "dedicated"]);
+  expect(container.querySelector("#email-plans button[value=dedicated]")).toBeNull();
+  expect(options[2]!.getAttribute("aria-pressed")).toBe("true");
+  const price = () => container.querySelector("article [data-plan-price]")?.textContent;
+  expect(price()).toBe("$29");
+  await act(async () => options[1]!.click());
+  expect(options[1]!.getAttribute("aria-pressed")).toBe("true");
+  expect(price()).toBe("$5");
+  await act(async () => options[0]!.click());
+  expect(price()).toBe("$9");
+  expect(h.checkout).not.toHaveBeenCalled();
 });
 
 it("closes hosted plan purchases while keeping the Email API purchase available", async () => {

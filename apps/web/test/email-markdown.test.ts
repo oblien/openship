@@ -58,9 +58,11 @@ describe("email markdown", () => {
     expect(text).toContain("10 extra sends per MB of attachments");
     expect(text).toContain("Sends/month");
     expect(text).toContain("2,000 ($1)");
-    expect(text).toContain("| Scale | $119 | 50 | 50 GB | 100,000 | 360 |");
+    // Ignore legacy Compute allowances even when an older API returns them.
+    expect(text).not.toMatch(/Mail included with paid Cloud compute|\$119|100,000/);
     expect(text).toContain("mail_prepare_send");
     expect(text).toContain("/docs/guides/email-webmail/switch-from-resend.md");
+    expect(text).toContain("enables newsletters automatically");
     expect(text).toContain("not related to Openship (openship.org)");
   });
 

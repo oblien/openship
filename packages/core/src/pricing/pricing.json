@@ -7,6 +7,14 @@
     "monthsFree": 2
   },
   "oblien": {
+    "freeStaticHosting": {
+      "maxFiles": 1000,
+      "maxBytes": 25000000,
+      "maxArchiveBytes": 27097152,
+      "monthlyDeployments": 100,
+      "maxPendingUploads": 2,
+      "monthlyUploadBytes": 1000000000
+    },
     "buildResources": {
       "cpuCores": 1,
       "memoryMb": 2048,
@@ -17,6 +25,12 @@
   "mail": {
     "version": 1,
     "popularTier": "business",
+    "legacyCompute": {
+      "hobby": { "domains": 1, "mailboxes": 3, "storageMB": 3072, "recipients": 3000, "dailyRecipients": 500, "recipientsPerMinute": 60 },
+      "starter": { "domains": 1, "mailboxes": 10, "storageMB": 10240, "recipients": 10000, "dailyRecipients": 1500, "recipientsPerMinute": 120 },
+      "pro": { "domains": 1, "mailboxes": 25, "storageMB": 25600, "recipients": 50000, "dailyRecipients": 5000, "recipientsPerMinute": 240 },
+      "team": { "domains": 1, "mailboxes": 50, "storageMB": 51200, "recipients": 100000, "dailyRecipients": 10000, "recipientsPerMinute": 360 }
+    },
     "plans": {
       "included": { "checkoutAvailable": false, "monthlyCents": 0, "domains": 1, "mailboxes": 1, "storageMB": 1024, "recipients": 500, "dailyRecipients": 500, "recipientsPerMinute": 60 },
       "solo": { "checkoutAvailable": true, "monthlyCents": 300, "domains": 10, "mailboxes": 1, "storageMB": 5120, "recipients": 5000, "dailyRecipients": 1000, "recipientsPerMinute": 120 },
@@ -89,7 +103,7 @@
         ],
         "services": false,
         "runningServices": 0,
-        "maxProjects": 0,
+        "maxProjects": 1,
         "maxResourceTier": "low",
         "computeMinutesPerMonth": 0,
         "buildMinutesPerMonth": 0,
@@ -101,7 +115,6 @@
       "features": [
         "staticOnly",
         "buildMinutes",
-        "projects",
         "freeSubdomains",
         "communitySupport"
       ],
@@ -124,7 +137,6 @@
     },
     {
       "id": "hobby",
-      "includedMail": { "domains": 1, "mailboxes": 3, "storageMB": 3072, "recipients": 3000, "dailyRecipients": 500, "recipientsPerMinute": 60 },
       "price": {
         "monthly": 1200,
         "annual": 12000
@@ -190,7 +202,6 @@
     },
     {
       "id": "starter",
-      "includedMail": { "domains": 1, "mailboxes": 10, "storageMB": 10240, "recipients": 10000, "dailyRecipients": 1500, "recipientsPerMinute": 120 },
       "price": {
         "monthly": 2400,
         "annual": 24000
@@ -254,7 +265,6 @@
     },
     {
       "id": "pro",
-      "includedMail": { "domains": 1, "mailboxes": 25, "storageMB": 25600, "recipients": 50000, "dailyRecipients": 5000, "recipientsPerMinute": 240 },
       "price": {
         "monthly": 4700,
         "annual": 46800
@@ -318,7 +328,6 @@
     },
     {
       "id": "team",
-      "includedMail": { "domains": 1, "mailboxes": 50, "storageMB": 51200, "recipients": 100000, "dailyRecipients": 10000, "recipientsPerMinute": 360 },
       "price": {
         "monthly": 11900,
         "annual": 118800
@@ -514,11 +523,12 @@
   "management": {
     "version": 2,
     "monthlyCents": 500,
-    "includedServers": 2,
+    "includedServers": 3,
+    "priorityIncludedServers": 5,
     "extraServerMonthlyCents": 300,
     "maxServers": 100,
-    "includedWithCloud": true,
+    "includedWithCloud": false,
     "dedicatedContact": "sales@openship.io",
-    "priorityMonthlyCents": 2000
+    "priorityMonthlyCents": 1000
   }
 }

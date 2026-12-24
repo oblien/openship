@@ -68,14 +68,64 @@
 /* The stand-alone Mail page already provides the dark background and gutters. */
 #mail-pricing { max-width: 1440px; padding-inline: clamp(0px, 3vw - 16px, 32px); }
 .mail-page .pp-mail-panel {
-  background: transparent;
-  padding: 0;
+  color-scheme: dark;
+  --th-text-heading: #fafaf7;
+  --th-text-title: #eeefea;
+  --th-text-strong: #dcddd7;
+  --th-text-body: #b8bab4;
+  --th-clr-plum: #d4dda8;
+  --th-btn-bg: #eeefea;
+  --th-btn-text: #171819;
+  --th-btn-bg-hover: #fff;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: clamp(24px, 2.5vw, 40px);
+  color: var(--th-text-title);
+}
+.pp-mail-heading {
+  display: grid;
+  align-items: center;
+  grid-template-columns: minmax(0, 1fr) min(56%, 42rem);
+  gap: 28px;
+}
+.pp-mail-heading .pp-offering-title {
+  display: flex;
+  align-items: center;
+  gap: clamp(12px, 1.8vw, 28px);
+}
+.pp-mail-mark {
+  flex: none;
+  width: clamp(44px, 6vw, 80px);
+  height: auto;
+  --illustration-accent: #cbdfa4;
+}
+.pp-mail-heading .pp-mail-tabs { border-bottom: 1px solid rgb(255 255 255 / 24%); }
+.pp-mail-heading .pp-mail-tabs label {
+  flex: 1 1 0;
+  min-height: 44px;
+  margin-bottom: -1px;
+  padding-inline: 4px;
+  border-radius: 0;
+  border-bottom: 2px solid transparent;
+  color: #d8d6dc;
+  font-size: .9375rem;
+}
+.pp-mail-heading .pp-mail-tabs label:hover { color: white; }
+.pp-mail-heading .pp-mail-tabs label:has(:checked) { color: white; border-bottom-color: currentColor; }
+.pp-mail-heading .pp-mail-description { margin-top: 8px; font-size: .875rem; line-height: 1.5; color: #c2c1c5; }
+@media (max-width: 1024px) {
+  .pp-mail-heading { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 639px) {
+  .pp-mail-heading { gap: 24px; }
+  .pp-mail-heading .pp-mail-tabs label { font-size: .8125rem; }
 }
 .mail-page .pp-mail-panel .pp-plans { gap: 0 clamp(16px, 1.5vw, 24px); }
 .mail-page .pp-mail-panel .pp-plan {
+  margin: 0;
   background: #1a1a1b;
   border-radius: 24px;
+  --th-text-body: #bfc1bc;
   --pp-cta-bg: #2c2d2e;
   --pp-cta-hover: #38393a;
 }
@@ -84,6 +134,7 @@
   --pp-cta-bg: #cce699;
   --pp-cta-hover: #d9f0ae;
 }
+.mail-page .pp-plan-cta { color: #fff; }
 .mail-page .pp-plan--highlight .pp-plan-cta { color: #171a13; }
 .mail-page .pp-plan--highlight .pp-plan-ribbon { background: #38402c; color: #d5eda9; }
 .mail-page .pp-plan-support { padding-top: 20px; border-top: 1px solid #ffffff14; }

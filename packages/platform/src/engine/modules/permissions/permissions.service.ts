@@ -23,7 +23,8 @@ import { gitGrantProvider, gitGrantTarget } from "../git/provider";
  */
 
 import { repos, type Permission, type ResourceType } from "@repo/db";
-import { AppError, generateId } from "@repo/core";
+import { AppError, generateId, isGrantRestricted } from "@repo/core";
+import { isOrganizationAdmin } from "../../lib/organization-authorization";
 import type { ExecutionContext } from "../../../context";
 import { buildBackgroundContext } from "../../lib/background-context";
 import { audit, operationAuditContext } from "../../lib/audit-emitter";
@@ -260,10 +261,7 @@ export async function listResources(ctx: ExecutionContext, input: { type: string
     // benefit of other catalog types), so we enforce admin/owner HERE.
     // Without this a member could enumerate every org repo, bypassing the
     // per-member visibility filter that the github controller applies.
-    const requester = await repos.member
-      .find(organizationId, ctx.userId)
-      .catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/permissions/permissions.service"); return null; });
-    if (!requester || (requester.role !== "owner" && requester.role !== "admin")) {
+    if (!await isOrganizationAdmin(ctx)) {
       throw responseError({ error: "Forbidden" }, 403);
     }
     // Fetched as the org OWNER (the cloud-identity holder) so the full org
@@ -705,7 +703,7 @@ export async function normalizeGrants(ctx: ExecutionContext, input: readonly Per
 }
 
 async function permittedRows<T extends { id: string }>(ctx: ExecutionContext, resourceType: ResourceType, rows: T[]): Promise<T[]> {
-  if (ctx.role !== "restricted" && !ctx.tokenScope) return rows;
+  if (!isGrantRestricted(ctx)) return rows;
   const visible = await Promise.all(rows.map(row => checkPermissionOnResource(ctx, { resourceType, resourceId: row.id, action: "read" })));
   return rows.filter((_row, index) => visible[index]);
 }

@@ -1,29 +1,27 @@
 import { ComposerSender } from "@/components/create/composer-sender";
 import {
   ComposerActions,
-  ComposerBody,
   ComposerFields,
   ComposerFrame,
   ComposerSubject,
   ComposerWindow,
-  FormattingButton,
 } from "@/components/create/composer-layout";
-import { Toolbar } from "@/components/create/toolbar";
 import { MailIcon } from "@/components/icons/mail-icons";
-import { Dialog, DialogContent, DialogTitle, DialogClose } from "@/components/ui/dialog";
-import useComposeEditor from "@/hooks/use-compose-editor";
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { useActiveConnection } from "@/hooks/use-connections";
 import { useRef, useState } from "react";
-import { useEditorState } from "@tiptap/react";
+import { ComposerPreview } from "@/components/create/composer-preview";
+import { useComposerContent } from "@/components/create/composer-content";
 import { useBeforeUnload, useBlocker } from "react-router";
 import { AudienceDialog } from "./audience";
 import { useMutation } from "@tanstack/react-query";
-import { Eye, FolderPlus, Link2, Monitor, Smartphone, UserPlus, X } from "lucide-react";
+import { Eye, FolderPlus, MousePointerClick, UserPlus, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useTRPC } from "@/providers/query-provider";
 import {
   renderNewsletter,
   messageHtml,
+  newsletterImageUsage,
   newsletterButtonUrl,
   type NewsletterContent,
 } from "../../../server/src/lib/newsletter-content";
@@ -41,13 +39,12 @@ import {
 export function Preview({
   content,
   list,
-  dialog,
+  onClose,
 }: {
   content: NewsletterContent;
   list: string;
-  dialog?: boolean;
+  onClose?: () => void;
 }) {
-  const [mobile, setMobile] = useState(false);
   const { html } = renderNewsletter(
     {
       ...content,
@@ -57,61 +54,7 @@ export function Preview({
     list,
     "#",
   );
-  return (
-    <section
-      aria-label="Email preview"
-      className={
-        "flex min-w-0 flex-col rounded-2xl p-3 sm:p-5 " + (dialog ? "" : "bg-foreground/[0.04]")
-      }
-    >
-      <div className="mb-4 flex items-center justify-between gap-3">
-        {dialog ? (
-          <DialogTitle className="mr-auto text-sm font-medium">Email preview</DialogTitle>
-        ) : (
-          <span className="text-[13px] font-medium text-muted-foreground">Email preview</span>
-        )}
-        <div className="flex gap-1 rounded-lg bg-foreground/5 p-1">
-          {[false, true].map((small) => {
-            const Icon = small ? Smartphone : Monitor;
-            return (
-              <button
-                key={String(small)}
-                type="button"
-                aria-label={small ? "Mobile preview" : "Desktop preview"}
-                aria-pressed={small === mobile}
-                onClick={() => setMobile(small)}
-                className="rounded-md px-2.5 py-1.5 text-muted-foreground aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-sm"
-              >
-                <Icon className="size-4" />
-              </button>
-            );
-          })}
-        </div>
-        {dialog && (
-          <DialogClose asChild>
-            <Button size="icon" variant="ghost" aria-label="Close preview">
-              <X />
-            </Button>
-          </DialogClose>
-        )}
-      </div>
-      <iframe
-        title="Newsletter content"
-        sandbox=""
-        referrerPolicy="no-referrer"
-        srcDoc={html
-          .replace(/href="[^"]+"/g, 'href="#"')
-          .replace(
-            '<html lang="en">',
-            '<html lang="en"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'">',
-          )}
-        style={{ minHeight: "clamp(320px, 64dvh, 640px)" }}
-        className={
-          "mx-auto w-full flex-1 rounded-xl bg-white shadow-sm " + (mobile ? "max-w-[320px]" : "")
-        }
-      />
-    </section>
-  );
+  return <ComposerPreview html={html} onClose={onClose} />;
 }
 
 export function Editor({
@@ -136,37 +79,32 @@ export function Editor({
   const list = data.lists.find((l) => l.id === listId);
   const [subject, setSubject] = useState(draft?.subject ?? "");
   const [link, setLink] = useState(draft?.button);
-  const [formatting, setFormatting] = useState(false);
   const [preview, setPreview] = useState(false);
   const [dialog, setDialog] = useState<"new" | "add">();
+  const [hideHeading, setHideHeading] = useState(draft?.hideHeading ?? false);
   const [original] = useState(() => ({
     subject,
     listId,
     link,
+    hideHeading,
     markup: draft ? messageHtml(draft) : undefined,
   }));
-  const editor = useComposeEditor({
+  const content = useComposerContent({
     initialValue: original.markup,
+    externalPreview: true,
     placeholder: "Write your newsletter…",
     ariaLabel: "Newsletter message",
-    formattingOnly: true,
+    className: "min-h-[clamp(140px,33dvh,300px)] newsletter-message",
   });
-  const [initialDoc] = useState(editor.state.doc);
-  // Serialize HTML only for preview and save, never on every keystroke.
-  const { changed, empty, tooLong } = useEditorState({
-    editor,
-    selector: ({ editor }) => {
-      const doc = editor.state.doc;
-      const text = doc.textContent;
-      return { changed: !doc.eq(initialDoc), empty: !text.trim(), tooLong: text.length > 25_000 };
-    },
-  });
-
+  const { error: imageLimit, extra } = newsletterImageUsage(content.images);
+  const empty = !content.text.trim();
+  const tooLong = content.text.length > 25_000;
   const saving = save.isPending || save.isSuccess;
   const dirty =
     !saving &&
     (original.subject !== subject ||
-      changed ||
+      content.changed ||
+      original.hideHeading !== hideHeading ||
       original.listId !== listId ||
       original.link?.url !== link?.url ||
       original.link?.label !== link?.label);
@@ -177,7 +115,14 @@ export function Editor({
   useBlocker(() => !discard());
   const linkOk = !link || newsletterButtonUrl(link.url);
   const valid =
-    !!list && !!subject.trim() && !empty && !tooLong && linkOk && (!link || !!link.label.trim());
+    !!list &&
+    !!subject.trim() &&
+    !empty &&
+    !tooLong &&
+    !content.error &&
+    !imageLimit &&
+    linkOk &&
+    (!link || !!link.label.trim());
   const title = draft ? "Edit draft" : "New campaign";
 
   function persist(review: boolean) {
@@ -187,8 +132,9 @@ export function Editor({
         mailboxId: data.mailboxId,
         listId: list.id,
         subject,
-        body: { html: editor.getHTML() },
+        body: { html: content.getHtml() },
         button: link,
+        hideHeading,
         existing: draft && { id: draft.id, revision: draft.revision },
       },
       {
@@ -223,7 +169,7 @@ export function Editor({
                 size="xs"
                 variant="ghost"
                 className="ml-auto"
-                disabled={!list}
+                disabled={!list || !!content.error}
                 onClick={() => setPreview(true)}
               >
                 <Eye />
@@ -276,10 +222,7 @@ export function Editor({
                 value={subject}
                 onChange={(e) => setSubject(e.target.value)}
               />
-              <ComposerBody
-                editor={editor}
-                className="min-h-[clamp(140px,33dvh,300px)] newsletter-message"
-              />
+              {content.body}
               {link && (
                 <div className="flex shrink-0 items-start gap-2 border-t px-3 py-2.5">
                   <div className="flex min-w-0 flex-1 flex-col gap-2 sm:flex-row">
@@ -320,6 +263,7 @@ export function Editor({
               )}
               {link?.url && !linkOk && <Notice>Use an HTTPS link without credentials.</Notice>}
               {tooLong && <Notice>Keep your message under 25,000 characters.</Notice>}
+              {imageLimit && <Notice>{imageLimit}</Notice>}
               {data.issue && <Notice>{data.issue}</Notice>}
               {save.error && (
                 <Notice>
@@ -331,8 +275,21 @@ export function Editor({
               <p className="flex items-center gap-1.5 py-2 text-xs text-muted-foreground">
                 <MailIcon name="shield-check" />
                 Each subscriber gets a private unsubscribe link.
+                {!imageLimit && extra > 0 && (
+                  <span role="status">
+                    Uploaded images use {extra} extra {extra === 1 ? "send" : "sends"} per
+                    subscriber.
+                  </span>
+                )}
               </p>
-              {formatting && <Toolbar editor={editor} />}
+              <label className="flex items-center gap-2 pb-2 text-xs text-muted-foreground">
+                <input
+                  type="checkbox"
+                  checked={!hideHeading}
+                  onChange={(e) => setHideHeading(!e.target.checked)}
+                />
+                Show the group name and subject above the message
+              </label>
             </div>
             <ComposerActions className="flex-wrap items-center justify-start gap-2">
               <Button
@@ -347,7 +304,7 @@ export function Editor({
                   </span>
                 ) : null}
               </Button>
-              <FormattingButton open={formatting} toggle={() => setFormatting(!formatting)} />
+              {content.formattingButton}
               {!link && (
                 <Button
                   aria-label="Add a button"
@@ -356,7 +313,7 @@ export function Editor({
                   variant="outline"
                   onClick={() => setLink({ label: "", url: "" })}
                 >
-                  <Link2 />
+                  <MousePointerClick />
                   <span className="hidden sm:inline">Add a button</span>
                 </Button>
               )}
@@ -385,26 +342,19 @@ export function Editor({
             }}
           />
         )}
-        <Dialog open={preview} onOpenChange={setPreview}>
-          <DialogContent
-            aria-describedby={undefined}
-            showOverlay
-            className="max-h-[92dvh] w-[calc(100vw-2rem)] max-w-2xl overflow-y-auto rounded-2xl p-0"
-          >
-            {preview && list && (
-              <Preview
-                dialog
-                content={{
-                  subject,
-                  body: "",
-                  formatted: empty ? undefined : editor.getHTML(),
-                  button: link,
-                }}
-                list={list.name}
-              />
-            )}
-          </DialogContent>
-        </Dialog>
+        {preview && list && (
+          <Preview
+            onClose={() => setPreview(false)}
+            content={{
+              subject,
+              body: "",
+              formatted: empty ? undefined : content.getHtml(),
+              button: link,
+              hideHeading,
+            }}
+            list={list.name}
+          />
+        )}
       </DialogContent>
     </Dialog>
   );
