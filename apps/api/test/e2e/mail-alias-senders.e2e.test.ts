@@ -414,6 +414,26 @@ CONFIG`);
     await run("postconf", "-P", "smtp/inet/smtpd_recipient_restrictions=reject_unauth_destination");
     for (const name of ["submission", "465"])
       await run("postconf", "-M", name + "/inet=" + name + " inet n - n - - smtpd");
+    // Simulate a persisted server. Its explicit transport takes precedence, and
+    // inline policies must survive both an upgrade and subsequent boots.
+    const privacy = "/opt/openship-mail/postfix-submission-privacy.sh";
+    await put(privacy, await readFile(join(root, "apps/email/docker/postfix-submission-privacy.sh"), "utf8"));
+    await run("postconf", "-e", "header_checks=pcre:{ { /^X-Existing:/ IGNORE } }");
+    await run("postconf", "-P", "465/inet/cleanup_service_name=custom-cleanup");
+    await run("bash", privacy);
+    expect((await run("postconf", "-Ph", "submission/inet/cleanup_service_name")).trim()).toBe("openship-submission-cleanup");
+
+    // A policy added after the first boot must take effect on the next one.
+    await run("postconf", "-P", "cleanup/unix/header_checks=pcre:/etc/postfix/custom");
+    await run("bash", privacy);
+    expect(await run("postconf", "-Ph", "submission/inet/cleanup_service_name")).toBe("");
+    expect((await run("postconf", "-Ph", "465/inet/cleanup_service_name")).trim()).toBe("custom-cleanup");
+    await run("postconf", "-PX", "cleanup/unix/header_checks", "465/inet/cleanup_service_name");
+    await run("bash", privacy);
+    const services = await run("postconf", "-M");
+    await run("bash", privacy);
+    expect(await run("postconf", "-M")).toBe(services);
+
     const map = "/etc/postfix/shared-senders";
     const firstKey = sharedRelayMap("", { domain: "example.test", namespace: "tenant-one", key: "key-one" });
     await put(map, sharedRelayMap(firstKey, { domain: "other.test", namespace: "tenant-two", key: "key-two" }));
@@ -422,7 +442,7 @@ CONFIG`);
 import smtplib
 with smtplib.SMTP('127.0.0.1', 25, timeout=10) as smtp:
     for address in ['${first}', '${second}']:
-        smtp.sendmail('source@outside.test', address, 'Subject: '+address+'\\r\\n\\r\\nprivate')
+        smtp.sendmail('source@outside.test', address, 'User-Agent: inbound\\r\\nSubject: '+address+'\\r\\n\\r\\nprivate')
 `);
     await vi.waitFor(async () => {
       for (const domain of ["example.test", "other.test"]) {
@@ -437,7 +457,9 @@ for user, password in [('${first}', '${password}'), ('${second}', 'isolated-seco
         client.login(user, password)
         assert b'ACL' not in client.capability()[1][0].split()
         assert client.select('INBOX')[1] == [b'1']
-        assert ('Subject: '+user).encode() in client.fetch('1', '(BODY.PEEK[HEADER.FIELDS (SUBJECT)])')[1][0][1]
+        headers = client.fetch('1', '(BODY.PEEK[HEADER.FIELDS (SUBJECT USER-AGENT)])')[1][0][1]
+        assert ('Subject: '+user).encode() in headers
+        assert b'User-Agent: inbound' in headers
         assert all(b'Shared/' not in row for row in client.list()[1])
         other = '${second}' if user == '${first}' else '${first}'
         assert client.select('Shared/'+other+'/INBOX')[0] == 'NO'
@@ -453,8 +475,10 @@ for user, password in [('${first}', '${password}'), ('${second}', 'isolated-seco
     await run("postfix", "reload");
     await run("python3", "-c", `
 import smtplib
+from email.message import EmailMessage
 for user, password, other in [('${first}', '${password}', '${second}'), ('${second}', 'isolated-second', '${first}')]:
-    with smtplib.SMTP('127.0.0.1', 587, timeout=10) as smtp:
+    port = 587 if user == '${first}' else 465
+    with smtplib.SMTP('127.0.0.1', port, timeout=10) as smtp:
         smtp.login(user, password)
         try:
             smtp.sendmail(other, 'sink@external.test', 'Subject: foreign\\r\\n\\r\\n')
@@ -462,12 +486,19 @@ for user, password, other in [('${first}', '${password}', '${second}'), ('${seco
         except (smtplib.SMTPSenderRefused, smtplib.SMTPRecipientsRefused):
             pass
         recipients = ['sink@external.test'] if user == '${first}' else ['one@external.test', 'two@external.test']
-        smtp.sendmail(user, recipients, 'Subject: private fixture\\r\\n\\r\\n')
+        msg, original = EmailMessage(), EmailMessage()
+        msg['Subject'] = 'private fixture'
+        for header in ['User-Agent', 'X-Mailer', 'X-Android-Message-ID', 'X-Existing']:
+            msg[header] = 'client'
+        original['User-Agent'] = 'original'
+        original.set_content('forwarded text')
+        msg.add_attachment(original)
+        smtp.send_message(msg, user, recipients)
 `);
     await vi.waitFor(async () => {
       const receipts = await docker(["exec", sink, "cat", "/tmp/receipts"], true);
       expect(receipts.trim().split("\n").filter(Boolean).map(line => JSON.parse(line)).sort())
-        .toEqual([["tenant-one", first, 1], ["tenant-two", second, 2]]);
+        .toEqual([["tenant-one", first, 1, [], "original"], ["tenant-two", second, 2, [], "original"]]);
     }, { timeout: 35_000, interval: 500 });
 
     // Migrate both domains to the API. The handler records recipients by the

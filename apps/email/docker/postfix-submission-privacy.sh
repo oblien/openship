@@ -1,20 +1,43 @@
 #!/usr/bin/env bash
-# Strip client-identifying headers from mail submitted on 587/465 (issue #818).
-# Runs on every boot, so an install with a persisted /etc/postfix gets it too.
-#
-# The rules sit on a cleanup service that only the two submission listeners use:
-# in main.cf they would also strip these headers from INBOUND mail. cleanup runs
-# before the amavis content filter, so DKIM signs the scrubbed message.
+# Filter only the submitting client's headers, before the Amavis signing hop.
+# An existing mail volume may have its own routing and content policy.
 set -euo pipefail
-checks=/etc/postfix/openship_submission_header_checks
-cat > "$checks" <<'EOF'
-/^(User-Agent|X-Mailer|X-Android-Message-ID):/ IGNORE
-EOF
-# Same flags (chroot included) as the stock cleanup service.
-postconf -M "submission-cleanup/unix=$(postconf -M cleanup/unix | sed 's/^cleanup/submission-cleanup/')"
-# Keep the operator's own header_checks. A master.cf -o value cannot hold spaces.
-existing="$(postconf -h header_checks | tr -s ' ,' ',' | sed 's/^,//; s/,$//')"
-postconf -P "submission-cleanup/unix/header_checks=${existing:+$existing,}pcre:$checks"
-postconf -P \
-  'submission/inet/cleanup_service_name=submission-cleanup' \
-  '465/inet/cleanup_service_name=submission-cleanup'
+
+service=openship-submission-cleanup
+default=$(postconf -xh cleanup_service_name)
+listeners=()
+managed=()
+for listener in submission/inet 465/inet; do
+  [[ -n $(postconf -M "$listener" 2>/dev/null) ]] || continue
+  key=$listener/cleanup_service_name
+  current=$(postconf -Pxh "$key" 2>/dev/null)
+  case ${current:-$default} in
+    cleanup) listeners+=("$key=$service") ;;
+    "$service") managed+=("$key") ;;
+    *) echo "Preserving custom cleanup service on $listener" >&2 ;;
+  esac
+done
+(( ${#listeners[@]} || ${#managed[@]} )) || exit 0
+
+cleanup=$(postconf -M cleanup/unix)
+# An operator can change the inherited policy after an earlier boot. Remove
+# only the overrides we own so those listeners pick up the new policy too.
+if [[ $default != cleanup || $cleanup == *header_checks=* ]]; then
+  echo "Preserving custom Postfix cleanup policy" >&2
+  if (( ${#managed[@]} )); then postconf -PX "${managed[@]}"; fi
+  exit 0
+fi
+[[ $cleanup == 'cleanup '* ]] || exit 1
+
+# Postfix defaults both MIME and attached-message checks to $header_checks.
+# Resolve the original values before overriding it. Long-form master.cf options
+# preserve whitespace inside inline maps, including the operator's PCRE rules.
+headers=$(postconf -xh header_checks)
+mime=$(postconf -xh mime_header_checks)
+nested=$(postconf -xh nested_header_checks)
+privacy='pcre:{ { /^(User-Agent|X-Mailer|X-Android-Message-ID):/ IGNORE } }'
+postconf -M "$service/unix=$service${cleanup#cleanup} \
+  -o { header_checks = ${headers:+$headers, }$privacy } \
+  -o { mime_header_checks = $mime } \
+  -o { nested_header_checks = $nested }"
+if (( ${#listeners[@]} )); then postconf -P "${listeners[@]}"; fi

@@ -16,7 +16,9 @@ import { verifyMailDomainOwnership } from "../mail/domain-proof";
 import { mailEntitlementLimits } from "@repo/platform/engine/modules/managed-mail/billing";
 import { AppError } from "@repo/core";
 import {
+  ManagedMailCreateDomainInput,
   managedMailboxCapacity,
+  parseInput,
   type MailDomainDnsSchema,
 } from "@repo/contracts";
 import { createProvisionLock } from "@repo/platform/engine/lib/provision-lock";
@@ -165,10 +167,9 @@ export async function managedAccount(
         const owned = currentDomains.find(item => item.domain === domain);
         if (!owned && currentDomains.length >= plan.domains)
           throw new AppError("Your plan’s domain allowance is full.", 409, "MAIL_INBOX_DOMAIN_LIMIT");
-        const { senderId, ...settings } = body ?? {};
+        const { senderId, ...settings } = parseInput(ManagedMailCreateDomainInput, body);
         const input = { ...settings, domain, createPostmaster: false };
         if (senderId !== undefined) {
-          if (typeof senderId !== "string") throw new AppError("Invalid sender domain.", 400);
           await permission.assert(ctx, { resourceType: "billing", resourceId: "*", action: "admin" });
           await verifySenderOwnership(await sendingOwner(ctx.organizationId, serverId), senderId, domain);
           if (owned) return { domain: owned };

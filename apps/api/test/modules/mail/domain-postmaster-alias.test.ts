@@ -1,88 +1,91 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import "./_setup-env";
 import { Hono } from "hono";
+import { beforeEach, expect, it, vi } from "vitest";
+import { seedOwner, seedServer } from "../jobs/_harness";
+import { seedScopedToken } from "../audit/_harness";
+import { handleApiError } from "../../../src/middleware/error-handler";
+import { mailAccountRoutes } from "../../../src/modules/mail/accounts.routes";
+import { runVmailSql, vmail } from "./_vmail";
 
-/** Issue #818: postmaster@ can be a forwarding alias instead of its own mailbox. */
-const h = vi.hoisted(() => ({ createDomain: vi.fn(), createAlias: vi.fn() }));
-vi.mock("../../../src/lib/permission", () => ({
-  permission: { assert: async () => undefined },
-  checkPermissionOnResource: async () => true,
+const { createMailbox, recordDomainDns, provisionDomainDkim } = vi.hoisted(() => ({
+  createMailbox: vi.fn(), recordDomainDns: vi.fn(), provisionDomainDkim: vi.fn(),
 }));
-vi.mock("../../../src/lib/request-context", () => ({
-  getRequestContext: () => ({ organizationId: "org-mail", userId: "mail-admin" }),
+vi.mock("@repo/platform/engine/modules/mail/mail-engine", async original => ({
+  ...(await original<object>()),
+  runMailSql: (_server: string, sql: string) => runVmailSql(sql),
 }));
-vi.mock("../../../src/lib/controller-helpers", () => ({
-  assertNotCloud: () => undefined,
-  isServerInOrg: async () => true,
-  param: (c: any, name: string) => c.req.param(name),
+vi.mock("@repo/platform/engine/lib/ssh-manager", () => ({
+  sshManager: { withExecutor: (_server: string, run: (exec: object) => unknown) => run({}) },
 }));
-vi.mock("@repo/platform/engine/modules/mail/admin/domains.service", async (actual) => ({
-  ...(await actual<object>()),
-  createDomain: h.createDomain,
+vi.mock("@repo/platform/engine/modules/mail/mail-state", async original => ({
+  ...(await original<object>()), readState: async () => ({ domain: "host.test" }),
 }));
-vi.mock("../../../src/modules/mail/admin/aliases.service", async (actual) => ({
-  ...(await actual<object>()),
-  createAlias: h.createAlias,
+vi.mock("@repo/platform/engine/modules/mail/mail.service", async original => ({
+  ...(await original<object>()), provisionDomainDkim,
 }));
-import { createDomainHandler } from "../../../src/modules/mail/admin/admin.controller";
+vi.mock("@repo/platform/engine/modules/mail/admin/domain-dns.service", async original => ({
+  ...(await original<object>()), recordDomainDns,
+}));
+vi.mock("@repo/platform/engine/modules/mail/admin/mailboxes.service", async original => ({
+  ...(await original<object>()), createMailbox,
+}));
 
-const app = new Hono().post("/:serverId/domains", createDomainHandler);
-const add = (body: unknown) =>
-  app.request("/srv-mail/domains", {
+const app = new Hono().onError(handleApiError).route("/api/mail", mailAccountRoutes);
+async function add(body: object) {
+  const owner = await seedOwner({ instanceAdmin: true });
+  const server = await seedServer(owner.orgId);
+  const token = await seedScopedToken(owner, [{ resourceType: "mail_server", resourceId: server, permissions: ["write"] }]);
+  return app.request(`/api/mail/admin/${server}/domains`, {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { ...token.auth, "content-type": "application/json" },
     body: JSON.stringify(body),
   });
+}
+beforeEach(() => { vi.clearAllMocks(); });
 
-beforeEach(() => {
-  vi.clearAllMocks();
-  h.createDomain.mockImplementation(async (_server, input) => ({ row: { domain: input.domain } }));
-  h.createAlias.mockResolvedValue({});
+it("creates a mailbox and records its password by default", async () => {
+  expect((await add({ domain: "default.test" })).status).toBe(201);
+  expect(createMailbox).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+    localPart: "postmaster", domain: "default.test",
+  }), undefined);
+  const { password } = createMailbox.mock.calls[0]![1];
+  expect(password).toBeTruthy();
+  expect(recordDomainDns).toHaveBeenCalledWith(expect.anything(), "default.test", expect.anything(), password);
 });
 
-describe("postmaster alias on domain create", () => {
-  it("keeps managed tenant postmaster creation separate from self-hosted forwarding", async () => {
-    const tenant = `openship-mail-${"a".repeat(32)}`;
-    const worker = new Hono().post("/:serverId/:mailTenant/domains", createDomainHandler);
-    const res = await worker.request(`/srv-mail/${tenant}/domains`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ domain: "acme.test", postmasterAlias: "admin@example.com" }),
-    });
-    expect(res.status).toBe(201);
-    expect(h.createDomain).toHaveBeenCalledWith("srv-mail", expect.objectContaining({ createPostmaster: true }), tenant);
-    expect(h.createAlias).not.toHaveBeenCalled();
-  });
+it("creates a forwarding address with the domain, without provisioning a mailbox", async () => {
+  const res = await add({ domain: "Example.Test", postmasterAlias: " Admin@Other.test " });
+  expect(res.status).toBe(201);
+  expect(await res.json()).toMatchObject({ domain: { domain: "example.test", aliases: 1, mailboxes: 0 } });
+  expect((await vmail.query("SELECT address, forwarding, dest_domain, is_alias FROM forwardings WHERE domain='example.test'")).rows).toEqual([
+    { address: "postmaster@example.test", forwarding: "admin@other.test", dest_domain: "other.test", is_alias: 1 },
+  ]);
+  expect(createMailbox).not.toHaveBeenCalled();
+  expect(recordDomainDns).toHaveBeenCalledWith(expect.anything(), "example.test", expect.anything(), undefined);
+});
 
-  it("creates the postmaster mailbox by default", async () => {
-    expect((await add({ domain: "acme.test" })).status).toBe(201);
-    expect(h.createDomain.mock.calls[0][1].createPostmaster).toBe(true);
-    expect(h.createAlias).not.toHaveBeenCalled();
-  });
+it("respects disabled postmaster provisioning on a private engine", async () => {
+  const res = await add({ domain: "managed.test", createPostmaster: false, postmasterAlias: "admin@other.test" });
+  expect(res.status).toBe(201);
+  expect(createMailbox).not.toHaveBeenCalled();
+  expect((await vmail.query("SELECT address FROM forwardings WHERE domain='managed.test'")).rows).toEqual([]);
+});
 
-  it("forwards postmaster@ and skips the mailbox when an alias target is given", async () => {
-    const res = await add({ domain: "acme.test", postmasterAlias: " Admin@Example.com " });
-    expect(res.status).toBe(201);
-    expect(h.createDomain.mock.calls[0][1].createPostmaster).toBe(false);
-    expect(h.createAlias).toHaveBeenCalledWith("srv-mail", {
-      domain: "acme.test",
-      localPart: "postmaster",
-      isCatchAll: false,
-      destination: "admin@example.com",
-    });
-  });
+it.each(["invalid", "admin@bad..test", " Postmaster@BAD.test "])("rejects %s before provisioning", async postmasterAlias => {
+  expect((await add({ domain: "Bad.Test", postmasterAlias })).status).toBe(400);
+  expect((await vmail.query("SELECT domain FROM domain WHERE domain='bad.test'")).rows).toEqual([]);
+  expect(provisionDomainDkim).not.toHaveBeenCalled();
+});
 
-  it.each(["not-an-email", "postmaster@acme.test"])(
-    "rejects %s before the domain is created",
-    async (postmasterAlias) => {
-      expect((await add({ domain: "Acme.test", postmasterAlias })).status).toBe(400);
-      expect(h.createDomain).not.toHaveBeenCalled();
-    },
-  );
-
-  it("keeps the domain and warns when the alias cannot be created", async () => {
-    h.createAlias.mockRejectedValue(new Error("db down"));
-    const res = await add({ domain: "acme.test", postmasterAlias: "admin@example.com" });
-    expect(res.status).toBe(201);
-    expect((await res.json()).dnsWarning).toContain("postmaster@acme.test could not be forwarded");
-  });
+it("rolls back a new domain if forwarding fails, so the same request can be retried", async () => {
+  const input = { domain: "retry.test", postmasterAlias: "admin@other.test" };
+  await vmail.exec("ALTER TABLE forwardings ADD CONSTRAINT fixture CHECK (domain <> 'retry.test')");
+  try {
+    expect((await add(input)).status).toBe(500);
+    expect((await vmail.query("SELECT domain FROM domain WHERE domain='retry.test'")).rows).toEqual([]);
+    expect(provisionDomainDkim).not.toHaveBeenCalled();
+  } finally {
+    await vmail.exec("ALTER TABLE forwardings DROP CONSTRAINT fixture");
+  }
+  expect((await add(input)).status).toBe(201);
 });

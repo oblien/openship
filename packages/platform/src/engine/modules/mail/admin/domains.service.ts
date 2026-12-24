@@ -11,13 +11,16 @@
  * authoritative `mailbox` / `forwardings` tables.
  */
 
+import type { Static } from "@sinclair/typebox";
+import type { MailRequestSchemas } from "@repo/contracts";
 import { managedInboxMx } from "@repo/contracts/managed-mail";
 import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
 import { validateMailDomain as validateDomain } from "../mail-domain";
 import { sshManager } from "../../../lib/ssh-manager";
 import { readState } from "../mail-state";
 import { provisionDomainDkim, genSecret } from "../mail.service";
-import { execute, queryOne, queryRows, q, qInt } from "./psql-runner";
+import { prepareAlias } from "./aliases.service";
+import { execute, queryOne, queryRows, q, qInt, transaction } from "./psql-runner";
 import { publishedMailHostname, safeErrorMessage } from "@repo/core";
 import {
   buildDomainDnsRecords,
@@ -43,22 +46,9 @@ export interface DomainRow {
   createdAt: string;
 }
 
-export interface CreateDomainInput {
-  createPostmaster?: boolean;
-  domain: string;
-  description?: string;
-  maxMailboxes?: number;
-  maxAliases?: number;
-  defaultQuotaMB?: number;
-}
+export type CreateDomainInput = Omit<Static<typeof MailRequestSchemas.createDomain>, "senderId">;
 
-export interface UpdateDomainInput {
-  description?: string;
-  maxMailboxes?: number;
-  maxAliases?: number;
-  defaultQuotaMB?: number;
-  active?: boolean;
-}
+export type UpdateDomainInput = Static<typeof MailRequestSchemas.updateDomain>;
 
 const SELECT_COLUMNS = `
   domain,
@@ -114,7 +104,11 @@ export async function createDomain(
   namespace?: string,
 ): Promise<{ row: DomainRow; dnsWarning?: string }> {
   validateDomain(input.domain);
-  const domain = input.domain.toLowerCase();
+  const domain = input.domain.trim().toLowerCase();
+  // Hosted accounts provision their addresses separately. Shared tenants also
+  // enforce this locally, even for a request from an older Cloud installation.
+  const provisionPostmaster = namespace === undefined && input.createPostmaster !== false;
+  const forwardTo = provisionPostmaster ? input.postmasterAlias?.trim() : undefined;
 
   // Duplicate check is implicit (PRIMARY KEY) but we surface a friendlier
   // error than psql's `duplicate key value violates unique constraint`.
@@ -136,9 +130,16 @@ export async function createDomain(
         ${qInt(input.defaultQuotaMB ?? 0)},
         1, NOW(), NOW()
       )`;
-  // On shared workers the DNS-verified, permanent reservation is a prerequisite
-  // for this INSERT. PostgreSQL checks it with the customer's own login.
-  await execute(serverId, insert);
+  if (forwardTo) {
+    const alias = await prepareAlias(serverId, {
+      domain, localPart: "postmaster", isCatchAll: false, destination: forwardTo,
+    });
+    // Commit the domain and forwarding together before provisioning DNS or DKIM.
+    await transaction(serverId, [insert, ...alias.statements]);
+  } else {
+    // Shared workers check the verified domain reservation under the tenant login.
+    await execute(serverId, insert);
+  }
 
   // After the SQL insert succeeds, provision DKIM for the new domain
   // (amavis keypair + 50-user config splice + reload), then record the
@@ -146,12 +147,10 @@ export async function createDomain(
   // provider. Postfix already accepts mail for the new domain - these
   // records are about external senders finding the MX target and passing
   // SPF/DKIM/DMARC alignment.
-  //
-  // On shared workers each mailbox is provisioned explicitly against the customer's plan.
   let postmasterPassword: string | undefined;
   let postmasterWarning: string | undefined;
   try {
-    if (namespace === undefined && input.createPostmaster !== false) {
+    if (provisionPostmaster && !forwardTo) {
       postmasterPassword = genSecret(18);
       await createMailbox(serverId, {
         localPart: "postmaster",
@@ -168,8 +167,7 @@ export async function createDomain(
     postmasterPassword = undefined;
     postmasterWarning =
       `Postmaster mailbox auto-creation failed for ${domain} (${message}). ` +
-      `Test-send AS ${domain} will not work until you create or rotate ` +
-      `postmaster@${domain} from the Mailboxes tab.`;
+      `Create postmaster@${domain} from the Mailboxes tab to receive replies.`;
   }
 
   let dnsWarning: string | undefined;
@@ -212,10 +210,6 @@ export async function createDomain(
 
   const row = await getDomain(serverId, domain, namespace);
   if (!row) throw new Error(`createDomain: row not found after INSERT for ${domain}`);
-  // Merge the postmaster-creation warning into the dnsWarning so the
-  // operator sees both classes of issue at the same surface (the toast /
-  // banner that follows domain add) rather than discovering the auth
-  // problem later via a 535 at welcome-send time.
   const finalWarning = [dnsWarning, postmasterWarning].filter(Boolean).join(" ");
   return { row, dnsWarning: finalWarning || undefined };
 }
