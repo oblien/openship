@@ -1,4 +1,5 @@
 import { isIPv4 } from "node:net";
+import { shellQuote } from "@repo/core";
 import type { ExecOnly } from "../types";
 import { ACME_HTTP01_PORT, EDGE_HOST_PATHS, OPENRESTY_DEFAULT_PATHS, OPENRESTY_MGMT_PORT } from "./openresty-lua";
 import { edgeIpv6Include } from "./edge-ipv6";
@@ -24,12 +25,14 @@ export function parseEdgeListeners(raw: string): EdgeListeners {
   return { http: endpoints[0]!, https: endpoints[1]! };
 }
 
-export async function readEdgeListeners(executor: ExecOnly, inContainer = false): Promise<EdgeListeners | undefined> {
-  const dir = (inContainer ? OPENRESTY_DEFAULT_PATHS : EDGE_HOST_PATHS).sitesDir;
+export async function readEdgeListeners(
+  executor: ExecOnly,
+  sitesDir: string = EDGE_HOST_PATHS.sitesDir,
+): Promise<EdgeListeners | undefined> {
   // Empty output means absent. A second copy kept on the mount by the edge
   // protects a repair from accidentally falling back to public defaults.
   const result = await executor.exec(
-    `dir='${dir}'
+    `dir=${shellQuote(sitesDir)}
 file="$dir/${EDGE_LISTENER_FILE}"
 if [ -d "$dir" ] && [ ! -x "$dir" ]; then exit 1; fi
 if [ -e "$file.active" ] || [ -L "$file.active" ]; then

@@ -1990,7 +1990,7 @@ export class NginxProvider implements RoutingProvider, SslProvider {
       const { createExecutor } = await import("../system/executor");
       const listeners = await readEdgeListeners(
         this.hostExecutor ?? this.executor ?? createExecutor(),
-        !this.hostExecutor && this.sitesDir === OPENRESTY_DEFAULT_PATHS.sitesDir,
+        this.sitesDir,
       );
       if (listeners) {
         changes = changes.map(c => c.path.endsWith(".conf") && c.content
