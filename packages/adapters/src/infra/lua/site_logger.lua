@@ -110,19 +110,28 @@ local function is_static_asset(u)
     return false
 end
 
--- Collapse a request URI into a low-cardinality bucket suitable as a dict key.
--- Without this, "top paths" is unbounded: every ?token=, every /orders/48219, and
--- every 404 a scanner probes mints a permanent key, and the analytics zone
--- LRU-evicts real counters to store junk.
-local function normalize_path(u)
-    -- Query string carries ids/tokens and never identifies the route.
-    local path = u:match("^([^?#]*)") or u
-    if path == "" then return "/" end
-    -- Numeric and UUID/hex segments are ids, not routes: /orders/48219 and
-    -- /orders/48220 are one path.
-    path = path:gsub("/%d+", "/:id")
-    path = path:gsub("/%x%x%x%x%x%x%x%x%-?%x*%-?%x*%-?%x*%-?%x*", "/:id")
-    -- Bound the key itself — a long URI must not become a long key.
+-- Classify complete segments. Replacing prefixes leaks the rest of an ID and
+-- turns literal routes such as /2fa or /2026-report into different names.
+local function mask_segment(s)
+    if s:match("^%d+$") then return ":id" end
+    local n = #s
+    if n < 8 then return s end
+    if s:match("^%x+$") then return ":id" end
+    if n == 36 and s:match("^%x%x%x%x%x%x%x%x%-%x%x%x%x%-%x%x%x%x%-%x%x%x%x%-%x+$") then
+        return ":id"
+    end
+    -- Common opaque URL-safe IDs (PocketBase, Nano ID, CUID and ULID).
+    -- Length alone cannot distinguish arbitrary slugs from random values.
+    if n >= 15 and s:match("^[%w_-]+$") then
+        if s:match("^%w+$") and (n == 15 or n >= 20 or s:find("%d")) then return ":id" end
+        if n >= 20 and (s:find("%d") or s:find("%u") or s:find("_")) then return ":id" end
+    end
+    return s
+end
+
+-- telemetry_uri has already removed query strings and masked invitation URLs.
+local function normalize_path(uri)
+    local path = uri:gsub("[^/]+", mask_segment)
     if #path > 120 then path = path:sub(1, 120) .. "…" end
     return path
 end

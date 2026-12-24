@@ -271,6 +271,8 @@ http {
     default_type  application/octet-stream;
     client_max_body_size ${EDGE_CLIENT_MAX_BODY_SIZE};
     access_log off;
+    lua_shared_dict analytics 2m;
+    lua_shared_dict request_data 1m;
     lua_package_path "/usr/local/openresty/site/lualib/?.lua;;";
     ${EDGE_SHARED_DICTS.filter(({ name }) => name === "rules" || name === "rl_counters")
       .map(({ name, size }) => `lua_shared_dict ${name} ${size};`)
@@ -1564,6 +1566,28 @@ http {
     expect(custom?.headers["retry-after"]).toBe("1");
     expect(custom?.headers["ratelimit"]).toBeUndefined();
     expect(custom?.headers["ratelimit-policy"]).toBeUndefined();
+  });
+
+  it("buckets complete IDs and preserves digit-leading literal routes in Top Paths", async () => {
+    const host = "country.test";
+    const configure = (paths: boolean) => ask(port, "/analytics/config", "management.test", {
+      method: "POST", body: JSON.stringify({ hosts: [{ host, paths }] }),
+    });
+    expect((await configure(true)).status).toBe(200);
+    try {
+      const ids = ["48219", "af1c2d3e-1111-4222-8333-abcdefabcdef",
+        "4f1c2d3e-1111-4222-8333-abcdefabcdef", "1234abcd5678ef901234abcd",
+        "q4s6p5dgz5tbq1c", "x7g8yvazq1lmpd82cfm6zv2n", "V1StGXR8_Z5jdHi6B-myT"];
+      for (const id of ids) await ask(port, "/runs/" + id + "/info?key=private", host);
+      await ask(port, "/2fa/setup", host);
+      await ask(port, "/2026-report", host);
+      const result = await ask(port, "/analytics/geo?domain=" + host, "management.test");
+      const { paths } = JSON.parse(result.body);
+      expect(paths, result.body).toMatchObject({ "/runs/:id/info": ids.length, "/2fa/setup": 1, "/2026-report": 1 });
+      expect(Object.keys(paths).filter(key => key.startsWith("/runs/"))).toEqual(["/runs/:id/info"]);
+    } finally {
+      await configure(false);
+    }
   });
 
   it("shares country results across access/log phases and caches repeated and unknown IPs", async () => {
