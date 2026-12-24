@@ -435,6 +435,43 @@ describe("the generated restore script behaves as claimed under /bin/sh", () => 
     },
   );
 
+  it.each([["none", "."], ["gzip", "."], ["none", "./././."]] as const)("keeps live files when exclusions leave only the archive root (%s, %s)", async (codec, root) => {
+    const target = mkdtempSync("/tmp/openship-path-root-");
+    try {
+      writeFileSync(join(target, "marker"), "live");
+      const tar = spawnSync("tar", ["-c", "-C", target, "--exclude=marker", root]);
+      expect(tar.status, tar.stderr.toString()).toBe(0);
+      const bytes = codec === "gzip" ? gzipSync(tar.stdout) : tar.stdout;
+      const replacement = await runRestore(target, bytes, { clear: true, codec });
+      expect(replacement.run().status).toBe(91);
+      expect(readFileSync(join(target, "marker"), "utf8")).toBe("live");
+      const merge = await runRestore(target, bytes, { codec });
+      expect(merge.run().status).toBe(0);
+      expect(readFileSync(join(target, "marker"), "utf8")).toBe("live");
+    } finally {
+      rmSync(target, { recursive: true, force: true });
+    }
+  });
+
+  it.each(["empty-directory", ".hidden"])("allows a replacement containing only %s", async name => {
+    const target = mkdtempSync("/tmp/openship-path-member-");
+    try {
+      const member = join(target, name);
+      if (name === ".hidden") writeFileSync(member, "backup");
+      else mkdirSync(member);
+      const tar = spawnSync("tar", ["-c", "-C", target, "."]);
+      expect(tar.status, tar.stderr.toString()).toBe(0);
+      rmSync(member, { recursive: true });
+      writeFileSync(join(target, "old"), "old");
+      const { run } = await runRestore(target, tar.stdout, { clear: true });
+      expect(run().status).toBe(0);
+      expect(existsSync(join(target, "old"))).toBe(false);
+      expect(existsSync(member)).toBe(true);
+    } finally {
+      rmSync(target, { recursive: true, force: true });
+    }
+  });
+
   it("extracts a verified gzip replacement and removes the old files", async () => {
     const target = mkdtempSync("/tmp/openship-path-gzip-");
     try {
