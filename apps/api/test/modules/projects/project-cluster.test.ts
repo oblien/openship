@@ -5,7 +5,7 @@ import { AppError } from "@repo/core";
 const h = vi.hoisted(() => ({
   find: vi.fn(),
   active: vi.fn(),
-  latest: vi.fn(),
+  hasDeployments: vi.fn(),
   lock: vi.fn(),
   fleet: vi.fn(),
   authorize: vi.fn(),
@@ -32,7 +32,7 @@ vi.mock("@repo/db", () => ({
     routeProtection: { list: h.protection },
     domain: { hasOperatorManagedOrigin: h.operatorOrigin },
     project: { findById: h.find },
-    deployment: { findLatestByProject: h.latest },
+    deployment: { hasProjectDeployments: h.hasDeployments },
     clusterRuntime: { bindProject: h.bind, get: h.clusterRuntime },
     clusterDatabase: { list: vi.fn(async () => []) },
     service: { listByProject: h.services, listByDeployment: h.serviceRows },
@@ -378,23 +378,45 @@ describe("Swarm target admission", () => {
     });
     expect(h.bind).not.toHaveBeenCalled();
   });
-  it.each(["ready", "failed", "cancelled"])(
-    "requires migration for a previously deployed project (%s), even without an active pointer",
-    async (status) => {
-      h.find.mockResolvedValue({ ...project(), clusterId: null, activeDeploymentId: null });
-      h.latest.mockResolvedValue({ id: "existing", status, containerId: "docker-container" });
-      await expect(operations.setClusterTarget(ctx, "project", input)).rejects.toMatchObject({
-        code: "CLUSTER_MIGRATION_REQUIRED",
-      });
-      expect(h.bind).not.toHaveBeenCalled();
-      expect(h.trigger).not.toHaveBeenCalled();
-    },
-  );
+  it("offers Swarm for a fresh Compose draft while keeping K3s restricted", async () => {
+    h.services.mockResolvedValue([{ enabled: true }]);
+    h.hasDeployments.mockResolvedValue(false);
+    const view = await operations.getClusterWorkload(ctx, "project");
+    expect(view.unavailableReason).toBeNull();
+    expect(view.targetRestrictions?.k3s).toContain("services");
+    expect(view.targetRestrictions?.swarm).toBeUndefined();
+    expect(h.bind).not.toHaveBeenCalled();
+    expect(h.trigger).not.toHaveBeenCalled();
+  });
+  it("rechecks migration under the project lock if a deployment started after review", async () => {
+    h.find.mockResolvedValue({ ...project(), clusterId: null, activeDeploymentId: null });
+    h.hasDeployments.mockResolvedValueOnce(false).mockResolvedValue(true);
+    expect((await operations.getClusterWorkload(ctx, "project")).targetRestrictions).toBeUndefined();
+    await expect(operations.setClusterTarget(ctx, "project", input)).rejects.toMatchObject({
+      code: "CLUSTER_MIGRATION_REQUIRED",
+    });
+    expect(h.hasDeployments).toHaveBeenCalledTimes(2);
+    const view = await operations.getClusterWorkload(ctx, "project");
+    expect(view.targetRestrictions?.swarm).toContain("migrate");
+    expect(view.unavailableReason).toBeNull();
+    h.services.mockResolvedValue([{ enabled: true }]);
+    expect((await operations.getClusterWorkload(ctx, "project")).unavailableReason).toContain(
+      "migrate",
+    );
+    expect(h.bind).not.toHaveBeenCalled();
+    expect(h.trigger).not.toHaveBeenCalled();
+  });
+  it("uses the active release to show the migration requirement without a history query", async () => {
+    h.active.mockResolvedValue({ id: "release" });
+    const view = await operations.getClusterWorkload(ctx, "project");
+    expect(view.targetRestrictions?.swarm).toContain("migrate");
+    expect(h.hasDeployments).not.toHaveBeenCalled();
+  });
   it("keeps replica edits on the already-selected Swarm available", async () => {
     h.find.mockResolvedValue({ ...project(), clusterId: "swarm" });
-    h.latest.mockResolvedValue({ id: "existing", status: "ready" });
+    h.hasDeployments.mockResolvedValue(true);
     await operations.setClusterTarget(ctx, "project", { ...input, config: { replicas: 3 } });
-    expect(h.latest).not.toHaveBeenCalled();
+    expect(h.hasDeployments).not.toHaveBeenCalled();
     expect(h.bind).toHaveBeenCalledWith(
       "org",
       "project",
