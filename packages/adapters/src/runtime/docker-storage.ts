@@ -2,6 +2,8 @@
  * Image layers, build cache and the OS are shared; never add them per project.
  * This consumes the sized disk-usage response, not an unsized container list. */
 export interface DockerStorageSnapshot {
+  LayersSize?: number;
+  BuildCache?: Array<{ Size?: number; Shared?: boolean }>;
   Containers?: Array<{
     SizeRw?: number;
     Labels?: Record<string, string>;
@@ -46,4 +48,26 @@ export function dockerProjectStorage(
     if (id) add(id, volume.UsageData?.Size);
   }
   return projects.map((project) => ({ id: project.id, bytes: bytes.get(project.id) ?? null }));
+}
+
+/** Host-wide totals from the same sized inventory, without exposing
+ * other tenants' names, mounts, image tags or build commands. */
+export function dockerStorageTotals(snapshot: DockerStorageSnapshot) {
+  const size = (value?: number) => typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
+  const sum = (values: (number | undefined)[]) => {
+    let total = 0;
+    for (const value of values) {
+      const bytes = size(value);
+      if (bytes === null) return null;
+      total += bytes;
+    }
+    return total;
+  };
+  return {
+    images: size(snapshot.LayersSize),
+    layers: sum((snapshot.Containers ?? []).map(c => c.SizeRw ?? 0)),
+    volumes: sum((snapshot.Volumes ?? []).map(v => v.UsageData?.Size)),
+    // Docker reports shared build records again in LayersSize.
+    cache: sum((snapshot.BuildCache ?? []).filter(record => !record.Shared).map(record => record.Size)),
+  };
 }

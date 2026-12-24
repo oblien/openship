@@ -63,6 +63,11 @@ export async function connectManagedServer(c: Context) {
 export async function serverUsage(c: Context) {
   return c.json(await operationData(c, operations().usage(operationContext(c), param(c, "id"))));
 }
+export async function serverUsageConsumers(c: Context) {
+  const input = parseInput(ServerResourceSchemas.usageConsumers.input, { resource: c.req.query("resource") });
+  c.header("Cache-Control", "private, no-store");
+  return c.json(await operationData(c, operations().usageConsumers(operationContext(c), param(c, "id"), input)));
+}
 export async function serverUsageHistory(c: Context) {
   const from = c.req.query("from");
   const to = c.req.query("to");

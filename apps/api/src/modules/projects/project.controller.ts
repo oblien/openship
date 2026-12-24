@@ -762,7 +762,7 @@ export async function enable(c: Context) {
 }
 
 export async function disable(c: Context) {
-  const result = await getPlatformKernel().projects.disable(operationContext(c), param(c, "id"));
+  const result = await getPlatformKernel().projects.disable(operationContext(c), param(c, "id"), await readOptionalJsonBody(c));
   applyOperationContext(c, result.context);
   return c.json(result.data);
 }

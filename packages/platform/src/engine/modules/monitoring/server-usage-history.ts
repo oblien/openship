@@ -23,6 +23,12 @@ type Bucket = ServerUsageHistory["buckets"][number];
 
 const round = (value: number) => Math.round(value * 100) / 100;
 
+export function hostProcessShares(processes: Bucket["processes"], cores: number) {
+  return processes.map(({ pid, name, memoryMb, cpuPercent }) => ({
+    pid, name, memoryMb, cpuPercent: cores ? round(cpuPercent / cores) : 0,
+  }));
+}
+
 export async function getServerUsageHistory(
   ctx: ExecutionContext,
   serverId: string,
@@ -123,10 +129,7 @@ export async function getServerUsageHistory(
       otherCpuPercent: round(Math.max(0, cpuPercent - shares.reduce((sum, p) => sum + p.cpuPercent, 0))),
       otherMemoryMb: round(Math.max(0, memoryUsedMb - shares.reduce((sum, p) => sum + p.memoryMb, 0))),
       processMinute: busiest.minute,
-      processes: busiest.topProcesses.map((process) => ({
-        ...process,
-        cpuPercent: busiest.cpuCores ? round(process.cpuPercent / busiest.cpuCores) : 0,
-      })),
+      processes: hostProcessShares(busiest.topProcesses, busiest.cpuCores),
     });
   }
 

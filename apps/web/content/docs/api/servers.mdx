@@ -683,6 +683,7 @@ shared storage before removing the cluster runtime.
 | Execute an authorized command on the server. | `servers.exec(id, input)` | `POST /api/system/servers/:id/exec`<br />`server:admin` |
 | Run a server health check. | `servers.check(id, input?)` | `POST /api/system/check`<br />`server:admin` |
 | Scan ports on an authorized server. | `servers.scanPorts(id)` | `POST /api/system/servers/:id/ports/scan`<br />`server:read` |
+| Inspect connected server CPU and memory consumers or Docker storage by readable project on demand. | `servers.usageConsumers(id, input)` | `GET /api/system/servers/:id/usage/consumers`<br />`server:read` |
 | Read connected server usage history with readable projects and top processes. | `servers.usageHistory(id, input?)` | `GET /api/system/servers/:id/usage/history`<br />`server:read` |
 
 ### Private networks

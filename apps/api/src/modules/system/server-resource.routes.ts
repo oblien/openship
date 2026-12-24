@@ -189,6 +189,18 @@ r.get(
   serversCtrl.serverUsage,
 );
 r.get(
+  "/servers/:id/usage/consumers",
+  {
+    tag: "server:read",
+    authorizationHandledByOperation: true,
+    mcp: {
+      description:
+        "Inspect connected server consumers on demand. Use compute for CPU, memory and host processes, or disk for Docker writable layers and named volumes by project.",
+    },
+  },
+  serversCtrl.serverUsageConsumers,
+);
+r.get(
   "/servers/:id/usage/history",
   {
     tag: "server:read",

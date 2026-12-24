@@ -563,6 +563,23 @@
     "hostChannelAuthBody": "OpenShip se ejecuta en un contenedor aquí y se comunica con el host por SSH en {target}. El host respondió y luego rechazó la clave, por lo que las operaciones a nivel de host no se pueden ejecutar. O bien la clave ya no está autorizada para esa cuenta, o bien sshd no permite que esa cuenta inicie sesión. Las credenciales SSH guardadas en este servidor no se utilizan para esta conexión — el canal tiene su propia clave.",
     "hostChannelReauthorizeFix": "Ejecuta esto en el host para volver a autorizar la clave del canal y reintenta:"
   },
+  "consumers": {
+    "title": "Mayor consumo",
+    "projects": "Proyectos de Docker",
+    "processes": "Procesos del servidor",
+    "empty": "No hay uso medible de este recurso en los proyectos.",
+    "partial": "Faltan algunas mediciones o proceden de una muestra reciente.",
+    "computeHint": "La CPU se expresa como porcentaje de todo el servidor. Los procesos pueden estar incluidos en los totales de los proyectos. Las acciones afectan a todo el entorno.",
+    "totals": "Totales de Docker",
+    "images": "Capas de imágenes",
+    "volumes": "Volúmenes",
+    "layers": "Capas de escritura",
+    "cache": "Caché de compilación",
+    "diskHint": "Los proyectos incluyen capas de escritura y volúmenes exclusivos. Los totales de Docker incluyen el uso de los proyectos de todo el servidor. Se excluyen los archivos del servidor.",
+    "stop": "Detener proyecto",
+    "stopHint": "Todos los servicios de este entorno quedarán fuera de línea. Puedes reanudar el proyecto en Configuración.",
+    "stale": "El despliegue ha cambiado. Actualiza el uso del servidor antes de volver a intentarlo."
+  },
   "usageHistory": {
     "title": "Historial de uso",
     "ranges": {

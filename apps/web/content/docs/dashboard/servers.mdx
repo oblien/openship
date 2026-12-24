@@ -191,6 +191,22 @@ A live dashboard for the server. Four stat cards show **CPU** (with load average
 header summary reads "All systems operational" or "\{n} of \{m} unhealthy". See
 [Logs & monitoring](/docs/guides/logs-monitoring) for more on reading these signals.
 
+#### Find what is using the server
+
+On a connected server, select **CPU**, **Memory**, or **Disk** to open **Top consumers**.
+Check the timestamp before acting. The panel loads on demand and stays still while you review it.
+
+- **CPU** and **Memory** share a reading. On Linux you can also see individual processes.
+  A process may already be included in a project, so adding the two lists would count it twice.
+  On hosts with more than 32 running project containers, OpenShip uses a recent monitoring sample when available.
+- **Disk** ranks projects by writable layers and exclusive Docker volumes. Host-wide Docker totals
+  also include images and build cache. Files outside Docker can explain a gap with the Disk card.
+
+Select a project to inspect it. If you have permission, the pause and trash icons open a review
+in project settings. **Stop** takes every service in that environment offline. **Delete** requires
+the project name and a separate choice to erase volumes. If the deployment changes, reopen the
+panel and check the new release before confirming. Host processes are read-only.
+
 ### Components tab
 
 Manage the software Openship relies on. The **System Health** card lists every required component and, under a

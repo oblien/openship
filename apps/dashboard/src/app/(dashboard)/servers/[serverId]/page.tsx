@@ -767,6 +767,7 @@ function ServerDetail({ serverId }: { serverId: string }) {
             {/* Tab content */}
             {activeTab === "overview" && <>
               {canMonitor && <OverviewTab
+                inspectServerId={server.connection !== "oblien" ? serverId : undefined}
                 stats={monitor.stats}
                 components={components}
                 checking={checking}

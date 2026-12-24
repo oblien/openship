@@ -626,6 +626,23 @@
     "editServer": "Edit server",
     "showRawError": "Show raw error"
   },
+  "consumers": {
+    "title": "Top consumers",
+    "projects": "Docker projects",
+    "processes": "Host processes",
+    "empty": "No measurable project usage for this resource.",
+    "partial": "Some readings are missing or come from a recent sample.",
+    "computeHint": "CPU is a share of the whole server. Processes can also appear in project totals. Project actions affect the entire environment.",
+    "totals": "Docker totals",
+    "images": "Image layers",
+    "volumes": "Volumes",
+    "layers": "Writable layers",
+    "cache": "Build cache",
+    "diskHint": "Projects include writable layers and exclusive volumes. Docker totals cover the entire host and overlap with project usage. Host files are excluded.",
+    "stop": "Stop project",
+    "stopHint": "All services in this environment will go offline. You can resume the project from Settings.",
+    "stale": "The deployment changed. Refresh server usage before trying again."
+  },
   "usageHistory": {
     "title": "Usage history",
     "ranges": {

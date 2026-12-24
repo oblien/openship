@@ -1,7 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { seedOwner, seedServer, type SeededOwner } from "../jobs/_harness";
+import * as deploymentRuntime from "@repo/platform/engine/lib/deployment-runtime";
+import * as serverExecution from "@repo/platform/engine/lib/server-execution";
+import { seedDeployment, seedProject, setActive } from "../../helpers/seed";
 import { Hono } from "hono";
-import { repos } from "@repo/db";
+import { db, schema, repos, RESOURCE_BUCKET_MINUTES } from "@repo/db";
 import { createShip } from "@repo/sdk/native";
 import { OpenshipClient } from "@repo/sdk/client";
 import { getPlatformKernel } from "@repo/platform/engine/lib/platform";
@@ -9,6 +12,7 @@ import { sshManager } from "@repo/platform/engine/lib/ssh-manager";
 import { serverResourceRoutes } from "../../../src/modules/system/server-resource.routes";
 import { serverManagementRoutes } from "../../../src/modules/system/server-management.routes";
 import { handleApiError } from "../../../src/middleware/error-handler";
+import { projectRoutes } from "../../../src/modules/projects/project.routes";
 import { healthRoutes } from "../../../src/modules/health/health.routes";
 import { createHash } from "node:crypto";
 import { clusterRuntimeSteps, normalizeManagedNetworkInput } from "@repo/core";
@@ -22,6 +26,7 @@ import {
 const app = new Hono()
   .onError(handleApiError)
   .route("/api/health", healthRoutes)
+  .route("/api/projects", projectRoutes)
   .route("/api/system", serverResourceRoutes)
   .route("/api/system", serverManagementRoutes);
 async function clients(owner: SeededOwner) {
@@ -42,7 +47,7 @@ async function clients(owner: SeededOwner) {
     organizationId: owner.orgId,
     fetch: ((url, init) => app.request(url as string, init)) as typeof fetch,
   });
-  return { native: native.servers, remote: remote.servers };
+  return { native: native.servers, remote: remote.servers, projects: remote.projects };
 }
 const nativeInput = (serverIds: string[], cidr = "10.20.0.0/24") => ({
   requestId: crypto.randomUUID(),
@@ -63,6 +68,138 @@ const nativeInput = (serverIds: string[], cidr = "10.20.0.0/24") => ({
 afterEach(() => vi.restoreAllMocks());
 
 describe("independent infrastructure through native SDK and HTTP", () => {
+  it("shares one read across both clients without sharing access or loading disk on a compute request", async () => {
+    const owner = await seedOwner();
+    const serverId = await seedServer(owner.orgId);
+    const { native, remote } = await clients(owner);
+    const other = await clients(await seedOwner());
+    const project = await seedProject(owner.orgId, { serverId, name: "store" });
+    const release = await seedDeployment(project);
+    await setActive(project.id, release.id);
+    const control = await seedProject(owner.orgId, { serverId, name: "control", appTemplateId: "openship" });
+    await setActive(control.id, (await seedDeployment(control)).id);
+    const container = (id: string, projectId: string, state = "running") =>
+      ({ id, state, labels: { "openship.project": projectId } });
+    const runtime = {
+      listAllContainers: vi.fn(async () => [
+        container("web", project.id), container("worker", project.id), container("old", project.id, "exited"),
+        container("control", control.id), container("unrelated", "unknown"),
+      ]),
+      getUsage: vi.fn(async () => ({ cpuPercent: 40, memoryMb: 150 })),
+      docker: {
+        info: vi.fn(async () => ({ Driver: "overlay2" })),
+        df: vi.fn(async () => ({
+          Containers: [{ SizeRw: 1024, Labels: { "openship.project": project.id } }],
+          Volumes: [{ Name: "files", Labels: { "openship.project": project.id }, UsageData: { Size: 1024 } }],
+        })),
+      },
+      dispose: vi.fn(),
+    };
+    const create = vi.spyOn(deploymentRuntime, "createServerDockerRuntime").mockResolvedValue(runtime as never);
+    const readHost = vi.spyOn(serverExecution, "withServerExecution").mockResolvedValue({
+      cores: 4, processes: [{ pid: 30, name: "node", cpuPercent: 200, memoryMb: 65 }],
+    });
+    const [snapshot, http] = await Promise.all([
+      native.usageConsumers(serverId, { resource: "compute" }),
+      remote.usageConsumers(serverId, { resource: "compute" }),
+    ]);
+    expect(http).toEqual(snapshot);
+    expect(snapshot.projects).toMatchObject([
+      { id: project.id, deploymentId: release.id, cpuPercent: 20, memoryMb: 300, diskBytes: null, canStop: true, canDelete: true },
+      { id: control.id, canStop: false, canDelete: false },
+    ]);
+    expect(snapshot.processes).toEqual([{ pid: 30, name: "node", cpuPercent: 50, memoryMb: 65 }]);
+    expect(runtime.getUsage).toHaveBeenCalledTimes(3);
+    expect(runtime.docker.info).not.toHaveBeenCalled();
+    expect(runtime.docker.df).not.toHaveBeenCalled();
+    expect(runtime.dispose).toHaveBeenCalledTimes(1);
+    const disk = await remote.usageConsumers(serverId, { resource: "disk" });
+    expect(disk.projects).toMatchObject([{ id: project.id, diskBytes: 2048, cpuPercent: null, memoryMb: null }]);
+    expect(disk.processes).toEqual([]);
+    expect(disk.storage).toMatchObject({ layers: 1024, volumes: 1024 });
+    expect(runtime.docker.df).toHaveBeenCalledTimes(1);
+    expect(runtime.listAllContainers).toHaveBeenCalledTimes(1);
+    expect(runtime.dispose).toHaveBeenCalledTimes(2);
+    for (const client of [other.native, other.remote]) {
+      await expect(client.usageConsumers(serverId, { resource: "compute" })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    }
+    await expect(remote.usageConsumers(serverId, { resource: "other" as never })).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+    const reader = await seedOwner({ bound: false });
+    await db.insert(schema.member).values({
+      id: crypto.randomUUID(), organizationId: owner.orgId, userId: reader.userId, role: "restricted",
+    });
+    for (const [resourceType, resourceId] of [["server", serverId], ["project", project.id]] as const) {
+      await repos.resourceGrant.upsert({
+        organizationId: owner.orgId, userId: reader.userId, resourceType, resourceId,
+        permissions: ["read"], grantedByUserId: owner.userId,
+      });
+    }
+    const scoped = await clients({ ...reader, orgId: owner.orgId });
+    const restricted = await scoped.native.usageConsumers(serverId, { resource: "compute" });
+    expect(restricted.projects).toMatchObject([{ id: project.id, canStop: false, canDelete: false }]);
+    expect(restricted.processes).toEqual([]);
+    expect((await scoped.native.usageConsumers(serverId, { resource: "disk" })).storage).toBeUndefined();
+    expect(create).toHaveBeenCalledTimes(2);
+    expect(readHost).toHaveBeenCalledTimes(1);
+  });
+
+  it("refuses stale Stop and Delete confirmations after a redeploy, even with force", async () => {
+    const owner = await seedOwner();
+    const { projects } = await clients(owner);
+    const project = await seedProject(owner.orgId, { serverId: await seedServer(owner.orgId) });
+    const before = await seedDeployment(project);
+    const after = await seedDeployment(project);
+    await setActive(project.id, after.id);
+    const review = { expectedDeploymentId: before.id };
+    await expect(projects.disable(project.id, review)).rejects.toMatchObject({ code: "DEPLOYMENT_NOT_ACTIVE" });
+    await expect(projects.remove(project.id, { ...review, force: true })).rejects.toMatchObject({ code: "DEPLOYMENT_NOT_ACTIVE" });
+    expect(await repos.project.findById(project.id)).toMatchObject({
+      activeDeploymentId: after.id, disabledAt: null, deletionInProgress: false,
+    });
+  });
+
+  it("uses a bounded recent sample on a large host and skips costly fuse-overlayfs disk walks", async () => {
+    const owner = await seedOwner();
+    const serverId = await seedServer(owner.orgId);
+    const { remote } = await clients(owner);
+    const project = await seedProject(owner.orgId, { serverId });
+    await setActive(project.id, (await seedDeployment(project)).id);
+    const minute = Math.floor(Date.now() / (60_000 * RESOURCE_BUCKET_MINUTES)) * RESOURCE_BUCKET_MINUTES;
+    await repos.serverUsage.insertSample({ serverId, minute, cpuPercent: 55, cpuCores: 4 });
+    await repos.resourceUsage.insertSamples([
+      { serverId, minute, serviceKey: "api", projectId: project.id, cpuPercent: 100, memoryMb: 250 },
+      { serverId, minute, serviceKey: "db", projectId: project.id, cpuPercent: 20, memoryMb: 100 },
+    ]);
+    const runtime = {
+      listAllContainers: async () => Array.from({ length: 150 }, (_, i) => ({
+        id: String(i), state: "running", labels: { "openship.project": project.id },
+      })),
+      docker: { info: vi.fn(async () => ({ Driver: "fuse-overlayfs" })), df: vi.fn() },
+      getUsage: vi.fn(),
+      dispose: vi.fn(),
+    };
+    vi.spyOn(deploymentRuntime, "createServerDockerRuntime").mockResolvedValue(runtime as never);
+    const host = vi.spyOn(serverExecution, "withServerExecution").mockRejectedValue(new Error("Unexpected host work"));
+    const reading = await remote.usageConsumers(serverId, { resource: "compute" });
+    expect(reading).toMatchObject({
+      measuredAt: new Date(minute * 60_000).toISOString(),
+      partial: true,
+      projects: [{ id: project.id, cpuPercent: 30, memoryMb: 350 }],
+    });
+    await expect(remote.usageConsumers(serverId, { resource: "disk" })).rejects.toMatchObject({ code: "SERVER_USAGE_UNAVAILABLE" });
+    expect(host).not.toHaveBeenCalled();
+    expect(runtime.getUsage).not.toHaveBeenCalled();
+    expect(runtime.docker.df).not.toHaveBeenCalled();
+    expect(runtime.dispose).toHaveBeenCalledTimes(2);
+
+    // A failed read must not poison the shared cache for a later retry.
+    runtime.docker.info.mockResolvedValueOnce({ Driver: "overlay2" });
+    runtime.docker.df.mockResolvedValueOnce({ LayersSize: 4096, Containers: [], Volumes: [] });
+    expect((await remote.usageConsumers(serverId, { resource: "disk" })).storage?.images).toBe(4096);
+    expect(runtime.docker.df).toHaveBeenCalledTimes(1);
+    expect(runtime.dispose).toHaveBeenCalledTimes(3);
+  });
+
   it("reads stored server usage through both clients without opening SSH or crossing tenants", async () => {
     const owner = await seedOwner();
     const serverId = await seedServer(owner.orgId, "Usage");

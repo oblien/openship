@@ -7,6 +7,7 @@ import {
   ServerResourceSchemas,
   type ResourceOperationSchema,
   type ServerOperations,
+  type ServerUsageConsumersInput,
   type ServerDetail,
 } from "@repo/contracts";
 import { endpoints } from "./endpoints";
@@ -753,6 +754,11 @@ export const systemApi = {
   availableManagedServers: () => checkedResponse(ServerCollectionSchemas.availableManaged, api.get(`${endpoints.system.servers}/managed/available`)),
   connectManagedServer: (input: Parameters<ServerOperations["connectManaged"]>[0]) => checkedResponse(ServerCollectionSchemas.connectManaged, api.post(`${endpoints.system.servers}/managed/connect`, input)),
   serverFirewall: (id: string) => checkedResponse(ServerResourceSchemas.getFirewall, api.get(`${endpoints.system.server(id)}/firewall`)),
+  serverUsageConsumers: (id: string, resource: ServerUsageConsumersInput["resource"]) =>
+    checkedResponse(
+      ServerResourceSchemas.usageConsumers,
+      api.get(`${endpoints.system.server(id)}/usage/consumers?resource=${resource}`, { timeout: 30_000 }),
+    ),
   serverUsageHistory: (id: string, range: { from: string; to: string }) =>
     checkedResponse(
       ServerResourceSchemas.usageHistory,

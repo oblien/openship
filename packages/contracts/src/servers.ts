@@ -55,6 +55,40 @@ export const ResourceUsageSampleSchema = Type.Pick(CloudWorkspaceUsageSchema, [
 ]);
 export type ResourceUsageSample = Static<typeof ResourceUsageSampleSchema>;
 
+const ServerProcessesSchema = Type.Array(Type.Object({
+  pid: Type.Number(), name: Type.String(), cpuPercent: Type.Number(), memoryMb: Type.Number(),
+}));
+
+const ServerUsageConsumersInput = Type.Object({
+  resource: Type.Union([Type.Literal("compute"), Type.Literal("disk")]),
+}, { additionalProperties: false });
+
+const measuredValue = Type.Union([Type.Number(), Type.Null()]);
+export const ServerUsageConsumersSchema = Type.Object({
+  measuredAt: Type.String(),
+  partial: Type.Boolean(),
+  processes: ServerProcessesSchema,
+  storage: Type.Optional(Type.Object({
+    images: measuredValue,
+    layers: measuredValue,
+    volumes: measuredValue,
+    cache: measuredValue,
+  })),
+  projects: Type.Array(Type.Object({
+    id: Type.String(),
+    name: Type.String(),
+    environment: Type.String(),
+    deploymentId: Type.String(),
+    cpuPercent: measuredValue,
+    memoryMb: measuredValue,
+    diskBytes: measuredValue,
+    canStop: Type.Boolean(),
+    canDelete: Type.Boolean(),
+  })),
+});
+export type ServerUsageConsumers = Static<typeof ServerUsageConsumersSchema>;
+export type ServerUsageConsumersInput = Static<typeof ServerUsageConsumersInput>;
+
 /**
  * Whole-server usage over time, with the share each project took.
  *
@@ -89,9 +123,7 @@ export const ServerUsageHistorySchema = Type.Object({
     otherMemoryMb: Type.Number(),
     processMinute: Type.Number(),
     /** The heaviest processes at the busiest sample in the bucket. */
-    processes: Type.Array(Type.Object({
-      pid: Type.Number(), name: Type.String(), cpuPercent: Type.Number(), memoryMb: Type.Number(),
-    })),
+    processes: ServerProcessesSchema,
   })),
 });
 export type ServerUsageHistory = Static<typeof ServerUsageHistorySchema>;
@@ -607,6 +639,7 @@ export const ServerResourceSchemas = {
   ...ServerSecuritySchemas,
   ...ManagedServerResourceSchemas,
   usage: { action: "read", output: CloudWorkspaceUsageSchema },
+  usageConsumers: { action: "read", input: ServerUsageConsumersInput, output: ServerUsageConsumersSchema },
   usageHistory: {
     action: "read",
     input: Type.Pick(AnalyticsRangeSchema, ["from", "to"], { additionalProperties: false }),

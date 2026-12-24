@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dockerProjectStorage } from "./docker-storage";
+import { dockerProjectStorage, dockerStorageTotals } from "./docker-storage";
 
 const projects = [
   { id: "a", slug: "app" },
@@ -97,4 +97,15 @@ describe("workspace disk accounting", () => {
       { id: "b", bytes: 0 },
     ]);
   });
+});
+
+it("counts each volume once and excludes shared builds from the host cache", () => {
+  const totals = dockerStorageTotals({
+    LayersSize: 500,
+    Containers: [{ SizeRw: 10 }, { SizeRw: 30 }, {}],
+    Volumes: [{ Name: "files", UsageData: { Size: 50 } }],
+    BuildCache: [{ Size: 100, Shared: true }, { Size: 25 }],
+  });
+  expect(totals).toEqual({ images: 500, layers: 40, volumes: 50, cache: 25 });
+  expect(dockerStorageTotals({ Volumes: [{ Name: "unknown", UsageData: { Size: -1 } }] }).volumes).toBeNull();
 });
