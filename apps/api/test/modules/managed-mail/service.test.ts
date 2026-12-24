@@ -10,7 +10,7 @@ import { cloudRuntimeTarget } from "@repo/platform/engine/config/env";
 import { encrypt } from "@repo/platform/engine/lib/encryption";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { db, repos, schema } from "@repo/db";
-import { initPlatform, resetPlatform, OblienError } from "@repo/adapters";
+import { initPlatform, resetPlatform, Oblien, OblienError } from "@repo/adapters";
 import { hashPatToken, PAT_PREFIX } from "@repo/platform/engine/lib/pat";
 import { eq } from "drizzle-orm";
 import { presentCloudPlans, subscriptionOffer, subscriptionMetadata } from "@repo/platform/engine/modules/billing/billing-catalog";
@@ -21,6 +21,7 @@ import { mailAccountRoutes } from "../../../src/modules/mail/accounts.routes";
 import { handleApiError } from "../../../src/middleware/error-handler";
 import {
   paidEmailPlan,
+  mailServiceOffer,
   sendingNamespace,
 } from "@repo/platform/engine/modules/managed-mail/billing";
 
@@ -53,7 +54,7 @@ const h = vi.hoisted(() => ({
   mail: {
     queue: { get: vi.fn() },
     usage: { get: vi.fn() },
-    tenants: { get: vi.fn(), ensure: vi.fn(), getPolicy: vi.fn(), updatePolicy: vi.fn() },
+    tenants: { get: vi.fn(), ensure: vi.fn(), getPolicy: vi.fn(), updatePolicy: vi.fn(), resume: vi.fn(), pause: vi.fn() },
     senders: { listUsage: vi.fn(), setCap: vi.fn(), clearCap: vi.fn() },
     domains: { listUsage: vi.fn(), setCap: vi.fn(), clearCap: vi.fn(), add: vi.fn(), list: vi.fn(), verify: vi.fn(), remove: vi.fn(), get: vi.fn() },
     keys: { list: vi.fn(), create: vi.fn(), revoke: vi.fn() },
@@ -492,6 +493,63 @@ it("activates one private engine through the Cloud router and isolates its accou
   expect(h.mail.keys.revoke).not.toHaveBeenCalled();
 });
 
+it("keeps the mail allowance window during processing and requires settlement to lift a billing hold", async ({ onTestFinished }) => {
+  const owner = await seedOwner();
+  const org = owner.orgId;
+  const namespace = sendingNamespace(org);
+  await repos.managedMail.ensureAccount(org, namespace);
+  await repos.managedMail.updateAccount(org, { namespaceReady: true, sendingEnabled: true, newsletterSetup: "configured" });
+  const periodStart = "2028-02-04T15:00:00.000Z";
+  const periodEnd = "2028-03-04T15:00:00.000Z";
+  const deadline = "2028-02-06T21:15:00.000Z";
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date(periodStart) });
+  onTestFinished(() => { vi.useRealTimers(); });
+  h.provider.getSubscription.mockResolvedValue({ subscription: {
+    status: "active", billingInterval: "monthly", periodStart, periodEnd,
+    offer: mailServiceOffer("team", "mailboxes"),
+    metadata: {
+      openship_organization: org, openship_namespace: namespace, openship_product: "mail",
+      openship_mail_plan: "team", openship_mail_product: "mailboxes",
+    },
+  } });
+  const entitlement = {
+    namespace, billingMode: "service", periodStart, periodEnd, status: "active", serviceCovered: true, computeCovered: false,
+  };
+  h.provider.getEntitlement.mockResolvedValue({
+    ...entitlement, servicePaidThrough: periodStart,
+    renewalGrace: { version: 1, namespace, eligible: true, state: "grace", phase: "processing", startsAt: periodStart, deadline },
+  });
+  const grace = { phase: "processing", paidThrough: periodStart, deadline };
+  expect(await paidEmailPlan(org)).toMatchObject({ plan: "team", until: new Date(deadline), renewalGrace: grace });
+  expect(await (await call(owner, "/managed")).json()).toMatchObject({
+    hasBillingAccount: true, subscriptionPlan: { plan: "team", renewalGrace: grace },
+  });
+  const admin = await signIn({ bound: false });
+  await db.insert(schema.member).values({
+    id: crypto.randomUUID(), organizationId: org, userId: admin.userId, role: "admin", createdAt: new Date(),
+  });
+  const limited = await (await call({ ...admin, orgId: org }, "/managed")).json();
+  expect(limited).toMatchObject({ canManageMailBilling: false, subscriptionPlan: { plan: "team" } });
+  expect(limited.subscriptionPlan).not.toHaveProperty("renewalGrace");
+  const preview = await call(owner, "/managed/plans/account/change/preview", { plan: "business", idempotencyKey: crypto.randomUUID() });
+  expect(preview.status).toBe(409);
+  expect(h.provider.previewPlanChange).not.toHaveBeenCalled();
+  h.mail.tenants.ensure.mockResolvedValue({ namespace, holds: ["billing"], reason: "Openship Mail subscription expired" });
+  h.mail.tenants.getPolicy.mockResolvedValue({ revision: 3 });
+  await reconcileSending(org);
+  const allowance = { periodStart: "2028-02-01T00:00:00.000Z", period: 40000, daily: 2500 };
+  expect(h.mail.tenants.updatePolicy).toHaveBeenCalledWith(namespace, expect.objectContaining({ ...allowance, periodEnd: deadline }));
+  expect(h.mail.tenants.resume).not.toHaveBeenCalled();
+  vi.setSystemTime(new Date(deadline));
+  expect(await paidEmailPlan(org)).toBeNull();
+  h.provider.getEntitlement.mockResolvedValue({ ...entitlement, servicePaidThrough: periodEnd });
+  await reconcileSending(org);
+  expect(h.mail.tenants.updatePolicy).toHaveBeenLastCalledWith(namespace, expect.objectContaining({
+    ...allowance, periodEnd: "2028-03-01T00:00:00.000Z",
+  }));
+  expect(h.mail.tenants.resume).toHaveBeenCalledOnce();
+});
+
 it("recovers a lost checkout with its original key and grants only the verified owner and price", async () => {
   const owner = await seedOwner();
   const org = owner.orgId;
@@ -530,6 +588,7 @@ it("recovers a lost checkout with its original key and grants only the verified 
     periodEnd,
     computeCovered: false,
     serviceCovered: true,
+    servicePaidThrough: periodEnd,
   });
   expect(await paidEmailPlan(org)).toMatchObject({ plan: "team" });
   expect((await purchase()).status).toBe(409);
@@ -1119,6 +1178,83 @@ it.each([
   expect(body.code).toBe(code === "mail_quota_exhausted" ? code : "mail_throttled");
   expect(JSON.stringify(body)).not.toContain("private");
   expect(h.mail.messages.send).toHaveBeenCalledTimes(1);
+});
+
+it.each([false, true])("repairs an expired allowance before the renewal sweep and reuses the admitted key (attachment %s)", async (attachment) => {
+  const { owner, namespace, submit } = await fileSender();
+  const periodStart = new Date(Date.now() - 5_000).toISOString();
+  const periodEnd = new Date(Date.now() + 30 * 86400000).toISOString();
+  const deadline = new Date(Date.now() + 36 * 3600000).toISOString();
+  const current = { ...h.mail.tenants.updatePolicy.mock.calls.at(-1)![1], revision: 12, periodEnd: periodStart,
+    period: 250, daily: 100,
+    marketing: { paused: false, maxPerSecond: 1, reservedPercent: 20, queueSeconds: 35 } };
+  h.grants = "{}";
+  h.provider.getSubscription.mockResolvedValue({ subscription: {
+    status: "active", billingInterval: "monthly", periodStart, periodEnd, offer: mailServiceOffer("solo", "mailboxes"),
+    metadata: { openship_organization: owner.orgId, openship_namespace: namespace, openship_product: "mail", openship_mail_plan: "solo" },
+  } });
+  h.provider.getEntitlement.mockResolvedValue({
+    namespace, billingMode: "service", status: "active", serviceCovered: true, computeCovered: false,
+    periodStart, periodEnd, servicePaidThrough: periodStart,
+    renewalGrace: { version: 1, namespace, eligible: true, state: "grace", phase: "processing", startsAt: periodStart, deadline },
+  });
+  h.mail.tenants.getPolicy.mockResolvedValue(current);
+  h.mail.tenants.updatePolicy.mockClear().mockImplementation(async (_, input) => ({ ...input, revision: 13 }));
+  // Exercise the application's provider error filtering and the SDK's idempotency header.
+  const fetcher = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json({ success: false, code: "mail_quota_exhausted", details: { resetAt: periodStart } }, { status: 429 }))
+    .mockResolvedValueOnce(Response.json({ success: true, data: {
+      id: "renewed", state: "queued", createdAt: new Date().toISOString(), recipients: 1,
+    } }));
+  vi.stubGlobal("fetch", fetcher);
+  h.mail.messages.send.mockImplementation(new Oblien({ token: "test" }).mail.messages.send);
+  const message = attachment ? { ...newsletter, attachments: [{ filename: "issue.pdf", contentType: "application/pdf", content: "AAEC" }] } : newsletter;
+  const response = await submit(message);
+  expect(response.status).toBe(202);
+  const now = new Date();
+  const nextMonth = Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1);
+  expect(h.mail.tenants.updatePolicy).toHaveBeenCalledExactlyOnceWith(namespace, {
+    ...current, periodEnd: new Date(Math.min(nextMonth, Date.parse(deadline))).toISOString(),
+  });
+  expect(h.mail.tenants.resume).not.toHaveBeenCalled();
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  const [first, retry] = fetcher.mock.calls;
+  const key = (init?: RequestInit) => new Headers(init?.headers).get("Idempotency-Key");
+  expect(key(first![1])).toBeTruthy();
+  expect(key(retry![1])).toEqual(key(first![1]));
+  expect(retry![1]?.body).toEqual(first![1]?.body);
+});
+
+it("never retries a real sending limit even if its suggested reset time passed", async () => {
+  const { submit } = await fileSender();
+  h.mail.tenants.getPolicy.mockResolvedValue({ periodEnd: new Date(Date.now() + 60000).toISOString() });
+  h.mail.tenants.updatePolicy.mockClear();
+  h.mail.messages.send.mockRejectedValue(new OblienError("Limit", 429, "mail_quota_exhausted", {
+    resetAt: new Date(Date.now() - 1000).toISOString(),
+  }));
+  expect((await submit(newsletter)).status).toBe(429);
+  expect(h.mail.tenants.updatePolicy).not.toHaveBeenCalled();
+  expect(h.mail.messages.send).toHaveBeenCalledOnce();
+});
+
+it.each(["lost coverage", "revision conflict", "second refusal"])("stops a renewal retry on %s", async scenario => {
+  const { submit } = await fileSender();
+  const resetAt = new Date(Date.now() - 1000).toISOString();
+  const failure = new OblienError("Expired", 429, "mail_quota_exhausted", { resetAt });
+  const policy = { ...h.mail.tenants.updatePolicy.mock.calls.at(-1)![1], periodEnd: resetAt, revision: 4 };
+  h.mail.tenants.getPolicy.mockResolvedValue(policy);
+  h.mail.tenants.updatePolicy.mockClear();
+  if (scenario === "revision conflict")
+    h.mail.tenants.updatePolicy.mockRejectedValueOnce(new OblienError("Conflict", 409, "mail_revision_conflict"));
+  h.mail.messages.send.mockImplementation(async () => {
+    if (scenario === "lost coverage") h.grants = "{}";
+    throw failure;
+  });
+  const request = { ...newsletter, attachments: [{ filename: "issue.pdf", contentType: "application/pdf", content: "AAEC" }] };
+  expect((await submit(request)).status).toBe(429);
+  expect(h.mail.tenants.updatePolicy).toHaveBeenCalledTimes(scenario === "lost coverage" ? 0 : 1);
+  expect(h.mail.messages.send).toHaveBeenCalledTimes(scenario === "second refusal" ? 2 : 1);
+  expect(h.mail.tenants.resume).not.toHaveBeenCalled();
 });
 
 it("returns a full queue to the worker, releases the reservation and preserves the original request on retry", async () => {
@@ -2046,6 +2182,7 @@ it("sells the sender API at its own price, enforces its quota, and preserves com
     periodEnd,
     computeCovered: ns !== namespace,
     serviceCovered: ns === namespace,
+    servicePaidThrough: periodEnd,
   }));
   const active = await (await call(owner, "/managed")).json();
   expect(active).toMatchObject({
@@ -2705,6 +2842,7 @@ it.each([["mailboxes", "mailboxes"], ["sending", "sending"], ["sending", "mailbo
       periodEnd,
       tierId: product === "dedicated" ? "capacity" : "reseller",
       serviceCovered: product !== "dedicated",
+      servicePaidThrough: periodEnd,
       computeCovered: product === "dedicated",
       billingMode: subscription.offer.billingMode,
       capacity:

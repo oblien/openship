@@ -583,6 +583,24 @@ it("offers mailbox capacity when a hosted mailbox cannot be created and keeps th
   expect(password.isConnected).toBe(true);
 });
 
+it.each([true, false])("limits renewal details and actions to billing managers (access %s)", async canManageMailBilling => {
+  mockMailPlans();
+  h.summary.mockResolvedValue({
+    plan: "solo", product: "sending", mailboxPlan: null, service: null, canManageMailBilling,
+    subscriptionTarget: "account", subscriptionPlan: { product: "sending", plan: "solo", renewalGrace: {
+      phase: "processing", paidThrough: "2027-01-20T12:30:00Z", deadline: "2027-01-22T12:30:00Z",
+    } },
+  });
+  h.changeStatus.mockResolvedValue({ change: null, pending: false });
+  h.sendingDomains.mockResolvedValue({ data: [] });
+  h.sendingKeys.mockResolvedValue({ data: [] });
+  await renderView("tab=sending&mailProduct=sending");
+  expect(container.textContent?.includes("Renewal processing")).toBe(canManageMailBilling);
+  expect(container.textContent).not.toContain("Change plan");
+  expect(container.textContent).not.toContain("Review payment");
+  expect(h.checkout).not.toHaveBeenCalled();
+});
+
 it.each(["more domains", "at maximum", "ownership conflict"])("handles a paid sender registration with %s", async scenario => {
   const limit = scenario === "at maximum" ? 50 : 10;
   mockMailPlans();

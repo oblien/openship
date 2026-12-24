@@ -18,7 +18,7 @@ import { ManagedServerStatus } from "@/components/servers/managed/ManagedServerS
 import { useServerDestinations } from "@/hooks/useServerDestinations";
 import { cloudSpacePlanLabel } from "@/lib/cloud-spaces";
 import { mailDashboardHref, planResourceHref, newServerBillingHref, scopedBillingHref } from "@/lib/billing-links";
-import { hasCheckoutStatus, subscriptionNeedsPayment } from "@/lib/billing-presentation";
+import { hasCheckoutStatus, managementNeedsPayment, subscriptionNeedsPayment } from "@/lib/billing-presentation";
 import { BillingHeader } from "@/app/(dashboard)/billing/_components/BillingHeader";
 import { UnavailablePanel } from "@/app/(dashboard)/billing/_components/BillingUnavailable";
 import { useManagementPlan } from "./useManagementPlan";
@@ -144,11 +144,7 @@ export function BillingPlanCards({
   const { t, locale } = useI18n();
   const subscription = management?.subscription;
   const trial = management?.trial;
-  const managementPending = Boolean(
-    management?.pendingCheckout ||
-    management?.change?.paymentUrl ||
-    subscriptionNeedsPayment(subscription?.status),
-  );
+  const managementPending = managementNeedsPayment(management);
   const chooseManage = trial && !managementPending && management?.purchasesAvailable;
   const plansHref = newServerBillingHref(organizationId);
   const pendingMailPurchase = mail?.pendingPlan && !mail.plan && !mail.service;
@@ -249,11 +245,13 @@ export function BillingPlanCards({
           }
           status={
             <span className="text-xs text-muted-foreground">
-              {managementPending
-                ? t.billing.hub.paymentPending
-                : management?.active
-                  ? t.billing.hub.active
-                  : t.billing.hub.inactive}
+              {subscription?.renewalGrace
+                ? t.billing.serviceRenewal[subscription.renewalGrace.phase]
+                : managementPending
+                  ? t.billing.hub.paymentPending
+                  : management?.active
+                    ? t.billing.hub.active
+                    : t.billing.hub.inactive}
             </span>
           }
           footer={
@@ -268,7 +266,7 @@ export function BillingPlanCards({
                   : t.billing.hub.viewPlan
           }
         >
-          {managementPending && (
+          {managementPending && !subscription?.renewalGrace && (
             <p className="rounded-xl bg-danger/10 p-3 text-sm text-danger">
               {t.billing.hub.paymentRequired}
             </p>
@@ -296,11 +294,13 @@ export function BillingPlanCards({
           title={mailPlanLabel(mail.plan ?? mail.pendingPlan, t.emails.cloudClient.included)}
           status={
             <span className="text-xs text-muted-foreground">
-              {pendingMailPurchase
-                ? t.billing.hub.paymentPending
-                : mail.plan
-                  ? t.billing.hub.active
-                  : t.billing.hub.inactive}
+              {mail.subscriptionPlan?.renewalGrace
+                ? t.billing.serviceRenewal[mail.subscriptionPlan.renewalGrace.phase]
+                : pendingMailPurchase
+                  ? t.billing.hub.paymentPending
+                  : mail.plan
+                    ? t.billing.hub.active
+                    : t.billing.hub.inactive}
             </span>
           }
           footer={pendingMailPurchase ? t.emails.cloudClient.resumeCheckout : t.billing.hub.viewPlan}

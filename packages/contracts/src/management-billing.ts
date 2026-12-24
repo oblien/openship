@@ -1,4 +1,5 @@
 import { Type, type Static } from "@sinclair/typebox";
+import { ServiceRenewalGraceSchema } from "./service-renewal";
 import { PRICING } from "@repo/core";
 import { CheckoutReturnModeSchema } from "./billing-inputs";
 import type { ResourceOperationSchema } from "./resource-operations";
@@ -49,6 +50,7 @@ export const ManagementStateSchema = Type.Object({
       interval: Type.Optional(interval),
       priceCents: Type.Integer(),
       periodEnd: nullableString,
+      renewalGrace: Type.Optional(ServiceRenewalGraceSchema),
       cancelAtPeriodEnd: Type.Boolean(),
       status: Type.String(),
     }),

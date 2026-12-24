@@ -873,6 +873,12 @@
     "computeAction": "View Compute plans",
     "dedicatedQuote": "Get a dedicated server quote"
   },
+  "serviceRenewal": {
+    "processing": "Renewal processing",
+    "retrying": "Payment retry pending",
+    "processingHint": "Your plan stays active until {date} while we process your renewal. No action is needed.",
+    "retryingHint": "Your plan stays active until {date}. Check your payment method before the next retry."
+  },
   "hub": {
     "addPlan": "Add plan",
     "addHint": "Choose Cloud capacity or manage your own servers.",

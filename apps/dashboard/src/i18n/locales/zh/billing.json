@@ -873,6 +873,12 @@
     "computeAction": "查看 Compute 套餐",
     "dedicatedQuote": "获取独立服务器报价"
   },
+  "serviceRenewal": {
+    "processing": "正在处理续订",
+    "retrying": "等待重试付款",
+    "processingHint": "续订处理期间，您的套餐将保持有效至 {date}。无需任何操作。",
+    "retryingHint": "您的套餐将保持有效至 {date}。请在下次重试前检查付款方式。"
+  },
   "hub": {
     "addPlan": "添加套餐",
     "addHint": "选择 Cloud 资源或管理您自己的服务器。",

@@ -106,6 +106,7 @@ async function paidSubscription(ctx: ExecutionContext, servers = 3, included = f
     status: "active",
     billingInterval: interval === "annual" ? "yearly" : "monthly",
     cancelAtPeriodEnd: false,
+    canceledAt: null,
     periodStart: new Date(Date.now() - 86400000).toISOString(),
     periodEnd: new Date(Date.now() + 86400000).toISOString(),
   };
@@ -152,6 +153,7 @@ beforeEach(() => {
       billingMode: sub ? "service" : "monthly",
       computeCovered: !sub && h.covered,
       serviceCovered: !!sub && h.paid,
+      servicePaidThrough: h.paid ? sub?.periodEnd : null,
       status: (sub && h.paid) || (!sub && h.covered) ? "active" : "canceled",
       periodStart: sub?.periodStart ?? null,
       periodEnd:
@@ -370,6 +372,43 @@ describe("no-card Manage Basic trial", () => {
 });
 
 describe("hosted management lifecycle with real persistence and locks", () => {
+  it("refreshes a warm server access cache at both paid and retry deadlines", async ({ onTestFinished }) => {
+    const ctx = await fixture();
+    const org = ctx.organizationId;
+    const namespace = managementNamespace(org);
+    const sub = await paidSubscription(ctx);
+    const start = Date.parse(sub.periodEnd!);
+    const deadline = new Date(start + 15_000).toISOString();
+    vi.useFakeTimers({ toFake: ["Date"], now: start - 1000 });
+    onTestFinished(() => { vi.useRealTimers(); });
+    expect(await getManagement(ctx)).toMatchObject({ active: true, serverLimit: 3 });
+    const original = h.provider.getEntitlement.getMockImplementation()!;
+    const paidThrough = sub.periodEnd!;
+    sub.status = "past_due";
+    sub.periodStart = paidThrough;
+    sub.periodEnd = new Date(start + 86400000).toISOString();
+    h.provider.getEntitlement.mockImplementation(async ns => {
+      const snapshot = await original(ns);
+      return ns !== namespace ? snapshot : {
+        ...snapshot, servicePaidThrough: paidThrough,
+        renewalGrace: { version: 1, namespace, eligible: true, state: "grace", phase: "retrying", startsAt: paidThrough, deadline },
+      };
+    });
+    vi.setSystemTime(start);
+    expect(await assertManagementActive(org)).toMatchObject({ limit: 3, row: { verified: { periodEnd: deadline } } });
+    expect(await getManagement(ctx)).toMatchObject({
+      active: true, subscription: { periodEnd: sub.periodEnd, renewalGrace: { phase: "retrying", paidThrough, deadline } },
+    });
+    await expect(purchaseManagement(ctx, { servers: 4, idempotencyKey: "change-during-retry" }))
+      .rejects.toMatchObject({ code: "MANAGEMENT_PAYMENT_PENDING" });
+    vi.setSystemTime(new Date(deadline));
+    await expect(assertManagementActive(org)).rejects.toMatchObject({ code: "MANAGEMENT_PLAN_REQUIRED" });
+    h.provider.getEntitlement.mockImplementation(original);
+    sub.status = "active";
+    expect(await getManagement(ctx)).toMatchObject({ active: true, serverLimit: 3 });
+    expect((await getManagement(ctx)).subscription?.renewalGrace).toBeUndefined();
+  });
+
   it("shares concurrent plan refreshes for the same organization only", async () => {
     const ctx = await fixture(), other = await fixture();
     await paidSubscription(ctx);

@@ -7,6 +7,7 @@ import type {
   OblienOffer,
   OblienSubscription,
 } from "../../lib/oblien-billing-api";
+import { serviceCoverage } from "./service-coverage";
 
 const termFields = {
   servers: z.number().int().min(2).max(100),
@@ -178,28 +179,10 @@ export function paidManagement(
 ) {
   const contract = managementSubscription(organizationId, namespace, subscription);
   if (!contract || !subscription) return null;
-  if (
-    entitlement.namespace !== namespace ||
-    entitlement.billingMode !== "service" ||
-    entitlement.computeCovered !== false ||
-    Date.parse(entitlement.periodEnd ?? "") !== Date.parse(subscription.periodEnd ?? "") ||
-    Date.parse(entitlement.periodStart ?? "") !== Date.parse(subscription.periodStart ?? "")
-  )
-    throw new AppError(
-      "The paid management cycle could not be verified",
-      502,
-      "MANAGEMENT_BILLING_MISMATCH",
-    );
-  const end = Date.parse(subscription.periodEnd ?? "");
-  if (
-    !entitlement.serviceCovered ||
-    entitlement.status !== "active" ||
-    !["active", "trialing", "past_due"].includes(subscription.status) ||
-    !Number.isFinite(end) ||
-    end <= now
-  )
-    return null;
-  return { ...contract, periodEnd: subscription.periodEnd! };
+  const coverage = serviceCoverage(namespace, subscription, entitlement, now);
+  // This cached timestamp is the exclusive access cutoff. The provider's
+  // subscription period remains available separately for billing operations.
+  return coverage && { ...contract, periodEnd: coverage.until, renewalGrace: coverage.renewalGrace };
 }
 
 /** The plan overview and server actions must agree, even between provider refreshes. */

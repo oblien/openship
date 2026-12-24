@@ -560,6 +560,28 @@ it("requires another choice if the requested management plan is no longer offere
   expect(button("Continue to checkout").disabled).toBe(false);
 });
 
+it.each(["processing", "retrying"] as const)("shows the %s deadline and prevents a second purchase", async phase => {
+  activateManagement();
+  const deadline = "2027-02-10T12:30:00Z";
+  state.subscription!.status = phase === "retrying" ? "past_due" : "active";
+  state.subscription!.periodEnd = "2027-03-08T12:30:00Z";
+  state.subscription!.renewalGrace = { phase, paidThrough: "2027-02-08T12:30:00Z", deadline };
+  await render();
+  const copy = baseDictionary.billing;
+  expect(host.textContent).toContain(copy.serviceRenewal[phase]);
+  expect(host.textContent).toContain(new Date(deadline).toLocaleString("en", { dateStyle: "medium", timeStyle: "short" }));
+  expect(host.textContent).not.toContain(copy.hub.paymentRequired);
+  expect(host.textContent).not.toContain(new Date(state.subscription!.periodEnd!).toLocaleDateString());
+  expect(button(copy.workspaces.changePlan).disabled).toBe(true);
+  if (phase === "retrying") {
+    await click(copy.hub.reviewPayment);
+    expect(h.replace).toHaveBeenCalledWith("/billing/manage?tab=payment", { scroll: false });
+  } else {
+    expect(host.textContent).not.toContain(copy.hub.reviewPayment);
+  }
+  expect(h.purchase).not.toHaveBeenCalled();
+});
+
 it("keeps the Manage payment controls in its own payments tab", async () => {
   activateManagement();
   await render();

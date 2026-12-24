@@ -22,6 +22,7 @@ import { managedMailApi } from "@/lib/api/managed-mail";
 import { mailDashboardHref, planResourceHref, type PlanResource, type PlanDetailTab } from "@/lib/billing-links";
 import { PlanDetailColumns, PlanDetailHeader, PlanDetailTabs } from "./PlanDetailLayout";
 import { OpenStripePortalButton } from "@/app/(dashboard)/billing/_components/OpenStripePortalButton";
+import { ServiceRenewalNotice } from "./ServiceRenewalNotice";
 import { PricingFacts } from "./PricingCard";
 import { mailAccountProduct, mailPlanFacts, mailPlanLabel, mailServiceLabel } from "./plan-presentation";
 
@@ -47,6 +48,7 @@ export function MailPlanDetails({
   const payments = serviceId ? !!data?.subscriptionTarget : !!data?.hasBillingAccount;
   const activeTab = tab === "usage" || (tab === "payment" && payments) ? tab : "overview";
   const planChange = data?.subscriptionTarget;
+  const renewal = data?.subscriptionPlan?.renewalGrace;
   const limits = data?.limits;
   const facts = limits
     ? mailPlanFacts(
@@ -83,6 +85,15 @@ export function MailPlanDetails({
             href={(next) => planResourceHref(resource, next)}
             payments={payments}
           />
+          {renewal && (
+            <ServiceRenewalNotice grace={renewal}>
+              {payments && activeTab !== "payment" && (
+                <Button asChild variant="secondary" size="sm">
+                  <Link href={planResourceHref(resource, "payment")}>{t.billing.hub.reviewPayment}</Link>
+                </Button>
+              )}
+            </ServiceRenewalNotice>
+          )}
           <PlanDetailColumns
             summary={
               <>
@@ -95,18 +106,16 @@ export function MailPlanDetails({
                   </div>
                   {facts.length > 0 && <PricingFacts facts={facts} />}
                 </section>
-                <Button asChild className="w-full">
-                  <Link
-                    href={
-                      planChange
-                        ? changeMailPlanHref(planChange, organizationId)
-                        : emailPlansHref(null, organizationId, data.product)
-                    }
-                  >
-                    {planChange ? t.billing.workspaces.changePlan : c.browsePlans}
-                    <Icon name="arrow-up-right" />
-                  </Link>
-                </Button>
+                {!renewal && (
+                  <Button asChild className="w-full">
+                    <Link href={planChange
+                      ? changeMailPlanHref(planChange, organizationId)
+                      : emailPlansHref(null, organizationId, data.product)}>
+                      {planChange ? t.billing.workspaces.changePlan : c.browsePlans}
+                      <Icon name="arrow-up-right" />
+                    </Link>
+                  </Button>
+                )}
               </>
             }
           >
