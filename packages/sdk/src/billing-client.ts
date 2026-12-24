@@ -9,6 +9,7 @@ export function createRemoteBillingOperations(http: HttpClient): BillingOperatio
       listProviderBilling: { method: "GET", path: () => "/billing" + ProviderBillingPaths.listProviderBilling, envelope: "data" },
       importProviderBilling: { method: "POST", path: () => "/billing" + ProviderBillingPaths.importProviderBilling, envelope: "data" },
       getManagement: { method: "GET", path: () => "/billing/manage", envelope: "data" },
+      startManagementTrial: { method: "POST", path: () => "/billing/manage/trial", envelope: "data" },
       purchaseManagement: { method: "POST", path: () => "/billing/manage/checkout", envelope: "data" },
       confirmManagementChange: { method: "POST", path: () => "/billing/manage/change", envelope: "data" },
       resumeManagementCheckout: { method: "POST", path: () => "/billing/manage/checkout/resume", envelope: "data" },

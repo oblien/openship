@@ -161,14 +161,17 @@ esac
   writeFileSync(join(bin, "bun"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
   writeFileSync(join(bin, "node"), `#!/bin/sh
 case "$1" in
-  -e|--version) exit 0 ;;
-  */dist/index.js) [ -t 0 ] && [ "$#" -eq 1 ] && echo CLI_OPENED || exit 91 ;;
+  -e) case "$2" in *encapsulate*) exit 0 ;; esac
+      PATH="$TEST_REAL_PATH" exec node "$@" ;;
+  --version) exit 0 ;;
+  */dist/index.js) if [ "$2" = "--version" ]; then echo 2.1.0; exit 0; fi
+     [ -t 0 ] && [ "$#" -eq 1 ] && echo CLI_OPENED || exit 91 ;;
   *) exit 92 ;;
 esac
 `, { mode: 0o755 });
   return {
     sandbox,
-    env: { ...env, HOME: directory, OPENSHIP_VERSION: "2.1.0", CI: "", OPENSHIP_NO_LAUNCH: "" },
+    env: { ...env, HOME: directory, TEST_REAL_PATH: process.env.PATH, OPENSHIP_VERSION: "2.1.0", CI: "", OPENSHIP_NO_LAUNCH: "" },
   };
 }
 

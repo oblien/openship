@@ -1,6 +1,7 @@
 import type { IconName } from "@repo/ui/icons";
 import type { Dictionary } from "@/i18n";
 import { interpolate } from "@/components/i18n-provider";
+import type { ManagementState } from "@repo/contracts";
 import type { ManagedMailSummary } from "@repo/contracts/managed-mail";
 import type { ApiPlan } from "./PricingCards";
 
@@ -11,6 +12,19 @@ export const formatPlanMoney = (cents: number, locale = "en") =>
     minimumFractionDigits: cents % 100 === 0 ? 0 : 2,
     maximumFractionDigits: 2,
   }).format(cents / 100);
+
+export function managementTrialTitle(
+  trial: NonNullable<ManagementState["trial"]>,
+  copy: Dictionary["billing"]["managementPlans"],
+  locale: string,
+) {
+  if (trial.status === "eligible") return copy.trialOffer;
+  const date = new Intl.DateTimeFormat(locale, {
+    dateStyle: "medium",
+    timeStyle: "short",
+  }).format(new Date(trial.endsAt));
+  return interpolate(trial.status === "active" ? copy.trialEnds : copy.trialEnded, { date });
+}
 
 /** Offer choices use the saved purchase, not today's tier name or price.
  * The provider still quotes and validates every change before payment. */

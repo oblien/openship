@@ -82,6 +82,22 @@ describe("pricing markdown", () => {
     expect(text).not.toContain("Paid Cloud Spaces include basic management");
   });
 
+  test("offers free static hosting only when the live catalog has a free project", () => {
+    const pricing = {
+      available: true,
+      annual: { enabled: false, monthsFree: 0 },
+      tiers: [plan("Hobby", 1200, 12000)],
+      customTiers: [],
+    } as CloudPricing;
+    const guide = "/docs/guides/free-static-hosting";
+    expect(pricingMarkdown(pricing, copy)).not.toContain(guide);
+
+    const text = pricingMarkdown({ ...pricing, freeTier: plan("Free", 0, 0, 1) }, copy);
+    expect(text).toContain("Free plan: $0, no payment card.");
+    expect(text).toContain("### Can I host a static site for free?");
+    expect(text).toContain(`https://openship.io${guide}`);
+  });
+
   test("prices email separately using the cheapest purchasable tier for each product", () => {
     const pricing: CloudPricing = {
       available: true,

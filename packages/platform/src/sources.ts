@@ -1,6 +1,6 @@
 import { AppError, FolderSessionBody, ResourceIdSchema, RevealSourceSchema, SourceScanOptionsSchema, parseInput, isStagedSource, isFolderSessionResult, isSourceScan,
   type SourceOperations, type StageSourceInput, type StagedSource, type SourceScan, type SourceScanOptions, type FolderSessionResult } from "@repo/contracts";
-import type { Authorization } from "./authorization";
+import { projectWritePermission, type Authorization } from "./authorization";
 import type { ExecutionContext } from "./context";
 import type { OperationResult } from "./deployments";
 
@@ -26,7 +26,7 @@ export function createSourceOperations(authorization: Authorization, dependencie
     if (!dependencies) throw new AppError("Source operations are not configured", 501, "CAPABILITY_UNAVAILABLE");
     return dependencies;
   };
-  const authorize = (ctx: ExecutionContext, projectId?: string) => authorization.authorize(ctx, { resourceType: "project", resourceId: projectId ?? "*", action: "write" });
+  const authorize = (ctx: ExecutionContext, projectId?: string) => authorization.authorize(ctx, projectWritePermission(projectId ?? "*"));
   return Object.freeze({
     async open(ctx, value = {}, options = {}) {
       const input = parseInput(FolderSessionBody, value);

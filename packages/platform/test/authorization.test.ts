@@ -1,10 +1,11 @@
-import { beforeEach, describe, expect, expectTypeOf, it } from "vitest";
+import { beforeEach, describe, expect, expectTypeOf, it, vi } from "vitest";
 import { RESOURCE_TYPES, isGrantableResourceType, type ResourceType } from "@repo/core";
 import {
   CHECKED_RESOURCE_TYPES,
   createAuthorization,
   isCheckedResourceType,
   permitsAction,
+  publishProjectPermission,
   type Authorization,
   type CheckedResourceType,
   type ExecutionContext,
@@ -31,6 +32,31 @@ beforeEach(async () => {
 });
 
 describe("shared authorization", () => {
+  it("preserves only trusted verification through scope changes and fails closed when absent", async () => {
+    const user = { ...alice.user, emailVerified: true, extra: "not an identity field" };
+    const verified = await auth.resolveScope({ ...alice, user }, "org-a");
+    user.emailVerified = false;
+    const result = await auth.authorize(verified, writeProject());
+    expect(result.user).toEqual({ ...alice.user, emailVerified: true });
+    expect(Object.isFrozen(result.user)).toBe(true);
+    expect(context.user.emailVerified).toBe(false);
+  });
+
+  it("uses one ownership lookup for the grant root per decision and rechecks on the next call", async () => {
+    state.members.set("org-a:alice", { id: "member-a", role: "restricted" });
+    state.grants.set("org-a:alice:project:project-a", { permissions: ["write"] });
+    state.deployments.set("release-a", { projectId: "project-a" });
+    const projects = vi.spyOn(state.repos.project, "findById");
+    const deployments = vi.spyOn(state.repos.deployment, "findById");
+    const release = { resourceType: "deployment", resourceId: "release-a", action: "write" } as const;
+    await auth.authorize(context, release);
+    expect(projects).toHaveBeenCalledOnce();
+    expect(deployments).toHaveBeenCalledOnce();
+    state.deployments.set("release-a", { projectId: "project-b" });
+    expect(await auth.checkPermissionOnResource(context, release)).toBe(false);
+    expect(projects).toHaveBeenCalledTimes(2);
+    expect(deployments).toHaveBeenCalledTimes(2);
+  });
   const billing = { resourceType: "billing", resourceId: "*", action: "admin" } as const;
 
   it.each(["admin", "member", "restricted"])("explains missing workspace billing access for a %s", async role => {
@@ -250,6 +276,43 @@ describe("shared authorization", () => {
     await expect(auth.authorize(token, writeProject())).rejects.toMatchObject({
       code: "NOT_FOUND",
     });
+  });
+
+  it("limits a scoped token to the member's current grants after a team role change", async () => {
+    const token = await auth.resolveScope({
+      ...alice,
+      tokenScope: { tokenId: "token-a" },
+      credential: { organizationId: "org-a", readOnly: false },
+    }, "org-a");
+    state.tokenGrants.set("token-a:project:project-a", { permissions: ["write"] });
+    expect(await auth.checkPermissionOnResource(token, writeProject())).toBe(true);
+    state.members.set("org-a:alice", { id: "member-a", role: "restricted" });
+    expect(await auth.checkPermissionOnResource(token, writeProject())).toBe(false);
+    state.grants.set("org-a:alice:project:project-a", { permissions: ["write"] });
+    expect(await auth.checkPermissionOnResource(token, writeProject())).toBe(true);
+    state.grants.clear();
+    await expect(auth.authorize(token, writeProject())).rejects.toMatchObject({ code: "NOT_FOUND" });
+  });
+
+  it("requires both the team and the credential to allow a collection action", async () => {
+    state.members.set("org-a:alice", { id: "member-a", role: "restricted" });
+    const token = await auth.resolveScope({
+      ...alice,
+      tokenScope: { tokenId: "token-a" },
+      credential: { organizationId: "org-a", readOnly: false },
+    }, "org-a");
+    const create = { ...writeProject("*"), projectCreate: true };
+    state.tokenGrants.set("token-a:project:*", { permissions: ["create"] });
+    expect(await auth.checkPermissionOnResource(token, create)).toBe(false);
+    state.grants.set("org-a:alice:project:*", { permissions: ["create"] });
+    expect(await auth.checkPermissionOnResource(token, create)).toBe(true);
+    expect(await auth.checkPermissionOnResource(token, publishProjectPermission())).toBe(false);
+    state.grants.set("org-a:alice:project:*", { permissions: ["write"] });
+    expect(await auth.checkPermissionOnResource(token, create)).toBe(true);
+    expect(await auth.checkPermissionOnResource(token, publishProjectPermission())).toBe(true);
+    expect(await auth.checkPermissionOnResource(token, writeProject("*"))).toBe(false);
+    state.tokenGrants.clear();
+    expect(await auth.checkPermissionOnResource(token, create)).toBe(false);
   });
 
   it("pins a bound token's resource resolution even on the legacy HTTP path", async () => {

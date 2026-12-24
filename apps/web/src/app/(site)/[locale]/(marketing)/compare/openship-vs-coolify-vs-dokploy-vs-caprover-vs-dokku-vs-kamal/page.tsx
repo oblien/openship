@@ -177,7 +177,6 @@ export default async function SelfHostedComparisonPage() {
                 ))}
               </table>
             </div>
-            <p className="compare-note">{copy(LABELS.starsDate, { date })}</p>
           </MarketingSection>
           <MarketingSection
             id="hosted"

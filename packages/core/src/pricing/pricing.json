@@ -7,6 +7,14 @@
     "monthsFree": 2
   },
   "oblien": {
+    "freeStaticHosting": {
+      "maxFiles": 1000,
+      "maxBytes": 25000000,
+      "maxArchiveBytes": 27097152,
+      "monthlyDeployments": 100,
+      "maxPendingUploads": 2,
+      "monthlyUploadBytes": 1000000000
+    },
     "buildResources": {
       "cpuCores": 1,
       "memoryMb": 2048,
@@ -95,7 +103,7 @@
         ],
         "services": false,
         "runningServices": 0,
-        "maxProjects": 0,
+        "maxProjects": 1,
         "maxResourceTier": "low",
         "computeMinutesPerMonth": 0,
         "buildMinutesPerMonth": 0,
@@ -107,7 +115,6 @@
       "features": [
         "staticOnly",
         "buildMinutes",
-        "projects",
         "freeSubdomains",
         "communitySupport"
       ],

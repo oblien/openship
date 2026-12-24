@@ -1,5 +1,7 @@
 "use client";
 
+import { hasOrganizationRole } from "@repo/core";
+
 import { cloudflareDiscoveryOnly } from "@repo/core";
 import { FormSkeleton } from "@/components/ui/Skeleton";
 import { useEffect, useId, useRef, useState } from "react";
@@ -72,7 +74,7 @@ export function DnsProviderConnectModal({
       try {
         const role = await authClient.organization.getActiveMemberRole();
         if (role.error) throw new Error(role.error.message || copy.loadFailed);
-        if (!["owner", "admin"].includes(role.data?.role ?? "")) {
+        if (!hasOrganizationRole(role.data, "admin")) {
           if (!cancelled) setErrorDenied(true);
           return;
         }

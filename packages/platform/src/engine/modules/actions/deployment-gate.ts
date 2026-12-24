@@ -11,6 +11,7 @@ import {
 import { diagnostics } from "@repo/core/diagnostics";
 import { repos, type ActionDeploymentRequest, type Project } from "@repo/db";
 import type { ExecutionContext } from "../../../context";
+import { deploymentPermission } from "../../../authorization";
 import {
   captureExecutionAuthority,
   resolveExecutionAuthority,
@@ -33,15 +34,7 @@ async function requireDeploymentProject(ctx: ExecutionContext, request: ActionDe
   if (request.intent.kind !== "push") return requireActionProject(ctx, request.projectId, true);
   const target = await repos.project.findByIdInOrganization(request.projectId, ctx.organizationId);
   if (!target || target.deletedAt) throw new AppError("Project not found", 404, "NOT_FOUND");
-  await authorization.authorize(
-    { ...ctx, scopeMode: "fixed" },
-    {
-      resourceType: "project",
-      resourceId: target.id,
-      action: "write",
-      capability: "deployments:trigger",
-    },
-  );
+  await authorization.authorize({ ...ctx, scopeMode: "fixed" }, deploymentPermission(target.id));
   return target;
 }
 

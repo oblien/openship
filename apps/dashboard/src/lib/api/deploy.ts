@@ -129,11 +129,14 @@ export interface PrepareAppConfig {
   rootDirectory: string;
   productionPaths: string[];
   port: number;
+  hasServer?: boolean;
+  hasBuild?: boolean;
+}
+
+export interface PrepareSingleAppCandidate extends PrepareAppConfig {
   hasServer: boolean;
   hasBuild: boolean;
 }
-
-export type PrepareSingleAppCandidate = PrepareAppConfig;
 
 /** One deployable sub-app discovered inside a monorepo. */
 export interface PrepareMonorepoApp {

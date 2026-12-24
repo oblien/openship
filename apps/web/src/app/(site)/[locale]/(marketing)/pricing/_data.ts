@@ -2,6 +2,7 @@ import type { Copy } from "@/i18n/copy";
 import { cloudFrom, money, type CloudPricing } from "@/lib/pricing";
 import { cloudPlanHref } from "@/lib/cloud-links";
 import { cloudSlaPlanSummary } from "@/lib/cloud-service";
+import { FREE_STATIC_HOSTING } from "@/lib/product";
 
 export interface FaqItem {
   q: string;
@@ -37,6 +38,7 @@ export function pricingFaqs(pricing: CloudPricing, copy: Copy) {
     {
       q: copy("How much does OpenShip Cloud cost?"),
       a: [
+        pricing.freeTier ? copy("Hosting one static site is free.") : null,
         startingPrice
           ? copy("Cloud plans start at {value0}/month.", { value0: startingPrice })
           : copy("See your dashboard for current Cloud plans and availability."),
@@ -48,6 +50,15 @@ export function pricingFaqs(pricing: CloudPricing, copy: Copy) {
         .filter((text): text is string => text !== null)
         .join(" "),
     },
+    ...(pricing.freeTier
+      ? [
+          {
+            q: copy(FREE_STATIC_HOSTING.question),
+            a: copy(FREE_STATIC_HOSTING.answer),
+            link: { href: "/docs/guides/free-static-hosting", label: copy("Publish a static site for free") },
+          },
+        ]
+      : []),
     {
       q: copy("Do I need to buy compute credits?"),
       a: copy(

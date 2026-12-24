@@ -55,7 +55,7 @@ export function selfHostedComparisonMarkdown(copy: Copy): string {
       `\n\n${copy(SELF_HOSTED_SUMMARY.closing)}`,
     `## ${copy(LABELS.pick)}\n\n` +
       SELF_HOSTED_PICKS.map((item) => `- **${item.tool}:** ${copy(item.text)}`).join("\n"),
-    `## ${copy(LABELS.features)}\n\n${copy(LABELS.legend)}\n\n${table}\n\n${copy(LABELS.starsDate, { date })}`,
+    `## ${copy(LABELS.features)}\n\n${copy(LABELS.legend)}\n\n${table}`,
     `## ${copy(LABELS.hosted)}\n\n${copy(LABELS.hostedDescription, { date })}\n\n${hosted}\n\n${copy(SELF_HOSTED_HOSTED_NOTE)}`,
     `## ${copy(LABELS.stronger)}\n\n` +
       SELF_HOSTED_STRENGTHS.map(

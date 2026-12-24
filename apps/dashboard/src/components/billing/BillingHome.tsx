@@ -8,7 +8,7 @@ import { emailPlansHref } from "@repo/core/managed-mail";
 import type { ManagedMailSummary } from "@repo/contracts/managed-mail";
 import { managedMailApi } from "@/lib/api/managed-mail";
 import { useScopedResource } from "@/hooks/use-scoped-resource";
-import { mailAccountProduct, mailPlanLabel, mailServiceLabel } from "./plan-presentation";
+import { mailAccountProduct, mailPlanLabel, mailServiceLabel, managementTrialTitle } from "./plan-presentation";
 import type { BillingPendingCheckout, ManagementState, ServerDetail } from "@repo/contracts";
 import { useI18n, interpolate } from "@/components/i18n-provider";
 import { PageContainer } from "@/components/ui/PageContainer";
@@ -22,6 +22,7 @@ import { hasCheckoutStatus, subscriptionNeedsPayment } from "@/lib/billing-prese
 import { BillingHeader } from "@/app/(dashboard)/billing/_components/BillingHeader";
 import { UnavailablePanel } from "@/app/(dashboard)/billing/_components/BillingUnavailable";
 import { useManagementPlan } from "./useManagementPlan";
+import { ManagementTrialReminder } from "./ManagementTrialReminder";
 import { PendingCheckoutsProvider, usePendingCheckouts } from "./PendingCheckoutsContext";
 
 /** One account-scoped overview, using the same inventory and saved Manage contract as details. */
@@ -31,6 +32,16 @@ export function BillingHome() {
       <BillingHomeContent />
     </PendingCheckoutsProvider>
   );
+}
+
+type ManageSummary = Pick<
+  ManagementState,
+  "active" | "subscription" | "pendingCheckout" | "change" | "trial" | "purchasesAvailable"
+>;
+
+function hasManagePlan(plan?: ManageSummary | null) {
+  return Boolean(plan?.subscription || plan?.pendingCheckout ||
+    (plan?.trial && plan.trial.status !== "eligible"));
 }
 
 function BillingHomeContent() {
@@ -55,15 +66,12 @@ function BillingHomeContent() {
     inventory.data?.servers.filter(
       ({ managed }) => managed && (managed.planTierId !== "free" || managed.resources),
     ) ?? [];
-  const subscription = management.data?.subscription;
   const hasPlans =
-    spaces.length > 0 ||
-    Boolean(subscription) ||
-    Boolean(savedMail) ||
-    pending.count > 0 ||
-    Boolean(management.data?.pendingCheckout);
+    spaces.length > 0 || hasManagePlan(management.data) || Boolean(savedMail) || pending.count > 0;
   const loading = inventory.loading || management.loading || pending.loading || mail.loading;
   const error = inventory.error || management.error || pending.error;
+  const paymentPending = pending.count > 0 || pending.attentionCount > 0 ||
+    mail.data?.pendingPlan || mail.data?.services?.some(service => service.pendingCheckout);
   const refresh = () => {
     inventory.refresh();
     management.refresh();
@@ -75,6 +83,13 @@ function BillingHomeContent() {
     <PageContainer className="@container/billing-home space-y-6">
       <BillingHeader />
       <BillingSections view="plans" />
+      {!loading && !error && !mail.error && !paymentPending && inventory.organizationId && management.data && (
+        <ManagementTrialReminder
+          management={management.data}
+          organizationId={inventory.organizationId}
+          contextKey={inventory.contextKey}
+        />
+      )}
       {(error || mail.error) && (
         <div
           role="alert"
@@ -120,10 +135,7 @@ export function BillingPlanCards({
   showAddPlan = true,
 }: {
   spaces: Array<Pick<ServerDetail, "id" | "name" | "managed" | "cloudReference">>;
-  management: Pick<
-    ManagementState,
-    "active" | "subscription" | "pendingCheckout" | "change"
-  > | null;
+  management: ManageSummary | null;
   pending?: BillingPendingCheckout[];
   mail?: ManagedMailSummary | null;
   organizationId?: string;
@@ -131,11 +143,13 @@ export function BillingPlanCards({
 }) {
   const { t, locale } = useI18n();
   const subscription = management?.subscription;
+  const trial = management?.trial;
   const managementPending = Boolean(
     management?.pendingCheckout ||
     management?.change?.paymentUrl ||
     subscriptionNeedsPayment(subscription?.status),
   );
+  const chooseManage = trial && !managementPending && management?.purchasesAvailable;
   const plansHref = newServerBillingHref(organizationId);
   const pendingMailPurchase = mail?.pendingPlan && !mail.plan && !mail.service;
   const cards = new Map(
@@ -217,7 +231,7 @@ export function BillingPlanCards({
           </PlanCard>
         );
       })}
-      {(subscription || management?.pendingCheckout) && (
+      {hasManagePlan(management) && (
         <PlanCard
           href={scopedBillingHref(
             managementPending ? "/billing/manage?tab=payment" : "/billing/manage",
@@ -225,11 +239,12 @@ export function BillingPlanCards({
               organizationId,
             },
           )}
+          ariaLabel={chooseManage ? `OpenShip Manage · ${t.billing.onboarding.choosePlan}` : undefined}
           illustration="server-management"
           kind={t.billing.hub.management}
           title={
-            subscription
-              ? `OpenShip Manage · ${t.billing.managementPlans[subscription.plan ?? "basic"]}`
+            subscription || trial
+              ? `OpenShip Manage · ${t.billing.managementPlans[subscription?.plan ?? "basic"]}`
               : "OpenShip Manage"
           }
           status={
@@ -242,17 +257,24 @@ export function BillingPlanCards({
             </span>
           }
           footer={
-            subscription
-              ? interpolate(t.billing.managementPlans.serversIncluded, {
-                  count: String(subscription.servers),
-                })
-              : t.billing.hub.reviewPayment
+            managementPending
+              ? t.billing.hub.reviewPayment
+              : chooseManage
+                ? t.billing.onboarding.choosePlan
+                : subscription
+                  ? interpolate(t.billing.managementPlans.serversIncluded, {
+                      count: String(subscription.servers),
+                    })
+                  : t.billing.hub.viewPlan
           }
         >
           {managementPending && (
             <p className="rounded-xl bg-danger/10 p-3 text-sm text-danger">
               {t.billing.hub.paymentRequired}
             </p>
+          )}
+          {trial && !managementPending && (
+            <p className="text-sm font-medium">{managementTrialTitle(trial, t.billing.managementPlans, locale)}</p>
           )}
           <p className="text-sm leading-6 text-muted-foreground">
             {t.billing.purchase.manageDescription}

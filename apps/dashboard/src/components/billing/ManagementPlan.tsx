@@ -18,7 +18,7 @@ import { BillingIntervalPicker, annualSavingsLabel } from "./BillingIntervalPick
 import { CloudPurchaseHeaderContent } from "./CloudPurchaseContext";
 import { PlanChangeModal } from "./PlanChangeModal";
 import { ManagementServers } from "./ManagementServers";
-import { formatPlanMoney as money } from "./plan-presentation";
+import { formatPlanMoney as money, managementTrialTitle } from "./plan-presentation";
 import { ManagementServerSlots } from "./ManagementServerSlots";
 import { ManagementPlanLayout } from "./ManagementPlanLayout";
 import { ComputePlansCard, ManagementBenefits, ManagementPlanCard, ManagementPlanIcon } from "./ManagementPlanCard";
@@ -503,6 +503,31 @@ export function ManagementPlan({
       }}
     />
   );
+  const trialMatchesSelection = plan === "basic" && count === included("basic");
+  const trialNotice = data.trial && (data.trial.status !== "eligible" || trialMatchesSelection) && (
+    <section className="flex flex-wrap items-center justify-between gap-4 rounded-2xl bg-card p-5">
+      <div className="min-w-0 flex-1 basis-72" role="status">
+        <h3 className="font-medium text-foreground">
+          {managementTrialTitle(data.trial, copy, locale)}
+        </h3>
+        <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
+          {data.trial.status === "eligible"
+            ? interpolate(copy.trialDescription, { count: String(included("basic")) })
+            : copy.trialHint}
+        </p>
+      </div>
+      {data.trial.status === "eligible" && (
+        <Button disabled={selectionDisabled || refreshing} onClick={() => void run(managementApi.startTrial)}>
+          {copy.startTrial}
+        </Button>
+      )}
+      {data.trial.status === "active" && !embedded && data.connectedServers < data.serverLimit && (
+        <Button asChild>
+          <Link href="/servers/new">{t.servers.list.addServer}</Link>
+        </Button>
+      )}
+    </section>
+  );
   const purchaseContent = (
     <div className="@container/management min-w-0 space-y-5 max-md:pb-[calc(9rem+env(safe-area-inset-bottom))]">
       {(error || action.error) && (
@@ -522,6 +547,7 @@ export function ManagementPlan({
       {embedded || showingDetails ? intervalPicker : !detailView && (
         <CloudPurchaseHeaderContent mode="manage" controls={intervalPicker} />
       )}
+      {!showingDetails && trialNotice}
       {showingDetails && data.subscription && editing === "plan" && (
         <div className="grid gap-3 rounded-xl bg-muted/30 p-4 text-sm sm:grid-cols-2">
           <div>
@@ -705,6 +731,9 @@ export function ManagementPlan({
                   </span>
                 </p>
               </div>
+              {data.trial?.status === "active" && data.purchasesAvailable && !selectionDisabled && !quote && (
+                <p className="text-xs leading-5 text-muted-foreground">{copy.trialPayment}</p>
+              )}
               {!quote &&
                 !data.pendingCheckout &&
                 !data.change &&
@@ -728,13 +757,15 @@ export function ManagementPlan({
                         ? t.billing.pricing.currentPlan
                         : data.subscription && data.subscription.status !== "canceled"
                           ? t.billing.planChange.review
-                          : t.billing.managementDetail.checkout}
+                          : data.trial?.status === "active"
+                            ? interpolate(t.billing.onboarding.subscribe, { name: copy[plan] })
+                            : t.billing.managementDetail.checkout}
                   </Button>
                 )}
             </div>
           </section>
           {!showingDetails && recoveryControls}
-          {!showingDetails && !embedded && data.active && (
+          {!showingDetails && !embedded && data.active && !data.trial && (
             <section className="space-y-4 rounded-2xl bg-card p-5">
               <h3 className="font-medium">Your infrastructure</h3>
               <p>
@@ -793,6 +824,7 @@ export function ManagementPlan({
         onChange={(tab) => onDetailTabChange?.(tab)}
         ariaLabel={t.billing.layout.title}
       />
+      {trialNotice}
       {data.change && !data.change.paymentUrl && detailTab === "overview" && (
         <section
           role="status"

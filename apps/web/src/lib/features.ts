@@ -1,5 +1,5 @@
 import type { FeatureIllustrationName } from "@repo/ui/illustrations";
-import { CLOUD_DESCRIPTION, DEPLOYMENT_FLOW } from "./product";
+import { CLOUD_DESCRIPTION, DEPLOYMENT_FLOW, FREE_STATIC_HOSTING } from "./product";
 
 /**
  * Features catalog — one source of truth for the `/features` grid and each
@@ -230,6 +230,7 @@ export const FEATURES: Feature[] = [
     ],
     guide: "/docs/architecture/runtime-model",
     screenshot: null,
+    faq: [{ q: FREE_STATIC_HOSTING.question, a: FREE_STATIC_HOSTING.answer }],
   },
   {
     slug: "traffic-analytics",

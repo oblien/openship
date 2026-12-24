@@ -4,6 +4,7 @@ export * from "./docker-swarm";
 export * from "./actions";
 export * from "./action-capabilities";
 export * from "./stacks";
+export * from "./static-site";
 export * from "./package-manager-version";
 export * from "./runtime-image";
 export * from "./stack-roles";
