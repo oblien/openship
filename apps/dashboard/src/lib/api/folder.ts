@@ -1,4 +1,4 @@
-import type { StaticUploadArchive, StaticUploadProject, StaticUploadStatus, StaticUploadTicket } from "@repo/core";
+import { SOURCE_UPLOAD, type StaticUploadArchive, type StaticUploadProject, type StaticUploadStatus, type StaticUploadTicket } from "@repo/core";
 import type { FolderSessionResult, FolderSessionInput, FolderScanInput, SourceScan } from "@repo/contracts";
 import type { FolderFile } from "@/utils/tarGz";
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
@@ -47,7 +47,7 @@ export const folderApi = {
     // The API relay must use the same active organization as the session.
     // Keep external upload targets separate from OpenShip's request headers.
     if (withCredentials && url === endpoints.projects.folderUpload(session.sessionId)) {
-      await api.post(url, archive, { headers, timeout: 15 * 60_000 });
+      await api.post(url, archive, { headers, timeout: SOURCE_UPLOAD.timeoutMs });
       return;
     }
     // Absolute URL → use as-is; relative path → resolve against the API base.

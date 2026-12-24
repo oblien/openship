@@ -16,6 +16,7 @@ import {
   getFolderSession,
 } from "@repo/platform/engine/modules/projects/folder/session-store";
 import type { FolderSessionResult, StagedSource } from "@repo/contracts";
+import { MAX_SOURCE_BYTES, uploadContentLengthLimit } from "@repo/core";
 import { repos } from "@repo/db";
 import { managementNamespace } from "@repo/platform/engine/modules/billing/management.service";
 import { env } from "@repo/platform/engine/config/env";
@@ -94,6 +95,7 @@ async function open(name?: string) {
   expect(target.upload.absoluteUrl).toBe(
     `${origin}/api/projects/folder/upload/${target.sessionId}`,
   );
+  expect(uploadContentLengthLimit(target.upload.method, new URL(target.upload.absoluteUrl).pathname)).toBe(MAX_SOURCE_BYTES);
   return target;
 }
 

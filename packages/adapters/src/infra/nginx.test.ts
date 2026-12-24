@@ -4166,14 +4166,22 @@ describe("dashboard folder relay", () => {
     expect(panel).toContain("proxy_read_timeout 1800s;");
     await nginx.registerRoute(OURS);
     expect(conf("app-example-com")).not.toContain("300000000");
+    await nginx.registerRoute({ ...OURS, targetUrl: "http://10.0.0.9:3009", controlPlaneDashboard: true });
+    expect(conf("app-example-com")).not.toContain("/folder/upload/");
   });
 
   test("repairs only old panels once and honors configured limits", async () => {
     const { nginx, files, conf } = setup();
-    await nginx.registerRoute({ ...PROXY, controlPlaneDashboard: true, proxy: { clientMaxBodySize: "20m" } });
+    await nginx.registerRoute({ ...PROXY, controlPlaneDashboard: true, proxy: {
+      clientMaxBodySize: "20m", proxySendTimeout: "45s",
+    } });
     const panel = conf("app-example-com")!;
     expect(panel).toContain("client_max_body_size 20m;");
     expect(panel).not.toContain("300000000");
+    expect(panel).toContain("proxy_send_timeout 45s;");
+    expect(panel).not.toContain("proxy_send_timeout 1800s;");
+    expect(panel).toContain("proxy_read_timeout 1800s;");
+    expect(panel).toContain("client_body_timeout 1800s;");
     files.set(`${SITES}/app-example-com.conf`, panel.replace("/api/proxy/api/projects/folder/upload/", "/old/"));
     expect((await nginx.reapplyStoredRoutes()).repaired).toEqual([PROXY.domain]);
     expect((await nginx.reapplyStoredRoutes()).repaired).toEqual([]);

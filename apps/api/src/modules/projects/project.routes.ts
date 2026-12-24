@@ -13,7 +13,7 @@
  */
 
 import { Hono } from "hono";
-import { MAX_SOURCE_BYTES } from "@repo/core";
+import { SOURCE_UPLOAD } from "@repo/core";
 import {
   UpdateProjectEdgePagesSchema,
   WebhookPageInputSchema,
@@ -309,7 +309,7 @@ r.post(
 // Source bytes are staged privately on either installation; only the selected
 // execution server runs builds. The operation checks ownership and its ticket.
 r.post(
-  "/folder/upload/:sessionId",
+  SOURCE_UPLOAD.route,
   {
     tag: "project:write",
     collection: true,
@@ -319,9 +319,9 @@ r.post(
       "Send the source archive to the authenticated upload URL from folder/session outside JSON-RPC.",
   },
   bodyLimit({
-    maxSize: MAX_SOURCE_BYTES,
+    maxSize: SOURCE_UPLOAD.maxBytes,
     onError: (c) =>
-      c.json({ error: "Upload exceeds the 300MB limit.", code: "PAYLOAD_TOO_LARGE" }, 413),
+      c.json({ error: `Upload exceeds the ${SOURCE_UPLOAD.maxBytes / 1_000_000}MB limit.`, code: "PAYLOAD_TOO_LARGE" }, 413),
   }),
   folder.uploadRelay,
 );

@@ -46,6 +46,37 @@ function server(scanOverrides: Record<string, unknown> = {}) {
 }
 
 describe("SDK source deployments", () => {
+  it.each(["application/gzip", "application/zip"])("streams the exact %s size through the authenticated relay", async type => {
+    const sessionId = "abcdefghijklmnopqrstuv_-";
+    const url = `projects/folder/upload/${sessionId}`;
+    const absoluteUrl = `https://ship.test/api/${url}`;
+    const fetcher = vi.fn(async (request: string, init?: RequestInit) => {
+      if (request.endsWith("/folder/session")) return Response.json({
+        sessionId, expiresAt: Date.now() + 60_000,
+        upload: { url, absoluteUrl, method: "POST", requiresAuth: true, withCredentials: true,
+          headers: { "x-upload-ticket": "once", "Content-Type": type } },
+      });
+      expect(request).toBe(absoluteUrl);
+      const headers = new Headers(init?.headers);
+      expect(headers.get("authorization")).toBe("Bearer api-credential");
+      expect(headers.get("x-upload-ticket")).toBe("once");
+      expect(headers.get("content-type")).toBe(type);
+      const bytes = await new Response(init?.body).arrayBuffer();
+      expect(bytes.byteLength).toBeGreaterThan(0);
+      expect(headers.get("content-length")).toBe(String(bytes.byteLength));
+      return new Response(null, { status: 204 });
+    });
+    const ship = new OpenshipClient({ baseUrl: "https://ship.test", token: "api-credential", fetch: fetcher });
+    if (type === "application/zip") {
+      const path = join(await directory(), "Demo.zip");
+      await writeFile(path, Buffer.from([80, 75, 0, 255]));
+      await ship.sources.stage({ source: { type: "artifact", path } });
+    } else {
+      await ship.sources.stage({ source: { type: "files", files: { "index.html": "hello" } } });
+    }
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+
   it("preserves the scanned PHP version through project creation", async () => {
     const s = server({ runtimeImage: "custom/runtime:83", runtimeVersion: "8.3", stack: "laravel", projectType: "app", packageManager: "composer", installCommand: "composer install", buildImage: "php:8.3-cli-bookworm", services: [] });
     await s.client.deploy({ source: { type: "files", files: { "composer.json": "{}" } } });

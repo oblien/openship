@@ -25,7 +25,7 @@
  *   the client.
  */
 
-import { MAX_SOURCE_BYTES } from "@repo/core";
+import { uploadContentLengthLimit } from "@repo/core";
 import { diagnosticId, reportError, type ErrorContext } from "@repo/core/diagnostics";
 import type { NextRequest } from "next/server";
 
@@ -142,11 +142,7 @@ async function proxy(req: NextRequest, pathSegments: string[]): Promise<Response
   headers.set("X-Request-ID", requestId);
   // Preserve bounded lengths on streaming uploads. Both receivers also limit
   // the actual bytes read. All other routes keep the normal proxy policy.
-  const limit = upstream.pathname.startsWith("/api/actions/runtime/") && ["PUT", "PATCH"].includes(req.method)
-    ? 64 * 1024 * 1024
-    : req.method === "POST" && /^\/api\/projects\/folder\/upload\/[a-zA-Z0-9_-]+$/.test(upstream.pathname)
-      ? MAX_SOURCE_BYTES
-      : 0;
+  const limit = uploadContentLengthLimit(req.method, upstream.pathname);
   const length = req.headers.get("content-length");
   if (limit && length && /^\d+$/.test(length) && Number(length) <= limit)
     headers.set("content-length", length);

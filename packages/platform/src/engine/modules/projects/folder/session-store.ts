@@ -8,7 +8,7 @@ import { randomBytes } from "node:crypto";
 // Type-only — keeps this module runtime-dependency-free (see the note above).
 import type { DeployableService } from "../../../lib/deployable-service";
 import type { ExecutionContext } from "../../../../context";
-import type { OpenshipEnv } from "@repo/core";
+import { SOURCE_UPLOAD, type OpenshipEnv } from "@repo/core";
 
 export type FolderUploadMode = "api-relay";
 
@@ -51,7 +51,7 @@ export interface FolderSession {
 const sessions = new Map<string, FolderSession>();
 
 export function newFolderSessionId(): string {
-  return randomBytes(18).toString("base64url");
+  return randomBytes(SOURCE_UPLOAD.sessionBytes).toString("base64url");
 }
 
 export function putFolderSession(session: FolderSession): void {

@@ -25,27 +25,27 @@ function detectStack(dir: string): string | undefined {
 export async function stageRemoteSource(http: HttpClient, input: StageSourceInput, options: { signal?: AbortSignal; onStep?: (message: string) => void } = {}): Promise<StagedSource> {
   const { signal, onStep } = options;
   signal?.throwIfAborted();
-  async function upload(path: string, hints: FolderSessionInput, size?: number) {
+  async function upload(file: { path: string; size: number }, hints: FolderSessionInput) {
     onStep?.("Creating upload session");
     const result = await requestSourceSession(http, {
       projectId: input.projectId, serverId: input.serverId, ...hints,
     }, signal);
-    const stream = createReadStream(path);
+    const stream = createReadStream(file.path);
     try {
       onStep?.("Uploading source");
       // A known length lets the API relay stream large archives through its byte limiter.
-      const target = size
-        ? { ...result.upload, headers: { ...result.upload.headers, "Content-Length": String(size) } }
+      const target = result.upload.requiresAuth
+        ? { ...result.upload, headers: { ...result.upload.headers, "Content-Length": String(file.size) } }
         : result.upload;
       await http.upload(target, Readable.toWeb(stream) as ReadableStream<Uint8Array>, {
-        signal, duplex: "half", ...(hints.artifact && { timeoutMs: 30 * 60_000 }),
+        signal, duplex: "half",
       });
     } finally { stream.destroy(); }
     return { sessionId: result.sessionId, serverId: result.serverId, workspaceId: result.workspaceId, expiresAt: result.expiresAt };
   }
   if (input.source.type === "artifact") {
     const file = await prepareArtifactFile(input.source.path);
-    return upload(file.path, { name: input.name ?? file.name, artifact: true }, file.size);
+    return upload(file, { name: input.name ?? file.name, artifact: true });
   }
   const source = await prepareSourceDirectory(input.source, {
     signal,
@@ -55,7 +55,7 @@ export async function stageRemoteSource(http: HttpClient, input: StageSourceInpu
     onStep?.("Packaging folder");
     const archive = await archiveSourceDirectory(source.directory, { signal });
     try {
-      return await upload(archive.path, {
+      return await upload(archive, {
         name: input.name ?? (source.temporary ? "app" : basename(source.directory)),
         packageManager: input.packageManager ?? detectPackageManager(source.directory),
         stack: input.stack ?? detectStack(source.directory),

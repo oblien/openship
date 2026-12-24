@@ -136,7 +136,8 @@ export async function archiveSourceDirectory(directory: string, options: { tempo
         return true;
       },
     }, ["."]);
-    await pipeline(archive, createWriteStream(path, { flags: "wx", mode: 0o600 }), { signal: options.signal });
-    return { path, dispose };
+    const output = createWriteStream(path, { flags: "wx", mode: 0o600 });
+    await pipeline(archive, output, { signal: options.signal });
+    return { path, size: output.bytesWritten, dispose };
   } catch (error) { await dispose(); throw error; }
 }

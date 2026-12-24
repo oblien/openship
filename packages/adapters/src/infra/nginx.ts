@@ -70,7 +70,8 @@ import {
 import { edgeIpv6Include } from "./edge-ipv6";
 import { reloadBareOpenResty } from "./openresty-reload";
 import {
-  MAX_SOURCE_BYTES,
+  DASHBOARD_PROXY_PREFIX,
+  SOURCE_UPLOAD,
   assertLocalHostExecutionAllowed,
   safeErrorMessage,
   withKeyedMutex,
@@ -282,6 +283,29 @@ const HTTPS_UPGRADE = `if ($openship_redirect_https) {
         }
 
         `;
+
+const DASHBOARD_UPLOAD_LOCATION = `location ~ "^${DASHBOARD_PROXY_PREFIX}${SOURCE_UPLOAD.apiPattern}$"`;
+
+/** Only the adopted dashboard's ticketed relay gets larger defaults.
+ * Explicit server settings are inherited independently for each directive. */
+function renderDashboardUpload(origin: string, proxy: ProxySettings | null | undefined, head: string): string {
+  const timeout = `${SOURCE_UPLOAD.timeoutMs / 1000}s`;
+  const defaults: Record<string, string> = {
+    clientMaxBodySize: String(SOURCE_UPLOAD.maxBytes),
+    clientBodyTimeout: timeout,
+    proxySendTimeout: timeout,
+    proxyReadTimeout: timeout,
+  } satisfies ProxySettings;
+  const inherited = sanitizeProxySettings(proxy) ?? {};
+  const directives = PROXY_DIRECTIVES
+    .filter(({ key }) => defaults[key] !== undefined && !Object.hasOwn(inherited, key))
+    .map(({ key, directive }) => `${directive} ${defaults[key]};`);
+  return `
+    ${DASHBOARD_UPLOAD_LOCATION} {
+        ${head}${[...directives, `proxy_pass ${origin};`, PROXY_HEADERS].join("\n        ")}
+    }
+`;
+}
 
 /**
  * Render extra path-prefix proxy locations (composite single-domain routing, and
@@ -2187,20 +2211,20 @@ export class NginxProvider implements RoutingProvider, SslProvider {
     // so route recovery and the host-port ownership inventory still see it.
     const dashboard = !hostRedirect && "controlPlaneDashboard" in route && route.controlPlaneDashboard
       ? new URL(route.targetUrl) : null;
-    const retryPanel = dashboard && isLoopbackHost(dashboard.hostname) &&
-      dashboard.pathname === "/" && !dashboard.search && !dashboard.hash;
-    const retryErrors = retryPanel ? `
+    const dashboardOrigin = dashboard && isLoopbackHost(dashboard.hostname) &&
+      dashboard.pathname === "/" && !dashboard.search && !dashboard.hash ? dashboard.origin : null;
+    const retryErrors = dashboardOrigin ? `
         recursive_error_pages on;
         error_page 502 = @osh_retry_dashboard;
         error_page 504 ${EDGE_UPSTREAM_DOWN_LOCATION_NAME};` : "";
-    const retryLocation = retryPanel ? `
+    const retryLocation = dashboardOrigin ? `
 
     location @osh_retry_dashboard {
         # API callbacks, WebSockets and writes must never be replayed.
         if ($request_method !~ ^(GET|HEAD)$) { return 502; }
         if ($uri ~ ^/api(?:/|$)) { return 502; }
         if ($http_upgrade != "") { return 502; }
-        proxy_pass ${dashboard.origin};
+        proxy_pass ${dashboardOrigin};
         ${PROXY_HEADERS}
     }` : "";
     const locationBody = hostRedirect
@@ -2232,11 +2256,13 @@ export class NginxProvider implements RoutingProvider, SslProvider {
     // redirected would be a split-brain vhost, and a webhook POST would lose its
     // body to the 301. (ACME_CHALLENGE_LOCATION is emitted separately below and
     // deliberately KEPT — a redirecting host still issues its own certificate.)
-    const extraLocations = hostRedirect ? "" : renderProxyLocations(route, { httpsUpgrade: false });
-    // The same set for the ONE block that upgrades plain HTTP — see httpsUpgradeBody.
-    const upgradingExtraLocations = hostRedirect
-      ? ""
-      : renderProxyLocations(route, { httpsUpgrade: true });
+    const extraLocations = (httpsUpgrade: boolean) => {
+      if (hostRedirect) return "";
+      const locations = renderProxyLocations(route, { httpsUpgrade });
+      if (!dashboardOrigin) return locations;
+      const head = (httpsUpgrade ? HTTPS_UPGRADE : "") + redirectRules + urlShape;
+      return locations + renderDashboardUpload(dashboardOrigin, route.proxy, head);
+    };
     // Response headers: global ones literally, path-scoped ones via the map prelude.
     const serverHeaders = hostRedirect ? "" : renderServerHeaders(route, slug);
     // http-scope `map` blocks the path-scoped headers read. Prepended to the file
@@ -2333,25 +2359,13 @@ export class NginxProvider implements RoutingProvider, SslProvider {
     const accessPages = route.protection
       ? renderRouteProtection(route.protection, maintenance, filters)
       : `${maintenance ? `    server_rewrite_by_lua_block {\n${maintenance}    }\n` : ""}${filters ?? ""}`;
-    // The same-origin dashboard forwards this single-use ticket to the
-    // authenticated API relay. Keep operator overrides and all other limits.
-    const uploadLocation = (upgrade: string) => retryPanel ? `
-    location ~ "^/api/proxy/api/projects/folder/upload/[A-Za-z0-9_-]{24}$" {
-        ${upgrade}${redirectRules}${urlShape}${route.proxy?.clientMaxBodySize ? "" : `client_max_body_size ${MAX_SOURCE_BYTES};`}
-        ${route.proxy?.clientBodyTimeout ? "" : "client_body_timeout 1800s;"}
-        ${route.proxy?.proxySendTimeout ? "" : "proxy_send_timeout 1800s;"}
-        ${route.proxy?.proxyReadTimeout ? "" : "proxy_read_timeout 1800s;"}
-        proxy_pass ${dashboard.origin};
-        ${PROXY_HEADERS}
-    }
-` : "";
     const sharedBody = `${accessPages}${serverHeaders}${proxyOpts}
-${webhookLocation}${extraLocations}${uploadLocation("")}`;
+${webhookLocation}${extraLocations(false)}`;
     // Same, for the :80 block that pairs with `redirectOrServeLocation`: every location
     // that serves project traffic upgrades, not just `/`. The webhook location is the one
     // exemption — a 30x there drops the delivery's POST body.
     const httpsUpgradeBody = `${accessPages}${serverHeaders}${proxyOpts}
-${webhookLocation}${upgradingExtraLocations}${uploadLocation(HTTPS_UPGRADE)}`;
+${webhookLocation}${extraLocations(true)}`;
 
     // No TLS listener: either TLS isn't ours to terminate for this host, or a
     // placeholder cert couldn't be produced. provisionCert() re-registers with the
@@ -2599,7 +2613,7 @@ ${serveLocation}
         const gen = readVhostGeneration(conf);
         // Upgrade existing panels without a fleet-wide generation bump.
         const oldPanel = gen === VHOST_GENERATION && conf.includes("location @osh_retry_dashboard") &&
-          !conf.includes("/api/proxy/api/projects/folder/upload/");
+          !conf.includes(DASHBOARD_UPLOAD_LOCATION);
         if (gen !== null && gen >= VHOST_GENERATION && !oldPanel) continue;
 
         const saved = this.parseRouteState(await this._readFile(this.routeStatePath(slug)));

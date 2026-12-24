@@ -9,7 +9,7 @@ import { dirname, join } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { ReadableStream as NodeWebReadableStream } from "node:stream/web";
-import { AppError } from "@repo/core";
+import { AppError, SOURCE_UPLOAD } from "@repo/core";
 import { repos } from "@repo/db";
 import type { FolderSessionInput, FolderSessionResult } from "@repo/contracts";
 import type { ExecutionContext } from "../../../../context";
@@ -110,17 +110,18 @@ export async function createFolderSession(
     name: input.name,
   });
 
+  const url = SOURCE_UPLOAD.path(id);
   return {
     sessionId: id,
     serverId,
     workspaceId: managedWorkspaceId ?? undefined,
     expiresAt,
     upload: {
-      url: `projects/folder/upload/${id}`,
+      url,
       // Resolved from the request when possible (so a desktop dynamic port / LAN
       // address isn't advertised as localhost), else the instance's public base —
       // which accounts for the dashboard same-origin proxy on a --public-url box.
-      absoluteUrl: `${input.apiBaseUrl ?? resolveApiPublicUrl()}/api/projects/folder/upload/${id}`,
+      absoluteUrl: `${input.apiBaseUrl ?? resolveApiPublicUrl()}/api/${url}`,
       method: "POST",
       headers: {
         "x-upload-ticket": uploadTicket,

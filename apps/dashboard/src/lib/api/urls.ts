@@ -1,4 +1,4 @@
-import { DASHBOARD_RUNTIME_TARGETS, DEFAULT_PORT, alignLoopbackOrigin } from "@repo/core";
+import { DASHBOARD_PROXY_PREFIX, DASHBOARD_RUNTIME_TARGETS, DEFAULT_PORT, alignLoopbackOrigin } from "@repo/core";
 
 // Re-exported for existing importers (and urls.test.ts). The implementation now
 // lives in @repo/core so the API can align the desktop-login redirect too.
@@ -120,7 +120,7 @@ export function getApiOrigin(rawUrl?: string) {
 export function getAuthBaseUrl() {
   if (API_PROXY_ENABLED) {
     const origin = sameOriginProxyOrigin();
-    if (origin) return `${origin}/api/proxy/api/auth`;
+    if (origin) return `${origin}${DASHBOARD_PROXY_PREFIX}/api/auth`;
   }
   return `${getApiOrigin()}/api/auth`;
 }
@@ -128,7 +128,7 @@ export function getAuthBaseUrl() {
 export function getRestApiBaseUrl() {
   if (API_PROXY_ENABLED) {
     const origin = sameOriginProxyOrigin();
-    if (origin) return `${origin}/api/proxy/api`;
+    if (origin) return `${origin}${DASHBOARD_PROXY_PREFIX}/api`;
   }
   return `${getApiOrigin()}/api`;
 }
