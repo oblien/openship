@@ -3,6 +3,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { z } from "zod";
 import { db, eq, and, gt, schema, withAdvisoryLock } from "@repo/db";
 import { AppError, instanceOrigin, type InstanceConnection } from "@repo/core";
+import { audit } from "@repo/platform/engine/lib/audit-emitter";
 import { env } from "@repo/platform/engine/config/env";
 import {
   controllerState,
@@ -61,7 +62,7 @@ export async function claimPairingCode(value: string, origin: string): Promise<I
   if (!/^[\w-]{43}$/.test(value)) throw new AppError("Invalid connection code.", 401);
   const state = await controllerState();
   if (state.role !== "active") throw new AppError("This instance is not active.", 409);
-  return db.transaction(async (tx) => {
+  const { connection, identity } = await db.transaction(async (tx) => {
     const [claim] = await tx
       .delete(schema.verification)
       .where(
@@ -92,8 +93,13 @@ export async function claimPairingCode(value: string, origin: string): Promise<I
       activeOrganizationId: identity.organizationId,
       userAgent: "Openship Desktop (paired instance)",
     }, tx);
-    return deviceConnection(origin, state.installationId, session.token);
+    return { connection: deviceConnection(origin, state.installationId, session.token), identity };
   });
+  await audit.record(
+    { organizationId: identity.organizationId, actorUserId: identity.userId, source: "api" },
+    { eventType: "instance.device_paired", resourceType: "instance", resourceId: state.installationId },
+  );
+  return connection;
 }
 
 export async function connectInstance(value: string): Promise<void> {
