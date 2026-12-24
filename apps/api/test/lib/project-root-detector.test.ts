@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   applyWorkspaceContext,
+  buildProjectRootSnapshot,
   discoverMonorepoApps,
   discoverProjectRootHints,
   parseVercelRootDirectories,
@@ -955,22 +956,55 @@ describe("applyWorkspaceContext - install command rewriting", () => {
       fileContents: {},
     };
 
-    const selectedRoot = selectPreferredProjectRoot(root, [
-      {
-        rootDirectory: "apps/web",
-        source: "workspace" as const,
-        files: [
-          { name: "package.json", type: "file" as const },
-          { name: "next.config.js", type: "file" as const },
-        ],
-        packageJson: { dependencies: { next: "^15.0.0" }, scripts: { build: "next build" } },
-        fileContents: {},
-      },
-    ]);
-
+    const web = {
+      rootDirectory: "apps/web",
+      source: "workspace" as const,
+      files: [{ name: "package.json" }, { name: "next.config.js" }],
+      packageJson: { dependencies: { next: "^15.0.0" }, scripts: { build: "next build" } },
+      fileContents: {},
+    };
+    const selectedRoot = selectPreferredProjectRoot(root, [web]);
     const adjusted = applyWorkspaceContext(root, selectedRoot);
     expect(adjusted.stack.installCommand).toBe("cd ../.. && yarn install");
     expect(adjusted.stack.buildCommand).toBe("yarn build");
+
+    const monorepo = discoverMonorepoApps(root, [web, { ...web, rootDirectory: "apps/admin" }]);
+    expect(monorepo?.workspace).toMatchObject({
+      packageManager: "yarn",
+      prepareCommand: "yarn install",
+    });
+    for (const app of monorepo!.apps) {
+      expect(app).toMatchObject({ packageManager: "yarn", installCommand: "", buildCommand: "yarn build" });
+    }
+  });
+
+  it("keeps a nested Python app's own install command in a JS workspace", () => {
+    const root = {
+      rootDirectory: "",
+      files: [{ name: "package.json" }, { name: "yarn.lock" }],
+      packageJson: { workspaces: ["apps/*"] },
+      fileContents: {},
+    };
+    const api = buildProjectRootSnapshot({
+      rootDirectory: "apps/api",
+      source: "workspace",
+      files: [{ name: "requirements.txt" }, { name: "app.py" }],
+      fileContents: { "requirements.txt": "flask==3.1.0" },
+    });
+    expect(api.stack.packageManager).toBe("pip");
+    expect(applyWorkspaceContext(root, api).stack.packageManager).toBe("pip");
+
+    const mixed = discoverMonorepoApps(root, [api, {
+      rootDirectory: "apps/web",
+      source: "workspace",
+      files: [{ name: "package.json" }, { name: "next.config.js" }],
+      packageJson: { dependencies: { next: "^15.0.0" }, scripts: { build: "next build" } },
+    }]);
+    expect(mixed?.workspace.prepareCommand).toBe("");
+    expect(mixed?.apps.map((app) => app.installCommand)).toEqual([
+      "pip install -r requirements.txt",
+      "cd ../.. && yarn install",
+    ]);
   });
 
   it("does not rewrite when there is no workspace context", () => {

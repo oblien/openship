@@ -23,6 +23,8 @@
 import { hasWorkerEntry, workerManifest } from "./worker-manifest";
 import {
   STACKS,
+  PACKAGE_MANAGER_DEFAULTS,
+  type ManagedPackageManager,
   STACK_IDS,
   OUTPUT_DIRECTORIES,
   categoryServesFiles,
@@ -79,18 +81,32 @@ export const MANIFEST_FILES: readonly string[] = LANGUAGE_MANIFEST_FILES;
 
 // ─── Package manager detection ───────────────────────────────────────────────
 
+export function isJsPackageManager(name: unknown): name is ManagedPackageManager {
+  return typeof name === "string" && Object.hasOwn(PACKAGE_MANAGER_DEFAULTS, name);
+}
+
+interface PackageManagerHints {
+  packageManager?: string;
+  scripts?: Record<string, string>;
+  engines?: Record<string, string>;
+  devEngines?: { packageManager?: { name?: string } };
+}
+
+export function isJsStack(stack: StackId): boolean {
+  const language = STACKS[stack].language;
+  return language === "javascript" || language === "typescript";
+}
+
 export function detectPackageManager(
   files: RepoFile[],
-  packageJson?: { packageManager?: string; scripts?: Record<string, string>; engines?: Record<string, string> },
+  packageJson?: PackageManagerHints,
   fileContents?: Record<string, string>,
-  stack?: StackId,
+  context?: { stack?: StackId; jsWorkspace?: boolean },
 ): string {
   const fileSet = new Set(files.map((f) => f.name.toLowerCase()));
 
-  // A JS app may carry a requirements.txt or Gemfile for its scripts or tooling.
-  // Its own dependencies still come from package.json.
-  const language = stack && STACKS[stack].language;
-  if (fileSet.has("package.json") && (language === "javascript" || language === "typescript")) {
+  // A JS workspace or app may also carry manifests for its development tools.
+  if (context?.jsWorkspace || (context?.stack && isJsStack(context.stack) && fileSet.has("package.json"))) {
     return detectNodePackageManager(fileSet, packageJson);
   }
 
@@ -121,22 +137,22 @@ export function detectPackageManager(
   return detectNodePackageManager(fileSet, packageJson);
 }
 
-/** The JS arm of `detectPackageManager`. */
-function detectNodePackageManager(
-  fileSet: ReadonlySet<string>,
-  packageJson: Parameters<typeof detectPackageManager>[1],
-): string {
-  // Explicit repository tool selection wins over stale lockfiles.
-  const declared = packageJson?.packageManager?.split("@")[0] ??
-    (packageJson as { devEngines?: { packageManager?: { name?: string } } } | undefined)
-      ?.devEngines?.packageManager?.name;
-  if (declared && ["npm", "pnpm", "yarn", "bun"].includes(declared)) return declared;
+function jsLockfileManager(files: ReadonlySet<string>): string | undefined {
+  if (files.has("pnpm-lock.yaml")) return "pnpm";
+  if (files.has("bun.lockb") || files.has("bun.lock")) return "bun";
+  if (files.has("package-lock.json")) return "npm";
+  if (files.has("yarn.lock")) return "yarn";
+}
 
-  // Lockfiles provide the fallback when no manager is declared.
-  if (fileSet.has("pnpm-lock.yaml")) return "pnpm";
-  if (fileSet.has("bun.lockb") || fileSet.has("bun.lock")) return "bun";
-  if (fileSet.has("package-lock.json")) return "npm";
-  if (fileSet.has("yarn.lock")) return "yarn";
+function detectNodePackageManager(fileSet: ReadonlySet<string>, packageJson?: PackageManagerHints): string {
+  // Explicit repository tool selection wins over stale lockfiles.
+  const declared = typeof packageJson?.packageManager === "string"
+    ? packageJson.packageManager.split("@")[0]
+    : packageJson?.devEngines?.packageManager?.name;
+  if (isJsPackageManager(declared)) return declared;
+
+  const locked = jsLockfileManager(fileSet);
+  if (locked) return locked;
 
   // Scripts hints
   if (packageJson?.scripts) {
@@ -172,10 +188,7 @@ function detectNodePackageManager(
  */
 export function detectJsPackageManager(files?: RepoFile[]): string {
   const fileSet = new Set((files ?? []).map((f) => f.name.toLowerCase()));
-  if (fileSet.has("pnpm-lock.yaml")) return "pnpm";
-  if (fileSet.has("bun.lockb") || fileSet.has("bun.lock")) return "bun";
-  if (fileSet.has("yarn.lock")) return "yarn";
-  return "npm";
+  return jsLockfileManager(fileSet) ?? "npm";
 }
 
 // ─── Framework detection rules ───────────────────────────────────────────────
@@ -472,6 +485,7 @@ export function detectStack(
   files: RepoFile[],
   packageJsonInput?: Record<string, unknown>,
   fileContents?: Record<string, string>,
+  jsWorkspaceManager?: ManagedPackageManager,
 ): StackResult {
   const fileSet = new Set(files.map((f) => f.name.toLowerCase()));
 
@@ -557,14 +571,11 @@ export function detectStack(
   // Metadata can declare another framework (openship.json, vercel.json, …). The
   // package manager follows the framework that ends up deployed.
   const metadata = parseDeploymentMetadata(fc);
-  const declared = metadata.find(
-    (meta) => !meta.nonLocal && STACK_IDS.includes(meta.framework as StackId),
-  )?.framework as StackId | undefined;
-  const pm = detectPackageManager(files, packageJson as Record<string, unknown> & {
-    packageManager?: string;
-    scripts?: Record<string, string>;
-    engines?: Record<string, string>;
-  }, fc, declared ?? matched);
+  const declared = metadata.find(hasLocalFramework);
+  const framework = declared?.framework ?? matched;
+  const pm = jsWorkspaceManager && isJsStack(framework)
+    ? jsWorkspaceManager
+    : detectPackageManager(files, packageJson, fc, { stack: framework });
 
   const stackDef = STACKS[matched] as StackDefinition;
 
@@ -654,7 +665,10 @@ export function detectStack(
 
 // ─── Metadata overrides (vercel.json / render.yaml / …) ──────────────────────
 
-/** Non-empty string guard for command/dir fields. */
+function hasLocalFramework(meta: DeploymentMetadata): meta is DeploymentMetadata & { framework: StackId } {
+  return !meta.nonLocal && STACK_IDS.includes(meta.framework as StackId);
+}
+
 function isSet(value: string | undefined): value is string {
   return typeof value === "string" && value.trim().length > 0;
 }
@@ -693,8 +707,8 @@ export function applyMetadataOverrides(
       return next;
     };
 
-    if (isSet(meta.framework) && STACK_IDS.includes(meta.framework as StackId)) {
-      out = applyFrameworkOverride(out, meta.framework as StackId);
+    if (hasLocalFramework(meta)) {
+      out = applyFrameworkOverride(out, meta.framework);
     }
 
     out = {
