@@ -43,6 +43,7 @@ import { disposeRuntime, resolveDeploymentRuntime } from "@repo/platform/engine/
 import { holdCloudWorkspaceActivity } from "@repo/platform/engine/lib/cloud-workspace-lock";
 import { CLOUD_SERVICE_TERMINAL_SCOPE_PREFIX, safeErrorMessage } from "@repo/core";
 import { getRequestContext } from "../../lib/request-context";
+import { isControlPlaneProject } from "@repo/platform/engine/lib/resource-access";
 import { resolveTerminalContext, watchTerminalAuthorization } from "../../lib/terminal-authorization";
 import { authorization } from "@repo/platform/engine/lib/authorization";
 import type { ExecutionContext } from "@repo/platform";
@@ -145,6 +146,7 @@ async function resolveServiceForOrg(
   const project = await repos.project.findById(service.projectId);
   if (
     !project ||
+    isControlPlaneProject(project) ||
     (project.organizationId != null && project.organizationId !== ctx.organizationId)
   ) {
     // Same 404-shape as backup endpoints: don't leak existence vs.
