@@ -46,6 +46,7 @@ import { cacheStore } from "@repo/platform/engine/lib/cache-store/index";
 import { systemDebug, formatDuration } from "@repo/platform/engine/lib/system-debug";
 import { fetchMgmt, postMgmtJson, probeMgmt } from "@repo/platform/engine/lib/edge-management";
 import { safeErrorMessage } from "@repo/core";
+import { alertSlowRoutes, type EdgeSlowRoutes } from "@repo/platform/engine/modules/monitoring/slow-routes";
 import { reconcileAnalyticsConfig } from "@repo/platform/engine/modules/analytics/analytics-config.service";
 
 function debug(msg: string): void {
@@ -73,6 +74,8 @@ interface CollectDomain {
     visitors?: number;
     paths?: Record<string, number>;
     statuses?: Record<string, number>;
+    /** Absent on an edge older than this field. */
+    slow_routes?: EdgeSlowRoutes;
   };
 }
 
@@ -125,25 +128,30 @@ async function scrapeServer(serverId: string): Promise<void> {
   // 4. Yesterday kept counting after its last scrape, and the edge holds it for 48
   //    hours. Its minutes were just drained, so ask for an empty window: walking 1440
   //    minutes per domain again would block the nginx worker for nothing.
-  await collectDay(serverId, dayKey(nowMs), requested);
-  await collectDay(
+  const today = await collectDay(serverId, dayKey(nowMs), requested);
+  const yesterday = await collectDay(
     serverId,
     dayKey(nowMs - 86_400_000),
     requested.map(({ domain, from }) => ({ domain, from, to: from - 1 })),
   );
+
+  // After every write, so a failing alert cannot cost any counters.
+  await alertSlowRoutes(serverId, today, nowMs);
+  await alertSlowRoutes(serverId, yesterday, nowMs);
 
   debug(`scrape:done server=${serverId} domains=${requested.length} (${formatDuration(startedAt)})`);
 }
 
 /**
  * Flush the requested minute buckets (read + delete, atomic per key) and read every
- * domain's rollup for one day.
+ * domain's rollup for one day. Returns that day's slow routes by domain.
  */
 async function collectDay(
   serverId: string,
   day: string,
   requested: { domain: string; from: number; to: number }[],
-): Promise<void> {
+): Promise<Map<string, EdgeSlowRoutes>> {
+  const slowRoutes = new Map<string, EdgeSlowRoutes>();
   const collected = await postMgmtJson(serverId, "/analytics/collect", {
     day,
     domains: requested,
@@ -152,7 +160,7 @@ async function collectDay(
   const byDomain = collected?.domains;
   if (!byDomain) {
     debug(`scrape:collect server=${serverId} day=${day} - returned nothing`);
-    return;
+    return slowRoutes;
   }
 
   let bucketRows = 0;
@@ -185,6 +193,7 @@ async function collectDay(
     // Deleting would lose the totals for every later scrape of the same day.
     const rollup = result.rollup;
     if (!rollup) continue;
+    slowRoutes.set(domain, rollup.slow_routes ?? {});
     const countries = rollup.countries ?? {};
     const paths = rollup.paths ?? {};
     const statuses = rollup.statuses ?? {};
@@ -207,6 +216,7 @@ async function collectDay(
   }
 
   debug(`scrape:collect server=${serverId} day=${day} buckets=${bucketRows} rollups=${rollupRows}`);
+  return slowRoutes;
 }
 
 // ── Read-triggered scrape ────────────────────────────────────────────────────

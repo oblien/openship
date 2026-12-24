@@ -321,6 +321,19 @@ local function read_rollup(domain, day)
     return out
 end
 
+--- One day's slow routes for one domain: "METHOD /path" → { count, max_ms }.
+local function read_slow_routes(domain, day)
+    local gpfx = "g:" .. domain .. ":" .. day .. ":"
+    local out = {}
+    for _, route in ipairs(read_index(gpfx .. "wn", gpfx .. "wi:")) do
+        out[route] = {
+            count  = analytics:get(gpfx .. "w:" .. route) or 0,
+            max_ms = analytics:get(gpfx .. "wm:" .. route) or 0,
+        }
+    end
+    return out
+end
+
 local function scan_country_index(domain, from_m, to_m)
     -- Walks the requested MINUTES and reads each one's own index. Bounded by the window
     -- (capped at 1440 by the caller), not by how much is in the zone.
@@ -495,6 +508,7 @@ if uri == "/analytics/collect" and ngx.req.get_method() == "POST" then
             rollup  = {
                 day = day, countries = geo, visitors = visitors,
                 paths = paths, statuses = statuses,
+                slow_routes = read_slow_routes(domain, day),
             },
         }
     end
@@ -678,6 +692,7 @@ if uri == "/analytics/geo" then
         visitors  = visitors,
         paths     = paths,
         statuses  = statuses,
+        slow_routes = read_slow_routes(domain, day),
     })
 end
 

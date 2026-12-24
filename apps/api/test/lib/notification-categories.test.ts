@@ -59,6 +59,7 @@ describe("notification category registry", () => {
       "deploy.succeeded",
       "deploy.cancelled",
       "application.failure",
+      "application.slow",
       "service.down",
       "service.crash_loop",
       "service.unhealthy",
@@ -141,12 +142,13 @@ describe("notification category registry", () => {
     const appHealth = CATEGORIES.filter((c) => c.group === "app_health").map((c) => c.id);
     expect(appHealth).toEqual([
       "application.failure",
+      "application.slow",
       "service.down",
       "service.crash_loop",
       "service.unhealthy",
       "service.recovered",
       "server.unreachable",
     ]);
-    for (const id of appHealth) expect(findCategory(id)!.defaultEnabled).toBe(id !== "application.failure");
+    for (const id of appHealth) expect(findCategory(id)!.defaultEnabled).toBe(!id.startsWith("application."));
   });
 });

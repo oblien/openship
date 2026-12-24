@@ -124,6 +124,24 @@ If the line is visible but there's no alert, check the following:
 - Check the last alert for that project and failure. A new deployment keeps the same reminder
   schedule. Multiple failures due in one scan appear together in a single project alert.
 
+## Slow response alerts
+
+To hear about a request that kept someone waiting, enable **Slow responses** for a verified channel in
+**Settings → Notifications**, or use a [project subscription](/docs/api/notifications#slow-response-subscriptions).
+Your app needs no changes.
+
+The edge measures how long your app took to **start** answering. An event stream or websocket that stays
+open, a large download and a visitor on a slow connection do not count as slow. The exception is an
+upload on a route with request buffering turned off, where the upload time is included.
+
+- An alert is sent when a production route takes 10 seconds or longer, at most once a week per route.
+- It can arrive up to 30 minutes later, because the edge is read on a schedule.
+- `openship edge analytics -p prj_123` lists today's routes that took one second or longer, slowest first.
+- It covers apps the self-hosted edge proxies to. A static site has no app to wait for.
+
+The alert names the route, not the cause. An answer that starts at once and then stalls is not slow by
+this measure, so report that from your app as an [application failure](#application-failure-alerts).
+
 ## Request logs — the **Server** sub-tab
 
 The **Server** sub-tab (titled **HTTP Request Logs**) shows one line for every web request that reached your app.

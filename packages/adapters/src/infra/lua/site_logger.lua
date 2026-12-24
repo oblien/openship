@@ -19,6 +19,8 @@
 --   g:{domain}:{YYYYMMDD}:v         distinct visitors           (TTL 48h)
 --   g:{domain}:{YYYYMMDD}:p:{path}  path hit count              (TTL 48h)
 --   g:{domain}:{YYYYMMDD}:s:{code}  status-code count           (TTL 48h)
+--   g:{domain}:{YYYYMMDD}:w:{route} slow requests, by "METHOD /path"  (TTL 48h)
+--   g:{domain}:{YYYYMMDD}:wm:{route} slowest of them, in ms     (TTL 48h)
 --
 -- Shared dict key schema (visitors zone):
 --   vsalt:{YYYYMMDD}                per-day hash salt           (TTL 48h)
@@ -217,6 +219,10 @@ local D1H    = 3600
 -- extra key, not thousands.
 local PATH_CARDINALITY_CAP = 2000
 
+-- Requests the app needs this long to start answering are kept per route.
+local SLOW_SECONDS = 1
+local SLOW_ROUTE_CAP = 200
+
 -- ── Capture ──────────────────────────────────────────────────────────────────
 
 local host = normalize(ngx.var.host)
@@ -393,6 +399,38 @@ end)
 pcall(function()
     bump_indexed(gpfx .. "s:" .. status, D48H, gpfx .. "sn", gpfx .. "si:", status)
 end)
+
+-- 3e. Slow routes. A fast request pays one comparison, so unlike paths this needs no opt-in.
+--
+-- `rt` alone cannot tell slow from open: it includes the life of an event stream or a
+-- websocket and the client's own transfer time. The time until the upstream sent its
+-- headers leaves those out. nginx lists one value per attempt, separated by ", " or
+-- " : ", and "-" where no header arrived, which is when the attempt's full time counts.
+local function upstream_wait()
+    local next_header = (ngx.var.upstream_header_time or ""):gmatch("[^,: ]+")
+    local wait = 0
+    for t in (ngx.var.upstream_response_time or ""):gmatch("[^,: ]+") do
+        wait = wait + (tonumber(next_header() or "") or tonumber(t) or 0)
+    end
+    return wait
+end
+
+if rt >= SLOW_SECONDS then
+    pcall(function()
+        local wait = upstream_wait()
+        if wait < SLOW_SECONDS then return end
+        local route = method .. " " .. normalize_path(uri)
+        if not analytics:get(gpfx .. "w:" .. route)
+            and (analytics:get(gpfx .. "wn") or 0) >= SLOW_ROUTE_CAP then
+            route = "other"
+        end
+        bump_indexed(gpfx .. "w:" .. route, D48H, gpfx .. "wn", gpfx .. "wi:", route)
+        local ms = math.floor(wait * 1000)
+        if ms > (analytics:get(gpfx .. "wm:" .. route) or 0) then
+            analytics:set(gpfx .. "wm:" .. route, ms, D48H)
+        end
+    end)
+end
 
 -- ── 4. Raw request ring buffer (also the live SSE source) ────────────────────
 --

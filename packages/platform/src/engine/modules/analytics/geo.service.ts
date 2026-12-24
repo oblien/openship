@@ -29,6 +29,8 @@ import { NotFoundError } from "@repo/core";
 import { resolveProjectTrafficSources, type ProjectTrafficSource } from "@repo/platform/engine/lib/project-analytics";
 import { fetchMgmt } from "@repo/platform/engine/lib/edge-management";
 import { scrapeServerIfStale } from "@repo/platform/engine/modules/system/analytics-scraper";
+import { addSlowRoute, type EdgeSlowRoutes } from "@repo/platform/engine/modules/monitoring/slow-routes";
+import type { SlowRoute } from "@repo/platform/engine/modules/notifications/slow-route";
 import type { ExecutionContext as RequestContext } from "@repo/platform";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
@@ -95,6 +97,8 @@ export interface ProjectGeoResult {
    */
   pathsEnabled: boolean;
   visits?: number;
+  /** Routes that kept a visitor waiting a second or longer TODAY, slowest first. */
+  slowRoutes: SlowRoute[];
   source: "self-hosted" | "cloud" | "cloudflare" | "none";
 }
 
@@ -108,6 +112,7 @@ const EMPTY: ProjectGeoResult = {
   geoAvailable: true,
   approximate: false,
   pathsEnabled: false,
+  slowRoutes: [],
   source: "none",
 };
 
@@ -173,6 +178,7 @@ interface DailyRollup {
   visitors?: number;
   paths?: unknown;
   statuses?: unknown;
+  slow_routes?: EdgeSlowRoutes;
 }
 
 /** Does this server's edge actually resolve countries? Best-effort; assume yes on
@@ -207,6 +213,7 @@ async function collectSelfHosted(
   const countries: Record<string, number> = {};
   const paths: Record<string, number> = {};
   const statuses: Record<string, number> = {};
+  const slowRoutes = new Map<string, SlowRoute>();
   // Upper bound (sum of per-day distinct) and lower bound (largest single day) —
   // see the field docs on ProjectGeoResult.
   let visitorDays = 0;
@@ -256,6 +263,9 @@ async function collectSelfHosted(
         addInto(countries, liveToday.countries);
         addInto(paths, liveToday.paths);
         addInto(statuses, liveToday.statuses);
+        for (const [route, { count, max_ms }] of Object.entries(liveToday.slow_routes ?? {})) {
+          addSlowRoute(slowRoutes, { route, count, maxMs: max_ms });
+        }
         const v = typeof liveToday.visitors === "number" ? liveToday.visitors : 0;
         visitorDays += v;
         peakDayVisitors = Math.max(peakDayVisitors, v);
@@ -278,6 +288,7 @@ async function collectSelfHosted(
     geoAvailable,
     approximate,
     pathsEnabled,
+    slowRoutes: [...slowRoutes.values()].sort((a, b) => b.maxMs - a.maxMs).slice(0, TOP_PATHS_LIMIT),
     source: "self-hosted",
   };
 }

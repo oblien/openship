@@ -71,6 +71,7 @@ const h = vi.hoisted(() => ({
   collected: null as unknown,
   collectedByDay: {} as Record<string, unknown>,
   servers: [] as unknown[],
+  alerts: [] as unknown[],
 }));
 
 vi.mock("@repo/db", () => ({
@@ -98,6 +99,12 @@ vi.mock("@repo/platform/engine/lib/edge-management", () => ({
       : (h.collectedByDay[body.day] ?? null),
   ),
   probeMgmt: vi.fn(async () => true),
+}));
+
+vi.mock("@repo/platform/engine/modules/monitoring/slow-routes", () => ({
+  alertSlowRoutes: vi.fn(async (serverId: string, routes: Map<string, unknown>) => {
+    h.alerts.push({ serverId, routes: [...routes.values()], storedDays: h.geoUpserts.length });
+  }),
 }));
 
 /**
@@ -286,6 +293,28 @@ describe("paths and visitors", () => {
     expect(row.day).toBe("20260803");
     expect(row.serverId).toBe("s1");
     expect(row.domain).toBe("shop.example.com");
+  });
+});
+
+describe("slow routes", () => {
+  it("hands both days' slow routes to the alert after the counters are stored", async () => {
+    const collected = (route: string) => {
+      const c = structuredClone(COLLECTED);
+      Object.assign(c.domains["shop.example.com"].rollup, {
+        slow_routes: { [route]: { count: 1, max_ms: 13_020 } },
+      });
+      return c;
+    };
+    const yesterday = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10).replace(/-/g, "");
+    h.collected = collected("GET /today");
+    h.collectedByDay[yesterday] = collected("GET /just-before-midnight");
+    h.alerts = [];
+    await scrapeServer("s1");
+    // Both days are stored first, so a failing alert cannot cost any counters.
+    expect(h.alerts).toEqual([
+      { serverId: "s1", storedDays: 2, routes: [{ "GET /today": { count: 1, max_ms: 13_020 } }] },
+      { serverId: "s1", storedDays: 2, routes: [{ "GET /just-before-midnight": { count: 1, max_ms: 13_020 } }] },
+    ]);
   });
 });
 

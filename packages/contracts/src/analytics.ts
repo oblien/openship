@@ -17,7 +17,8 @@ export const AnalyticsPeriodSchema = Type.Object({ from: Type.String(), to: Type
 export const ProjectGeoSchema = Type.Object({
   total: Type.Number(), countries: Type.Array(Type.Object({ code: Type.String(), count: Type.Number(), pct: Type.Number() })),
   visitorDays: Type.Number(), peakDayVisitors: Type.Number(), topPaths: Type.Array(pathCount), statuses: numbers,
-  geoAvailable: Type.Boolean(), approximate: Type.Boolean(), pathsEnabled: Type.Boolean(), visits: Type.Optional(Type.Number()), source: Type.Union([Type.Literal("cloudflare"), Type.Literal("self-hosted"), Type.Literal("cloud"), Type.Literal("none")]),
+  geoAvailable: Type.Boolean(), approximate: Type.Boolean(), pathsEnabled: Type.Boolean(), visits: Type.Optional(Type.Number()),
+  slowRoutes: Type.Optional(Type.Array(Type.Object({ route: Type.String(), count: Type.Number(), maxMs: Type.Number() }))), source: Type.Union([Type.Literal("cloudflare"), Type.Literal("self-hosted"), Type.Literal("cloud"), Type.Literal("none")]),
 });
 export const DeploymentStatsSchema = Type.Object({ totalDeployments: Type.Number(), successfulDeployments: Type.Number(), failedDeployments: Type.Number(), avgBuildDurationMs: Type.Number(), dailyCounts: Type.Array(Type.Object({ date: Type.String(), total: Type.Number(), success: Type.Number(), failed: Type.Number() })) });
 export const ProjectUsageSchema = Type.Object({

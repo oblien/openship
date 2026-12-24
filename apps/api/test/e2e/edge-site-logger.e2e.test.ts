@@ -4,7 +4,8 @@
  * `site_logger.lua` runs only inside nginx, so the text checks in
  * `site-logger-privacy.test.ts` cannot tell whether an id leaves the edge in a path key.
  * This drives the shipped scripts and reads the result back the way the API does, through
- * `/analytics/geo`.
+ * `/analytics/geo`. Slow routes also need it: the format of the upstream time variables
+ * (one value per attempt, "-" for a missing header) is nginx behaviour.
  *
  * Skips without a reachable daemon, FAILS under RUN_DOCKER_E2E=1 (what CI sets).
  * See test/helpers/docker-e2e.ts.
@@ -32,9 +33,37 @@ http {
     lua_shared_dict visitors 1m;
     server {
         listen 80;
+        log_by_lua_file ${LUA_DEST}/site_logger.lua;
+        proxy_read_timeout 2s;
         location / {
-            log_by_lua_file ${LUA_DEST}/site_logger.lua;
-            return 204;
+            proxy_pass http://127.0.0.1:8081;
+            proxy_buffering off;
+        }
+        # Tries a second upstream when the first one hangs up.
+        location = /retried {
+            proxy_pass http://127.0.0.1:8081;
+            proxy_intercept_errors on;
+            recursive_error_pages on;
+            error_page 502 = @second;
+        }
+        location @second {
+            rewrite ^ /slow break;
+            proxy_pass http://127.0.0.1:8081;
+        }
+        location = /static { return 200 "no app involved"; }
+    }
+    server {
+        listen 8081;
+        location / { return 204; }
+        location ~ ^/slow { content_by_lua_block { ngx.sleep(1.2) ngx.say("done") } }
+        location = /hangs { content_by_lua_block { ngx.sleep(4) } }
+        location = /retried { content_by_lua_block { ngx.sleep(1.1) ngx.exit(444) } }
+        location = /stream {
+            content_by_lua_block {
+                ngx.header["Content-Type"] = "text/event-stream"
+                ngx.say("data: open") ngx.flush(true)
+                ngx.sleep(1.5) ngx.say("data: closed")
+            }
         }
     }
     server {
@@ -135,5 +164,50 @@ describeDockerE2E("site_logger.lua, real OpenResty", () => {
       "/blackfriday2026": 1,
       "/blog/top-10-ways-to-ship-in-2026": 1,
     });
+  });
+
+  it("lists requests the app answered late, and nothing that merely stayed open", async () => {
+    const get = (path: string, method = "GET") =>
+      fetch(site + path, { method }).then((res) => res.text());
+    await Promise.all([
+      get("/fast"),
+      get("/static"),
+      get("/stream"),
+      get("/slow/48219/keep?token=secret", "POST"),
+      get("/slow/7/keep", "POST"),
+      get("/hangs"),
+      get("/retried"),
+    ]);
+
+    const day = new Date().toISOString().slice(0, 10).replace(/-/g, "");
+    const minute = Math.floor(Date.now() / 60_000);
+    type Rollup = { slow_routes: Record<string, { count: number; max_ms: number }> };
+    const read = async () => {
+      const res = await fetch(`${mgmt}/analytics/geo?domain=127.0.0.1&day=${day}`);
+      return ((await res.json()) as Rollup).slow_routes;
+    };
+    // The log phase runs after the client has its answer.
+    await expect
+      .poll(async () => Object.keys(await read()).sort())
+      .toEqual(["GET /hangs", "GET /retried", "POST /slow/:id/keep"]);
+
+    const routes = await read();
+    expect(routes["POST /slow/:id/keep"]).toMatchObject({ count: 2 });
+    expect(routes["POST /slow/:id/keep"]!.max_ms).toBeGreaterThanOrEqual(1200);
+    expect(routes["POST /slow/:id/keep"]!.max_ms).toBeLessThan(2000);
+    // No header ever came, so the 2 s until the edge gave up counts.
+    expect(routes["GET /hangs"]!.max_ms).toBeGreaterThanOrEqual(2000);
+    // 1.1 s for the attempt that failed plus 1.2 s for the one that answered.
+    expect(routes["GET /retried"]!.max_ms).toBeGreaterThanOrEqual(2300);
+
+    // The scraper reads the same numbers through its own endpoint.
+    const collected = await fetch(`${mgmt}/analytics/collect`, {
+      method: "POST",
+      body: JSON.stringify({
+        day,
+        domains: [{ domain: "127.0.0.1", from: minute - 1, to: minute }],
+      }),
+    }).then((res) => res.json() as Promise<{ domains: Record<string, { rollup: Rollup }> }>);
+    expect(collected.domains["127.0.0.1"]!.rollup.slow_routes).toEqual(routes);
   });
 });
