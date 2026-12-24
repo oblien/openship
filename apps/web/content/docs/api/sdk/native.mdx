@@ -6,6 +6,9 @@ description: Create a native installation and deploy through shared platform ope
 Use `createShip()` when your Node application owns the installation. It creates an isolated worker,
 storage, and providers. Native operations call the shared engine without an API HTTP listener.
 
+On Node 24, `createShip()` turns off V8's cleanup of unused WebAssembly code for the whole process.
+This avoids a [Node 24 crash](https://github.com/nodejs/node/issues/66366) after an installation closes.
+
 ## Create an installation and deploy
 
 [Install the SDK](/docs/api/sdk/installation), then set `OPENSHIP_ENCRYPTION_KEY` to a persistent
