@@ -880,6 +880,7 @@
     "retryingHint": "プランは {date} まで有効です。再試行の前にお支払い方法をご確認ください。"
   },
   "hub": {
+    "unusedSpaces": "未使用のクラウドスペース（{count}）",
     "addPlan": "プランを追加",
     "addHint": "Cloud容量を選択するか、ご自身のサーバーを管理します。",
     "viewPlan": "プランを表示",

@@ -880,6 +880,7 @@
     "retryingHint": "Your plan stays active until {date}. Check your payment method before the next retry."
   },
   "hub": {
+    "unusedSpaces": "Unused Cloud spaces ({count})",
     "addPlan": "Add plan",
     "addHint": "Choose Cloud capacity or manage your own servers.",
     "viewPlan": "View plan",

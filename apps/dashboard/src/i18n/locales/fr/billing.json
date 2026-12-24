@@ -880,6 +880,7 @@
     "retryingHint": "Votre offre reste active jusqu’au {date}. Vérifiez votre moyen de paiement avant la prochaine tentative."
   },
   "hub": {
+    "unusedSpaces": "Espaces Cloud inutilisés ({count})",
     "addPlan": "Ajouter une offre",
     "addHint": "Choisissez de la capacité Cloud ou gérez vos propres serveurs.",
     "viewPlan": "Voir l’offre",

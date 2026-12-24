@@ -880,6 +880,7 @@
     "retryingHint": "Seu plano continua ativo até {date}. Confira a forma de pagamento antes da próxima tentativa."
   },
   "hub": {
+    "unusedSpaces": "Espaços na nuvem não utilizados ({count})",
     "addPlan": "Adicionar plano",
     "addHint": "Escolha capacidade Cloud ou gerencie seus próprios servidores.",
     "viewPlan": "Ver plano",

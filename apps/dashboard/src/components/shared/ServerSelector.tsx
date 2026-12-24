@@ -18,6 +18,7 @@ import { DESKTOP_LOCAL_DEPLOY_ENABLED } from "@/hooks/useLocalDeployGate";
 import { dockerMigrationApi } from "@/lib/api/server-migration";
 import { getApiErrorMessage } from "@/lib/api/client";
 import { matchesServer } from "@/lib/server-reference";
+import { isCloudSpaceDraft } from "@/lib/cloud-spaces";
 import { sortForGpu } from "@/lib/server-gpu";
 import type { DeployDestination } from "@repo/core";
 
@@ -103,7 +104,7 @@ export function useServerSelection({
   const connectedOnly = selfHostedOnly || requiredCapability === "ssh" || restrictedSource || destinationKind === "server";
   const requiresExplicitChoice = forDeployment && destinationKind === "server";
   const shouldUseSavedDefault = useSavedDefault && !requiresExplicitChoice;
-  const { data, loading: destinationsLoading, error, refresh, contextKey, resourceKey } = useServerDestinations(enabled && !readOnly, restrictedSource ? "migration-source" : "deployment");
+  const { data: inventory, loading: destinationsLoading, error, refresh, contextKey, resourceKey } = useServerDestinations(enabled && !readOnly, restrictedSource ? "migration-source" : "deployment");
   const [linking, setLinking] = useState(false);
   const [removing, setRemoving] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -119,7 +120,12 @@ export function useServerSelection({
     initialMode: destinationKind === "server" ? "connected" : destinationKind === "cloud" ? "managed" : undefined,
   });
   const requestedId = value === undefined ? internalId : value;
-  const selectedId = data?.servers.find(server => matchesServer(server, requestedId))?.id ?? requestedId;
+  const selectedId = inventory?.servers.find(server => matchesServer(server, requestedId))?.id ?? requestedId;
+  // Use the same inventory for the dropdown and the first-plan fallback.
+  // Keep the purchase wizard’s explicit selection while checkout is in progress.
+  const data = forDeployment && inventory
+    ? { servers: inventory.servers.filter(server => server.id === selectedId || !isCloudSpaceDraft(server.managed)) }
+    : inventory;
   const onSelectRef = useRef(onSelect);
   onSelectRef.current = onSelect;
   const selectionContext = useRef(resourceKey);
@@ -210,8 +216,7 @@ export function useServerSelection({
     } else if (rows.length === 1 || (autoSelectFirst && rows.length > 0)) {
       autoSelected.current = true;
       const remembered = shouldUseSavedDefault ? serverPreference(contextKey).read() : null;
-      // A checkout can leave a Cloud space in the inventory before it can host
-      // projects. Keep it available for manual selection and first-plan setup.
+      // Prefer a usable destination to saved spaces that need billing attention.
       const hasDeploymentServer = !selfHosted && forDeployment && rows.some(({ connection, managed }) =>
         connection === "ssh" || (managed && !managed.connectionIssue && ["ready", "running", "active"].includes(managed.state)),
       );
