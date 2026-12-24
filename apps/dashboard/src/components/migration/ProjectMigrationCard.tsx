@@ -24,6 +24,7 @@ type Props = {
   projectName: string;
   sourceServerId: string;
   sourceServerName?: string | null;
+  sourceIsCloud?: boolean;
   onStarted: (runId: string) => void;
   initialIntent?: "move" | "copy";
   initialServiceNames?: string[];
@@ -40,6 +41,7 @@ function MigrationForm({
   projectName,
   sourceServerId,
   sourceServerName,
+  sourceIsCloud = false,
   onStarted,
   initialIntent = "move",
   initialServiceNames,
@@ -50,6 +52,8 @@ function MigrationForm({
   const { showToast } = useToast();
   const { showModal, hideModal } = useModal();
   const [target, setTarget] = useState<ServerOption | null>(null);
+  const [targetReady, setTargetReady] = useState(false);
+  const betweenPlans = sourceIsCloud && (!target || !!target.raw?.managed);
   const [intent, setIntent] = useState<"move" | "copy">(copyOnly ? "copy" : initialIntent);
   const [copyName, setCopyName] = useState(`${projectName}-copy`);
   const [services, setServices] = useState<Array<{
@@ -135,7 +139,7 @@ function MigrationForm({
     ) &&
     !missingDependencies.length;
   const valid =
-    !!target &&
+    !!target && targetReady &&
     (intent === "copy"
       ? scopeValid && !servicesError && !!copyName.trim()
       : target.id !== sourceServerId);
@@ -151,6 +155,9 @@ function MigrationForm({
         projectId,
         targetServerId: target.id,
         intent,
+        // Both managed hosts use their authenticated connections, regardless
+        // of the saved SSH transfer preference for connected servers.
+        ...(betweenPlans && { transferMode: "auto" as const }),
         serviceNames: scopeForRequest,
         ...(intent === "copy" && { newName: copyName.trim() }),
       });
@@ -162,7 +169,7 @@ function MigrationForm({
       submitting.current = false;
       if (mounted.current) setStarting(false);
     }
-  }, [target, valid, projectId, intent, scopeForRequest, copyName, mg, onStarted, showToast]);
+  }, [target, betweenPlans, valid, projectId, intent, scopeForRequest, copyName, mg, onStarted, showToast]);
 
   const confirm = useCallback(() => {
     if (!target || !valid || submitting.current) return;
@@ -177,7 +184,7 @@ function MigrationForm({
           : []),
         mg.confirmSubtitle,
         intent === "move" ? mg.downtimeNote : mg.downtimeNoteCopy,
-        intent === "move" ? mg.dnsNote : mg.copyNoDomainsNote,
+        intent === "copy" ? mg.copyNoDomainsNote : betweenPlans ? mg.planNote : mg.dnsNote,
       ].join(" · "),
       icon: "warning",
       maxWidth: "560px",
@@ -193,6 +200,7 @@ function MigrationForm({
     });
   }, [
     target,
+    betweenPlans,
     valid,
     intent,
     projectName,
@@ -224,12 +232,12 @@ function MigrationForm({
         />
       )}
       <p className="max-w-3xl text-sm leading-relaxed text-muted-foreground">
-        {intent === "move" ? mg.intentMoveHint : mg.intentCopyHint}
+        {intent === "copy" ? mg.intentCopyHint : betweenPlans ? mg.planNote : mg.intentMoveHint}
       </p>
       <div className="grid gap-6 @3xl/migration:grid-cols-[1.15fr_1fr]">
         <section className="space-y-4 rounded-2xl bg-muted/25 p-5 sm:p-6">
           <div className="flex items-center gap-3">
-            <UiIcon name="server" className="size-5 shrink-0 text-muted-foreground" />
+            <UiIcon name={sourceIsCloud ? "cloud" : "server"} className="size-5 shrink-0 text-muted-foreground" />
             <div className="min-w-0">
               <p className="text-xs text-muted-foreground">{mg.fromLabel}</p>
               <p className="truncate text-base font-medium">
@@ -343,12 +351,14 @@ function MigrationForm({
             <ServerSelector
               compact
               forDeployment
+              migrationTarget
+              onReadyChange={setTargetReady}
               requiredCapability="exec"
               disabled={busy}
               value={target?.id ?? null}
               onSelect={setTarget}
               excludeIds={intent === "move" ? [sourceServerId] : []}
-              emptyHint={intent === "move" ? mg.noOtherServers : undefined}
+              emptyHint={intent === "move" ? (sourceIsCloud ? mg.noOtherPlans : mg.noOtherServers) : undefined}
             />
           </div>
           {intent === "copy" && (

@@ -91,6 +91,27 @@ async function pickLastServer(scope: HTMLElement) {
   await act(async () => [...document.querySelectorAll<HTMLElement>('[role="option"]')].at(-1)!.click());
 }
 
+it("requires an explicit second plan for a Cloud move and excludes unavailable destinations", async () => {
+  const target = { ...server, id: "managed-b", name: "Staging", managed: { ...workspace, id: "cws-b", serverId: "managed-b" } };
+  const selected = vi.fn();
+  h.list.mockResolvedValue({ servers: [
+    server, connectedServer, target,
+    { ...server, id: "unpaid", managed: { ...workspace, state: "needs_plan" } },
+    { ...server, id: "ending", managed: { ...workspace, state: "deleting" } },
+    { ...server, id: "offline", managed: { ...workspace, state: "unreachable" } },
+  ] });
+  await render(<ServerSelector forDeployment migrationTarget requiredCapability="exec"
+    excludeIds={[server.id]} value={null} onSelect={selected} />);
+  expect(selected).not.toHaveBeenCalled();
+  await act(async () => host.querySelector<HTMLButtonElement>('button[aria-haspopup="listbox"]')!.click());
+  const options = document.querySelectorAll<HTMLElement>('[role="option"]');
+  expect(options).toHaveLength(1);
+  expect(options[0]!.textContent).toContain("Staging");
+  expect(options[0]!.textContent).toContain("Hobby");
+  await act(async () => options[0]!.click());
+  expect(selected).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: target.id }));
+});
+
 it("reviews the current destination only after Deploy and submits the chosen server once", async () => {
   h.list.mockResolvedValue({ servers: [server, { ...server, id: "staging", name: "Staging" }] });
   const deploy = vi.fn();

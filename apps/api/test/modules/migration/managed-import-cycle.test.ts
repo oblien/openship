@@ -12,9 +12,6 @@ vi.mock("@repo/platform/engine/lib/cloud-docker-workspace", async load => ({
 vi.mock("@repo/platform/engine/lib/cloud-workspace-access", async load => ({
   ...await load<typeof import("@repo/platform/engine/lib/cloud-workspace-access")>(), assertManagedServerCanWork: async () => {},
 }));
-vi.mock("@repo/platform/engine/lib/plan-guard", async load => ({
-  ...await load<typeof import("@repo/platform/engine/lib/plan-guard")>(), assertCloudProjectQuota: async () => undefined,
-}));
 vi.mock("@repo/platform/engine/modules/migration/docker-inspect.service", async load => ({
   ...await load<typeof import("@repo/platform/engine/modules/migration/docker-inspect.service")>(), discoverServerStack: h.discover,
 }));
@@ -28,15 +25,20 @@ vi.mock("@repo/platform/engine/modules/projects/project-teardown", async load =>
   ...await load<typeof import("@repo/platform/engine/modules/projects/project-teardown")>(), teardownProject: h.teardown,
 }));
 
-import { repos } from "@repo/db";
-import { DockerRuntime } from "@repo/adapters";
+import { db, repos, schema } from "@repo/db";
+import { FREE_DOMAIN_SUFFIX, planLimits } from "@repo/core";
+import { eq } from "drizzle-orm";
+import { Readable } from "node:stream";
+import { DockerRuntime, scopedVolumeName } from "@repo/adapters";
+import { DockerBackupExecutor } from "../../../../../packages/adapters/src/backup/executors/docker";
 import type { ExecutionContext } from "@repo/platform";
 import { migrationOrchestrator } from "@repo/platform/engine/modules/migration/migration.orchestrator";
-import { seedOrg, seedDeployment, seedProject } from "../../helpers/seed";
+import { seedOrg, seedDeployment, seedProject, seedService } from "../../helpers/seed";
 import { encryptSecretField } from "@repo/platform/engine/lib/credential-encryption";
 
 let ctx: ExecutionContext, sourceId: string, targetId: string, workspaceId: string;
 let events: string[], running: Set<string>;
+let sourceVolume: string | undefined;
 const runningId = "original-web", dormantId = "original-worker";
 const terminal = ["awaiting_cutover", "partial", "succeeded", "rolled_back", "failed"];
 
@@ -59,9 +61,12 @@ beforeEach(async () => {
   vi.resetAllMocks();
   h.cloud = true;
   events = []; running = new Set([runningId]);
+  sourceVolume = undefined;
+  const targetVolumes = new Map<string, { Labels: Record<string, string> }>();
   ctx = await seedOrg() as ExecutionContext;
   const workspace = await repos.cloudWorkspace.create({ organizationId: ctx.organizationId, name: "Destination" });
   workspaceId = workspace.id;
+  await db.update(schema.cloudWorkspace).set({ planTierId: "hobby" }).where(eq(schema.cloudWorkspace.id, workspaceId));
   targetId = (await repos.server.findByWorkspace(workspaceId, ctx.organizationId))!.id;
   sourceId = (await repos.server.create({ organizationId: ctx.organizationId, purpose: "migration_source",
     sshHost: "93.184.216.34", sshAuthMethod: "password", sshPassword: encryptSecretField("fixture-password"), sshHostKey: "fixture-key" })).id;
@@ -75,7 +80,8 @@ beforeEach(async () => {
     expect(id).toBe(sourceId); expect(org).toBe(ctx.organizationId);
     return { services: [["web", runningId], ["worker", dormantId]].map(([name, containerId]) => ({
       name, containerId, image: "busybox:1.37", imageId: "fixture-image", source: "container",
-      running: running.has(containerId!), ports: [], volumes: [], networks: [], dependsOn: [], warnings: [],
+      running: running.has(containerId!), ports: [], networks: [], dependsOn: [], warnings: [],
+      volumes: name === "web" && sourceVolume ? [{ type: "volume", source: sourceVolume, target: "/data", rw: true }] : [],
       env: { TOKEN: "fixture-app-secret" },
     })), groups: [], openshipProjects: [], warnings: [] };
   });
@@ -89,9 +95,30 @@ beforeEach(async () => {
       stop: async (containerId: string) => { events.push(`stop:${containerId}`); running.delete(containerId); },
       start: async (containerId: string) => { events.push(`start:${containerId}`); running.add(containerId); },
       destroy: async (containerId: string) => { events.push(`destroy:${containerId}`); running.delete(containerId); },
+      listProjectContainerIds: async () => source ? [runningId] : [],
       listAllContainers: async () => [], listDeploymentContainers: async () => source ? [] : [{ containerId: "target-web" }],
       dispose: async () => {},
-      docker: { getContainer: () => ({ inspect: async () => ({ Mounts: [] }) }), listContainers: async () => [] },
+      docker: {
+        getContainer: () => ({ inspect: async () => ({
+          Mounts: source && sourceVolume ? [{ Type: "volume", Name: sourceVolume, Destination: "/data" }] : [],
+        }) }),
+        listContainers: async () => [],
+        getVolume: (name: string) => ({
+          inspect: async () => {
+            if (!targetVolumes.has(name)) throw Object.assign(new Error("Missing volume"), { statusCode: 404 });
+            return targetVolumes.get(name);
+          },
+          remove: async () => {
+            expect(source).toBe(false);
+            targetVolumes.delete(name);
+            events.push(`remove:${name}`);
+          },
+        }),
+        createVolume: async (volume: { Name: string; Labels: Record<string, string> }) => {
+          expect(source).toBe(false);
+          targetVolumes.set(volume.Name, volume);
+        },
+      },
     }, DockerRuntime.prototype);
   });
   h.build.mockImplementation(async (actor, input) => {
@@ -111,6 +138,142 @@ beforeEach(async () => {
   });
 });
 afterEach(() => vi.restoreAllMocks());
+
+async function planMove() {
+  const { organizationId } = ctx;
+  const source = await repos.cloudWorkspace.create({ organizationId, name: "Source" });
+  sourceId = (await repos.server.findByWorkspace(source.id, organizationId))!.id;
+  const project = await seedProject(organizationId, { serverId: sourceId });
+  const original = await seedDeployment(project, { meta: { deployTarget: "cloud", serverId: sourceId, managedWorkspaceId: source.id } });
+  await repos.project.setActiveDeployment(project.id, original.id);
+  const service = await seedService(project.id, { name: "web", image: "busybox:1.37", enabled: true });
+  const start = () => migrationOrchestrator.begin(ctx, {
+    organizationId, sourceServerId: sourceId, targetServerId: targetId, projectName: project.name,
+    projectMove: { projectId: project.id, intent: "move" }, serviceNames: [], transferMode: "auto", killOriginals: false,
+  });
+  return { project, service, start, previous: { workspaceId: source.id, serverId: sourceId, activeDeploymentId: original.id } };
+}
+
+it("moves a Cloud project to a second plan without duplicating it or restarting the old writer", async () => {
+  const { start, project, service, previous } = await planMove();
+  const started = await start();
+  const run = await settled(started.migrationId);
+  expect(run.status, run.errorMessage ?? run.logs ?? "").toBe("awaiting_cutover");
+  expect(run.recovery.sourceProject).toMatchObject(previous);
+  expect(run.projectId).toBe(project.id);
+  expect(await repos.project.findById(project.id)).toMatchObject({ serverId: targetId, workspaceId });
+  expect((await repos.service.listByProject(project.id)).map(row => row.id)).toEqual([service.id]);
+  expect(events).toEqual(["ensure", `stop:${runningId}`, "deploy"]);
+  expect(await migrationOrchestrator.resolveCutover(run.id, ctx.organizationId, started.confirmationToken, false)).toMatchObject({ ok: true });
+  expect((await repos.dockerMigrationRun.findById(run.id))?.status).toBe("succeeded");
+  expect(running.has(runningId)).toBe(false);
+  expect(h.teardown).not.toHaveBeenCalled();
+});
+
+it("streams a managed volume once under the same project name while the source is stopped", async () => {
+  const { start, project } = await planMove();
+  sourceVolume = scopedVolumeName(project.slug, "data");
+  const payload = Buffer.from("fixture volume contents");
+  const received: Buffer[] = [];
+  vi.spyOn(DockerBackupExecutor.prototype, "streamPath").mockImplementation(async handle => {
+    expect(handle.containerId).toBe(runningId);
+    expect(running.has(runningId)).toBe(false);
+    return { stdout: Readable.from([payload]), awaitExit: Promise.resolve({ code: 0, stderr: "" }) };
+  });
+  vi.spyOn(DockerBackupExecutor.prototype, "receiveStream").mockImplementation(async (handle, _, body) => {
+    expect(handle.volumes).toEqual([`${sourceVolume}:/data`]);
+    for await (const chunk of body) received.push(chunk);
+    events.push("copied");
+    return { bytesWritten: Buffer.concat(received).length };
+  });
+  const run = await settled((await start()).migrationId);
+  expect(run.status, run.errorMessage ?? run.logs ?? "").toBe("awaiting_cutover");
+  expect(Buffer.concat(received)).toEqual(payload);
+  expect(run.targetVolumes).toEqual([sourceVolume]);
+  expect(events).toEqual(["ensure", `stop:${runningId}`, "copied", "deploy"]);
+  expect(await repos.service.listByProject(project.id)).toMatchObject([
+    { volumes: [`${sourceVolume}:/data`], namespaceVolumes: true },
+  ]);
+});
+
+it("never deploys a project with an incomplete volume transfer", async () => {
+  const { start, project, previous } = await planMove();
+  sourceVolume = scopedVolumeName(project.slug, "data");
+  vi.spyOn(DockerBackupExecutor.prototype, "streamPath").mockRejectedValue(new Error("volume read interrupted"));
+  const run = await settled((await start()).migrationId);
+  expect(h.build).not.toHaveBeenCalled();
+  expect(run.status, run.errorMessage ?? run.logs ?? "").toBe("rolled_back");
+  expect(run.errorMessage).toContain("volume read interrupted");
+  expect(run.targetVolumes).toEqual([]);
+  expect(await repos.project.findById(project.id)).toMatchObject(previous);
+  expect(events).toEqual(["ensure", `stop:${runningId}`, `start:${runningId}`, `remove:${sourceVolume}`]);
+});
+
+it("restores the original plan and deployment when the new release fails", async () => {
+  const { start, project, previous } = await planMove();
+  h.build.mockRejectedValueOnce(new Error("deployment refused"));
+  const run = await settled((await start()).migrationId);
+  expect(run.status, run.errorMessage ?? run.logs ?? "").toBe("rolled_back");
+  expect(run.errorMessage).toContain("deployment refused");
+  expect(await repos.project.findById(project.id)).toMatchObject(previous);
+  expect(events).toEqual(["ensure", `stop:${runningId}`, `start:${runningId}`]);
+  expect(h.teardown).not.toHaveBeenCalled();
+});
+
+async function fillDestinationPlan(existing = 0) {
+  const cap = planLimits("hobby").maxProjects!;
+  for (let i = existing; i < cap; i++) await seedProject(ctx.organizationId, { serverId: targetId });
+  expect(await repos.project.countGroupsForOrganization(ctx.organizationId, workspaceId)).toBe(cap);
+}
+
+it("refuses a full destination plan before stopping the project", async () => {
+  const { start, project, previous } = await planMove();
+  await fillDestinationPlan();
+  const run = await settled((await start()).migrationId);
+  expect(run.status, run.errorMessage ?? run.logs ?? "").toBe("rolled_back");
+  expect(run.errorMessage).toContain("Your plan includes");
+  expect(events).not.toContain(`stop:${runningId}`);
+  expect(await repos.project.findById(project.id)).toMatchObject(previous);
+});
+
+it("counts another environment of the same project only once on the target", async () => {
+  const { start, project } = await planMove();
+  await seedProject(ctx.organizationId, {
+    groupId: project.groupId, environmentSlug: "preview", serverId: targetId,
+  });
+  await fillDestinationPlan(1);
+  const run = await settled((await start()).migrationId);
+  expect(run.status, run.errorMessage ?? run.logs ?? "").toBe("awaiting_cutover");
+  expect(await repos.project.countGroupsForOrganization(ctx.organizationId, workspaceId)).toBe(planLimits("hobby").maxProjects);
+});
+
+it("checks the moved domains against the new plan before stopping the source", async () => {
+  const { start, project, previous } = await planMove();
+  const neighbor = await seedProject(ctx.organizationId, { serverId: targetId });
+  const limit = planLimits("hobby").freeSubdomains!;
+  for (let i = 0; i < limit; i++) {
+    await repos.domain.create({ projectId: neighbor.id, hostname: `existing-${i}${FREE_DOMAIN_SUFFIX}` });
+  }
+  await repos.domain.create({ projectId: project.id, hostname: `moving${FREE_DOMAIN_SUFFIX}` });
+  const run = await settled((await start()).migrationId);
+  expect(run.status, run.errorMessage ?? run.logs ?? "").toBe("rolled_back");
+  expect(run.errorMessage).toContain("subdomains");
+  expect(await repos.project.findById(project.id)).toMatchObject(previous);
+  expect(events).not.toContain(`stop:${runningId}`);
+});
+
+it("checks the destination service capacity before pausing the old plan", async () => {
+  const { start, project, previous } = await planMove();
+  const neighbor = await seedProject(ctx.organizationId, { serverId: targetId });
+  const deployment = await seedDeployment(neighbor);
+  await repos.project.setActiveDeployment(neighbor.id, deployment.id);
+  for (const name of ["api", "db", "worker", "cache"]) await seedService(neighbor.id, { name, enabled: true });
+  const run = await settled((await start()).migrationId);
+  expect(run.status, run.errorMessage ?? run.logs ?? "").toBe("rolled_back");
+  expect(run.errorMessage).toContain("service slots");
+  expect(await repos.project.findById(project.id)).toMatchObject(previous);
+  expect(events).not.toContain(`stop:${runningId}`);
+});
 
 it("refuses an operator-managed route before a move can touch either server", async () => {
   // A self-hosted project belongs to a deployment server. Import-only
