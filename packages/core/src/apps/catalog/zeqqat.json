@@ -1,0 +1,201 @@
+{
+  "$schema": "https://openship.io/app.schema.json",
+  "available": true,
+  "minEngine": "0.6.6",
+  "id": "zeqqat",
+  "name": "Zeqqat",
+  "description": "One connection from your AI to your apps. Your API keys stay on your server, you decide what the AI may do, and every call is logged.",
+  "repository": "https://github.com/zeqqat/zeqqat",
+  "kind": "template",
+  "logo": "zeqqat",
+  "category": "automation",
+  "tags": ["ai", "agents", "mcp", "integrations", "loops"],
+  "framework": "docker-compose",
+  "services": [
+    {
+      "name": "zeqqat",
+      "image": "ghcr.io/zeqqat/zeqqat:0.16.2",
+      "ports": ["8231:3000"],
+      "exposedPort": 3000,
+      "exposed": true,
+      "routes": [
+        {
+          "port": 3000
+        }
+      ],
+      "dependsOn": ["zeqqat-db"],
+      "environment": {
+        "ZEQQAT_PUBLIC_URL": "{{publicUrl:zeqqat}}",
+        "ZEQQAT_EDITION": "self-hosted",
+        "DATABASE_URL": "postgresql://zeqqat:{{config:POSTGRES_PASSWORD}}@zeqqat-db:5432/zeqqat"
+      },
+      "secretEnv": ["DATABASE_URL", "BETTER_AUTH_SECRET", "OPENSHIP_ENCRYPTION_KEY", "SMTP_URL"],
+      "commandArgv": [
+        "sh",
+        "-c",
+        "until nc -z zeqqat-db 5432 2>/dev/null; do sleep 1; done; export ZEQQAT_ENCRYPTION_KEY=\"${ZEQQAT_ENCRYPTION_KEY:-$(printf %s \"$OPENSHIP_ENCRYPTION_KEY\" | xxd -r -p | base64)}\"; exec node server.js"
+      ],
+      "healthcheck": {
+        "test": ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/api/health"],
+        "interval": "10s",
+        "timeout": "5s",
+        "retries": 12,
+        "startPeriod": "60s"
+      },
+      "restart": "unless-stopped"
+    },
+    {
+      "name": "zeqqat-db",
+      "image": "postgres:17-alpine",
+      "environment": {
+        "POSTGRES_USER": "zeqqat",
+        "POSTGRES_DB": "zeqqat"
+      },
+      "secretEnv": ["POSTGRES_PASSWORD"],
+      "volumes": ["zeqqat_db:/var/lib/postgresql/data"],
+      "healthcheck": {
+        "test": ["CMD-SHELL", "pg_isready -U zeqqat -d zeqqat"],
+        "interval": "10s",
+        "timeout": "5s",
+        "retries": 5,
+        "startPeriod": "10s"
+      },
+      "restart": "unless-stopped"
+    }
+  ],
+  "configFields": [
+    {
+      "key": "POSTGRES_PASSWORD",
+      "service": "zeqqat-db",
+      "label": "Database password",
+      "help": "Auto-generated. The password for Zeqqat's Postgres database.",
+      "generate": "secret",
+      "secret": true
+    },
+    {
+      "key": "BETTER_AUTH_SECRET",
+      "service": "zeqqat",
+      "label": "Session secret",
+      "help": "Auto-generated. Signs sign-in sessions.",
+      "generate": "secret",
+      "secret": true
+    },
+    {
+      "key": "OPENSHIP_ENCRYPTION_KEY",
+      "service": "zeqqat",
+      "label": "Encryption key",
+      "help": "Auto-generated. Encrypts the API keys you store in Zeqqat. Keep it: with a new key, stored API keys can't be read.",
+      "generate": "secret",
+      "secret": true
+    }
+  ],
+  "management": {
+    "kind": "schema"
+  },
+  "settings": [
+    {
+      "id": "privacy",
+      "label": "Privacy",
+      "fields": [
+        {
+          "key": "ZEQQAT_TELEMETRY",
+          "service": "zeqqat",
+          "label": "Anonymous install ping",
+          "help": "Tells zeqqat.com on startup and daily that this install exists: a random-looking id, the version, whether it started, which kinds of apps are connected, whether an agent is, and a rough range of calls. No names, emails, addresses, keys or call contents.",
+          "type": "boolean",
+          "trueValue": "1",
+          "falseValue": "0",
+          "default": "1",
+          "installStep": true,
+          "requiresRedeploy": true
+        }
+      ]
+    },
+    {
+      "id": "email",
+      "label": "Email",
+      "description": "Optional. Lets Zeqqat email password reset links. Without it, the owner makes them on the Members page.",
+      "fields": [
+        {
+          "key": "MAIL_FROM",
+          "service": "zeqqat",
+          "label": "Sender address",
+          "type": "text",
+          "placeholder": "zeqqat@example.com",
+          "requiresRedeploy": true
+        },
+        {
+          "key": "SMTP_URL",
+          "service": "zeqqat",
+          "label": "SMTP URL",
+          "help": "For example smtps://user:password@smtp.example.com:465",
+          "type": "password",
+          "secret": true,
+          "requiresRedeploy": true
+        }
+      ]
+    }
+  ],
+  "endpoints": [
+    {
+      "service": "zeqqat",
+      "port": 3000,
+      "label": "Dashboard and AI connection",
+      "kind": "http",
+      "defaultMode": "domain",
+      "allowedModes": ["domain", "port"]
+    },
+    {
+      "service": "zeqqat-db",
+      "port": 5432,
+      "label": "Database",
+      "kind": "tcp",
+      "scope": "internal",
+      "defaultMode": "internal",
+      "allowedModes": ["internal"]
+    }
+  ],
+  "connection": {
+    "title": "Set up Zeqqat",
+    "description": "Open Zeqqat and create the first account. It owns this install, and everyone after it needs an invite.",
+    "guide": {
+      "defaultMode": "public",
+      "intro": "Your project gets its own Zeqqat, with a private Postgres database.",
+      "useHint": "Connect an app in Zeqqat, then add the MCP URL it gives you to Claude, ChatGPT, Cursor or any other MCP client."
+    },
+    "outputs": [
+      {
+        "id": "url",
+        "label": "Zeqqat",
+        "source": "publicUrl:zeqqat",
+        "kind": "url",
+        "recommended": true,
+        "help": "The first visit asks you to create the owner account."
+      }
+    ],
+    "firstLogin": {
+      "note": "Create the owner account as soon as it deploys: until then, anyone who opens the address can. Use a domain with HTTPS, because AI apps such as Claude only connect over https."
+    }
+  },
+  "marketplace": {
+    "features": [
+      {
+        "title": "One connection",
+        "description": "Your AI adds one URL and reaches every app you connect."
+      },
+      {
+        "title": "Keys stay out of the AI",
+        "description": "API keys are encrypted on your server and never shown to the model."
+      },
+      {
+        "title": "Your rules, on record",
+        "description": "Allow reading, creating, editing or deleting per connection, and see every call."
+      },
+      {
+        "title": "Loops",
+        "description": "Jobs your AI repeats across your apps to move one number, learning from each run."
+      }
+    ],
+    "articleFile": "articles/zeqqat.md"
+  }
+}
