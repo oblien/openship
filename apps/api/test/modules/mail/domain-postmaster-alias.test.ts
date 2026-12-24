@@ -40,6 +40,19 @@ beforeEach(() => {
 });
 
 describe("postmaster alias on domain create", () => {
+  it("keeps managed tenant postmaster creation separate from self-hosted forwarding", async () => {
+    const tenant = `openship-mail-${"a".repeat(32)}`;
+    const worker = new Hono().post("/:serverId/:mailTenant/domains", createDomainHandler);
+    const res = await worker.request(`/srv-mail/${tenant}/domains`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ domain: "acme.test", postmasterAlias: "admin@example.com" }),
+    });
+    expect(res.status).toBe(201);
+    expect(h.createDomain).toHaveBeenCalledWith("srv-mail", expect.objectContaining({ createPostmaster: true }), tenant);
+    expect(h.createAlias).not.toHaveBeenCalled();
+  });
+
   it("creates the postmaster mailbox by default", async () => {
     expect((await add({ domain: "acme.test" })).status).toBe(201);
     expect(h.createDomain.mock.calls[0][1].createPostmaster).toBe(true);

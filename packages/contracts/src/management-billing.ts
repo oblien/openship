@@ -1,4 +1,5 @@
 import { Type, type Static } from "@sinclair/typebox";
+import { ServiceRenewalGraceSchema } from "./service-renewal";
 import { PRICING } from "@repo/core";
 import { CheckoutReturnModeSchema } from "./billing-inputs";
 import type { ResourceOperationSchema } from "./resource-operations";
@@ -28,6 +29,13 @@ export const ManagementStateSchema = Type.Object({
   pricing: ManagementPricingSchema,
   purchasesAvailable: Type.Boolean(),
   cloudIncluded: Type.Boolean(),
+  trial: Type.Optional(Type.Union([
+    Type.Object({ status: Type.Literal("eligible") }),
+    Type.Object({
+      status: Type.Union([Type.Literal("active"), Type.Literal("expired")]),
+      endsAt: Type.String(),
+    }),
+  ])),
   active: Type.Boolean(),
   support: Type.Optional(Type.Union([Type.Literal("email"), Type.Literal("priority"), Type.Null()])),
   serverLimit: Type.Integer(),
@@ -42,6 +50,7 @@ export const ManagementStateSchema = Type.Object({
       interval: Type.Optional(interval),
       priceCents: Type.Integer(),
       periodEnd: nullableString,
+      renewalGrace: Type.Optional(ServiceRenewalGraceSchema),
       cancelAtPeriodEnd: Type.Boolean(),
       status: Type.String(),
     }),
@@ -77,6 +86,7 @@ export const ManagementPurchaseResultSchema = Type.Object({
 });
 export const ManagementBillingOperationSchemas = {
   getManagement: { action: "read", output: ManagementStateSchema },
+  startManagementTrial: { action: "admin", output: ManagementStateSchema },
   purchaseManagement: {
     action: "admin",
     input: ManagementPurchaseSchema,

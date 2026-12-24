@@ -1,5 +1,6 @@
 import { isValidCustomHostname, mailHostname } from "@repo/core";
 import { CheckoutReturnModeSchema } from "./billing-inputs";
+import type { ServiceRenewalGrace } from "./service-renewal";
 import type { BillingPlanChangeQuote } from "./billing";
 import { Type, type Static } from "@sinclair/typebox";
 
@@ -124,7 +125,11 @@ export interface ManagedMailSummary {
     needsSetup?: boolean;
   }>;
   subscriptionTarget?: string;
-  subscriptionPlan?: { plan: PaidMailPlan; product: Exclude<MailProduct, "dedicated"> };
+  subscriptionPlan?: {
+    plan: PaidMailPlan;
+    product: Exclude<MailProduct, "dedicated">;
+    renewalGrace?: ServiceRenewalGrace;
+  };
   defaultProduct?: Exclude<MailProduct, "dedicated">;
   /** Workspace plans, independent of the service selected in this response. */
   accountPlans?: { sending?: MailPlan; mailboxes?: MailPlan; mailboxServiceId?: string };
@@ -132,6 +137,10 @@ export interface ManagedMailSummary {
   plan: MailPlan | null;
   limits?: { storageMB: number; mailboxes: number | null; domains: number; recipients: number; recipientsPerMinute?: number };
   billingUnavailable?: boolean;
+  /** Mailbox activation, plan changes and management of all senders' credentials. */
+  canManageMailBilling?: boolean;
+  /** Workspace sender setup and personal, domain-scoped application keys. */
+  canManageSenders?: boolean;
   checkoutEnabled?: boolean;
   hostedEnrollmentEnabled?: boolean;
   dedicatedEnrollmentEnabled?: boolean;

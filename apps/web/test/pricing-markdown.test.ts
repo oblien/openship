@@ -1,9 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { createTranslator } from "next-intl";
+import { PRICING } from "@repo/core";
 import { pricingFaqs } from "../src/app/(site)/[locale]/(marketing)/pricing/_data";
 import { createCopy } from "../src/i18n/copy";
-import { cloudPlanSummary, type CloudPricing, type PricedPlan } from "../src/lib/pricing";
+import { cloudPlanSummary, freeStaticPlan, type CloudPricing, type PricedPlan } from "../src/lib/pricing";
 import { pricingMarkdown } from "../src/lib/pricing-markdown";
 
 const messages = JSON.parse(
@@ -29,6 +30,9 @@ describe("pricing markdown", () => {
     };
     const faqs = pricingFaqs(pricing, copy);
     const text = pricingMarkdown(pricing, copy);
+    expect(faqs.compute[0]?.q).toContain("after the first month or year");
+    expect(text).toContain("keep the same plan");
+    expect(text).toContain("temporary discount");
     expect(faqs.compute.some(({ a }) => a.includes("physical CPU cores"))).toBe(true);
     expect(faqs.manage[0]?.link?.href).toBe("/docs/guides/custom-servers");
     const routing = faqs.manage.find(({ q }) => q.includes("traffic"))?.a;
@@ -77,6 +81,40 @@ describe("pricing markdown", () => {
     expect(text).toContain("### How much does OpenShip Cloud cost?");
     expect(text).toContain("Cloud plans start at $12/month.");
     expect(text).not.toContain("Paid Cloud Spaces include basic management");
+  });
+
+  test("offers free static hosting only when the live catalog has a free project", () => {
+    const pricing = {
+      available: true,
+      annual: { enabled: false, monthsFree: 0 },
+      tiers: [plan("Hobby", 1200, 12000)],
+      customTiers: [],
+    } as CloudPricing;
+    const guide = "/docs/guides/free-static-hosting";
+    expect(pricingMarkdown(pricing, copy)).not.toContain(guide);
+
+    const free = plan("Free", 0, 0, 1);
+    free.limits.workloads = ["static"];
+    const catalog = {
+      ...pricing, provider: "oblien" as const, locale: "en", ui: {},
+      plans: [free, ...pricing.tiers], freeStaticHosting: PRICING.oblien.freeStaticHosting,
+    };
+    expect(freeStaticPlan({ ...catalog, freeStaticHosting: undefined })).toBeUndefined();
+    expect(freeStaticPlan({
+      ...catalog, freeStaticHosting: { ...catalog.freeStaticHosting, maxBytes: 500_000 },
+    })).toBeUndefined();
+    for (const disabled of [
+      { ...free, availableForPurchase: false },
+      { ...free, price: { monthly: 500, annual: null } },
+      { ...free, limits: { ...free.limits, maxProjects: 0 } },
+      { ...free, limits: { ...free.limits, workloads: [] } },
+    ]) expect(freeStaticPlan({ ...catalog, plans: [disabled] })).toBeUndefined();
+
+    const text = pricingMarkdown({ ...pricing, freeTier: freeStaticPlan(catalog) }, copy);
+    expect(text).toContain("Free plan: $0, no payment card.");
+    expect(text).toContain("25 MB and 1,000 files");
+    expect(text).toContain("### Can I host a static site for free?");
+    expect(text).toContain(`https://openship.io${guide}`);
   });
 
   test("prices email separately using the cheapest purchasable tier for each product", () => {

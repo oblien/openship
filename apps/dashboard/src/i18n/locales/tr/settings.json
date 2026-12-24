@@ -175,7 +175,6 @@
     "connectPrompt": "Depoları dağıtmak için GitHub hesabınızı bağlayın",
     "checkingConnection": "Bağlantı kontrol ediliyor…",
     "addAccount": "Hesap ekle",
-    "installApp": "GitHub Uygulamasını Kur",
     "manageOnGithub": "GitHub'da Yönet",
     "disconnect": "Bağlantıyı Kes",
     "disconnectTitle": "{label} Bağlantısını Kes",

@@ -13,13 +13,50 @@ import { getOblienClient } from "../../lib/oblien-client";
 import { createProvisionLock } from "../../lib/provision-lock";
 import { admitPlanSend } from "./sending-rate";
 import { sendingLockKey } from "./sending-policy";
-import { mailEntitlementLimits, sendingNamespace } from "./billing";
-import { sendingEntitlement, sendingOwner, type SendingOwner } from "./sending-owner";
+import { mailEntitlement, mailEntitlementLimits, sendingNamespace } from "./billing";
+import { dedicatedSendingOwner, sendingEntitlement, sendingOwner, type SendingOwner } from "./sending-owner";
 
 type Mail = ReturnType<typeof getOblienClient>["mail"];
 type Message = Parameters<Mail["messages"]["send"]>[1];
 type Receipt = Awaited<ReturnType<Mail["messages"]["send"]>>;
 type Baseline = NonNullable<NonNullable<Awaited<ReturnType<typeof repos.managedMail.account>>>["sendingBaseline"]>;
+
+/** Shared by periodic reconciliation and sends at the renewal boundary.
+ * Caller holds the workspace sending lock. Only the UTC month resets usage. */
+export async function workspaceSendingAllowance(org: string, perPlan: boolean) {
+  const owners = perPlan ? await repos.managedMail.sendingServices(org) : [];
+  const grants = await Promise.all([mailEntitlement(org), ...owners.map(row => sendingEntitlement(dedicatedSendingOwner(org, row)))]);
+  const active = grants.filter(grant => grant != null);
+  if (!active.length) return null;
+  const grant = { recipients: 0, dailyRecipients: 0, domains: 0, until: active[0]!.until };
+  const funded = new Set<string | null>();
+  const now = new Date();
+  for (const [index, entitlement] of grants.entries()) {
+    if (!entitlement) continue;
+    const limits = mailEntitlementLimits(entitlement);
+    const serviceId = index ? owners[index - 1]!.id : undefined;
+    funded.add(serviceId ?? null);
+    grant.recipients += limits.recipients + await repos.managedMail.packAllowance(org, serviceId, now);
+    grant.dailyRecipients += limits.dailyRecipients;
+    grant.domains += limits.domains;
+    // Each plan is checked on submission. The provider tenant remains available through the last funded plan.
+    if (entitlement.until > grant.until) grant.until = entitlement.until;
+  }
+  const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+  const next = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1));
+  const periodEnd = new Date(Math.min(next.getTime(), grant.until.getTime()));
+  const policy = {
+    period: grant.recipients,
+    daily: grant.dailyRecipients,
+    burst: 10,
+    domains: grant.domains,
+    // Only domain-scoped OpenShip credentials go through plan accounting.
+    keys: 0,
+    periodStart: start.toISOString(),
+    periodEnd: periodEnd.toISOString(),
+  };
+  return { policy, funded, canResumeBilling: active.some(item => !item.renewalGrace) };
+}
 
 function chargeState(receipt: Receipt): "released" | "accepted" | "pending" {
   if (receipt.credits?.state === "released") return "released";
@@ -185,6 +222,46 @@ export function submitForPlan(owner: SendingOwner, message: Message, requestId: 
   return sendingLock(owner.org).run(() => submitLocked(owner, message, requestId, authority, extra));
 }
 
+/** A verified renewal can precede the webhook that extends the provider's
+ * sending window. Only repair an expired policy, preserving stricter limits
+ * and all operator holds. A failed revision check leaves reconciliation to the worker. */
+async function refreshExpiredAllowance(owner: SendingOwner, resetAt: number, perPlan: boolean) {
+  const tenants = getOblienClient().mail.tenants;
+  const current = await tenants.getPolicy(owner.namespace);
+  if (Date.parse(current.periodEnd ?? "") !== resetAt) return false;
+  const next = await workspaceSendingAllowance(owner.org, perPlan);
+  if (!next?.funded.has(owner.serviceId ?? null) || Date.parse(next.policy.periodEnd) <= Date.now()) return false;
+  await tenants.updatePolicy(owner.namespace, {
+    ...current,
+    period: Math.min(current.period, next.policy.period),
+    daily: Math.min(current.daily, next.policy.daily),
+    periodStart: next.policy.periodStart,
+    periodEnd: next.policy.periodEnd,
+  });
+  return true;
+}
+
+async function sendWithRenewal(
+  owner: SendingOwner, perPlan: boolean, submit: () => Promise<Receipt>,
+) {
+  try {
+    return await submit();
+  } catch (error) {
+    if (!owner.enabled || !(error instanceof OblienError) || error.status !== 429 || error.code !== "mail_quota_exhausted")
+      throw error;
+    const resetAt = (error.details as { resetAt?: unknown } | undefined)?.resetAt;
+    const end = typeof resetAt === "string" ? Date.parse(resetAt) : NaN;
+    if (!(end <= Date.now())) throw error;
+    const refreshed = await refreshExpiredAllowance(owner, end, perPlan).catch(cause => {
+      // Preserve the definitive refusal so the original reservation can be released.
+      diagnostics.warn("managed-mail", "Sending window refresh will retry.", { namespace: owner.namespace }, cause);
+      return false;
+    });
+    if (!refreshed) throw error;
+    return submit();
+  }
+}
+
 /** All callers, including recovery, hold the same cross-replica workspace lock. */
 async function submitLocked(owner: SendingOwner, message: Message, requestId: string, authority: SendingAuthority, extraPerRecipient: number) {
   const provider = getOblienClient().mail.messages;
@@ -206,10 +283,13 @@ async function submitLocked(owner: SendingOwner, message: Message, requestId: st
   const recipients = message.to.length + (message.cc?.length ?? 0) + (message.bcc?.length ?? 0);
   const limits = mailEntitlementLimits(grant);
   const admit = () => admitPlanSend(owner, limits.recipientsPerMinute, recipients, requestId, payloadHash);
+  const send = () => sendWithRenewal(owner, !!baseline, () =>
+    provider.send(owner.namespace, message, { idempotencyKey: requestId }),
+  );
   if (!baseline) {
     if (owner.serviceId) throw new AppError("Enable sending for this mail plan first.", 409);
     await admit();
-    return provider.send(owner.namespace, message, { idempotencyKey: requestId });
+    return send();
   }
   const previous = await repos.managedMail.submission(owner.org, requestId);
   if (previous && (previous.serviceId !== (owner.serviceId ?? null) || previous.payloadHash !== payloadHash))
@@ -247,7 +327,7 @@ async function submitLocked(owner: SendingOwner, message: Message, requestId: st
   }
   let receipt: Receipt;
   try {
-    receipt = await provider.send(owner.namespace, message, { idempotencyKey: requestId });
+    receipt = await send();
   } catch (error) {
     // A refusal on a later retry cannot disprove acceptance of an earlier timed-out attempt.
     if (!holding && definitelyRejected(error))

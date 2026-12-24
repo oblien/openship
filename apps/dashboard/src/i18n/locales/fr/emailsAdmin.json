@@ -374,7 +374,7 @@
       "remediation": "Le serveur écoute, mais un ou plusieurs ports publics sont indisponibles. Autorisez TCP 25, 465, 587 et 993 dans le pare-feu de l’hôte et celui du fournisseur/groupe de sécurité/NSG.",
       "reachableHint": "Écoute sur l’hôte et accessible depuis le plan de contrôle.",
       "blockedHint": "Écoute sur l’hôte, mais la connexion publique a été refusée.",
-      "blockedTimeoutHint": "Écoute sur l’hôte, mais la connexion publique a expiré — généralement à cause du pare-feu du fournisseur.",
+      "blockedTimeoutHint": "Écoute sur l’hôte, mais la connexion publique a expiré.",
       "notListeningHint": "Aucun processus n’écoute sur ce port.",
       "notExposedHint": "Écoute uniquement sur loopback ; les clients distants ne peuvent pas se connecter.",
       "unknownHint": "L’accessibilité publique n’a pas pu être vérifiée.",

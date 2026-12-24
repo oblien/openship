@@ -12,8 +12,8 @@ read **deliveries** (the alert feed behind the bell icon). In the dashboard this
 Notifications** page. Channels, subscriptions, and deliveries are per-user; defaults are per-org.
 
 <Callout title="Available on every instance" type="info">
-  This module ships on both self-hosted and cloud instances. There is no dedicated `openship` CLI
-  command — manage notifications from the dashboard or these endpoints directly.
+  This module ships on both self-hosted and cloud instances. Manage notifications from the
+  dashboard, the [notification CLI](/docs/cli/reference/notification) or the endpoints below.
 </Callout>
 
 ## Categories
@@ -248,6 +248,21 @@ curl -X PUT "$OPENSHIP_URL/api/notifications/subscriptions" \
     },
   }}
 />
+
+### Application failure subscriptions
+
+Use `application.failure` for all projects you can access in the workspace. To subscribe to one
+project, append a colon and its project ID. For example, replace `proj_123` and `chan_123` with
+your project and channel IDs:
+
+```bash
+openship notification channel list
+openship notification subscription set application.failure:proj_123 --channel chan_123
+openship notification subscription list
+```
+
+A project subscription does not disable an existing workspace-wide subscription. Your app must also
+[write a structured failure line](/docs/guides/logs-monitoring#application-failure-alerts).
 
 ## Org defaults
 

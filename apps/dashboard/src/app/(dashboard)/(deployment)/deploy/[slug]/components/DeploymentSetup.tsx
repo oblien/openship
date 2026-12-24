@@ -34,6 +34,7 @@ import DockerSettings from "@/components/import-project/DockerSettings";
 import ComposeServices from "@/components/import-project/ComposeServices";
 import { ComposePathField } from "@/components/import-project/ComposePathField";
 import { ConfigDiagnostics } from "@/components/import-project/ConfigDiagnostics";
+import { ComposeUnsupportedNotice } from "@/components/import-project/ComposeUnsupportedNotice";
 import EnvironmentVariables from "@/components/import-project/EnvironmentVariables";
 import { EnvironmentDraftContext } from "@/components/import-project/EnvironmentTextEditor";
 import MonorepoApps from "@/components/import-project/MonorepoApps";
@@ -181,6 +182,7 @@ export function DeploymentSetup({
                 </WarningCallout>
             )}
             <ConfigDiagnostics />
+            <ComposeUnsupportedNotice />
             {config.projectType === "app" && <><ProjectSettings /><BuildSettings allowWorker={!managed} /></>}
             {config.projectType === "docker" && <DockerSettings />}
             {config.projectType === "services" && <ComposeServices />}

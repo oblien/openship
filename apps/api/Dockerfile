@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-ARG NODE_IMAGE=node:22.23.4-bookworm-slim@sha256:de170b39439eb0e5a3444ad7d60b015614a381e10fecae2e30ec9e735122f38d
+ARG NODE_IMAGE=node:24.24.0-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202
 FROM --platform=$BUILDPLATFORM ${NODE_IMAGE} AS node-build
 FROM --platform=$BUILDPLATFORM golang:1.26.9-bookworm AS actions-runner
 WORKDIR /runner

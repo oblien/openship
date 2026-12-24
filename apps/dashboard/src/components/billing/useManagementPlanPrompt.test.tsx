@@ -16,6 +16,7 @@ const h = vi.hoisted(() => ({
   org: "org-one",
   cloud: "cloud-one",
   get: vi.fn(),
+  startTrial: vi.fn(),
   purchase: vi.fn(),
   resumeCheckout: vi.fn(),
   cancelCheckout: vi.fn(),
@@ -102,7 +103,7 @@ it("opens checkout on Add and preserves the form with one billing read", async (
   expect(form()).not.toBeNull();
   expect(document.querySelector('a[href="/billing/manage"]')).toBeNull();
   expect(document.body.textContent).toContain("OpenShip Manage");
-  expect(document.body.textContent).not.toContain("Need dedicated hardware?");
+  expect(document.querySelector('a[href^="/billing/plans"]')).toBeNull();
   const openWindow = vi.spyOn(window, "open").mockReturnValue(null);
   h.purchase.mockImplementation(async () => {
     state.pendingCheckout = true;
@@ -314,5 +315,24 @@ it("discards a previous workspace's late allowance response", async () => {
   await render();
   await act(async () => finish({ ...state, active: true, serverLimit: 10 }));
   expect(h.proceed).not.toHaveBeenCalled();
+  expect(dialog()).toBeNull();
+});
+
+it("resumes server setup after an explicit trial activation without opening checkout", async () => {
+  state.trial = { status: "eligible" };
+  h.startTrial.mockImplementationOnce(async () => {
+    state = {
+      ...state, active: true, serverLimit: 3,
+      trial: { status: "active", endsAt: "2027-01-23T12:00:00Z" },
+    };
+    return state;
+  });
+  await open();
+  expect(h.startTrial).not.toHaveBeenCalled();
+  expect(h.proceed).not.toHaveBeenCalled();
+  await click(baseDictionary.billing.managementPlans.startTrial);
+  expect(h.startTrial).toHaveBeenCalledOnce();
+  expect(h.purchase).not.toHaveBeenCalled();
+  expect(h.proceed).toHaveBeenCalledOnce();
   expect(dialog()).toBeNull();
 });

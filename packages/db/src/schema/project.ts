@@ -328,6 +328,8 @@ export const project = pgTable(
      * deploy time (the prior wizard-only behavior).
      */
     runtimeMode: text("runtime_mode"),
+    /** Server-assigned binding for prebuilt uploads. Normal builds never use a shared exporter. */
+    staticPublisherKey: text("static_publisher_key"),
     /** Cloud static delivery; frozen per deployment so rollback keeps its hosting mode. */
     cloudStaticHosting: text("cloud_static_hosting")
       .$type<"pages" | "server">()
@@ -533,6 +535,8 @@ export const project = pgTable(
     updatedAt: timestamp("updated_at").notNull().defaultNow(),
   },
   (table) => [
+    uniqueIndex("uq_project_static_publisher_active").on(table.organizationId)
+      .where(sql`${table.staticPublisherKey} IS NOT NULL AND ${table.deletedAt} IS NULL`),
     uniqueIndex("project_owner_unique").on(table.id, table.organizationId),
     uniqueIndex("uq_project_provider_import").on(table.organizationId, sql`(${table.providerImport}->>'identity')`)
       .where(sql`${table.providerImport} IS NOT NULL AND ${table.deletedAt} IS NULL`),

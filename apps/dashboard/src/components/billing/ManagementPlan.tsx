@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useId, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import type { BillingOperations, ManagementPlanId } from "@repo/contracts";
@@ -10,15 +10,19 @@ import { useCheckoutNavigation } from "./useCheckoutNavigation";
 import { managementApi } from "@/lib/api/management";
 import { useResourceScope, useScopedMutation } from "@/hooks/use-scoped-resource";
 import { useManagementPlan, type ManagementPlanResource } from "./useManagementPlan";
-import { Button, buttonVariants } from "@/components/ui/button";
+import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Tabs } from "@/components/ui/Tabs";
 import { interpolate, useI18n } from "@/components/i18n-provider";
+import { ServiceRenewalNotice } from "./ServiceRenewalNotice";
 import { BillingIntervalPicker, annualSavingsLabel } from "./BillingIntervalPicker";
+import { CloudPurchaseHeaderContent } from "./CloudPurchaseContext";
 import { PlanChangeModal } from "./PlanChangeModal";
 import { ManagementServers } from "./ManagementServers";
-import { managementMoney as money } from "./management-presentation";
+import { formatPlanMoney as money, managementTrialTitle } from "./plan-presentation";
 import { ManagementServerSlots } from "./ManagementServerSlots";
+import { ManagementPlanLayout } from "./ManagementPlanLayout";
+import { ComputePlansCard, ManagementBenefits, ManagementPlanCard, ManagementPlanIcon } from "./ManagementPlanCard";
 import { ManagementPlanStatus } from "./ManagementPlanStatus";
 import { subscriptionNeedsPayment } from "@/lib/billing-presentation";
 import { getApiErrorMessage } from "@/lib/api/client";
@@ -137,6 +141,7 @@ export function ManagementPlan({
   const [selectedPlan, setSelectedPlan] = useState<ManagementPlanId | null>(initialPlan ?? null);
   const [serverInput, setServerInput] = useState<{ plan: ManagementPlanId; count: number } | null>(null);
   const servers = serverInput?.count ?? null;
+  const renewal = data?.subscription?.renewalGrace;
   const savedPlan = data?.subscription?.plan ?? "basic";
   const savedServers = data?.subscription?.servers ?? 0;
   const savedPlanMinimum = data ? managementIncludedServers(data.pricing, savedPlan) : 0;
@@ -188,7 +193,8 @@ export function ManagementPlan({
       servers < saved.servers + minimumAddition ||
       servers > data.pricing.maxServers ||
       data.pendingCheckout ||
-      data.change
+      data.change ||
+      saved.renewalGrace
     )
       return;
     let active = true;
@@ -259,8 +265,18 @@ export function ManagementPlan({
   useEffect(() => {
     if (data?.change && !action.busy) setEditing(null);
   }, [data?.change, action.busy]);
-  if (loading || !data)
-    return <ManagementPlanStatus pending={loading || refreshing} error={error} onRetry={refresh} />;
+  // The purchase tab and Add server dialog supply their own page chrome.
+  function renderView(content: ReactNode, actions?: ReactNode) {
+    return detailView ? (
+      <ManagementPlanLayout actions={actions}>{content}</ManagementPlanLayout>
+    ) : content;
+  }
+
+  if (loading || !data) {
+    return renderView(
+      <ManagementPlanStatus pending={loading || refreshing} error={error} onRetry={refresh} />,
+    );
+  }
   const showingDetails = detailView && Boolean(data.subscription || data.pendingCheckout);
   const plan = selectedPlan ?? savedPlan;
   const included = (id: ManagementPlanId) => managementIncludedServers(data.pricing, id);
@@ -296,7 +312,7 @@ export function ManagementPlan({
   const total = validCount ? prices[plan] : null;
   const quoted = quote?.priceCents ?? quote?.monthlyCents;
   const change = (quoted ?? total ?? 0) - (data.subscription?.priceCents ?? 0);
-  const selectionDisabled = action.busy || data.pendingCheckout || !!data.change;
+  const selectionDisabled = action.busy || data.pendingCheckout || !!data.change || !!renewal;
   const selectedMatches =
     !!data.subscription &&
     data.subscription.status !== "canceled" &&
@@ -335,7 +351,7 @@ export function ManagementPlan({
             {money(data.subscription.priceCents)} {savedPer} ·{" "}
             {data.subscription.status.replaceAll("_", " ")}
           </p>
-          {data.subscription.periodEnd && (
+          {!renewal && data.subscription.periodEnd && (
             <p className="text-sm text-muted-foreground">
               {data.subscription.cancelAtPeriodEnd ? "Ends" : "Current period ends"}{" "}
               {new Date(data.subscription.periodEnd).toLocaleDateString()}
@@ -475,6 +491,46 @@ export function ManagementPlan({
       )}
     </>
   );
+  const intervalPicker = !current && annual && (
+    <BillingIntervalPicker
+      value={interval}
+      disabled={selectionDisabled}
+      annualBadge={annualSavingsLabel([
+        { price: { monthly: data.pricing.monthlyCents, annual: annual.basicCents } },
+        { price: { monthly: data.pricing.priorityMonthlyCents ?? null, annual: annual.priorityCents } },
+      ], t)}
+      onChange={(value) => {
+        setSelectedInterval(value);
+        setQuote(null);
+        setRequestKey(crypto.randomUUID());
+      }}
+    />
+  );
+  const trialMatchesSelection = plan === "basic" && count === included("basic");
+  const trialNotice = data.trial && (data.trial.status !== "eligible" || trialMatchesSelection) && (
+    <section className="flex flex-wrap items-center justify-between gap-4 rounded-2xl bg-card p-5">
+      <div className="min-w-0 flex-1 basis-72" role="status">
+        <h3 className="font-medium text-foreground">
+          {managementTrialTitle(data.trial, copy, locale)}
+        </h3>
+        <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
+          {data.trial.status === "eligible"
+            ? interpolate(copy.trialDescription, { count: String(included("basic")) })
+            : copy.trialHint}
+        </p>
+      </div>
+      {data.trial.status === "eligible" && (
+        <Button disabled={selectionDisabled || refreshing} onClick={() => void run(managementApi.startTrial)}>
+          {copy.startTrial}
+        </Button>
+      )}
+      {data.trial.status === "active" && !embedded && data.connectedServers < data.serverLimit && (
+        <Button asChild>
+          <Link href="/servers/new">{t.servers.list.addServer}</Link>
+        </Button>
+      )}
+    </section>
+  );
   const purchaseContent = (
     <div className="@container/management min-w-0 space-y-5 max-md:pb-[calc(9rem+env(safe-area-inset-bottom))]">
       {(error || action.error) && (
@@ -485,14 +541,17 @@ export function ManagementPlan({
           </Button>
         </div>
       )}
-      <div className={showingDetails ? "sr-only" : "space-y-1"}>
-        <h2 id={`${supportChoiceId}-title`} className="text-base font-medium text-foreground">
-          OpenShip Manage
-        </h2>
-        <p className="max-w-3xl text-sm leading-relaxed text-muted-foreground">
-          {copy.description}
-        </p>
-      </div>
+      {embedded && (
+        <div className="space-y-1">
+          <h2 className="text-base font-medium text-foreground">OpenShip Manage</h2>
+          <p className="max-w-3xl text-sm leading-relaxed text-muted-foreground">{copy.description}</p>
+        </div>
+      )}
+      {embedded || showingDetails ? intervalPicker : !detailView && (
+        <CloudPurchaseHeaderContent mode="manage" controls={intervalPicker} />
+      )}
+      {!showingDetails && trialNotice}
+      {!showingDetails && renewal && <ServiceRenewalNotice grace={renewal} />}
       {showingDetails && data.subscription && editing === "plan" && (
         <div className="grid gap-3 rounded-xl bg-muted/30 p-4 text-sm sm:grid-cols-2">
           <div>
@@ -552,147 +611,43 @@ export function ManagementPlan({
           {interpolate(copy.externalSlotsFull, { count: String(data.serverLimit) })}
         </p>
       )}
-      <div className="contents items-start gap-6 @min-[58rem]/management:grid @min-[58rem]/management:grid-cols-[minmax(0,1fr)_340px] [@media(max-height:30rem)]:contents">
-        <section
-          className="@container/manage-plans mt-5 min-w-0 space-y-5 @min-[58rem]/management:mt-0 [@media(max-height:30rem)]:mt-5"
-          aria-labelledby={`${supportChoiceId}-title`}
-        >
-          {!current && annual && (
-            <BillingIntervalPicker
-              value={interval}
-              disabled={selectionDisabled}
-              annualBadge={annualSavingsLabel([
-                { price: { monthly: data.pricing.monthlyCents, annual: annual.basicCents } },
-                { price: { monthly: data.pricing.priorityMonthlyCents ?? null, annual: annual.priorityCents } },
-              ], t)}
-              onChange={(value) => {
-                setSelectedInterval(value);
-                setQuote(null);
-                setRequestKey(crypto.randomUUID());
-              }}
-            />
-          )}
+      <div className="contents items-start gap-4 @min-[58rem]/management:grid @min-[58rem]/management:grid-cols-[minmax(0,2fr)_minmax(21.25rem,1fr)] [@media(max-height:30rem)]:contents">
+        <div className={`@container/manage-plans min-w-0 ${data.subscription || data.pendingCheckout || quote ? "" : "self-stretch"}`}>
           <div
             role="radiogroup"
             aria-label={copy.label}
-            className="grid gap-4 @min-[34rem]/manage-plans:grid-cols-2"
+            className="grid h-full gap-4 @min-[34rem]/manage-plans:grid-cols-2"
           >
-            {(
-              [
-                "basic",
-                ...(data.pricing.priorityMonthlyCents ? ["priority"] : []),
-              ] as ManagementPlanId[]
-            ).map((id) => (
-              <label
-                key={id}
-                className={`relative flex min-w-0 flex-col rounded-2xl bg-card p-5 text-start text-foreground transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring ${
-                  plan === id ? "bg-gradient-to-b from-primary/5 to-card" : ""
-                } ${selectionDisabled ? "cursor-default" : "cursor-pointer"}`}
-              >
-                <input
-                  className="sr-only"
-                  type="radio"
+            {(["basic", "priority"] as const).map((id) =>
+              id === "priority" && !data.pricing.priorityMonthlyCents ? null : (
+                <ManagementPlanCard
+                  key={id}
+                  id={id}
                   name={supportChoiceId}
-                  value={id}
-                  checked={plan === id}
-                  aria-label={copy[id]}
-                  aria-describedby={`${supportChoiceId}-${id}-details`}
+                  selected={plan === id}
                   disabled={selectionDisabled}
-                  onChange={() => {
+                  amount={prices[id]}
+                  per={per}
+                  billingNote={data.cloudIncluded && id === "basic" && planCount(id) === included(id)
+                    ? copy.cloudBasic
+                    : yearly ? t.billing.pricing.billedAnnually : copy.billingNote}
+                  included={included(id)}
+                  servers={planCount(id)}
+                  extraPrice={extraPrice}
+                  onSelect={() => {
                     setSelectedPlan(id);
                     setQuote(null);
                     setRequestKey(crypto.randomUUID());
                   }}
                 />
-                <span className="mb-4 flex min-h-10 items-center gap-3">
-                  <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-muted/60 text-foreground/80">
-                    <Icon
-                      name={id === "basic" ? "server" : "shield"}
-                      className="size-5"
-                      aria-hidden="true"
-                    />
-                  </span>
-                  <span className="text-lg font-semibold tracking-tight">{copy[id]}</span>
-                </span>
-                <span id={`${supportChoiceId}-${id}-details`} className="flex flex-1 flex-col">
-                  <span className="flex flex-wrap items-baseline gap-x-2">
-                    <span className="text-2xl font-medium tracking-tight tabular-nums">
-                      {prices[id] == null ? "—" : money(prices[id])}
-                    </span>
-                    <span className="text-sm text-muted-foreground">{per}</span>
-                  </span>
-                  <span className="mt-1 text-xs text-muted-foreground">
-                    {data.cloudIncluded && id === "basic" && planCount(id) === included(id)
-                      ? copy.cloudBasic
-                      : yearly ? t.billing.pricing.billedAnnually : copy.billingNote}
-                  </span>
-                  <span className="mb-4 mt-2 min-h-10 text-sm leading-5 text-muted-foreground">
-                    {id === "priority" ? copy.priorityDescription : copy.basicDescription}
-                  </span>
-                  <span className="mb-5 space-y-2.5 text-sm text-muted-foreground">
-                    <span className="flex items-start gap-2">
-                      <Icon name="check" className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
-                      {interpolate(copy.serversIncluded, { count: String(planCount(id)) })}
-                    </span>
-                    <span className="flex items-start gap-2">
-                      <Icon name="check" className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
-                      {id === "priority" ? copy.prioritySupport : copy.email}
-                    </span>
-                  </span>
-                </span>
-                <span
-                  className={buttonVariants({
-                    variant: "secondary",
-                    className: "w-full",
-                  })}
-                  aria-hidden="true"
-                >
-                  {plan === id ? copy.selected : interpolate(copy.select, { name: copy[id] })}
-                  <Icon
-                    name={plan === id ? "check" : "arrow-right"}
-                    className={plan === id ? "size-4" : "size-4 rtl:rotate-180"}
-                  />
-                </span>
-              </label>
-            ))}
+              )
+            )}
           </div>
-          {!embedded && (
-            <div className="flex flex-wrap items-center justify-between gap-3 px-1">
-              <p className="text-sm text-muted-foreground">Need dedicated hardware?</p>
-              <Button asChild variant="ghost" size="sm">
-                <a
-                  href={`mailto:${data.pricing.dedicatedContact}?subject=Dedicated%20Openship%20hosting`}
-                >
-                  Request a quote
-                  <Icon name="arrow-right" className="size-4 rtl:rotate-180" />
-                </a>
-              </Button>
-            </div>
-          )}
-        </section>
+        </div>
         <aside className="contents min-w-0 space-y-4 @min-[58rem]/management:block @min-[58rem]/management:sticky @min-[58rem]/management:top-6 [@media(max-height:30rem)]:contents">
           <section className="contents rounded-2xl @min-[58rem]/management:block @min-[58rem]/management:bg-card [@media(max-height:30rem)]:contents">
-            <div className="mt-5 space-y-5 rounded-t-2xl bg-card p-5 @min-[58rem]/management:mt-0 @min-[58rem]/management:bg-transparent [@media(max-height:30rem)]:mt-5 [@media(max-height:30rem)]:bg-card">
-              {!embedded && (
-                <div>
-                  <h3 className="text-sm font-medium text-foreground">{copy.includedTitle}</h3>
-                  <ul className="space-y-3 pt-2">
-                    {Object.values(copy.features).map((feature) => (
-                      <li
-                        key={feature}
-                        className="flex items-start gap-2 text-sm leading-relaxed text-muted-foreground"
-                      >
-                        <Icon
-                          name="check"
-                          className="mt-1 size-3.5 shrink-0 text-primary"
-                          aria-hidden="true"
-                        />
-                        <span>{feature}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
+            <div className="mt-5 space-y-5 rounded-t-2xl bg-card p-5 max-md:rounded-b-2xl @min-[58rem]/management:mt-0 @min-[58rem]/management:bg-transparent [@media(max-height:30rem)]:mt-5 [@media(max-height:30rem)]:bg-card">
+              {!embedded && <ManagementBenefits multiplePlans={!!data.pricing.priorityMonthlyCents} />}
               {data.cloudIncluded && (
                 <p className="text-sm text-muted-foreground">
                   {interpolate(yearly ? copy.annualCloudIncluded : copy.cloudIncluded, {
@@ -774,12 +729,15 @@ export function ManagementPlan({
               <div className="flex flex-wrap items-baseline justify-between gap-2">
                 <p className="text-xs text-muted-foreground">{yearly ? t.billing.custom.yearlyTotal : copy.monthlyTotal}</p>
                 <p className="text-lg font-medium tabular-nums text-foreground">
-                  {total === null ? "—" : money(total)}
+                  <bdi>{total === null ? "—" : money(total, locale)}</bdi>
                   <span className="ms-1 text-sm font-normal text-muted-foreground">
                     {per}
                   </span>
                 </p>
               </div>
+              {data.trial?.status === "active" && data.purchasesAvailable && !selectionDisabled && !quote && (
+                <p className="text-xs leading-5 text-muted-foreground">{copy.trialPayment}</p>
+              )}
               {!quote &&
                 !data.pendingCheckout &&
                 !data.change &&
@@ -787,7 +745,7 @@ export function ManagementPlan({
                   <Button
                     className="w-full"
                     disabled={
-                      action.busy ||
+                      selectionDisabled ||
                       !data.purchasesAvailable ||
                       !planAvailable ||
                       selectedMatches ||
@@ -798,27 +756,31 @@ export function ManagementPlan({
                     onClick={() => void purchase()}
                   >
                     {action.busy
-                      ? "Checking…"
+                      ? t.billing.managementDetail.checkingPrice
                       : selectedMatches
                         ? t.billing.pricing.currentPlan
                         : data.subscription && data.subscription.status !== "canceled"
-                          ? "Review change"
-                          : "Continue to checkout"}
+                          ? t.billing.planChange.review
+                          : data.trial?.status === "active"
+                            ? interpolate(t.billing.onboarding.subscribe, { name: copy[plan] })
+                            : t.billing.managementDetail.checkout}
                   </Button>
                 )}
             </div>
           </section>
           {!showingDetails && recoveryControls}
-          {!showingDetails && !embedded && data.active && (
+          {!showingDetails && !embedded && data.active && !data.trial && (
             <section className="space-y-4 rounded-2xl bg-card p-5">
               <h3 className="font-medium">Your infrastructure</h3>
               <p>
                 <span className="text-3xl font-medium">{data.connectedServers}</span>
                 <span className="ms-2 text-muted-foreground">of {data.serverLimit} servers</span>
               </p>
-              <p className="text-sm text-muted-foreground">
-                Management is active for your paid allowance.
-              </p>
+              {!renewal && (
+                <p className="text-sm text-muted-foreground">
+                  Management is active for your paid allowance.
+                </p>
+              )}
               <Button asChild className="w-full">
                 <Link href={data.connectedServers < data.serverLimit ? "/servers/new" : "/servers"}>
                   {data.connectedServers < data.serverLimit
@@ -831,15 +793,18 @@ export function ManagementPlan({
           {!showingDetails && subscriptionControls}
         </aside>
       </div>
+      {!embedded && !showingDetails && (
+        <ComputePlansCard interval={interval} contact={data.pricing.dedicatedContact} />
+      )}
     </div>
   );
-  if (!showingDetails) return purchaseContent;
+  if (!showingDetails) return renderView(purchaseContent, intervalPicker);
   const saved = data.subscription;
   const blocked =
     action.busy ||
     data.pendingCheckout ||
     Boolean(data.change) ||
-    Boolean(saved?.cancelAtPeriodEnd);
+    Boolean(saved?.cancelAtPeriodEnd || renewal);
   const openEditor = (mode: "plan" | "servers" = "plan") => {
     if (blocked || !saved) return;
     const next = mode === "servers" && saved.status !== "canceled" ? "servers" : "plan";
@@ -854,7 +819,7 @@ export function ManagementPlan({
     setRequestKey(crypto.randomUUID());
     setEditing(next);
   };
-  return (
+  return renderView(
     <div className="@container/manage-detail space-y-5">
       <Tabs
         tabs={[
@@ -865,6 +830,7 @@ export function ManagementPlan({
         onChange={(tab) => onDetailTabChange?.(tab)}
         ariaLabel={t.billing.layout.title}
       />
+      {trialNotice}
       {data.change && !data.change.paymentUrl && detailTab === "overview" && (
         <section
           role="status"
@@ -876,9 +842,18 @@ export function ManagementPlan({
           </Button>
         </section>
       )}
+      {renewal && (
+        <ServiceRenewalNotice grace={renewal}>
+          {detailTab !== "payment" && (
+            <Button variant="secondary" size="sm" onClick={() => onDetailTabChange?.("payment")}>
+              {t.billing.hub.reviewPayment}
+            </Button>
+          )}
+        </ServiceRenewalNotice>
+      )}
       {(data.pendingCheckout ||
         data.change?.paymentUrl ||
-        subscriptionNeedsPayment(saved?.status)) && (
+        (!renewal && subscriptionNeedsPayment(saved?.status))) && (
         <section
           role="alert"
           className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-danger/10 p-4 text-sm text-danger"
@@ -916,9 +891,7 @@ export function ManagementPlan({
           <aside className="min-w-0 space-y-4">
             <section className="space-y-4 rounded-2xl bg-card p-5">
               <div className="flex items-center gap-3">
-                <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-muted/60">
-                  <Icon name={saved.plan === "priority" ? "shield" : "server"} className="size-5" />
-                </span>
+                <ManagementPlanIcon plan={saved.plan ?? "basic"} />
                 <h2 className="min-w-0 flex-1 text-lg font-medium">
                   {copy[saved.plan ?? "basic"]}
                 </h2>
@@ -933,7 +906,7 @@ export function ManagementPlan({
                   <span className="text-xl font-medium">{money(saved.priceCents)}</span>
                   <span className="text-xs text-muted-foreground">{savedPer}</span>
                 </p>
-                {saved.periodEnd && (
+                {!renewal && saved.periodEnd && (
                   <p className="mt-2 text-xs text-muted-foreground">
                     {interpolate(
                       saved.cancelAtPeriodEnd

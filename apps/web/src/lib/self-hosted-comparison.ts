@@ -1,3 +1,5 @@
+import { visibleProductContent } from "./product";
+
 /** One table comparing six self-hosted deployment platforms. Every rival cell was checked
  * against that tool's own documentation, pricing page or repository on the review date.
  * The page and its Markdown representation render this same data. */
@@ -19,12 +21,12 @@ export const SELF_HOSTED_TOOLS = [
   "Kamal",
 ] as const;
 
-export const SELF_HOSTED_TITLE = `${SELF_HOSTED_TOOLS.join(" vs ")} (2026)`;
+export const SELF_HOSTED_TITLE = SELF_HOSTED_TOOLS.join(" vs ");
 
 export type Mark = "yes" | "partial" | "no" | "undocumented" | "text";
 /** `raw` notes are product names, versions or numbers and stay untranslated. */
 export type Cell = { mark: Mark; note?: string; raw?: boolean };
-type Row = { label: string; cells: readonly [Cell, Cell, Cell, Cell, Cell, Cell] };
+type Row = { label: string; cells: readonly [Cell, Cell, Cell, Cell, Cell, Cell]; requiresFreeHosting?: true };
 
 const yes = (note?: string, raw = false): Cell => ({ mark: "yes", note, raw });
 const partial = (note?: string): Cell => ({ mark: "partial", note });
@@ -63,6 +65,10 @@ export const SELF_HOSTED_SUMMARY = {
 
 export const SELF_HOSTED_PICKS = [
   {
+    tool: "OpenShip",
+    text: "You want apps, databases, k3s or Swarm clusters and domain mail in one project dashboard. AI agents (Claude Code, Cursor, Codex) can deploy and roll back through the built-in MCP server with scoped tokens. Run it on your own servers, keep the control plane private on your laptop with Desktop, or use managed OpenShip Cloud with the server included from $12/month.",
+  },
+  {
     tool: "Coolify",
     text: "You want the largest community (68k GitHub stars), 360+ one-click services, previews from GitHub, GitLab, Bitbucket and Gitea, and per-resource member access with an audit log.",
   },
@@ -81,10 +87,6 @@ export const SELF_HOSTED_PICKS = [
   {
     tool: "Kamal",
     text: "You want zero-downtime deploys from your laptop or CI to one or many servers, with no dashboard or control plane on them.",
-  },
-  {
-    tool: "OpenShip",
-    text: "You want apps, databases, k3s or Swarm clusters and domain mail in one project dashboard. AI agents (Claude Code, Cursor, Codex) can deploy and roll back through the built-in MCP server with scoped tokens. Run it on your own servers, keep the control plane private on your laptop with Desktop, or use managed OpenShip Cloud with the server included from $12/month.",
   },
 ] as const;
 
@@ -201,6 +203,19 @@ export const SELF_HOSTED_FEATURE_GROUPS: readonly { title: string; rows: readonl
         ],
       },
       {
+        label: "Where the dashboard or control plane runs",
+        cells: [
+          text("On a server, on your computer with the optional Desktop app, or hosted"),
+          text("On a server, which can be separate from your app servers, or hosted"),
+          text(
+            "On a server or a local machine, which can be separate from your app servers, or hosted",
+          ),
+          text("On the server itself"),
+          text("On the server itself"),
+          text("On your computer or in CI (no dashboard)"),
+        ],
+      },
+      {
         label: "Managed cloud option",
         cells: [
           yes("Server included, or manage your own servers"),
@@ -210,6 +225,11 @@ export const SELF_HOSTED_FEATURE_GROUPS: readonly { title: string; rows: readonl
           no(),
           no(),
         ],
+      },
+      {
+        label: "Free hosted static site",
+        requiresFreeHosting: true,
+        cells: [yes("One site on OpenShip Cloud, uploaded as a folder"), no(), no(), no(), no(), no()],
       },
       {
         label: "Adopt Docker containers already running",
@@ -302,23 +322,18 @@ export const SELF_HOSTED_FEATURE_GROUPS: readonly { title: string; rows: readonl
           text("MIT", true),
         ],
       },
-      {
-        label: "Stars on GitHub",
-        cells: [
-          text("15,500", true),
-          text("68,037", true),
-          text("38,952", true),
-          text("15,209", true),
-          text("32,258", true),
-          text("14,797", true),
-        ],
-      },
     ],
   },
 ];
 
 /** Prices are monthly, in US dollars, as published on the review date. */
 export const SELF_HOSTED_HOSTED_OPTIONS = [
+  {
+    option: "OpenShip Cloud Free",
+    requiresFreeHosting: true,
+    what: "One static site from a built folder: up to 25 MB and 1,000 files, no payment card",
+    price: "$0",
+  },
   {
     option: "OpenShip Cloud Hobby",
     what: "Server included: 1 vCPU, 4 GB RAM, 50 GB storage, up to 3 projects",
@@ -448,6 +463,11 @@ export const SELF_HOSTED_PROFILES = [
 
 export const SELF_HOSTED_FAQ = [
   {
+    question: "How does OpenShip compare with Coolify and Dokploy?",
+    answer:
+      "All three are self-hosted platforms with a web dashboard, Git and Docker Compose deployments, databases, automatic HTTPS, rollbacks and scheduled backups. OpenShip also has an optional Desktop app that runs its dashboard on your computer instead of a server. They aren't identical: Coolify and Dokploy connect to more Git providers and have larger one-click catalogs. CapRover and Dokku cover parts of this list, as the table shows.",
+  },
+  {
     question: "Which of these can an AI coding agent like Claude Code or Cursor operate?",
     answer:
       "OpenShip and Coolify have built-in MCP servers. Dokploy publishes @dokploy/mcp as a separate package. OpenShip also ships Claude Code and Codex plugins and scopes each agent's token to the projects and actions it needs.",
@@ -458,9 +478,20 @@ export const SELF_HOSTED_FAQ = [
       "Kamal adds no control plane. Of the dashboards, CapRover and Dokku document 1 GB of RAM, and Coolify and Dokploy document 2 GB. OpenShip doesn't document a minimum yet.",
   },
   {
+    question: "Does the OpenShip Desktop app use my server's resources?",
+    answer:
+      "No. The app runs on your computer with its own dashboard, API and database, and manages your server over SSH. Your server still needs resources for your apps, Docker, the reverse proxy, and any builds or backups that run there. Coolify and Dokploy can also keep their dashboard off your app server, by running it on a separate machine. If you connect Desktop to an OpenShip instance on a server, that instance uses the server's resources. Webhooks and scheduled jobs need a controller that stays available, so a self-hosted web dashboard or OpenShip Cloud suits those better.",
+  },
+  {
     question: "Which have a managed cloud?",
     answer:
       "OpenShip Cloud and Dokploy Cloud include the server. OpenShip Manage, Coolify Cloud and Dokploy Connect host only the dashboard for your own servers. CapRover, Dokku and Kamal are self-hosted only.",
+  },
+  {
+    question: "Which can host a static site for free?",
+    requiresFreeHosting: true,
+    answer:
+      "OpenShip Cloud hosts one static site for free. Upload a built folder, up to 25 MB and 1,000 files, and it goes live at an HTTPS .opsh.io address with no payment card. We found no free hosted plan for the other five. All six are free to self-host on a server you provide.",
   },
   {
     question: "Which deploy Docker Compose files?",
@@ -485,6 +516,7 @@ export const SELF_HOSTED_SOURCES: readonly { tool: string; links: readonly strin
       "https://openship.io/pricing",
       "https://openship.io/apps",
       "https://openship.io/docs/getting-started/installation",
+      "https://openship.io/docs/architecture/runtime-model",
       "https://openship.io/docs/api/git",
       "https://openship.io/docs/guides/preview-environments",
       "https://openship.io/docs/guides/mcp-clusters-and-scaling",
@@ -492,6 +524,7 @@ export const SELF_HOSTED_SOURCES: readonly { tool: string; links: readonly strin
       "https://openship.io/docs/guides/teams-members",
       "https://openship.io/docs/guides/email-webmail",
       "https://openship.io/docs/api/mail",
+      "https://openship.io/docs/guides/free-static-hosting",
       "https://openship.io/docs/guides/migrate-from-coolify-dokploy-dokku",
       "https://openship.io/docs/mcp",
       "https://github.com/oblien/openship",
@@ -502,6 +535,7 @@ export const SELF_HOSTED_SOURCES: readonly { tool: string; links: readonly strin
     links: [
       "https://coolify.io/pricing",
       "https://coolify.io/docs/start-with-self-hosted",
+      "https://coolify.io/docs/core/infrastructure/servers/overview",
       "https://coolify.io/docs/applications/sources/overview",
       "https://coolify.io/docs/applications/deployments/preview-deployments",
       "https://coolify.io/docs/core/networking/proxy/overview",
@@ -519,6 +553,7 @@ export const SELF_HOSTED_SOURCES: readonly { tool: string; links: readonly strin
     links: [
       "https://dokploy.com/pricing",
       "https://docs.dokploy.com/docs/core/installation",
+      "https://docs.dokploy.com/docs/core/remote-servers",
       "https://docs.dokploy.com/docs/core/applications/preview-deployments",
       "https://docs.dokploy.com/docs/core/databases/backups",
       "https://docs.dokploy.com/docs/core/volume-backups",
@@ -581,7 +616,6 @@ export const SELF_HOSTED_LABELS = {
   feature: "Feature",
   legend:
     "✅ built in · ◐ partial, limited or paid add-on · ❌ not available · “Not documented” means we did not find it in that tool's docs, not that the tool lacks it.",
-  starsDate: "GitHub stars as of {date}.",
   hosted: "Managed and hosted options",
   hostedDescription: "Monthly prices, as published on {date}.",
   option: "Option",
@@ -600,6 +634,16 @@ export const SELF_HOSTED_LABELS = {
 
 /** Prices such as "$12" carry no words to translate. */
 export const hasWords = (value: string) => /[a-z]{2}/i.test(value);
+
+/** Keep the comparison, structured FAQ and Markdown on the same catalog snapshot. */
+export function selfHostedComparison(freeStatic: boolean) {
+  const visible = visibleProductContent(freeStatic);
+  return {
+    groups: SELF_HOSTED_FEATURE_GROUPS.map(group => ({ ...group, rows: group.rows.filter(visible) })),
+    options: SELF_HOSTED_HOSTED_OPTIONS.filter(visible),
+    faq: SELF_HOSTED_FAQ.filter(visible),
+  };
+}
 
 /** Every English source string the page translates; the catalog tests read this list. */
 export function selfHostedComparisonCopy(): string[] {

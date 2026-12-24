@@ -9,7 +9,7 @@ export const managementBillingCommand = new Command("manage").description(
 );
 managementBillingCommand
   .command("get")
-  .description("Show the paid allowance, subscription, pending checkout and changes")
+  .description("Show trial eligibility, server allowance, subscription and pending changes")
   .action(() => printResult(() => getShipClient().billing.getManagement()));
 managementBillingCommand
   .command("purchase")
@@ -45,6 +45,7 @@ managementBillingCommand
     }),
   );
 for (const [name, method, question] of [
+  ["start-trial", "startManagementTrial", "Start the one-time, one-month Manage Basic trial without a card?"],
   ["cancel-change", "cancelManagementChange", "Cancel the pending Manage allowance change?"],
   [
     "cancel",
@@ -56,7 +57,7 @@ for (const [name, method, question] of [
   managementBillingCommand
     .command(name)
     .description(question.replace(/\?$/, ""))
-    .option("-y, --yes", "Confirm this subscription change")
+    .option("-y, --yes", name === "start-trial" ? "Start the trial now" : "Confirm this subscription change")
     .action((opts) =>
       printResult(async () => {
         await confirmOrExit(opts.yes, question);

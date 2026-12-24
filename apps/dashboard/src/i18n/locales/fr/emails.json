@@ -184,6 +184,9 @@
       "receiving": "Achemine les messages entrants vers vos boîtes mail.",
       "signing": "Un enregistrement TXT ou CNAME qui authentifie les messages sortants."
     },
+    "mailboxOwnerHint": "Le propriétaire de l’espace de travail peut activer les boîtes mail. Vous pouvez envoyer des e-mails via l’API sans boîte mail.",
+    "setupAccessTitle": "Demandez au propriétaire de configurer la messagerie",
+    "setupAccessDescription": "Votre offre comprend la messagerie. Le propriétaire de l’espace de travail peut connecter un domaine d’envoi, créer des clés API et activer les boîtes mail.",
     "domainSetupHint": "Saisissez le domaine depuis lequel vous souhaitez envoyer des e-mails. Vous en confirmerez la propriété avec un enregistrement TXT chez votre fournisseur DNS.",
     "manageSending": "Gérer les envois",
     "mailboxSetupHint": "Activez vos boîtes mail pour recevoir des messages sur votre domaine.",
@@ -203,7 +206,7 @@
     "createKey": "Créer une clé API",
     "recipients24h": "Destinataires · dernières 24 h",
     "dailyRemaining": "Quota quotidien restant",
-    "planRate": "Limite du forfait",
+    "planRate": "Débit d’envoi",
     "minuteRate": "{amount} destinataires/min",
     "workspaceRate": "Limite de l’espace de travail",
     "newsletterRate": "Limite des newsletters",

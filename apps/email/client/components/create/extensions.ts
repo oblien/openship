@@ -6,12 +6,10 @@ import {
   GlobalDragHandle,
   HighlightExtension,
   HorizontalRule,
-  Placeholder,
   StarterKit,
   TaskItem,
   TaskList,
   TextStyle,
-  TiptapImage,
   TiptapLink,
   TiptapUnderline,
   UpdatedImage,
@@ -22,8 +20,6 @@ import { cx } from 'class-variance-authority';
 
 //TODO I am using cx here to get tailwind autocomplete working, idk if someone else can write a regex to just capture the class key in objects
 const aiHighlight = AIHighlight;
-//You can overwrite the placeholder with your own configuration
-const placeholder = Placeholder;
 // Custom link extension that exits the link mark when space is typed
 import { Extension } from '@tiptap/core';
 
@@ -58,10 +54,9 @@ const tiptapLink = TiptapLink.configure({
   openOnClick: false,
   autolink: true,
   linkOnPaste: true,
-  protocols: ['http', 'https', 'mailto', 'tel'],
 });
 
-const tiptapImage = TiptapImage.extend({
+const tiptapImage = UpdatedImage.extend({
   addProseMirrorPlugins() {
     return [
       UploadImagesPlugin({
@@ -71,12 +66,6 @@ const tiptapImage = TiptapImage.extend({
   },
 }).configure({
   allowBase64: true,
-  HTMLAttributes: {
-    class: cx('rounded-lg border border-muted'),
-  },
-});
-
-const updatedImage = UpdatedImage.configure({
   HTMLAttributes: {
     class: cx('rounded-lg border border-muted'),
   },
@@ -149,16 +138,11 @@ const starterKit = StarterKit.configure({
 
 const characterCount = CharacterCount.configure();
 
-// Formatting actions in Toolbar, without links, embedded images or uploads.
-export const formattingExtensions = [starterKit, TiptapUnderline];
-
 export const defaultExtensions = [
   starterKit,
-  placeholder,
   tiptapLink,
   ExitLinkOnSpace, // Add our custom extension to exit links on space
   tiptapImage,
-  updatedImage,
   taskList,
   taskItem,
   horizontalRule,

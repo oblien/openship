@@ -225,8 +225,9 @@ mailbox is created.
 When a relay in **Sending** carries all senders, the DNS banner also reminds you to verify the new domain
 with that provider. Relay providers reject mail from a domain they have not verified.
 
-Mail sent through this server from a mail app has its `User-Agent`, `X-Mailer` and `X-Android-Message-ID`
-headers removed, so recipients do not see which device or app sent it. Received mail is not changed.
+The OpenShip Mail container removes `User-Agent`, `X-Mailer` and `X-Android-Message-ID` from messages
+submitted on ports 587 and 465. Other headers and message content can still identify the sender's
+device. Incoming mail on port 25 keeps its original headers.
 
 ### Mailboxes
 

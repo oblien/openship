@@ -1,7 +1,30 @@
+import type { IconName } from "@repo/ui/icons";
 import type { Dictionary } from "@/i18n";
 import { interpolate } from "@/components/i18n-provider";
+import type { ManagementState } from "@repo/contracts";
 import type { ManagedMailSummary } from "@repo/contracts/managed-mail";
 import type { ApiPlan } from "./PricingCards";
+
+export const formatPlanMoney = (cents: number, locale = "en") =>
+  new Intl.NumberFormat(locale, {
+    style: "currency",
+    currency: "USD",
+    minimumFractionDigits: cents % 100 === 0 ? 0 : 2,
+    maximumFractionDigits: 2,
+  }).format(cents / 100);
+
+export function managementTrialTitle(
+  trial: NonNullable<ManagementState["trial"]>,
+  copy: Dictionary["billing"]["managementPlans"],
+  locale: string,
+) {
+  if (trial.status === "eligible") return copy.trialOffer;
+  const date = new Intl.DateTimeFormat(locale, {
+    dateStyle: "medium",
+    timeStyle: "short",
+  }).format(new Date(trial.endsAt));
+  return interpolate(trial.status === "active" ? copy.trialEnds : copy.trialEnded, { date });
+}
 
 /** Offer choices use the saved purchase, not today's tier name or price.
  * The provider still quotes and validates every change before payment. */
@@ -79,17 +102,30 @@ export function mailRateFacts(
   return rate == null ? [] : [[copy.planRate, interpolate(copy.minuteRate, { amount: rate.toLocaleString(locale) })]];
 }
 
+export type PricingFact = { label: string; value: string; icon?: IconName };
+
 export function mailPlanFacts(
-  limits: { recipients: number; recipientsPerMinute?: number; domains: number; mailboxes?: number | null; storageGB?: number },
+  limits: {
+    recipients: number;
+    recipientsPerMinute?: number;
+    domains: number;
+    domainsLabel?: string;
+    mailboxes?: number | string | null;
+    storageGB?: number;
+  },
   copy: Dictionary["emails"]["cloudClient"],
   locale: string,
 ) {
-  const facts = [
-    [copy.recipientsLabel, limits.recipients.toLocaleString(locale)],
-    ...mailRateFacts(limits.recipientsPerMinute, copy, locale),
-    [copy.domainsLabel, limits.domains.toLocaleString(locale)],
+  const facts: PricingFact[] = [
+    { label: copy.recipientsLabel, value: limits.recipients.toLocaleString(locale), icon: "send" },
+    ...mailRateFacts(limits.recipientsPerMinute, copy, locale).map(([label, value]) => ({ label, value, icon: "clock" as const })),
+    { label: limits.domainsLabel ?? copy.domainsLabel, value: limits.domains.toLocaleString(locale), icon: "globe" },
   ];
-  if (limits.mailboxes != null) facts.push([copy.mailboxesLabel, limits.mailboxes.toLocaleString(locale)]);
-  if (limits.storageGB != null) facts.push([copy.storageLabel, limits.storageGB.toLocaleString(locale) + " GB"]);
+  if (limits.mailboxes != null) facts.push({
+    label: copy.mailboxesLabel,
+    value: typeof limits.mailboxes === "string" ? limits.mailboxes : limits.mailboxes.toLocaleString(locale),
+    icon: "mail",
+  });
+  if (limits.storageGB != null) facts.push({ label: copy.storageLabel, value: limits.storageGB.toLocaleString(locale) + " GB", icon: "database" });
   return facts;
 }

@@ -421,7 +421,7 @@
       "remediation": "The server is listening, but one or more public ports are unavailable. Allow TCP 25, 465, 587 and 993 in both the host firewall and your provider firewall/security group/security list/NSG.",
       "reachableHint": "Listening on the host and reachable from the control plane.",
       "blockedHint": "Listening on the host, but the public connection was rejected.",
-      "blockedTimeoutHint": "Listening on the host, but the public connection timed out — usually an upstream/provider firewall.",
+      "blockedTimeoutHint": "Listening on the host, but the public connection timed out.",
       "notListeningHint": "No process is listening on this port.",
       "notExposedHint": "Listening only on loopback, so remote clients cannot connect.",
       "unknownHint": "Public reachability could not be verified.",

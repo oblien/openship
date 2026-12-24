@@ -44,6 +44,9 @@ import copyRu from "./locales/ru.json";
 export const PRICING: PricingCatalogRaw = pricingCatalogSchema.parse(rawCatalog);
 export { planLimitsSchema } from "./schema";
 
+/** Start the in-app notice and the first email at the same point in the trial. */
+export const MANAGEMENT_TRIAL_NOTICE_DAYS = 7;
+
 /** Manage uses the same prepaid discount as Compute, including extra servers. */
 export function managementAnnualPrices() {
   const months = 12 - PRICING.annual.monthsFree;
@@ -113,10 +116,10 @@ const COPY: Record<PricingLocale, PartialCopy> = {
   ru: copyRu,
 };
 
-/** Included mail is shared once per organization. Legacy enterprise contracts retain their baseline. */
+/** Only for subscriptions sold with Mail. Eligibility comes from the saved Compute contract. */
 export function includedComputeMail(tier: PlanTierId) {
   if (tier === "free") return null;
-  return PRICING.plans.find(plan => plan.id === tier)?.includedMail ?? PRICING.mail.plans.included;
+  return tier === "enterprise" ? PRICING.mail.plans.included : PRICING.mail.legacyCompute[tier];
 }
 
 export function sendingAllowanceCents(recipients: number, centsPerThousand: number) {

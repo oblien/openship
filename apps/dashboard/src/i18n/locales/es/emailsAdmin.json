@@ -374,7 +374,7 @@
       "remediation": "El servidor está escuchando, pero uno o más puertos públicos no están disponibles. Permite TCP 25, 465, 587 y 993 tanto en el firewall del host como en el firewall/grupo de seguridad/NSG del proveedor.",
       "reachableHint": "Escucha en el host y es accesible desde el plano de control.",
       "blockedHint": "Escucha en el host, pero la conexión pública fue rechazada.",
-      "blockedTimeoutHint": "Escucha en el host, pero la conexión pública agotó el tiempo — normalmente por el firewall del proveedor.",
+      "blockedTimeoutHint": "Escucha en el host, pero la conexión pública agotó el tiempo.",
       "notListeningHint": "Ningún proceso escucha en este puerto.",
       "notExposedHint": "Solo escucha en loopback; los clientes remotos no pueden conectar.",
       "unknownHint": "No se pudo verificar el acceso público.",

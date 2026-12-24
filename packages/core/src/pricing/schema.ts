@@ -74,7 +74,6 @@ const mailLimits = {
 };
 const validDailyLimit = (plan: { recipients: number; dailyRecipients: number }) => plan.dailyRecipients <= plan.recipients;
 const planSchema = z.object({
-  includedMail: z.object(mailLimits).strict().refine(validDailyLimit, "Daily sending exceeds monthly capacity").optional(),
   id: z.string().min(1),
   availableForPurchase: z.boolean().default(true),
   price: z.object({
@@ -237,6 +236,10 @@ const mailPlanSchema = z.object({
   ...mailLimits,
 }).strict().refine(validDailyLimit, "Daily sending exceeds monthly capacity");
 const mailPricingSchema = z.object({
+  legacyCompute: z.record(
+    z.enum(["hobby", "starter", "pro", "team"]),
+    z.object(mailLimits).strict().refine(validDailyLimit, "Daily sending exceeds monthly capacity"),
+  ),
   version: positiveCount,
   plans: z.record(z.enum(["included", ...PAID_MAIL_PLANS]), mailPlanSchema),
   popularTier: z.enum(PAID_MAIL_PLANS),
@@ -266,8 +269,17 @@ export const pricingCatalogSchema = z
       enabled: z.boolean(),
       monthsFree: z.number().int().min(0).max(11),
     }),
-    /** Actual build-machine requests, independent of namespace policy. */
     oblien: z.object({
+      freeStaticHosting: z.object({
+        maxFiles: z.number().int().positive().max(4096),
+        maxBytes: z.number().int().positive().max(100 * 1024 * 1024),
+        maxArchiveBytes: z.number().int().positive().max(64 * 1024 * 1024),
+        monthlyDeployments: z.number().int().positive(),
+        maxPendingUploads: z.number().int().positive().max(128),
+        monthlyUploadBytes: z.number().int().positive(),
+      }).strict().refine(limits => limits.maxArchiveBytes >= limits.maxBytes &&
+        limits.monthlyUploadBytes >= limits.maxArchiveBytes, "A full static site must fit the upload allowance"),
+      /** Actual build-machine requests, independent of namespace policy. */
       buildResources: z.object({
         cpuCores: z.number().positive(),
         memoryMb: z.number().int().positive(),

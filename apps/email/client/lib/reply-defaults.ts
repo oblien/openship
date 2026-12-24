@@ -1,9 +1,12 @@
+import { recipientAddresses } from "./recipient-addresses";
+
 type Address = { email: string };
 
 type ReplyMessage = {
   sender: Address;
   to?: Address[];
   cc?: Address[];
+  replyTo?: string | null;
   subject?: string | null;
 };
 
@@ -25,16 +28,23 @@ export function getReplyDefaults(message: ReplyMessage, mode: ReplyMode, ownEmai
 
   if (mode === "forward") return { to: [], cc: [], subject };
 
+  const replyToRecipients = message.replyTo
+    ? uniqueExternal(recipientAddresses(message.replyTo))
+    : [];
   const sender = message.sender.email;
   const fallbackRecipient = message.to?.find(
     (recipient) => !ownAddresses.has(recipient.email.toLowerCase()),
   )?.email;
-  const to = uniqueExternal(
-    [
-      ownAddresses.has(sender.toLowerCase()) ? (fallbackRecipient ?? "") : sender,
-      ...(mode === "replyAll" ? (message.to ?? []).map((recipient) => recipient.email) : []),
-    ].filter(Boolean),
-  );
+  const primaryRecipients =
+    replyToRecipients.length > 0
+      ? replyToRecipients
+      : [ownAddresses.has(sender.toLowerCase()) ? (fallbackRecipient ?? "") : sender].filter(
+          Boolean,
+        );
+  const to = uniqueExternal([
+    ...primaryRecipients,
+    ...(mode === "replyAll" ? (message.to ?? []).map((recipient) => recipient.email) : []),
+  ]);
   const cc =
     mode === "replyAll"
       ? uniqueExternal((message.cc ?? []).map((recipient) => recipient.email)).filter(

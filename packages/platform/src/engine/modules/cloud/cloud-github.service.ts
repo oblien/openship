@@ -181,6 +181,7 @@ export async function getGithubInstallSelection(
           login: installation.account.login,
           avatarUrl: installation.account.avatar_url,
           type: installation.account.type,
+          repositorySelection: installation.repository_selection,
           connected: connected.some(
             (entry) => !entry.sourceId && entry.installationId === installation.id,
           ),

@@ -25,15 +25,15 @@ export async function readyDomain(owner: SendingOwner, id: string) {
 
 export type SendingAuthority = { domainId: string; userId: string; tokenId?: string };
 
-function billingAdmin(userId: string, org: string) {
-  return checkPermission(userId, org, { resourceType: "billing", resourceId: "*", action: "admin" });
+function senderAdmin(userId: string, org: string) {
+  return checkPermission(userId, org, { resourceType: "mail_sender", resourceId: "*", action: "admin" });
 }
 
 export async function mailKeyDomain(org: string, userId: string, tokenId: string) {
   const grants = await repos.patGrant.listByToken(tokenId);
   const grant = grants[0];
   if (grants.length !== 1 || grant?.resourceType !== "mail_sender" || grant.resourceId === "*" ||
-      grant.permissions.length !== 1 || grant.permissions[0] !== "write" || !await billingAdmin(userId, org))
+      grant.permissions.length !== 1 || grant.permissions[0] !== "write" || !await senderAdmin(userId, org))
     throw new AppError("This email key cannot send.", 403, "MAIL_KEY_SCOPE");
   return grant.resourceId;
 }
@@ -45,7 +45,7 @@ export async function canReplay(owner: SendingOwner, { domainId, userId, tokenId
     if (!key || key.organizationId !== owner.org || key.userId !== userId || key.revokedAt || key.readOnly ||
         !key.scoped || (key.expiresAt && +key.expiresAt <= Date.now())) return false;
     if (await mailKeyDomain(owner.org, userId, tokenId) !== domainId) return false;
-  } else if (!await billingAdmin(userId, owner.org)) return false;
+  } else if (!await checkPermission(userId, owner.org, { resourceType: "billing", resourceId: "*", action: "admin" })) return false;
   const domain = await readyDomain(owner, domainId);
   return from.split("@")[1]?.toLowerCase() === domain.domain.toLowerCase();
 }

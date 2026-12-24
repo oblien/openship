@@ -5,18 +5,18 @@ description: Put an app online straight from a folder on your computer — no Gi
 
 import { Step, Steps } from 'fumadocs-ui/components/steps';
 
-Deploy source files from your machine without a Git remote. Use Desktop to select a folder, upload
-through the browser, or submit it with the CLI. OpenShip builds the uploaded source on the selected build path.
+Publish a static site from your browser or deploy an app from source without a Git remote.
+You can also use Desktop or the CLI to deploy a local project.
 
 <Callout title="What you need first">
 - Openship up and running (you can see the dashboard). If not, start with [Installation](/docs/getting-started/installation).
 - A folder on disk with your app in it — a website, an API, anything.
-- A deployment destination with the runtime components and capacity your app requires.
+- For apps that need a build or a running server, a destination with enough capacity.
 </Callout>
 
 ## What actually gets uploaded
 
-The browser skips dependencies, Git metadata, and build output such as `dist` and `.next`.
+For project source, the browser skips dependencies, Git metadata, and build output such as `dist` and `.next`.
 The CLI skips `node_modules`, `.git`, and `.DS_Store`, while retaining build output so you can also
 deploy an already-built site. Dependencies can be installed again during the build.
 
@@ -25,8 +25,7 @@ The **desktop app** is the exception: it reads your folder straight from disk an
 ## In the dashboard
 
 Open the **Library** page (the **New project** button lands you here too) and choose the **Folder** tab.
-Folder uploads are available on Openship Cloud and self-hosted instances without connecting Git.
-On Cloud, select a destination server before continuing; the upload stays bound to that server.
+Folder uploads are available on OpenShip Cloud and self-hosted instances without connecting Git.
 
 What you see next depends on how you're using Openship. The **desktop app** can read a folder directly off
 your computer. A **web browser** (talking to a self-hosted or cloud instance) can't peek at your filesystem,
@@ -83,45 +82,47 @@ online. 🎉
 
 <Tab value="Web browser">
 
-In a browser, Openship can't see your disk — so you tell it what you're deploying, then hand it the folder
-and it packs and uploads a copy.
+### Publish a free static site
+
+If **Publish for free** is available in **Library → Folder**, select your built output
+with `index.html` at its root. Review the files before publishing. To update an existing
+site at the same address, confirm **Replace site**.
+
+See [Host a static site for free](/docs/guides/free-static-hosting) for availability,
+permissions, Vite and Next.js exports, supported files and upload limits.
+
+### Upload a source project
 
 <Steps>
 
 <Step>
 
-### Pick your stack
+### Choose your project folder
 
-The Folder tab asks **"What are you deploying?"** Choose the tile that matches your app (for example Next.js,
-Vite, or Express). This tells Openship which build environment to prepare.
-
-</Step>
-
-<Step>
-
-### Drop in your folder
-
-Drag your project folder onto the drop zone, or click to browse for it. The panel notes what gets left out —
-`node_modules`, `.git`, and build output are skipped. Once it's picked, you'll see a summary line with the
-folder name and how many files it contains.
+Drag one folder onto the drop zone or click to browse. Check the folder name and file count.
+For a source upload, OpenShip skips dependencies, Git metadata and build output.
 
 </Step>
 
 <Step>
 
-### Press Continue
+### Upload and scan
 
-Openship packs the folder **in your browser** and uploads it, then takes you to the deploy screen. The button
-shows a short **Packing folder…** then **Uploading…** while it works — bigger folders take a little longer.
+On Cloud, confirm the destination. The upload stays linked to that server.
+Select **Upload and scan** to pack the files in your browser and send them to OpenShip.
+OpenShip detects the framework, package manager, and build settings from the files.
 
 </Step>
 
 <Step>
 
-### Press Deploy and watch it go live
+### Review and deploy
 
-On the deploy screen, press **Deploy**. The build screen streams the logs as it goes, and when it's done you
-get a live link. 🎉
+Review the detected settings and adjust anything your app needs. Select **Deploy** to
+start the build and follow the logs.
+
+On OpenShip Cloud, you can upload and review a folder without a payment card.
+Running an app on managed compute requires a paid Cloud space.
 
 </Step>
 

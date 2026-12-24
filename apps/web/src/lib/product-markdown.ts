@@ -17,7 +17,7 @@ import {
   SPECIALISTS_INTRO,
   SPECIALISTS,
 } from "./agents";
-import { FEATURES, CATEGORY_ORDER, CATEGORY_BLURB, getFeature } from "./features";
+import { FEATURES, CATEGORY_ORDER, CATEGORY_BLURB, getFeature, featureQuestions } from "./features";
 import {
   CLOUD_INTRO,
   CLOUD_TITLE,
@@ -32,7 +32,7 @@ import {
   CLOUD_DESCRIPTION,
   CLOUD_QUESTIONS,
   CONTROL_PLANE_MODES,
-  HOME_QUESTIONS,
+  homeQuestions,
   PRODUCT_ADVANTAGES,
   PRODUCT_QUESTIONS,
   PROVIDER_QUESTIONS,
@@ -61,7 +61,7 @@ export const PRODUCT_MARKDOWN_PATHS = [
   SELF_HOSTED_COMPARISON_PATH,
 ];
 
-export function productMarkdown(path: string, copy: Copy, locale: AppLocale): string | undefined {
+export function productMarkdown(path: string, copy: Copy, locale: AppLocale, freeStatic = false): string | undefined {
   if (!PRODUCT_MARKDOWN_PATHS.includes(path)) return undefined;
   const url = (href: string) => SITE_URL + localizedHref(href, locale);
   const link = (title: string, href: string) => `[${copy(title)}](${url(href)})`;
@@ -85,7 +85,7 @@ export function productMarkdown(path: string, copy: Copy, locale: AppLocale): st
         link("Pricing", "/pricing"),
         link("OpenShip documentation", "/docs"),
         `## ${copy("OpenShip at a glance")}`,
-        questions(HOME_QUESTIONS),
+        questions(homeQuestions(freeStatic)),
       ].join("\n\n") +
       "\n"
     );
@@ -205,6 +205,7 @@ export function productMarkdown(path: string, copy: Copy, locale: AppLocale): st
   }
   const feature = FEATURES.find((item) => path === `/features/${item.slug}`);
   if (feature) {
+    const faq = featureQuestions(feature, freeStatic);
     return (
       heading(copy(feature.title)) +
       [
@@ -213,10 +214,10 @@ export function productMarkdown(path: string, copy: Copy, locale: AppLocale): st
         ...feature.body.map((p) => copy(p)),
         ...feature.highlights.map((item) => `## ${copy(item.title)}\n\n${copy(item.desc)}`),
         ...(feature.availability ? [copy(feature.availability)] : []),
-        ...(feature.faq?.length
+        ...(faq?.length
           ? [
               `## ${copy("Common questions")}`,
-              ...feature.faq.map((item) => `### ${copy(item.q)}\n\n${copy(item.a)}`),
+              ...faq.map((item) => `### ${copy(item.q)}\n\n${copy(item.a)}`),
             ]
           : []),
         link("Read the guide", feature.guide),
@@ -245,7 +246,7 @@ export function productMarkdown(path: string, copy: Copy, locale: AppLocale): st
     );
   }
   if (path === SELF_HOSTED_COMPARISON_PATH) {
-    return heading(SELF_HOSTED_TITLE) + selfHostedComparisonMarkdown(copy) + "\n";
+    return heading(SELF_HOSTED_TITLE) + selfHostedComparisonMarkdown(copy, freeStatic) + "\n";
   }
   const item = COMPARISONS.find((item) => path === `/compare/${item.slug}`)!;
   const name = comparisonName(item, copy);
@@ -272,7 +273,7 @@ export function productMarkdown(path: string, copy: Copy, locale: AppLocale): st
         return `### ${copy(advantage.title)}\n\n${copy(advantage.description)}\n\n${link("Explore this capability", `/features/${advantage.feature}`)}`;
       }),
       `## ${copy("The practical differences")}\n\n| ${copy("What matters")} | OpenShip | ${name} |\n| --- | --- | --- |\n` +
-        comparisonRows(item)
+        comparisonRows(item, freeStatic)
           .map(
             ({ label, ours, oursValues, theirs, figures }) =>
               `| ${cell(label)} | ${cell(ours, figures?.ours, oursValues)} | ${cell(theirs, figures?.theirs)} |`,

@@ -179,8 +179,10 @@ describe("pricing catalog (pricing.json)", () => {
     expect(planAllowsServices("free")).toBe(false);
   });
 
-  it("requires a subscription for Cloud projects and compute while retaining connected-server addresses", () => {
-    expect(planLimits("free").maxProjects).toBe(0);
+  it("includes one static project without compute, cloud builds or running services", () => {
+    expect(planLimits("free").maxProjects).toBe(1);
+    expect(planLimits("free").concurrentBuilds).toBe(0);
+    expect(resolvePlan("free").oblienLimits.max_workspaces).toBe(0);
     expect(planLimits("free").buildMinutesPerMonth).toBe(0);
     expect(planLimits("free").runningServices).toBe(0);
     expect(planLimits("free").freeSubdomains).toBe(10);
@@ -188,9 +190,12 @@ describe("pricing catalog (pricing.json)", () => {
     expect(planMonthlyCredits("free")).toBe(0);
   });
 
-  it("uses singular service copy for the one-service Hobby allowance", () => {
+  it("uses singular copy for one project or one running service", () => {
     for (const plan of PRICING.plans) {
-      expect(plan.limits.maxProjects, `${plan.id}.maxProjects`).not.toBe(1);
+      if (plan.limits.maxProjects === 1) {
+        expect(plan.features).toContain("staticOnly");
+        expect(plan.features).not.toContain("projects");
+      }
       if (plan.limits.runningServices === 1) expect(plan.features).toContain("oneRunningService");
       else expect(plan.features).not.toContain("oneRunningService");
     }
@@ -205,7 +210,7 @@ describe("pricing catalog (pricing.json)", () => {
       "workloads", // plan-guard: assertPlanAllowsDeployShape
       "services", // plan-guard: assertPlanAllowsServices
       "runningServices", // Oblien max_workspaces + plan-guard
-      "maxProjects", // plan-guard: assertProjectQuota
+      "maxProjects", // plan-guard: assertCloudProjectQuota
       "concurrentBuilds", // cloud-build-queue admission
       "maxResourceTier", // saved preset ceiling, plan-guard
       "maxServiceResources", // explicit per-service CPU/RAM, plan-guard
@@ -685,6 +690,7 @@ describe("pricing copy (locales/*.json)", () => {
 describe("pricing resolution", () => {
   it("interpolates limits into localized feature copy", () => {
     const free = resolvePlan("free", "en");
+    expect(free.features).toContain("1 static project from a built folder");
     expect(free.features).toContain("0 build minutes per month");
     expect(free.features).toContain("10 free .opsh.io subdomains");
     expect(free.features.join(" ")).not.toMatch(/\{[a-z]/i);

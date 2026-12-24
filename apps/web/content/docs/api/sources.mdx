@@ -160,6 +160,50 @@ To finish a custom flow, use `projects.ensure()` to record the chosen configurat
 `deployments.buildAccess()` with `projectId` and `uploadSessionId`. The shared fields are documented in
 [projects](/docs/api/projects) and [deployments](/docs/api/deployments#deploy-wizard-buildaccess).
 
+## Publish a static folder on Cloud
+
+You can publish [a built folder](/docs/guides/deploy-local-folder)
+directly to an HTTPS `.opsh.io` address. The folder must have a nonempty `index.html` at its
+root and contain only public assets. Each organization gets one site across all Cloud spaces,
+up to 25 MB before compression and 1,000 files. Publishing runs no build or server process.
+
+Verify your account email and use the same account and scoped token, if any, for
+both requests. OpenShip checks permissions again before publishing.
+
+- The first upload needs permission to create and deploy a project. A scoped token
+  with the **Projects it creates** grant gets access to the project it creates.
+- To replace a site, grant project `write` or the `deployments:trigger` capability
+  on that project. A create-only grant cannot replace another project.
+- Both operations require `write` on the selected Cloud server.
+
+1. Read `GET /api/projects/folder/static`. Check `available` and show the user
+   `project.hostname` if the organization already has a project here.
+2. After the user confirms publication, use `zipFolder` from `oblien/uploads`
+   (Oblien SDK 5.6.0) to pack the public files in the browser. Compute the ZIP's
+   lowercase SHA-256 digest with `uploadDigest(zip)`.
+3. Send `POST /api/projects/folder/static/session` with `name`, optional `serverId`,
+   `expected`, `archive: { size: zip.size, sha256 }` and a `files` array of
+   `{ path, size }` pairs. Use relative paths and uncompressed byte counts. Set `expected` to
+   `new` for a first upload, `project.activeDeploymentId` for a replacement or
+   `project.projectId` to retry a reserved project. Reuse the project's server.
+4. Start the transfer within five minutes. Pass only the returned `permit` and
+   ZIP to `await uploadFile(permit, zip)` from `oblien/uploads`. The SDK sends
+   chunks directly to Oblien and checks the digest. To resume, use the same
+   permit and identical ZIP. Keep both the permit and session ID out of logs.
+5. Once the SDK reports `ready`, send `POST /api/projects/folder/static/publish`
+   to OpenShip with `{ sessionId }` from step 3. The session expires ten minutes
+   after issuance. OpenShip verifies the staged upload before publishing and
+   returns `projectId`, `serverId`, `hostname` and `activeDeploymentId`.
+6. To take the site offline and release its address, delete the project with
+   [`DELETE /api/projects/:id`](/docs/api/projects).
+
+If a request times out, read the project again before retrying. On a deployment
+conflict (`409 STATIC_UPLOAD_CHANGED`), show the latest version and ask for confirmation
+again. Each organization can request 15 upload tickets and 10 publication attempts
+per hour. Free spaces allow two pending uploads, 100 successful Pages deployments
+and 1 GB of completed uploads per UTC calendar month. Replacements count toward
+the deployment limit. A completed upload counts even if you never publish it.
+
 ## Operations
 
 {/* api-operations:start */}
@@ -178,6 +222,9 @@ To finish a custom flow, use `projects.ensure()` to record the chosen configurat
 | Operation | SDK | REST API |
 | --- | --- | --- |
 | Stage UTF-8 source files through JSON or MCP without Git (4 MB JSON limit). | HTTP only | `POST /api/projects/folder/files`<br />`project:write` |
+| Check free upload availability and read the project, primary address and active deployment. | HTTP only | `GET /api/projects/folder/static`<br />`project:read` |
+| Reserve the project and get a private upload permit for a built site. | HTTP only | `POST /api/projects/folder/static/session`<br />`project:write` |
+| Publish the completed upload with its signed session ID. | HTTP only | `POST /api/projects/folder/static/publish`<br />`project:write` |
 | Upload the gzipped source archive (Cloud and self-hosted, 300 MB limit). | HTTP only | `POST /api/projects/folder/upload/:sessionId`<br />`project:write` |
 
 {/* api-operations:end */}

@@ -124,6 +124,33 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
+it("shows one Manage introduction, compares allowances and links to Compute without starting checkout", async () => {
+  state.pricing = managementPricing(true);
+  h.query = "organizationId=org-one&interval=annual";
+  await render();
+  const copy = baseDictionary.billing.managementPlans;
+  const headings = [...host.querySelectorAll("h1, h2")].map((node) => node.textContent);
+  expect(headings.filter((title) => title === "OpenShip Manage")).toHaveLength(1);
+  const intro = [...host.querySelectorAll("p")].filter((node) => node.textContent === copy.description);
+  expect(intro).toHaveLength(1);
+  for (const feature of Object.values(copy.features)) {
+    expect(host.textContent).toContain(feature.description);
+  }
+  const cards = host.querySelectorAll('[role="radiogroup"] label');
+  expect(cards).toHaveLength(2);
+  expect(cards[0]?.textContent).toContain("3 connected servers");
+  expect(cards[1]?.textContent).toContain("5 connected servers");
+  for (const card of cards) expect(card.textContent).toContain("$30/year");
+  const compute = host.querySelector<HTMLAnchorElement>('a[href^="/billing/plans"]')!;
+  expect(compute.textContent).toContain(copy.computeAction);
+  const params = new URL(compute.href).searchParams;
+  expect(params.get("newServer")).toBe("1");
+  expect(params.get("organizationId")).toBe("org-one");
+  expect(params.get("interval")).toBe("annual");
+  expect(host.querySelector('a[href^="mailto:"]')?.getAttribute("href")).toContain(state.pricing.dedicatedContact);
+  expect(h.purchase).not.toHaveBeenCalled();
+});
+
 it("carries the annual pricing link into checkout and shows the full charge", async () => {
   state.pricing = managementPricing(true);
   h.query = "plan=priority&interval=annual";
@@ -531,6 +558,28 @@ it("requires another choice if the requested management plan is no longer offere
   expect(h.purchase).not.toHaveBeenCalled();
   await act(async () => host.querySelector<HTMLInputElement>('input[value="basic"]')!.click());
   expect(button("Continue to checkout").disabled).toBe(false);
+});
+
+it.each(["processing", "retrying"] as const)("shows the %s deadline and prevents a second purchase", async phase => {
+  activateManagement();
+  const deadline = "2027-02-10T12:30:00Z";
+  state.subscription!.status = phase === "retrying" ? "past_due" : "active";
+  state.subscription!.periodEnd = "2027-03-08T12:30:00Z";
+  state.subscription!.renewalGrace = { phase, paidThrough: "2027-02-08T12:30:00Z", deadline };
+  await render();
+  const copy = baseDictionary.billing;
+  expect(host.textContent).toContain(copy.serviceRenewal[phase]);
+  expect(host.textContent).toContain(new Date(deadline).toLocaleString("en", { dateStyle: "medium", timeStyle: "short" }));
+  expect(host.textContent).not.toContain(copy.hub.paymentRequired);
+  expect(host.textContent).not.toContain(new Date(state.subscription!.periodEnd!).toLocaleDateString());
+  expect(button(copy.workspaces.changePlan).disabled).toBe(true);
+  if (phase === "retrying") {
+    await click(copy.hub.reviewPayment);
+    expect(h.replace).toHaveBeenCalledWith("/billing/manage?tab=payment", { scroll: false });
+  } else {
+    expect(host.textContent).not.toContain(copy.hub.reviewPayment);
+  }
+  expect(h.purchase).not.toHaveBeenCalled();
 });
 
 it("keeps the Manage payment controls in its own payments tab", async () => {

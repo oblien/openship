@@ -13,7 +13,7 @@ vi.mock("@repo/platform/engine/lib/cloud-workspace-access", async load => ({
   ...await load<typeof import("@repo/platform/engine/lib/cloud-workspace-access")>(), assertManagedServerCanWork: async () => {},
 }));
 vi.mock("@repo/platform/engine/lib/plan-guard", async load => ({
-  ...await load<typeof import("@repo/platform/engine/lib/plan-guard")>(), planProjectLimit: async () => null,
+  ...await load<typeof import("@repo/platform/engine/lib/plan-guard")>(), assertCloudProjectQuota: async () => undefined,
 }));
 vi.mock("@repo/platform/engine/modules/migration/docker-inspect.service", async load => ({
   ...await load<typeof import("@repo/platform/engine/modules/migration/docker-inspect.service")>(), discoverServerStack: h.discover,
