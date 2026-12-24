@@ -19,6 +19,8 @@ it("overwrites a day's rollup, but not with a smaller one from a restarted edge"
     return (await repo.queryGeo(key))!.statuses;
   };
 
+  // Older empty Lua tables can be serialized as arrays.
+  await store([] as unknown as Record<string, number>);
   expect(await store({ "200": 27_557 })).toEqual({ "200": 27_557 });
   // A new status sorts anywhere, only the sum says which row is newer.
   expect(await store({ "200": 27_970, "404": 9 })).toEqual({ "200": 27_970, "404": 9 });

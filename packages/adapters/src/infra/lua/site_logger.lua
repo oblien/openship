@@ -125,11 +125,12 @@ local function is_id(s)
     -- Random letters and digits (cuid, ULID, PocketBase), but not a word that ends in a
     -- number, like blackfriday2026.
     if #id >= 14 and id:find("^%w+$") then
-        return id:find("%d") and not id:find("^%a+%d+$")
+        if id:find("%d") and not id:find("^%a+%d+$") then return true end
+        if #id < #s and id:find("%u") and id:find("%l") then return true end
     end
-    -- nanoid and JWT. Mixed case keeps lowercase slugs readable, and only a JWT has dots.
-    return #s >= 20 and s:find("%d") and s:find("%u") and s:find("%l")
-        and (s:find("^[%w_-]+$") or s:find("^eyJ"))
+    -- Mixed-case nanoids and JWTs do not necessarily contain digits.
+    return #s >= 20 and s:find("%u") and s:find("%l")
+        and (s:find("^[%w_-]+$") or s:find("^eyJ[%w_-]+%.[%w_-]+%.[%w_-]+$"))
 end
 
 -- Collapse a request URI into a low-cardinality bucket suitable as a dict key.
@@ -143,8 +144,8 @@ local function normalize_path(u)
     -- /orders/48219 and /orders/48220 are one path, and so are /orders/48219.html and
     -- /orders/48220.html.
     path = path:gsub("[^/]+", function(segment)
-        -- Most segments stop here. Every id has a digit, except an address like a@b.co.
-        if not segment:find("[%d@]") then return end
+        -- Short names without digits or an address cannot be ids.
+        if #segment < 8 and not segment:find("[%d@]") then return end
         if is_id(segment) then return ":id" end
         local stem, suffix = segment:match("^([^.:]+)([.:]%a+)$")
         return stem and is_id(stem) and ":id" .. suffix
