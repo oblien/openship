@@ -87,18 +87,19 @@ export function createPersonalAccessTokenRepo(db: Database) {
     },
 
     /** Organization administrators manage application keys by their stored grant, never by display name. */
-    async listMailSendKeys(organizationId: string) {
+    async listMailSendKeys(organizationId: string, issuerId?: string) {
       const token = personalAccessToken;
       const grant = personalAccessTokenGrant;
       return db.select({ id: token.id, domainId: grant.resourceId, name: token.name, prefix: token.tokenPrefix,
         createdAt: token.createdAt, lastUsedAt: token.lastUsedAt })
         .from(token).innerJoin(grant, eq(grant.tokenId, token.id))
         .where(and(eq(token.organizationId, organizationId), eq(grant.resourceType, "mail_sender"),
+          issuerId === undefined ? undefined : eq(token.userId, issuerId),
           isNull(token.revokedAt), or(isNull(token.expiresAt), gt(token.expiresAt, new Date()))))
         .orderBy(desc(token.createdAt));
     },
 
-    async revokeMailSendKeys(organizationId: string, target: { id: string } | { domainId: string }) {
+    async revokeMailSendKeys(organizationId: string, target: { id: string } | { domainId: string }, issuerId?: string) {
       const grant = personalAccessTokenGrant;
       const ids = db.select({ id: grant.tokenId }).from(grant).where(and(
         eq(grant.resourceType, "mail_sender"),
@@ -106,6 +107,7 @@ export function createPersonalAccessTokenRepo(db: Database) {
       ));
       const revoked = await db.update(personalAccessToken).set({ revokedAt: new Date() })
         .where(and(eq(personalAccessToken.organizationId, organizationId), isNull(personalAccessToken.revokedAt),
+          issuerId === undefined ? undefined : eq(personalAccessToken.userId, issuerId),
           inArray(personalAccessToken.id, ids))).returning();
       return revoked.length > 0;
     },

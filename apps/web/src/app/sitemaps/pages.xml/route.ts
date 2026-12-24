@@ -1,6 +1,7 @@
 import { SITE_URL, buildUrlset, xmlResponse, type SitemapEntry } from "@/lib/sitemap-builder";
 import { getMarketplaceApps } from "@/lib/app-catalog";
 import { getChangelog } from "@/lib/changelog";
+import { DEPLOYMENT_DESTINATIONS, providerPath } from "@/lib/cloud-providers";
 import { FEATURES } from "@/lib/features";
 import { COMPARISONS, FEATURED_REVIEWED_AT, comparisonReviewedAt } from "@/lib/comparisons";
 import { MIGRATION_SOURCES } from "@/lib/migration-sources";
@@ -35,6 +36,7 @@ export async function GET() {
     { loc: `${SITE_URL}/blog`, changefreq: "daily", priority: 0.85 },
     { loc: `${SITE_URL}/features`, changefreq: "weekly", priority: 0.9 },
     { loc: `${SITE_URL}/cloud-providers`, changefreq: "weekly", priority: 0.9 },
+    { loc: `${SITE_URL}/agents`, changefreq: "weekly", priority: 0.9 },
     { loc: `${SITE_URL}/changelog`, changefreq: "weekly", priority: 0.85 },
     { loc: `${SITE_URL}/privacy`, changefreq: "yearly", priority: 0.3 },
     { loc: `${SITE_URL}/terms`, changefreq: "yearly", priority: 0.3 },
@@ -70,6 +72,11 @@ export async function GET() {
     ...MIGRATION_SOURCES.map((source) => ({
       loc: `${SITE_URL}/migrate/${source.slug}`,
       changefreq: "monthly" as const,
+      priority: 0.85,
+    })),
+    ...DEPLOYMENT_DESTINATIONS.map(({ id }) => ({
+      loc: SITE_URL + providerPath(id),
+      changefreq: "weekly" as const,
       priority: 0.85,
     })),
     ...FEATURES.map((feature) => ({

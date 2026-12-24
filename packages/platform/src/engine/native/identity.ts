@@ -5,6 +5,7 @@ import { provisionUserInTransaction } from "../lib/provision-user";
 import { audit } from "../lib/audit-emitter";
 import { changeMembership } from "../lib/member-lifecycle";
 import type { ExternalIdentityInput, ExternalIdentityResult, NativeOperator } from "../../native-config";
+import { contextUser } from "../../context";
 
 function key(value: unknown, label: string): string {
   if (typeof value !== "string" || !value.trim() || value.length > 512 || /[\x00-\x1f]/.test(value))
@@ -19,7 +20,7 @@ export async function resolveExternalIdentity(input: { issuer: string; subject: 
   const [mapped] = await db.select().from(schema.externalIdentity).where(identityWhere(issuer, subject));
   if (!mapped) return null;
   const user = await repos.user.findById(mapped.userId);
-  return user ? { user: { id: user.id, name: user.name, email: user.email }, personalOrganizationId: `org_${user.id}` } : null;
+  return user ? { user: contextUser(user), personalOrganizationId: `org_${user.id}` } : null;
 }
 
 export async function ensureExternalIdentity(input: ExternalIdentityInput): Promise<ExternalIdentityResult> {

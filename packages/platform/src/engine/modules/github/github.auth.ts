@@ -21,7 +21,7 @@ import { mayUseInstanceGitIdentity } from "./github-instance-access";
 import crypto from "crypto";
 import { repos, db, schema, eq, and } from "@repo/db";
 import { APIError } from "better-auth/api";
-import { AppError, safeErrorMessage, validateGitHubInstallationScope, matchesGitHubInstallationScope } from "@repo/core";
+import { AppError, hasOrganizationRole, safeErrorMessage, validateGitHubInstallationScope, matchesGitHubInstallationScope } from "@repo/core";
 import { assertGitHubRepoAccess } from "./github-access";
 import { env, localGitHubAppConfiguration } from "../../config/env";
 import { auth } from "../../lib/auth";
@@ -1399,16 +1399,12 @@ export async function resolveInstallUrl(
 ): Promise<{ url: string; state: string; cloudUnreachable?: boolean }> {
   const userId = ctx.userId;
   const organizationId = ctx.organizationId;
-  if (sourceId) {
-    if (ctx.role !== "owner") return { url: "", state: "" };
-    return createSourceInstallUrl(ctx, sourceId);
-  }
-  const preferredSource =
-    (await repos.gitSource.findDefault(organizationId).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/github/github.auth"); return undefined; })) ??
-    (await repos.gitSource.listActiveByOrganization(organizationId).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/github/github.auth"); return []; }))[0];
-  if (preferredSource) {
-    return ctx.role === "owner"
-      ? createSourceInstallUrl(ctx, preferredSource.id)
+  const source = sourceId ??
+    (await repos.gitSource.findDefault(organizationId).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/github/github.auth"); return undefined; }))?.id ??
+    (await repos.gitSource.listActiveByOrganization(organizationId).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/github/github.auth"); return []; }))[0]?.id;
+  if (source) {
+    return hasOrganizationRole(ctx, "owner")
+      ? createSourceInstallUrl(ctx, source)
       : { url: "", state: "" };
   }
 

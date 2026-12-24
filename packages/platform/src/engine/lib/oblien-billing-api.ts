@@ -94,6 +94,13 @@ export const oblienEntitlementSchema = z.object({
   billingMode: z.enum(["monthly", "payg", "service"]).optional(),
   computeCovered: z.boolean().optional(),
   serviceCovered: z.boolean().optional(),
+  servicePaidThrough: date.optional(),
+  renewalGrace: z.object({
+    version: z.literal(1), namespace, eligible: z.boolean(),
+    state: z.enum(["scheduled", "grace", "expired", "ineligible"]),
+    phase: z.enum(["processing", "retrying"]).nullable(),
+    startsAt: date, deadline: date,
+  }).optional(),
   capacity: oblienNamespaceCapacitySchema.nullable().optional(),
   // Preserve signed legacy usage; the provider's limit includes purchased credits.
   quota: z.object({
@@ -395,6 +402,7 @@ export class OblienBillingApi {
           : "This referral code is no longer available or does not apply to your purchase. Remove it or choose an eligible Cloud plan.",
         affiliate_paused: "Referral access is paused. Contact support.",
         affiliate_not_found: "This referral record was not found for your account.",
+        affiliate_offer_active: "Revoke this referral link before deleting it.",
         affiliate_payout_minimum: "The payout amount is below your minimum. Refresh your balance to see the current minimum.",
         affiliate_payout_balance: "Your available earnings changed. Refresh your balance before requesting a payout.",
         affiliate_payout_funding: "Payout funding is temporarily unavailable. Contact support.",

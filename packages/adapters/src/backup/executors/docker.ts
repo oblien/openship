@@ -26,6 +26,7 @@ import {
 } from "../../runtime/docker-exec-stream";
 import { ensureScopedVolumeName } from "../../runtime/volume-namespace";
 import { resolveCloudProjectVolumeName } from "../../runtime/cloud/docker-volume";
+import { clearRestoreDirectory } from "../common/command-restore";
 import { safeDumpCommand, safePipelineFragment, safeRestoreCommand, type DumpCodec } from "../common/dump-pipeline";
 import { DEFAULT_CONTAINER_LOG_CONFIG } from "../../container-logging";
 import { matchBackupSource, requireCaptureSource } from "../common/source-match";
@@ -259,6 +260,25 @@ function isMissingBindSourceError(err: unknown): boolean {
     (err as { statusCode?: number } | null)?.statusCode === 400 &&
     /bind source path does not exist/i.test(safeErrorMessage(err))
   );
+}
+
+// Both local replacements and streamed restores stage on the Docker daemon.
+// Read through a pipe so tar cannot seek past truncated contents. Drain trailing
+// padding and check both commands, even when tar accepts a partial read.
+const VALIDATE_STAGED_ARCHIVE = [
+  "test -s /restore/archive.tar",
+  safePipelineFragment(
+    "cat /restore/archive.tar",
+    "tar -tf - >/dev/null && cat >/dev/null",
+    { left: "the staged archive read", right: "archive validation" },
+  ),
+].join("\n");
+
+function extractStagedArchive(clearTarget: boolean): string {
+  return [
+    ...(clearTarget ? [clearRestoreDirectory("/mnt")] : []),
+    "tar -xf /restore/archive.tar -C /mnt",
+  ].join("\n");
 }
 
 export class DockerBackupExecutor implements BackupExecutor {
@@ -560,21 +580,12 @@ export class DockerBackupExecutor implements BackupExecutor {
     const excludeArgs = (opts?.exclude ?? []).flatMap((p) => ["--exclude", shellQuote(p)]);
     const tarFlags = compressionFlag(compression);
     const isFile = source.type === "bind" && source.isDirectory === false;
-    // Docker creates missing named volumes even for read-only mounts. Verify on
-    // this daemon before creating the helper; emptiness is not an existence check.
-    if (source.type === "volume") await this.dockerode.getVolume(source.source).inspect();
+    const mount = await this.readOnlyMount(source, isFile ? "/mnt/file" : "/mnt");
     const tarCmd = `tar -c${tarFlags} -C /mnt ${excludeArgs.join(" ")} ${isFile ? "file" : "."}`;
     if (!opts?.quiesce) await this.ensureImage(HELPER_IMAGE);
 
     const hostConfig: Dockerode.HostConfig = {
-      Mounts: [
-        {
-          Type: source.type as "bind" | "volume",
-          Source: source.source,
-          Target: `/mnt${isFile ? "/file" : ""}`,
-          ReadOnly: true,
-        },
-      ],
+      Mounts: [mount],
       // OFF, for the reason demuxContainerStream already documents but this line
       // used to contradict: AutoRemove lets the daemon reap the helper before
       // container.wait() answers and before the attach stream has drained, which
@@ -722,15 +733,7 @@ export class DockerBackupExecutor implements BackupExecutor {
               ? "mv /restore/archive.input /restore/archive.tar"
               : `( ${safeRestoreCommand(restoreCodec, "cat > /restore/archive.tar")[2]} ) < /restore/archive.input`,
             "rm -f /restore/archive.input",
-            // tar treats an empty stream as success on some implementations.
-            "test -s /restore/archive.tar",
-            // Read through a pipe so tar cannot seek past truncated file contents.
-            // Drain valid trailing padding too, without hiding an archive read error.
-            safePipelineFragment(
-              "cat /restore/archive.tar",
-              "tar -tf - >/dev/null && cat >/dev/null",
-              { left: "the staged archive read", right: "archive validation" },
-            ),
+            VALIDATE_STAGED_ARCHIVE,
           ].join("\n"),
         ],
         // AutoRemove is OFF deliberately, and this is the fix for the `404 no such
@@ -914,14 +917,7 @@ export class DockerBackupExecutor implements BackupExecutor {
                 VolumesFrom: [`${helper.id}:ro`],
                 AutoRemove: false,
               },
-              Cmd: [
-                "sh",
-                "-ec",
-                [
-                  ...(opts?.clearTarget && !isFile ? ["find /mnt -mindepth 1 -delete"] : []),
-                  "tar -xf /restore/archive.tar -C /mnt",
-                ].join("\n"),
-              ],
+              Cmd: ["sh", "-ec", extractStagedArchive(opts?.clearTarget === true && !isFile)],
             },
             async (apply) => {
               opts?.signal?.throwIfAborted();
@@ -1082,13 +1078,11 @@ export class DockerBackupExecutor implements BackupExecutor {
   /**
    * SAME-DAEMON volume→volume copy in ONE helper container that mounts both
    * volumes — no SSH round-trip, no cross-connection stream, no compression.
-   * The fastest path when source and target live on the same Docker daemon
-   * (same-server migration copy). `tar | tar` preserves perms/owners/symlinks.
+   * Replacement copies stage an uncompressed archive on the daemon before
+   * clearing the target. Tar preserves permissions, owners and symlinks.
    *
-   * Security: the volume names only reach dockerode's `Binds` (docker API, not
-   * the shell) at FIXED mount points /from,/to — they never enter the `sh -c`
-   * string, so there is no interpolation/injection surface. Helper is
-   * network-isolated; source is mounted read-only.
+   * The shell uses only fixed paths. Docker mounts the source read-only
+   * and the helper runs without networking.
    */
   async copyVolumeLocal(
     srcService: ServiceHandle,
@@ -1105,24 +1099,29 @@ export class DockerBackupExecutor implements BackupExecutor {
       throw new Error(`Cannot copy tmpfs source (${srcSourceId}→${dstSourceId})`);
     }
 
+    if (src.source === dst.source) throw new Error(`Cannot copy ${src.source} onto itself`);
+
     await this.ensureImage(HELPER_IMAGE);
-    const clearCmd = opts?.clearTarget ? "find /to -mindepth 1 -delete 2>/dev/null || true; " : "";
-    // Fixed mount points only — no untrusted value enters the shell string.
-    //
-    // A plain `tar … | tar …` exits with the RECEIVING tar's status under
-    // POSIX sh, so a FAILED source read (perms, unreadable volume) still
-    // reports success and silently leaves /to empty/partial — data loss. We
-    // stash the source tar's exit code and require BOTH tars to succeed before
-    // reporting size, so any read failure fails the copy loudly.
-    const copyCmd =
-      `${clearCmd}{ tar -C /from -cf - . ; echo $? > /tmp/src.rc ; } | tar -C /to -xf - ; ` +
-      `rc=$? ; [ "$(cat /tmp/src.rc 2>/dev/null)" = 0 ] && [ "$rc" = 0 ] && du -sk /to 2>/dev/null | cut -f1`;
+    // Only replacement copies need scratch space. withHelper reaps the
+    // anonymous volume on both success and failure.
+    const copy = opts?.clearTarget
+      ? [
+          "tar -C /from -cf /restore/archive.tar .",
+          VALIDATE_STAGED_ARCHIVE,
+          extractStagedArchive(true),
+        ].join("\n")
+      : safePipelineFragment("tar -C /from -cf - .", "tar -C /mnt -xf -", {
+          left: "volume read",
+          right: "volume extraction",
+        });
     return this.withHelper(
       {
         Image: HELPER_IMAGE,
-        Cmd: ["sh", "-c", copyCmd],
+        Cmd: ["sh", "-ec", `${copy}\ndu -sk /mnt | cut -f1`],
+        ...(opts?.clearTarget ? { Volumes: { "/restore": {} } } : {}),
         HostConfig: {
-          Binds: [`${src.source}:/from:ro`, `${dst.source}:/to`],
+          Mounts: [await this.readOnlyMount(src, "/from")],
+          Binds: [`${dst.source}:/mnt`],
         },
         Tty: true, // merged raw stdout so the trailing `du` number reads cleanly
         NetworkDisabled: true,
@@ -1398,6 +1397,21 @@ export class DockerBackupExecutor implements BackupExecutor {
   }
 
   // ── Helpers ──────────────────────────────────────────────────────────
+
+  private async readOnlyMount(source: BackupSource, target: string): Promise<Dockerode.MountSettings> {
+    // Docker can create a missing named volume even for a read-only mount.
+    // An empty substitute must never be allowed to replace real data.
+    if (source.type !== "bind" && source.type !== "volume") {
+      throw new Error(`Cannot mount a ${source.type} source for a Docker backup`);
+    }
+    if (source.type === "volume") await this.dockerode.getVolume(source.source).inspect();
+    return {
+      Type: source.type,
+      Source: source.source,
+      Target: target,
+      ReadOnly: true,
+    };
+  }
 
   private async ensureImage(image: string): Promise<void> {
     // Single, shared pull path. Over SSH this runs a blocking `docker pull`

@@ -1,5 +1,5 @@
 import { readCliWorker, WorkerOutputError } from "./cli-output";
-import { WORKER_VARIABLE_NAME } from "@repo/core";
+import { PUBLIC_ASSET_TYPES, WORKER_VARIABLE_NAME } from "@repo/core";
 import type { WorkerBuildKind } from "./scripts";
 
 type WorkerFile = { contentType: string; bytes: Uint8Array };
@@ -76,35 +76,12 @@ function nativeSettings(value: unknown): NativeSettings {
   return result;
 }
 const assetTypes: Record<string, string> = {
-  html: "text/html",
-  htm: "text/html",
-  css: "text/css",
+  ...PUBLIC_ASSET_TYPES,
   txt: "text/plain",
-  js: "text/javascript",
-  mjs: "text/javascript",
   json: "application/json",
   map: "application/json",
-  webmanifest: "application/manifest+json",
   xml: "application/xml",
   pdf: "application/pdf",
-  ico: "image/x-icon",
-  avif: "image/avif",
-  webp: "image/webp",
-  png: "image/png",
-  jpeg: "image/jpeg",
-  jpg: "image/jpeg",
-  gif: "image/gif",
-  svg: "image/svg+xml",
-  mp4: "video/mp4",
-  webm: "video/webm",
-  mp3: "audio/mpeg",
-  wav: "audio/wav",
-  ogg: "audio/ogg",
-  woff: "font/woff",
-  woff2: "font/woff2",
-  otf: "font/otf",
-  ttf: "font/ttf",
-  wasm: "application/wasm",
   csv: "text/csv",
   zip: "application/zip",
 };

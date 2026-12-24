@@ -2,6 +2,7 @@ import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics"
 import {
   AppError,
   PRICING,
+  managementPricing,
   PLAN_IDS,
   planLimits,
   planLimitsSchema,
@@ -15,6 +16,7 @@ import {
 import type { BillingPlans, CustomSubscriptionSelection } from "@repo/contracts";
 import type { OblienOffer, OblienSubscription } from "../../lib/oblien-billing-api";
 import { cloudNamespaceLimits } from "../../lib/cloud-resource-limits";
+import { staticUploadsEnabled } from "../cloud/static-publishing-config";
 import { fromOblienCredits, toOblienCredits } from "./billing-credit-units";
 import type { ResolvedPlanGrant } from "./billing-plan-grants";
 import { CUSTOM_OFFER_VERSION, validCustomOffer, customSubscriptionOffer, isCustomOfferVersion } from "./billing-custom-offer";
@@ -161,14 +163,30 @@ export async function resolveSubscriptionSelection(tier: PlanTierId, interval: "
   return { offer, customLimits: terms?.limits };
 }
 
+// Manage and Mail were unbundled at different times. A missing marker means
+// the subscription predates that particular change and retains the benefit.
+export function includesComputeBenefit(
+  subscription: OblienSubscription,
+  key: "openship_manage_basic" | "openship_compute_mail",
+): boolean {
+  const term = subscription?.metadata?.[key];
+  if (!subscription || (term != null && term !== "included" && term !== "separate")) invalidContract();
+  return term !== "separate";
+}
+
 export function subscriptionMetadata(
   tier: PlanTierId,
   organizationId: string,
   namespace: string,
   customLimits?: PlanLimits,
+  previous?: NonNullable<OblienSubscription>,
 ): Record<string, string> {
+  const includeBasic = previous ? includesComputeBenefit(previous, "openship_manage_basic") : PRICING.management.includedWithCloud;
+  const includeMail = previous && includesComputeBenefit(previous, "openship_compute_mail");
   return {
     openship_plan: tier,
+    openship_manage_basic: includeBasic ? "included" : "separate",
+    openship_compute_mail: includeMail ? "included" : "separate",
     openship_offer_version: customLimits ? CUSTOM_OFFER_VERSION : OFFER_VERSION,
     openship_organization: organizationId,
     openship_namespace: namespace,
@@ -198,7 +216,6 @@ export function presentCloudPlans(requestedLocale?: string, capacityCatalog?: Ob
     const raw = PRICING.plans.find((item) => item.id === id)!;
     return {
       id,
-      ...(raw.includedMail && { includedMail: raw.includedMail }),
       availableForPurchase: plan.availableForPurchase,
       name: raw.billing.checkoutName ?? plan.name,
       description: raw.billing.checkoutDescription ?? (id === "free" ? "" : plan.description),
@@ -228,9 +245,13 @@ export function presentCloudPlans(requestedLocale?: string, capacityCatalog?: Ob
       contactSales: plan.contactSales ?? null,
     };
   });
+  const { maxFiles, maxBytes, monthlyDeployments, monthlyUploadBytes, maxPendingUploads } = PRICING.oblien.freeStaticHosting;
   return {
     provider: "oblien",
-    management: PRICING.management,
+    ...(staticUploadsEnabled() && {
+      freeStaticHosting: { maxFiles, maxBytes, monthlyDeployments, monthlyUploadBytes, maxPendingUploads },
+    }),
+    management: managementPricing(annualEnabled),
     mail: resolveMailPricing(locale),
     locale,
     annual: { enabled: annualEnabled, monthsFree: PRICING.annual.monthsFree },

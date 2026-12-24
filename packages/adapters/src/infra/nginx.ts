@@ -1209,7 +1209,8 @@ function certbotDiagnosis(output: string, domain: string): string | undefined {
       `of three ways — set SSL/TLS → Overview to "Full" (not "Full (strict)") until the first ` +
       `certificate is issued, or turn the orange cloud off for this record until it is, or upload a ` +
       `Cloudflare Origin CA certificate from the Domains tab and skip Let's Encrypt entirely.`;
-  } else if (/404|invalid response|unauthorized|"?status"?:?\s*40\d/i.test(text)) {
+  } else if (/(?:^|\s)404\b|invalid response|unauthorized|\bstatus"?:?\s*40\d\b/i.test(text)) {
+    // A generated DNS hook path can contain the digits 404 before Certbot even runs.
     // Same status, two different causes, told apart by which port answered.
     //
     // Redirected to HTTPS: the request never reached whatever is on :80, so "another

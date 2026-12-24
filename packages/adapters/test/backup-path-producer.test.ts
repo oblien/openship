@@ -430,11 +430,11 @@ describe("the generated restore script behaves as claimed under /bin/sh", () => 
     },
   );
 
-  it.each(["none", "gzip"] as const)("keeps live files when exclusions leave only the archive root (%s)", async codec => {
+  it.each([["none", "."], ["gzip", "."], ["none", "./././."]] as const)("keeps live files when exclusions leave only the archive root (%s, %s)", async (codec, root) => {
     const target = mkdtempSync("/tmp/openship-path-root-");
     try {
       writeFileSync(join(target, "marker"), "live");
-      const tar = spawnSync("tar", ["-c", "-C", target, "--exclude=marker", "."]);
+      const tar = spawnSync("tar", ["-c", "-C", target, "--exclude=marker", root]);
       expect(tar.status, tar.stderr.toString()).toBe(0);
       const bytes = codec === "gzip" ? gzipSync(tar.stdout) : tar.stdout;
       const replacement = await runRestore(target, bytes, { clear: true, codec });

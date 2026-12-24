@@ -37,13 +37,14 @@ const endpoints = {
   enroll: "enroll",
   offers: "offers",
   createOffer: "offers",
-  revokeOffer: "offers",
+  revokeOffer: "offers/:id/revoke",
+  deleteOffer: "offers/:id/delete",
   referrals: "referrals",
-  payments: "referrals",
+  payments: "referrals/:id/payments",
   payouts: "payouts",
   requestPayout: "payouts",
   setPayoutDestination: "payout-destination",
-  cancelPayout: "payouts",
+  cancelPayout: "payouts/:id/cancel",
 } as const;
 
 /** Provider is the financial authority. Identity is bound before projecting any records. */
@@ -57,17 +58,10 @@ export async function callReferralProvider<K extends keyof ReferralOperations>(
   const spec = ReferralOperationSchemas[operation];
   const method = spec.action === "read" ? "GET" : "POST";
   const { id, ...rest } = input;
-  const suffix =
-    operation === "revokeOffer"
-      ? `/${id}/revoke`
-      : operation === "cancelPayout"
-        ? `/${id}/cancel`
-        : operation === "payments"
-          ? `/${id}/payments`
-          : "";
+  const path = endpoints[operation].replace(":id", encodeURIComponent(String(id)));
   const response = await billing.referralRequest(
     method,
-    `/billing/affiliates/reseller/${endpoints[operation]}${suffix}`,
+    `/billing/affiliates/reseller/${path}`,
     method === "GET" ? { ...rest, ...scope } : { ...scope, input: rest },
   );
   if (
@@ -76,7 +70,8 @@ export async function callReferralProvider<K extends keyof ReferralOperations>(
     !isRecord(response.scope) ||
     response.scope.namespace !== scope.namespace ||
     response.scope.participantKey !== scope.participantKey ||
-    !isRecord(response.data)
+    !isRecord(response.data) ||
+    (operation === "deleteOffer" && response.data.id !== id)
   )
     throw new AppError(
       "Referral data could not be verified. Please retry.",

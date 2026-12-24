@@ -79,6 +79,7 @@ import {
 } from "@repo/core";
 import { registerProducer } from "../registry";
 import { sourceArchiveName } from "../common/source-names";
+import { clearRestoreDirectory } from "../common/command-restore";
 import { yieldArtifact } from "../common/artifact-stream";
 import {
   codecSuffix,
@@ -178,22 +179,9 @@ function replacementCommand(path: string, codec: DumpCodec, artifact: ArtifactRe
     // That archive is readable. Clearing before extract would delete the live
     // folder and then write nothing back. Refuse first. An empty subdirectory
     // or a dotfile is a real member and must still replace.
-    [
-      "root_only=1",
-      'while IFS= read -r entry || [ -n "$entry" ]; do',
-      '  case "$entry" in',
-      '    ""|.|./|./.|././) ;;',
-      "    *) root_only=0; break ;;",
-      "  esac",
-      'done < "$stage/entries"',
-      '[ "$root_only" = 0 ] || { echo "openship: folder archive lists only the directory root. Refusing to clear the live folder; your data is untouched." >&2; exit 91; }',
-    ].join("\n"),
+    `LC_ALL=C grep -Eqv '^([.]/+)*[.]?$' "$stage/entries" || { echo "openship: folder archive lists only the directory root. Refusing to clear the live folder; your data is untouched." >&2; exit 91; }`,
     `mkdir -p ${q} || exit 91`,
-    // Check the directory itself too: find can succeed even when a child
-    // removal fails. Extracting over leftovers would silently merge two states.
-    `find ${q} -mindepth 1 -maxdepth 1 -exec rm -rf {} + &&`,
-    `remaining=$(find ${q}/. -mindepth 1 -maxdepth 1 -print -quit) &&`,
-    '[ -z "$remaining" ] || { echo "Could not clear the restore folder. Extraction stopped." >&2; exit 91; }',
+    clearRestoreDirectory(path),
     `( ${safeRestoreCommand(codec, `tar -x -C ${q}`)[2]} ) < "$stage/archive"`,
   );
   return ["sh", "-c", lines.join("\n")];

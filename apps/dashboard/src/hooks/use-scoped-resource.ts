@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "
 import { useSession } from "@/lib/auth-client";
 import { useCloudResourceKey, useCloudResourceReady } from "@/context/CloudResourceContext";
 import {
+  getApiErrorCode,
   getApiErrorMessage,
   getActiveOrganizationId,
   subscribeActiveOrganization,
@@ -41,6 +42,7 @@ export function useScopedResource<T>(
     revision: number;
     data: T | null;
     error: string | null;
+    errorCode?: string | null;
     loading: boolean;
   }>({ owner: scope, source: fetcher, revision: 0, data: null, error: null, loading: true });
   const [revision, setRevision] = useState(0);
@@ -55,15 +57,20 @@ export function useScopedResource<T>(
         delay = typeof interval === "number" ? interval : interval(data);
         if (active) setState({ owner: scope, source: fetcher, revision, data, error: null, loading: false });
       } catch (error) {
-        if (active)
-          setState((previous) => ({
-            owner: scope,
-            source: fetcher,
-            revision,
-            data: previous.owner === scope && previous.source === fetcher ? previous.data : null,
-            error: getApiErrorMessage(error),
-            loading: false,
-          }));
+        if (!active) return;
+        const errorCode = getApiErrorCode(error);
+        // Do not keep showing a previous response or poll after access is denied.
+        const denied = errorCode === "BILLING_ACCESS_REQUIRED";
+        if (denied) delay = 0;
+        setState((previous) => ({
+          owner: scope,
+          source: fetcher,
+          revision,
+          data: !denied && previous.owner === scope && previous.source === fetcher ? previous.data : null,
+          error: getApiErrorMessage(error),
+          errorCode,
+          loading: false,
+        }));
       } finally {
         const next = () => {
           if (!active) return;
@@ -85,6 +92,7 @@ export function useScopedResource<T>(
   return {
     data: current ? state.data : null,
     error: current && !refreshing ? state.error : null,
+    ...(current && !refreshing && state.errorCode ? { errorCode: state.errorCode } : {}),
     loading: !current || state.loading || retryingWithoutData,
     refreshing,
     refresh,

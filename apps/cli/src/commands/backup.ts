@@ -75,10 +75,8 @@ function fmtBytes(n: number | null | undefined): string {
 }
 
 /**
- * Follow a run/restore SSE channel to a terminal state. The API emits
- * `snapshot` first, then `transition`/`progress`, then `complete`
- * (backup.controller.ts streamRun / streamRestore). Returns the final
- * status; the caller decides the exit code.
+ * Follow snapshots through completion or preparation. Also accept servers
+ * that send individual transitions and progress events.
  */
 async function followStream(id: string, kind: "backup" | "restore" | "batch", untilPrepared = false): Promise<string> {
   const label = kind === "batch" ? `backup ${id}` : kind;
@@ -100,9 +98,9 @@ async function followStream(id: string, kind: "backup" | "restore" | "batch", un
       }
 
       const type = (payload.type as string) ?? ev.event;
+      const row = type === "snapshot" ? (payload.run ?? payload.restore) as Row | undefined : payload;
       if (type === "snapshot") {
-        const rec = (payload.run ?? payload.restore) as Row | undefined;
-        status = (rec?.status as string) ?? status;
+        status = (row?.status as string) ?? status;
         if (spinner) spinner.text = `${label}: ${status}`;
       } else if (type === "transition") {
         status = (payload.status as string) ?? status;
@@ -120,7 +118,17 @@ async function followStream(id: string, kind: "backup" | "restore" | "batch", un
         break;
       }
       if (untilPrepared && status === "prepared") {
-        spinner?.succeed("Restore prepared; waiting for apply confirmation");
+        // A late subscriber can miss the warning. The prepared row records
+        // the weakest check performed across all artifacts.
+        const integrity = (row?.meta as Row | undefined)?.integrity;
+        const ready = "Restore prepared; waiting for apply confirmation";
+        if (integrity === "size-only") {
+          spinner?.warn(`${ready}. At least one artifact was checked by size only.`);
+        } else if (integrity === "deferred") {
+          spinner?.warn(`${ready}. Checksum verification was deferred by the backup policy.`);
+        } else {
+          spinner?.succeed(integrity === "sha256" ? `${ready}. SHA-256 verified.` : ready);
+        }
         break;
       }
     }

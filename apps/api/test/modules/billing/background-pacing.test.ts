@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 const h = vi.hoisted(() => ({
   pages: new Map<string, unknown>(),
   schedules: new Map<string, { cronExpression: string; onTick: () => Promise<void> }>(),
-  listReady: vi.fn(), sync: vi.fn(), getEntitlement: vi.fn(),
+  listReady: vi.fn(), sync: vi.fn(), getEntitlement: vi.fn(), getSubscription: vi.fn(),
 }));
 vi.mock("@repo/platform/engine/config/env", () => ({ env: { CLOUD_MODE: true } }));
 vi.mock("@repo/platform/engine/lib/cache-store/index", () => ({ cacheStore: async () => h.pages }));
@@ -17,7 +17,7 @@ vi.mock("@repo/platform/engine/lib/job-runner/index", () => ({
 }));
 vi.mock("@repo/platform/engine/modules/billing/billing-oblien-quota", () => ({}));
 vi.mock("@repo/platform/engine/modules/billing/management.service", () => ({ syncManagementBilling: h.sync }));
-vi.mock("@repo/platform/engine/lib/oblien-client", () => ({ getOblienBillingApi: () => ({ getEntitlement: h.getEntitlement }) }));
+vi.mock("@repo/platform/engine/lib/oblien-client", () => ({ getOblienBillingApi: () => ({ getEntitlement: h.getEntitlement, getSubscription: h.getSubscription }) }));
 vi.mock("@repo/platform/engine/modules/managed-mail/dedicated-contract", () => ({ isDedicatedMailNamespace: () => false }));
 vi.mock("@repo/platform/engine/modules/billing/billing-catalog", () => ({}));
 vi.mock("@repo/db", () => ({
@@ -29,7 +29,7 @@ vi.mock("@repo/db", () => ({
 }));
 
 import { scheduleBillingAnniversary } from "@repo/platform/engine/modules/billing/billing-anniversary.cron";
-import { paidComputeCoverage } from "@repo/platform/engine/modules/billing/compute-coverage";
+import { computeMailCoverage, includedManageCoverage } from "@repo/platform/engine/modules/billing/compute-coverage";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -83,13 +83,26 @@ describe("background Cloud billing", () => {
     expect(h.sync).toHaveBeenNthCalledWith(51, "00");
   });
 
+  it("shares pending Compute terms between Manage and Mail without caching failures", async () => {
+    h.getEntitlement.mockResolvedValue({
+      tierId: "capacity", status: "active", computeCovered: true,
+      periodEnd: new Date(Date.now() + 86400000).toISOString(),
+    });
+    h.getSubscription.mockRejectedValue(new Error("throttled"));
+    const results = await Promise.allSettled([computeMailCoverage("org"), includedManageCoverage("org")]);
+    expect(results.map(result => result.status)).toEqual(["rejected", "rejected"]);
+    expect(h.getSubscription).toHaveBeenCalledTimes(1);
+    await expect(includedManageCoverage("org")).rejects.toThrow("throttled");
+    expect(h.getSubscription).toHaveBeenCalledTimes(2);
+  });
+
   it("coalesces only concurrent reads within the organization and drops failed and successful reads", async () => {
     h.getEntitlement.mockRejectedValueOnce(new Error("throttled")).mockResolvedValue({ status: "inactive" });
-    const results = await Promise.allSettled([paidComputeCoverage("a"), paidComputeCoverage("a"), paidComputeCoverage("b")]);
+    const results = await Promise.allSettled([includedManageCoverage("a"), includedManageCoverage("a"), includedManageCoverage("b")]);
     expect(results.map(r => r.status)).toEqual(["rejected", "rejected", "fulfilled"]);
     expect(h.getEntitlement).toHaveBeenCalledTimes(2);
-    await expect(paidComputeCoverage("a")).resolves.toBeNull();
-    await expect(paidComputeCoverage("b")).resolves.toBeNull();
+    await expect(includedManageCoverage("a")).resolves.toBeNull();
+    await expect(includedManageCoverage("b")).resolves.toBeNull();
     expect(h.getEntitlement).toHaveBeenCalledTimes(4);
   });
 });

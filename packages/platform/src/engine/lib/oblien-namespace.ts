@@ -9,6 +9,7 @@ export async function ensureCloudNamespace(input: {
   name: string;
   slug: string;
   resource_limits: NamespaceResourceLimits;
+  metadata?: Record<string, unknown>;
 }): Promise<void> {
   await ensureOblienDefaultQuota();
   const ensured = await getOblienClient().namespaces.ensure(input);

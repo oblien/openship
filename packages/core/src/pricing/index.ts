@@ -44,6 +44,37 @@ import copyRu from "./locales/ru.json";
 export const PRICING: PricingCatalogRaw = pricingCatalogSchema.parse(rawCatalog);
 export { planLimitsSchema } from "./schema";
 
+/** Start the in-app notice and the first email at the same point in the trial. */
+export const MANAGEMENT_TRIAL_NOTICE_DAYS = 7;
+
+/** Manage uses the same prepaid discount as Compute, including extra servers. */
+export function managementAnnualPrices() {
+  const months = 12 - PRICING.annual.monthsFree;
+  const { monthlyCents, priorityMonthlyCents, extraServerMonthlyCents } = PRICING.management;
+  return {
+    basicCents: monthlyCents * months,
+    priorityCents: priorityMonthlyCents * months,
+    extraServerCents: extraServerMonthlyCents * months,
+  };
+}
+
+export function managementPricing(yearlyAvailable: boolean) {
+  return {
+    ...PRICING.management,
+    ...(PRICING.annual.enabled && yearlyAvailable && { annual: managementAnnualPrices() }),
+  };
+}
+
+/** Older billing APIs advertise a single allowance for both Manage plans. */
+export function managementIncludedServers(
+  pricing: { includedServers: number; priorityIncludedServers?: number },
+  plan: "basic" | "priority",
+) {
+  return plan === "priority"
+    ? (pricing.priorityIncludedServers ?? pricing.includedServers)
+    : pricing.includedServers;
+}
+
 /** Plan tier identifier. Mirrors `pricing.json#plans[].id`; the pricing test
  *  asserts the two never drift (a new tier is a compile error, by design). */
 export type PlanTierId = "free" | "hobby" | "starter" | "pro" | "team" | "enterprise";
@@ -85,10 +116,10 @@ const COPY: Record<PricingLocale, PartialCopy> = {
   ru: copyRu,
 };
 
-/** Included mail is shared once per organization. Legacy enterprise contracts retain their baseline. */
+/** Only for subscriptions sold with Mail. Eligibility comes from the saved Compute contract. */
 export function includedComputeMail(tier: PlanTierId) {
   if (tier === "free") return null;
-  return PRICING.plans.find(plan => plan.id === tier)?.includedMail ?? PRICING.mail.plans.included;
+  return tier === "enterprise" ? PRICING.mail.plans.included : PRICING.mail.legacyCompute[tier];
 }
 
 export function sendingAllowanceCents(recipients: number, centsPerThousand: number) {
@@ -119,6 +150,7 @@ export function resolveMailPricing(locale: PricingLocale = "en") {
         checkoutPlan: plan.checkoutAvailable ? id : null,
         monthlyCents: mailMonthlyCents(id, "mailboxes"), domains: plan.domains, mailboxes: plan.mailboxes,
         storageMB: plan.storageMB, recipients: plan.recipients, mailboxRecipients: plan.mailboxRecipients,
+        recipientsPerMinute: plan.recipientsPerMinute,
         sendingMonthlyCents: mailMonthlyCents(id, "sending"),
       };
     }),

@@ -1,6 +1,6 @@
 import type { IssueCounts } from "@repo/contracts";
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
-import { SYSTEM, currentMailCertificateHealth, mailHostname, mapConcurrent, withTimeout } from "@repo/core";
+import { isGrantRestricted, SYSTEM, currentMailCertificateHealth, mailHostname, mapConcurrent, withTimeout } from "@repo/core";
 /**
  * @module issues
  *
@@ -438,7 +438,7 @@ export async function listOrganizationIssues(
 ): Promise<{ issues: SystemIssue[]; counts: IssueCounts }> {
   const organizationId = ctx.organizationId;
   const status = opts.status ?? "open";
-  const restricted = !!ctx.tokenScope || ctx.role === "restricted";
+  const restricted = isGrantRestricted(ctx);
   const deadline = Date.now() + OPEN_ISSUES_DEADLINE_MS;
   let partial = false;
   const read = async <T>(label: string, work: () => Promise<T>, fallback: T): Promise<T> => {

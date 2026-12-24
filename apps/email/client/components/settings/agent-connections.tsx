@@ -77,7 +77,7 @@ function ManageConnection({
         </DialogTitle>
         <DialogDescription className="text-[13px] leading-relaxed">
           {revoking
-            ? "This immediately disconnects the agent and cancels its pending sends. You’ll need to reconnect to restore access."
+            ? "This disconnects the agent, cancels its pending emails and pauses its newsletters. You’ll need to reconnect to restore access."
             : connection.browser
               ? "To add permissions, sign in again from your MCP client."
               : "Adding permissions replaces your token. The old one stops working immediately."}
@@ -115,6 +115,13 @@ function ManageConnection({
           ) && (
             <p className="text-xs text-muted-foreground">
               Pending sends that rely on a removed permission will be cancelled.
+            </p>
+          )}
+        {!revoking &&
+          connection.scopes.includes("mail:newsletter-send") &&
+          !scopes.includes("mail:newsletter-send") && (
+            <p className="text-xs text-muted-foreground">
+              This connection’s newsletters will pause until you explicitly resume them.
             </p>
           )}
         {(revoke.error || restrict.error || replace.error) && (
@@ -263,7 +270,8 @@ function Connections({ data }: { data: ConnectionList }) {
                   {sendingSummary(item.scopes)}
                   {item.scopes.length < permissions.length && (
                     <span className="text-muted-foreground">
-                      {" · "}{item.scopes.length} of {permissions.length} permissions
+                      {" · "}
+                      {item.scopes.length} of {permissions.length} permissions
                     </span>
                   )}
                 </p>

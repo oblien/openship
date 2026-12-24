@@ -1,5 +1,5 @@
 import type { FeatureIllustrationName } from "@repo/ui/illustrations";
-import { CLOUD_DESCRIPTION, DEPLOYMENT_FLOW } from "./product";
+import { CLOUD_DESCRIPTION, DEPLOYMENT_FLOW, FREE_STATIC_HOSTING, visibleProductContent } from "./product";
 
 /**
  * Features catalog — one source of truth for the `/features` grid and each
@@ -47,14 +47,24 @@ export interface Feature {
   /** 3–4 concrete sub-capabilities. */
   highlights: { title: string; desc: string }[];
   guide: string;
+  overview?: { href: string; label: string };
   availability?: string;
   /** Questions in the words people search with, answered from documented behavior. */
-  faq?: { q: string; a: string }[];
+  faq?: { q: string; a: string; requiresFreeHosting?: true }[];
+}
+
+export function featureUsesPricing(feature?: Feature) {
+  return feature?.faq?.some(item => item.requiresFreeHosting) ?? false;
+}
+
+export function featureQuestions(feature: Feature, freeStatic: boolean) {
+  return feature.faq?.filter(visibleProductContent(freeStatic));
 }
 
 export const FEATURES: Feature[] = [
   {
     slug: "cloud-accounts",
+    overview: { href: "/cloud-providers", label: "Explore cloud providers" },
     illustration: "deploy-anywhere",
     title: "Cloud providers",
     category: "Deploy",
@@ -228,6 +238,7 @@ export const FEATURES: Feature[] = [
     ],
     guide: "/docs/architecture/runtime-model",
     screenshot: null,
+    faq: [{ q: FREE_STATIC_HOSTING.question, a: FREE_STATIC_HOSTING.answer, requiresFreeHosting: true }],
   },
   {
     slug: "traffic-analytics",
@@ -260,6 +271,7 @@ export const FEATURES: Feature[] = [
   },
   {
     slug: "ai-agents",
+    overview: { href: "/agents", label: "Explore AI agents" },
     illustration: "ai-mcp",
     title: "AI agents & automations",
     category: "Manage",
@@ -944,7 +956,7 @@ export const FEATURES: Feature[] = [
     summary:
       "Host mailboxes on OpenShip Cloud, shared or on a dedicated VM, or run a mail server on your own server. Read mail in webmail or an IMAP client, and send from your app with the Sending API.",
     body: [
-      "Paid Cloud compute plans include mailboxes and a monthly sending allowance on one domain. Separate mail plans add shared mailboxes, a dedicated mail VM or Sending API capacity. On your own server, OpenShip installs and manages the mail stack, domains, mailboxes and aliases.",
+      "Choose a separate Mail plan for shared mailboxes, a dedicated mail VM or Sending API capacity. On your own server, OpenShip installs and manages the mail stack, domains, mailboxes and aliases.",
       "The Sending API sends text and HTML email from a verified domain with a send-only key for that domain. Self-hosted servers can deliver directly or through an SMTP relay. Delivery depends on correct DNS records, which OpenShip can apply through a connected Cloudflare or DigitalOcean account.",
     ],
     highlights: [
@@ -989,6 +1001,7 @@ export const FEATURES: Feature[] = [
   },
   {
     slug: "ai-mcp",
+    overview: { href: "/agents#mcp", label: "Connect via MCP" },
     illustration: "ai-mcp",
     guide: "/docs/mcp",
     title: "AI & MCP",

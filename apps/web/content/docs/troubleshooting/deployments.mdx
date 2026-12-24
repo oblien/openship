@@ -276,6 +276,47 @@ hardware.
 
 </Steps>
 
+## The build was cancelled after 10 minutes of no output
+
+<Callout type="error">
+The build goes quiet — and after ten silent minutes it stops with
+`Docker build produced no output for 10 minutes and was cancelled.` While it waited, the build screen
+logged `Still building... (no output for Xm)` once a minute.
+</Callout>
+
+**What it means** — Openship watches a Docker build for output and cancels it after ten minutes of
+silence, on builds that run on the server's own Docker socket and on servers connected over SSH alike.
+Any output resets the window. The guard exists for builds that are genuinely stuck — a process waiting
+for input, a registry or DNS failure, a stalled Docker daemon — but a healthy build can look the same:
+a first pull of a large base image or a package registry that is slow to answer produces no incremental
+output while it works.
+
+**How to fix it** — if the build was healthy but quiet, give it more room rather than retrying the same
+ten minutes:
+
+<Steps>
+
+<Step>
+**Raise the inactivity window.** Set `OPENSHIP_BUILD_IDLE_TIMEOUT_MS` (in milliseconds) in the
+environment of the Openship API and restart it. The default is 10 minutes; accepted values run from
+1 minute to 24 hours, and an invalid or out-of-range value falls back to the default rather than
+disabling the guard. On a Compose install the variable goes in `~/.openship/compose/.env` — see
+[Self-hosted operations](/docs/guides/self-hosted-operations).
+</Step>
+
+<Step>
+**Warm the image first.** When the silence is one large base-image pull, run `docker pull <image>` on
+the server once and redeploy — the build then produces output immediately.
+</Step>
+
+<Step>
+**Build locally and ship the result.** If the build legitimately needs longer, switch to *"Build on
+this machine"* in the wizard, or [deploy a pre-built folder](/docs/guides/deploy-local-folder) so the
+heavy build happens on your own hardware.
+</Step>
+
+</Steps>
+
 ## A build-time environment variable is missing
 
 <Callout type="error">
