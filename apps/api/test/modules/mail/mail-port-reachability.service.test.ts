@@ -33,7 +33,24 @@ function scan(listeners: HostListener[], scanned = true): PortScanResult {
   };
 }
 
+const cloudflareAddress = "172.67.171.199";
 const allListeners = [25, 465, 587, 993].map((port) => listener(port));
+
+function checkPublicAddress(address: string, timeouts: number[], listeners = allListeners) {
+  return checkMailPortReachability(executor, "mail.example.com", {
+    dependencies: {
+      scan: async () => scan(listeners),
+      resolvePublicAddress: async () => address,
+      probe: async (_host, ports) =>
+        ports.map((port) => ({
+          port,
+          result: timeouts.includes(port)
+            ? { ok: false as const, reason: "timeout" as const, message: "no response within 1500ms" }
+            : { ok: true as const },
+        })),
+    },
+  });
+}
 
 beforeEach(() => {
   clearMailPortReachabilityCache();
@@ -109,42 +126,29 @@ describe("mail public-port reachability", () => {
     expect(result.ports.map(p => p.reachable)).toEqual(Array(4).fill(hasIPv6 ? false : null));
   });
 
-  it("keeps inbound TCP 25 unverified when only its control-plane probe times out", async () => {
-    const result = await checkMailPortReachability(executor, "mail.example.com", {
-      dependencies: {
-        scan: vi.fn(async () => scan(allListeners)),
-        resolvePublicAddress: vi.fn(async () => "203.0.113.10"),
-        probe: vi.fn(async (_host, ports) =>
-          ports.map((port) => ({
-            port,
-            result:
-              port === 25
-                ? {
-                    ok: false as const,
-                    reason: "timeout" as const,
-                    message: "no response within 1500ms",
-                  }
-                : { ok: true as const },
-          })),
-        ),
-      },
-    });
+  it.each(["203.0.113.10", cloudflareAddress])(
+    "keeps inbound TCP 25 unverified when only its probe times out at %s",
+    async (address) => {
+      const result = await checkPublicAddress(address, [25]);
 
-    expect(result.status).toBe("unknown");
-    expect(result.ports.find((port) => port.port === 25)).toMatchObject({
-      status: "blocked",
-      listening: true,
-      exposed: true,
-      reachable: false,
-      failure: "timeout",
-    });
-    expect(
-      result.ports.filter((port) => port.port !== 25).every((port) => port.status === "reachable"),
-    ).toBe(true);
-    expect(result.detail).toMatch(/independent host|another mail provider/i);
-    expect(result.detail).toContain("Sending tab");
-    expect(result.detail).toContain("outgoing mail only");
-  });
+      expect(result.status).toBe("unknown");
+      expect(result.ports.find((port) => port.port === 25)).toMatchObject({
+        status: "blocked",
+        listening: true,
+        exposed: true,
+        reachable: false,
+        failure: "timeout",
+        detail: "no response within 1500ms",
+      });
+      expect(
+        result.ports.filter((port) => port.port !== 25).every((port) => port.status === "reachable"),
+      ).toBe(true);
+      expect(result.detail).toMatch(/independent host|another mail provider/i);
+      expect(result.detail).toContain("Sending tab");
+      expect(result.detail).toContain("outgoing mail only");
+      expect(mailReachabilityFailureMessage(result)).toBe(result.detail);
+    },
+  );
 
   it.each(["refused", "unresolved", "no_route", "error"] as const)(
     "does not forgive a non-timeout inbound TCP 25 failure: %s",
@@ -286,6 +290,61 @@ describe("mail public-port reachability", () => {
     expect(first).toBe(second);
     expect(scanHost).toHaveBeenCalledTimes(1);
     expect(dependencies.probe).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([cloudflareAddress, "2606:4700:3031::6815:37ad"])(
+    "suggests checking the proxy when all mail ports time out at %s",
+    async (address) => {
+      const result = await checkPublicAddress(address, [25, 465, 587, 993]);
+
+      expect(result.status).toBe("fail");
+      const message = mailReachabilityFailureMessage(result);
+      expect(message).toContain(`mail.example.com resolves to Cloudflare (${address})`);
+      expect(message).toContain("DNS only");
+      expect(message).not.toMatch(/firewall|security group/i);
+      expect(result.detail).toBe(message);
+      expect(result.ports.every((port) => port.detail === "no response within 1500ms")).toBe(true);
+      expect(mailReachabilityFailureMessage(result, [465])).toBe(message);
+    },
+  );
+
+  it.each(["not_listening", "not_exposed"] as const)(
+    "keeps a local %s failure separate from a Cloudflare route",
+    async (status) => {
+      const listeners = allListeners.filter((row) => row.port !== 993);
+      if (status === "not_exposed") listeners.push(listener(993, false));
+      const result = await checkPublicAddress(cloudflareAddress, [], listeners);
+
+      expect(result.status).toBe("fail");
+      expect(result.detail).toBeUndefined();
+      expect(mailReachabilityFailureMessage(result)).toContain("Local mail listener problem");
+    },
+  );
+
+  it("keeps local and public failures separate when checking a single port", async () => {
+    const listeners = allListeners.filter((row) => row.port !== 993);
+    const result = await checkPublicAddress(cloudflareAddress, [25, 465, 587], listeners);
+
+    expect(mailReachabilityFailureMessage(result, [993])).not.toContain("Cloudflare");
+    expect(mailReachabilityFailureMessage(result, [465])).toContain("DNS only");
+    expect(mailReachabilityFailureMessage(result)).toContain("Local mail listener problem");
+    expect(mailReachabilityFailureMessage(result)).toContain("Cloudflare");
+  });
+
+  it("does not advise switching off the proxy when some mail ports respond", async () => {
+    const result = await checkPublicAddress(cloudflareAddress, [993]);
+
+    expect(result.status).toBe("fail");
+    expect(result.detail).toContain("Spectrum");
+    expect(result.detail).not.toContain("DNS only");
+    expect(mailReachabilityFailureMessage(result, [993])).toBe(result.detail);
+  });
+
+  it("stays quiet about Cloudflare when the proxied address does accept mail", async () => {
+    const result = await checkPublicAddress(cloudflareAddress, []);
+
+    expect(result.status).toBe("ok");
+    expect(result.detail).toBeUndefined();
   });
 
   it("keeps an unavailable public-DNS probe unknown rather than inventing a firewall outage", async () => {

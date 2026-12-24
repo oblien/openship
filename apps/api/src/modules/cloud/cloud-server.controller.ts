@@ -5,7 +5,7 @@ import type { ManagedServerActivityInput } from "@repo/contracts";
 import { cloudWorkspaceStatus } from "@repo/adapters";
 import { workspaceForServer } from "@repo/platform/engine/lib/cloud-workspace-scope";
 import { readCloudWorkspaceHost } from "@repo/platform/engine/lib/cloud-workspace-host";
-import { issueNamespaceToken } from "@repo/platform/engine/lib/openship-cloud";
+import { issueCloudRelayToken } from "./cloud-relay-access";
 import { assertManagedServerCanWork } from "@repo/platform/engine/lib/cloud-workspace-access";
 import { getRequestContext } from "../../lib/request-context";
 
@@ -65,11 +65,12 @@ export async function authorizeCloudServer(c: Context) {
 export async function cloudServerConnection(c: Context) {
   const { ctx, server, workspace } = await selected(c);
   const body = await c.req.json<{ work: boolean }>();
-  if (body.work) await assertManagedServerCanWork(ctx.organizationId, workspace.id);
+  if (body.work) await assertManagedServerCanWork(ctx.organizationId, workspace.id,
+    c.req.query("purpose") === "deploy" ? {} : undefined);
   const host = await readCloudWorkspaceHost(ctx.organizationId, workspace.id);
   if (!host.binding?.workspaceId || !host.provider)
     throw new AppError("The managed server is not ready yet", 409, "CLOUD_WORKSPACE_NOT_READY");
-  const credentials = await issueNamespaceToken(ctx.organizationId, workspace.id);
+  const credentials = await issueCloudRelayToken(ctx, workspace);
   if (credentials.namespace !== host.binding.namespace)
     throw new AppError("The managed server's namespace changed", 409, "CLOUD_NAMESPACE_MISMATCH");
   c.header("Cache-Control", "no-store");

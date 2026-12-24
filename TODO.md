@@ -10,6 +10,13 @@ mislead. If you add an item, say what would make it removable.
 
 ---
 
+## Infrastructure providers
+
+Start with machine provisioning, then exercise server and native API execution
+through the same project deployment flow. Close this initial milestone when both
+paths pass its acceptance tests. The [provider execution plan](docs/plans/provider-capabilities.md)
+also defines how Services, databases, storage, and CDN can add drivers incrementally.
+
 ## SSL / ACME
 
 ### Decision: ship on certbot, switch to `lua-resty-acme` later

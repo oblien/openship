@@ -1,0 +1,33 @@
+---
+title: "Why a Next.js preview still talks to production after leaving Vercel"
+description: "Separate the URL bundled into client JavaScript from the settings your server reads at runtime."
+date: "2026-12-16"
+category: "Migrations"
+imageAlt: "OpenShip environment editor with build and runtime variable scopes"
+author: "OpenShip Team"
+---
+
+You copied the preview environment, restarted the container and still see a browser request to the production API. A direct reference to a `NEXT_PUBLIC_` variable in client code is replaced during the Next.js build. The browser receives the value from that build.
+
+## Follow one public setting
+
+Suppose the app calls `process.env.NEXT_PUBLIC_API_URL` from a client component. This example builds the frontend for one origin and starts it with another. Both hostnames are examples. Use a local test app and keep real credentials out of public variables.
+
+```sh
+NEXT_PUBLIC_API_URL=https://api.example.com npm run build
+NEXT_PUBLIC_API_URL=https://preview-api.example.com npm run start
+```
+
+## Inspect the request the browser makes
+
+Open the network panel and trigger a harmless read. With a direct client reference, the request still targets the first origin. Build again with the preview value available to the build step. Check the new bundle in a fresh browser session.
+
+## Give the preview its own dependencies
+
+Make a list of production, preview and branch-specific values before switching providers. Check the API endpoint, callback origin, object storage bucket, payment sandbox and database separately. A preview frontend can point to a preview API whose worker still sends real mail.
+
+If you need to promote one image across environments, consider a relative API path served by the same origin or a runtime endpoint that exposes only selected public settings. Test a real preview request after changing the route. Printing the runtime environment inside the container cannot show which string was compiled into an older bundle.
+
+[Check Vercel database and environment mappings](/docs/cloud/vercel-postgres)
+
+Reference · [Vercel · Environments](https://vercel.com/docs/environment-variables) · [Next.js · Environment variables](https://nextjs.org/docs/app/guides/environment-variables)

@@ -64,14 +64,14 @@ export function LanguageSwitcher({ dark = false }: { dark?: boolean }) {
       <button
         ref={trigger}
         type="button"
-        aria-label={copy("Language")}
         aria-expanded={open}
         aria-controls={id}
         onClick={() => setOpen((value) => !value)}
         className="flex h-9 min-w-11 items-center justify-center gap-1.5 rounded-full px-2 text-xs font-medium transition-colors hover:bg-[var(--th-sf-04)] focus-visible:outline-2 focus-visible:outline-offset-2"
         style={{ color: dark ? "rgba(255,255,255,.75)" : "var(--th-text-secondary)" }}
       >
-        <Icon name="languages" size={16} className="shrink-0" />
+        <Icon name="languages" size={16} className="shrink-0" aria-hidden="true" />
+        <span className="sr-only">{copy("Language")}</span>
         <span lang={locale}>{languageNames[locale].short}</span>
         <svg
           className="size-3"
@@ -83,35 +83,34 @@ export function LanguageSwitcher({ dark = false }: { dark?: boolean }) {
           <path d="m3 4.5 3 3 3-3" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
         </svg>
       </button>
-      {open && (
-        <div
-          id={id}
-          className="absolute end-0 top-[calc(100%+10px)] z-50 w-44 rounded-2xl border border-[var(--th-bd-default)] bg-[var(--th-bg-page)] p-1.5 text-[var(--th-text-title)] shadow-xl"
-        >
-          {APP_LOCALES.map((target) => (
-            <a
-              key={target}
-              href={localizedHref(isLocalizedPath(pathname) ? pathname : "/", target)}
-              hrefLang={target}
-              lang={target}
-              dir={target === "ar" ? "rtl" : "ltr"}
-              aria-current={locale === target ? "true" : undefined}
-              className="flex items-center justify-between rounded-xl px-3 py-2 text-sm hover:bg-[var(--th-sf-04)] focus-visible:bg-[var(--th-sf-04)] focus-visible:outline-none"
-              onClick={(event) => {
-                const current = withoutLocale(window.location.pathname);
-                event.currentTarget.href =
-                  localizedHref(isLocalizedPath(current) ? current : "/", target) +
-                  window.location.search +
-                  window.location.hash;
-                setOpen(false);
-              }}
-            >
-              {languageNames[target].name}
-              {locale === target && <span aria-hidden="true">✓</span>}
-            </a>
-          ))}
-        </div>
-      )}
+      <div
+        hidden={!open}
+        id={id}
+        className="absolute end-0 top-[calc(100%+10px)] z-50 w-44 rounded-2xl border border-[var(--th-bd-default)] bg-[var(--th-bg-page)] p-1.5 text-[var(--th-text-title)] shadow-xl"
+      >
+        {APP_LOCALES.map((target) => (
+          <a
+            key={target}
+            href={localizedHref(isLocalizedPath(pathname) ? pathname : "/", target)}
+            hrefLang={target}
+            lang={target}
+            dir={target === "ar" ? "rtl" : "ltr"}
+            aria-current={locale === target ? "true" : undefined}
+            className="flex items-center justify-between rounded-xl px-3 py-2 text-sm hover:bg-[var(--th-sf-04)] focus-visible:bg-[var(--th-sf-04)] focus-visible:outline-none"
+            onClick={(event) => {
+              const current = withoutLocale(window.location.pathname);
+              event.currentTarget.href =
+                localizedHref(isLocalizedPath(current) ? current : "/", target) +
+                window.location.search +
+                window.location.hash;
+              setOpen(false);
+            }}
+          >
+            {languageNames[target].name}
+            {locale === target && <span aria-hidden="true">✓</span>}
+          </a>
+        ))}
+      </div>
     </div>
   );
 }

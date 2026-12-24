@@ -361,6 +361,21 @@ describeDockerE2E("primary source app with attached infrastructure (#1312)", () 
       pull.mockRestore();
     }
   });
+  it("rejects a crash-looping web process before routing with default readiness", async () => {
+    const { readiness } = await current();
+    await repos.project.update(project.id, { readiness: null });
+    try {
+      registrations.mockClear();
+      const failed = await deploy([], "manual", { startCommand: "exit 127" });
+      expect(failed.status, failed.errorMessage ?? "").toBe("failed");
+      expect(failed.errorMessage).toMatch(/restart|exit|crash/i);
+      expect(registrations).not.toHaveBeenCalled();
+      expect((await current()).activeDeploymentId).toBe(live.id);
+      expect((await runtime.getContainerInfo(live.containerId!)).status).toBe("running");
+    } finally {
+      await repos.project.update(project.id, { readiness });
+    }
+  });
   it("authenticates to PostgreSQL from the candidate before web and role activation", async () => {
     live = await deploy([
       `${sql} -c 'CREATE TABLE IF NOT EXISTS marker (value text); INSERT INTO marker VALUES (current_user)'`,
@@ -478,7 +493,7 @@ describeDockerE2E("primary source app with attached infrastructure (#1312)", () 
     const database = await dbRow(live);
     const previous = live;
     const result = await configureRuntimeRoles(
-      { organizationId: project.organizationId } as never,
+      buildBackgroundContext(owner),
       project.id,
       {
         expectedDeploymentId: config.deploymentId!,

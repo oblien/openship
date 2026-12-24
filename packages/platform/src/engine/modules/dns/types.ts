@@ -21,10 +21,12 @@
  *      wrong when it is fine, and silently skips provisioning.
  */
 
-import { AppError } from "@repo/core";
+import { createHash } from "node:crypto";
+import { AppError, type ApiTokenOwner } from "@repo/core";
+import { OperationError, type DnsZoneSummary } from "@repo/contracts";
 import { dnsTxtValue } from "../../lib/dns-txt";
 
-export type DnsProviderName = "cloudflare" | "digitalocean";
+export type DnsProviderName = "cloudflare" | "digitalocean" | "aws-compute" | "azure-compute";
 
 export type DnsRecordType = "A" | "AAAA" | "CNAME" | "TXT" | "MX" | "NS" | "SRV";
 
@@ -34,6 +36,10 @@ export type DnsRecordType = "A" | "AAAA" | "CNAME" | "TXT" | "MX" | "NS" | "SRV"
  * Changing this string orphans every record written under the old one.
  */
 export const OPENSHIP_RECORD_COMMENT = "Managed by Openship";
+
+const hostingRecordPrefix = "Managed by OpenShip project ";
+export const hostingDnsMarker = (id: string) => hostingRecordPrefix + id;
+export const isHostingDnsRecord = (record: DnsRecord) => !!record.comment?.startsWith(hostingRecordPrefix);
 
 export interface DnsRecordInput {
   /** Record type: A, CNAME, TXT, etc. */
@@ -72,6 +78,7 @@ export interface DnsRecord {
 }
 
 export interface DnsZone {
+  accountId?: string;
   /** Provider-assigned zone ID. */
   id: string;
   /** Apex zone name (e.g. "example.com"). */
@@ -83,9 +90,27 @@ export interface DnsZone {
 
 export interface DnsProviderCredentials {
   /** Decrypted API token. */
-  apiToken: string;
+  apiToken?: string;
+  cloudDns?: import("@repo/adapters/compute").CloudDnsClient & { organizationId: string };
   /** Optional provider account ID. */
   accountId?: string;
+}
+
+export function dnsApiToken(credentials: DnsProviderCredentials): string {
+  return credentials.apiToken ?? "";
+}
+
+/** A provider refusal on a particular read. Only public settings hints reach the client. */
+export function dnsReadDenied(read: "zones" | "zone" | "records", tokenOwner?: ApiTokenOwner) {
+  const messages = {
+    zones: "The DNS provider denied access to the zone list for this connection.",
+    zone: "The DNS provider denied access to the selected zone.",
+    records: "The DNS provider denied access to the records in this zone.",
+  };
+  return new OperationError(messages[read], 403,
+    read === "zones" ? "DNS_ZONES_ACCESS_DENIED" : "DNS_ZONE_ACCESS_DENIED",
+    { dnsRead: read, ...(tokenOwner && { tokenOwner }) },
+  );
 }
 
 /** Operator-facing description of a provider, surfaced by GET /dns/providers. */
@@ -105,6 +130,13 @@ export interface DnsProvider {
    * TXT records converge and legacy unquoted records can be repaired. */
   formatContent?(type: DnsRecordType, content: string): string;
   readonly name: DnsProviderName;
+  /** Choose the provider's token settings page. Ownership never determines access. */
+  tokenOwner?(credentials: DnsProviderCredentials): ApiTokenOwner | undefined;
+  listZones?(credentials: DnsProviderCredentials): Promise<DnsZoneSummary[]>;
+  readonly supportsApexCname?: boolean;
+  readonly supportsProxiedCname?: boolean;
+  dnsUrl?(zone: DnsZone): string | undefined;
+  rulesUrl?(zone: DnsZone, record: DnsRecord): string | undefined;
 
   /** Rendered by the dashboard's provider picker. Lives on the provider so a new
    *  provider cannot be added without also describing itself. */
@@ -125,6 +157,8 @@ export interface DnsProvider {
   findZone(
     credentials: DnsProviderCredentials,
     hostname: string,
+    /** A zone selected from this connection's catalog for an apex access check. */
+    zoneId?: string,
   ): Promise<DnsZone | null>;
 
   /** List records in a zone, optionally filtered by name or type. Paginated. */
@@ -143,7 +177,13 @@ export interface DnsProvider {
     credentials: DnsProviderCredentials,
     zoneId: string,
     input: DnsRecordInput,
+    expectedRecords?: string,
   ): Promise<DnsRecord>;
+
+  /** Change a reviewed website record's type in a single provider transaction. */
+  replaceTrafficType?(credentials: DnsProviderCredentials, zoneId: string, previous: DnsRecord, input: DnsRecordInput): Promise<DnsRecord>;
+  /** Create without replacing any existing record, including concurrent external edits. */
+  createRecord?(credentials: DnsProviderCredentials, zoneId: string, input: DnsRecordInput): Promise<DnsRecord>;
 
   /** Delete a record by ID. Idempotent — an already-gone record is a success. */
   deleteRecord(
@@ -177,6 +217,38 @@ export function mailTxtPolicy(name: string, value: string) {
   if (name.toLowerCase().includes("._domainkey.") && /(?:^|;)\s*p\s*=/.test(text)) return "dkim1";
 }
 
+export function staleDnsPlan() {
+  return new AppError(
+    "The DNS review expired or changed. Review the current plan before applying.",
+    409,
+    "DNS_PLAN_STALE",
+  );
+}
+
+export function dnsRecordSnapshot(records: DnsRecord[]): string {
+  // Include IDs, ownership and provider settings, even when the visible target is identical.
+  const fields = records
+    .map((r) =>
+      JSON.stringify([
+        r.id,
+        r.zoneId,
+        r.name,
+        r.type,
+        r.content,
+        r.ttl,
+        r.proxied,
+        r.priority,
+        r.comment,
+      ]),
+    )
+    .sort();
+  return createHash("sha256").update(JSON.stringify(fields)).digest("hex");
+}
+
+export function checkDnsRecordSnapshot(records: DnsRecord[], expected?: string) {
+  if (expected !== undefined && dnsRecordSnapshot(records) !== expected) throw staleDnsPlan();
+}
+
 export function selectDnsRecord(existing: DnsRecord[], content: string, input: DnsRecordInput) {
   if (input.append) return { target: existing.find((record) => record.content === content), conflict: false };
   // Verification TXT values and mail policies can share a DNS name. Preserve
@@ -187,8 +259,14 @@ export function selectDnsRecord(existing: DnsRecord[], content: string, input: D
     const target = matches[0];
     return { target, conflict: matches.length > 1 || (!!target && target.content !== content && !isOpenshipManaged(target)) };
   }
-  const target = existing.length > 1 ? existing.find(isOpenshipManaged) : existing[0];
-  return { target, conflict: existing.length > 1 && !target };
+  if (existing.length <= 1) return { target: existing[0], conflict: false };
+  // The preview and the provider write must select the same managed record
+  // even when the provider returns an unchanged set in a different order.
+  let target: DnsRecord | undefined;
+  for (const record of existing) {
+    if (isOpenshipManaged(record) && (!target || record.id < target.id)) target = record;
+  }
+  return { target, conflict: !target };
 }
 
 /* ────── Typed errors ───────────────────────────────────────────── */

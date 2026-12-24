@@ -5,16 +5,7 @@ import { localizedMetadata } from "@/i18n/metadata";
 
 import type { Metadata } from "next";
 import { Link } from "@/i18n/Link";
-import {
-  ArrowRight,
-  BarChart3,
-  Check,
-  ChevronDown,
-  Cloud,
-  Link2,
-  Repeat2,
-  Wallet,
-} from "lucide-react";
+import { Icon } from "@repo/ui/icons";
 import { Navbar } from "@/components/landing/navbar";
 import { Footer } from "@/components/landing/footer";
 import { REFERRAL_PROGRAM as program } from "@/lib/referral-program";
@@ -48,21 +39,21 @@ const pageMetadata: Metadata = {
 
 const steps = [
   {
-    icon: Link2,
+    icon: "link",
     title: "Start with a link",
     copy: "Join from your Cloud account. Choose the eligible plans you want to recommend, and add a customer discount if you like.",
   },
   {
-    icon: Repeat2,
+    icon: "refresh",
     title: "Make an introduction",
     copy: "A guide, a project, a conversation. Share OpenShip where it helps. People can see their eligible plans and discount before checking out.",
   },
   {
-    icon: BarChart3,
+    icon: "chart-bar",
     title: "Keep track, simply",
     copy: "See referrals, verified payments and your available commission in one dashboard. Request a payout when you reach your minimum.",
   },
-];
+] as const;
 
 function getQuestions(copy: Copy) {
   return [
@@ -145,11 +136,11 @@ export default function ReferralsPage() {
                 <div className={styles.actions}>
                   <a href={program.joinUrl} className={styles.primaryButton}>
                     {copy("Join the program ")}
-                    <ArrowRight size={17} aria-hidden="true" />
+                    <Icon name="arrow-right" size={17} aria-hidden="true" />
                   </a>
                   <a href="#how-it-works" className={styles.textLink}>
                     {copy("How it works ")}
-                    <ArrowRight size={16} aria-hidden="true" />
+                    <Icon name="arrow-right" size={16} aria-hidden="true" />
                   </a>
                 </div>
                 <p className={styles.heroNote}>
@@ -166,7 +157,7 @@ export default function ReferralsPage() {
                 </svg>
                 <div className={styles.introduction}>
                   <span className={styles.noteIcon}>
-                    <Link2 size={19} />
+                    <Icon name="link" size={19} />
                   </span>
                   <div>
                     <strong>{copy("Your recommendation")}</strong>
@@ -178,13 +169,13 @@ export default function ReferralsPage() {
                 </div>
                 <div className={styles.destination}>
                   <span className={styles.noteIcon}>
-                    <Cloud size={20} />
+                    <Icon name="cloud" size={20} />
                   </span>
                   <div>
                     <strong>{copy("Their next deployment")}</strong>
                     <span>{copy("A new home on OpenShip Cloud.")}</span>
                   </div>
-                  <ArrowRight size={16} />
+                  <Icon name="arrow-right" size={16} />
                 </div>
                 <p className={styles.connectionCaption}>
                   {copy("Good things travel by word of mouth.")}
@@ -232,10 +223,10 @@ export default function ReferralsPage() {
             </h2>
           </div>
           <ol className={styles.steps}>
-            {steps.map(({ icon: Icon, title: stepTitle, copy: description }, index) => (
+            {steps.map(({ icon, title: stepTitle, copy: description }, index) => (
               <li key={stepTitle}>
                 <div className={styles.stepTop}>
-                  <Icon size={24} aria-hidden="true" />
+                  <Icon name={icon} size={24} aria-hidden="true" />
                   <span>0{index + 1}</span>
                 </div>
                 <h3>{copy(stepTitle)}</h3>
@@ -261,15 +252,15 @@ export default function ReferralsPage() {
             </p>
             <ul className={styles.checkList}>
               <li>
-                <Check size={18} aria-hidden="true" />{" "}
+                <Icon name="check" size={18} aria-hidden="true" />{" "}
                 {copy(" Choose individual plans and billing intervals")}
               </li>
               <li>
-                <Check size={18} aria-hidden="true" />{" "}
+                <Icon name="check" size={18} aria-hidden="true" />{" "}
                 {copy(" Set an optional expiration for new referrals")}
               </li>
               <li>
-                <Check size={18} aria-hidden="true" />{" "}
+                <Icon name="check" size={18} aria-hidden="true" />{" "}
                 {copy(" See estimated earnings before sharing")}
               </li>
             </ul>
@@ -289,7 +280,7 @@ export default function ReferralsPage() {
           </div>
           <div className={styles.timingGrid}>
             <article className={styles.timingCard}>
-              <Repeat2 size={26} aria-hidden="true" />
+              <Icon name="refresh" size={26} aria-hidden="true" />
               <h3>{copy("Monthly subscriptions")}</h3>
               <p>
                 {copy(
@@ -303,12 +294,12 @@ export default function ReferralsPage() {
                 aria-label={copy("First payment followed by eligible monthly renewals")}
               >
                 <span>{copy("First payment")}</span>
-                <ArrowRight size={18} aria-hidden="true" />
+                <Icon name="arrow-right" size={18} aria-hidden="true" />
                 <span>{copy("Eligible renewals")}</span>
               </div>
             </article>
             <article className={styles.timingCard}>
-              <Wallet size={26} aria-hidden="true" />
+              <Icon name="wallet" size={26} aria-hidden="true" />
               <h3>{copy("Annual subscriptions")}</h3>
               <p>
                 {copy("Earn on the full eligible annual charge after verification. With a")}{" "}
@@ -319,7 +310,7 @@ export default function ReferralsPage() {
                 className={styles.timeline}
                 aria-label={copy("The first full annual payment earns commission")}
               >
-                <Check size={18} aria-hidden="true" />
+                <Icon name="check" size={18} aria-hidden="true" />
                 <span>{copy("Full first annual payment")}</span>
               </div>
             </article>
@@ -352,7 +343,7 @@ export default function ReferralsPage() {
             </p>
           </div>
           <div className={styles.payoutCard}>
-            <Wallet size={27} aria-hidden="true" />
+            <Icon name="wallet" size={27} aria-hidden="true" />
             <p className={styles.payoutAmount}>
               ${program.minimumPayoutUsd}
               <span>{copy("default minimum")}</span>
@@ -364,7 +355,7 @@ export default function ReferralsPage() {
             </p>
             <Link href={program.guideUrl} className={styles.textLink}>
               {copy("Read the payout guide ")}
-              <ArrowRight size={17} aria-hidden="true" />
+              <Icon name="arrow-right" size={17} aria-hidden="true" />
             </Link>
           </div>
         </section>
@@ -379,7 +370,7 @@ export default function ReferralsPage() {
               <details key={question}>
                 <summary>
                   {copy(question)}
-                  <ChevronDown size={19} aria-hidden="true" />
+                  <Icon name="chevron-down" size={19} aria-hidden="true" />
                 </summary>
                 <p>{copy(answer)}</p>
               </details>
@@ -402,7 +393,7 @@ export default function ReferralsPage() {
           </div>
           <a href={program.joinUrl} className={styles.primaryButton}>
             {copy("Join the program ")}
-            <ArrowRight size={17} aria-hidden="true" />
+            <Icon name="arrow-right" size={17} aria-hidden="true" />
           </a>
         </section>
       </main>

@@ -1,0 +1,33 @@
+---
+title: "Docker finished the build. Why did my API never start?"
+description: "Follow a small PostgreSQL and Redis experiment to find the difference between a built image, a running container and a ready dependency."
+date: "2026-12-16"
+category: "Guide"
+imageAlt: "Compose reports a healthy Redis dependency and a successful client exit"
+author: "OpenShip Team"
+---
+
+The last green line in a build log can belong to the wrong service. If the next line says your API was skipped because Redis has no health check, rebuilding the API gives you another image and the same problem.
+
+## Three events in one log
+
+An image is ready when Docker can create a container from it. A container is running when its process starts. A dependency satisfies `service_healthy` only after a configured check succeeds. Pulling Redis and building your API in parallel changes when their images arrive. It cannot make a missing check pass.
+
+## A test you can repeat
+
+We ran the [Compose readiness example](/docs/cloud/compose-healthchecks) with PostgreSQL 17, Redis 7 and a short-lived SQL client. The client depended on both services. We left all host ports closed.
+
+```text
+redis   healthy
+db      healthy
+probe   SELECT 1 → 1
+probe   exit 0
+```
+
+That is the sequence we observed, condensed. Redis and PostgreSQL can finish in either order. The important detail is that the probe started after both. Its exit code was zero because it had finished its one query. An API exiting at that point would be a different problem.
+
+## What did the test prove?
+
+The SQL result proves the client could reach PostgreSQL on the private network and authenticate. It tells us nothing about a real user's permissions, a missing table or a worker's ability to consume a Redis job.
+
+When investigating a skipped service, write down the **first dependency named in the failure**. Compare its current container check with the [Compose configuration OpenShip imported](/docs/guides/compose-multi-service). Once the API is running, exercise one read-only application route. If the public endpoint still fails, [trace the request through the proxy](/docs/cloud/diagnose-502).

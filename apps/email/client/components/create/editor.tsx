@@ -9,6 +9,7 @@ import {
 } from 'novel';
 
 import { suggestionItems } from '@/components/create/slash-command';
+import Placeholder from '@tiptap/extension-placeholder';
 import { defaultExtensions } from '@/components/create/extensions';
 import EditorMenu from '@/components/create/editor-menu';
 import { Editor as TiptapEditor } from '@tiptap/react';
@@ -222,6 +223,7 @@ export default function Editor({
           initialContent={initialValue || defaultEditorContent}
           extensions={[
             ...defaultExtensions,
+            Placeholder.configure({ placeholder }),
             Markdown,
             AutoComplete.configure({
               suggestions: {

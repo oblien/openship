@@ -1,0 +1,40 @@
+---
+title: "两个人同时订一张票，谁能拿到座位？"
+description: "用 PostgreSQL 避免多个 API 实例重复售票。"
+date: "2026-12-16"
+category: "Databases"
+imageAlt: "PostgreSQL 仅插入一次 B12 座位预订"
+author: "OpenShip Team"
+---
+
+两位顾客可能同时看到 B12 空闲。将场次和座位组合为主键。
+
+## 动手验证
+
+在同一个测试会话中执行示例。只有第一次插入会返回记录。
+
+```sql
+CREATE TEMP TABLE booking (
+  show_id integer,
+  seat text,
+  PRIMARY KEY (show_id, seat)
+);
+
+INSERT INTO booking VALUES (42, 'B12')
+ON CONFLICT (show_id, seat) DO NOTHING
+RETURNING *;
+
+INSERT INTO booking VALUES (42, 'B12')
+ON CONFLICT (show_id, seat) DO NOTHING
+RETURNING *;
+
+SELECT count(*) FROM booking;
+```
+
+## 检查要点
+
+事务提交后再确认预订。换成场次 43，B12 就可以再次预订。
+
+[OpenShip 指南](/docs/guides/database-migrations)
+
+参考资料 · [PostgreSQL · INSERT](https://www.postgresql.org/docs/current/sql-insert.html)

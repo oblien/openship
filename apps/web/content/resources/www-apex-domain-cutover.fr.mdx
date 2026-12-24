@@ -1,0 +1,31 @@
+---
+title: "Le domaine racine fonctionne, pourquoi pas www ?"
+description: "Vérifiez le certificat et la destination de chaque nom."
+date: "2026-12-16"
+category: "Migrations"
+imageAlt: "Domaine principal, port cible et état SSL"
+author: "OpenShip Team"
+---
+
+Le navigateur doit joindre www avant toute redirection. Une erreur DNS ou de certificat suffit à bloquer la visite.
+
+## Faire le test
+
+Remplacez l’exemple par votre page publique. Le premier appel affiche les en-têtes, le second suit jusqu’à cinq redirections.
+
+```sh
+for host in example.com www.example.com; do
+  url="https://$host/docs/start?ref=check"
+  curl -sS -o /dev/null -D - "$url"
+  curl -sSL --max-redirs 5 -o /dev/null \
+    -w '%{http_code} %{num_redirects} %{url_effective}\n' "$url"
+done
+```
+
+## Points à vérifier
+
+Vérifiez le DNS, le certificat puis le rattachement du domaine en cas de 404. Cherchez les boucles et contrôlez le chemin et les paramètres.
+
+[Guide OpenShip](/docs/cloud/dns-cutover)
+
+Référence · [curl](https://curl.se/docs/manpage.html#--location)

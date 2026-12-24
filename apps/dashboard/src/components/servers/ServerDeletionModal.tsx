@@ -1,5 +1,6 @@
 "use client";
 
+import { SkeletonList } from "@/components/ui/Skeleton";
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { Icon as UiIcon } from "@repo/ui/icons";
 
@@ -233,10 +234,7 @@ export const ServerDeletionModal = ({
         {/* Body */}
         <div className="max-h-[70vh] space-y-4 overflow-y-auto px-5 py-4">
           {previewLoading ? (
-            <div className="flex items-center gap-2 rounded-xl border border-border/30 bg-muted/10 px-3 py-2.5 text-xs text-muted-foreground">
-              <UiIcon name="spinner" className="size-3.5 animate-spin" />
-              {copy.scanning}
-            </div>
+            <SkeletonList label={copy.scanning} count={2} />
           ) : !preview ? (
             <p className="text-sm text-muted-foreground">{copy.destroyUnknown}</p>
           ) : workloadCount === 0 ? (

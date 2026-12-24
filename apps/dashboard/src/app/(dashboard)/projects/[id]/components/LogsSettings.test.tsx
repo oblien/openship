@@ -107,6 +107,29 @@ const clearButton = () =>
   )!;
 
 describe("project log source controls", () => {
+  it("offers all ECS logs or one task and hides managed databases and server logs", async () => {
+    state.project = {
+      name: "ECS", deployTarget: "aws", domains: [{ domain: "app.example.org" }],
+      awsRelease: { kind: "compose", compose: { services: {
+        worker: { target: "fargate" }, db: { target: "mysql" },
+      } } },
+    };
+    state.servicesData.services = [
+      { id: "worker", name: "worker", kind: "compose", image: "worker:1", exposed: false },
+      { id: "db", name: "db", kind: "compose", image: "mysql:8", exposed: false },
+    ];
+    await act(async () => root.render(<LogsSettings />));
+    expect(host.textContent).toContain("Amazon CloudWatch");
+    expect(host.querySelector('[role="tab"]')).toBeNull();
+    expect(host.querySelector("[data-stream]")?.getAttribute("data-stream")).toBe("projects/project/logs/stream");
+    const picker = host.querySelector<HTMLButtonElement>('button[aria-haspopup="listbox"]')!;
+    await act(async () => picker.click());
+    const options = [...document.querySelectorAll<HTMLElement>('[role="option"]')];
+    expect(options).toHaveLength(2);
+    await act(async () => options.find(option => option.textContent?.includes("worker"))!.click());
+    expect(host.querySelector("[data-stream]")?.getAttribute("data-stream")).toBe("projects/project/services/worker/logs/stream");
+  });
+
   it("keeps Project runtime separate from a Redis service added to a Dockerfile app", async () => {
     state.project = {
       name: "NestJS",

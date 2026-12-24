@@ -1,0 +1,32 @@
+---
+title: "How to move a job queue without sending receipts twice"
+description: "Rehearse a worker cutover with one pending job, one in flight and one delayed retry."
+date: "2026-12-16"
+category: "Migrations"
+imageAlt: "An application and PostgreSQL in one OpenShip project"
+author: "OpenShip Team"
+---
+
+A queue can look empty while a worker is still sending an email. Moving a database snapshot at that moment can lose a receipt or send it twice. Decide who can accept work, who owns the queue and how to recognise a completed job before switching servers.
+
+## Find the work outside the queue
+
+On a test account, submit three orders. Hold one job in a worker, leave one ready and schedule the third for later. Record the order IDs, retry times and the receipt provider’s delivery IDs. Check every producer, including cron jobs, webhooks and the old web process.
+
+```text
+order-41   ready       → worker B   → receipt-41
+order-42   worker A    → finish     → receipt-42
+order-43   retry 14:05 → worker B   → receipt-43
+```
+
+## Choose a handover point
+
+If both hosts can reach the same durable broker, keep it in place. Stop the old workers from taking new jobs and let active jobs finish. Verify there are no outstanding leases before starting a single worker on the destination. Check all three orders against the delivery log before scaling up.
+
+## When the broker moves too
+
+Pause new submissions or buffer them durably. Drain active work and use the broker’s supported transfer procedure for ready jobs, delayed jobs and dead letters. Keep the source paused. A copy of the application files alone says nothing about the state of a managed queue.
+
+Now test a harder failure. Let the email provider accept a receipt, then interrupt the worker before it records success. On retry, use the same business key, such as `receipt:order-42`, with a provider that supports idempotent sends. If the provider cannot deduplicate, reconcile uncertain sends against its delivery log before replaying them. A queue acknowledgement alone cannot guarantee exactly one external email.
+
+[Plan a server migration](/docs/guides/server-to-server-migration)

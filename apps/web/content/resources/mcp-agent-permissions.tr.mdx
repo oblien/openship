@@ -1,0 +1,22 @@
+---
+title: "Yapay zekâ ajanına tek bir proje için okuma izni verin"
+description: "SSH anahtarını paylaşmadan ve üretim ortamına dağıtım izni vermeden MCP ile hatayı inceleyin."
+date: "2026-12-17"
+category: "Security"
+imageAlt: "Yalnızca test projesini okuyabilen MCP istemcisi"
+author: "OpenShip Team"
+---
+
+Bir derlemenin neden başarısız olduğunu anlamak için genellikle durum bilgisi ve ilgili günlükler yeterlidir.
+
+## Erişimi sınırlayın
+
+**Ayarlar → MCP** bölümünde istemcinin bağlantı adımlarını izleyin. Tarayıcıda çalışma alanını kontrol edin, salt okunur erişimi seçin ve yalnızca test projesini işaretleyin. İlgisiz sunucuları ve depoları dışarıda bırakın. Her istek kendi izinleriniz ve verdiğiniz yetkiyle sınırlıdır.
+
+## Kanıt isteyin
+
+İlk başarısız adımı, ilgili hata satırını ve yerelde sınayabileceğiniz küçük bir düzeltmeyi sorun. Eksik ortam değişkeninin adını öğrenmeniz yeterlidir. Değeri panelde kendiniz girin.
+
+Salt okunur bir istemci de günlükleri model sağlayıcısına iletebilir. Gizli bilgileri günlüklere yazmayın. İş bitince MCP ayarlarından bağlantıyı kesin.
+
+[MCP istemcisi bağlama](/docs/mcp) · [Yetki kapsamını daraltma](https://modelcontextprotocol.io/specification/2025-11-25/basic/security_best_practices)

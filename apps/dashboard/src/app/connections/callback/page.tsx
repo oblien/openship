@@ -33,12 +33,14 @@ export default function ConnectionCallback() {
     }
     const complete = async () => {
       let error: string | undefined;
+      let credentialId: string | undefined;
       try {
         if (!state || !code || params.has("error"))
           throw new Error(
             "Authorization was cancelled or incomplete. Connect again from OpenShip.",
           );
         const { data } = await credentialsApi.completeAuthorization({ state, code });
+        credentialId = data.id;
         const provider = gitProviderDefinition(data.provider);
         if (provider) setGitSettings(gitProviderSettingsHref(provider.id));
         setStatus("Connected. You can return to OpenShip.");
@@ -50,7 +52,7 @@ export default function ConnectionCallback() {
         setStatus(error);
       }
       setDone(true);
-      const message = { type: connectionResultType, state, error };
+      const message = { type: connectionResultType, state, credentialId, error };
       if (window.opener) window.opener.postMessage(message, window.location.origin);
       else if (state) {
         const channel = openConnectionResultChannel();

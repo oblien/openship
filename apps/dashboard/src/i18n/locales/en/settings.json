@@ -140,7 +140,7 @@
       "notifications": "Notifications",
       "email": "Email",
       "systemSender": "System sender",
-      "credentials": "Connections",
+      "credentials": "Integrations",
       "cloud": "Cloud",
       "infrastructure": "Infrastructure",
       "instance": "Instance"
@@ -195,7 +195,6 @@
     "connectPrompt": "Connect your GitHub account to deploy repositories",
     "checkingConnection": "Checking connection…",
     "addAccount": "Add account",
-    "installApp": "Install GitHub App",
     "manageOnGithub": "Manage on GitHub",
     "disconnect": "Disconnect",
     "disconnectTitle": "Disconnect {label}",
@@ -590,6 +589,7 @@
         "stopped": "Stopped",
         "pauseTitle": "Pause everything",
         "pauseBody": "Stop every project but keep the workspace — resume anytime.",
+        "pauseManagedUnavailable": "A project in this workspace cannot be paused in its current state.",
         "pauseButton": "Stop all projects",
         "deleteTitle": "Delete workspace",
         "deleteBody": "Tears down all {count} projects (containers and routes) and removes the workspace. Volume data is left recoverable. Can't be undone.",
@@ -876,13 +876,20 @@
       "enabled": "Enabled",
       "disabled": "Disabled",
       "edit": "Edit",
-      "updated": "Channel updated"
+      "updated": "Channel updated",
+      "connectX": "Connect X",
+      "reconnectX": "Reconnect X",
+      "xConnected": "X account connected. Send a test to verify delivery.",
+      "xCancelled": "X connection cancelled",
+      "xExpired": "The X connection expired. Try again.",
+      "xFailed": "X connection failed. Try again."
     },
     "describe": {
       "slackWebhook": "Slack webhook",
       "discordWebhook": "Discord webhook",
       "msteamsWebhook": "Microsoft Teams webhook",
-      "inApp": "Dashboard bell icon"
+      "inApp": "Dashboard bell icon",
+      "xNotConnected": "X account not connected"
     },
     "kinds": {
       "email": "Email",
@@ -891,7 +898,8 @@
       "discord": "Discord",
       "msteams": "Microsoft Teams",
       "telegram": "Telegram",
-      "in_app": "In-app"
+      "in_app": "In-app",
+      "x": "X"
     },
     "form": {
       "labelPlaceholder": "Label (e.g. On-call email)",
@@ -902,6 +910,7 @@
       "msteamsPlaceholder": "https://prod-00.westus.logic.azure.com/workflows/...",
       "telegramTokenPlaceholder": "Bot token from @BotFather",
       "telegramChatPlaceholder": "Chat ID (e.g. -1001234567890)",
+      "telegramTopicPlaceholder": "Optional: forum topic ID (e.g. 42)",
       "telegramHint": "Create a bot with @BotFather, then message the bot (or add it to your group) so it's allowed to reply.",
       "adding": "Adding…",
       "addChannel": "Add channel",
@@ -915,12 +924,14 @@
         "address": "Email address",
         "url": "Webhook URL",
         "botToken": "Bot token",
-        "chatId": "Chat ID"
+        "chatId": "Chat ID",
+        "topicId": "Topic ID"
       },
       "saving": "Saving…",
       "editHint": "Leave credential fields blank to keep stored secrets. Destination changes require a new test to verify delivery.",
       "signingSecret": "Signing secret",
-      "secretHint": "Copy this secret now to verify webhook signatures. It is shown only once."
+      "secretHint": "Copy this secret now to verify webhook signatures. It is shown only once.",
+      "xHint": "Posts on X are public. Save the channel, then connect your X account. Only headlines, project names and links are posted, never error details or logs."
     },
     "subscriptions": {
       "title": "What to be notified about",
@@ -1685,7 +1696,7 @@
       "connectionName": "Connection name (optional)"
     },
     "verifyNote": "OpenShip checks the connection with the provider before saving it.",
-    "confirmDelete": "Delete \"{name}\"? Anything relying on it stops working.",
+    "confirmDelete": "OpenShip will remove the saved credentials from this workspace. Resources at the provider will stay in place.",
     "toast": {
       "loadFailed": "Could not load connections",
       "created": "Connection added",
@@ -1697,7 +1708,25 @@
       "verifyFailed": "The provider rejected this credential"
     },
     "providers": {
+      "gitea": {
+        "summary": "Deploy repositories from a Gitea instance.",
+        "createToken": "Create token on Gitea",
+        "selector": {
+          "label": "Gitea URL",
+          "help": "Use the public HTTPS address without a port or repository path."
+        },
+        "fields": {
+          "apiToken": {
+            "label": "Access token",
+            "help": "Use read:user and read:repository. Push deployments also require write:repository and repository administrator access."
+          }
+        }
+      },
       "gitlab": {
+        "selector": {
+          "label": "GitLab URL",
+          "help": "Leave blank for GitLab.com."
+        },
         "fields": {
           "apiToken": {
             "label": "Access token",
@@ -1724,11 +1753,21 @@
       },
       "cloudflare": {
         "label": "Cloudflare",
-        "summary": "Let OpenShip write the DNS records a custom domain needs, instead of printing them to paste.",
+        "summary": "Manage DNS and publish Workers from one Cloudflare connection.",
         "fields": {
           "apiToken": {
             "label": "API token",
-            "help": "A token with Zone:Read and DNS:Edit on the zones you want OpenShip to manage. Create it under My Profile → API Tokens."
+            "help": "Use a token with Zone Read and DNS Edit for your domains, or Workers Scripts Write for the Workers account."
+          },
+          "manageDns": {
+            "label": "Manage DNS records"
+          },
+          "manageWorkers": {
+            "label": "Deploy Workers"
+          },
+          "accountId": {
+            "label": "Workers account ID",
+            "help": "The Cloudflare account where OpenShip publishes Workers."
           }
         }
       },
@@ -1741,8 +1780,33 @@
             "help": "A custom-scoped token with domain read, create, update and delete. Create it under API → Tokens."
           }
         }
+      },
+      "azure-compute": {
+        "fields": {
+          "administratorAccess": {
+            "label": "Azure subscription Owner",
+            "help": "Grant the application Owner on the selected subscription, including permission to manage access. Turn off for Contributor on the selected resource group."
+          }
+        }
+      },
+      "gcp-compute": {
+        "fields": {
+          "administratorAccess": {
+            "label": "Google Cloud project Owner",
+            "help": "Grant the service account Owner on the selected project, including permission to manage access. Turn off for Compute Admin."
+          }
+        }
       }
-    }
+    },
+    "cloudSection": "Cloud",
+    "otherConnections": "Other connections",
+    "notConnected": "Not connected",
+    "addAccount": "Add account",
+    "connectionName": "Connection name",
+    "connectionType": "Connection type",
+    "integrationUnavailable": "This integration is unavailable in this workspace.",
+    "cloudAccounts": "Cloud accounts",
+    "disconnectTitle": "Disconnect “{name}”?"
   },
   "accountSecurity": {
     "title": "Two-factor authentication",

@@ -33,14 +33,18 @@ function displaySenderRecord(record: SendingDomainStatus["records"][number]) {
   return record.type === "MX" ? { ...record, ...senderMxValue(record.value) } : record;
 }
 
+export function senderDnsComplete(sender: SendingDomainStatus) {
+  return sender.state === "ready" && sender.records.every(record => record.status === "verified");
+}
+
 export function awaitingSenderActivation(sender: SendingDomainStatus) {
   return sender.state === "verifying" && sender.records.length > 0 && sender.records.every(record => record.status === "verified");
 }
 
-export function SenderDomainVerification({ sender, disabled = false, onVerified, limit, children, title, dnsHref, view = "sending" }: {
+export function SenderDomainVerification({ sender, disabled = false, onVerified, limit, children, picker, dnsHref, view = "sending" }: {
   sender: SendingDomainStatus;
   view?: "sending" | "dns";
-  title?: string;
+  picker?: ReactNode;
   dnsHref?: string;
   disabled?: boolean;
   onVerified(sender: SendingDomainStatus): void;
@@ -87,12 +91,15 @@ export function SenderDomainVerification({ sender, disabled = false, onVerified,
     <section className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="min-w-0">
-          {!dns && <p className="mb-1 text-xs text-muted-foreground">{t.emails.cloudClient.senderDomain}</p>}
+          {!dns && <div className="mb-1 flex items-center gap-2 text-xs text-muted-foreground">
+            {t.emails.cloudClient.senderDomain}
+            {picker && <StatusPill tone={stateTone[sender.state]}>{stateLabel}</StatusPill>}
+          </div>}
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            <h2 className="min-w-0 break-words text-lg font-medium">{dns ? title ?? t.emailsAdmin.dns.heading : !dnsHref && sender.state === "pending_dns"
+            {picker ?? <h2 className="min-w-0 break-words text-lg font-medium">{dns ? t.emailsAdmin.dns.heading : !dnsHref && sender.state === "pending_dns"
               ? interpolate(t.emailsAdmin.domains.pendingTitle, { domain: sender.domain })
-              : <bdi>{sender.domain}</bdi>}</h2>
-            <StatusPill tone={stateTone[sender.state]}>{stateLabel}</StatusPill>
+              : <bdi>{sender.domain}</bdi>}</h2>}
+            {!picker && <StatusPill tone={stateTone[sender.state]}>{stateLabel}</StatusPill>}
           </div>
         </div>
         {dns ? verifyAction : limit}
@@ -138,12 +145,12 @@ export function senderRecordRows(sender: SendingDomainStatus, labels: Record<key
   }));
 }
 
-export function senderDnsProvider(sender: SendingDomainStatus, sendingApi: typeof managedMailApi) {
+export function senderDnsProvider(sender: SendingDomainStatus, sendingApi: Pick<typeof managedMailApi, "senderDnsPlan" | "senderDnsApply">) {
   return {
     reloadKey: sender.id,
     refreshKey: Date.parse(sender.checkedAt) || 0,
-    plan: () => sendingApi.senderDnsPlan(sender.id).then(r => r.data),
-    apply: () => sendingApi.senderDnsApply(sender.id).then(r => r.data),
+    plan: (credentialId: string) => sendingApi.senderDnsPlan(sender.id, credentialId).then(r => r.data),
+    apply: (planId: string) => sendingApi.senderDnsApply(sender.id, planId).then(r => r.data),
   };
 }
 
@@ -155,10 +162,11 @@ function SenderDnsSetup({ sender, view }: { sender: SendingDomainStatus; view: "
   </p>;
 
   const records = senderRecordRows(sender, t.emails.cloudClient.verification.records);
-  const manual = view === "dns"
-    ? <DnsRecordsPanel records={records} domain={sender.domain} />
+  const complete = senderDnsComplete(sender);
+  const manual = view === "dns" || complete
+    ? <DnsRecordsPanel complete={complete} records={records} domain={sender.domain} />
     : <DnsRecordsView records={records} columns={1} />;
-  return sender.state === "disabled" ? manual : (
-    <DnsSetup layout="manual-first" hostname={sender.domain} {...senderDnsProvider(sender, sendingApi)}>{manual}</DnsSetup>
+  return complete || sender.state === "disabled" ? manual : (
+    <DnsSetup layout="methods" compact hostname={sender.domain} {...senderDnsProvider(sender, sendingApi)}>{manual}</DnsSetup>
   );
 }

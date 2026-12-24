@@ -3,6 +3,7 @@ import { isDeepStrictEqual } from "node:util";
 import {
   AppError,
   normalizeProjectEdgePages,
+  projectDomainCapabilities,
   resolveProjectEdgePages,
   safeErrorMessage,
   type ProjectEdgePages,
@@ -24,6 +25,8 @@ import { domainExecution } from "../domains/domain-execution";
 async function owned(ctx: ExecutionContext, id: string) {
   const project = await repos.project.findById(id);
   assertResourceInOrg(project, "Project", ctx.organizationId, id);
+  if (!projectDomainCapabilities(project).selfHostedEdge)
+    throw new AppError("Custom edge pages require a self-hosted edge.", 400, "EDGE_PAGES_UNSUPPORTED");
   if (project.deletionInProgress)
     throw new AppError("Project cleanup is pending.", 409, "PROJECT_DELETION_PENDING");
   await assertProjectRoutingCapabilities(project, {

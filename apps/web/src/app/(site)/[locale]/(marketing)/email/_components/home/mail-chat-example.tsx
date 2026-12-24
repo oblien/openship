@@ -1,65 +1,113 @@
-"use client";
+import Image from "next/image";
+import { PreviewTabs } from "@/components/marketing/preview-tabs";
+import { useCopy } from "@/i18n/use-copy";
 
-import { useState } from 'react';
-import { useCopy } from '@/i18n/use-copy';
-import { Check, Clock, CurvedArrow, Expand, GroupPeople, NotesList, PanelLeftOpen, PencilCompose, Search, Sparkles } from '../icons';
+const participants = ["Alex", "Ali", "Sarah"];
 
 const examples = [
-  { label: 'Find a message', Icon: Search, prompt: 'Find the thread about our design review.', result: 'Found six messages from Alex, Ali and Sarah about the design review.' },
-  { label: 'Summarize a thread', Icon: NotesList, prompt: 'What did we agree on in the design review?', result: 'The team liked the new categories and suggested moving the quick actions.' },
-  { label: 'Draft a reply', Icon: PencilCompose, prompt: 'Draft a reply asking for a link to the preview.', result: 'Thanks for the walkthrough. Could you send the preview link so I can try the new search?' },
-  { label: 'Prepare a follow-up', Icon: Clock, prompt: 'Prepare a follow-up for tomorrow morning.', result: 'I’ve prepared a reply asking if the preview is ready. Review it in Scheduled to approve the send.' },
-] as const;
-
-const pinned = [
-  { sender: 'Maya', subject: 'New design review' },
-  { sender: 'Alex, Ali, Sarah', subject: 'Re: Design review feedback' },
-  { sender: 'Sam', subject: 'Anything mentioning the design review' },
+  {
+    value: "summary",
+    label: "Summarize a thread",
+    icon: "list",
+    prompt: "What did we agree on in the design review?",
+    result:
+      "Keep the new categories and move quick actions to the toolbar. Ali will share the updated preview by Friday.",
+  },
+  {
+    value: "search",
+    label: "Find a message",
+    icon: "search",
+    prompt: "Find the thread about our design review.",
+    result:
+      "I found six messages in “Design review feedback”. Sarah’s last reply confirms the new toolbar layout.",
+  },
+  {
+    value: "draft",
+    label: "Draft a reply",
+    icon: "edit",
+    prompt: "Draft a reply asking for a link to the preview.",
+    result:
+      "Hi Ali, could you share the preview link when it’s ready? I’d like to try the new toolbar on mobile.",
+  },
+  {
+    value: "follow-up",
+    label: "Prepare a follow-up",
+    icon: "clock",
+    prompt: "Prepare a follow-up for tomorrow morning.",
+    result:
+      "Hi Ali, are we still on track for Friday? Let me know if you need a hand testing the toolbar.",
+  },
 ] as const;
 
 export function MailChatExample() {
   const copy = useCopy();
-  const [selected, setSelected] = useState(2);
-  const current = examples[selected];
   return (
-    <div className="mail-assistant-demo">
-      <div className="grid min-w-0 grid-cols-2 gap-2 text-start md:grid-cols-1" role="group" aria-labelledby="mail-assistant-title">
-        {examples.map(({ label, Icon }, index) => (
-          <button key={label} type="button" aria-pressed={selected === index} aria-controls="mail-chat-result" onClick={() => setSelected(index)}
-            className="mail-example-choice">
-            <Icon className="size-5 shrink-0 fill-current" />
-            <span className="grow">{copy(label)}</span>
-            {selected === index && <Check className="hidden size-4 shrink-0 fill-current md:block" />}
-          </button>
-        ))}
+    <section
+      id="mail-assistant"
+      aria-labelledby="mail-assistant-title"
+      className="mail-wide-section mail-split"
+    >
+      <div className="mail-split-copy">
+        <h2 id="mail-assistant-title" className="mail-heading mail-delivery-title">
+          {copy("Ask your inbox.")}
+          <span>{copy("Get the short version.")}</span>
+        </h2>
+        <p>
+          {copy(
+            "Connect your AI provider to a dedicated or self-hosted mail server. Find a message, catch up on a thread or draft your next reply.",
+          )}
+        </p>
+        <PreviewTabs
+          name="mail-assistant-example"
+          legend={copy("Try a question about the design review.")}
+          options={examples.map(({ value, label, icon }) => ({
+            value,
+            label: copy(label),
+            icon,
+            controls: `mail-example-${value}`,
+          }))}
+        />
       </div>
-      <div className="relative isolate flex min-w-0 justify-center pb-16 sm:pb-20">
-        <div aria-hidden="true" className="absolute inset-x-0 bottom-0 -z-10 overflow-hidden rounded-xl bg-zinc-900 px-3 py-4 text-start text-[#999] sm:px-5">
-          <p className="mb-3 text-sm">{copy("Pinned")} <span>[3]</span></p>
-          {pinned.map(({ sender, subject }) => (
-            <div key={sender} className="flex items-center gap-3 p-2">
-              <span className="grid size-8 shrink-0 place-items-center rounded-full bg-[#313131]"><GroupPeople className="size-4 fill-[#aaa]" /></span>
-              <div className="text-sm"><p className="text-[#ddd]">{sender}</p><p>{copy(subject)}</p></div>
+      <div className="mail-conversation">
+        <div className="mail-thread">
+          <div className="mail-avatars" dir="ltr">
+            {participants.map((name) => (
+              <Image
+                key={name}
+                src={`/mail-preview/${name.toLowerCase()}.webp`}
+                alt=""
+                width={46}
+                height={46}
+                unoptimized
+              />
+            ))}
+          </div>
+          <div>
+            <h3>{copy("Re: Design review feedback")}</h3>
+            <p dir="ltr">{participants.join(", ")}</p>
+          </div>
+        </div>
+        <div aria-live="polite" aria-atomic="true">
+          {examples.map(({ value, prompt, result }) => (
+            <div className="mail-exchange" key={value} id={`mail-example-${value}`}>
+              <p>{copy(prompt)}</p>
+              <div className="mail-answer">
+                <strong>
+                  <Image
+                    src="/provider-logos/openai.png"
+                    alt=""
+                    width={24}
+                    height={24}
+                    unoptimized
+                  />
+                  OpenAI
+                </strong>
+                <p>{copy(result)}</p>
+              </div>
             </div>
           ))}
         </div>
-        <div className="flex min-h-80 w-[min(90%,420px)] flex-col overflow-hidden rounded-xl bg-[#252525] text-start shadow-xl">
-          <div className="flex items-center gap-2 border-b border-white/10 px-4 py-3 text-sm">
-            <Sparkles className="size-4 fill-[#d8c8fc]" />{copy("Ask your inbox.")}
-            <div aria-hidden="true" className="ms-auto flex items-center gap-3"><PanelLeftOpen className="size-3 fill-[#999]" /><Expand className="size-3 fill-[#999]" /></div>
-          </div>
-          <div id="mail-chat-result" aria-live="polite" aria-atomic="true" className="flex flex-1 flex-col justify-center gap-5 p-4 text-sm leading-relaxed sm:p-6">
-            <p className="ms-8 self-end rounded-xl bg-[#3a3541] px-4 py-2.5 text-[#f2edf8]">{copy(current.prompt)}</p>
-            <div className="flex items-start gap-3">
-              <Sparkles className="mt-1 size-4 shrink-0 fill-[#d8c8fc]" />
-              <p>{copy(current.result)}</p>
-            </div>
-          </div>
-          <div aria-hidden="true" className="m-4 mt-0 flex items-center gap-2 rounded-lg bg-[#151515] px-3 py-2 text-sm text-[#aaa]">
-            <span className="h-3 w-px bg-white" />{copy("Ask your inbox.")}<CurvedArrow className="ms-auto size-4 fill-[#999]" />
-          </div>
-        </div>
       </div>
-    </div>
+    </section>
   );
 }

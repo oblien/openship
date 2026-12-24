@@ -1,0 +1,22 @@
+---
+title: "Ubuntu-Sicherheitspatches in OpenShip prüfen"
+description: "Prüfe Paketänderungen vor der Wartung und den laufenden Kernel nach dem Neustart."
+date: "2026-12-17"
+category: "Security"
+imageAlt: "Ubuntu-Server mit getrennten Schritten für Paketupdate und Neustart"
+author: "OpenShip Team"
+---
+
+Auch wenn der Shop erreichbar ist, kann ein Paket auf dem Host betroffen sein. Öffne den Server aus dem Hinweis.
+
+## Paketplan lesen
+
+Unter **Monitoring → Sicherheit** gelangst du zu den Serverläufen. Eine erneute Prüfung aktualisiert den Befund. Die Patch-Vorschau zeigt die genauen APT-Versionen inklusive Abhängigkeiten. Unterstützte selbst verwaltete Ubuntu-Hosts benötigen Python 3, `python3-apt` und passende Rechte.
+
+Prüfe das Backup und plane ein Wartungsfenster. Die Freigabe gilt zehn Minuten für diesen Benutzer, die Serververbindung, den Hinweis und den genauen Plan. Änderungen erfordern eine neue Prüfung.
+
+## Den aktiven Kernel prüfen
+
+Der bisherige Kernel kann nach der Installation weiterlaufen. Gib den Neustart separat frei. Prüfe anschließend die laufende Kernelversion und schicke eine echte Anfrage an deine Anwendung.
+
+[Serverwartung](https://github.com/oblien/openship/blob/main/docs/security-advisories.md#customer-operated-server-maintenance) · [Automatische Ubuntu-Updates](https://documentation.ubuntu.com/server/how-to/software/automatic-updates/)

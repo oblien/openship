@@ -1,0 +1,26 @@
+---
+title: "Quantos workers esvaziam uma fila em crescimento?"
+description: "Calcule a capacidade necessária para cumprir um prazo."
+date: "2026-12-16"
+category: "Cloud"
+imageAlt: "Três réplicas conectadas a bancos de dados compartilhados"
+author: "OpenShip Team"
+---
+
+Há 18 mil tarefas pendentes. Chegam dez por segundo e cada worker conclui quatro.
+
+## Faça o teste
+
+Para terminar em uma hora, processe cinco tarefas extras por segundo. Quatro workers bastam com vazão constante.
+
+```text
+3 × 4 − 10 = 2/s    18,000 ÷ 2 = 150 min
+4 × 4 − 10 = 6/s    18,000 ÷ 6 =  50 min
+5 × 4 − 10 = 10/s   18,000 ÷ 10 = 30 min
+```
+
+## O que verificar
+
+Em dez minutos devem restar 14.400 tarefas. Se a fila crescer, confira as novas tentativas e os limites do banco.
+
+[Guia da OpenShip](/docs/guides/mcp-clusters-and-scaling)

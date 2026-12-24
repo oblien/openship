@@ -22,8 +22,8 @@ openship mail domain [options] [command]
 | [`get <server> <domain>`](/docs/cli/reference/mail/domain#openship-mail-domain-get) | Read a mail domain |
 | [`dependents <server> <domain>`](/docs/cli/reference/mail/domain#openship-mail-domain-dependents) | Count affected mailboxes and aliases before deletion |
 | [`dns <server> <domain>`](/docs/cli/reference/mail/domain#openship-mail-domain-dns) | Read required records and their acknowledgment |
-| [`dns-plan <server> <domain>`](/docs/cli/reference/mail/domain#openship-mail-domain-dns-plan) | Preview DNS changes without writing records |
-| [`dns-apply [options] <server> <domain>`](/docs/cli/reference/mail/domain#openship-mail-domain-dns-apply) | Apply the domain's DNS records using its connected provider |
+| [`dns-plan [options] <server> <domain>`](/docs/cli/reference/mail/domain#openship-mail-domain-dns-plan) | Preview mail DNS changes and return a plan ID |
+| [`dns-apply [options] <server> <domain>`](/docs/cli/reference/mail/domain#openship-mail-domain-dns-apply) | Apply reviewed mail DNS changes |
 | [`dns-ack [options] <server> <domain>`](/docs/cli/reference/mail/domain#openship-mail-domain-dns-ack) | Confirm that you have published the required records |
 | [`pending-dns <server>`](/docs/cli/reference/mail/domain#openship-mail-domain-pending-dns) | List domains still needing DNS configuration |
 | [`remove [options] <server> <domain>`](/docs/cli/reference/mail/domain#openship-mail-domain-remove) | Delete a domain; --cascade also deletes dependent accounts |
@@ -75,7 +75,7 @@ openship mail domain dns-ack [options] <server> <domain>
 
 ## openship mail domain dns-apply
 
-Apply the domain's DNS records using its connected provider
+Apply reviewed mail DNS changes
 
 ```text
 openship mail domain dns-apply [options] <server> <domain>
@@ -83,15 +83,20 @@ openship mail domain dns-apply [options] <server> <domain>
 
 | Option | Meaning |
 | --- | --- |
+| `--plan <id>` | Plan ID from dns-plan |
 | `-y, --yes` | Confirm DNS operation |
 
 ## openship mail domain dns-plan
 
-Preview DNS changes without writing records
+Preview mail DNS changes and return a plan ID
 
 ```text
 openship mail domain dns-plan [options] <server> <domain>
 ```
+
+| Option | Meaning |
+| --- | --- |
+| `--credential <id>` | DNS connection to use |
 
 ## openship mail domain get
 

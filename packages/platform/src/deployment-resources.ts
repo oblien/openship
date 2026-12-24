@@ -22,13 +22,13 @@ export interface DeploymentResourceDependencies {
   reconcile(id: string): void;
   restorePlan(id: string, organizationId: string): Promise<DeploymentRestorePlan>;
   assertRepositoryAccess(ctx: ExecutionContext, id: string, organizationId: string): Promise<void>;
-  rollback(id: string, organizationId: string): Promise<StoredDeployment>;
+  rollback(ctx: ExecutionContext, id: string): Promise<StoredDeployment>;
   cancel(id: string): Promise<CancellationResult>;
   respond(id: string, action: string): Promise<boolean>;
   redeploy(ctx: ExecutionContext, id: string, input: { useExistingCommit?: boolean }): Promise<CreateDeploymentResult>;
   pin(id: string, organizationId: string, pinned: boolean): Promise<StoredDeployment>;
   keep(id: string, organizationId: string): Promise<{ success: boolean; deployment: StoredDeployment }>;
-  reject(id: string, organizationId: string): Promise<{ success: boolean; restoredDeploymentId: string | null }>;
+  reject(ctx: ExecutionContext, id: string): Promise<{ success: boolean; restoredDeploymentId: string | null }>;
   remove(id: string, organizationId: string): Promise<void>;
   restart(id: string, organizationId: string): Promise<StoredDeployment>;
   skipPortCheck(id: string, organizationId: string, target: string | number): Promise<{ success: boolean }>;
@@ -90,7 +90,7 @@ export function createDeploymentResourceOperations(deps: DeploymentDependencies)
       const { context } = await authorize(ctx, id, "admin");
       const preview = await resources().restorePlan(id, context.organizationId);
       if (preview.needsRepository) await resources().assertRepositoryAccess(context, id, context.organizationId);
-      return complete(context, id, deps.present(await resources().rollback(id, context.organizationId)), "write");
+      return complete(context, id, deps.present(await resources().rollback(context, id)), "write");
     },
     async cancel(ctx: ExecutionContext, id: string) {
       const { context } = await authorize(ctx, id, "admin");
@@ -119,7 +119,7 @@ export function createDeploymentResourceOperations(deps: DeploymentDependencies)
     },
     async reject(ctx: ExecutionContext, id: string) {
       const { context } = await authorize(ctx, id, "write");
-      return complete(context, id, await resources().reject(id, context.organizationId), "write");
+      return complete(context, id, await resources().reject(context, id), "write");
     },
     async remove(ctx: ExecutionContext, id: string) {
       const { context } = await authorize(ctx, id, "admin");

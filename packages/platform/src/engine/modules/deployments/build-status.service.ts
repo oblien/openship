@@ -1,11 +1,12 @@
+import { managedReleaseUrls } from "../../lib/managed-release-urls";
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { repos } from "@repo/db";
 import type { LogEntry } from "@repo/adapters";
-import type { DeploymentVerification } from "@repo/core";
+import { isHostedTarget, type DeploymentVerification } from "@repo/core";
 import * as sessionManager from "./session-manager";
 import { loadDeployment, type DeploymentConfigSnapshot } from "./build.service";
 import { snapshotToClass } from "./deployment-class";
-import { STEP_INDEX, STEP_PROGRESS, progressForStep } from "./build-steps";
+import { STEP_INDEX, STEP_PROGRESS, progressForStep, recordPhaseTiming } from "./build-steps";
 import { isMultiServiceProject } from "./compose/index";
 import { serviceKind } from "../../lib/deployable-service";
 import { getCloudBuildQueueStatus } from "./cloud-build-queue-status";
@@ -14,6 +15,7 @@ import { maskServicesEnv } from "../../lib/secret-env";
 import { resolveProjectRouteState } from "../domains/project-route.service";
 import { hasRetryableBuild } from "./deployment-artifacts";
 import { retainedArtifacts } from "./retained-artifacts";
+import { sanitizeLogText } from "./build-log-sanitize";
 
 function terminalBuildStatus(status: string): "ready" | "failed" | "cancelled" | undefined {
   switch (status) {
@@ -66,6 +68,16 @@ export async function getBuildSessionStatus(deploymentId: string) {
   const terminalEntries = logEntries
     .map((entry, index) => ({ entry, eventId: entry.seq ?? index }))
     .filter(({ entry }) => !(entry.step && entry.stepStatus));
+  const snapshot = dep.meta as DeploymentConfigSnapshot | null;
+  // Older AWS sessions recorded the failure on the deployment but omitted the terminal line.
+  if ((snapshot?.awsRelease || snapshot?.cloudflareRelease) && terminalStatus === "failed" && dep.errorMessage &&
+      !terminalEntries.some(({ entry }) => entry.level === "error")) {
+    terminalEntries.push({
+      entry: { level: "error", message: sanitizeLogText("Error: " + dep.errorMessage),
+        timestamp: (buildSessionRow?.finishedAt ?? dep.createdAt).toISOString() },
+      eventId: (logEntries.at(-1)?.seq ?? logEntries.length - 1) + 1,
+    });
+  }
   const logsText = terminalEntries.map(({ entry }) => entry.message).join("\n");
   const structuredLogs = terminalEntries.map(({ entry, eventId }) => ({
     text: entry.message,
@@ -85,7 +97,6 @@ export async function getBuildSessionStatus(deploymentId: string) {
   );
 
   // Route state is always resolved live from route rows.
-  const snapshot = dep.meta as DeploymentConfigSnapshot | null;
   const routeState = await resolveProjectRouteState(project);
 
   // Resolve the target server's display name (when this deployed to a server),
@@ -136,23 +147,10 @@ export async function getBuildSessionStatus(deploymentId: string) {
     progress = STEP_PROGRESS.verify;
   }
 
-  // Per-phase durations for the build-phases panel. The raw log entries (before
-  // the terminal filter) carry each step's running→completed events with
-  // timestamps; pair them per step. Keyed by step name (prepare/clone/…).
   const phaseDurations: Record<string, number> = {};
-  {
-    const phaseStart: Record<string, number> = {};
-    for (const entry of logEntries) {
-      if (!entry.step || !entry.stepStatus) continue;
-      const t = new Date(entry.timestamp).getTime();
-      if (!Number.isFinite(t)) continue;
-      if (entry.stepStatus === "running") {
-        phaseStart[entry.step] = t;
-      } else if (entry.stepStatus === "completed" && phaseStart[entry.step] != null) {
-        phaseDurations[entry.step] = Math.max(0, t - phaseStart[entry.step]);
-      }
-    }
-  }
+  const starts: Record<string, number> = {};
+  if (isActive && memSession?.phaseDurations) Object.assign(phaseDurations, memSession.phaseDurations);
+  else for (const entry of logEntries) recordPhaseTiming(starts, phaseDurations, entry);
 
   const [deploymentServices, projectServices] = await Promise.all([
     repos.service.listByDeployment(deploymentId).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/deployments/build-status.service"); return []; }),
@@ -238,6 +236,8 @@ export async function getBuildSessionStatus(deploymentId: string) {
       // immutable deployment snapshot so a loaded historical deploy is accurate.
       buildStrategy: snapshot?.buildStrategy,
       deployTarget: snapshot?.deployTarget,
+      ...(snapshot?.cloudflareRelease && { cloudflareRelease: snapshot.cloudflareRelease }),
+      ...(snapshot?.awsRelease && { awsRelease: snapshot.awsRelease }),
       runtimeMode: snapshot?.runtimeMode,
       serverId: snapshot?.serverId,
       serverName: targetServer?.name ?? targetServer?.sshHost ?? null,
@@ -266,10 +266,14 @@ export async function getBuildSessionStatus(deploymentId: string) {
     progress,
     currentStep,
     ...(verification ? { verification } : {}),
+    ...(isHostedTarget(snapshot?.deployTarget) && effectiveStatus === "ready" ? { publishedUrl: managedReleaseUrls(dep)?.primaryUrl } : {}),
     phaseDurations,
+    deploymentStartedAt: (dep.createdAt ?? buildSessionRow?.createdAt)?.toISOString() ?? null,
+    deploymentFinishedAt: terminalStatus ? buildSessionRow?.finishedAt?.toISOString() ?? null : null,
     screenshots: [],
-    buildDurationMs: buildSessionRow?.durationMs ?? (terminalStatus ? dep.buildDurationMs : null) ?? null,
-    buildStartedAt: buildSessionRow?.startedAt?.toISOString() ?? null,
+    buildDurationMs: dep.buildDurationMs ?? buildSessionRow?.durationMs ?? null,
+    buildStartedAt: snapshot && ("buildPhaseStartedAt" in snapshot || snapshot.awsRelease || snapshot.cloudflareRelease)
+      ? snapshot.buildPhaseStartedAt ?? null : buildSessionRow?.startedAt?.toISOString() ?? null,
     // The terminal prose. See `terminalMessages` for why a CANCELLED row's reason
     // is surfaced now, and why the warning keeps its narrower gate. (The warning
     // covers any settled-but-not-failed state — ready / partial_failure /
@@ -278,7 +282,11 @@ export async function getBuildSessionStatus(deploymentId: string) {
       effectiveStatus,
       rowStatus: dep.status,
       errorMessage: dep.errorMessage,
-      warning: snapshot?.composeDeployment?.warningMessage || snapshot?.deployWarning,
+      warning: [
+        snapshot?.composeDeployment?.warningMessage || snapshot?.deployWarning,
+        snapshot?.routingDnsWarning || (snapshot?.routingDnsPlan && dep.status === "ready" && !completionPending
+          ? "DNS setup could not be confirmed. Review the records in Domains & Routes." : undefined),
+      ].filter(Boolean).join(" ") || undefined,
     }),
     // Real persisted status (dep.status carries partial_failure; `status` above
     // stays SSE-facing "ready" so the build page still renders as finished) plus

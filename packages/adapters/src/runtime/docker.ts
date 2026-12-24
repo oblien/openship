@@ -31,7 +31,7 @@
 /// <reference path="./tar-fs.d.ts" />
 import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
 import { currentManagedCommandTracking } from "./cloud/command-tracking";
-import { gracefulStopBeforeRemoval, removeDockerContainer } from "./docker-container-removal";
+import { containerStopGraceSeconds, gracefulStopBeforeRemoval, removeDockerContainer } from "./docker-container-removal";
 export { gracefulStopBeforeRemoval } from "./docker-container-removal";
 import Dockerode from "dockerode";
 import { buildSecretValues } from "./build-log-redactor";
@@ -2281,7 +2281,7 @@ OPENSHIP_BASES_PY`, { timeout: 5_000 });
     // skipped: the credential lives in the host's git config, which curl can't
     // consult, so a private repo would 404 (a public one succeeds via the clone
     // path just as cheaply). Falls through to git clone on ANY failure.
-    if (!useHelper && !config.gitSsh && !config.gitAmbient) {
+    if (!useHelper && !config.gitSsh && !config.gitAmbient && !config.gitTokenIdentity) {
       const ref = config.commitSha || config.branch;
       const tarUrl = githubTarballUrl(config.repoUrl, ref);
       if (tarUrl) {
@@ -2341,6 +2341,7 @@ OPENSHIP_BASES_PY`, { timeout: 5_000 });
     const gitInvocation = assembleGitClone({
       repoUrl: config.repoUrl,
       gitToken: config.gitToken,
+      gitTokenIdentity: config.gitTokenIdentity,
       gitTokenRepositories: config.gitTokenRepositories,
       gitCredentialHelperPath: config.gitCredentialHelperPath,
       ssh: sshMaterial,
@@ -4816,10 +4817,25 @@ OPENSHIP_BASES_PY`, { timeout: 5_000 });
     }
   }
 
-  async stop(containerId: string): Promise<void> {
+  /** Cloud overrides this inspection to check ownership on the same result. */
+  protected async inspectStopTarget(containerId: string) {
     await this.assertContainerAccess(containerId);
-    const container = this.docker.getContainer(containerId);
-    await gracefulStopBeforeRemoval(container);
+    try {
+      return await this.docker.getContainer(containerId).inspect();
+    } catch (error) {
+      if (isDockerNotFoundError(error)) return null;
+      // Operator-owned Docker hosts can still attempt the stop without grace metadata.
+      observeCaughtError(error, "adapters/runtime/docker");
+      return undefined;
+    }
+  }
+
+  async stop(containerId: string): Promise<void> {
+    const inspected = await this.inspectStopTarget(containerId);
+    if (inspected === null) return;
+    // Pin the ID from inspection in case a name is reassigned during handover.
+    const container = this.docker.getContainer(inspected?.Id ?? containerId);
+    await gracefulStopBeforeRemoval(container, undefined, inspected && containerStopGraceSeconds(inspected));
   }
 
   async start(containerId: string): Promise<void> {
@@ -6375,11 +6391,8 @@ OPENSHIP_BASES_PY`, { timeout: 5_000 });
   ): Promise<void> {
     const named = new Set<string>();
     for (const spec of config.volumes) {
-      const body = spec.replace(/:(ro|rw|z|Z|nocopy)$/, "");
-      const parts = body.split(":");
-      if (parts.length < 2) continue; // anonymous / bare container path
-      const source = parts[0];
-      if (isHostPathSource(source)) continue; // bind mount
+      const { source } = parseVolumeMount(spec);
+      if (!source || isHostPathSource(source)) continue;
       named.add(source);
     }
     if (named.size === 0) return;

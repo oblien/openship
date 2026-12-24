@@ -70,7 +70,7 @@ export const analyticsDependencies: AnalyticsDependencies = {
       assertResourceInOrg(project, "Project", ctx.organizationId, id);
       const { enabled } = input;
       await repos.project.update(id, { collectPaths: enabled });
-      const target = await resolveProjectPushTarget(id);
+      const target = project.awsRelease || project.cloudflareRelease ? null : await resolveProjectPushTarget(id);
       if (target) await pushProjectAnalyticsConfig(id, target.serverId).catch((diagnosticFailure) => {
         observeCaughtError(diagnosticFailure, "platform/engine/modules/analytics/analytics.operations");
       });

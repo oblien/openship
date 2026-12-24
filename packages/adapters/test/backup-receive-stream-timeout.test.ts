@@ -32,6 +32,7 @@ vi.mock("../src/runtime/docker-exec-stream", () => ({
   daemonConnectionFrom: () => ({}),
 }));
 
+import { VolumeCopyProducer } from "../src/backup/producers/volume";
 import { DockerRuntime } from "../src/runtime/docker";
 import type { ServiceHandle } from "../src/backup/types";
 import {
@@ -82,6 +83,18 @@ afterEach(() => {
 });
 
 describe("receiveStream no longer depends on wait() answering", () => {
+  it("mounts the recorded physical volume even when its name is another mount's fallback id", async () => {
+    const h = harness({ wait: "hang", inspect: [{ Running: false, Status: "exited", ExitCode: 0 }] });
+    const exec = await h.executor();
+    const service = { ...SERVICE, volumes: ["pgdata:/one", "pgdata-0:/two"] };
+    await drive(VolumeCopyProducer.restore(service, exec, {
+      key: "volume.tar", payloadKind: "volume", sha256: "", sizeBytes: 7,
+      metadata: { volumeId: "pgdata-0", volumeSource: "pgdata-0", volumeType: "volume", compression: "none" },
+      open: async () => Readable.from([Buffer.from("archive")]),
+    }, { clearTarget: true }), 30_000);
+    expect(h.created.at(-1)).toMatchObject({ HostConfig: { Binds: ["pgdata-0:/mnt"] } });
+  });
+
   it("completes from the exit poll when wait() hangs forever", async () => {
     // The #434 shape exactly: the long-poll never returns, but the container has
     // exited and the daemon will say so if asked.

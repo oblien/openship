@@ -9,9 +9,12 @@ describe("installed VPS CLI publication gate", () => {
     expect(gate.needs).toEqual(["images-ready", "build-cli-payload"]);
     expect(gate.strategy.matrix.runner).toEqual(["ubuntu-24.04", "ubuntu-24.04-arm"]);
     expect(gate.strategy.matrix.node).toEqual(["22", "24"]);
+    expect(gate.strategy.matrix.baseline).toEqual(["previous"]);
+    expect(gate.strategy.matrix.include).toContainEqual({ runner: "ubuntu-24.04", node: "22", baseline: "2.0.0" });
     expect(gate.steps.find((step: any) => step.uses?.startsWith("actions/download-artifact"))?.with.name).toBe("openship-cli-release");
     const exercise = gate.steps.find((step: any) => step.run?.includes("verify-vps-cli-update"));
     expect(exercise.env.OPENSHIP_TEST_ISOLATED_VPS).toBe("1");
+    expect(exercise.env.OPENSHIP_E2E_OLD_VERSION).toBe("${{ matrix.baseline }}");
     expect(exercise.run).toContain("OPENSHIP_E2E_CLI_PAYLOAD");
   });
   it("blocks GitHub and ordinary npm publication when the installed update test fails", () => {

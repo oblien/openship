@@ -1,5 +1,6 @@
 "use client";
 
+import { SkeletonList } from "@/components/ui/Skeleton";
 import { Icon as UiIcon } from "@repo/ui/icons";
 
 /**
@@ -185,10 +186,7 @@ export function PortForwardingCard({
       <div className="p-5">
         {/* Tunnel list */}
         {loading ? (
-          <div className="flex items-center gap-2 text-sm text-muted-foreground py-3">
-            <UiIcon name="spinner" className="size-4 animate-spin" />
-            {tr.servers.ports.loading}
-          </div>
+          <SkeletonList label={tr.servers.ports.loading} count={2} />
         ) : tunnels.length === 0 ? (
           <div className="text-sm text-muted-foreground py-3">{tr.servers.ports.noForwards}</div>
         ) : (

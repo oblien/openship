@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 /**
  * `npm i -g openship` is the only install path that runs on the USER's Node — the
- * curl installer resolves Node itself (scripts/install.sh: system >= 22, else it
+ * curl installer resolves Node itself (scripts/install.sh: compatible system Node, else it
  * vendors one). With no floor declared, npm installed onto Node 18 with a warning
  * that named `commander`, exited 0, linked the bin, and then the command died with
  * `SyntaxError: Invalid regular expression flags` out of string-width's `/v` flag.
@@ -109,6 +109,22 @@ describe("the recovery bundle stays loadable on the Node it recovers", () => {
     // An IMPORT of it, not a mention — the comment above the prompt names clack to
     // explain why it isn't used here.
     expect(bootstrap).not.toMatch(/^\s*import[^;]*@clack/m);
+  });
+});
+
+describe("managed CLI runtime", () => {
+  it("keeps the installer and update launchers identical", async () => {
+    const { LAUNCHER_SH, LAUNCHER_CMD } = await import("../../src/lib/cli-activation");
+    const installer = readFileSync(join(CLI_ROOT, "../../scripts/install.sh"), "utf8");
+    expect(installer.split("<<'LAUNCHER_EOF'\n")[1]?.split("LAUNCHER_EOF\n")[0]).toBe(LAUNCHER_SH);
+    const powershell = readFileSync(join(CLI_ROOT, "../../scripts/install.ps1"), "utf8");
+    expect(powershell.split("$LauncherBody = @'\n")[1]?.split("'@\n")[0]).toBe(LAUNCHER_CMD);
+  });
+
+  it("selects a system Node with the KEM API required for hybrid SSH", async () => {
+    const { supportsManagedRuntime } = await import("../../src/lib/node-runtime");
+    const crypto = await import("node:crypto");
+    expect(supportsManagedRuntime(process.execPath)).toBe("encapsulate" in crypto);
   });
 });
 

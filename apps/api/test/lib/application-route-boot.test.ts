@@ -121,6 +121,7 @@ it.each([true, false])(
     expect(paths.has("/api/diagnostics/client-errors")).toBe(cloud);
     expect(paths.has("/api/cloud/telemetry")).toBe(false);
     expect(paths.has("/api/cloud/analytics")).toBe(cloud);
+    expect(paths.has("/api/cloud/resource-access")).toBe(cloud);
     expect(paths.has("/api/migration/migrate")).toBe(true);
     expect(paths.has("/api/actions/oidc/token")).toBe(true);
     expect(paths.has("/api/actions/oidc/jwks")).toBe(true);

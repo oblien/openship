@@ -1,0 +1,41 @@
+---
+title: "How to retry a webhook without processing it twice"
+description: "Reproduce a lost acknowledgement and test a durable inbox with two deliveries of the same event."
+date: "2026-12-16"
+category: "Engineering"
+imageAlt: "PostgreSQL stores a single copy of event evt_17"
+author: "OpenShip Team"
+---
+
+A webhook sender can time out after your application commits the work. A retry is then a second delivery of something you have already accepted. Give each verified event a durable identity, persist it once and acknowledge it promptly after that commit succeeds.
+
+## Rehearse a duplicate delivery
+
+This PostgreSQL example uses a temporary table and two identical deliveries in one batch. It models the database decision after verification. The source account and provider form part of the key so two separate accounts can receive the same event ID independently.
+
+```sql
+CREATE TEMP TABLE inbox (
+  provider text, account text, event_id text,
+  PRIMARY KEY (provider, account, event_id)
+);
+INSERT INTO inbox VALUES
+  ('demo', 'shop-a', 'evt_17'),
+  ('demo', 'shop-a', 'evt_17')
+ON CONFLICT DO NOTHING
+RETURNING account, event_id;
+SELECT count(*) FROM inbox;
+```
+
+## Look at the returned rows
+
+One row returns and the final count is one. In a real handler, store enough verified payload or a durable reference to process the event. If the commit fails, return a failure so the sender can retry when supported. If an exact duplicate is already safely stored, acknowledge it without scheduling a second job.
+
+## Decide what a retry means
+
+Verify signatures using the provider’s instructions before trusting a delivery. Derive the account scope from the verified integration. Avoid logging raw payloads or signing secrets.
+
+A second event ID can still describe the same business action. A receipt worker might reserve a unique operation for an invoice and reuse that operation ID with the mail provider on every attempt. Test the gap between sending the receipt and marking it complete. Keep a replay procedure for failed deliveries. Some providers retry automatically and others require redelivery.
+
+[Follow deliveries through your logs](/docs/guides/logs-monitoring)
+
+Reference · [Stripe webhooks](https://docs.stripe.com/webhooks) · [GitHub webhook deliveries](https://docs.github.com/en/webhooks/using-webhooks/best-practices-for-using-webhooks)

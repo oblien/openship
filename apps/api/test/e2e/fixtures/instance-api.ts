@@ -51,13 +51,14 @@ export async function startApi(input: {
   secret: string;
   authMode?: "none" | "local";
   apiOnly?: boolean;
-  cloudMode?: boolean;
+  cloudMode?: boolean | "hosted";
   environment?: Record<string, string>;
   entry?: string;
   runtime?: "bun" | "node";
   dashboardOrigin?: string;
   publicUrl?: string;
 }): Promise<RunningApi> {
+  const hosted = input.cloudMode === "hosted";
   let output = "";
   await mkdir(input.dbDir, { recursive: true });
   const child = spawn(input.runtime ?? "bun", [input.entry ?? API_ENTRY], {
@@ -74,8 +75,8 @@ export async function startApi(input: {
       // like data loss instead of reopening the explicit directory below.
       VITEST: "",
       NODE_ENV: "production",
-      DEPLOY_MODE: input.authMode === "local" ? "docker" : "desktop",
-      OPENSHIP_TARGET: "local",
+      DEPLOY_MODE: hosted ? "cloud" : input.authMode === "local" ? "docker" : "desktop",
+      OPENSHIP_TARGET: hosted ? "cloud-saas" : "local",
       OPENSHIP_LOCAL_DASHBOARD_URL: input.dashboardOrigin ?? `http://127.0.0.1:${input.port}`,
       OPENSHIP_EXTRA_TRUSTED_ORIGINS: [
         input.dashboardOrigin,
@@ -92,7 +93,7 @@ export async function startApi(input: {
       OPENSHIP_API_ROOT: resolve(REPO_ROOT, "apps/api"),
       OPENSHIP_DATA_DIR: resolve(input.dbDir, "instance-data"),
       OPENSHIP_HOST_CONTROL: "false",
-      CLOUD_MODE: String(input.cloudMode ?? false),
+      CLOUD_MODE: String(!!input.cloudMode),
       DATABASE_URL: "",
       POSTGRES_HOST: "",
       POSTGRES_PASSWORD: "",

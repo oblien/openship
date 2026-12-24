@@ -93,7 +93,8 @@ export function LoginClient() {
       // Hard navigate so root.tsx re-reads the active-id cookie just set
       // by /auth/sign-in and mounts the QueryClient under this mailbox's
       // namespaced IDB slot.
-      window.location.href = '/mail/inbox';
+      const params = new URLSearchParams(window.location.search);
+      window.location.href = params.has('client_id') ? '/settings/agents?' + params : '/mail/inbox';
     } catch (err) {
       setSignInError(err instanceof Error ? err.message : 'Sign in failed. Please try again.');
     } finally {

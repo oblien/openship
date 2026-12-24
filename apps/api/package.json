@@ -1,6 +1,6 @@
 {
   "name": "@repo/api",
-  "version": "1.0.2",
+  "version": "2.1.2",
   "license": "Apache-2.0",
   "private": true,
   "type": "module",
@@ -12,6 +12,7 @@
     "build-release": "bun scripts/build-release.ts",
     "start": "node --env-file-if-exists=.env dist/index.js",
     "cloud:check": "bun scripts/cloud-readiness.ts",
+    "mail:marketing": "node --import tsx scripts/mail-marketing.ts",
     "referral": "node --import tsx scripts/referral.ts",
     "billing:grant": "bun scripts/plan-grant.ts",
     "lint": "tsc --noEmit",
@@ -39,7 +40,7 @@
     "@slack/socket-mode": "3.1.0",
     "better-auth": "1.7.15",
     "bullmq": "^5.70.4",
-    "bytesmap": "0.1.2",
+    "bytesmap": "0.1.3",
     "cron-parser": "^4.9.0",
     "hono": "^4.13.18",
     "ioredis": "^5.10.0",
@@ -49,6 +50,7 @@
     "nodemailer": "^10.5.0",
     "pino": "^10.3.1",
     "stripe": "^20.4.0",
+    "tsx": "^4.21.0",
     "ws": "^8.21.3",
     "yaml": "^2.8.2",
     "zod": "^4.6.7"
@@ -59,7 +61,6 @@
     "@types/node": "^22.13.0",
     "@types/ws": "^8.18.1",
     "tsup": "^8.5.1",
-    "tsx": "^4.21.0",
     "typescript": "^5.9.3",
     "vitest": "^4.1.12"
   }

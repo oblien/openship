@@ -9,7 +9,10 @@ vi.mock("@repo/db", async original => ({
 vi.mock("@repo/platform/engine/lib/cloud/client", () => ({ cloudClient: () => ({ exportSubgraph: h.export }) }));
 vi.mock("@repo/platform/engine/modules/projects/project-teardown", () => ({ teardownProject: h.teardown }));
 
-import { transferProjectToSelfHosted } from "@repo/platform/engine/modules/projects/transfer.service";
+vi.mock("@repo/platform/engine/lib/project-runtime-lock", () => ({
+  withProjectRuntimeLock: (_id: string, run: () => unknown) => run(),
+}));
+import { transferProjectToCloud, transferProjectToSelfHosted } from "@repo/platform/engine/modules/projects/transfer.service";
 
 beforeEach(() => {
   vi.resetAllMocks();
@@ -17,6 +20,14 @@ beforeEach(() => {
   h.export.mockResolvedValue({ ok: true, dump: { tables: { deployment: [{ id: "deployment-a", projectId: "project" }] } } });
 });
 describe("Cloud Docker transfer boundary", () => {
+  it.each(["aws", "cloudflare"])("rejects a %s transfer before exporting an unbound account reference", async (provider) => {
+    h.read.mockResolvedValue([{ id: "project", organizationId: "org", [provider + "Release"]: { credentialId: "cred" } }]);
+    await expect(transferProjectToCloud({ projectId: "project", organizationId: "org" }))
+      .rejects.toMatchObject({ code: "TRANSFER_MANAGED_HOSTING_UNSUPPORTED" });
+    expect(h.remove).not.toHaveBeenCalled();
+    expect(h.teardown).not.toHaveBeenCalled();
+  });
+
   it("refuses a record-only transfer before erasing local ownership or the Cloud disk", async () => {
     await expect(transferProjectToSelfHosted({ projectId: "project", organizationId: "org" })).rejects.toMatchObject({ code: "PROJECT_DATA_TRANSFER_REQUIRED" });
     expect(h.remove).not.toHaveBeenCalled();

@@ -1,0 +1,26 @@
+---
+title: "Como funcionam os avisos de segurança do OpenShip"
+description: "Entenda qual serviço gerou o aviso e verifique se a nova implantação resolveu o problema."
+date: "2026-12-17"
+category: "Security"
+imageAlt: "Aviso assinado associado a um serviço Node.js em execução"
+author: "OpenShip Team"
+---
+
+Dois projetos com a tag `node:22-alpine` podem executar imagens diferentes se as implantações ocorreram com semanas de intervalo.
+
+## Confira as evidências
+
+Em **Monitoramento → Segurança**, revise os aplicativos afetados. O OpenShip verifica a assinatura das regras e compara localmente os identificadores das imagens e as versões observadas. O inventário fica na sua instalação.
+
+Uma versão ou um digest afetado confirma a correspondência. A tag sozinha indica uma possibilidade. Um resultado desconhecido indica falta de dados. Verifique novamente quando o serviço estiver disponível.
+
+## Valide a correção
+
+Por padrão, o aviso não altera a implantação. Revise a correção sugerida para builds compatíveis de Node.js ou Bun. Um Dockerfile próprio ou uma versão fixa pode exigir uma alteração manual.
+
+Em **Configurações → Notificações**, escolha os canais verificados que receberão avisos. Você pode ativar por projeto a atualização automática de serviços compatíveis que usam imagens prontas. É preciso confirmar o digest afetado e verificar se a mesma tag aponta para o novo digest assinado.
+
+Confira a versão ativa após a implantação. Fechar o aviso ou atualizar o OpenShip não muda a imagem do aplicativo. Verifique as dependências separadamente.
+
+[Política de avisos](https://github.com/oblien/openship/blob/main/docs/security-advisories.md) · [API de atualizações](/docs/api/updates#security-advisories)

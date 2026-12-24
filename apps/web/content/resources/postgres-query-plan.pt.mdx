@@ -1,0 +1,48 @@
+---
+title: "Esta consulta do PostgreSQL precisa de índice?"
+description: "Compare dois planos para os dez pedidos mais recentes."
+date: "2026-12-16"
+category: "Databases"
+imageAlt: "99.900 linhas descartadas antes do uso do índice"
+author: "OpenShip Team"
+---
+
+O cliente tem 100 dos 100 mil pedidos.
+
+## Faça o teste
+
+Execute o bloco na mesma sessão de teste. Compare linhas removidas, ordenação e buffers.
+
+```sql
+CREATE TEMP TABLE order_lab AS
+SELECT n AS id, n % 1000 AS customer
+FROM generate_series(1, 100000) AS g(n);
+ANALYZE order_lab;
+
+EXPLAIN (ANALYZE, BUFFERS)
+SELECT id FROM order_lab
+WHERE customer = 17 ORDER BY id DESC LIMIT 10;
+
+CREATE INDEX order_lookup ON order_lab (customer, id DESC);
+
+EXPLAIN (ANALYZE, BUFFERS)
+SELECT id FROM order_lab
+WHERE customer = 17 ORDER BY id DESC LIMIT 10;
+```
+
+```text
+PostgreSQL 17 · 100,000
+A    Seq Scan → Sort → Limit
+     Rows Removed by Filter: 99900
+     Buffers: local hit=448
+B    Index Only Scan using order_lookup → Limit
+     Buffers: local hit=10 read=2
+```
+
+## O que verificar
+
+O índice localiza o cliente e fornece a ordem correta. Confira se a leitura termina após dez resultados.
+
+[Guia da OpenShip](/docs/cloud/postgres-connection-pools)
+
+Referência · [PostgreSQL · EXPLAIN](https://www.postgresql.org/docs/current/using-explain.html)

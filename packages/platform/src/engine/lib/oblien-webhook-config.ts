@@ -1,7 +1,9 @@
 import { AppError } from "@repo/core";
 
+// Oblien emits credits.usage for every VM debit. Billing views read current
+// balances directly. Only alerts and lifecycle changes need a webhook.
 export const OBLIEN_WEBHOOK_EVENTS = [
-  "credits.usage", "credits.low", "credits.depleted", "namespace.quota.threshold",
+  "credits.low", "credits.depleted", "namespace.quota.threshold",
   "payment.succeeded", "subscription.renewed", "subscription.tier_changed",
   "subscription.past_due", "subscription.canceled", "subscription.updated", "entitlement.changed",
   "namespace.suspended", "namespace.restored",

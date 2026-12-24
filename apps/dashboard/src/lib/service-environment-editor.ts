@@ -17,7 +17,7 @@ export function serviceEnvironmentRows(
   value: ServiceEnvironment,
   labels: Labels,
 ): EnvironmentVariableRow[] {
-  return value.variables.map((row) => ({
+  return value.variables.filter(row => !row.externalSecret).map((row) => ({
     key: row.key,
     value: row.value,
     isSecret: row.isSecret,

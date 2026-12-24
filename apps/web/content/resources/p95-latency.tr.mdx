@@ -1,0 +1,29 @@
+---
+title: "Hızlı bir ortalama iki saniyelik p95 değerini nasıl gizler?"
+description: "Yüz istek için 95. yüzdelik dilimi hesaplayın."
+date: "2026-12-16"
+category: "Cloud"
+imageAlt: "Python ortalama 214 ms ve p95 için 2.000 ms gösteriyor"
+author: "OpenShip Team"
+---
+
+94 istek 100 ms, altı istek 2.000 ms sürüyor. Ortalama yine de hızlı görünüyor.
+
+## Deneyin
+
+Süreleri sıralayıp 95. sırayı seçin. Python sıfırdan saydığı için bir çıkarın.
+
+```python
+from math import ceil
+from statistics import mean
+
+ms = [100] * 94 + [2000] * 6
+rank = ceil(0.95 * len(ms))
+print(mean(ms), sorted(ms)[rank - 1])
+```
+
+## Neyi kontrol etmeli?
+
+Ortalama 214 ms, p95 ise 2.000 ms. Altı yavaş istekte kuyruk beklemesini ve önbellek kaçırmalarını araştırın. Genel p95 için ham ölçümleri birleştirin.
+
+[OpenShip rehberi](/docs/guides/logs-monitoring)

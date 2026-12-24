@@ -6,8 +6,8 @@ import { join } from "node:path";
 import { symmetricDecrypt, symmetricEncrypt } from "better-auth/crypto";
 import { env } from "@repo/platform/engine/config/env";
 
-vi.mock("@repo/platform/engine/config/env", async () => ({
-  env: { BETTER_AUTH_SECRET: process.env.BETTER_AUTH_SECRET ?? (await import("@repo/db/encryption")).DEFAULT_ENCRYPTION_SECRET, CLOUD_MODE: false },
+vi.mock("@repo/platform/engine/config/env", () => ({
+  env: { BETTER_AUTH_SECRET: process.env.BETTER_AUTH_SECRET, CLOUD_MODE: false },
 }));
 vi.mock("../../src/lib/database-runtime-state", () => ({
   reconcileRuntimeStateAfterImport: vi.fn(),

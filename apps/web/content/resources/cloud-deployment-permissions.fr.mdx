@@ -1,0 +1,22 @@
+---
+title: "Quels droits cloud faut-il pour déployer une application ?"
+description: "Choisissez entre SSH et un compte fournisseur pour créer ou utiliser un serveur existant."
+date: "2026-12-17"
+category: "Security"
+imageAlt: "Une clé reliée à AWS, Google Cloud, Azure et Cloudflare"
+author: "OpenShip Team"
+---
+
+Sur un serveur Linux déjà équipé de Docker, une [connexion SSH directe](/docs/guides/custom-servers) peut suffire. Protégez ce compte car le contrôle de Docker donne des droits étendus sur la machine.
+
+## Avant de créer des ressources
+
+Vérifiez les [options de connexion au cloud](/docs/guides/cloud-account-destinations) avant d’exécuter la commande générée. Des droits d’administration peuvent être présélectionnés.
+
+Sur AWS, désactivez l’accès administrateur et sélectionnez les services requis. Vérifiez qui partage le rôle. Sur Google Cloud, étudiez Compute Admin dans un projet dédié. Sur Azure, examinez Contributor sur un groupe de ressources dédié. Sur Cloudflare, commencez par la lecture pour l’inventaire. Ajoutez la publication de Workers ou la modification DNS au besoin.
+
+## Essayer un retour arrière
+
+Déployez deux versions en préproduction puis revenez à la première. En cas de refus, identifiez l’opération et la ressource avant d’étendre les droits.
+
+[Moindre privilège sur AWS](https://docs.aws.amazon.com/IAM/latest/UserGuide/best-practices.html) · [Portée des jetons Cloudflare](https://developers.cloudflare.com/fundamentals/api/get-started/create-token/)

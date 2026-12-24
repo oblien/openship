@@ -12,6 +12,7 @@ import {
   type ServiceOperations,
   type DomainOperations,
   type DnsOperations,
+  type ProviderOperations,
   type CredentialOperations,
   type ServerOperations,
   type SystemOperations,
@@ -97,6 +98,7 @@ export interface ScopedShip {
   readonly dns: DnsOperations;
   readonly credentials: CredentialOperations;
   readonly servers: ServerOperations;
+  readonly providers: ProviderOperations;
   readonly system: SystemOperations;
   readonly apps: AppOperations;
   readonly backupDestinations: BackupDestinationOperations;
@@ -382,6 +384,7 @@ function createAttachedShip<Assertion>({
           }
         },
       } satisfies DomainOperations);
+      const providers = bindGroup(platform.providers) satisfies ProviderOperations;
       const dns = bindGroup(platform.dns) satisfies DnsOperations;
       const credentials = bindGroup(platform.credentials) satisfies CredentialOperations;
       const {
@@ -548,6 +551,7 @@ function createAttachedShip<Assertion>({
         services,
         domains,
         dns,
+        providers,
         credentials,
         servers,
         system: bindGroup(platform.system),

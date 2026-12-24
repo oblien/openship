@@ -567,6 +567,16 @@ describe("customer credit limits", () => {
     expect(container.textContent).toContain(copy.compute.recovery);
     expect(container.textContent).not.toContain(copy.capacity.unlimited);
   });
+  it("shows renewal pending with the configured grace deadline", async () => {
+    const compute = monthlyCompute({
+      covered: false, status: "expired", renewalGraceUntil: new Date(Date.now() + 3_600_000).toISOString(),
+    });
+    const state = { ...paid, compute };
+    await render(<><BillingPlanSummary state={state} /><BillingComputeCoverage state={state} /></>);
+    expect(container.textContent?.split(copy.compute.renewalPending)).toHaveLength(3);
+    expect(container.textContent).not.toContain(copy.compute.needsAttention);
+    expect(container.textContent).not.toContain(copy.compute.recovery);
+  });
   it("shows paid monthly coverage without a credit donut or exhausted-balance copy", async () => {
     const monthly = { ...paid, compute: monthlyCompute(), monthlyCreditLimit: null,
       balance: { total: null, quotaLimit: null, quotaUsed: 0, quotaRemaining: null },
@@ -666,6 +676,17 @@ describe("customer credit limits", () => {
     expect(visibleText()).not.toContain("96 GB");
     expect(visibleText()).toContain(copy.resourceOverview.measuredUsage);
     expect(visibleText()).not.toContain("3,000 min");
+  });
+  it("uses the catalog's static allowance on Free and handles older plans with no projects", async () => {
+    const plan: ApiPlan = {
+      ...hobby, id: "free", limits: PLANS.free.limits,
+      featureKeys: ["communitySupport", "staticOnly"], features: ["Community", "1 static project from a built folder"],
+    };
+    await render(<PlanResources plan={plan} />);
+    expect(visibleText()).toContain(plan.features[1]);
+    expect(visibleText()).not.toContain(copy.resourcesGuide.setupHint);
+    await render(<PlanResources plan={{ ...plan, limits: { ...plan.limits, maxProjects: 0 } }} />);
+    expect(visibleText()).toContain(copy.resourcesGuide.setupHint);
   });
   it("displays the supplied offer's total capacity without claiming unlimited build time", async () => {
     await render(<PlanResources plan={{ ...hobby, resourceLimits: { ...PLANS.pro.oblienLimits,

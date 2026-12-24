@@ -20,16 +20,14 @@ vi.mock("@/components/i18n-provider", () => ({
   interpolate: (text: string, values: Record<string, string>) =>
     text.replace(/\{(\w+)\}/g, (_, key) => values[key] ?? key),
 }));
+const platform = vi.hoisted(() => ({ selfHosted: true, deployMode: "desktop", baseDomain: "example.test" }));
 vi.mock("@/context/PlatformContext", () => ({
-  usePlatform: () => ({ selfHosted: true, deployMode: "desktop", baseDomain: "example.test" }),
+  usePlatform: () => platform,
 }));
 vi.mock("@/context/ToastContext", () => ({ useToast: () => ({ showToast: vi.fn() }) }));
 vi.mock("@/components/shared/ServerSelector", () => ({ ServerSelectorView: () => null }));
 vi.mock("@/app/(dashboard)/(deployment)/deploy/[slug]/components/ServerRuntimePicker", () => ({
   default: () => null,
-}));
-vi.mock("@/app/(dashboard)/(deployment)/deploy/[slug]/components/RollbackBackupPanel", () => ({
-  RollbackBackupPanel: () => null,
 }));
 vi.mock("@/components/deploy/ResourceTierPicker", () => ({
   ResourceTierPicker: () => null,
@@ -51,6 +49,7 @@ const selection = {
 const copy = baseDictionary.deploy.targetStep;
 
 beforeEach(() => {
+  platform.deployMode = "desktop";
   config = {
     ...DEFAULT_CONFIG,
     options: { ...DEFAULT_CONFIG.options },
@@ -109,7 +108,20 @@ describe("build-location controls", () => {
     expect(updateConfig).toHaveBeenCalledExactlyOnceWith({ cloneStrategy: "server" });
     expect(config.buildStrategy).toBe("local");
   });
-  it("keeps both bare build choices in the destination editor", async () => {
+  it("keeps a saved local preference from selecting the Desktop host for a remote bare build", async () => {
+    config.runtimeMode = "bare";
+    await render();
+    expect(host.textContent).not.toContain(copy.build.localLabel);
+    expect(host.textContent).not.toContain(copy.clone.heading);
+    expect(host.textContent).not.toContain(baseDictionary.deploy.summary.buildLocal);
+    expect(host.textContent).toContain(baseDictionary.deploy.summary.buildAndDeploy);
+    expect(updateConfig).not.toHaveBeenCalled();
+    await render(<BuildSummary />);
+    expect(host.textContent).toContain(baseDictionary.deploy.buildSummary.server);
+    expect(host.textContent).not.toContain(baseDictionary.deploy.buildSummary.localMachine);
+  });
+  it("keeps both bare build choices in the self-hosted destination editor", async () => {
+    platform.deployMode = "selfhosted";
     config.runtimeMode = "bare";
     await render();
     expect(host.textContent).toContain(copy.build.localLabel);
@@ -144,13 +156,28 @@ describe("build-location controls", () => {
     await render();
     expect(updateConfig).toHaveBeenCalledExactlyOnceWith({ cloneStrategy: "api-host" });
   });
-  it("uses the same actual location in the build summary", async () => {
+  it("shows the self-hosted build location for Docker and bare builds", async () => {
+    platform.deployMode = "selfhosted";
     await render(<BuildSummary />);
     expect(host.textContent).toContain(baseDictionary.deploy.buildSummary.server);
     expect(host.textContent).not.toContain(baseDictionary.deploy.buildSummary.localMachine);
     config = { ...config, runtimeMode: "bare" };
     await render(<BuildSummary />);
     expect(host.textContent).toContain(baseDictionary.deploy.buildSummary.localMachine);
+  });
+  it("keeps the framework and domain visible with build commands folded underneath", async () => {
+    config = {...config, projectType: "app", framework: "nextjs", deployTarget: "aws", options: {
+      ...config.options, installCommand: "npm ci", buildCommand: "npm run build", outputDirectory: ".next",
+    }};
+    await render(<BuildSummary showBuildLocation={false} />);
+    const settings = host.querySelector("details")!;
+    expect(settings.open).toBe(false);
+    expect(settings.querySelector("summary")?.textContent).toContain("Next.js");
+    expect(settings.querySelector("summary")?.textContent).toContain("CloudFront HTTPS");
+    expect(settings.querySelector("summary")?.textContent).not.toContain("npm ci");
+    await act(async () => settings.querySelector("summary")!.click());
+    expect(settings.open).toBe(true);
+    expect([...settings.querySelectorAll("dd")].map(d => d.textContent)).toEqual(["npm ci", "npm run build", ".next"]);
   });
   it("preserves enabled monorepo app and public-service counts from main", async () => {
     config.projectType = "monorepo";

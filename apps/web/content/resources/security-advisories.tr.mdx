@@ -1,0 +1,26 @@
+---
+title: "OpenShip güvenlik bildirimleri nasıl çalışır?"
+description: "Hangi hizmetin etkilendiğini bulun ve yeni dağıtımın sorunu giderdiğini doğrulayın."
+date: "2026-12-17"
+category: "Security"
+imageAlt: "Çalışan bir Node.js hizmetiyle eşleşen imzalı güvenlik bildirimi"
+author: "OpenShip Team"
+---
+
+Birkaç hafta arayla dağıtılan iki proje `node:22-alpine` etiketiyle farklı imajlar çalıştırabilir.
+
+## Eşleşmeyi inceleyin
+
+**İzleme → Güvenlik** bölümünde etkilenen uygulamaları açın. OpenShip kuralların imzasını doğrular. İmaj özetlerini ve gözlenen çalışma zamanı sürümlerini yerel olarak karşılaştırır. Envanter kurulumunuzda kalır.
+
+Etkilenen bir özet veya sürüm eşleşmeyi doğrular. Yalnızca etiket eşleşirse sonuç olasıdır. Bilinmeyen durum, kanıt eksikliği anlamına gelir. Hizmet çalışırken tekrar kontrol edin.
+
+## Düzeltmeyi doğrulayın
+
+Varsayılan ayarlarda uyarı dağıtımı değiştirmez. Desteklenen Node.js ve Bun derlemeleri için önerilen yamayı inceleyin. Özel Dockerfile veya sabitlenmiş sürüm elle değişiklik gerektirebilir.
+
+**Ayarlar → Bildirimler** bölümünde uyarı alacak doğrulanmış kanalları seçin. Hazır imaj kullanan uygun hizmetler için proje düzeyinde otomatik güncellemeyi açabilirsiniz. Etkilenen imaj özeti doğrulanmalı ve aynı etiket imzalı yeni özete işaret etmelidir.
+
+Dağıtım sonrasında etkin sürüme bakın. Bildirimi kapatmak veya OpenShip’i güncellemek uygulamanın imajını değiştirmez. Bağımlılıkları ayrıca denetleyin.
+
+[Bildirim politikası](https://github.com/oblien/openship/blob/main/docs/security-advisories.md) · [Güncellemeler API’si](/docs/api/updates#security-advisories)

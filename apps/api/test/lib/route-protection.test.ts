@@ -429,9 +429,11 @@ describe("route protection admission and publication", () => {
   });
 
   it("uses the same saved policy and ownership guard through the project registrar", async () => {
-    const routing = createProjectRouteRegistrar({ id: "proj" }, { registerRoute: state.register });
+    const onRegistered = vi.fn();
+    const routing = createProjectRouteRegistrar({ id: "proj" }, { registerRoute: state.register }, onRegistered);
     expect(createProjectRouteRegistrar({ id: "proj" })).toBeUndefined();
     await routing!.registerRoute(route);
+    expect(onRegistered).toHaveBeenCalledWith(route.domain);
     expect(state.register).toHaveBeenCalledWith({
       ...route,
       protection: policy,
@@ -446,5 +448,6 @@ describe("route protection admission and publication", () => {
     });
     expect(state.register).not.toHaveBeenCalled();
     expect(state.markApplied).not.toHaveBeenCalled();
+    expect(onRegistered).toHaveBeenCalledTimes(1);
   });
 });

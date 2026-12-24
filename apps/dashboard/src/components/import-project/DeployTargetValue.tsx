@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useI18n } from "@/components/i18n-provider";
 import type { Dictionary } from "@/i18n";
 import { describeBuildTarget } from "./deploy-target-label";
+import { InfrastructureProviderLogo } from "@/components/servers/InfrastructureProviderLogo";
 
 /**
  * WHERE this deploy lands, as a value for a details row — and a LINK to the machine when it is
@@ -17,12 +18,21 @@ export function DeployTargetValue({
   config,
   className,
 }: {
-  config: { deployTarget: string; serverName?: string; serverId?: string };
+  config: Parameters<typeof describeBuildTarget>[0] & { serverId?: string };
   /** Applied to the text itself, so a caller can keep its own truncation. */
   className?: string;
 }) {
   const { t } = useI18n();
   const label = describeBuildTarget(config, t as Dictionary);
+
+  if (config.deployTarget === "aws" || config.deployTarget === "cloudflare") {
+    return (
+      <span className={`inline-flex items-center gap-2 ${className ?? ""}`}>
+        <InfrastructureProviderLogo providerId={config.deployTarget} className="size-5" />
+        {label}
+      </span>
+    );
+  }
 
   if (config.deployTarget !== "server" || !config.serverId) {
     return <span className={className}>{label}</span>;

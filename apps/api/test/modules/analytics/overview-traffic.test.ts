@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => ({
   project: { id: "p1", organizationId: "org1", workspaceId: "workspace-one", activeDeploymentId: "d1" as string | null },
-  sources: [] as Array<{ kind: string; domain: string; serverId?: string }>,
+  sources: [] as Array<{ kind: string; domain: string; deployTarget?: string; serverId?: string; destination?: { credentialId: string; region: string } }>,
   rows: [] as Array<{
     domain: string;
     minute: number;
@@ -19,12 +19,14 @@ const h = vi.hoisted(() => ({
   query: vi.fn(),
   scrape: vi.fn(async () => {}),
   cloud: vi.fn(),
+  account: vi.fn(),
   namespaceAnalytics: vi.fn(),
   linked: vi.fn(),
   cloudClient: vi.fn(),
   env: { CLOUD_MODE: true },
 }));
 
+vi.mock("@repo/platform/engine/modules/credentials/cloud-account", () => ({ resolveCloudAccount: h.account }));
 vi.mock("@repo/db", () => ({ repos: {
   project: { findById: async () => h.project },
   analytics: { queryBuckets: h.query },
@@ -102,6 +104,22 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers());
 
 describe("project traffic snapshot", () => {
+  it("uses the live AWS account for traffic and propagates upstream errors", async () => {
+    const domain = "example.cloudfront.net";
+    h.sources = [{ kind: "cloudfront", deployTarget: "aws", domain, destination: { credentialId: "connection", region: "eu-west-2" } }];
+    const hostingTraffic = vi.fn().mockResolvedValue([{ timestamp: 3600, requests: 15, upload: 4, download: 96 }]);
+    h.account.mockResolvedValue({ capabilities: { provider: "aws", hostingTraffic } });
+    const from = new Date(3600000).toISOString(), to = new Date(7200000).toISOString();
+    const result = await getAnalyticsOverview(ctx, "p1", from, to);
+    expect(h.account).toHaveBeenCalledWith("org1", "connection", "eu-west-2");
+    expect(hostingTraffic).toHaveBeenCalledWith("p1", domain, 3600000, 7200000);
+    expect(result.summary).toMatchObject({ totalRequests: 15, bandwidthIn: 4, bandwidthOut: 96, avgResponseTimeMs: null, uniqueVisitors: null });
+    expect(result.periods[0]).toMatchObject({ requests: 15, bandwidthOut: 96, avgResponseTimeMs: null });
+    hostingTraffic.mockRejectedValueOnce(new Error("GetMetricData access denied"));
+    await expect(getAnalyticsOverview(ctx, "p1", from, to)).rejects.toThrow("GetMetricData access denied");
+    expect(h.readLive).not.toHaveBeenCalled();
+    expect(h.cloud).not.toHaveBeenCalled();
+  });
   it("waits for the first published deployment before querying a reserved Cloud domain", async () => {
     h.project.activeDeploymentId = null;
     h.sources = [{ kind: "cloud", domain: "web.example.com" }];

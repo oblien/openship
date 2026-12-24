@@ -1,7 +1,8 @@
 import { useCopy } from "@/i18n/use-copy";
 
 import { Link } from "@/i18n/Link";
-import { ArrowRight } from "lucide-react";
+import { SELF_HOST_CTA_HREF } from "@/lib/self-host-link";
+import { Icon } from "@repo/ui/icons";
 import { cloudPlanHref } from "@/lib/cloud-links";
 
 export function MarketingCta() {
@@ -17,11 +18,11 @@ export function MarketingCta() {
         <div className="marketing-start-actions">
           <a href={cloudPlanHref()} className="th-btn rounded-full px-6 py-3 text-[14px]">
             {copy("Start on Cloud")}
-            <ArrowRight className="size-4" aria-hidden="true" />
+            <Icon name="arrow-right" className="size-4" aria-hidden="true" />
           </a>
-          <Link href="/docs/getting-started/quickstart" className="marketing-text-link">
+          <Link href={SELF_HOST_CTA_HREF} className="marketing-text-link">
             {copy("Self-host for free")}
-            <ArrowRight className="size-4" aria-hidden="true" />
+            <Icon name="arrow-right" className="size-4" aria-hidden="true" />
           </Link>
         </div>
       </div>

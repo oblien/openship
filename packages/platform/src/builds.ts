@@ -1,7 +1,7 @@
 import { AppError, BuildAccessBody, PrepareDeployBody, ResourceIdSchema, parseInput, isAcceptedDeploymentResult,
   type BuildOperations, type PrepareDeploymentInput, type BuildAccessInput, type PreparedProject, type AcceptedDeploymentResult } from "@repo/contracts";
 import type { ExecutionContext } from "./context";
-import type { Authorization } from "./authorization";
+import { deploymentPermission, type Authorization } from "./authorization";
 import type { DeploymentExecutionOptions, OperationResult } from "./deployments";
 
 export type PlatformBuildOperations = {
@@ -44,7 +44,17 @@ export function createBuildOperations(authorization: Authorization, dependencies
     },
     async buildAccess(ctx, value) {
       const input = parseInput(BuildAccessBody, value);
-      const context = await authorization.authorize(ctx, { resourceType: "project", resourceId: input.projectId, action: "write", capability: "deployments:trigger" });
+      const context = await authorization.authorize(ctx, deploymentPermission(input.projectId));
+      // A trigger may use saved configuration. The fields below can alter it,
+      // including reclassifying saved runtime values before build interpolation.
+      const editsConfiguration =
+        input.hostingDomain || input.hostingDomains?.length || input.routingDns?.length ||
+        input.publicEndpoints !== undefined || input.runtimeMode !== undefined || input.services?.length ||
+        input.sourceEnvKeys?.length || Object.keys(input.envVars ?? {}).length ||
+        Object.keys(input.envPhases ?? {}).length;
+      if (editsConfiguration) await authorization.authorize(context, {
+        resourceType: "project", resourceId: input.projectId, action: "write",
+      });
       return result(context, await resources().access(context, input));
     },
     async start(ctx, value) {

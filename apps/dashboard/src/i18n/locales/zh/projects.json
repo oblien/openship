@@ -45,6 +45,8 @@
     "appBadge": "应用"
   },
   "hosting": {
+    "aws": "由 AWS 管理",
+    "cluster": "服务器集群",
     "cloud": "云端",
     "server": "服务器",
     "local": "本地"
@@ -234,12 +236,13 @@
   },
   "stats": {
     "serverRequests": "服务器请求",
-    "uniqueIPs": "独立 IP",
+    "providerRequests": "{provider} 请求",
+    "pageRequests": "页面请求",
     "avgResponse": "平均响应",
     "bandwidthOut": "出站带宽",
     "bandwidth": "带宽",
     "requestsSubtext": "共 {total} 次，平均 {avg}/小时",
-    "uniqueIPsSubtext": "占总数的 {pct}%",
+    "pageRequestsSubtext": "占总数的 {pct}%",
     "responseTime": "响应时间",
     "bandwidthInSubtext": "入站 {value}",
     "loading": "加载中……",
@@ -256,6 +259,7 @@
   },
   "monitoring": {
     "noDataTitle": "暂无监控数据",
+    "trafficUnsupported": "此部署不支持流量指标。",
     "noDataDescription": "部署的应用开始接收流量后，分析数据将显示在此处。",
     "resourcesTitle": "资源使用情况",
     "resourcesSubtitle": "实时，每隔几秒刷新",
@@ -272,6 +276,7 @@
     "reconnect": "重新连接",
     "live": "实时",
     "offline": "已断开",
+    "visits": "访问次数",
     "visitorsTitle": "访客国家分布",
     "visitorsSubtitle": "来自 {countries} 个国家的 {total} 次请求",
     "visitors": "访客",

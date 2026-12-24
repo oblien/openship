@@ -1,5 +1,6 @@
 "use client";
 
+import { projectEnvironmentHref } from "@/context/project-environments";
 import { useComposeReview } from "@/hooks/useComposeReview";
 import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
 import { Icon as UiIcon } from "@repo/ui/icons";
@@ -26,7 +27,19 @@ import {
   isPotentiallyPublicService,
   shouldWarnAboutUnreachableServices,
 } from "./redeploy-unreachable-warning";
+import { DeploymentDetails } from "@/components/migration/ProviderDeployment";
+import { ProviderDeploymentActions } from "./ProviderProject";
+
 export const Deployments = () => {
+  const { projectData } = useProjectSettings();
+  const link = projectData.providerImport;
+  if (link) return (
+    <DeploymentDetails deployment={link} historyOnly actions={<ProviderDeploymentActions link={link} />} />
+  );
+  return <ProjectDeployments />;
+};
+
+const ProjectDeployments = () => {
   const {
     id,
     projectData,
@@ -135,7 +148,7 @@ export const Deployments = () => {
             "success",
             t.projects.redeploy.deployingTitle,
           );
-          router.push(`/projects/${projectData.id}/deployments`);
+          router.push(projectEnvironmentHref(projectData.id, "deployments"));
           return;
         }
         errorDiagnostics.error("dashboard/app/(dashboard)/projects/[id]/components/Deployments", "Redeploy failed:", error);

@@ -1,0 +1,40 @@
+---
+title: "Tek koltuk için iki rezervasyon"
+description: "PostgreSQL ile birden fazla API kopyasında çifte rezervasyonu önleyin."
+date: "2026-12-16"
+category: "Databases"
+imageAlt: "PostgreSQL B12 koltuğunu yalnızca bir kez kaydediyor"
+author: "OpenShip Team"
+---
+
+İki müşteri de B12’yi boş görüyor. Anahtara seansı ve koltuğu birlikte ekleyin.
+
+## Deneyin
+
+Örneği tek bir test oturumunda çalıştırın. Yalnızca ilk ekleme satır döndürür.
+
+```sql
+CREATE TEMP TABLE booking (
+  show_id integer,
+  seat text,
+  PRIMARY KEY (show_id, seat)
+);
+
+INSERT INTO booking VALUES (42, 'B12')
+ON CONFLICT (show_id, seat) DO NOTHING
+RETURNING *;
+
+INSERT INTO booking VALUES (42, 'B12')
+ON CONFLICT (show_id, seat) DO NOTHING
+RETURNING *;
+
+SELECT count(*) FROM booking;
+```
+
+## Neyi kontrol etmeli?
+
+İşlem kesinleşince rezervasyonu onaylayın. 43 numaralı seansta B12 yeniden ayrılabilir.
+
+[OpenShip rehberi](/docs/guides/database-migrations)
+
+Kaynak · [PostgreSQL · INSERT](https://www.postgresql.org/docs/current/sql-insert.html)

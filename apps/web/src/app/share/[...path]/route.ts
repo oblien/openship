@@ -1,19 +1,14 @@
 import { getMarketplaceApps } from "@/lib/app-catalog";
 import { APP_CATEGORY_LABELS } from "@/lib/app-marketplace";
-import { appMark } from "@/lib/og-marks";
-import { subjectForFeature, type CoverObject } from "@/lib/og-objects";
+import { getProvider } from "@/lib/cloud-providers";
+import { appMark, providerMark } from "@/lib/og-marks";
+import { subjectForFeature } from "@/lib/og-objects";
 import { getChangelog } from "@/lib/changelog";
 import { getFeature } from "@/lib/features";
 import { renderOgImage, type ShareCard } from "@/lib/og-image";
 import { sectionCard, sectionCards } from "@/lib/share-cards";
+import { blogScreenshot } from "@/lib/blog";
 import { blogSource } from "@/lib/source";
-
-const articleSubjects: Record<string, CoverObject | undefined> = {
-  "how-ai-builds-work": "compiler",
-  "self-hosting-cost-breakdown": "costs",
-  "introducing-openship": "introduction",
-  "openship-0-9-1": "milestone",
-};
 
 export const revalidate = 600;
 
@@ -29,21 +24,26 @@ async function resolveCard(path: string[]): Promise<ShareCard | undefined> {
   if (section === "blog") {
     const post = blogSource.getPage(path.slice(1), "en");
     if (post) {
-      const object = articleSubjects[slug];
-      const art: ShareCard["art"] = object
-        ? { object }
-        : { outline: post.data.toc.map((h) => h.url.slice(1).replace(/-/g, " ")) };
       return {
         eyebrow: ["Blog", post.data.category].filter(Boolean).join(" · "),
         title: post.data.title,
         subtitle: post.data.description,
-        art,
-        layout: "masthead",
+        art: { screenshot: blogScreenshot(post) },
         footer: ["openship.io/blog", post.data.date].filter(Boolean).join("  /  "),
       };
     }
   }
   if (path.length !== 2) return;
+  if (section === "cloud-providers") {
+    const provider = getProvider(slug);
+    if (!provider) return;
+    return {
+      title: provider.headline,
+      subtitle: provider.summary,
+      art: { marks: [await providerMark(provider.id, provider.name)] },
+      layout: "reverse",
+    };
+  }
   if (section === "features") {
     const feature = getFeature(slug);
     if (feature) {

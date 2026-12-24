@@ -1,3 +1,4 @@
+import { EnvPhaseSchema } from "./environment-scope";
 import { Type, type Static } from "@sinclair/typebox";
 import { GitHubDeploymentChecksSchema } from "./deployment-checks";
 import {
@@ -20,6 +21,7 @@ import {
 import { AppError } from "@repo/core";
 import { ProjectSchema } from "./projects";
 import { EnvRevealKeysSchema } from "./env-reveal";
+import { ExternalSecretSchemas, ExternalSecretRefSchema } from "./external-secrets";
 import { EnvironmentScopeSchema } from "./environment-scope";
 import type { ResourceOperationSchema, ResourceOperations } from "./resource-operations";
 import { ProjectIntegrationSchemas } from "./project-integrations";
@@ -54,6 +56,8 @@ export const ProjectEnvironmentSchema = Type.Object({
 });
 export type ProjectEnvironment = Static<typeof ProjectEnvironmentSchema>;
 export const EnvironmentVariableSchema = Type.Object({
+  phase: Type.Optional(EnvPhaseSchema),
+  externalSecret: Type.Optional(ExternalSecretRefSchema),
   id: Type.String({ minLength: 1 }),
   key: Type.String(),
   value: Type.String(),
@@ -108,6 +112,8 @@ export const ProjectDeletionPreviewSchema = Type.Object({
   deploymentVolumes: Type.Array(Type.String()),
   networks: Type.Array(Type.String()),
   totalVolumes: Type.Number(),
+  /** Older installations omit this list. Clients must then keep DNS untouched. */
+  customDomains: Type.Optional(Type.Array(Type.String())),
 });
 const message = Type.Object({ success: Type.Boolean(), message: Type.String() });
 
@@ -116,6 +122,8 @@ export const RemoveProjectSchema = Type.Object({
   forceOrphan: Type.Optional(Type.Boolean()),
   wipeVolumes: Type.Optional(Type.Boolean()),
   recordOnly: Type.Optional(Type.Boolean()),
+  /** Delete the Openship-managed DNS records of the project's custom domains. Opt-in. */
+  deleteDnsRecords: Type.Optional(Type.Boolean()),
 });
 export type RemoveProjectInput = Static<typeof RemoveProjectSchema>;
 export function normalizeProjectDeleteOptions(input: RemoveProjectInput) {
@@ -124,6 +132,7 @@ export function normalizeProjectDeleteOptions(input: RemoveProjectInput) {
     forceOrphan: !!input.forceOrphan,
     wipeVolumes: !!input.wipeVolumes,
     recordOnly: !!input.recordOnly,
+    deleteDnsRecords: !input.recordOnly && input.deleteDnsRecords === true,
   };
   if (options.recordOnly && (options.wipeVolumes || options.forceOrphan))
     throw new AppError(
@@ -325,6 +334,7 @@ export const ProjectDriftSchema = Type.Union([
 ]);
 
 export const ProjectControlSchemas = {
+  ...ExternalSecretSchemas,
   ...ProjectDatabaseSchemas,
   ...ProjectVolumeSchemas,
   ...AppProjectSchemas,

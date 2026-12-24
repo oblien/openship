@@ -9,6 +9,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 // one thing under test — which branch the cancel flag takes.
 const mocks = vi.hoisted(() => ({
   buildComposeImages: vi.fn(),
+  recordBuildPhase: vi.fn(async () => {}),
   deployComposeServices: vi.fn(),
   cleanupBuildArtifact: vi.fn(async () => {}),
   finishServiceDeploymentTimings: vi.fn(async () => {}),
@@ -46,6 +47,7 @@ vi.mock("@repo/platform/engine/modules/deployments/compose/deploy.service", () =
   deployComposeServices: mocks.deployComposeServices, composeDeployMadeNoChanges: () => false,
 }));
 vi.mock("@repo/platform/engine/modules/deployments/deployment-lifecycle", () => ({
+  recordBuildPhase: mocks.recordBuildPhase,
   beginBuildTiming: vi.fn(),
   completeBuildTiming: vi.fn(),
   finishServiceDeploymentTimings: mocks.finishServiceDeploymentTimings,
@@ -159,6 +161,7 @@ describe("executeComposePipeline — cancellation", () => {
     const commit = vi.fn(async () => undefined);
     const rollback = vi.fn(async () => true);
     mocks.deployComposeServices.mockResolvedValueOnce({
+      routedHostnames: ["api.example.org"],
       status: "ready", primaryContainerId: "new-api", cutover: { containerId: "new-api", commit, rollback },
       summary: { total: 1, successful: 1, deployed: 1, failed: 0, indeterminate: 0, mutated: false, failedServices: [] },
       services: [{ serviceId: "svc-api", serviceName: "api", containerId: "new-api", status: "running" }],
@@ -187,6 +190,13 @@ describe("executeComposePipeline — cancellation", () => {
       (args[0] as { settled?: string }).settled = "ready";
     });
     await run(f.built);
+    expect(mocks.recordBuildPhase).toHaveBeenCalledWith(expect.anything(), expect.any(String), null);
+    expect(mocks.recordBuildPhase.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.buildComposeImages.mock.invocationCallOrder[0],
+    );
+    expect(mocks.onSuccess).toHaveBeenCalledWith(
+      expect.anything(), expect.objectContaining({ routedHostnames: ["api.example.org"] }),
+    );
     expect(f.commit).toHaveBeenCalledOnce();
     expect(f.commit.mock.invocationCallOrder[0]).toBeGreaterThan(
       vi.mocked(repos.project.findById).mock.invocationCallOrder.at(-1)!,

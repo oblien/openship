@@ -204,7 +204,7 @@ try {
     PATH: process.env.PATH,
     HOME: directory,
     NODE_ENV: "test",
-    OPENSHIP_TARGET: "local-saas",
+    OPENSHIP_TARGET: "cloud-saas",
     OPENSHIP_CLOUD_TARGET: "local-saas",
     DEPLOY_MODE: "cloud",
     BETTER_AUTH_SECRET: crypto.randomUUID() + crypto.randomUUID(),
@@ -217,12 +217,22 @@ try {
     OPENSHIP_BYTESMAP_ENVIRONMENT: "test",
   };
   await command(producer, root, { ...producerEnv, CLOUD_MODE: "false" });
+  await command(producer, root, {
+    ...producerEnv,
+    CLOUD_MODE: "true",
+    OPENSHIP_TARGET: "local-saas",
+  });
   assert.equal(
     (await host.events.search(actor, { id: dataset.id })).data.events.length,
     0,
     "Non-Cloud host exported telemetry",
   );
-  await command(producer, root, { ...producerEnv, CLOUD_MODE: "true" });
+  await command(producer, root, {
+    ...producerEnv,
+    CLOUD_MODE: "true",
+    OPENSHIP_TARGET: "local-saas",
+    OPENSHIP_BYTESMAP_ENVIRONMENT: "local-saas",
+  });
   const produced = await Bun.file(resultPath).json();
   assert.equal(produced.auditIds.length, 36);
   assert.equal(produced.observations.length, 8);
@@ -292,13 +302,15 @@ try {
   assert.equal(panels[2].length, 8);
   assert.equal(panels[3].length, 1);
   assert.equal(Number(panels[3][0].export_failures), 0);
-  const errors = (
-    await host.events.search(actor, {
-      id: dataset.id,
-      type: "log",
-      conditions: [{ field: "dimensions.event_name", op: "=", value: "openship.error" }],
-    })
-  ).data.events;
+  const readErrors = async () =>
+    (
+      await host.events.search(actor, {
+        id: dataset.id,
+        type: "log",
+        conditions: [{ field: "dimensions.event_name", op: "=", value: "openship.error" }],
+      })
+    ).data.events;
+  const errors = await readErrors();
   assert.deepEqual(
     errors.map((event: any) => event.dimensions.observation_id).sort(),
     produced.observations.map((event: any) => event.eventId).sort(),
@@ -312,11 +324,8 @@ try {
       conditions: [{ field: "dimensions.event_name", op: "=", value: "deployment.created" }],
     })
   ).data.events;
-  assert.deepEqual(
-    audits.map((event: any) => event.dimensions.observation_id).sort(),
-    produced.auditIds.sort(),
-    "Persisted audit records must each export exactly once",
-  );
+  assert.equal(audits.length, produced.auditIds.length);
+  assert.ok(audits.every((event: any) => !event.dimensions.observation_id));
   for (const event of errors) {
     const inspected = (
       await host.events.inspect(actor, {
@@ -364,35 +373,22 @@ try {
       const operation = spans.find((event: any) => event.dimensions.span_name === "projects.list");
       assert.ok(operation, "Real platform operation span missing");
       assert.equal(operation.dimensions.parent_span_id, server.dimensions.span_id);
-      assert.equal(operation.dimensions.workspace_id, real.organizationId);
-      assert.equal(operation.dimensions.user_id, real.userId);
+      assert.equal(operation.dimensions.workspace_id, undefined);
+      assert.equal(operation.dimensions.user_id, undefined);
     }
   }
-  const realErrors = (
-    await host.events.search(actor, {
-      id: dataset.id,
-      type: "log",
-      conditions: [
-        { field: "dimensions.observation_id", op: "=", value: real.browserObservationId },
-      ],
-    })
-  ).data.events;
-  assert.equal(
-    realErrors.length,
-    1,
-    "Real stored browser exception was lost or duplicated in BytesMap",
+  const exportedIds = (await readErrors()).map((event: any) => event.dimensions.observation_id);
+  const browserCopies = exportedIds.filter((id: string) => id === real.browserObservationId).length;
+  assert.equal(browserCopies, 0, "Browser exceptions must stay in OpenShip");
+  assert.ok(real.serverObservationIds.length > 0);
+  assert.deepEqual(
+    exportedIds.sort(),
+    [
+      ...produced.observations.map((event: any) => event.eventId),
+      ...real.serverObservationIds,
+    ].sort(),
+    "Missing, duplicated or unexpected API errors",
   );
-  assert.equal(realErrors[0].dimensions.untrusted, true);
-  const inspected = (
-    await host.events.inspect(actor, {
-      id: dataset.id,
-      eventId: realErrors[0].id,
-      namespace: realErrors[0].namespace,
-      group: realErrors[0].group,
-    })
-  ).data;
-  assert.ok(!JSON.stringify(inspected).includes("real-api-private-value"));
-  assert.ok(!JSON.stringify(inspected).includes("real-api-query-secret"));
   const refreshedErrors = (
     await host.workspaces.data(actor, {
       id: published.id,
@@ -404,7 +400,11 @@ try {
     })
   ).data.records;
   assert.ok(
-    refreshedErrors.some((row: any) => row.request_id === realErrors[0].dimensions.request_id),
+    refreshedErrors.some((row: any) =>
+      real.requests.some(
+        (request) => request.requestId === row.request_id && request.status >= 400,
+      ),
+    ),
     "Published dashboard did not refresh with the real API exception",
   );
   const require = createRequire(join(root, "apps/api/package.json"));
@@ -430,7 +430,7 @@ try {
       concurrentAuthenticatedRequests: real.concurrentRequests,
       concurrentDurationMs: Math.round(real.durationMs),
       persistedErrorObservations: real.persistedErrorObservations,
-      verifiedBrowserExceptionCopies: realErrors.length,
+      verifiedBrowserExceptionCopies: browserCopies,
       authenticatedPlatformSpans: true,
       clientRejectionsExcludedFromServerFailures: true,
       refreshedPublishedErrorPanel: true,

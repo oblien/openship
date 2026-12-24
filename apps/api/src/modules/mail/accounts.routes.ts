@@ -1,12 +1,13 @@
-import { Hono, type Handler } from "hono";
-import { MailRequestSchemas } from "@repo/contracts";
+import { Hono, type Context, type Handler } from "hono";
+import { DnsPlanSelectionSchema, DnsReviewInputSchema, MailRequestSchemas } from "@repo/contracts";
 import { AppError } from "@repo/core";
 import { requireMailEntitlement } from "@repo/platform/engine/modules/managed-mail/service";
 import { resolveMailAccountTarget } from "./account-target";
 import { managedAccount } from "../managed-mail/account.controller";
-import { planMailDomainDns, applyMailDomainDns } from "./admin/domain-dns-provider.service";
+import { configureMailDomainDns } from "./admin/domain-dns-provider.service";
 import { getRequestContext } from "../../lib/request-context";
-import { permission } from "../../lib/permission";
+import { isServerInOrg } from "../../lib/controller-helpers";
+import { mailDnsRequest } from "./dns-request";
 import { mailRoutePath, mailAccountStatus } from "./account-path";
 import type { PermissionSpec } from "../../lib/route-permission";
 import { secureRouter } from "../../lib/secure-router";
@@ -56,20 +57,6 @@ function account(
       method === "get" ? "read" : method === "delete" ? "admin" : "write",
     );
     if (target.kind === "instance") return local(c, next);
-    if (name === "planDomainDnsHandler" || name === "applyDomainDnsHandler") {
-      const ctx = getRequestContext(c);
-      const applying = name === "applyDomainDnsHandler";
-      await permission.assert(ctx, { resourceType: "settings", resourceId: "*", action: applying ? "admin" : "read" });
-      if (target.kind === "linked") {
-        const dnsPath = mailRoutePath(accountDnsPath, c.req.param());
-        const configure = applying ? applyMailDomainDns : planMailDomainDns;
-        c.header("Cache-Control", "no-store");
-        return c.json({ data: await configure(ctx.organizationId, c.req.param("serverId")!, c.req.param("domain")!, {
-          read: () => target.request(applying ? dnsPath + "/records" : dnsPath),
-          acknowledge: () => target.request(dnsPath + "/acknowledge", { method: "POST" }),
-        }) });
-      }
-    }
     if (target.kind === "linked") {
       const pathOnCloud = mailRoutePath(path, c.req.param());
       const body = method === "post" || method === "patch" ? await c.req.text() : undefined;
@@ -82,9 +69,6 @@ function account(
     }
     return managedAccount(c, path, target.engine);
   });
-  // DNS provider writes use the workspace's connection. Only record inspection
-  // and acknowledgment are delegated to the shared mail worker.
-  if (path.endsWith("/dns/plan") || path.endsWith("/dns/apply")) return;
   const { mcp: _mcp, ...workerSpec } = spec;
   r[method](
     "/tenants/:mailTenant" + path,
@@ -191,30 +175,34 @@ account(
   },
   "acknowledgeDomainDnsHandler",
 );
-account(
-  "get",
-  accountDnsPath + "/plan",
-  {
-    tag: "mail_server:read",
-    mcp: {
-      description:
-        "Preview DNS changes for this mail domain through a connected DNS provider. Does not apply records.",
-    },
-  },
-  "planDomainDnsHandler",
-);
-account(
-  "post",
-  accountDnsPath + "/apply",
-  {
-    tag: "mail_server:write",
-    mcp: {
-      description:
-        "Apply this mail domain’s required DNS records through a connected provider. Inspect the DNS plan first.",
-    },
-  },
-  "applyDomainDnsHandler",
-);
+// DNS never runs on the mail worker. The workspace owns the review and write.
+async function accountDns(c: Context, action: "plan" | "apply") {
+  const applying = action === "apply";
+  const target = await resolveMailAccountTarget(c, applying ? "write" : "read");
+  const serverId = c.req.param("serverId")!;
+  const domain = c.req.param("domain")!.toLowerCase();
+  const request = { ...await mailDnsRequest(c, action), serverId };
+  if (target.kind === "hosted")
+    return managedAccount(c, accountDnsPath + "/" + action, target.engine, request);
+  if (target.kind === "instance") {
+    if (!(await isServerInOrg(getRequestContext(c), serverId))) throw new AppError("Server not found", 404);
+    return c.json({ data: await configureMailDomainDns(request, domain) });
+  }
+  const dnsPath = mailRoutePath(accountDnsPath, c.req.param());
+  const data = await configureMailDomainDns(request, domain, {
+    read: () => target.request(applying ? dnsPath + "/records" : dnsPath),
+    acknowledge: () => target.request(dnsPath + "/acknowledge", { method: "POST" }),
+  });
+  return c.json({ data });
+}
+r.get(accountDnsPath + "/plan", {
+  tag: "mail_server:read", query: DnsPlanSelectionSchema,
+  mcp: { description: "Preview mail DNS changes on the selected connection. Review the records before applying the returned planId." },
+}, c => accountDns(c, "plan"));
+r.post(accountDnsPath + "/apply", {
+  tag: "mail_server:write", body: DnsReviewInputSchema,
+  mcp: { description: "Apply the mail DNS changes from a reviewed planId for this domain." },
+}, c => accountDns(c, "apply"));
 account(
   "get",
   "/admin/:serverId/domains-dns/pending",

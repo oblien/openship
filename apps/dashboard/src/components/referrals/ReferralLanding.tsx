@@ -8,7 +8,7 @@ import { PageContainer } from "@/components/ui/PageContainer";
 import { Logo } from "@/components/logo";
 import { Icon } from "@repo/ui/icons";
 import { PricingCards } from "@/components/billing/PricingCards";
-import { BillingIntervalPicker } from "@/components/billing/BillingIntervalPicker";
+import { BillingIntervalPicker, annualSavingsLabel } from "@/components/billing/BillingIntervalPicker";
 import { BillingPlansSkeleton } from "@/app/(dashboard)/billing/_components/BillingTabSkeleton";
 import { useCloudPlans } from "@/components/billing/useCloudBilling";
 import { newServerBillingHref } from "@/lib/billing-links";
@@ -87,7 +87,11 @@ export function ReferralLanding({ code }: { code: string }) {
             </p>
           </div>
           {offeredIntervals.length > 1 ? (
-            <BillingIntervalPicker value={interval} onChange={setInterval} />
+            <BillingIntervalPicker
+              value={interval}
+              onChange={setInterval}
+              annualBadge={catalog.payload ? annualSavingsLabel(catalog.payload.plans, t) : undefined}
+            />
           ) : (
             offeredIntervals.length === 1 && (
               <span className="rounded-xl bg-muted/40 px-3 py-2 text-sm text-muted-foreground">
@@ -140,7 +144,6 @@ export function ReferralLanding({ code }: { code: string }) {
             ui={catalog.payload.ui}
             currentPlan={null}
             interval={interval}
-            annualSavings={catalog.payload.annual.monthsFree > 0 ? catalog.payload.ui.monthsFree : undefined}
             referralOffer={state.offer}
             workspaceScoped
             onSelectPlan={(planId) => {

@@ -96,7 +96,7 @@ const options = {
 };
 try {
   ship = await createShip(options);
-  const mapping = await ship.operator.ensureIdentity({ issuer: 'integration', subject: 'alice', email: 'alice@example.test' });
+  const mapping = await ship.operator.ensureIdentity({ issuer: 'integration', subject: 'alice', email: 'alice@example.test', instanceAdmin: true });
   identity = { user: mapping.user, sessionId: 'host-session' };
   await ship.start();
   const scoped = await ship.scope({ identity: 'verified-host-session', organizationId: mapping.personalOrganizationId });

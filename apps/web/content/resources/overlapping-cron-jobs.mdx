@@ -1,0 +1,47 @@
+---
+title: "What happens when a five-minute cron job takes seven minutes?"
+description: "Choose between skipping a run, queueing it and merging missed work. Test the skip policy in two PostgreSQL sessions."
+date: "2026-12-16"
+category: "Engineering"
+imageAlt: "OpenShip job scheduled to refresh order totals every five minutes"
+author: "OpenShip Team"
+---
+
+A summary job starts at noon and finishes at 12:07. The scheduler fires again at 12:05. Decide whether each tick represents a distinct piece of work before choosing how to prevent overlap.
+
+## When skipping is safe
+
+A dashboard refresh reads the latest totals each time. Skipping one refresh is usually tolerable. If every copy of the job uses the same PostgreSQL database and agreed lock key, a transaction-level advisory lock can elect one worker.
+
+```sql
+-- A
+BEGIN;
+SELECT pg_try_advisory_xact_lock(8241, 1);
+
+-- B
+BEGIN;
+SELECT pg_try_advisory_xact_lock(8241, 1);
+ROLLBACK;
+
+-- A
+COMMIT;
+
+-- B
+BEGIN;
+SELECT pg_try_advisory_xact_lock(8241, 1);
+COMMIT;
+```
+
+## Verify the handoff
+
+Leave session A open after the first query. Session B should return false immediately. End both transactions. Try B again in a new transaction and expect true. Run the protected updates on the same connection and only on a true result.
+
+## When a tick represents work
+
+A statement generator that bills one window at a time needs a durable record of the last completed window. If the next invocation jumps straight to the present, it loses the skipped interval. Store pending windows in a queue or process every interval since the last successful checkpoint.
+
+Keep database transactions short. For long file exports or calls to another system, record a claim and design explicit retries. A lock disappearing after a crash tells you nothing about whether an external payment went through.
+
+[Schedule a job in OpenShip](/docs/guides/jobs)
+
+Reference · [PostgreSQL · Advisory locks](https://www.postgresql.org/docs/current/explicit-locking.html#ADVISORY-LOCKS)

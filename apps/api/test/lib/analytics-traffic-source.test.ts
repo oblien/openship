@@ -20,6 +20,7 @@ import { describe, it, expect, beforeEach, vi } from "vitest";
 
 const h = vi.hoisted(() => ({
   project: null as Record<string, unknown> | null,
+  url: null as string | null,
   deploymentMeta: null as Record<string, unknown> | null,
   localRow: null as { id: string } | null,
   findLocalArgs: [] as string[],
@@ -31,7 +32,7 @@ const h = vi.hoisted(() => ({
 vi.mock("@repo/db", () => ({
   repos: {
     project: { findById: async () => h.project },
-    deployment: { findById: async () => (h.deploymentMeta ? { id: "d1", projectId: "p1", organizationId: "org-owning-this-project", meta: h.deploymentMeta } : null) },
+    deployment: { findById: async () => (h.deploymentMeta ? { id: "d1", projectId: "p1", organizationId: "org-owning-this-project", meta: h.deploymentMeta, url: h.url } : null) },
     domain: {
       getPrimaryByProject: async () => ({ hostname: "app.example.com", isPrimary: true }),
       listByProject: async () => [{ hostname: "app.example.com", isPrimary: true }],
@@ -57,11 +58,12 @@ vi.mock("@repo/platform/engine/lib/ssh-manager", () => ({ sshManager: { retain: 
 vi.mock("@repo/platform/engine/lib/platform-mode", () => ({ isOblienBackedDeployment: () => h.isCloud }));
 vi.mock("@repo/platform/engine/lib/system-debug", () => ({ systemDebug: () => {} }));
 
-const { resolveProjectTrafficSource } = await import("@repo/platform/engine/lib/project-analytics");
+const { resolveProjectTrafficSource, resolveProjectTrafficSources } = await import("@repo/platform/engine/lib/project-analytics");
 
 beforeEach(() => {
   h.project = { id: "p1", organizationId: "org-owning-this-project", activeDeploymentId: "d1" };
   h.deploymentMeta = null;
+  h.url = null;
   h.localRow = null;
   h.findLocalArgs = [];
   h.list.mockClear();
@@ -109,4 +111,28 @@ describe("analytics traffic source", () => {
     expect(h.findLocalArgs).toEqual([]);
     expect(h.list).not.toHaveBeenCalled();
   });
+});
+
+it.each(["static", "node"])("observes the %s release's distribution across primary URL changes", async (kind) => {
+  const awsRelease = { credentialId: "active-account", region: "eu-west-1", kind };
+  h.url = "https://assigned.cloudfront.net";
+  h.deploymentMeta = { deployTarget: "aws", awsRelease };
+  const expected = { kind: "cloudfront", deployTarget: "aws", domain: "assigned.cloudfront.net", destination: awsRelease };
+  expect(await resolveProjectTrafficSources("p1")).toEqual([expected]);
+  expect(await resolveProjectTrafficSource("p1", { domain: "someone-elses.example" })).toEqual(expected);
+  h.deploymentMeta.awsPublication = { url: h.url, primaryHostname: "app.example.com" };
+  h.url = "https://app.example.com";
+  const custom = { ...expected, alias: "app.example.com" };
+  expect(await resolveProjectTrafficSources("p1")).toEqual([custom]);
+  expect(await resolveProjectTrafficSources("p1", { domain: "app.example.com" })).toEqual([custom]);
+  expect(await resolveProjectTrafficSources("p1", { domain: "someone-elses.example" })).toEqual([custom]);
+  expect(h.findLocalArgs).toEqual([]);
+});
+
+it("keeps direct Lambda URLs out of CloudFront and local server analytics", async () => {
+  h.url = "https://legacy.lambda-url.eu-west-1.on.aws";
+  h.deploymentMeta = { deployTarget: "aws", awsRelease: { credentialId: "active-account", region: "eu-west-1", kind: "node" } };
+  expect(await resolveProjectTrafficSources("p1")).toEqual([]);
+  expect(await resolveProjectTrafficSource("p1")).toBeNull();
+  expect(h.findLocalArgs).toEqual([]);
 });

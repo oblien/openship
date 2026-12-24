@@ -18,7 +18,7 @@ import { useScopedResource, useScopedMutation } from "@/hooks/use-scoped-resourc
 import { referralRequest } from "@/lib/api/referral-program";
 import { reportClientError } from "@/lib/error-reporting";
 import { randomUUID } from "@/lib/random-uuid";
-import { referralDate, referralMoney, payoutCents } from "./referral-presentation";
+import { referralDate, referralErrorHandler, referralMoney, payoutCents } from "./referral-presentation";
 import { ReferralEmptyState } from "./ReferralEmptyState";
 import { ReferralSidebar } from "./ReferralSidebar";
 import { PayoutDestinationForm } from "./PayoutDestinationForm";
@@ -28,6 +28,12 @@ import { CreateReferralLink } from "./CreateReferralLink";
 const overview = () => referralRequest("overview");
 const pageSize = 10;
 type Tab = "offers" | "referrals" | "payouts";
+type LinkAction = "revokeOffer" | "deleteOffer";
+
+function linkAction(link: ReferralOffer): LinkAction | null {
+  if (link.status !== "revoked") return "revokeOffer";
+  return link.canDelete === true ? "deleteOffer" : null;
+}
 function useCopy() {
   const { t } = useI18n();
   return t.referrals;
@@ -402,19 +408,23 @@ function Records({
     { locale, t } = useI18n(),
     mutation = useScopedMutation();
   const [offset, setOffset] = useState(0),
-    [revoke, setRevoke] = useState<string | null>(null),
+    [confirmation, setConfirmation] = useState<{ id: string; action: LinkAction } | null>(null),
     [customer, setCustomer] = useState<ReferralCustomer | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
   const fetcher = useCallback(() => {
     void revision;
-    return referralRequest(tab, { limit: pageSize, offset });
-  }, [tab, offset, revision]);
+    return referralRequest(tab, { limit: pageSize, offset }).catch(
+      referralErrorHandler(copy.loadFailed),
+    );
+  }, [tab, offset, revision, copy.loadFailed]);
   const state = useScopedResource(fetcher);
-  const perform = async (operation: () => Promise<unknown>) => {
+  const perform = async (operation: () => Promise<unknown>, removesRow = false) => {
     if (await mutation.execute(operation)) {
-      setRevoke(null);
+      setConfirmation(null);
+      if (removesRow && offset > 0 && state.data?.items.length === 1) {
+        setOffset(offset - pageSize);
+      }
       onChanged();
-      state.refresh();
     }
   };
   const copyValue = async (value: string) => {
@@ -477,6 +487,8 @@ function Records({
             tab === "offers"
               ? (() => {
                   const link = item as ReferralOffer;
+                  const action = linkAction(link);
+                  const deleting = action === "deleteOffer";
                   return (
                     <article key={link.id} className="space-y-4 rounded-2xl bg-card p-5">
                       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -524,36 +536,47 @@ function Records({
                         <Button variant="ghost" size="sm" onClick={() => void copyValue(link.code)}>
                           {copied === link.code ? copy.copied : copy.copyCode}
                         </Button>
-                        {link.status === "active" && (
+                        {action && (
                           <Button
                             variant="ghost"
                             size="sm"
+                            className={
+                              deleting
+                                ? "ms-auto hover:bg-destructive/10 hover:text-destructive"
+                                : undefined
+                            }
                             disabled={mutation.busy}
-                            onClick={() => setRevoke(link.id)}
+                            onClick={() => setConfirmation({ id: link.id, action })}
                           >
-                            {copy.revoke}
+                            {deleting && <Icon name="trash" className="size-4" />}
+                            {deleting ? copy.deleteLink : copy.revoke}
                           </Button>
                         )}
                       </div>
-                      {revoke === link.id && (
+                      {action && confirmation?.id === link.id && confirmation.action === action && (
                         <div className="space-y-3 rounded-xl bg-background p-4">
-                          <p className="text-sm">{copy.revokeHint}</p>
+                          <p className="text-sm">
+                            {deleting ? copy.deleteLinkHint : copy.revokeHint}
+                          </p>
                           <div className="flex gap-2">
                             <Button
                               size="sm"
                               variant="destructive"
                               disabled={mutation.busy}
                               onClick={() =>
-                                void perform(() => referralRequest("revokeOffer", { id: link.id }))
+                                void perform(
+                                  () => referralRequest(action, { id: link.id }),
+                                  deleting,
+                                )
                               }
                             >
-                              {copy.confirmRevoke}
+                              {deleting ? copy.confirmDeleteLink : copy.confirmRevoke}
                             </Button>
                             <Button
                               variant="ghost"
                               size="sm"
                               disabled={mutation.busy}
-                              onClick={() => setRevoke(null)}
+                              onClick={() => setConfirmation(null)}
                             >
                               {copy.cancel}
                             </Button>

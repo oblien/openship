@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { eq } from "@repo/db";
 import { initPlatform, resetPlatform } from "@repo/adapters";
 import { OpenshipClient } from "@repo/sdk/client";
@@ -54,6 +54,25 @@ async function incident(owner: SeededOwner, serverId: string, resolved: boolean)
   if (resolved) await repos.serviceIncident.resolve(row.id, new Date(Date.now() - 1000));
   return row;
 }
+
+it("preserves visible incidents and partial coverage through HTTP and native clients", async () => {
+  const owner = await seedOwner();
+  const server = await seedServer(owner.orgId);
+  const active = await incident(owner, server, false);
+  const { remote, native } = await clients(owner);
+  const reader = vi.spyOn(repos.serverContainerStatus, "listBehindByOrg").mockRejectedValue(new Error("reader unavailable"));
+  try {
+    for (const client of [remote, native]) {
+      const feed = await client.list();
+      expect(feed.issues.some(row => row.id === `incident:${active.id}`)).toBe(true);
+      expect(feed.counts.partial).toBe(true);
+      expect(await client.summary()).toEqual(feed.counts);
+    }
+  } finally {
+    reader.mockRestore();
+  }
+  expect((await remote.summary()).partial).toBeUndefined();
+});
 
 describe("resolved monitoring history through the shared operation", () => {
   it("clears only resolved rows in the caller's org through HTTP and native SDK and retains the audit", async () => {

@@ -7,11 +7,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DockerRuntime, NoopInfraProvider, createHostExecutor } from "@repo/adapters";
 import { repos, type Deployment, type Project } from "@repo/db";
+import { buildBackgroundContext } from "@repo/platform/engine/lib/background-context";
 import { describeDockerE2E, requireDocker } from "../helpers/docker-e2e";
 import { seedDeployment, seedOrg, seedProject } from "../helpers/seed";
 
 describeDockerE2E("retry completed Docker artifacts without rebuilding", () => {
   let runtime: DockerRuntime;
+  let ctx: ReturnType<typeof buildBackgroundContext>;
   let project: Project;
   let failed: Deployment;
   let directory: string;
@@ -23,7 +25,8 @@ describeDockerE2E("retry completed Docker artifacts without rebuilding", () => {
     await runtime.pullImage("busybox:latest");
     directory = await mkdtemp(join(tmpdir(), "openship-artifact-retry-"));
     await writeFile(join(directory, "Dockerfile"), 'FROM busybox:latest\nCMD ["sleep", "3600"]\n');
-    const org = await seedOrg();
+    const org = await seedOrg({ ownsHost: true });
+    ctx = buildBackgroundContext(org);
     project = await seedProject(org.organizationId, {
       framework: "docker",
       // Release projects may retain repo metadata; a pinned image never needs its credentials.
@@ -146,7 +149,7 @@ describeDockerE2E("retry completed Docker artifacts without rebuilding", () => {
     const { redeployBuildSession } =
       await import("@repo/platform/engine/modules/deployments/build.service");
     const result = await redeployBuildSession(
-      { userId: "", organizationId: project.organizationId } as never,
+      ctx,
       failed.id,
       { reuseBuild: true },
     );

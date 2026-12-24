@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { repos } from "@repo/db";
+import { diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
 import type { Project } from "@repo/db";
 import { resolveServicePipelineMode } from "@repo/platform/engine/modules/deployments/build-pipeline";
 import {
@@ -179,6 +180,16 @@ describe("migration target artifact handover", () => {
     expect(h.requestBuild.mock.calls[0]?.[2]).not.toHaveProperty("handoverAppImage");
   });
 
+  it("continues the deployment if certificate discovery fails during a scan import", async () => {
+    const warn = vi.spyOn(errorDiagnostics, "warn").mockImplementation(() => {});
+    const failure = new Error("certificate discovery failed");
+    vi.mocked(engine.carrySourceCerts).mockRejectedValueOnce(failure);
+    await run();
+    expect(engine.carrySourceCerts).toHaveBeenCalledWith("source", "target", "org", chosen, undefined);
+    expect(warn).toHaveBeenCalledWith(expect.any(String), expect.stringContaining("cert carry skipped"), failure);
+    expect(engine.rollback).not.toHaveBeenCalled();
+  });
+
   it("preserves existing handover when an image was not transferred", async () => {
     imageRefs.clear();
     await run();
@@ -195,6 +206,7 @@ describe("migration target artifact handover", () => {
       vi.mocked(repos.service.listByProject).mockResolvedValue([]);
       await run({ projectMove: { projectId: "project", intent } });
       expect(engine.rollback).not.toHaveBeenCalled();
+      expect(engine.carrySourceCerts).toHaveBeenCalledWith("source", "target", "org", chosen, "project");
       const [, request, internal] = h.requestBuild.mock.calls[0]!;
       expect(request).toMatchObject({
         projectId: "project",
@@ -302,6 +314,7 @@ describe("migration target artifact handover", () => {
       { id: "reused", name: "db", enabled: true },
     ] as never);
     await run({ sourceServerId: "target" });
+    expect(engine.carrySourceCerts).not.toHaveBeenCalled();
     expect(engine.rollback).not.toHaveBeenCalled();
     expect(h.requestBuild.mock.calls[0]?.[1]).toMatchObject({
       serviceDeploymentMode: "services",

@@ -180,6 +180,20 @@ describe("syncProjectPublicRoutes", () => {
       redirectStatus: null,
     };
 
+    it("rejects redirects from operator origins before changing any domains", async () => {
+      domainRepo.listByProject.mockResolvedValue([{ ...apex, externalIngress: true, operatorManagedOrigin: true }]);
+      await expect(syncProjectPublicRoutes({
+        projectId: "proj_123",
+        endpoints: [
+          { domainType: "custom", customDomain: "example.com", port: 3000, redirectTo: "www.example.com", redirectStatus: 301 },
+          { domainType: "custom", customDomain: "www.example.com", port: 3000 },
+        ],
+      })).rejects.toThrow(/Return the origin route/);
+      expect(domainRepo.update).not.toHaveBeenCalled();
+      expect(domainRepo.create).not.toHaveBeenCalled();
+      expect(domainRepo.remove).not.toHaveBeenCalled();
+    });
+
     it("chooses the serving hostname as primary when the redirect is submitted first", async () => {
       await syncProjectPublicRoutes({
         projectId: "proj_123", currentDomains: [],

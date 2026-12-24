@@ -20,6 +20,7 @@ const luaDeployedServers = new Set<string>();
 
 async function assertTrafficAccess(ctx: ExecutionContext, sources: ProjectTrafficSource[]) {
   for (const source of sources) {
+    if (source.kind === "cloudfront" || source.kind === "worker") continue;
     if (source.kind === "cloud") {
       if (!env.CLOUD_MODE) assertCloudProxyScope(ctx);
       continue;
@@ -44,7 +45,7 @@ async function serverLogStreamToken(ctx: ExecutionContext, id: string, input?: S
 
   await assertTrafficAccess(ctx, [source]);
 
-  if (source.kind === "cloud") return { kind: "unavailable" as const };
+  if (source.kind !== "self-hosted") return { kind: "unavailable" as const };
   return { kind: "self-hosted" as const };
 }
 

@@ -1,7 +1,3 @@
-import {
-  } from '@/components/ui/dialog';
-import {
-  } from '@/components/ui/form';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { SettingsCard } from '@/components/settings/settings-card';
 import { LabelDialog } from '@/components/labels/label-dialog';
@@ -10,19 +6,15 @@ import { ScrollArea } from '@/components/ui/scroll-area';
 import { Separator } from '@/components/ui/separator';
 import { useTRPC } from '@/providers/query-provider';
 import { useMutation } from '@tanstack/react-query';
-import { Plus, Pencil } from 'lucide-react';
+import { MailIcon } from '@/components/icons/mail-icons';
 import { type Label as LabelType } from '@/types';
 import { Button } from '@/components/ui/button';
 
-import { Bin } from '@/components/icons/icons';
 import { useLabels } from '@/hooks/use-labels';
-
-
 
 import { Badge } from '@/components/ui/badge';
 
 import { m } from '@/paraglide/messages';
-
 
 import { useState } from 'react';
 import { toast } from 'sonner';
@@ -75,7 +67,7 @@ export default function LabelsPage() {
           <LabelDialog
             trigger={
               <Button>
-                <Plus className="mr-2 h-4 w-4" />
+                <MailIcon name="plus" />
                 {m['common.mail.createNewLabel']()}
               </Button>
             }
@@ -105,34 +97,35 @@ export default function LabelsPage() {
                   {m['common.mail.noLabelsAvailable']()}
                 </p>
               ) : (
-                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 md:grid-cols-6">
+                <div className="grid gap-2 @xl:grid-cols-2">
                   {labels?.map((label) => {
                     return (
                       <div
                         key={label.id}
-                        className="hover:bg-muted/50 group relative flex items-center justify-between rounded-lg p-3 transition-colors"
+                        className="bg-muted/40 flex min-w-0 items-center justify-between gap-3 rounded-xl px-3 py-2"
                       >
-                        <div className="flex items-center space-x-3">
+                        <div className="flex min-w-0 items-center">
                           <Badge
-                            className="px-2 py-1"
+                            className="min-w-0 px-2 py-1"
                             style={{
                               backgroundColor: label.color?.backgroundColor,
                               color: label.color?.textColor,
                             }}
                           >
-                            <span>{label.name}</span>
+                            <span className="truncate">{label.name}</span>
                           </Badge>
                         </div>
-                        <div className="dark:bg-panelDark absolute right-2 z-25 flex items-center gap-1 rounded-xl border bg-white p-1 opacity-0 shadow-sm transition-opacity group-hover:opacity-100">
+                        <div className="flex items-center gap-1 text-muted-foreground">
                           <Tooltip>
                             <TooltipTrigger asChild>
                               <Button
                                 variant="ghost"
                                 size="icon"
-                                className="h-6 w-6 [&_svg]:size-3.5"
+                                aria-label={m['common.labels.editLabel']()}
+                                className="size-8"
                                 onClick={() => handleEdit(label)}
                               >
-                                <Pencil className="text-[#898989]" />
+                                <MailIcon name="pen" />
                               </Button>
                             </TooltipTrigger>
                             <TooltipContent className="dark:bg-panelDark mb-1 bg-white">
@@ -144,10 +137,11 @@ export default function LabelsPage() {
                               <Button
                                 variant="ghost"
                                 size="icon"
-                                className="h-6 w-6 hover:bg-[#FDE4E9] dark:hover:bg-[#411D23] [&_svg]:size-3.5"
+                                aria-label={m['common.labels.deleteLabel']()}
+                                className="size-8 hover:bg-rose-500/10"
                                 onClick={() => handleDelete(label.id!)}
                               >
-                                <Bin className="fill-[#F43F5E]" />
+                                <MailIcon name="trash" className="text-rose-500" />
                               </Button>
                             </TooltipTrigger>
                             <TooltipContent className="dark:bg-panelDark mb-1 bg-white">

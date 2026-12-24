@@ -1,0 +1,42 @@
+---
+title: "Docker 是否过早终止了后台任务？"
+description: "使用临时 Node.js 容器比较两种停止时限。"
+date: "2026-12-16"
+category: "Docker"
+imageAlt: "完整关闭返回 0，中途终止返回 137"
+author: "OpenShip Team"
+---
+
+进程收到停止信号后可能仍在写入。宽限期一到，Docker 会强制终止进程。
+
+## 动手验证
+
+示例的收尾工作用时 1.2 秒。等到输出 `ready` 后再停止容器。
+
+```sh
+(
+cid=$(docker run -d node:22-alpine node -e '
+  const tick = setInterval(() => {}, 1000)
+  process.once("SIGTERM", () => {
+    console.log("draining")
+    clearInterval(tick)
+    setTimeout(() => console.log("finished"), 1200)
+  })
+  console.log("ready")
+') || exit 1
+sleep 1
+docker logs "$cid" | grep ready || exit 1
+docker stop -t 5 "$cid"
+docker logs "$cid"
+docker inspect -f '{{.State.ExitCode}}' "$cid"
+docker rm "$cid"
+)
+```
+
+## 检查要点
+
+五秒时出现 `finished` 和退出码 0。换成 `-t 1` 后，完成消息消失，退出码为 137。该退出码也可能有其他原因，需结合日志判断。
+
+[OpenShip 指南](/docs/guides/compose-multi-service)
+
+参考资料 · [Docker stop](https://docs.docker.com/reference/cli/docker/container/stop/) · [Compose stop_grace_period](https://docs.docker.com/reference/compose-file/services/#stop_grace_period)

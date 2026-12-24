@@ -36,6 +36,11 @@ import {
 import { useI18n, interpolate } from "@/components/i18n-provider";
 import { MailWelcomeCard } from "../cloud-mail-access";
 import { AddDomainButton } from "./add-domain-button";
+import { getApiErrorCode } from "@/lib/api/client";
+import { useSendingApi } from "../mail-sending-context";
+import { MailboxSmtpSettingsPanel } from "./mailbox-smtp-passwords";
+import { generatePassword } from "../mail-password";
+import { copyText } from "@/lib/clipboard";
 import { MailboxAvatar } from "./mailbox-avatar";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -126,6 +131,7 @@ export function MailboxesTab({
     return () => { current = false; };
   }, [serverId, activeDomain, revision, t.emailsAdmin.mailboxes.loadFailed]);
 
+  const { showUpgrade } = useSendingApi();
   const openCreate = () => {
     if (!activeDomain) return;
     const id = showModal({
@@ -134,6 +140,7 @@ export function MailboxesTab({
       showCloseButton: false,
       customContent: (
         <CreateMailboxForm
+          onLimit={showUpgrade && (() => showUpgrade("mailboxes"))}
           storageLimitMB={storageLimitMB}
           serverId={serverId}
           domain={activeDomain}
@@ -344,17 +351,21 @@ export function MailboxActionsMenu({
     return () => { current = false; };
   }, [open, row, serverId, domain, username, copy.loadFailed]);
 
-  const openMailboxAction = (row: AdminMailbox, action: "settings" | "password" | "delete") => {
+  const openMailboxAction = (row: AdminMailbox, action: "settings" | "password" | "delete" | "smtp") => {
     const cancel = () => hideModal(id);
     const saved = () => {
       cancel();
       onChanged();
     };
     const id = showModal({
+      width: action === "password" ? "min(28rem, 100%)" : undefined,
       maxWidth: action === "settings" ? "560px" : "520px",
-      showCloseButton: false,
+      showCloseButton: action === "smtp",
       customContent:
-        action === "delete" ? (
+        action === "smtp" ? <section className="space-y-4 p-6">
+          <h2 className="font-medium">SMTP</h2><p><bdi>{username}</bdi></p>
+          <MailboxSmtpSettingsPanel serverId={serverId} email={username} />
+        </section> : action === "delete" ? (
           <DeleteMailboxConfirm
             serverId={serverId}
             primaryDomain={primaryDomain}
@@ -390,6 +401,8 @@ export function MailboxActionsMenu({
           onClick: () => openMailboxAction(mailbox, "settings") },
         { id: "password", label: copy.changePassword, icon: <UiIcon name="key" className="size-4" />, disabled,
           onClick: () => openMailboxAction(mailbox, "password") },
+        ...(isManagedMailId(serverId) ? [{ id: "smtp", label: "SMTP", icon: <UiIcon name="server" className="size-4" />,
+          disabled, onClick: () => openMailboxAction(mailbox, "smtp") }] : []),
         { id: "sep", divider: true },
         { id: "delete", label: copy.deleteAction, icon: <UiIcon name="trash" className="size-4" />, variant: "danger", disabled,
           onClick: () => openMailboxAction(mailbox, "delete") },
@@ -448,6 +461,7 @@ function CreateMailboxForm({
   serverId,
   domain,
   defaultQuotaMB,
+  onLimit,
   onCancel,
   onCreated,
 }: {
@@ -455,6 +469,7 @@ function CreateMailboxForm({
   serverId: string;
   domain: string;
   defaultQuotaMB: number;
+  onLimit?: () => void;
   onCancel: () => void;
   onCreated: () => void;
 }) {
@@ -467,13 +482,18 @@ function CreateMailboxForm({
   );
 
   const submit = async () => {
-    await mailAdminApi.mailboxes.create(serverId, {
-      localPart: localPart.trim().toLowerCase(),
-      domain,
-      password,
-      name: name.trim() || undefined,
-      quotaMB: mailboxQuotaMB(quotaGB),
-    });
+    try {
+      await mailAdminApi.mailboxes.create(serverId, {
+        localPart: localPart.trim().toLowerCase(),
+        domain,
+        password,
+        name: name.trim() || undefined,
+        quotaMB: mailboxQuotaMB(quotaGB),
+      });
+    } catch (error) {
+      if (onLimit && getApiErrorCode(error) === "MAIL_MAILBOX_LIMIT") return onLimit();
+      throw error;
+    }
     onCreated();
   };
 
@@ -532,88 +552,58 @@ function MailboxPasswordField({
   const { t } = useI18n();
   const id = useId();
   const [visible, setVisible] = useState(false);
-  const generatePassword = () => {
-    const bytes = new Uint8Array(18);
-    crypto.getRandomValues(bytes);
-    setPassword(
-      btoa(String.fromCharCode(...bytes))
-        .replace(/\+/g, "0")
-        .replace(/\//g, "1")
-        .replace(/=/g, "")
-        .slice(0, 20),
-    );
-    setVisible(true);
-  };
-
   const [copied, setCopied] = useState(false);
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(value);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1200);
-    } catch (diagnosticFailure) {
-      observeCaughtError(
-        diagnosticFailure,
-        "dashboard/app/(dashboard)/emails/_components/admin/mailboxes-tab",
-      );
-      /* HTTP fallback */
-    }
+  const copy = t.emailsAdmin.mailboxes.create;
+  const toggle = visible ? t.auth.hidePassword : t.auth.showPassword;
+  const change = (password: string) => {
+    setCopied(false);
+    setPassword(password);
   };
   return (
-    <div>
-      <label htmlFor={id} className="mb-1.5 block text-sm font-medium">
-        {label}
-      </label>
-      <div className="flex items-center gap-2">
+    <div className="min-w-0 space-y-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <label htmlFor={id} className="text-sm font-medium">{label}</label>
+        <Button type="button" size="sm" variant="secondary" onClick={() => {
+          change(generatePassword());
+          setVisible(true);
+        }}>
+          <UiIcon name="key" />{copy.generate}
+        </Button>
+      </div>
+      <div className="relative" dir="ltr">
         <Input
           variant="filled"
           id={id}
           type={visible ? "text" : "password"}
           autoComplete="new-password"
+          spellCheck={false}
           aria-describedby={id + "-hint"}
           minLength={8}
           required
           value={value}
-          onChange={(event) => {
-            setPassword(event.target.value);
-            setCopied(false);
-          }}
-          className="min-w-0 flex-1"
+          onChange={event => change(event.target.value)}
+          className="pe-20 font-mono"
         />
-        <Button type="button" variant="secondary" className="h-11 shrink-0" onClick={generatePassword}>
-          <UiIcon name="key" />
-          {t.emailsAdmin.mailboxes.create.generate}
-        </Button>
+        <div className="absolute end-1 top-1/2 flex -translate-y-1/2">
+          <Button type="button" size="icon" variant="ghost" title={toggle} aria-label={toggle}
+            onClick={() => setVisible(!visible)}>
+            <UiIcon name={visible ? "eye-off" : "eye"} />
+          </Button>
+          <Button type="button" size="icon" variant="ghost" title={copy.copyPassword} aria-label={copy.copyPassword}
+            disabled={!value} onClick={async () => {
+              try {
+                await copyText(value);
+                setCopied(true);
+              } catch (error) {
+                observeCaughtError(error, "dashboard/app/(dashboard)/emails/_components/admin/mailboxes-tab");
+              }
+            }}>
+            <UiIcon name={copied ? "check" : "copy"} className={copied ? "text-success" : undefined} />
+            <span className="sr-only" role="status">{copied && t.settings.common.copied}</span>
+          </Button>
+        </div>
       </div>
-      <div className="mt-1.5 flex items-center gap-2">
-        <p id={id + "-hint"} className="me-auto text-xs text-muted-foreground">
-          {t.emailsAdmin.mailboxes.create.passwordHint}
-        </p>
-        {value && (
-          <>
-            <button
-              type="button"
-              onClick={() => setVisible(!visible)}
-              className="text-xs text-muted-foreground hover:text-foreground"
-            >
-              {visible ? t.emailsAdmin.mailboxes.create.hide : t.emailsAdmin.mailboxes.create.show}
-            </button>
-            <button
-              type="button"
-              onClick={copy}
-              className="p-1 text-muted-foreground hover:text-foreground"
-              title={t.emailsAdmin.mailboxes.create.copy}
-              aria-label={t.emailsAdmin.mailboxes.create.copyPassword}
-            >
-              {copied ? (
-                <UiIcon name="check" className="size-3.5 text-success" />
-              ) : (
-                <UiIcon name="copy" className="size-3.5" />
-              )}
-            </button>
-          </>
-        )}
-      </div>
+      <p id={id + "-hint"} className="text-xs text-muted-foreground">{copy.passwordHint}</p>
     </div>
   );
 }
@@ -635,6 +625,7 @@ function ChangeMailboxPassword({
   return (
     <FormModalContent
       title={copy.changePassword}
+      icon={<MailboxAvatar address={username} />}
       description={username}
       submitLabel={copy.changePassword}
       submittingLabel={copy.editForm.submitting}

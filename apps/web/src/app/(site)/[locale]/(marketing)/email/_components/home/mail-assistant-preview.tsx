@@ -2,7 +2,7 @@ import Image from 'next/image';
 import { useCopy } from '@/i18n/use-copy';
 import { MailChatExample } from './mail-chat-example';
 
-// The three feature illustrations and the layered chat follow Zero's original mail landing.
+// The three feature illustrations follow Zero's original mail landing.
 const features = [
   { title: 'Inbox', description: 'Read, reply and file a message without leaving the keyboard.', src: '/mail-list.png' },
   { title: 'Summarize a thread', description: 'Catch up on a long conversation before you reply.', src: '/ai-summary.png' },
@@ -24,14 +24,7 @@ export function MailAssistantPreview() {
           </figure>
         ))}
       </div>
-      <section id="mail-assistant" aria-labelledby="mail-assistant-title" className="mail-section">
-        <h2 id="mail-assistant-title" className="mail-heading">
-          {copy("Ask your inbox.")}
-          <span className="block text-white/45">{copy("Get the short version.")}</span>
-        </h2>
-        <p className="mail-intro">{copy("On your server or in a dedicated Cloud inbox, let the assistant prepare replies and follow-ups. You approve what gets sent.")}</p>
-        <MailChatExample />
-      </section>
+      <MailChatExample />
     </>
   );
 }

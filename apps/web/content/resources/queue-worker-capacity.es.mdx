@@ -1,0 +1,26 @@
+---
+title: "¿Cuántos procesos hacen falta para vaciar la cola?"
+description: "Calcula la capacidad a partir del trabajo pendiente y el plazo."
+date: "2026-12-16"
+category: "Cloud"
+imageAlt: "Tres réplicas de la aplicación con bases de datos compartidas"
+author: "OpenShip Team"
+---
+
+Hay 18 000 tareas pendientes. Llegan diez por segundo y cada proceso termina cuatro.
+
+## Haz la prueba
+
+Para vaciar la cola en una hora necesitas terminar cinco tareas adicionales por segundo. Cuatro procesos bastarían a ritmo constante.
+
+```text
+3 × 4 − 10 = 2/s    18,000 ÷ 2 = 150 min
+4 × 4 − 10 = 6/s    18,000 ÷ 6 =  50 min
+5 × 4 − 10 = 10/s   18,000 ÷ 10 = 30 min
+```
+
+## Qué comprobar
+
+Tras diez minutos deberían quedar 14 400. Si quedan más, revisa reintentos y límites de la base de datos.
+
+[Guía de OpenShip](/docs/guides/mcp-clusters-and-scaling)

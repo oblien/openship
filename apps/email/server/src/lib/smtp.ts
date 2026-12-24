@@ -33,13 +33,16 @@ export interface SendInput {
   attachments?: Mail.Attachment[];
 }
 
+export type UploadedAttachment = { name: string; type: string; base64: string; contentId?: string };
+
 export function decodeAttachments(
-  attachments?: Array<{ name: string; type: string; base64: string }>,
+  attachments?: UploadedAttachment[],
 ): Mail.Attachment[] | undefined {
   return attachments?.map((a) => ({
     filename: a.name,
     content: Buffer.from(a.base64, 'base64'),
-    contentType: a.type,
+    contentType: a.type || 'application/octet-stream',
+    ...(a.contentId && { cid: a.contentId, contentDisposition: 'inline' as const }),
   }));
 }
 

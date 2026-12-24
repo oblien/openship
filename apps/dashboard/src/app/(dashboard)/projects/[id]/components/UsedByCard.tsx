@@ -1,5 +1,6 @@
 "use client";
 
+import { projectEnvironmentHref } from "@/context/project-environments";
 import { Icon as UiIcon } from "@repo/ui/icons";
 
 import Link from "next/link";
@@ -66,7 +67,7 @@ export function UsedByCard({ projectId, serviceId }: { projectId: string; servic
               </p>
             </div>
             <Link
-              href={`/projects/${targetId}`}
+              href={projectEnvironmentHref(targetId)}
               aria-label={c.usedByOpen}
               className="shrink-0 rounded-lg p-1.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
             >

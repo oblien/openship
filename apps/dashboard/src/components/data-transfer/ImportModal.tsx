@@ -7,6 +7,7 @@ import { useRef, useState } from "react";
 import { Modal } from "@/components/ui/Modal";
 import { CustomSelect } from "@/components/ui/CustomSelect";
 import { Button } from "@/components/ui/button";
+import { useI18n, interpolate } from "@/components/i18n-provider";
 import {
   dataTransferApi,
   type ImportMode,
@@ -18,7 +19,6 @@ import { getApiErrorMessage, setActiveOrganizationId } from "@/lib/api/client";
 import { formatBytes } from "@/lib/formatBytes";
 import {
   ALL_HISTORY,
-  HISTORY_LABELS,
   TransferOption,
   TransferProjectPicker,
   TransferWarnings,
@@ -27,6 +27,15 @@ import {
 } from "./TransferOptions";
 
 export function ImportModal({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const { t } = useI18n();
+  const d = t.dataTransfer;
+  const historyLabels = {
+    analytics: d.historyAnalytics,
+    activity: d.historyActivity,
+    backups: d.historyBackups,
+    incidents: d.historyIncidents,
+    migrations: d.historyMigrations,
+  };
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState<ImportPreview | null>(null);
   const [archiveScope, setArchiveScope] = useState<"instance" | "projects">("projects");
@@ -67,7 +76,7 @@ export function ImportModal({ open, onClose }: { open: boolean; onClose: () => v
     setPassphrase("");
     setMode("merge");
     try {
-      if (chosen.size > 500_000_000) throw new Error("Export files must be no larger than 500 MB.");
+      if (chosen.size > 500_000_000) throw new Error(d.fileTooLarge);
       const initial = await dataTransferApi.previewFile(chosen, undefined, reportProgress);
       setArchiveScope(initial.scope);
       // Preserve what the user exported. Replacing an instance is reviewed here
@@ -92,7 +101,7 @@ export function ImportModal({ open, onClose }: { open: boolean; onClose: () => v
       setPreview(review);
       setReviewedKey(JSON.stringify({ selection: next, mode: nextMode }));
     } catch (error) {
-      setError(getApiErrorMessage(error, "Could not inspect this export."));
+      setError(getApiErrorMessage(error, d.couldNotInspectExport));
     } finally {
       setBusy(false);
     }
@@ -108,7 +117,7 @@ export function ImportModal({ open, onClose }: { open: boolean; onClose: () => v
       setPreview(next);
       setReviewedKey(currentKey);
     } catch (error) {
-      setError(getApiErrorMessage(error, "Could not review this selection."));
+      setError(getApiErrorMessage(error, d.couldNotReviewSelection));
     } finally {
       setBusy(false);
     }
@@ -116,13 +125,7 @@ export function ImportModal({ open, onClose }: { open: boolean; onClose: () => v
   const apply = async () => {
     if (!file || !canImport || busy || importLock.current) return;
     const effectiveMode = selection.scope === "projects" ? "merge" : mode;
-    if (
-      effectiveMode === "wipe" &&
-      !window.confirm(
-        "Replace this entire instance, including all projects, users, sessions, servers, and settings, with this export? This cannot be undone.",
-      )
-    )
-      return;
+    if (effectiveMode === "wipe" && !window.confirm(d.confirmReplaceInstance)) return;
     importLock.current = true;
     setBusy(true);
     setError("");
@@ -140,7 +143,7 @@ export function ImportModal({ open, onClose }: { open: boolean; onClose: () => v
       setResult(imported);
       setPassphrase("");
     } catch (error) {
-      setError(getApiErrorMessage(error, "Import failed."));
+      setError(getApiErrorMessage(error, d.importFailed));
       // Destination state may have changed since review; keep the uploaded file.
       setReviewedKey("");
     } finally {
@@ -171,47 +174,52 @@ export function ImportModal({ open, onClose }: { open: boolean; onClose: () => v
           </div>
           <div>
             <h2 className="text-base font-semibold text-foreground">
-              {result ? "Import complete" : "Import from an export"}
+              {result ? d.importComplete : d.importFromExport}
             </h2>
-            <p className="mt-1 text-xs text-muted-foreground">
-              Choose the scope, review dependencies, then import into this control plane.
-            </p>
+            <p className="mt-1 text-xs text-muted-foreground">{d.importIntro}</p>
           </div>
         </div>
         {result ? (
           <div className="space-y-4">
             <p className="flex items-center gap-2 text-sm text-foreground">
               <UiIcon name="check" className="size-4 text-success" />
-              {result.rowsRestored.toLocaleString()} records and{" "}
-              {result.secretsRehydrated.toLocaleString()} credential records restored.
+              {interpolate(d.restoredSummary, {
+                records: result.rowsRestored.toLocaleString(),
+                credentials: result.secretsRehydrated.toLocaleString(),
+              })}
             </p>
             {result.projectsCreated !== undefined && (
               <p className="text-sm text-muted-foreground">
-                {result.projectsCreated} environments created · {result.projectsUpdated} updated ·{" "}
-                {result.projectsSkipped} skipped.
+                {interpolate(d.environmentsSummary, {
+                  created: String(result.projectsCreated),
+                  updated: String(result.projectsUpdated),
+                  skipped: String(result.projectsSkipped),
+                })}
               </p>
             )}
             <TransferWarnings
               warnings={[
                 ...(result.warnings ?? []),
-                ...result.localPathProjects.map(
-                  (project) =>
-                    `${project.slug}: reconnect or re-upload the source folder (${project.localPath}) before deploying.`,
+                ...result.localPathProjects.map((project) =>
+                  interpolate(d.reconnectSourceFolder, {
+                    name: project.slug,
+                    path: project.localPath,
+                  }),
                 ),
               ]}
             />
             <button type="button" className={transferButtonClass} onClick={close}>
-              {result.mode === "wipe" ? "Continue to restored workspaces" : "Done"}
+              {result.mode === "wipe" ? d.continueToWorkspaces : d.done}
             </button>
           </div>
         ) : (
           <>
             <div className="space-y-2">
-              <p className="text-sm font-medium text-foreground">1. Choose an export file</p>
+              <p className="text-sm font-medium text-foreground">{d.chooseExportFileStep}</p>
               <input
                 ref={fileInputRef}
                 type="file"
-                aria-label="Export file"
+                aria-label={d.exportFile}
                 accept=".json,application/json"
                 disabled={busy}
                 className="hidden"
@@ -222,13 +230,20 @@ export function ImportModal({ open, onClose }: { open: boolean; onClose: () => v
                 }}
               />
               <div className="flex flex-wrap items-center gap-3 rounded-xl bg-muted/40 p-3">
-                <Button type="button" variant="secondary" disabled={busy} onClick={() => fileInputRef.current?.click()}>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  disabled={busy}
+                  onClick={() => fileInputRef.current?.click()}
+                >
                   <UiIcon name="upload" className="size-4" />
-                  {file ? "Change file" : "Choose file"}
+                  {file ? d.changeFile : d.chooseFile}
                 </Button>
                 <p className="min-w-0 flex-1 break-all text-xs text-muted-foreground">
-                  {file ? `${file.name} · ${formatBytes(file.size)}` : "OpenShip export · JSON · Up to 500 MB"}
-                  {progress && busy ? ` · Uploaded ${progress.done}/${progress.total} parts` : ""}
+                  {file ? `${file.name} · ${formatBytes(file.size)}` : d.exportFileHint}
+                  {progress && busy
+                    ? ` · ${interpolate(d.uploadedParts, { done: String(progress.done), total: String(progress.total) })}`
+                    : ""}
                 </p>
               </div>
             </div>
@@ -236,28 +251,28 @@ export function ImportModal({ open, onClose }: { open: boolean; onClose: () => v
               <p role="status" className="flex items-center gap-2 text-xs text-muted-foreground">
                 <UiIcon name="spinner" className="size-4 animate-spin" />
                 {progress && progress.done < progress.total
-                  ? "Uploading export…"
+                  ? d.uploadingExport
                   : reviewed
-                    ? "Importing selected records…"
-                    : "Reviewing export and destination…"}
+                    ? d.importingRecords
+                    : d.reviewingExport}
               </p>
             )}
             {preview && (
               <>
                 <label className="block space-y-2 text-sm font-medium text-foreground">
-                  2. Choose what to import
+                  {d.chooseImportStep}
                   <CustomSelect<ImportSelection["scope"]>
-                    aria-label="Import scope"
+                    aria-label={d.importScope}
                     value={selection.scope}
                     disabled={busy}
                     variant="filled"
                     triggerClassName="bg-muted/60 hover:bg-muted"
                     options={[
                       ...(preview.projects.length || archiveScope === "projects"
-                        ? [{ value: "projects" as const, label: "Selected projects into the current workspace" }]
+                        ? [{ value: "projects" as const, label: d.selectedProjectsScope }]
                         : []),
                       ...(archiveScope === "instance"
-                        ? [{ value: "instance" as const, label: "Entire instance, including accounts and settings" }]
+                        ? [{ value: "instance" as const, label: d.entireInstanceScope }]
                         : []),
                     ]}
                     onChange={(scope) => {
@@ -285,25 +300,21 @@ export function ImportModal({ open, onClose }: { open: boolean; onClose: () => v
                       disabled={busy}
                     />
                     <label className="block space-y-1 text-xs font-medium text-foreground">
-                      When a project already exists
+                      {d.whenProjectExists}
                       <CustomSelect<"skip" | "overwrite">
-                        aria-label="Project conflict policy"
+                        aria-label={d.projectConflictPolicy}
                         value={selection.conflictPolicy ?? "skip"}
                         disabled={busy}
                         variant="filled"
                         triggerClassName="bg-muted/60 hover:bg-muted"
                         options={[
-                          { value: "skip", label: "Keep destination project and skip its imported records" },
-                          { value: "overwrite", label: "Overwrite matching project records" },
+                          { value: "skip", label: d.keepDestinationProject },
+                          { value: "overwrite", label: d.overwriteProjectRecords },
                         ]}
-                        onChange={(conflictPolicy) =>
-                          patch({ conflictPolicy })
-                        }
+                        onChange={(conflictPolicy) => patch({ conflictPolicy })}
                       />
                       <span className="block pt-1 font-normal text-muted-foreground">
-                        Overwrite replaces the selected projects with the exported records,
-                        including removing destination-only records in the selected categories.
-                        Other projects and shared server connections are kept.
+                        {d.overwriteExplanation}
                       </span>
                     </label>
                     {preview.projects.some(
@@ -312,7 +323,7 @@ export function ImportModal({ open, onClose }: { open: boolean; onClose: () => v
                     ) && (
                       <details className="rounded-lg border border-border p-3 text-xs">
                         <DisclosureSummary className="cursor-pointer font-medium text-foreground">
-                          Override individual project conflicts
+                          {d.overrideConflicts}
                         </DisclosureSummary>
                         <div className="mt-3 space-y-3">
                           {preview.projects
@@ -330,23 +341,24 @@ export function ImportModal({ open, onClose }: { open: boolean; onClose: () => v
                                   {project.name} · {project.environmentName}
                                 </span>
                                 <CustomSelect<"default" | "skip" | "overwrite">
-                                  aria-label={`Conflict action for ${project.name} ${project.environmentName}`}
+                                  aria-label={interpolate(d.conflictActionFor, {
+                                    name: project.name,
+                                    environment: project.environmentName,
+                                  })}
                                   disabled={busy}
                                   className="w-40 shrink-0"
                                   variant="filled"
                                   triggerClassName="bg-muted/60 hover:bg-muted"
                                   value={selection.projectActions?.[project.id] ?? "default"}
                                   options={[
-                                    { value: "default", label: "Use default" },
-                                    { value: "skip", label: "Skip" },
-                                    { value: "overwrite", label: "Overwrite" },
+                                    { value: "default", label: d.useDefault },
+                                    { value: "skip", label: d.skip },
+                                    { value: "overwrite", label: d.overwrite },
                                   ]}
                                   onChange={(action) => {
                                     const actions = { ...selection.projectActions };
-                                    if (action === "default")
-                                      delete actions[project.id];
-                                    else
-                                      actions[project.id] = action;
+                                    if (action === "default") delete actions[project.id];
+                                    else actions[project.id] = action;
                                     patch({ projectActions: actions });
                                   }}
                                 />
@@ -357,26 +369,26 @@ export function ImportModal({ open, onClose }: { open: boolean; onClose: () => v
                     )}
                     <div className="grid gap-2 sm:grid-cols-2">
                       <TransferOption
-                        label="Domains and routing"
+                        label={d.domainsAndRouting}
                         checked={selection.includeDomains !== false}
                         onChange={(includeDomains) => patch({ includeDomains })}
                         disabled={busy}
                       />
                       <TransferOption
-                        label="Backup configuration"
+                        label={d.backupConfiguration}
                         checked={selection.includeBackups !== false}
                         onChange={(includeBackups) => patch({ includeBackups })}
                         disabled={busy}
                       />
                       <TransferOption
-                        label="Shared integrations"
+                        label={d.sharedIntegrations}
                         checked={selection.includeIntegrations !== false}
                         onChange={(includeIntegrations) => patch({ includeIntegrations })}
                         disabled={busy}
                       />
                       <TransferOption
-                        label="Overwrite matching shared settings"
-                        description="Also update shared integration credentials and backup destinations. This affects other projects using them."
+                        label={d.overwriteSharedSettings}
+                        description={d.overwriteSharedSettingsDescription}
                         checked={selection.overwriteDependencies === true}
                         onChange={(overwriteDependencies) => patch({ overwriteDependencies })}
                         disabled={busy}
@@ -384,13 +396,13 @@ export function ImportModal({ open, onClose }: { open: boolean; onClose: () => v
                     </div>
                     <details className="rounded-lg border border-border p-3 text-xs">
                       <DisclosureSummary className="cursor-pointer font-medium text-foreground">
-                        History to import
+                        {d.historyToImport}
                       </DisclosureSummary>
                       <div className="mt-3 grid gap-2 sm:grid-cols-2">
                         {ALL_HISTORY.map((category) => (
                           <TransferOption
                             key={category}
-                            label={HISTORY_LABELS[category]}
+                            label={historyLabels[category]}
                             checked={(selection.history ?? ALL_HISTORY).includes(category)}
                             disabled={busy}
                             onChange={(checked) =>
@@ -409,12 +421,9 @@ export function ImportModal({ open, onClose }: { open: boolean; onClose: () => v
                     {!!preview.servers.length && (
                       <div className="space-y-3 rounded-lg border border-border p-3">
                         <h3 className="text-sm font-medium text-foreground">
-                          Deployment and backup servers
+                          {d.deploymentAndBackupServers}
                         </h3>
-                        <p className="text-xs text-muted-foreground">
-                          Matching self-hosted servers are reused. Map missing or local targets to a
-                          server already connected here.
-                        </p>
+                        <p className="text-xs text-muted-foreground">{d.serverMappingIntro}</p>
                         {preview.servers.map((server) => (
                           <label
                             key={server.id}
@@ -425,26 +434,36 @@ export function ImportModal({ open, onClose }: { open: boolean; onClose: () => v
                               {server.host ? ` · ${server.host}:${server.port}` : ""}
                             </span>
                             <CustomSelect
-                              aria-label={`Destination server for ${server.name}`}
+                              aria-label={interpolate(d.destinationServerFor, {
+                                name: server.name,
+                              })}
                               variant="filled"
                               triggerClassName="bg-muted/60 hover:bg-muted"
                               disabled={busy}
                               value={selection.serverMappings?.[server.id] ?? ""}
                               options={[
-                                { value: "", label: server.action === "create"
-                                  ? "Import the included server connection"
-                                  : server.action === "reuse"
-                                    ? `Reuse ${preview.availableServers.find((target) => target.id === server.targetId)?.name ?? "matching server"}`
-                                    : "Choose a destination server" },
+                                {
+                                  value: "",
+                                  label:
+                                    server.action === "create"
+                                      ? d.importIncludedServer
+                                      : server.action === "reuse"
+                                        ? interpolate(d.reuseServer, {
+                                            name:
+                                              preview.availableServers.find(
+                                                (target) => target.id === server.targetId,
+                                              )?.name ?? d.matchingServer,
+                                          })
+                                        : d.chooseDestinationServer,
+                                },
                                 ...preview.availableServers.map((target) => ({
                                   value: target.id,
-                                  label: `${target.name} · ${target.isLocal ? "This host" : target.host}`,
+                                  label: `${target.name} · ${target.isLocal ? d.thisHost : target.host}`,
                                 })),
                               ]}
                               onChange={(targetId) => {
                                 const serverMappings = { ...selection.serverMappings };
-                                if (targetId)
-                                  serverMappings[server.id] = targetId;
+                                if (targetId) serverMappings[server.id] = targetId;
                                 else delete serverMappings[server.id];
                                 patch({ serverMappings });
                               }}
@@ -456,42 +475,36 @@ export function ImportModal({ open, onClose }: { open: boolean; onClose: () => v
                   </div>
                 ) : (
                   <label className="block space-y-1 text-xs font-medium text-foreground">
-                    Instance import mode
+                    {d.instanceImportMode}
                     <CustomSelect
-                      aria-label="Instance import mode"
+                      aria-label={d.instanceImportMode}
                       disabled={busy}
                       value={mode}
                       onChange={setMode}
                       variant="filled"
                       triggerClassName="bg-muted/60 hover:bg-muted"
                       options={[
-                        { value: "merge", label: "Add new records; stop if project records conflict" },
-                        { value: "wipe", label: "Replace the entire destination instance" },
+                        { value: "merge", label: d.mergeMode },
+                        { value: "wipe", label: d.replaceMode },
                       ]}
                     />
                     {mode === "wipe" && (
-                      <span className="block pt-2 text-danger">
-                        This replaces every destination project, account, session, server, and
-                        setting.
-                      </span>
+                      <span className="block pt-2 text-danger">{d.replaceWarning}</span>
                     )}
                   </label>
                 )}
                 <TransferOption
-                  label="Restore environment values, keys, and credentials"
+                  label={d.restoreSecrets}
                   checked={selection.includeSecrets !== false}
                   onChange={(includeSecrets) => patch({ includeSecrets })}
                   disabled={busy || !preview.hasSecrets}
                 />
                 {!preview.hasSecrets && (
-                  <p className="text-xs text-warning">
-                    This file contains no environment values or credentials. Export it again
-                    from the source to move those values.
-                  </p>
+                  <p className="text-xs text-warning">{d.noSecretsWarning}</p>
                 )}
                 {requiresPassphrase && selection.includeSecrets !== false && (
                   <label className="block space-y-1 text-xs font-medium text-foreground">
-                    Transfer password
+                    {d.transferPassword}
                     <input
                       type="password"
                       autoComplete="off"
@@ -503,11 +516,29 @@ export function ImportModal({ open, onClose }: { open: boolean; onClose: () => v
                   </label>
                 )}
                 <div className="space-y-3 border-t border-border pt-4">
-                  <h3 className="text-sm font-medium text-foreground">3. Review and import</h3>
+                  <h3 className="text-sm font-medium text-foreground">{d.reviewAndImportStep}</h3>
                   <p aria-live="polite" className="text-xs text-muted-foreground">
                     {reviewed
-                      ? `${preview.rows.toLocaleString()} records selected. ${selection.scope === "projects" ? `${preview.projects.filter((project) => project.action === "create").length} environments to create, ${preview.projects.filter((project) => project.action === "overwrite").length} to update, ${preview.projects.filter((project) => project.action === "skip").length} to skip.` : "This import includes instance accounts and settings."}`
-                      : "Selection changed. Review again to check conflicts and target mappings."}
+                      ? selection.scope === "projects"
+                        ? interpolate(d.reviewedProjectsSummary, {
+                            records: preview.rows.toLocaleString(),
+                            create: String(
+                              preview.projects.filter((project) => project.action === "create")
+                                .length,
+                            ),
+                            update: String(
+                              preview.projects.filter((project) => project.action === "overwrite")
+                                .length,
+                            ),
+                            skip: String(
+                              preview.projects.filter((project) => project.action === "skip")
+                                .length,
+                            ),
+                          })
+                        : interpolate(d.reviewedInstanceSummary, {
+                            records: preview.rows.toLocaleString(),
+                          })
+                      : d.selectionChanged}
                   </p>
                   <TransferWarnings
                     warnings={preview.warnings}
@@ -515,8 +546,9 @@ export function ImportModal({ open, onClose }: { open: boolean; onClose: () => v
                   />
                   {reviewed && !!preview.rowsRemoved && (
                     <p className="text-xs text-muted-foreground">
-                      {preview.rowsRemoved.toLocaleString()} destination-only records will be
-                      removed from the selected projects.
+                      {interpolate(d.destinationRecordsRemoved, {
+                        count: preview.rowsRemoved.toLocaleString(),
+                      })}
                     </p>
                   )}
                   <div className="flex flex-wrap gap-3">
@@ -526,7 +558,7 @@ export function ImportModal({ open, onClose }: { open: boolean; onClose: () => v
                       onClick={() => void review()}
                       className="rounded-lg border border-border px-4 py-2 text-sm text-foreground disabled:opacity-50"
                     >
-                      Review selection
+                      {d.reviewSelection}
                     </button>
                     <button
                       type="button"
@@ -536,8 +568,8 @@ export function ImportModal({ open, onClose }: { open: boolean; onClose: () => v
                     >
                       <UiIcon name="upload" className="size-4" />
                       {selection.scope === "instance" && mode === "wipe"
-                        ? "Replace instance"
-                        : "Import selection"}
+                        ? d.replaceInstance
+                        : d.importSelection}
                     </button>
                   </div>
                 </div>

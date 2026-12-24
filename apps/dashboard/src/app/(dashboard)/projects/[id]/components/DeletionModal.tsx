@@ -1,7 +1,10 @@
+import type { RemoveProjectInput } from "@repo/contracts";
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { Icon as UiIcon } from "@repo/ui/icons";
 import React, { useEffect, useId, useState } from "react";
 import Link from "next/link";
+import { scopedBillingHref } from "@/lib/billing-links";
+import { getActiveOrganizationId } from "@/lib/api/client";
 import { projectsApi } from "@/lib/api";
 import { connectionsApi, type ConnectionConsumer } from "@/lib/api/connections";
 import { Checkbox } from "@/components/ui/Checkbox";
@@ -11,13 +14,15 @@ import { useDialogFocus } from "@/hooks/useDialogFocus";
 interface Props {
   isOpen: boolean;
   onClose: () => void;
-  onConfirm: (wipeVolumes: boolean, recordOnly: boolean) => void;
+  onConfirm: (options: RemoveProjectInput) => void;
   projectName: string;
   projectId?: string | number;
   /** Static self-hosted signal from the caller (not cloud-managed). Gates the
    *  record-only option WITHOUT waiting on / trusting the live deletion preview,
    *  which can't resolve an unreachable or freshly-imported server. */
   selfHosted?: boolean;
+  managedProvider?: import("@repo/core").HostedTarget;
+  awsCompose?: import("@repo/core").AwsComposeOptions;
 }
 
 interface ServicePreview {
@@ -35,6 +40,7 @@ interface Preview {
   deploymentVolumes: string[];
   networks: string[];
   totalVolumes: number;
+  customDomains: string[];
 }
 
 export const DeletionModal = (props: Props) =>
@@ -47,6 +53,8 @@ const DeletionModalContent = ({
   projectName,
   projectId,
   selfHosted,
+  managedProvider,
+  awsCompose,
 }: Props) => {
   const { t } = useI18n();
   const titleId = useId();
@@ -56,6 +64,9 @@ const DeletionModalContent = ({
   // Record-only ("soft") delete: keep the workload + data on the server, drop
   // only the Openship record. Self-hosted only (hidden for cloud below).
   const [recordOnly, setRecordOnly] = useState(false);
+  // Release the Openship-managed DNS records (Cloudflare / DigitalOcean) of the
+  // project's custom domains only after explicit consent.
+  const [deleteDnsRecords, setDeleteDnsRecords] = useState(false);
   const [preview, setPreview] = useState<Preview | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
   // Projects this app is linked into. Deleting it unlinks them automatically
@@ -64,6 +75,7 @@ const DeletionModalContent = ({
   const [linkedProjects, setLinkedProjects] = useState<ConnectionConsumer[]>([]);
 
   const isConfirmDisabled = inputValue !== projectName;
+  const awsStoragePreview = !!awsCompose;
 
   // Reset state + fetch the deletion preview each time the modal opens.
   // Preview is a read-only snapshot of what teardown will touch - services
@@ -74,6 +86,7 @@ const DeletionModalContent = ({
     setInputValue("");
     setWipeVolumes(false);
     setRecordOnly(false);
+    setDeleteDnsRecords(false);
     setPreview(null);
     setLinkedProjects([]);
 
@@ -87,6 +100,11 @@ const DeletionModalContent = ({
       })
       .catch((diagnosticFailure) => {
         observeCaughtError(diagnosticFailure, "dashboard/app/(dashboard)/projects/[id]/components/DeletionModal"); /* informational — a failed read just hides the notice */ });
+    // The Docker volume preview cannot describe AWS data retention.
+    if (awsStoragePreview) {
+      setPreviewLoading(false);
+      return () => { cancelled = true; };
+    }
     projectsApi
       .deletionPreview(projectId)
       .then((res) => {
@@ -99,6 +117,7 @@ const DeletionModalContent = ({
             deploymentVolumes: res.preview.deploymentVolumes,
             networks: res.preview.networks,
             totalVolumes: res.preview.totalVolumes,
+            customDomains: res.preview.customDomains ?? [],
           });
         }
       })
@@ -106,7 +125,7 @@ const DeletionModalContent = ({
         observeCaughtError(diagnosticFailure, "dashboard/app/(dashboard)/projects/[id]/components/DeletionModal"); /* preview is informational - silent on failure */ })
       .finally(() => { if (!cancelled) setPreviewLoading(false); });
     return () => { cancelled = true; };
-  }, [isOpen, projectId]);
+  }, [isOpen, projectId, awsStoragePreview]);
 
   if (!isOpen) return null;
 
@@ -120,16 +139,30 @@ const DeletionModalContent = ({
     if (group) group.envKeys.push(l.envKey);
     else linkedGroups.set(l.targetProjectId, { name: l.targetName, envKeys: [l.envKey] });
   }
+  const customDomains = preview?.customDomains ?? [];
+  const showDnsBlock = !previewLoading && customDomains.length > 0 && !recordOnly;
+
   // Record-only is offered only for self-hosted projects (cloud must fully
   // delete — the backend enforces this regardless of the UI). Gate on the
   // caller's static signal when given (so an imported/unreachable-server project
   // still shows it), else fall back to the live preview.
-  const canRecordOnly = selfHosted ?? (!previewLoading && !!preview?.selfHosted);
-  const showWipeBlock = !previewLoading && hasVolumes && !recordOnly;
+  const canRecordOnly = !managedProvider && (selfHosted ?? (!previewLoading && !!preview?.selfHosted));
+  const awsServices = Object.values(awsCompose?.services ?? {});
+  const storage = [
+    ...(awsServices.some(service => service.target === "postgres" || service.target === "mysql") ? ["RDS or Aurora"] : []),
+    ...(awsServices.some(service => service.target === "valkey") ? ["ElastiCache for Valkey"] : []),
+    ...(awsServices.some(service => service.efs) ? ["EFS"] : []),
+  ];
+  const showWipeBlock = awsCompose ? storage.length > 0 : !previewLoading && hasVolumes && !recordOnly;
 
   const handleConfirm = () => {
     if (isConfirmDisabled) return;
-    onConfirm(showWipeBlock ? wipeVolumes : false, recordOnly);
+    // Record-only keeps the workload serving, so its DNS must keep resolving.
+    onConfirm({
+      wipeVolumes: showWipeBlock && wipeVolumes,
+      recordOnly,
+      deleteDnsRecords: showDnsBlock && deleteDnsRecords,
+    });
     onClose();
   };
 
@@ -179,7 +212,7 @@ const DeletionModalContent = ({
             <div className="rounded-xl border border-warning-border bg-warning-bg px-3 py-2.5 text-xs leading-relaxed text-warning">
               <p>{t.projectSettings.deletion.expiredCloudPlan}</p>
               <Link
-                href={{ pathname: "/billing/plans", query: { workspaceId: preview.renewalWorkspaceId } }}
+                href={scopedBillingHref("/billing/plans", { workspaceId: preview.renewalWorkspaceId, organizationId: getActiveOrganizationId() })}
                 prefetch={false}
                 className="mt-1.5 inline-block font-medium underline"
               >
@@ -255,7 +288,26 @@ const DeletionModalContent = ({
           )}
 
           {/* Wipe-volumes block - only shows when there's actual data on disk */}
-          {previewLoading ? (
+          {awsCompose && showWipeBlock ? (
+            <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-border/50 p-3">
+              <Checkbox
+                checked={wipeVolumes}
+                onCheckedChange={setWipeVolumes}
+                tone="destructive"
+                className="mt-0.5"
+                aria-label="Delete AWS data without a final snapshot"
+              />
+              <span className="min-w-0 flex-1 space-y-1 text-sm">
+                <span className="block font-medium">Delete persistent AWS data</span>
+                <span className="block text-xs text-muted-foreground">{storage.join(" · ")}</span>
+                <span className="block text-xs leading-relaxed text-muted-foreground">
+                  {wipeVolumes
+                    ? "AWS deletes these resources without a final snapshot. Back up anything you need before continuing."
+                    : "By default, AWS takes final database and cache snapshots and retains EFS file systems. AWS continues billing for retained data until you remove it in AWS."}
+                </span>
+              </span>
+            </label>
+          ) : previewLoading ? (
             <div className="flex items-center gap-2 rounded-xl border border-border/30 bg-muted/10 px-3 py-2.5 text-xs text-muted-foreground">
               <UiIcon name="spinner" className="size-3.5 animate-spin" />
               {t.projectSettings.deletion.scanning}
@@ -315,6 +367,43 @@ const DeletionModalContent = ({
             </div>
           ) : null}
 
+          {/* DNS records — only when the project has custom domains. Openship
+              deletes only the records it created (ownership marker), never the
+              operator's own MX/SPF/CAA at the zone apex. */}
+          {showDnsBlock && (
+            <div className="rounded-xl border border-border/50 overflow-hidden">
+              <label className="flex cursor-pointer items-start gap-3 bg-muted/15 px-3 py-3">
+                <Checkbox
+                  checked={deleteDnsRecords}
+                  onCheckedChange={setDeleteDnsRecords}
+                  className="mt-0.5"
+                  aria-label={t.projectSettings.deletion.dnsLabel}
+                />
+                <span className="min-w-0 flex-1">
+                  <span className="flex items-center gap-2">
+                    <UiIcon name="globe" className="size-3.5 text-muted-foreground" />
+                    <span className="text-sm font-medium text-foreground">
+                      {t.projectSettings.deletion.dnsLabel}
+                    </span>
+                  </span>
+                  <span className="mt-1 block text-xs leading-relaxed text-muted-foreground">
+                    {deleteDnsRecords
+                      ? t.projectSettings.deletion.dnsOn
+                      : t.projectSettings.deletion.dnsOff}
+                  </span>
+                </span>
+              </label>
+              <ul className="border-t border-border/40 divide-y divide-border/30">
+                {customDomains.map((hostname) => (
+                  <li key={hostname} className="flex items-center gap-3 px-3 py-2.5">
+                    <UiIcon name="globe" className="size-3.5 text-muted-foreground/70 shrink-0" />
+                    <span className="font-mono text-[12px] text-foreground truncate">{hostname}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
           {recordOnly ? (
             // Non-destructive: nothing on the server is touched.
             <div className="rounded-xl border border-border/50 bg-muted/20 px-3 py-2.5">
@@ -325,7 +414,13 @@ const DeletionModalContent = ({
           ) : (
             <div className="rounded-xl border border-warning-border bg-warning-bg px-3 py-2.5">
               <p className="text-xs text-warning leading-relaxed">
-                {wipeVolumes
+                {awsCompose
+                  ? "This removes the AWS services, schedules, routes, network and credentials created for this project. Existing external endpoints remain untouched."
+                  : managedProvider === "cloudflare"
+                  ? "This permanently removes the Worker, deployed assets, and custom domain bindings created for this project."
+                  : managedProvider === "aws"
+                  ? "This permanently removes the AWS endpoint, release files, and hosting resources created for this project."
+                  : wipeVolumes
                   ? t.projectSettings.deletion.amberWipe
                   : t.projectSettings.deletion.amberNoWipe}
               </p>

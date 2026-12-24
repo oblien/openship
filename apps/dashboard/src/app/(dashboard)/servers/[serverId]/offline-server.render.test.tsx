@@ -264,6 +264,25 @@ describe("GitHub on a customer-connected SSH server", () => {
   });
 });
 
+it("renders automatic GPU and build-cache controls together with distinct identities", async () => {
+  const consoleError = vi.spyOn(console, "error");
+  try {
+    const text = await mountOfflineServer({ status: 200, body: { ok: true, components: [] } }, {
+      ...OFFLINE_SERVER,
+      connection: "ssh",
+      gpu: { override: null, probed: false, available: false },
+      buildCacheBudgetBytes: null,
+      capabilities: { buildCacheBudget: true },
+    });
+    expect(text).toContain(baseDictionary.servers.gpu.title);
+    expect(text).toContain(baseDictionary.servers.buildCache.title);
+    expect(consoleError.mock.calls.flat().join(" ")).not.toContain("same key");
+    expect(errors).toEqual([]);
+  } finally {
+    consoleError.mockRestore();
+  }
+});
+
 it("opens project recovery from a connected Desktop server", async () => {
   await mountOfflineServer({ status: 200, body: { ok: true, components: [] } }, {
     ...OFFLINE_SERVER,

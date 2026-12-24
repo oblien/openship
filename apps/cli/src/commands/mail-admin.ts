@@ -34,7 +34,6 @@ export function registerMailAdminCommands(parent: Command): void {
     ["get", "getDomain", "Read a mail domain"],
     ["dependents", "domainDependents", "Count affected mailboxes and aliases before deletion"],
     ["dns", "getDomainDns", "Read required records and their acknowledgment"],
-    ["dns-plan", "planDomainDns", "Preview DNS changes without writing records"],
   ] as const) {
     domain
       .command(name)
@@ -45,25 +44,42 @@ export function registerMailAdminCommands(parent: Command): void {
         printResult(async () => (await mail())[method](id, name)),
       );
   }
-  for (const [name, method, description] of [
-    ["dns-apply", "applyDomainDns", "Apply the domain's DNS records using its connected provider"],
-    ["dns-ack", "acknowledgeDomainDns", "Confirm that you have published the required records"],
-  ] as const) {
-    domain
-      .command(name)
-      .argument("<server>")
-      .argument("<domain>")
-      .description(description)
-      .option("-y, --yes", "Confirm DNS operation")
-      .action((id: string, name: string, opts) =>
-        printResult(async () => {
-          await confirmOrExit(opts.yes, `${description} for ${name}?`);
-          const result = await (await mail())[method](id, name);
-          if ("provisioned" in result && !result.provisioned) process.exitCode = 1;
-          return result;
-        }),
-      );
-  }
+  domain
+    .command("dns-plan")
+    .argument("<server>")
+    .argument("<domain>")
+    .description("Preview mail DNS changes and return a plan ID")
+    .option("--credential <id>", "DNS connection to use")
+    .action((id: string, name: string, opts) =>
+      printResult(async () => (await mail()).planDomainDns(id, name, { credentialId: opts.credential })),
+    );
+  domain
+    .command("dns-apply")
+    .argument("<server>")
+    .argument("<domain>")
+    .description("Apply reviewed mail DNS changes")
+    .requiredOption("--plan <id>", "Plan ID from dns-plan")
+    .option("-y, --yes", "Confirm DNS operation")
+    .action((id: string, name: string, opts) =>
+      printResult(async () => {
+        await confirmOrExit(opts.yes, `Apply reviewed DNS changes for ${name}?`);
+        const result = await (await mail()).applyDomainDns(id, name, { planId: opts.plan });
+        if (!result.provisioned) process.exitCode = 1;
+        return result;
+      }),
+    );
+  domain
+    .command("dns-ack")
+    .argument("<server>")
+    .argument("<domain>")
+    .description("Confirm that you have published the required records")
+    .option("-y, --yes", "Confirm DNS operation")
+    .action((id: string, name: string, opts) =>
+      printResult(async () => {
+        await confirmOrExit(opts.yes, `Confirm that you have published the required records for ${name}?`);
+        return (await mail()).acknowledgeDomainDns(id, name);
+      }),
+    );
   domain
     .command("pending-dns")
     .argument("<server>")

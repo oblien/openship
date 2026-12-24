@@ -59,7 +59,7 @@
   },
   "features": {
     "everythingIn": "{inherited} の全機能に加えて:",
-    "staticOnly": "静的サイトのみ — SSG、SPA、素の HTML",
+    "staticOnly": "ビルド済みフォルダーから静的プロジェクトを{maxProjects}件公開",
     "anyWorkload": "何でも動かせる — コンテナ、Compose、ワーカー、Postgres、Redis",
     "runningServices": "同時に稼働するアプリ・データベース・ワーカー {runningServices} 個",
     "buildMinutes": "毎月 {buildMinutes} 分のビルド時間",

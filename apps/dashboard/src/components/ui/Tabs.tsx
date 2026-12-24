@@ -38,6 +38,8 @@ interface TabsProps<K extends string> {
   orientation?: "horizontal" | "vertical";
   /** Two columns use filled cells in horizontal reading order. */
   columns?: 1 | 2;
+  /** Center each icon and label together within its tab. */
+  centered?: boolean;
   /** Local tab panels use `${idPrefix}-panel-${key}` and are labelled by
    *  `${idPrefix}-tab-${key}`. Enables tab semantics and keyboard navigation. */
   idPrefix?: string;
@@ -55,6 +57,7 @@ export function Tabs<K extends string>({
   fullWidth = false,
   orientation = "horizontal",
   columns = 1,
+  centered = false,
   idPrefix,
   ariaLabel,
 }: TabsProps<K>) {
@@ -136,6 +139,8 @@ export function Tabs<K extends string>({
         const className = cn(
           "relative inline-flex min-w-0 shrink-0 items-center gap-2 whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/40",
           size === "sm" ? "px-3 text-xs" : "px-4 text-sm",
+          !stacked && filled && fullWidth && centered && ["grow", size === "sm" && "gap-1.5 px-0.5"],
+          centered && "justify-center",
           variant === "pills" && !stacked ? "py-2" : "py-2.5",
           filled
             ? ["rounded-xl text-start", active
@@ -148,7 +153,7 @@ export function Tabs<K extends string>({
         const inner = (
           <>
             {leading ?? (Icon && <UiIcon name={Icon} className="size-4" />)}
-            {filled ? <span className="min-w-0 flex-1 truncate">{label}</span> : label}
+            {filled ? <span className={cn("min-w-0 truncate", !centered && "flex-1")}>{label}</span> : label}
             {count !== undefined && (
               <span
                 className={`rounded-full px-1.5 py-0.5 text-xs font-medium tabular-nums ${

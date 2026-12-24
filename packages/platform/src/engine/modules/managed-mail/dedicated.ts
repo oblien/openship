@@ -6,7 +6,8 @@ import { AppError, isValidCustomHostname, mailMonthlyCents, PRICING } from "@rep
 import { CLOUD_DOCKER_IMAGE, cloudWorkspaceCreationFailure, OblienError } from "@repo/adapters";
 import { dedicatedMailMonthlyCents, dedicatedVmNamespace, type PaidMailPlan, type WebmailAddress } from "@repo/core/managed-mail";
 import { repos, type DedicatedMailOrder } from "@repo/db";
-import { env, runtimeTarget } from "../../config/env";
+import { mailReturnUrl, subscriptionReturnUrls } from "../billing/billing-return-url";
+import { env } from "../../config/env";
 import { getOblienBillingApi, getOblienClient } from "../../lib/oblien-client";
 import { assertOblienEntitlementMatchesSubscription } from "../../lib/oblien-billing-api";
 import { ensureCloudNamespace } from "../../lib/oblien-namespace";
@@ -15,12 +16,7 @@ import { createProvisionLock } from "../../lib/provision-lock";
 import { isExpiredCheckout } from "../billing/workspace-checkout";
 
 function returnUrl(row: Order) {
-  const url = new URL("/emails", runtimeTarget.dashboard);
-  url.search = new URLSearchParams({
-    organizationId: row.organizationId,
-    serviceId: row.id,
-  }).toString();
-  return url.href;
+  return mailReturnUrl(row.organizationId, row.id);
 }
 
 async function session(row: Order) {
@@ -44,8 +40,7 @@ async function session(row: Order) {
       openship_namespace: row.billingNamespace,
       openship_mail_service: row.id,
     },
-    successUrl: returnUrl(row),
-    cancelUrl: returnUrl(row),
+    ...subscriptionReturnUrls(row.organizationId, { service: "dedicated", serviceId: row.id }),
   });
   if (row.checkoutId && row.checkoutId !== result.checkoutId)
     throw new AppError("The dedicated checkout identity changed.", 502);

@@ -36,7 +36,7 @@ services:
       TRUSTED_ORIGINS: http://127.0.0.1:3040,http://127.0.0.1:3041
       COOKIE_DOMAIN: 127.0.0.1
       NODE_EXTRA_CA_CERTS: /certs/ca.crt
-      MAIL_PUBLIC_URL: http://127.0.0.1:3041
+      MAIL_PUBLIC_URL: http://127.0.0.1:3040
       MAIL_MINDWIRE_TARGETS: "{}"
       MAIL_MINDWIRE_DOCKER_SOCKET: /var/run/docker.sock
       MAIL_MINDWIRE_DOCKER_NETWORK: openship-mail-sample_default

@@ -8,29 +8,23 @@ export const serializedFileSchema = z.object({
   base64: z.string(),
 });
 
-export const serializeFiles = async (files: File[]) => {
-  return await Promise.all(
-    files.map(async (file) => {
-      const reader = new FileReader();
-      const base64 = await new Promise<string>((resolve, reject) => {
-        reader.onerror = reject;
-        reader.onload = () => {
-          const base64String = reader.result as string;
-          resolve(base64String.split(',')[1]!); // Remove the data URL prefix
-        };
-        reader.readAsDataURL(file);
-      });
+export function readDataUrl(file: File) {
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error('This file could not be read.'));
+    reader.readAsDataURL(file);
+  });
+}
 
-      return {
-        name: file.name,
-        type: file.type,
-        size: file.size,
-        lastModified: file.lastModified,
-        base64,
-      };
-    }),
-  );
-};
+export const serializeFiles = async (files: File[]) =>
+  Promise.all(files.map(async (file) => ({
+    name: file.name,
+    type: file.type,
+    size: file.size,
+    lastModified: file.lastModified,
+    base64: (await readDataUrl(file)).split(',')[1]!,
+  })));
 
 export const deserializeFiles = (serializedFiles: z.infer<typeof serializedFileSchema>[]) => {
   return serializedFiles.map((data) => {

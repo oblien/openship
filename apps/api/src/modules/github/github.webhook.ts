@@ -71,7 +71,7 @@ export const githubWebhookProvider: WebhookProvider<GitHubVerification> = {
     if (typeof rawAppId === "number" && Number.isSafeInteger(rawAppId) && rawAppId > 0)
       appId = rawAppId;
 
-    const ref = ["push", "check_run", "pull_request"].includes(event) && webhookRepository(parsed);
+    const ref = ["push", "check_run", "pull_request", "ping"].includes(event) && webhookRepository(parsed);
     const [candidates, sourceSecrets] = await Promise.all([
       ref ? repositorySigningKeys(ref) : [],
       collectGitHubSourceWebhookSecrets({

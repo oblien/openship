@@ -63,6 +63,9 @@ export async function connectManagedServer(c: Context) {
 export async function serverUsage(c: Context) {
   return c.json(await operationData(c, operations().usage(operationContext(c), param(c, "id"))));
 }
+export async function getServerFirewall(c: Context) {
+  return c.json(await operationData(c, operations().getFirewall(operationContext(c), param(c, "id"))));
+}
 export async function getServerNetworkSettings(c: Context) {
   const details = c.req.query("details");
   const input = parseInput(ServerResourceSchemas.getNetworkSettings.input, {

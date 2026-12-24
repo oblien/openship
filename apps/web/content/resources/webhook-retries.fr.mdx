@@ -1,0 +1,35 @@
+---
+title: "Relivrer un webhook sans traiter deux fois l’événement"
+description: "Simulez deux livraisons dans PostgreSQL."
+date: "2026-12-16"
+category: "Engineering"
+imageAlt: "PostgreSQL ne stocke evt_17 qu’une fois"
+author: "OpenShip Team"
+---
+
+La réponse peut se perdre après l’écriture. Vérifiez la signature et attendez la validation de l’écriture avant de confirmer la réception.
+
+## Faire le test
+
+La table temporaire reçoit deux livraisons identiques. La clé associe fournisseur, compte et événement.
+
+```sql
+CREATE TEMP TABLE inbox (
+  provider text, account text, event_id text,
+  PRIMARY KEY (provider, account, event_id)
+);
+INSERT INTO inbox VALUES
+  ('demo', 'shop-a', 'evt_17'),
+  ('demo', 'shop-a', 'evt_17')
+ON CONFLICT DO NOTHING
+RETURNING account, event_id;
+SELECT count(*) FROM inbox;
+```
+
+## Points à vérifier
+
+Une seule ligne subsiste. Signalez tout échec de validation. Gardez les données nécessaires et protégez aussi l’action finale contre les doublons.
+
+[Guide OpenShip](/docs/guides/logs-monitoring)
+
+Référence · [Stripe webhooks](https://docs.stripe.com/webhooks) · [GitHub webhook deliveries](https://docs.github.com/en/webhooks/using-webhooks/best-practices-for-using-webhooks)

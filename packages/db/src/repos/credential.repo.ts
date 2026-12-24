@@ -1,38 +1,54 @@
-import { and, eq, isNull, sql, type SQL } from "drizzle-orm";
-import { generateId } from "@repo/core";
+import { and, eq, isNull, or, sql, type SQL } from "drizzle-orm";
+import { ConflictError, generateId } from "@repo/core";
 import type { Database } from "../client";
-import { credential } from "../schema";
+import { credential, project } from "../schema";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
 export type Credential = typeof credential.$inferSelect;
 export type NewCredential = typeof credential.$inferInsert;
-type VerificationVerdict = { ok: boolean; reason?: string };
+type VerificationVerdict = { ok: boolean; reason?: string; email?: string };
 
 // ─── Repository ──────────────────────────────────────────────────────────────
 
+function matchesSelector(selector: string | null) {
+  return selector === null ? isNull(credential.selector) : eq(credential.selector, selector);
+}
+
 /**
- * Storage for third-party credentials. Knows nothing about providers — the field split,
- * validation and verification all live above this layer, so a new provider never reaches
- * here (see `CREDENTIAL_PROVIDERS` in @repo/core).
+ * Storage for third-party credentials. Field validation and remote verification
+ * live above this layer. Account changes also need a transactional check here
+ * because project claims can be added during verification.
  *
  * Every read is org-scoped by construction: there is deliberately no `findById(id)`
  * without an organization, because the one thing this table must never do is hand one
  * tenant's secret to another.
  */
 export function createCredentialRepo(db: Database) {
+  function managedReleaseUses(organizationId: string, credentialId: string) {
+    return and(
+      eq(project.organizationId, organizationId),
+      or(
+        eq(project.importCredentialId, credentialId),
+        eq(project.awsCredentialId, credentialId),
+        eq(project.cloudflareCredentialId, credentialId),
+      ),
+    );
+  }
+
   async function writeVerification(
     organizationId: string,
     id: string,
     verdict: VerificationVerdict,
     snapshot?: SQL,
+    publicFields?: Credential["publicFields"],
   ): Promise<void> {
     const now = new Date();
     await db
       .update(credential)
       .set(
         verdict.ok
-          ? { status: "active", lastVerifiedAt: now, lastError: null, updatedAt: now }
+          ? { status: "active", lastVerifiedAt: now, lastError: null, updatedAt: now, publicFields }
           : {
               status: "invalid",
               lastError: (verdict.reason ?? "Rejected by the provider.").slice(0, 500),
@@ -79,22 +95,24 @@ export function createCredentialRepo(db: Database) {
           eq(credential.organizationId, organizationId),
           eq(credential.provider, provider),
           eq(credential.status, "active"),
-          selector === null ? isNull(credential.selector) : eq(credential.selector, selector),
+          matchesSelector(selector),
         ),
         orderBy: (c, { desc }) => desc(c.createdAt),
       });
     },
 
-    /** Active credentials for a provider, whatever they are scoped to. */
+    /** Active credentials for a provider, optionally restricted to one destination. */
     async listActiveByProvider(
       organizationId: string,
       provider: string,
+      selector?: string | null,
     ): Promise<Credential[]> {
       return db.query.credential.findMany({
         where: and(
           eq(credential.organizationId, organizationId),
           eq(credential.provider, provider),
           eq(credential.status, "active"),
+          selector === undefined ? undefined : matchesSelector(selector),
         ),
         orderBy: (c, { desc }) => desc(c.createdAt),
       });
@@ -130,12 +148,38 @@ export function createCredentialRepo(db: Database) {
         >
       >,
     ): Promise<Credential | undefined> {
-      await db
-        .update(credential)
-        .set({ ...patch, updatedAt: new Date() })
-        .where(and(eq(credential.organizationId, organizationId), eq(credential.id, id)));
-      return db.query.credential.findFirst({
-        where: and(eq(credential.organizationId, organizationId), eq(credential.id, id)),
+      const scope = and(eq(credential.organizationId, organizationId), eq(credential.id, id));
+      return db.transaction(async (tx) => {
+        if (patch.publicFields) {
+          // Verification runs outside the transaction. Serialize an account move
+          // with reserveWorker's shared credential lock, then read fresh claims.
+          const [current] = await tx
+            .select({ provider: credential.provider, fields: credential.publicFields })
+            .from(credential)
+            .where(scope)
+            .for("update");
+          if (!current) return;
+          if (
+            current.provider === "cloudflare" &&
+            current.fields.accountId !== patch.publicFields.accountId
+          ) {
+            const [claim] = await tx
+              .select({ id: project.id })
+              .from(project)
+              .where(managedReleaseUses(organizationId, id))
+              .limit(1);
+            if (claim)
+              throw new ConflictError(
+                "Create a new connection to change the account of an active destination.",
+              );
+          }
+        }
+        const [updated] = await tx
+          .update(credential)
+          .set({ ...patch, updatedAt: new Date() })
+          .where(scope)
+          .returning();
+        return updated;
       });
     },
 
@@ -152,14 +196,22 @@ export function createCredentialRepo(db: Database) {
         verdict,
         and(
           eq(credential.provider, expected.provider),
-          expected.selector === null
-            ? isNull(credential.selector)
-            : eq(credential.selector, expected.selector),
+          matchesSelector(expected.selector),
           eq(credential.publicFields, expected.publicFields),
           eq(credential.secretsEnc, expected.secretsEnc),
           eq(credential.status, expected.status),
         ),
+        verdict.email ? { ...expected.publicFields, email: verdict.email } : undefined,
       );
+    },
+
+    async usedByManagedRelease(organizationId: string, credentialId: string): Promise<boolean> {
+      const rows = await db
+        .select({ id: project.id })
+        .from(project)
+        .where(managedReleaseUses(organizationId, credentialId))
+        .limit(1);
+      return rows.length > 0;
     },
 
     async remove(organizationId: string, id: string): Promise<void> {

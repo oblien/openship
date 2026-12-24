@@ -1,0 +1,30 @@
+---
+title: "Quando é seguro reverter uma migração para a nuvem?"
+description: "Acompanhe um pedido durante a mudança de banco de dados para entender o risco de reverter o DNS e o que registrar antes da troca."
+date: "2026-12-16"
+category: "Guide"
+imageAlt: "Revisão da importação de projeto Vercel e PostgreSQL"
+author: "OpenShip Team"
+---
+
+É mais simples voltar enquanto o destino aceita apenas leituras. Depois da primeira gravação, devolver o tráfego ao banco anterior pode ocultar uma transação real.
+
+## O pedido que desaparece
+
+Uma loja suspende os pagamentos às 10h e copia o banco de dados. O último pedido dos dois lados é o 814. Às 10h20, o site novo recebe o pedido 815. Três minutos depois, os clientes relatam problemas para entrar na conta.
+
+Se você restaurar o registro DNS anterior imediatamente, parte dos clientes chegará a um banco que nunca viu o pedido 815. O cartão talvez já tenha sido cobrado. Uma nova tentativa pode duplicar a cobrança ou o envio do recibo.
+
+## O que anotar antes da troca
+
+- O último pedido processado e o identificador do evento no provedor de pagamentos.
+- Quais aplicações, workers e tarefas agendadas ainda podem gravar.
+- Quem pode suspender os pagamentos e como comparar os dois bancos.
+
+O maior número de pedido não revela alterações em pedidos anteriores. Confira também reembolsos, mudanças de estado e filas de tarefas.
+
+## Escolha como recuperar o serviço
+
+Após [copiar os volumes do Railway](/docs/cloud/railway-volumes), mantenha a origem parada. Se o destino recebeu gravações, suspenda-as e concilie os dados antes de reabrir a loja anterior. Talvez seja mais rápido corrigir o login no destino.
+
+Se você [mantiver o mesmo PostgreSQL ao sair da Vercel](/docs/cloud/vercel-postgres), confirme que o código anterior consegue ler o esquema atual. Deixe apenas um grupo de workers processar pagamentos e [verifique o tráfego](/docs/cloud/dns-cutover) em várias redes.

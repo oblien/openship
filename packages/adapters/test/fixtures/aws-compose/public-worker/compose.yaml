@@ -1,0 +1,15 @@
+services:
+  web:
+    image: nginx:alpine
+    ports: ["127.0.0.1::80"]
+  worker:
+    image: nginx:alpine
+    depends_on: [web]
+    command:
+      - sh
+      - -ec
+      - |
+        while true; do
+          wget -qO /tmp/page http://web/ || true
+          sleep 5
+        done

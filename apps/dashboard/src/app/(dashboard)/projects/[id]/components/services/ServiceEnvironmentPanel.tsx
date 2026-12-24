@@ -1,5 +1,6 @@
 "use client";
 
+import { projectEnvironmentHref } from "@/context/project-environments";
 import { DisclosureSummary } from "@/components/ui/DisclosureSummary";
 import { Icon as UiIcon } from "@repo/ui/icons";
 
@@ -12,6 +13,7 @@ import type {
 } from "@repo/contracts";
 import Link from "next/link";
 import type { EnvironmentVariableRow } from "@/components/import-project/EnvironmentVariables";
+import { ExternalSecretEditor } from "@/components/project-settings/ExternalSecretEditor";
 import { EnvironmentPanel } from "@/components/project-settings/EnvironmentPanel";
 import type { EnvironmentVariableMeta } from "@/components/import-project/environment-resolution";
 import { Button } from "@/components/ui/button";
@@ -31,7 +33,10 @@ type Props = {
   service: Service;
   applying: boolean;
   operationBusy: boolean;
-  onApply: () => Promise<void>;
+  onApply?: () => Promise<void>;
+  managed?: boolean;
+  embedded?: boolean;
+  onBusyChange?: (busy: boolean) => void;
   onDeploy?: () => void;
   deployLabel?: string;
   onDirtyChange: (dirty: boolean) => void;
@@ -44,6 +49,9 @@ export function ServiceEnvironmentPanel({
   applying,
   operationBusy,
   onApply,
+  managed,
+  embedded,
+  onBusyChange,
   onDeploy,
   deployLabel,
   onDirtyChange,
@@ -54,6 +62,7 @@ export function ServiceEnvironmentPanel({
   const { showToast } = useToast();
   const [state, setState] = useState<ServiceEnvironment | null>(null);
   const [rows, setRows] = useState<EnvironmentVariableRow[]>([]);
+  const [pendingText, setPendingText] = useState(false);
   const [baseline, setBaseline] = useState<EnvironmentVariableRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [checking, setChecking] = useState(false);
@@ -119,14 +128,14 @@ export function ServiceEnvironmentPanel({
       setState(result.environment);
       setRows(next);
       setBaseline(next);
-      void checkRuntime(result.environment.environment, token);
+      if (!managed) void checkRuntime(result.environment.environment, token);
     } catch (cause) {
       if (alive.current && token === generation.current)
         setError(getApiErrorMessage(cause, labels.loadFailed));
     } finally {
       if (alive.current && token === generation.current) setLoading(false);
     }
-  }, [projectId, service.id, projectRows, labels.loadFailed, checkRuntime]);
+  }, [projectId, service.id, projectRows, labels.loadFailed, checkRuntime, managed]);
 
   useEffect(() => {
     alive.current = true;
@@ -139,11 +148,12 @@ export function ServiceEnvironmentPanel({
     };
   }, [load]);
 
-  const dirty = JSON.stringify(comparable(rows)) !== JSON.stringify(comparable(baseline));
+  const dirty = pendingText || JSON.stringify(comparable(rows)) !== JSON.stringify(comparable(baseline));
   useEffect(() => {
     onDirtyChange(dirty);
   }, [dirty, onDirtyChange]);
   const busy = saving || reviewing || !!review || recovering || operationBusy;
+  useEffect(() => { onBusyChange?.(busy || pendingText); }, [busy, pendingText, onBusyChange]);
   const persist = async (input: MergeServiceEnvVarsInput) => {
     if (mutation.current) return;
     mutation.current = true;
@@ -173,7 +183,7 @@ export function ServiceEnvironmentPanel({
   };
 
   const save = async () => {
-    if (!state || mutation.current || busy || !dirty) return;
+    if (!state || mutation.current || busy || pendingText || !dirty) return;
     const input = { environment: state.environment, ...serviceEnvironmentChanges(baseline, rows) };
     const inherited = input.upserts.some((edit) =>
       state.variables.some(
@@ -268,19 +278,27 @@ export function ServiceEnvironmentPanel({
   const changedKeys = (state?.changedKeys ?? []).filter(
     (key) => !state?.recoverableKeys.includes(key),
   );
+  const secrets = state && <ExternalSecretEditor projectId={projectId} environment={state.environment} serviceId={service.id}
+    rows={state.variables.map(row => ({ ...row, id: row.sourceId }))} disabled={busy || dirty} onSaved={load} />;
 
   return (
     <>
       <EnvironmentPanel
+        embedded={embedded}
         description={labels.description}
         actions={
           <>
+            {managed && !embedded && dirty && !pendingText && (
+              <Button size="sm" variant="ghost" disabled={busy} onClick={() => setRows(baseline)}>
+                Discard changes
+              </Button>
+            )}
             <Button
               variant="outline"
               size="sm"
               onClick={() => void save()}
               aria-label={copy.saveEnvironment}
-              disabled={loading || !!error || busy || !dirty}
+              disabled={loading || !!error || busy || pendingText || !dirty}
             >
               {saving || reviewing ? (
                 <UiIcon name="spinner" className="animate-spin" />
@@ -289,7 +307,7 @@ export function ServiceEnvironmentPanel({
               )}
               {t.projectSettings.settingSection.save}
             </Button>
-            {state?.status === "not-deployed" && onDeploy && (
+            {(state?.status === "not-deployed" || state?.requiresDeployment) && onDeploy && (
               <Button
                 size="sm"
                 disabled={dirty || busy || loading || checking || !service.enabled}
@@ -300,7 +318,7 @@ export function ServiceEnvironmentPanel({
                 {deployLabel ?? copy.redeploy}
               </Button>
             )}
-            {(state?.status === "pending" || applying || dirty) && (
+            {onApply && !managed && !state?.requiresDeployment && (state?.status === "pending" || applying || dirty) && (
               <Button
                 size="sm"
                 title={needsRecoveryReview ? labels.recoveryHint : applyHint}
@@ -333,6 +351,8 @@ export function ServiceEnvironmentPanel({
           state
             ? {
                 envVars: rows,
+                headerStart: embedded && secrets,
+                onTextDraftPendingChange: setPendingText,
                 envMeta: metadata,
                 onEnvVarsChange: (next) => {
                   if (!busy && !loading && !error) setRows(next);
@@ -355,6 +375,7 @@ export function ServiceEnvironmentPanel({
             : undefined
         }
       >
+        {!embedded && secrets}
         {alsoSaved.length > 0 && (
           <div role="status" className="space-y-1">
             <p>{labels.shared.saved}</p>
@@ -363,7 +384,7 @@ export function ServiceEnvironmentPanel({
                 <Link
                   key={item.id}
                   className="text-foreground underline underline-offset-4"
-                  href={`/projects/${projectId}/services/${item.id}/env`}
+                  href={projectEnvironmentHref(projectId, "services", item.id, "env")}
                 >
                   {item.name}
                 </Link>
@@ -380,6 +401,8 @@ export function ServiceEnvironmentPanel({
               {labels.reload}
             </Button>
           </div>
+        ) : managed ? (
+          <p role="status">{dirty ? copy.environmentApply.saveFirst : "Saved variables take effect on the next deployment."}</p>
         ) : (
           state && (
             <>

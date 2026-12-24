@@ -1,0 +1,31 @@
+---
+title: "¿Cuántos datos puedes perder con copias cada hora?"
+description: "Una copia terminada puede dejar más de una hora de pedidos en riesgo."
+date: "2026-12-16"
+category: "Databases"
+imageAlt: "Copias de pedidos con programación propia y retención de 14 días"
+author: "OpenShip Team"
+---
+
+A las 10:11 la copia de las 10:00 sigue en curso. El último punto recuperable es de las 09:00.
+
+## Haz la prueba
+
+Faltan 71 minutos de cambios. Desde el fallo hasta la recuperación del servicio pasan 34 minutos.
+
+```text
+09:00 ── 09:12   ✓
+10:00 ── 10:11   ×
+         10:11 ── 10:45   ✓
+
+10:11 − 09:00 = 71 min
+10:45 − 10:11 = 34 min
+```
+
+## Qué comprobar
+
+Con un objetivo de 30 minutos, copiar cada 15 y tardar 12 deja tres de margen. Vigila la antigüedad del último punto válido.
+
+[Guía de OpenShip](/docs/cloud/postgres-restore-drill)
+
+Referencia · [AWS · Recovery objectives](https://docs.aws.amazon.com/wellarchitected/latest/framework/rel13-bp01.html)

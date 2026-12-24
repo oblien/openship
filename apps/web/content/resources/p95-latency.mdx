@@ -1,0 +1,35 @@
+---
+title: "Why a fast average can hide a two-second p95"
+description: "Calculate the 95th percentile with 100 requests and learn where to look for the slow six."
+date: "2026-12-16"
+category: "Cloud"
+imageAlt: "Python reports a mean of 214 ms and a p95 of 2,000 ms"
+author: "OpenShip Team"
+---
+
+A p95 of two seconds means the 95th percentile of measured durations was two seconds. It does not mean exactly 5% took longer. Many requests can finish at the same time. Here is a release that would pass a 300 ms average target while missing a 500 ms p95 target.
+
+## Sort the requests and pick a rank
+
+Imagine 94 requests hit a local cache and finish in 100 ms. Six go to a slow origin and take 2,000 ms. The nearest-rank method sorts all 100 durations and selects the 95th. Python counts from zero, so subtract one from the rank.
+
+```python
+from math import ceil
+from statistics import mean
+
+ms = [100] * 94 + [2000] * 6
+rank = ceil(0.95 * len(ms))
+print(mean(ms), sorted(ms)[rank - 1])
+```
+
+## Find the six requests
+
+The script prints `214 2000` in milliseconds. Start by comparing traces from the fast and slow groups for the same route. If the expensive requests all miss the cache, measure origin time. If they wait before reaching the application, inspect queue depth and available workers.
+
+## Compare releases on equal terms
+
+Move just one request from the slow group to the fast group and run the script again with 95 and 5. The p95 falls to 100 ms. Five people still wait two seconds. Track the count over your target next to the percentile, especially on quiet endpoints.
+
+Keep the route, time window and duration definition consistent. Combine raw samples or compatible histogram counts across replicas before calculating a fleet percentile. Averaging two servers’ p95 values loses the distribution and the difference in traffic volume. Dashboards using histogram interpolation may also report a different value from this nearest-rank example.
+
+[Trace a slow request in OpenShip](/docs/guides/logs-monitoring)

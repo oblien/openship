@@ -14,6 +14,7 @@ export type ProjectStatus =
   | "failed"
   | "cancelled"
   | "deleting"
+  | "linked"
   | "draft";
 
 /**
@@ -59,6 +60,7 @@ export function migrationNeedsOperator(run: ActiveMigration | null | undefined):
 }
 
 export type ProjectStatusSource = {
+  providerImport?: import("@repo/core").ProviderImport | null;
   /** Required when deriving project or status badge links. */
   id?: string | null;
   activeDeploymentId?: string | null;
@@ -133,12 +135,13 @@ export const PROJECT_STATUS_META: Record<ProjectStatus, { badge: string }> = {
   failed: { badge: "bg-danger-bg text-danger" },
   cancelled: { badge: "bg-muted text-muted-foreground" },
   deleting: { badge: "bg-danger-bg text-danger" },
+  linked: { badge: "bg-info-bg text-info" },
   draft: { badge: "bg-warning-bg text-warning" },
 };
 
 /** Localized status label for a project/deployment status pill. */
 export function projectStatusLabel(status: ProjectStatus, t: Dictionary): string {
-  return t.projects.status[status];
+  return status === "linked" ? t.migration.linked.linked : t.projects.status[status];
 }
 
 /**
@@ -196,7 +199,7 @@ export function getProjectAttentionReason(
   project: ProjectStatusSource,
 ): ProjectAttentionReason | null {
   if (project.appTemplateId === "openship") return null;
-  if (project.deletionInProgress && project.lifecycleOperation?.status === "failed") return "deletion";
+  if (project.deletionInProgress && project.lifecycleOperation?.kind === "delete" && project.lifecycleOperation.status === "failed") return "deletion";
   if (project.deletedAt || project.deletionInProgress) return null;
   // Before every deploy-derived reason: a parked migration is about the WORKLOAD's location,
   // and it outranks anything the deployment row has to say — the target's own deploy is
@@ -221,10 +224,12 @@ export function getProjectAttentionReason(
 }
 
 export function getProjectStatus(project: ProjectStatusSource): ProjectStatus {
-  if (project.deletionInProgress && project.lifecycleOperation?.status === "failed") return "attention";
+  if (project.deletionInProgress && project.lifecycleOperation?.kind === "delete" && project.lifecycleOperation.status === "failed") return "attention";
   if (project.deletedAt || project.deletionInProgress) {
     return "deleting";
   }
+
+  if (project.providerImport) return "linked";
 
   // The Openship control-plane self-app IS the running host process; it has no
   // deployment record, so it must never render as "draft" with a "Deploy now"
@@ -417,12 +422,13 @@ export function projectStatusHref(project: ProjectStatusSource): string | null {
 /**
  * The hostname a project card / sidebar is allowed to print.
  *
- * ONLY a persisted route. This used to fall back to `<slug>.<baseDomain>`, which
- * meant every project with no route at all advertised a free subdomain that had
- * never been created: the Apps list read "convex.opsh.io" while that project's
- * own Domains page correctly read "No domain". A route exists because a human
- * chose it and it was persisted — never because a card could compose one.
+ * Use a saved route or a hostname observed on a linked deployment. The latter
+ * is for display only and gives OpenShip no authority to change DNS.
+ * Never infer a free subdomain from the project slug.
  */
-export function projectDisplayDomain(project: { primaryDomain?: string | null }): string | null {
-  return project.primaryDomain?.trim() || null;
+export function projectDisplayDomain(project: {
+  primaryDomain?: string | null;
+  providerImport?: { domains: string[] } | null;
+}): string | null {
+  return project.primaryDomain?.trim() || project.providerImport?.domains[0] || null;
 }

@@ -361,6 +361,24 @@ function wizardInputs(
 }
 
 /** Shared "Openship is live" summary + clear the in-progress marker + outro. */
+/**
+ * A custom domain whose HTTPS certificate wasn't issued is a FAILED setup, not a
+ * live one: the edge answers the hostname with its self-signed default
+ * certificate, so every browser shows a TLS error (#1019). Say so, point at the
+ * dashboard that does work, and exit non-zero — never "Openship is live".
+ */
+function failHttpsSetup(error: string, dashPort: string): never {
+  log.error(chalk.red(error));
+  log.message(
+    chalk.dim(`The dashboard is still reachable locally at http://localhost:${dashPort}.\n`) +
+      chalk.dim("Fix the cause above (DNS pointing at this server, ports 80/443 reachable), then run ") +
+      chalk.reset("openship") +
+      chalk.dim(" and choose Re-run setup."),
+  );
+  outro(chalk.red("Setup did not finish: HTTPS is not ready."));
+  process.exit(1);
+}
+
 function finishSetup(opts: {
   liveUrl: string;
   dashPort: string;
@@ -1015,6 +1033,7 @@ export async function runWizard(): Promise<void> {
     // success — so a hard failure read as a success.
     else if (!result.domainRegistered) liveUrl = `http://localhost:${started.dashPort}`;
     for (const w of result.warnings) log.warn(w);
+    if (result.httpsError) failHttpsSetup(result.httpsError, started.dashPort);
     // The wizard provisions the host channel through the same compose path as
     // `openship up`, so it inherits the same silent failure: authorized and
     // configured, never dialed, dead behind a default-deny firewall (#490). Probe it
@@ -1175,8 +1194,13 @@ export async function runWizard(): Promise<void> {
         liveUrl = res.data.url ?? liveUrl;
         if (done) s2.stop(`HTTPS ready: ${liveUrl}`);
         else {
-          s2.stop("HTTPS isn't ready yet — it retries on reboot; the site serves over HTTP meanwhile.", 1);
-          if (detail) log.warn(detail);
+          s2.stop("HTTPS certificate was not issued", 1);
+          failHttpsSetup(
+            detail
+              ? `HTTPS certificate for ${domainPlan.hostname} was not issued: ${detail}`
+              : `HTTPS certificate for ${domainPlan.hostname} was not issued`,
+            started.dashPort,
+          );
         }
       } else {
         log.warn(`Couldn't start domain provisioning: ${res.data?.error || "failed"}`);

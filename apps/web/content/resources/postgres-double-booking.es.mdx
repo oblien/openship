@@ -1,0 +1,40 @@
+---
+title: "Dos compradores y una sola butaca"
+description: "Evita reservas duplicadas con PostgreSQL aunque la API tenga varias réplicas."
+date: "2026-12-16"
+category: "Databases"
+imageAlt: "PostgreSQL registra una sola reserva de B12"
+author: "OpenShip Team"
+---
+
+Ambos compradores ven B12 libre. La clave debe incluir función y butaca.
+
+## Haz la prueba
+
+Ejecuta el ejemplo en una sesión de prueba. La primera inserción devuelve la butaca y la segunda ninguna fila.
+
+```sql
+CREATE TEMP TABLE booking (
+  show_id integer,
+  seat text,
+  PRIMARY KEY (show_id, seat)
+);
+
+INSERT INTO booking VALUES (42, 'B12')
+ON CONFLICT (show_id, seat) DO NOTHING
+RETURNING *;
+
+INSERT INTO booking VALUES (42, 'B12')
+ON CONFLICT (show_id, seat) DO NOTHING
+RETURNING *;
+
+SELECT count(*) FROM booking;
+```
+
+## Qué comprobar
+
+Confirma la reserva después del commit. En la función 43 se puede reservar B12 de nuevo.
+
+[Guía de OpenShip](/docs/guides/database-migrations)
+
+Referencia · [PostgreSQL · INSERT](https://www.postgresql.org/docs/current/sql-insert.html)

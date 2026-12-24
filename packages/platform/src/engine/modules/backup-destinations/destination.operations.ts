@@ -36,7 +36,7 @@ export const backupDestinationDependencies: BackupDestinationDependencies = {
     async create(ctx, input) {
       await serverAccess(ctx, input.kind, input.serverId);
       const destination = await result(() => service.createDestination(ctx, input), 400);
-      record(ctx, destination.id, "create", { name: destination.name, kind: destination.kind });
+      record(ctx, destination.id, "create", { name: destination.name, kind: destination.kind, ...destination.managed });
       return destination;
     },
     async preflightDraft(ctx, input) {

@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from "vitest";
 import { createReferralOperations } from "../src/referrals";
 import type { Authorization } from "../src/authorization";
 import { freezeContext } from "../src/context";
+import { OblienBillingApi } from "../src/engine/lib/oblien-billing-api";
 import {
   callReferralProvider,
   referralParticipantKey,
@@ -142,6 +143,90 @@ describe("provider boundary", () => {
       expect(result).not.toHaveProperty("participant_key");
     },
   );
+
+  it("keeps the deletion capability and validates the scoped deletion receipt", async () => {
+    const revoked = { ...providerOffer, status: "revoked", canDelete: true };
+    const request = vi.fn().mockResolvedValueOnce(envelope({ items: [revoked], total: 1 }));
+    const billing = { referralRequest: request };
+    const links = await callReferralProvider(billing, scope, dashboardUrl, "offers");
+    expect(links.items[0]).toMatchObject({ id, status: "revoked", canDelete: true });
+    const remove = () => callReferralProvider(billing, scope, dashboardUrl, "deleteOffer", { id });
+    request.mockResolvedValueOnce(envelope({ id, deleted: true, wallet: "private" }));
+    await expect(remove()).resolves.toEqual({ id, deleted: true });
+    expect(request).toHaveBeenLastCalledWith(
+      "POST",
+      `/billing/affiliates/reseller/offers/${id}/delete`,
+      { ...scope, input: {} },
+    );
+    for (const invalid of [
+      { ...envelope({ id, deleted: true }), scope: { ...scope, participantKey: "other" } },
+      envelope({ id: "df6cc8e5-78f5-42ea-be4d-32a4dffb7667", deleted: true }),
+      envelope({ id, deleted: false }),
+    ]) {
+      request.mockResolvedValueOnce(invalid);
+      await expect(remove()).rejects.toMatchObject({ statusCode: 502 });
+    }
+  });
+
+  function deleteWithTransport(fetcher: () => Promise<Response>) {
+    const billing = new OblienBillingApi({
+      baseUrl: "https://api.example.test/v2",
+      clientId: "test-client",
+      clientSecret: "test-secret",
+      fetch: fetcher as typeof fetch,
+    });
+    return callReferralProvider(billing, scope, dashboardUrl, "deleteOffer", { id });
+  }
+
+  it("sends the same scoped request to Oblien on a deletion retry", async () => {
+    const receipt = { id, deleted: true };
+    const fetcher = vi.fn(async () => Response.json(envelope(receipt)));
+    for (const attempt of [1, 2]) {
+      await expect(deleteWithTransport(fetcher)).resolves.toEqual(receipt);
+      expect(fetcher).toHaveBeenNthCalledWith(
+        attempt,
+        `https://api.example.test/v2/billing/affiliates/reseller/offers/${id}/delete`,
+        expect.objectContaining({
+          method: "POST",
+          redirect: "error",
+          headers: expect.objectContaining({
+            "X-Client-ID": "test-client",
+            "X-Client-Secret": "test-secret",
+          }),
+          body: JSON.stringify({ ...scope, input: {} }),
+        }),
+      );
+    }
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    [409, "affiliate_offer_active", "Revoke this referral link before deleting it."],
+    [404, "affiliate_not_found", "This referral record was not found for your account."],
+  ] as const)(
+    "reports a safe message for an Oblien %i on delete",
+    async (status, code, message) => {
+      const fetcher = async () =>
+        Response.json({ success: false, code, message: "private details" }, { status });
+      await expect(deleteWithTransport(fetcher)).rejects.toMatchObject({
+        statusCode: status,
+        message,
+      });
+    },
+  );
+
+  it("rejects another participant's offers before projecting links", async () => {
+    const billing = {
+      referralRequest: async () => ({
+        success: true,
+        scope: { ...scope, participantKey: referralParticipantKey("bob") },
+        data: { total: 1, items: [providerOffer] },
+      }),
+    };
+    await expect(callReferralProvider(billing, scope, dashboardUrl, "offers")).rejects.toMatchObject({
+      code: "AFFILIATE_PROVIDER_SCOPE_MISMATCH",
+    });
+  });
 
   it("lists v2 offers and rejects other product IDs", async () => {
     const billing = {

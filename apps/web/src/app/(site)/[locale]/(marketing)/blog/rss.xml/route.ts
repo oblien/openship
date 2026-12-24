@@ -3,11 +3,11 @@ import { hasLocale } from "next-intl";
 import { getTranslations } from "next-intl/server";
 import { createCopy } from "@/i18n/copy";
 import { routing } from "@/i18n/routing";
-import { blogSource, type BlogFrontmatter } from "@/lib/source";
+import { blogPosts } from "@/lib/blog";
+import { SITE_URL } from "@/lib/sitemap-builder";
 
 export const dynamic = "force-static";
 export const revalidate = 3600;
-const SITE_URL = "https://openship.io";
 
 function escapeXml(value: string): string {
   return value.replace(
@@ -29,10 +29,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ loc
   const copy = createCopy(await getTranslations({ locale, namespace: "Copy" }));
   const blogUrl = SITE_URL + localizedHref("/blog", locale);
   const feedUrl = SITE_URL + localizedHref("/blog/rss.xml", locale);
-  const posts = (blogSource.getPages(locale) as unknown as { url: string; data: BlogFrontmatter }[])
-    .slice()
-    .sort((a, b) => (b.data.date ?? "").localeCompare(a.data.date ?? ""));
-  const items = posts
+  const items = blogPosts(locale)
     .map((post) => {
       const date = post.data.date ? new Date(post.data.date) : null;
       const url = escapeXml(`${SITE_URL}${localizedHref(post.url, locale)}`);

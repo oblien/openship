@@ -1,0 +1,32 @@
+---
+title: "Déployer une application Next.js depuis Git avec un agent IA"
+description: "Demandez à Claude Code, Codex ou Cursor de configurer un projet de préproduction dans OpenShip, de définir une variable d’environnement et de vérifier le déploiement."
+date: "2026-12-18"
+category: "Guide"
+imageAlt: "Commandes de compilation et de démarrage, port et niveau de journalisation d’une application Next.js en préproduction dans OpenShip"
+author: "OpenShip Team"
+---
+
+Votre équipe a besoin d’une URL pour vérifier un changement sur `main`. La production utilise déjà le même dépôt. Réservez un projet de préproduction à votre agent et indiquez le serveur par son nom.
+
+## Vérifier le plan avant le premier déploiement
+
+Connectez GitHub à OpenShip et [votre éditeur via MCP](/agents#mcp). Autorisez l’accès au dépôt et au serveur de préproduction. L’agent doit pouvoir écrire dans les projets pour créer ou configurer le vôtre, et dans les déploiements pour publier la version.
+
+> Examine `acme/storefront` sur `main`. Cherche `storefront-staging` sur le serveur Staging. Indique le framework, les commandes de compilation et de démarrage et le port. Attends avant de modifier quoi que ce soit.
+
+Ici, vous devriez trouver Next.js, `npm run build`, `npm start` et le port `3000`. Dans un monorepo, vérifiez que les commandes s’exécutent dans le paquet de la boutique.
+
+## Définir une variable et déployer
+
+Cette boutique lit `LOG_LEVEL` et répond sur `/health`. Adaptez ces deux paramètres à votre application.
+
+> Réutilise `storefront-staging` ou crée ce projet sur Staging s’il manque. Applique les réglages validés. Définis uniquement `LOG_LEVEL=info`. Déploie `main` et renvoie l’identifiant du déploiement, l’URL et le résultat du contrôle d’état. Ne touche pas à la production.
+
+OpenShip peut [modifier les variables individuellement](/docs/api/projects#environment-variables). Saisissez les secrets directement dans le tableau de bord. Laissez les valeurs masquées intactes.
+
+## Vérifier la version active
+
+Ouvrez l’URL et contrôlez le commit déployé. Une ancienne version peut encore renvoyer `200` sur `/health`. Si `action_required` apparaît, demandez quelle décision est attendue avant de réessayer.
+
+Si la compilation échoue, [demandez à l’agent de proposer un correctif](/blog/ai-agent-deployment-failures).

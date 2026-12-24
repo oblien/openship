@@ -174,6 +174,8 @@ export interface DeletionPreview {
   networks: string[];
   /** Total named volumes across services + deployment containers. */
   totalVolumes: number;
+  /** Custom-domain hostnames whose Openship-managed DNS records can be released on delete. */
+  customDomains: string[];
 }
 
 export interface CollectManifestOptions {
@@ -857,15 +859,17 @@ export async function collectProjectManifest(
   // ── Domain routes (project-level) ──────────────────────────────────
   const domains = await repos.domain.listByProject(project.id);
   for (const d of domains) {
-    pushRoute(d.hostname, `route ${d.hostname}`);
+    if (!d.operatorManagedOrigin) pushRoute(d.hostname, `route ${d.hostname}`);
   }
 
   // ── Service-route fallback ─────────────────────────────────────────
   // Deployed routes normally have domain rows and were added above. Derive the
   // configured routes as a legacy/crash fallback, then feed them through the
   // same hostname set so one vhost is never deleted twice.
+  const domainByHostname = new Map(domains.map((d) => [d.hostname.toLowerCase(), d]));
   for (const svc of services) {
     const routes = buildServiceRouteDomains({
+      domainByHostname,
       project,
       service: svc,
       runtimeName: "bare",
@@ -918,8 +922,26 @@ async function deletionRenewalWorkspace(project: Project): Promise<string | unde
   if (subscription?.status === "canceled" || (!subscription && ended)) return owner.id;
 }
 
-/** Read-only preview of the resources and named volumes affected by project deletion. */
+export async function projectCustomHostnames(projectId: string): Promise<string[]> {
+  const domains = await repos.domain.listByProject(projectId);
+  return [...new Set(domains.filter(d => d.domainType === "custom").map(d => d.hostname.toLowerCase()))];
+}
+
+/**
+ * Build a deletion-preview snapshot for the UI to render before the user
+ * confirms. Returns the list of services and their named volumes, plus
+ * any networks that exist on the host - so the user sees exactly what
+ * will be wiped (or what'll be left behind if they skip `wipeVolumes`).
+ *
+ * Read-only - does NOT modify state. Cheap enough to call on modal open.
+ */
 export async function previewProjectDeletion(project: Project): Promise<DeletionPreview> {
+  if (project.awsRelease || project.cloudflareRelease) {
+    return { projectId: project.id, projectName: project.name, selfHosted: false, services: [],
+      customDomains: await projectCustomHostnames(project.id),
+      deploymentVolumes: [], networks: [], totalVolumes: 0 };
+  }
+
   const renewal = withTimeout(deletionRenewalWorkspace(project), 5_000, "Check the Cloud plan for project deletion")
     .catch((error) => {
       observeCaughtError(error, "platform/engine/modules/projects/project-cleanup.service");
@@ -1049,6 +1071,10 @@ export async function previewProjectDeletion(project: Project): Promise<Deletion
     if (!attachedVolumes.has(name)) deploymentVolumes.push(name);
   }
   const totalVolumes = new Set([...attachedVolumes, ...ownedVolumes]).size;
+  const customDomains = await projectCustomHostnames(project.id).catch((diagnosticFailure) => {
+    observeCaughtError(diagnosticFailure, "platform/engine/modules/projects/project-cleanup.service");
+    return [] as string[];
+  });
   const renewalWorkspaceId = await renewal;
 
   return {
@@ -1060,6 +1086,7 @@ export async function previewProjectDeletion(project: Project): Promise<Deletion
     deploymentVolumes: Array.from(new Set(deploymentVolumes)),
     networks: Array.from(networkSlugs).map((slug) => `openship-${slug}`),
     totalVolumes,
+    customDomains,
   };
   } finally {
     for (const runtime of openedRuntimes) disposeRuntime(runtime);

@@ -1,0 +1,54 @@
+---
+title: "Does this PostgreSQL query need an index?"
+description: "Read row counts and buffers before and after adding an index in a disposable session."
+date: "2026-12-16"
+category: "Databases"
+imageAlt: "PostgreSQL discards 99,900 rows before switching to an index-only scan"
+author: "OpenShip Team"
+---
+
+A dashboard asks for the last ten orders for one customer. A table of 100,000 orders has just 100 matches. An index can help with both selecting the customer and returning the newest rows first.
+
+## Compare the same query twice
+
+Run the entire block in one development session. The temporary table disappears when you disconnect. Record the rows removed by the filter, any sort step and the buffer counts before creating the index.
+
+```sql
+CREATE TEMP TABLE order_lab AS
+SELECT n AS id, n % 1000 AS customer
+FROM generate_series(1, 100000) AS g(n);
+ANALYZE order_lab;
+
+EXPLAIN (ANALYZE, BUFFERS)
+SELECT id FROM order_lab
+WHERE customer = 17 ORDER BY id DESC LIMIT 10;
+
+CREATE INDEX order_lookup ON order_lab (customer, id DESC);
+
+EXPLAIN (ANALYZE, BUFFERS)
+SELECT id FROM order_lab
+WHERE customer = 17 ORDER BY id DESC LIMIT 10;
+```
+
+## Read the work behind LIMIT
+
+In our PostgreSQL 17 run the first plan scanned the whole table and discarded 99,900 rows before the sort, even though the result contains ten rows. Look for a scan using the new index in the second plan. Its leading column identifies the customer. The second column provides the requested order, so the executor can stop after ten matches.
+
+```text
+PostgreSQL 17 · 100,000
+A    Seq Scan → Sort → Limit
+     Rows Removed by Filter: 99900
+     Buffers: local hit=448
+B    Index Only Scan using order_lookup → Limit
+     Buffers: local hit=10 read=2
+```
+
+## Why milliseconds can mislead
+
+The first execution can warm the cache for the second. Compare work done and repeat the query before treating a time difference as typical. Plans vary with PostgreSQL version, statistics and data distribution. A customer with half the orders may get a different plan.
+
+An index also consumes disk and changes the cost of every insert. Test with representative traffic before changing a busy table. `EXPLAIN ANALYZE` executes the statement. Keep this experiment on the temporary table and avoid running it on expensive production writes.
+
+[Check the connection budget for the same workload](/docs/cloud/postgres-connection-pools)
+
+Reference · [PostgreSQL · EXPLAIN](https://www.postgresql.org/docs/current/using-explain.html)

@@ -1,6 +1,6 @@
 {
   "name": "@repo/workspace",
-  "version": "1.0.2",
+  "version": "2.1.2",
   "description": "Open-source, self-hostable deployment platform",
   "license": "Apache-2.0",
   "repository": {
@@ -46,6 +46,8 @@
     "clean": "ps -A -o pid,command 2>/dev/null | grep -E 'src/index\\.ts|next/dist/bin/next' | grep -v grep | awk '{print $1}' | xargs -I {} kill -9 {} 2>/dev/null; for p in 4000 4100 3001 3002; do pid=$(lsof -ti tcp:$p 2>/dev/null); [ -n \"$pid\" ] && kill -9 $pid 2>/dev/null; done; echo 'cleaned'",
     "lint": "turbo run lint --filter=!@repo/email",
     "test": "turbo run test --filter=!@repo/email --concurrency=1",
+    "test:sdk-cli": "bunx turbo run test --filter=@repo/sdk --filter=@repo/cli --concurrency=1 --log-order=stream",
+    "test:workspace": "bunx turbo run test --filter=!@repo/api --filter=!@repo/db --filter=!@repo/sdk --filter=!@repo/cli --filter=!@repo/email --concurrency=1 --log-order=stream && bun run test:scripts && bun run --cwd packages/adapters test:bun",
     "test:scripts": "bun test ./scripts/",
     "format": "prettier --write \"**/*.{ts,tsx,js,jsx,json,md}\"",
     "db:generate": "turbo run db:generate --filter=@repo/db",

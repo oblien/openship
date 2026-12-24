@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import Image from "next/image";
 import { useLocale } from "next-intl";
-import { ArrowRight, ArrowUpRight, Download } from "lucide-react";
+import { Icon } from "@repo/ui/icons";
 import { FeatureIllustration } from "@repo/ui/illustrations";
 import { reportCaughtError } from "@repo/core/diagnostics";
 import { useCopy } from "@/i18n/use-copy";
@@ -88,7 +88,7 @@ export default function DownloadPage() {
                 {copy(label)}
               </a>
               <a href="#cli" className="marketing-text-link">
-                {copy("Install the CLI")} <ArrowRight size={17} aria-hidden="true" />
+                {copy("Install the CLI")} <Icon name="arrow-right" size={17} aria-hidden="true" />
               </a>
             </div>
             <p className="dl-release">
@@ -121,7 +121,7 @@ export default function DownloadPage() {
                 <p>{copy("The desktop app for Mac, Windows, and Linux.")}</p>
               </div>
               <a href="https://github.com/oblien/openship/releases" target="_blank" rel="noopener noreferrer" className="marketing-text-link">
-                {copy("All releases")} <ArrowUpRight size={16} aria-hidden="true" />
+                {copy("All releases")} <Icon name="arrow-up-right" size={16} aria-hidden="true" />
               </a>
             </header>
             <div className="dl-platforms">
@@ -147,27 +147,27 @@ export default function DownloadPage() {
                       className={`dl-platform-download ${recommended ? "th-btn" : "th-btn-ghost"}`}
                       aria-label={`${copy(item.label)} (${copy(details.variant)})`}
                     >
-                      {copy("Download")} <Download size={16} aria-hidden="true" />
+                      {copy("Download")} <Icon name="download" size={16} aria-hidden="true" />
                     </a>
                   </article>
                 );
               })}
             </div>
             <Link href="/docs/getting-started/installation" className="dl-install-help marketing-text-link">
-              {copy("Installation guide")} <ArrowRight size={16} aria-hidden="true" />
+              {copy("Installation guide")} <Icon name="arrow-right" size={16} aria-hidden="true" />
             </Link>
           </section>
 
-          <section id="cli" className="dl-cli" aria-labelledby="cli-title">
+          <section className="dl-cli" aria-labelledby="cli-title">
             <div className="dl-cli-copy">
               <FeatureIllustration name="api-sdk" className="marketing-illustration" />
               <h2 id="cli-title">{copy("One command.")} <span>{copy("Any shell, any OS.")}</span></h2>
               <p>{copy("Install the CLI to deploy, view logs, and manage your projects from the terminal.")}</p>
               <Link href="/docs/cli" className="marketing-text-link">
-                {copy("Full CLI reference")} <ArrowRight size={16} aria-hidden="true" />
+                {copy("Full CLI reference")} <Icon name="arrow-right" size={16} aria-hidden="true" />
               </Link>
             </div>
-            <div className="dl-cli-install">
+            <div id="cli" className="dl-cli-install">
               <InstallTabs
                 includePackageManagers
                 labels={{

@@ -6,7 +6,9 @@ runs:
     - shell: bash
       env:
         OPENSHIP_ASSISTANT_E2E: "1"
-        MINDWIRE_RELEASE_BASE_URL: https://github.com/oblien/mindwire-dist/releases/download
-      run: >-
-        bun run --cwd packages/platform test
-        test/assistant-agents.e2e.test.ts test/assistant-remote.test.ts
+      run: |
+        for suite in test/assistant-agents.e2e.test.ts test/assistant-remote.test.ts; do
+          env -u MINDWIRE_RELEASE_BASE_URL -u MINDWIRE_DAEMON \
+            XDG_CACHE_HOME="$(mktemp -d "${RUNNER_TEMP}/assistant-cache.XXXXXX")" \
+            bun run --cwd packages/platform test "$suite"
+        done

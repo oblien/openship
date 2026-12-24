@@ -1,5 +1,5 @@
 import { api, type RequestOptions } from "./client";
-import type { ComposeChanges, DeploymentPage, ListDeploymentsInput } from "@repo/contracts";
+import type { DeploymentHostingDomain, ComposeChanges, DeploymentPage, ListDeploymentsInput } from "@repo/contracts";
 import { endpoints } from "./endpoints";
 import type {
   StackId,
@@ -100,6 +100,7 @@ export interface PrepareComposeService {
   environmentMeta?: Record<string, ComposeEnvironmentMeta>;
   volumes: string[];
   command?: string;
+  commandArgv?: string[] | null;
   restart?: string;
   advanced?: ComposeAdvanced;
   exposed?: boolean;
@@ -128,11 +129,14 @@ export interface PrepareAppConfig {
   rootDirectory: string;
   productionPaths: string[];
   port: number;
+  hasServer?: boolean;
+  hasBuild?: boolean;
+}
+
+export interface PrepareSingleAppCandidate extends PrepareAppConfig {
   hasServer: boolean;
   hasBuild: boolean;
 }
-
-export type PrepareSingleAppCandidate = PrepareAppConfig;
 
 /** One deployable sub-app discovered inside a monorepo. */
 export interface PrepareMonorepoApp {
@@ -173,7 +177,17 @@ export interface PrepareMonorepoWorkspace {
   prepareCommand: string;
 }
 
+/** One Compose key the scan found that OpenShip does not apply to the service. */
+export interface PrepareComposeUnsupportedField {
+  service: string;
+  /** The key as the Compose file spells it (`cap_add`, `working_dir`). */
+  field: string;
+  /** Operator-facing explanation written by the API parser. */
+  reason: string;
+}
+
 export interface PrepareProjectResponse extends PrepareAppConfig {
+  workerPlan?: import("@repo/contracts").WorkerPlan;
   repository: {
     name: string;
     full_name: string;
@@ -243,6 +257,12 @@ export interface PrepareProjectResponse extends PrepareAppConfig {
    * controller change because /deployments/prepare spreads ProjectInfo raw.
    */
   configDiagnostics?: { errors: string[]; warnings: string[]; wholeFile?: true };
+  /**
+   * Compose keys the file declares that OpenShip does not apply. Advisory: the
+   * services still deploy without them. Keys that would change what deploys
+   * refuse the scan instead and never arrive here.
+   */
+  unsupportedCompose?: PrepareComposeUnsupportedField[];
   error?: string;
   current_status?: string;
   exists?: boolean;
@@ -350,12 +370,19 @@ export const deployApi = {
   /** Create deployment + build session for an existing project */
   buildAccess: (payload: {
     projectId: string;
+    workerChange?: Pick<
+      import("@repo/core").WorkerChange,
+      "previous" | "next" | "activeId" | "secretActions"
+    >;
+    hostingDomains?: DeploymentHostingDomain[];
+    routingDns?: Array<{ hostname: string; credentialId: string; replacement?: string }>;
     composeRevision?: string;
     branch?: string;
     environment?: string;
     envVars?: Record<string, string>;
     /** Masked root .env rows explicitly selected for trusted server-side import. */
     sourceEnvKeys?: string[];
+    envPhases?: import("@repo/core").EnvPhases;
     publicEndpoints?: Array<{
       port?: string;
       targetPath?: string;
@@ -364,7 +391,7 @@ export const deployApi = {
       domainType: "free" | "custom";
     }>;
     buildStrategy?: "server" | "local";
-    deployTarget?: "local" | "server" | "cloud" | "cluster";
+    deployTarget?: import("@repo/core").DeployTarget;
     serverId?: string;
     /** Folder-upload deploy: adopt the uploaded source (workspace / staging dir). */
     uploadSessionId?: string;
@@ -382,6 +409,7 @@ export const deployApi = {
       environment?: Record<string, string>;
       volumes?: string[];
       command?: string;
+      commandArgv?: string[];
       restart?: string;
       exposed?: boolean;
       exposedPort?: string;
