@@ -1,6 +1,7 @@
-import { eq, and, gte, lte, lt, asc, inArray } from "drizzle-orm";
+import { eq, and, gte, lte, lt, asc, inArray, sql } from "drizzle-orm";
+import { affectedRows } from "../affected-rows";
 import type { Database } from "../client";
-import { resourceUsage } from "../schema";
+import { resourceUsage, serverUsage } from "../schema";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -56,31 +57,39 @@ export function createResourceUsageRepo(db: Database) {
         .orderBy(asc(resourceUsage.minute));
     },
 
-    /** Every sample of several projects in a window, for the per-server breakdown. */
-    async querySamplesForProjects(opts: {
+    /**
+     * Transfer one total per project and chart bucket, not every service reading.
+     * Match the exact host and minute before normalizing CPU. A missing host sample
+     * contributes nothing, and a resize only affects the readings after it.
+     */
+    async projectTotalsByServer(opts: {
       serverId: string;
       projectIds: string[];
       fromMinute: number;
       toMinute: number;
+      width: number;
     }) {
-      if (opts.projectIds.length === 0) return [];
+      if (!opts.projectIds.length) return [];
       return db
         .select({
           projectId: resourceUsage.projectId,
-          minute: resourceUsage.minute,
-          cpuPercent: resourceUsage.cpuPercent,
-          memoryMb: resourceUsage.memoryMb,
+          minute: sql<number>`floor(${resourceUsage.minute}::numeric / ${opts.width})::int * ${opts.width}`.as("bucket_minute"),
+          cpuSum: sql`coalesce(sum(${resourceUsage.cpuPercent} / nullif(${serverUsage.cpuCores}, 0)), 0)`.mapWith(Number),
+          memorySum: sql`sum(${resourceUsage.memoryMb})`.mapWith(Number),
         })
         .from(resourceUsage)
-        .where(
-          and(
-            eq(resourceUsage.serverId, opts.serverId),
-            inArray(resourceUsage.projectId, opts.projectIds),
-            gte(resourceUsage.minute, opts.fromMinute),
-            lte(resourceUsage.minute, opts.toMinute),
-          ),
-        )
-        .orderBy(asc(resourceUsage.minute));
+        .innerJoin(serverUsage, and(
+          eq(serverUsage.serverId, resourceUsage.serverId),
+          eq(serverUsage.minute, resourceUsage.minute),
+        ))
+        .where(and(
+          eq(resourceUsage.serverId, opts.serverId),
+          inArray(resourceUsage.projectId, opts.projectIds),
+          gte(resourceUsage.minute, opts.fromMinute),
+          lte(resourceUsage.minute, opts.toMinute),
+        ))
+        .groupBy(resourceUsage.projectId, sql`"bucket_minute"`)
+        .orderBy(asc(resourceUsage.projectId));
     },
 
     /**
@@ -91,11 +100,10 @@ export function createResourceUsageRepo(db: Database) {
      * three the prune job manages.
      */
     async pruneOlderThan(beforeMinute: number): Promise<number> {
-      const rows = await db
+      const result = await db
         .delete(resourceUsage)
-        .where(lt(resourceUsage.minute, beforeMinute))
-        .returning();
-      return rows.length;
+        .where(lt(resourceUsage.minute, beforeMinute));
+      return affectedRows(result);
     },
   };
 }

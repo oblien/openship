@@ -9,11 +9,16 @@ export async function deploySourceWorkflow(ship: { projects: ProjectOperations; 
   step("Preparing source");
   const session = await ship.sources.stage({ source, name: input.name, projectId: input.projectId, serverId: input.serverId }, { signal, onStep });
   step("Detecting build config");
-  const scan = await ship.sources.scan(session.sessionId);
+  const scan = await ship.sources.scan(session.sessionId, source.type === "artifact" && source.entry ? { entry: source.entry } : undefined);
+  if (scan.artifactEntries?.length)
+    throw new Error("Select an artifact entry with --entry from " + scan.artifactEntries.join(", "));
+  if (source.type === "artifact" && !scan.artifact)
+    throw new Error("The server did not confirm the uploaded artifact");
+  if (scan.artifact) step(scan.artifact.entry + " (" + scan.artifact.runtime + ")");
   const serverId = scan.serverId ?? session.serverId ?? input.serverId;
   const services = scan.services?.map(service => ({ ...service, commandArgv: service.commandArgv ?? undefined }));
   step("Creating project");
-  const hasBuild = Boolean(scan.buildCommand) || runtimeNeedsInstall(scan.stack, scan.runtimeVersion, scan.installCommand), hasServer = scan.workloadType !== "worker" && Boolean(scan.startCommand);
+  const hasBuild = Boolean(scan.buildCommand) || runtimeNeedsInstall(scan.stack, scan.runtimeVersion, scan.installCommand), hasServer = !!scan.artifact || scan.workloadType !== "worker" && Boolean(scan.startCommand);
   const ensured = await ship.projects.ensure(parseInput(EnsureProjectBody, {
     name: input.name || scan.name || "app", projectId: input.projectId, serverId,
     deploymentEnvironment: input.environment,
@@ -39,6 +44,6 @@ export async function deploySourceWorkflow(ship: { projects: ProjectOperations; 
     ...(services?.length ? { services } : {}),
     ...(input.serviceIds?.length ? { serviceIds: input.serviceIds } : {}),
   }));
-  return { deployment_id: deployment.deployment_id, project_id: deployment.project_id,
+  return { ...(scan.artifact && { artifact: scan.artifact }), deployment_id: deployment.deployment_id, project_id: deployment.project_id,
     ...(scan.configDiagnostics && { configDiagnostics: scan.configDiagnostics }) };
 }

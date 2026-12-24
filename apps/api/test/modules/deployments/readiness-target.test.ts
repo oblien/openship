@@ -38,6 +38,12 @@ describe("resolveReadinessTarget", () => {
     expect(target).toEqual({ host: "172.19.0.8", port: 9090 });
   });
 
+  it("never checks a different local listener for a mandatory container probe", async () => {
+    const options = { runtime: runtime({}), containerId: "missing", primaryPort: 8080 };
+    expect(await resolveReadinessTarget({ ...options, requireContainerAddress: true })).toBeNull();
+    expect(await resolveReadinessTarget(options)).toEqual({ host: "127.0.0.1", port: 8080 });
+  });
+
   it("keeps bare workloads on loopback", async () => {
     let inspected = false;
     const bare = runtime({ name: "bare", hostPort: 20_001 });

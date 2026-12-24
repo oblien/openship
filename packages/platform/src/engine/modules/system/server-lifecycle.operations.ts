@@ -2,10 +2,11 @@ import { AppError, NotFoundError, safeErrorMessage } from "@repo/core";
 import { repos } from "@repo/db";
 import type { ServerDependencies } from "../../../servers";
 import type { ExecutionContext } from "../../../context";
-import { authorization } from "../../lib/authorization";
+import { readableServerProjects } from "../../lib/authorized-projects";
 import { audit, operationAuditContext } from "../../lib/audit-emitter";
 import { withServerExecution } from "../../lib/server-execution";
 import { sampleServerUsage, unavailableServerUsage } from "../../lib/server-usage";
+import { checkedRange } from "../analytics/range";
 import { getServerUsageHistory } from "../monitoring/server-usage-history";
 import * as managed from "../cloud-workspaces/cloud-workspace.service";
 import { availableCloudServers, connectCloudServer } from "../../lib/cloud/server-link";
@@ -60,20 +61,10 @@ export const serverLifecycleResources: Pick<
       if (error instanceof AppError && [403, 404].includes(error.statusCode)) throw error;
       usage = unavailableServerUsage(safeErrorMessage(error));
     }
-    const projects = await repos.project.listActiveByServer(ctx.organizationId, id);
-    for (const project of projects) {
-      if (
-        await authorization.checkPermissionOnResource(ctx, {
-          resourceType: "project",
-          resourceId: project.id,
-          action: "read",
-        })
-      )
-        usage.projects.push({ id: project.id, name: project.name, diskMb: null });
-    }
+    usage.projects = (await readableServerProjects(ctx, id)).map(project => ({ ...project, diskMb: null }));
     return usage;
   },
-  usageHistory: (ctx, id, input) => getServerUsageHistory(ctx, id, input ?? {}),
+  usageHistory: (ctx, id, input) => getServerUsageHistory(ctx, id, checkedRange(input ?? {})),
   async ensure(ctx, id) {
     const result = await managed.ensure(ctx, await managedId(ctx, id));
     record(ctx, id, "write", "ensure");

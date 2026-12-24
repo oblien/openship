@@ -1,4 +1,6 @@
-import type { WorkloadType } from "@repo/core";
+import { publishRoot, verifyPublish } from "../../../../publish-store";
+import type { DeployTarget, WorkloadType } from "@repo/core";
+import { staticReleaseBase } from "../../../lib/deployment-runtime";
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import type { BuildConfig, BuildResult, CommandExecutor, ResourceConfig, RuntimeAdapter } from "@repo/adapters";
 import {
@@ -6,7 +8,6 @@ import {
   CloudDockerRuntime,
   BuildLogger,
   DockerRuntime,
-  STATIC_RELEASE_BASE,
 } from "@repo/adapters";
 import type { DeployRouting } from "../build-execution-plan";
 import { recordBuildPhase, beginBuildTiming, completeBuildTiming, type LifecycleContext } from "../deployment-lifecycle";
@@ -116,12 +117,13 @@ async function reuseRetainedArtifact(opts: {
 
 /** Produce a source artifact on the configured runtime. Every build target observes the job's cancellation signal. */
 export async function buildOnRuntime({
-  ctx, runtime, buildConfig, buildMode, openRelayIfNeeded,
+  ctx, runtime, buildConfig, buildMode, effectiveTarget, openRelayIfNeeded,
 }: {
   ctx: LifecycleContext & { logger: BuildLogger };
   runtime: RuntimeAdapter;
   buildConfig: BuildConfig;
   buildMode: DeployRouting["buildMode"];
+  effectiveTarget: DeployTarget;
   signal: AbortSignal;
   openRelayIfNeeded: () => Promise<{ scriptPath: string; close(): Promise<void> } | null>;
 }): Promise<BuildResult> {
@@ -148,7 +150,7 @@ export async function buildOnRuntime({
         buildConfig,
         runtime instanceof CloudDockerRuntime
           ? runtime.staticBuildPath(buildSessionId)
-          : `${STATIC_RELEASE_BASE}/.builds/${buildSessionId}`,
+          : `${staticReleaseBase(effectiveTarget)}/.builds/${buildSessionId}`,
         logger,
       );
       return { ...result, durationMs: completeBuildTiming(ctx, result.durationMs) ?? undefined };
@@ -202,6 +204,9 @@ export async function prepareRuntimeArtifact({
     staticExecutor,
     logger,
   });
+  // Recheck at consumption, including when a pinned image disappeared in the queue.
+  if (!reusedArtifact && snapshot.uploadedArtifact)
+    await verifyPublish(publishRoot(), project.id, snapshot.localPath, snapshot.uploadedArtifact);
   let preparedReleaseImage: BuildResult | null = null;
   const releaseImageRef = snapshot.releaseImageRef?.trim();
   if (reusedArtifact) completeBuildTiming(ctx, 0);

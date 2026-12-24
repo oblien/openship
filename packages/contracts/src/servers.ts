@@ -12,6 +12,7 @@ import { SwarmInspectionInputSchema, SwarmInspectionSchema, ConnectSwarmInputSch
 import { ClusterStorageCollectionSchemas } from "./cluster-storage";
 import { ManagedServerResourceSchemas } from "./server-managed";
 import { Type, type Static } from "@sinclair/typebox";
+import { AnalyticsRangeSchema } from "./analytics";
 import { AgentExecBody } from "./exec";
 import { CloudWorkspaceSchema, CloudWorkspaceUsageSchema, CloudWorkspaceResizePreviewSchema, CreateManagedServerInputSchema, ResizeManagedServerInputSchema, RemoveManagedServerInputSchema } from "./cloud-workspaces";
 import { ServerClusterCollectionSchemas, NetworkHostObservationSchema } from "./server-clusters";
@@ -76,6 +77,8 @@ export const ServerUsageHistorySchema = Type.Object({
     memoryTotalMb: Type.Number(),
     diskUsedMb: Type.Number(),
     diskTotalMb: Type.Number(),
+    /** Time covered by consecutive samples. Excludes gaps and incomplete intervals. */
+    counterSeconds: Type.Number(),
     /** Bytes moved DURING the bucket. */
     networkRxBytes: Type.Number(),
     networkTxBytes: Type.Number(),
@@ -84,6 +87,7 @@ export const ServerUsageHistorySchema = Type.Object({
     projects: Type.Array(Type.Object({ id: Type.String(), cpuPercent: Type.Number(), memoryMb: Type.Number() })),
     otherCpuPercent: Type.Number(),
     otherMemoryMb: Type.Number(),
+    processMinute: Type.Number(),
     /** The heaviest processes at the busiest sample in the bucket. */
     processes: Type.Array(Type.Object({
       pid: Type.Number(), name: Type.String(), cpuPercent: Type.Number(), memoryMb: Type.Number(),
@@ -605,10 +609,7 @@ export const ServerResourceSchemas = {
   usage: { action: "read", output: CloudWorkspaceUsageSchema },
   usageHistory: {
     action: "read",
-    input: Type.Object({
-      from: Type.Optional(Type.String({ minLength: 1, maxLength: 64 })),
-      to: Type.Optional(Type.String({ minLength: 1, maxLength: 64 })),
-    }, { additionalProperties: false }),
+    input: Type.Pick(AnalyticsRangeSchema, ["from", "to"], { additionalProperties: false }),
     optionalInput: true,
     output: ServerUsageHistorySchema,
   },

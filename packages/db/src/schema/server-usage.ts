@@ -8,15 +8,8 @@ import {
   jsonb,
   uniqueIndex,
 } from "drizzle-orm/pg-core";
+import type { HostProcessSample } from "@repo/core";
 import { servers } from "./servers";
-
-/** One heavy process at sample time. `cpuPercent` is per-CORE, so 200 = two full cores. */
-export interface ServerUsageProcess {
-  pid: number;
-  name: string;
-  cpuPercent: number;
-  memoryMb: number;
-}
 
 /**
  * Whole-host resource samples, one row per server per `RESOURCE_BUCKET_MINUTES`.
@@ -64,7 +57,7 @@ export const serverUsage = pgTable(
     diskWriteBytes: bigint("disk_write_bytes", { mode: "number" }).notNull().default(0),
 
     /** The heaviest processes by CPU and by memory, so "everything else" has names. */
-    topProcesses: jsonb("top_processes").$type<ServerUsageProcess[]>().notNull().default([]),
+    topProcesses: jsonb("top_processes").$type<HostProcessSample[]>().notNull().default([]),
 
     createdAt: timestamp("created_at").notNull().defaultNow(),
   },

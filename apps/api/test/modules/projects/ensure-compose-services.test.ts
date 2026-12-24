@@ -231,6 +231,7 @@ describe("ensureProject compose services", () => {
  * container launching with KEY=•••••••• is worse than the original bug.
  */
 describe("ensureProject compose services — masked env", () => {
+  const uploader = { userId: "user_1", organizationId: "org_1" } as NonNullable<Parameters<typeof ensureProject>[2]>;
   /** What the client actually receives back from folder/scan. */
   const maskedServices = [
     { name: "api", image: "ghcr.io/acme/api:1", environment: { DB_PASSWORD: ENV_MASK } },
@@ -271,7 +272,7 @@ describe("ensureProject compose services — masked env", () => {
 
     await ensureProject(
       { name: "my-stack", services: maskedServices, uploadSessionId } as any,
-      "org_1",
+      "org_1", uploader,
     );
 
     expect(serviceRepo.syncFromCompose).toHaveBeenCalledWith(
@@ -325,19 +326,28 @@ describe("ensureProject compose services — masked env", () => {
     );
   });
 
-  it("ignores an upload session belonging to another org", async () => {
-    const uploadSessionId = seedScannedSession({ orgId: "org_other" });
+  it.each([
+    { orgId: "org_other" },
+    { userId: "another-member" },
+    { projectId: "another-project" },
+    { uploaded: false },
+    { uploading: true },
+  ])("rejects an unrelated or incomplete session before restoring secrets or writing settings: %j", async (input) => {
+    const uploadSessionId = seedScannedSession(input);
+    await expect(ensureProject(
+      { name: "my-stack", services: maskedServices, uploadSessionId } as any, "org_1", uploader,
+    )).rejects.toThrow(/upload/i);
+    expect(projectRepo.create).not.toHaveBeenCalled();
+    expect(serviceRepo.syncFromCompose).not.toHaveBeenCalled();
+  });
 
-    await ensureProject(
-      { name: "my-stack", services: maskedServices, uploadSessionId } as any,
-      "org_1",
-    );
-
-    expect(serviceRepo.syncFromCompose).toHaveBeenCalledWith(
-      "proj_new",
-      [expect.objectContaining({ environment: {} })],
-      { composeAuthoritative: true },
-    );
+  it("checks the same upload ownership before direct project creation", async () => {
+    const uploadSessionId = seedScannedSession({ userId: "another-member" });
+    await expect(createProject(
+      { name: "my-stack", services: maskedServices, uploadSessionId } as any, "org_1", undefined, uploader,
+    )).rejects.toThrow(/upload/i);
+    expect(projectRepo.create).not.toHaveBeenCalled();
+    expect(serviceRepo.syncFromCompose).not.toHaveBeenCalled();
   });
 
   it("passes revealed/edited values through untouched", async () => {
@@ -346,7 +356,7 @@ describe("ensureProject compose services — masked env", () => {
       { name: "api", image: "ghcr.io/acme/api:1", environment: { DB_PASSWORD: "typed-by-user" } },
     ];
 
-    await ensureProject({ name: "my-stack", services: edited, uploadSessionId } as any, "org_1");
+    await ensureProject({ name: "my-stack", services: edited, uploadSessionId } as any, "org_1", uploader);
 
     expect(serviceRepo.syncFromCompose).toHaveBeenCalledWith("proj_new", edited, {
       composeAuthoritative: true,

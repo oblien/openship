@@ -6,6 +6,7 @@ import { createShip } from "@repo/sdk/native";
 import { OpenshipClient } from "@repo/sdk/client";
 import { getPlatformKernel } from "@repo/platform/engine/lib/platform";
 import { sshManager } from "@repo/platform/engine/lib/ssh-manager";
+import { serverResourceRoutes } from "../../../src/modules/system/server-resource.routes";
 import { serverManagementRoutes } from "../../../src/modules/system/server-management.routes";
 import { handleApiError } from "../../../src/middleware/error-handler";
 import { healthRoutes } from "../../../src/modules/health/health.routes";
@@ -21,6 +22,7 @@ import {
 const app = new Hono()
   .onError(handleApiError)
   .route("/api/health", healthRoutes)
+  .route("/api/system", serverResourceRoutes)
   .route("/api/system", serverManagementRoutes);
 async function clients(owner: SeededOwner) {
   const user = (await repos.user.findById(owner.userId))!;
@@ -61,6 +63,26 @@ const nativeInput = (serverIds: string[], cidr = "10.20.0.0/24") => ({
 afterEach(() => vi.restoreAllMocks());
 
 describe("independent infrastructure through native SDK and HTTP", () => {
+  it("reads stored server usage through both clients without opening SSH or crossing tenants", async () => {
+    const owner = await seedOwner();
+    const serverId = await seedServer(owner.orgId, "Usage");
+    const { native, remote } = await clients(owner);
+    const other = await clients(await seedOwner());
+    const hostWork = vi.spyOn(sshManager, "withExecutor").mockRejectedValue(new Error("Unexpected host work"));
+    const minute = 30_000_000;
+    const range = { from: new Date(minute * 60_000).toISOString(), to: new Date((minute + 5) * 60_000).toISOString() };
+    await repos.serverUsage.insertSample({ serverId, minute, cpuPercent: 35, cpuCores: 2 });
+
+    const history = await native.usageHistory(serverId, range);
+    expect(history.buckets).toMatchObject([{ minute, cpuPercent: 35 }, { hasData: false }]);
+    expect(await remote.usageHistory(serverId, range)).toEqual(history);
+    for (const client of [native, remote])
+      await expect(client.usageHistory(serverId, { from: "bad-date" })).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+    for (const client of [other.native, other.remote])
+      await expect(client.usageHistory(serverId, range)).rejects.toMatchObject({ code: "NOT_FOUND" });
+    expect(hostWork).not.toHaveBeenCalled();
+  });
+
   it("shares durable runtime setup, SSE, retry and cleanup across native and HTTP clients", async () => {
     const hostWork = vi
       .spyOn(sshManager, "withExecutor")

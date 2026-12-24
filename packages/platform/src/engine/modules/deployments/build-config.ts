@@ -5,7 +5,7 @@ import { env } from "../../config/env";
 import { compileProjectRoutingFields } from "../../lib/project-routing-fields";
 import type { BuildStrategy } from "@repo/core";
 import { AppError } from "@repo/core";
-import { getFolderSession } from "../projects/folder/session-store";
+import { getFolderSession, matchesUploadDestination } from "../projects/folder/session-store";
 
 export interface BuildConfigSnapshotLike {
   repoUrl: string;
@@ -31,6 +31,7 @@ export interface BuildConfigSnapshotLike {
   hasBuild: boolean;
   localPath?: string;
   uploadSessionId?: string;
+  serverId?: string;
   buildStrategy?: BuildStrategy;
   /** ONE-TIME image handover (migration cutover): serviceName → an already-present
    *  image ref (a transferred / running container's image). A service listed here
@@ -49,6 +50,9 @@ export interface BuildConfigSnapshotLike {
   refreshServiceIds?: string[];
   /** Treat targetServiceIds as an exact exclusion boundary. */
   strictServiceScope?: boolean;
+  /** Targets came from changed-path routing; unchanged image-only targets
+   *  keep running instead of being recreated (#2115). */
+  keepUnchangedTargets?: boolean;
 }
 
 export interface BuildConfigFactoryOptions {
@@ -89,8 +93,8 @@ export function createBuildConfig(opts: BuildConfigFactoryOptions): BuildConfig 
       sourceTransfer: async (executor, directory, onLog) => {
         const source = snapshot.uploadSessionId ? getFolderSession(snapshot.uploadSessionId) : undefined;
         if (!source?.uploaded || source.uploading || source.orgId !== project.organizationId ||
-            source.projectId !== project.id || source.serverId !== project.serverId ||
-            source.managedWorkspaceId !== project.workspaceId || source.stagingDir !== snapshot.localPath) {
+            source.projectId !== project.id || !matchesUploadDestination(source, project, snapshot.serverId) ||
+            source.stagingDir !== snapshot.localPath) {
           throw new AppError("This deployment's uploaded source is unavailable. Upload the folder again.", 409, "SOURCE_UPLOAD_UNAVAILABLE");
         }
         await executor.transferIn(source.stagingDir!, directory, onLog);

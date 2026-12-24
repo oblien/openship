@@ -1162,6 +1162,11 @@ export class RestoreOrchestrator {
           if (index > 0) await this.throwIfCancelRequested(restoreId, wroteInto);
 
           const producer = resolveProducer(recorded.payloadKind);
+          // Volume receivers opt in only when they can hold the destination until
+          // beforeReplace finishes. Other receivers still verify after the write.
+          const staged =
+            producer.stagesRestore === true ||
+            (producer.kind === "volume" && executor.defersDestinationWrite === true);
           const expected = normalizeDigest(recorded.sha256);
           // Reuse the download hash for both staged and streaming restores.
           // The object may have changed since prepare.
@@ -1208,12 +1213,12 @@ export class RestoreOrchestrator {
                     observeCaughtError(diagnosticFailure, "platform/engine/modules/backups/restore.orchestrator");
                   });
                   // A streaming helper may clear its target before reading the first byte.
-                  if (!producer.stagesRestore) await beginWrite();
+                  if (!staged) await beginWrite();
                   return hasher;
                 },
               },
               {
-                beforeReplace: producer.stagesRestore ? beforeReplace : undefined,
+                beforeReplace: staged ? beforeReplace : undefined,
                 clearTarget: recorded.payloadKind === "path"
                   ? typeof recorded.metadata.path === "string" && replacePaths.includes(normalizeBackupPath(recorded.metadata.path))
                   : clearsTarget(recorded.payloadKind, null),
@@ -1240,7 +1245,7 @@ export class RestoreOrchestrator {
           }
           // Null when the producer didn't drain the stream (a pg_restore that
           // stops early, say) — unverifiable, not a mismatch.
-          const actual = producer.stagesRestore ? null : digestIfComplete(hasher);
+          const actual = staged ? null : digestIfComplete(hasher);
           if (expected && actual && actual !== expected) {
             throw new PartialWriteError(
               `Artifact ${recorded.key} was corrupt in transit during apply: expected ` +

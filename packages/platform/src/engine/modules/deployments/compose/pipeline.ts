@@ -456,6 +456,10 @@ export async function executeComposePipeline(opts: ComposePipelineOpts): Promise
       serverId: snapshot.serverId,
       targetServiceIds,
       strictScope,
+      // Path-routed targets are "probably affected": let the deploy's
+      // unchanged-external check carry an image-only service whose image,
+      // env and row did not change, instead of recreating it (#2115).
+      keepUnchanged: !!targetServiceIds && !!snapshot.keepUnchangedTargets,
       retainedImages: strictRefreshImages(snapshot),
       forcePullImages: snapshot.forcePullImages,
       onArtifactActivationStart: () => {

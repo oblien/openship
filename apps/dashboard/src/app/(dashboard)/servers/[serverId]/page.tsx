@@ -775,8 +775,9 @@ function ServerDetail({ serverId }: { serverId: string }) {
                 onReconnectMonitor={monitor.reconnect}
                 showComponents={canInspect}
               />}
-              {/* Only connected servers are sampled; a managed server's usage is the provider's to report. */}
-              {!server.managed && <ServerUsageHistory serverId={serverId} />}
+              {canMonitor && !isDesktop && server.connection !== "oblien" && (
+                <ServerUsageHistory key={serverId} serverId={serverId} />
+              )}
               {server.gpu && <GpuCard key={`gpu:${serverId}:${server.gpu.override ?? "auto"}`} server={server} onChanged={updated => setServer(current => current ? { ...current, ...updated } : updated)} />}
               {server.buildCacheBudgetBytes !== undefined && server.capabilities?.buildCacheBudget && <BuildCacheCard key={`build-cache:${serverId}:${server.buildCacheBudgetBytes ?? "auto"}`} server={server} onChanged={updated => setServer(current => current ? { ...current, ...updated } : updated)} />}
               {canInspect && components.some(component => component.name === "docker" && component.installed) && <ServerSwarm serverId={serverId} />}

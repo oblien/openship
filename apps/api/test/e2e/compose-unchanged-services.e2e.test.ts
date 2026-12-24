@@ -4,6 +4,7 @@ import { createShip } from "@repo/sdk/native";
 import { getPlatformKernel } from "@repo/platform/engine/lib/platform";
 import { repos, type Project } from "@repo/db";
 import { resolveRuntimeResources } from "@repo/platform/engine/lib/resources";
+import { routeProjectChanges } from "@repo/platform/engine/modules/deployments/service-changes";
 import { projectServicesToDeployableServices } from "@repo/platform/engine/modules/deployments/compose/project-services";
 import { describeDockerE2E, requireDocker } from "../helpers/docker-e2e";
 import { seedDeployment, seedOrg, seedProject, setActive } from "../helpers/seed";
@@ -73,7 +74,7 @@ describeDockerE2E("unchanged Compose database deployments (#986)", () => {
       },
     ];
 
-    async function deploy(appName = "app", source: "import" | "redeploy" = "import") {
+    async function deploy(appName = "app", source: "import" | "redeploy" = "import", files?: string[]) {
       // Exercise the real shared writes used by ensure, requestBuildAccess,
       // and the worker's frozen snapshot, including the sync AFTER dep creation.
       if (source === "redeploy") {
@@ -100,6 +101,8 @@ describeDockerE2E("unchanged Compose database deployments (#986)", () => {
       await repos.service.syncFromCompose(project.id, snapshot, { removeMissing: false });
       const { deployComposeServices } =
         await import("@repo/platform/engine/modules/deployments/compose/deploy.service");
+      const route = files && await routeProjectChanges(current, services, { file: vi.fn() }, "base", "head", files);
+      const targetServiceIds = route?.mode === "services" ? new Set(route.serviceIds) : undefined;
       const result = await deployComposeServices(
         current,
         deployment,
@@ -111,7 +114,9 @@ describeDockerE2E("unchanged Compose database deployments (#986)", () => {
           resources: resolveRuntimeResources(resources, { isCloud: false }),
           // The buildable app is rebuilt each time; use the prepared test image
           // so this regression exercises activation without unrelated build tools.
-          builtImages: new Map(services.filter((s) => s.build).map((s) => [s.id, IMAGE])),
+          targetServiceIds,
+          keepUnchanged: !!targetServiceIds,
+          builtImages: new Map(services.filter((s) => s.build && (!targetServiceIds || targetServiceIds.has(s.id))).map((s) => [s.id, IMAGE])),
           preparedLocalImages: new Map(services.map((s) => [s.id, IMAGE])),
         },
       );
@@ -119,7 +124,7 @@ describeDockerE2E("unchanged Compose database deployments (#986)", () => {
       await repos.deployment.updateStatus(deployment.id, "ready");
       await setActive(project.id, deployment.id);
       const rows = await repos.service.listByDeployment(deployment.id);
-      expect(rows).toHaveLength(2);
+      expect(rows).toHaveLength(parsed.length);
       const db = rows.find((row) => row.serviceName === "db")!;
       const app = rows.find((row) => row.serviceName === appName)!;
       expect(db.containerId).toBeTruthy();
@@ -137,7 +142,7 @@ describeDockerE2E("unchanged Compose database deployments (#986)", () => {
           { interval: 200, timeout: 30_000 },
         )
         .toBe("1");
-      return { result, db, app, exec };
+      return { result, db, app, exec, rows, targetServiceIds };
     }
 
     return { project, userId, parsed, deploy };
@@ -174,6 +179,24 @@ describeDockerE2E("unchanged Compose database deployments (#986)", () => {
     expect((await next.exec.exec("printenv VERIFY_SETTINGS")).trim()).toBe("configured");
     expect((await next.exec.exec(`${DATABASE_COMMAND} -c "SELECT value FROM marker"`)).trim()).toBe("persists");
   });
+
+  it("updates only the changed app while its sibling and PostgreSQL stay live (#2115)", async () => {
+    const { parsed, deploy } = await stack();
+    parsed[1]!.build = "./app";
+    parsed.push({ ...parsed[1]!, name: "worker", build: "./worker", volumes: [] });
+    const first = await deploy();
+    const worker = first.rows.find((row) => row.serviceName === "worker")!;
+    expect(worker.containerId).toBeTruthy();
+    const startedAt = await first.exec.exec('psql -h db -U app -d app -At -c "SELECT pg_postmaster_start_time()"');
+    const activate = vi.spyOn(runtime, "deployServiceWorkload");
+    const next = await deploy("app", "redeploy", ["app/index.ts"]);
+    expect(next.targetServiceIds).toEqual(new Set([first.app.serviceId, first.db.serviceId]));
+    expect(activate.mock.calls.map(([, config]) => config.serviceName)).toEqual(["app"]);
+    expect(next.app.containerId).not.toBe(first.app.containerId);
+    expect(next.rows.find((row) => row.serviceName === "worker")?.containerId).toBe(worker.containerId);
+    expect(next.db.containerId).toBe(first.db.containerId);
+    expect(await next.exec.exec('psql -h db -U app -d app -At -c "SELECT pg_postmaster_start_time()"')).toBe(startedAt);
+  }, 120_000);
 
   it("keeps PostgreSQL running while repeatedly replacing only the buildable app", async () => {
     const fixture = await stack();

@@ -28,7 +28,8 @@ import {
 import type { ServerUsageHistory as History } from "@repo/contracts";
 import { Icon as UiIcon } from "@repo/ui/icons";
 import { useI18n, interpolate } from "@/components/i18n-provider";
-import { formatBytes, formatMb } from "@/components/monitoring/format";
+import { SkeletonBlock, SkeletonRegion } from "@/components/ui/Skeleton";
+import { formatBytes, formatMb, usageTimeFormat } from "@/components/monitoring/format";
 import { systemApi } from "@/lib/api/system";
 import { getApiErrorMessage } from "@/lib/api/client";
 import { CHART_CURSOR, CHART_TOOLTIP_LABEL_STYLE, CHART_TOOLTIP_STYLE } from "@/lib/chart-theme";
@@ -183,11 +184,7 @@ export function ServerUsageHistory({ serverId }: { serverId: string }) {
 
   const view = useMemo(() => {
     if (!history) return null;
-    const timeFmt = new Intl.DateTimeFormat(locale, {
-      hour: "2-digit",
-      minute: "2-digit",
-      ...(history.granularityMinutes >= 60 ? { month: "short", day: "numeric" } : {}),
-    });
+    const timeFmt = usageTimeFormat(locale, history.granularityMinutes);
     const measured = history.buckets.filter((b) => b.hasData);
 
     // Rank by share of the server, CPU and memory together, so a memory hog that idles
@@ -207,7 +204,7 @@ export function ServerUsageHistory({ serverId }: { serverId: string }) {
       { key: "system", name: copy.system, color: "var(--chart-series-system)" },
     ];
 
-    const seconds = history.granularityMinutes * 60;
+    const rateFor = (bytes: number, seconds: number) => seconds > 0 ? bytes / seconds : null;
     const blank = (keys: string[]) => Object.fromEntries(keys.map((key) => [key, null]));
     const rows = (build: (bucket: History["buckets"][number]) => Row, keys: string[]) =>
       history.buckets.map((bucket) => ({
@@ -244,8 +241,8 @@ export function ServerUsageHistory({ serverId }: { serverId: string }) {
       memory: share("memoryMb", "otherMemoryMb"),
       load: rows((b) => ({ load: b.load1 }), ["load"]),
       disk: rows((b) => ({ disk: b.diskUsedMb }), ["disk"]),
-      network: rows((b) => ({ rx: b.networkRxBytes / seconds, tx: b.networkTxBytes / seconds }), ["rx", "tx"]),
-      diskIo: rows((b) => ({ read: b.diskReadBytes / seconds, write: b.diskWriteBytes / seconds }), ["read", "write"]),
+      network: rows((b) => ({ rx: rateFor(b.networkRxBytes, b.counterSeconds), tx: rateFor(b.networkTxBytes, b.counterSeconds) }), ["rx", "tx"]),
+      diskIo: rows((b) => ({ read: rateFor(b.diskReadBytes, b.counterSeconds), write: rateFor(b.diskWriteBytes, b.counterSeconds) }), ["read", "write"]),
     };
   }, [history, locale, copy.otherProjects, copy.system]);
 
@@ -283,7 +280,10 @@ export function ServerUsageHistory({ serverId }: { serverId: string }) {
       {error ? (
         <p role="alert" className="text-sm text-muted-foreground">{error}</p>
       ) : !view ? (
-        <div className="h-56 w-full animate-pulse rounded-xl bg-muted" />
+        <SkeletonRegion label={copy.title} className="space-y-6">
+          <SkeletonBlock className="h-44 w-full rounded-xl" />
+          <SkeletonBlock className="h-44 w-full rounded-xl" />
+        </SkeletonRegion>
       ) : view.empty ? (
         <div className="py-8 text-center">
           <h3 className="mb-1 text-sm font-medium text-foreground/80">{copy.emptyTitle}</h3>
@@ -335,7 +335,7 @@ export function ServerUsageHistory({ serverId }: { serverId: string }) {
             <div className="border-t border-border/50 pt-4">
               <div className="mb-2 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
                 <h3 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-                  {interpolate(copy.processes, { time: view.timeFmt.format(new Date(shown.minute * 60_000)) })}
+                  {interpolate(copy.processes, { time: view.timeFmt.format(new Date(shown.processMinute * 60_000)) })}
                 </h3>
                 <span className="text-xs text-muted-foreground">{copy.pickHint}</span>
               </div>

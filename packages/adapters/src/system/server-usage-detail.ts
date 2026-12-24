@@ -1,12 +1,5 @@
+import type { HostProcessSample } from "@repo/core";
 import type { CommandExecutor } from "../types";
-
-export interface ServerProcessUsage {
-  pid: number;
-  name: string;
-  /** Per-CORE percent over a one-second window, so 200 means two full cores. */
-  cpuPercent: number;
-  memoryMb: number;
-}
 
 export interface ServerUsageDetail {
   /** Online cores, or 0 when the host did not report them. */
@@ -18,7 +11,7 @@ export interface ServerUsageDetail {
   diskReadBytes: number;
   diskWriteBytes: number;
   /** The heaviest processes by CPU, then by memory, without duplicates. */
-  processes: ServerProcessUsage[];
+  processes: HostProcessSample[];
 }
 
 /**
@@ -64,8 +57,9 @@ export const SERVER_USAGE_DETAIL_COMMAND = String.raw`(
       split(substr($0, close_at + 2), f, " ")
       # After the name: f[12]=utime f[13]=stime (clock ticks), f[22]=rss (pages).
       used = f[12] + f[13]
-      if (!second) { seen[pid] = used; next }
-      if (!(pid in seen)) next
+      # A short-lived process can be replaced by a different one with the same PID.
+      if (!second) { seen[pid] = used; started[pid] = f[20]; next }
+      if (!(pid in seen) || started[pid] != f[20]) next
       delta = used - seen[pid]
       if (delta < 0) delta = 0
       # The name is printed into JSON below: keep only characters that need no escaping.
@@ -89,7 +83,7 @@ export const SERVER_USAGE_DETAIL_COMMAND = String.raw`(
 )`;
 
 const count = (value: unknown): number =>
-  typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : 0;
+  typeof value === "number" && value >= 0 && value <= Number.MAX_SAFE_INTEGER ? value : 0;
 
 export async function readServerUsageDetail(executor: CommandExecutor): Promise<ServerUsageDetail> {
   const raw = JSON.parse(await executor.exec(SERVER_USAGE_DETAIL_COMMAND, { timeout: 15_000 })) as Record<string, unknown>;
@@ -101,7 +95,8 @@ export async function readServerUsageDetail(executor: CommandExecutor): Promise<
     diskReadBytes: count(raw.diskRead),
     diskWriteBytes: count(raw.diskWrite),
     processes: top
-      .filter((row) => typeof row.name === "string" && row.name !== "")
+      .slice(0, 16)
+      .filter((row) => row && typeof row.name === "string" && row.name.length > 0 && row.name.length <= 64)
       .map((row) => ({
         pid: Math.floor(count(row.pid)),
         name: row.name as string,

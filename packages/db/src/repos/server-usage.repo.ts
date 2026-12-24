@@ -1,4 +1,5 @@
 import { eq, and, gte, lte, lt, asc } from "drizzle-orm";
+import { affectedRows } from "../affected-rows";
 import type { Database } from "../client";
 import { serverUsage } from "../schema";
 
@@ -8,12 +9,11 @@ export type NewServerUsage = typeof serverUsage.$inferInsert;
 export function createServerUsageRepo(db: Database) {
   return {
     /** First reading for a bucket wins, exactly as `resourceUsage.insertSamples`. */
-    async insertSamples(rows: NewServerUsage[]): Promise<void> {
-      if (rows.length === 0) return;
-      await db
-        .insert(serverUsage)
-        .values(rows)
+    async insertSample(sample: NewServerUsage): Promise<boolean> {
+      const result = await db.insert(serverUsage)
+        .values(sample)
         .onConflictDoNothing({ target: [serverUsage.serverId, serverUsage.minute] });
+      return affectedRows(result) > 0;
     },
 
     /** Ascending by minute, so the caller can difference the cumulative counters. */
@@ -36,11 +36,10 @@ export function createServerUsageRepo(db: Database) {
     },
 
     async pruneOlderThan(beforeMinute: number): Promise<number> {
-      const rows = await db
+      const result = await db
         .delete(serverUsage)
-        .where(lt(serverUsage.minute, beforeMinute))
-        .returning();
-      return rows.length;
+        .where(lt(serverUsage.minute, beforeMinute));
+      return affectedRows(result);
     },
   };
 }

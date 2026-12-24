@@ -1,14 +1,19 @@
 import { diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
 import { safeErrorMessage, withTimeout, type LogEntry } from "@repo/core";
 import type { RuntimeAdapter } from "@repo/adapters";
+import { db, repos, createNotificationDeliveryRepo, type ApplicationFailureReminder } from "@repo/db";
+import { createProvisionLock } from "../../lib/provision-lock";
 import { mapWithLimit } from "@repo/platform/engine/lib/map-with-limit";
 import {
   applicationFailureCheck,
-  notifyApplicationFailure,
+  compareCodeUnits,
+  prepareApplicationFailure,
+  type ApplicationFailureGroup,
 } from "@repo/platform/engine/modules/notifications/application-failure";
 
 const WINDOW_MS = 5 * 60_000;
-const QUIET_PERIOD_MS = 15 * 60_000;
+const BACKOFF_MS = [15 * 60_000, 60 * 60_000, 4 * 60 * 60_000] as const;
+const STREAK_RESET_MS = 8 * 60 * 60_000;
 const WARN_THRESHOLD = 3;
 const MAX_FUTURE_SKEW_MS = 60_000;
 const MAX_LINE_LENGTH = 512;
@@ -18,7 +23,6 @@ const GROUP_DEADLINE_MS = 20_000;
 const CONCURRENCY = 4;
 const MAX_CONTAINERS_PER_SERVER = 60;
 const MAX_GROUPS_PER_PROJECT = 64;
-const MAX_STATE_ENTRIES = 2_000;
 const LOG_COMPONENT = "platform/engine/modules/monitoring/application-failures";
 
 // Accepts Docker RFC3339Nano, ISO milliseconds, whole seconds, and explicit offsets.
@@ -27,11 +31,8 @@ const JOURNEY_RE =
   /^(?:[A-Z]{2,12} \/[/a-zA-Z0-9_.:{}\[\]$()-]{0,159}|[/a-zA-Z0-9_.:{}\[\]$()-]{1,160})$/;
 const CODE_RE = /^[a-z][a-z0-9_]{0,47}$/;
 
-export type ParsedApplicationFailure = { level: "warn" | "error"; journey: string; code: string };
-export type ApplicationFailureGroup = ParsedApplicationFailure & {
-  count: number;
-  latestEventAtMs: number;
-};
+export type { ApplicationFailureGroup };
+export type ParsedApplicationFailure = Pick<ApplicationFailureGroup, "level" | "journey" | "code">;
 export type ApplicationFailureProjectTarget = {
   organizationId: string;
   projectId: string;
@@ -42,8 +43,6 @@ export type ApplicationFailureProjectTarget = {
   deploymentEnvironment?: string | null;
   containerIds: string[];
 };
-
-const SUPPRESSED = new Map<string, number>();
 
 function reportFailure(summary: string, err: unknown): void {
   errorDiagnostics.error(
@@ -101,7 +100,6 @@ export function isProductionApplicationTarget(target: {
 export function collectApplicationFailures(
   entries: ReadonlyArray<Pick<LogEntry, "timestamp" | "message">>,
   nowMs: number,
-  maxGroups = MAX_GROUPS_PER_PROJECT,
 ): ApplicationFailureGroup[] {
   const minTs = nowMs - WINDOW_MS;
   const maxTs = nowMs + MAX_FUTURE_SKEW_MS;
@@ -112,7 +110,7 @@ export function collectApplicationFailures(
     const ts = parseLogTimestampMs(entry.timestamp);
     if (ts === null || ts < minTs || ts > maxTs) continue;
     const eventAtMs = Math.min(ts, nowMs);
-    const key = `${parsed.level}\0${parsed.journey}\0${parsed.code}`;
+    const key = failureKey(parsed);
     const prev = groups.get(key);
     if (prev) {
       prev.count++;
@@ -130,22 +128,79 @@ export function collectApplicationFailures(
           : 1
         : b.count - a.count ||
           b.latestEventAtMs - a.latestEventAtMs ||
-          a.journey.localeCompare(b.journey) ||
-          a.code.localeCompare(b.code),
-    )
-    .slice(0, Math.max(0, maxGroups));
+          compareCodeUnits(a.journey, b.journey) ||
+          compareCodeUnits(a.code, b.code),
+    );
 }
 
-export function pruneApplicationFailureState(
+export async function pruneApplicationFailureReminders(nowMs: number) {
+  await repos.notificationDelivery.deleteExpiredFailureReminders(new Date(nowMs - STREAK_RESET_MS));
+}
+
+// The parser excludes "|" in all three fields. The upgrade migration uses the same key.
+function failureKey({ level, journey, code }: ParsedApplicationFailure): string {
+  return [level, journey, code].join("|");
+}
+
+async function processFailures(
+  target: ApplicationFailureProjectTarget,
+  groups: ApplicationFailureGroup[],
   nowMs: number,
-  shouldRemoveProject?: (projectId: string) => boolean,
-  state = SUPPRESSED,
-): void {
-  for (const [key, lastEventAtMs] of state) {
-    if (nowMs - lastEventAtMs >= QUIET_PERIOD_MS || shouldRemoveProject?.(key.split("\0")[1]!)) {
-      state.delete(key);
+  abandoned: () => boolean,
+): Promise<void> {
+  const { organizationId, projectId, projectName, deploymentId } = target;
+  // Resolve recipients outside the transaction, but serialize the entire decision
+  // across workers so two scans cannot both claim the same reminder.
+  const lock = createProvisionLock(`application-failure:${organizationId}:${projectId}`);
+  await lock.run(async () => {
+    if (abandoned()) return;
+    const rows = await repos.notificationDelivery.listFailureReminders(
+      organizationId, projectId, groups.map(failureKey), new Date(nowMs - STREAK_RESET_MS),
+    );
+    if (abandoned()) return;
+
+    const previous = new Map(rows.map(row => [row.failureKey, row]));
+    const updates = new Map<string, ApplicationFailureReminder>();
+    const due: ApplicationFailureGroup[] = [];
+    for (const group of groups) {
+      const key = failureKey(group);
+      const prior = previous.get(key);
+      if (prior) {
+        if (group.latestEventAtMs > prior.lastEventAt.getTime()) {
+          updates.set(key, { ...prior, lastEventAt: new Date(group.latestEventAtMs) });
+        }
+        const delay = BACKOFF_MS[prior.streak - 1] ?? BACKOFF_MS[BACKOFF_MS.length - 1]!;
+        if (nowMs - prior.lastNotifiedAt.getTime() < delay) continue;
+      }
+      // Limit the outbound batch only. Suppressed groups cannot crowd out a new failure.
+      if (due.length < MAX_GROUPS_PER_PROJECT) due.push(group);
     }
-  }
+
+    const [primary, ...additionalFailures] = due;
+    const save = primary && await prepareApplicationFailure({
+      organizationId, projectId, projectName, deploymentId, scannedAtMs: nowMs,
+      ...primary,
+      ...(additionalFailures.length ? { additionalFailures } : {}),
+    });
+    if (abandoned()) return;
+    if (save?.count) {
+      for (const group of due) {
+        const key = failureKey(group);
+        const prior = previous.get(key);
+        updates.set(key, {
+          organizationId, projectId, failureKey: key,
+          lastNotifiedAt: new Date(nowMs),
+          lastEventAt: new Date(Math.max(prior?.lastEventAt.getTime() ?? 0, group.latestEventAtMs)),
+          streak: Math.min((prior?.streak ?? 0) + 1, BACKOFF_MS.length),
+        });
+      }
+    }
+    if (!updates.size) return;
+    await db.transaction(async tx => {
+      if (save?.count) await save(tx);
+      await createNotificationDeliveryRepo(tx).saveFailureReminders([...updates.values()]);
+    });
+  });
 }
 
 export async function scanServerGroupApplicationFailures(opts: {
@@ -153,23 +208,15 @@ export async function scanServerGroupApplicationFailures(opts: {
   targets: readonly ApplicationFailureProjectTarget[];
   nowMs?: number;
   remainingMs?: number;
-  state?: Map<string, number>;
-  maxEntries?: number;
   maxContainers?: number;
   logTail?: number;
   isEnabled?: ReturnType<typeof applicationFailureCheck>;
-  notify?: (failure: Parameters<typeof notifyApplicationFailure>[0]) => Promise<boolean | void>;
 }): Promise<void> {
   const timeoutMs = Math.min(GROUP_DEADLINE_MS, opts.remainingMs ?? GROUP_DEADLINE_MS);
   if (timeoutMs <= 0) return;
   const nowMs = opts.nowMs ?? Date.now();
-  const state = opts.state ?? SUPPRESSED;
-  const maxEntries = Math.max(1, opts.maxEntries ?? MAX_STATE_ENTRIES);
   const maxContainers = Math.max(0, opts.maxContainers ?? MAX_CONTAINERS_PER_SERVER);
   const logTail = Math.max(1, opts.logTail ?? LOG_TAIL);
-  const notify = opts.notify ?? notifyApplicationFailure;
-
-  pruneApplicationFailureState(nowMs, undefined, state);
   if (typeof opts.runtime.getRuntimeLogs !== "function") return;
   const eligible = opts.targets
     .filter(isProductionApplicationTarget)
@@ -234,42 +281,11 @@ export async function scanServerGroupApplicationFailures(opts: {
       if (abandoned || --batch.pending > 0) return;
       const groups = collectApplicationFailures(entries, nowMs);
       entries.length = 0;
-      for (const group of groups) {
-        if (abandoned) return;
-        const key = [
-          target.organizationId,
-          target.projectId,
-          target.deploymentId,
-          group.level,
-          group.journey,
-          group.code,
-        ].join("\0");
-        const prev = state.get(key);
-        if (prev !== undefined && nowMs - prev < QUIET_PERIOD_MS) {
-          state.delete(key);
-          state.set(key, Math.max(prev, group.latestEventAtMs));
-          continue;
-        }
-        try {
-          const queued = await notify({
-            organizationId: target.organizationId,
-            projectId: target.projectId,
-            deploymentId: target.deploymentId,
-            projectName: target.projectName,
-            ...group,
-          });
-          if (queued === false) continue;
-          state.delete(key);
-          if (state.size >= maxEntries) pruneApplicationFailureState(nowMs, undefined, state);
-          while (state.size >= maxEntries) {
-            const oldest = state.keys().next().value;
-            if (oldest === undefined) break;
-            state.delete(oldest);
-          }
-          state.set(key, group.latestEventAtMs);
-        } catch (err) {
-          reportFailure(`notification failed for ${target.projectSlug ?? target.projectId}`, err);
-        }
+      if (groups.length === 0) return;
+      try {
+        await processFailures(target, groups, nowMs, () => abandoned);
+      } catch (err) {
+        reportFailure(`notification failed for ${target.projectSlug ?? target.projectId}`, err);
       }
     });
   };

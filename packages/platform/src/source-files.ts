@@ -5,11 +5,11 @@ import { basename, dirname, isAbsolute, join, relative, resolve } from "node:pat
 import { tmpdir } from "node:os";
 import { pipeline } from "node:stream/promises";
 import { create as createTar } from "tar";
+import { MAX_SOURCE_BYTES, MAX_SOURCE_ENTRIES } from "@repo/core";
 import { ValidationError, type CodeSource } from "@repo/contracts";
 
 export const SOURCE_EXCLUSIONS = new Set(["node_modules", ".git", ".DS_Store"]);
-export const MAX_SOURCE_BYTES = 300_000_000;
-export const MAX_SOURCE_ENTRIES = 100_000;
+export { MAX_SOURCE_BYTES, MAX_SOURCE_ENTRIES };
 
 export function assertSourcePathContained(root: string, path: string): void {
   const target = relative(root, path);
@@ -85,6 +85,15 @@ export async function validateSourceDirectory(root: string, signal?: AbortSignal
   return canonical;
 }
 
+/** Inspect a complete artifact before allocating upload storage. Native callers
+ * first resolve it through their configured source roots. */
+export async function prepareArtifactFile(path: string) {
+  const file = await lstat(path);
+  if (!file.isFile() || !file.size || file.size > MAX_SOURCE_BYTES)
+    throw new ValidationError("Select a nonempty artifact ZIP up to 300 MB");
+  return { path, name: basename(path).replace(/\.zip$/i, ""), size: file.size };
+}
+
 export async function prepareSourceDirectory(source: CodeSource, options: { temporaryRoot?: string; signal?: AbortSignal; validatePath?: (path: string) => Promise<string> } = {}) {
   const entries = sourceFileEntries(source);
   let directory: string, temporary = false;
@@ -127,7 +136,8 @@ export async function archiveSourceDirectory(directory: string, options: { tempo
         return true;
       },
     }, ["."]);
-    await pipeline(archive, createWriteStream(path, { flags: "wx", mode: 0o600 }), { signal: options.signal });
-    return { path, dispose };
+    const output = createWriteStream(path, { flags: "wx", mode: 0o600 });
+    await pipeline(archive, output, { signal: options.signal });
+    return { path, size: output.bytesWritten, dispose };
   } catch (error) { await dispose(); throw error; }
 }

@@ -81,10 +81,10 @@ import {
   willNotifyFor,
   type WorkloadTarget,
 } from "@repo/platform/engine/modules/monitoring/incident.service";
-import { HEALTH_WATCH_JOB, healthWatchActive, isManagedServerIdle } from "./health-watch-policy";
+import { HEALTH_WATCH_JOB, SERVER_CONCURRENCY, healthWatchActive, isManagedServerIdle } from "./health-watch-policy";
 import {
   isProductionApplicationTarget,
-  pruneApplicationFailureState,
+  pruneApplicationFailureReminders,
   scanServerGroupApplicationFailures,
   type ApplicationFailureProjectTarget,
 } from "./application-failures";
@@ -134,8 +134,6 @@ const RESTART_STALE_MS = 3 * 60_000;
  * stabilization watch itself), and every one of those looks like a fault.
  */
 const DEPLOY_GRACE_MS = 2 * 60_000;
-/** Servers swept concurrently. Each holds one SSH bridge while it works. */
-const SERVER_CONCURRENCY = 4;
 /**
  * Hard deadline on one (server × org) group.
  *
@@ -876,12 +874,14 @@ async function sweepOnce(opts?: HealthSweepOptions): Promise<HealthWatchSummary>
       if (visited.has(key)) continue;
       if (settled(projectIdFromMemoryKey(key))) MEMORY.delete(key);
     }
-    // Only prune retired or deleted projects here, never active swept projects,
-    // so quiet-period suppression persists across healthy sweeps.
-    pruneApplicationFailureState(
-      Date.now(),
-      (projectId) => retired.has(projectId) || !known.has(projectId),
-    );
+    if (retired.size && !opts?.onlyServerKeys) {
+      try {
+        await repos.notificationDelivery.deleteRetiredFailureReminders([...retired]);
+      } catch (err) {
+        errorDiagnostics.error("platform/engine/modules/monitoring/health-watch",
+          `[health-watch] failure reminder cleanup failed: ${safeErrorMessage(err)}`, err);
+      }
+    }
   }
 
   // The poll owns the event layer's lifecycle: each full pass renews the leases of
@@ -1940,6 +1940,7 @@ function missingContainerVerdict(workload: Workload): SteadyStateVerdict {
 export const INCIDENT_RETENTION_DAYS = 30;
 
 export async function pruneResolvedIncidents(): Promise<{ deleted: number }> {
+  await pruneApplicationFailureReminders(Date.now());
   const cutoff = new Date(Date.now() - INCIDENT_RETENTION_DAYS * 24 * 60 * 60 * 1000);
   return { deleted: await repos.serviceIncident.deleteResolvedOlderThan(cutoff) };
 }

@@ -5,6 +5,8 @@
  * hooks, or context files. Import from `@/lib/api` instead.
  */
 
+import { SOURCE_UPLOAD } from "@repo/core";
+
 export const endpoints = {
   instance: {
     status: "system/instance",
@@ -75,7 +77,7 @@ export const endpoints = {
     folderScan: (sessionId: string) => `projects/folder/scan/${sessionId}`,
     // #336: POST { service, keys } — real (unmasked) values for one folder-scan
     // service's named keys.
-    folderUpload: (sessionId: string) => `projects/folder/upload/${sessionId}`,
+    folderUpload: SOURCE_UPLOAD.path,
   },
 
   /* ---------------------------------------------------------------- */

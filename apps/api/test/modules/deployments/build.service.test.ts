@@ -177,7 +177,9 @@ import {
   triggerDeployment,
   type DeploymentConfigSnapshot,
 } from "@repo/platform/engine/modules/deployments/build.service";
-import { createServiceRepo, toComposeSpec, type Database } from "@repo/db";
+import { createServiceRepo, toComposeSpec, type Database, type Project, type Deployment } from "@repo/db";
+import type { CommandExecutor } from "@repo/adapters";
+import { createBuildConfig } from "@repo/platform/engine/modules/deployments/build-config";
 import { ENV_MASK, getAppTemplate, type ReleaseSource, type ResourceValues } from "@repo/core";
 import { cloudDockerResources } from "@repo/platform/engine/lib/resources";
 import {
@@ -926,7 +928,10 @@ describe("triggerDeployment", () => {
     repos.project.findById.mockResolvedValue(baseProject({ gitOwner: "acme", gitRepo: "app", gitUrl: "https://github.com/acme/app", gitProvider: "github", localPath: null }));
     await triggerDeployment(ctx, { projectId: "project-1", trigger: "actions", branch: "main", commitSha: sha, actionRequestId: "receipt-1", actionLeaseOwner: "controller-1" });
     expect(resolveProjectInfo).toHaveBeenCalledWith(expect.objectContaining({ branch: sha }));
-    expect(repos.deployment.create).toHaveBeenCalledWith(expect.objectContaining({ branch: "main", commitSha: sha, actionRequestId: "receipt-1" }), undefined, "controller-1");
+    expect(repos.deployment.create).toHaveBeenCalledWith(expect.objectContaining({
+      branch: "main", commitSha: sha, actionRequestId: "receipt-1",
+      queuedBuild: expect.objectContaining({ actionLeaseOwner: "controller-1" }),
+    }));
     expect(kickoffBuild).toHaveBeenCalledOnce();
   });
 
@@ -1466,6 +1471,35 @@ describe("triggerDeployment", () => {
       expect(saved.meta.targetServiceIds).toEqual(targets);
       if (strict) expect(saved.meta.strictServiceScope).toBe(true);
     }
+  });
+
+  it.each([
+    { trigger: "manual", smartRoute: true, routed: true },
+    { trigger: "webhook", smartRoute: false, routed: true },
+    { trigger: "manual", smartRoute: false, routed: false },
+  ] as const)("preserves carry checks for routed targets only ($trigger, smart=$smartRoute)", async ({ trigger, smartRoute, routed }) => {
+    const targets = ["svc-web", "svc-db"];
+    repos.service.listByProject.mockResolvedValue(targets.map(id => ({ id, name: id, enabled: true, advanced: null })));
+    const paths = ["web/index.ts"];
+    resolveSmartRoute.mockResolvedValue({ forceAll: false, serviceIds: targets, changedPaths: smartRoute ? paths : undefined });
+    await triggerDeployment(ctx, {
+      projectId: "project-1", trigger, smartRoute,
+      ...(!smartRoute && { serviceIds: targets }),
+      ...(trigger === "webhook" && { routedFromDeploymentId: "dep-live", changedPaths: paths }),
+    });
+    const { meta, queuedBuild, changedPaths, changedPathsTruncated } = repos.deployment.create.mock.calls.at(-1)![0];
+    expect(queuedBuild.expectedActiveDeploymentId).toBe(trigger === "webhook" ? "dep-live" : smartRoute ? null : undefined);
+    expect(changedPaths).toEqual(routed ? paths : null);
+    expect(changedPathsTruncated).toBe(false);
+    expect(meta.targetServiceIds).toEqual(targets);
+    expect(meta.keepUnchangedTargets).toBe(routed ? true : undefined);
+  });
+
+  it("rejects a scoped update combined with a config refresh before reconciliation", async () => {
+    await expect(triggerDeployment(ctx, {
+      projectId: "project-1", smartRoute: true, refresh: true, updateRevision: "a".repeat(64),
+    })).rejects.toThrow("cannot be combined");
+    expect(repos.deployment.create).not.toHaveBeenCalled();
   });
 
   it.each(["webhook", "update"])("persists the exact service scope for an %s deployment", async (trigger) => {
@@ -2053,6 +2087,17 @@ describe("triggerDeployment", () => {
     expect(repos.deployment.create).toHaveBeenCalledWith(
       expect.objectContaining({ commitSha: "1eeaf76" }),
     );
+  });
+
+  it("preserves the pinned commit message on a dashboard update without substituting new HEAD", async () => {
+    const full = "1eeaf7692a19ee6e7ecb64b9d1a5c3ee7c0ac2f5";
+    repos.project.findById.mockResolvedValue(
+      baseProject({ gitProvider: "github", gitOwner: "acme", gitRepo: "app", localPath: null }),
+    );
+    getCommitByRef.mockResolvedValue({ sha: full, message: "Improve homepage" });
+    await triggerDeployment(ctx, { projectId: "project-1", smartRoute: true, commitSha: full });
+    expect(repos.deployment.create.mock.calls.at(-1)![0]).toMatchObject({ commitSha: full, commitMessage: "Improve homepage" });
+    expect(getLatestCommit).not.toHaveBeenCalled();
   });
 
   it("spends no lookup on a sha that is already canonical", async () => {
@@ -3663,11 +3708,57 @@ describe("requestBuildAccess — folder-upload compose services", () => {
     ).rejects.toThrow(/Upload session not found/);
   });
 
-  it("rejects an upload session belonging to another org", async () => {
-    const uploadSessionId = seedSession({ orgId: "org-other" });
+  describe("Cloud upload destinations", () => {
+    beforeEach(async () => {
+      const { env } = await import("@repo/platform/engine/config/env");
+      const original = env.CLOUD_MODE;
+      env.CLOUD_MODE = true;
+      return () => { env.CLOUD_MODE = original; };
+    });
 
-    await expect(
-      requestBuildAccess(ctx, { projectId: "project-1", uploadSessionId }),
-    ).rejects.toThrow(/Upload session not found/);
+    it.each([null, "workspace-1"])("transfers only the selected server's source (workspace %s)", async (workspaceId) => {
+      const project = baseProject({ serverId: "selected", workspaceId, localPath: null }) as Project;
+      const localPath = "/tmp/openship-upload-x";
+      const uploadSessionId = seedSession({
+        projectId: project.id, serverId: project.serverId, managedWorkspaceId: workspaceId, stagingDir: localPath,
+      });
+      const build = (serverId: string) => createBuildConfig({
+        project, dep: { branch: "main" } as Deployment, sessionId: "build-1",
+        snapshot: { ...baseSnapshot(), uploadSessionId, localPath, serverId },
+        envVars: {}, resources: { cpuCores: 1, memoryMb: 512, diskMb: 1024 },
+      });
+      const transferIn = vi.fn();
+      const executor = { transferIn } as unknown as CommandExecutor;
+      const log = vi.fn();
+      await expect(build("other").sourceTransfer!(executor, "/work", log))
+        .rejects.toMatchObject({ code: "SOURCE_UPLOAD_UNAVAILABLE" });
+      expect(transferIn).not.toHaveBeenCalled();
+
+      const selected = build("selected");
+      expect(selected.localPath).toBeUndefined();
+      await selected.sourceTransfer!(executor, "/work", log);
+      expect(transferIn).toHaveBeenCalledExactlyOnceWith(localPath, "/work", log);
+    });
+
+    it("refuses a Cloud destination override before scanning or queueing a connected server upload", async () => {
+      repos.project.findById.mockResolvedValue(baseProject({
+        gitProvider: "upload", localPath: null, serverId: "selected", workspaceId: null,
+      }));
+      const uploadSessionId = seedSession({ serverId: "selected", managedWorkspaceId: null });
+      await expect(requestBuildAccess(ctx, {
+        projectId: "project-1", uploadSessionId, deployTarget: "server", serverId: "srv_remote",
+      })).rejects.toMatchObject({ code: "CLOUD_WORKSPACE_TARGET_CONFLICT" });
+      expect(scanFolderSession).not.toHaveBeenCalled();
+      expect(repos.deployment.create).not.toHaveBeenCalled();
+    });
   });
+
+  it.each([{ orgId: "org-other" }, { userId: "another-member" }, { projectId: "other-project" }])(
+    "rejects an upload session belonging to another scope: %j", async (scope) => {
+      const uploadSessionId = seedSession(scope);
+      await expect(
+        requestBuildAccess(ctx, { projectId: "project-1", uploadSessionId }),
+      ).rejects.toThrow(/Upload session not found/);
+    },
+  );
 });

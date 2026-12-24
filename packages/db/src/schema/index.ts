@@ -62,7 +62,7 @@ export { serverTunnels } from "./server-tunnel";
 export { mailServers, mailInboundRule } from "./mail";
 export { serverAnalytics, serverAnalyticsGeo } from "./analytics";
 export { resourceUsage, RESOURCE_BUCKET_MINUTES, SINGLE_APP_SERVICE_KEY } from "./resource-usage";
-export { serverUsage, type ServerUsageProcess } from "./server-usage";
+export { serverUsage } from "./server-usage";
 export { terminalSessions } from "./terminal-sessions";
 export { serviceTerminalSessions } from "./service-terminal-sessions";
 export { cloudHandoffCode } from "./cloud-handoff-code";
@@ -77,6 +77,7 @@ export {
   notificationSubscription,
   notificationDefault,
   notificationDelivery,
+  applicationFailureReminder,
 } from "./notification";
 export {
   billingCustomer,
