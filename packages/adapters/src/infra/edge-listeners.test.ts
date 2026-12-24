@@ -20,9 +20,22 @@ it.each([
   expect(() => parseEdgeListeners(input)).toThrow("IPv4");
 });
 
+it.each([
+  { previous: undefined, next: listeners },
+  { previous: binding, next: undefined },
+  { previous: binding, next: parseEdgeListeners("127.0.0.1:9090 127.0.0.1:9443") },
+])("keeps the original listeners during a staged image replacement (%o)", ({ previous, next }) => {
+  const labels: Record<string, string> = {};
+  if (previous) labels["io.openship.edge.listeners"] = previous;
+  expect(() => edgeReplacementCommand({
+    container: "test-edge", image: "edge:test", predecessor: { id: "a".repeat(64), labels },
+    listeners: next, mounts: [],
+  })).toThrow("listener settings changed");
+});
+
 it("includes the same bindings in the staged container, preflight, health check and challenge", () => {
   const command = edgeReplacementCommand({
-    container: "test-edge", image: "edge:test", predecessor: { id: "a".repeat(64), labels: {} },
+    container: "test-edge", image: "edge:test", predecessor: { id: "a".repeat(64), labels: { "io.openship.edge.listeners": binding } },
     listeners, mounts: [],
   });
   expect(command.match(/openship-bind /g)).toHaveLength(2);

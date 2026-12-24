@@ -7,7 +7,7 @@ import { sq } from "../local-shell";
 import { runReliable } from "../remote-journal";
 import { EDGE_TRANSITION_PREFIX } from "../port-owner";
 import { invalidateEdgeContainer } from "./detect";
-import { buildEdgeRunCommand, type EdgeContainerMount } from "./edge-container-command";
+import { buildEdgeRunCommand, edgeListenerBinding, type EdgeContainerMount } from "./edge-container-command";
 
 interface EdgeReplacement {
   container: string;
@@ -31,8 +31,9 @@ export function edgeReplacementCommand(opts: EdgeReplacement): string {
   const backup = `${prefix}-previous`;
   const preflight = `${prefix}-check`;
   const create = buildEdgeRunCommand(candidate, image, mounts, predecessor.labels, "create", opts.listeners);
-  const checkCommand = opts.listeners
-    ? `${sq(image)} openship-bind ${sq(`${opts.listeners.http} ${opts.listeners.https}`)} -t`
+  const binding = edgeListenerBinding(opts.listeners, predecessor.labels);
+  const checkCommand = binding
+    ? `${sq(image)} openship-bind ${sq(binding)} -t`
     : `--entrypoint openresty ${sq(image)} -t`;
   const seconds = Math.max(1, Math.min(60, Math.ceil((opts.verifyTimeoutMs ?? 30_000) / 1000)));
 

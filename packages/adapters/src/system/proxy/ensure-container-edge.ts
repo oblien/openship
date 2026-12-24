@@ -54,7 +54,7 @@ import {
 import { completeEdgeTakeover, rollbackEdgeTakeover } from "./takeover-journal";
 import { ensureEdgeClear } from "./consent";
 import { EDGE_TRANSITION_PREFIX } from "../port-owner";
-import { EDGE_LISTENER_LABEL, buildEdgeRunCommand, type EdgeContainerMount } from "./edge-container-command";
+import { edgeListenerBinding, buildEdgeRunCommand, type EdgeContainerMount } from "./edge-container-command";
 import { replaceEdgeContainer } from "./replace-edge-container";
 export { buildEdgeRunCommand, type EdgeContainerMount } from "./edge-container-command";
 
@@ -274,11 +274,10 @@ async function startEdgeContainer(
   predecessor: Awaited<ReturnType<typeof containerIdentity>>,
   listeners?: EdgeListeners,
 ): Promise<boolean> {
-  const labels = predecessor?.labels ?? {};
   await sanitizeEdgeVhosts(executor, EDGE_HOST_PATHS.sitesDir, onLog).catch((diagnosticFailure) => {
     observeCaughtError(diagnosticFailure, "adapters/system/proxy/ensure-container-edge");
   });
-  const command = buildEdgeRunCommand(container, image, mounts, labels, "run", listeners);
+  const command = buildEdgeRunCommand(container, image, mounts, predecessor?.labels, "run", listeners);
   if (predecessor) await executor.exec(`docker rm -f ${sq(predecessor.id)}`);
   const run = await executor.streamExec(
     command,
@@ -578,8 +577,7 @@ export async function ensureContainerEdge(
   // stops anything. An unavailable identity is not an empty label map.
   const predecessor = await containerIdentity(executor, existing ?? container);
 
-  if (predecessor && predecessor.labels[EDGE_LISTENER_LABEL] !== (listeners && `${listeners.http} ${listeners.https}`))
-    throw new Error("Edge listener settings changed. Restore the original configuration before repair.");
+  edgeListenerBinding(listeners, predecessor?.labels);
 
   // 1. Pull, and make the host state dirs, BEFORE anything stops serving. A
   //    registry failure has to land here: past the consent gate the old proxy is
