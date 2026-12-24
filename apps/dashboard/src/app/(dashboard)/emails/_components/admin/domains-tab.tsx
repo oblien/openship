@@ -2,7 +2,6 @@
 
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { isManagedMailId } from "@repo/contracts/managed-mail";
-import { relayProvider } from "@repo/core";
 import { MailboxSendingButton, useSenderDomains } from "./sender-domain-form";
 import { DomainSetupCard } from "./domain-setup-card";
 import { Button } from "@/components/ui/button";
@@ -21,7 +20,7 @@ import { useCallback, useEffect, useContext, useState } from "react";
 import {
   mailAdminApi,
   type AdminDomain,
-  type AdditionalDomainDnsState,
+  type PendingDomainDns,
   getApiErrorMessage,
 } from "@/lib/api";
 import { MailboxQuotaField, HostedMailboxContext, mailboxQuotaMB } from "./mailbox-quota-field";
@@ -87,10 +86,8 @@ export function DomainsTab({
   const senders = useSenderDomains(managed && !!sendingConfigured && rows.length > 0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [pendingDns, setPendingDns] = useState<AdditionalDomainDnsState[]>([]);
+  const [{ pending: pendingDns, relayName }, setPendingDns] = useState<PendingDomainDns>({ pending: [] });
   const [acknowledging, setAcknowledging] = useState<string | null>(null);
-  // Name of a relay that carries EVERY domain, so a new one must be verified there too.
-  const [relayName, setRelayName] = useState<string | null>(null);
   // Additional domains currently in their 7-day reputation warm-up window.
   // Seeded from localStorage on mount and updated whenever the operator
   // acks a new domain. Excludes the primary install - its banner lives at
@@ -182,16 +179,13 @@ export function DomainsTab({
         mailAdminApi.domains.list(serverId),
         // Hosted domains link to the unified DNS review. The installer hold
         // and its independent provider picker only apply to self-hosted mail.
-        managed ? { pending: [] } : mailAdminApi.domains.pendingDns(serverId).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "dashboard/app/(dashboard)/emails/_components/admin/domains-tab"); return ({ pending: [] }); }),
+        managed ? { pending: [] } : mailAdminApi.domains.pendingDns(serverId).catch((err) => {
+          observeCaughtError(err, "dashboard/app/(dashboard)/emails/_components/admin/domains-tab");
+          return { pending: [] };
+        }),
       ]);
       setRows(domainsRes.domains);
-      setPendingDns(pendingRes.pending);
-      const relay = pendingRes.pending.length
-        ? (await mailAdminApi.relay.get(serverId).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "dashboard/app/(dashboard)/emails/_components/admin/domains-tab"); return ({ relay: null }); })).relay
-        : null;
-      setRelayName(relay?.enabled && relay.scope !== "selected"
-        ? (relay.provider === "custom" ? relay.host : relayProvider(relay.provider).label)
-        : null);
+      setPendingDns(pendingRes);
     } catch (err) {
       setError(getApiErrorMessage(err, t.emailsAdmin.domains.loadFailed));
     } finally {

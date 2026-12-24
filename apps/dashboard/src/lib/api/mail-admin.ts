@@ -97,6 +97,11 @@ export interface AdditionalDomainDnsState {
   createdAt: string;
 }
 
+export interface PendingDomainDns {
+  pending: AdditionalDomainDnsState[];
+  relayName?: string;
+}
+
 // ─── Mailboxes ───────────────────────────────────────────────────────────────
 
 export type AdminMailbox = Static<typeof MailMailboxSchema>;
@@ -242,7 +247,7 @@ export const mailAdminApi = {
       ),
     /** List every additional-domain that still needs DNS published. */
     pendingDns: (serverId: string) =>
-      api.get<{ pending: AdditionalDomainDnsState[] }>(
+      api.get<PendingDomainDns>(
         endpoints.mail.admin.pendingDomainDns(serverId),
       ),
   },

@@ -29,7 +29,7 @@ import {
 } from "./domain-dns.service";
 import { assertTenantDomain, ownedDomain, tenantDomainsSql } from "./tenant-domains";
 import { createMailbox, hardDeleteMailbox, listMailboxes } from "./mailboxes.service";
-import { relaySpfInclude } from "./outbound-relay.service";
+import { relayForNewDomain, relaySpfInclude } from "./outbound-relay.service";
 
 
 export interface DomainRow {
@@ -181,8 +181,8 @@ export async function createDomain(
         return { records: { mx: managedInboxMx(domain, mailHost) } };
       }
       const hostRecords = state.dnsRecords as Record<string, { value?: string }> | undefined;
-      const relay = state.outboundRelay;
-      const spfInclude = relay?.enabled && relay.scope !== "selected" ? relaySpfInclude(relay) : undefined;
+      const relay = relayForNewDomain(state.outboundRelay);
+      const spfInclude = relay ? relaySpfInclude(relay) : undefined;
       let dkimValue: string | undefined;
       let dkimError: string | undefined;
       try {

@@ -246,7 +246,7 @@ export async function getDomainDnsHandler(c: Context) {
     if (!state) {
       return c.json({ error: "No DNS state for this domain" }, 404);
     }
-    return c.json({ domain: domain.toLowerCase(), records: state.records, createdAt: state.createdAt, acknowledgedAt: state.acknowledgedAt });
+    return c.json(state);
   } catch (err) {
     observeCaughtError(err, "api/modules/mail/admin/admin.controller");
     return errorJson(c, err);
@@ -294,13 +294,8 @@ export async function pendingDomainDnsHandler(c: Context) {
   }
   try {
     const tenant = workerTenant(c);
-    const owned = tenant ? new Set((await listDomains(serverId, tenant)).map(row => row.domain)) : null;
-    const pending = (await listPendingDomainDns(serverId)).filter(row => !owned || owned.has(row.domain));
-    // Flatten { domain, state } → { domain, ...state } so the shape matches
-    // the dashboard's `AdditionalDomainDnsState` type.
-    return c.json({
-      pending: pending.map(({ domain, state }) => ({ domain, records: state.records, createdAt: state.createdAt, acknowledgedAt: state.acknowledgedAt })),
-    });
+    const owned = tenant ? new Set((await listDomains(serverId, tenant)).map(row => row.domain)) : undefined;
+    return c.json(await listPendingDomainDns(serverId, owned));
   } catch (err) {
     observeCaughtError(err, "api/modules/mail/admin/admin.controller");
     return errorJson(c, err);
