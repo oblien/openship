@@ -3708,6 +3708,18 @@ describe("requestBuildAccess — folder-upload compose services", () => {
     ).rejects.toThrow(/Upload session not found/);
   });
 
+  it("opts in to local Git only for the project's authorized checkout", () => {
+    const build = (snapshot: DeploymentConfigSnapshot) => createBuildConfig({
+      project: baseProject() as Project, dep: { branch: "main" } as Deployment, sessionId: "build-1",
+      snapshot, envVars: {}, resources: { cpuCores: 1, memoryMb: 512, diskMb: 1024 },
+    });
+    const source = baseSnapshot();
+    expect(build(source).trustedGitRoot).toBe(source.localPath);
+    expect(build({ ...source, uploadSessionId: "session" }).trustedGitRoot).toBeUndefined();
+    expect(build({ ...source, releaseVersion: "1.0.0" }).trustedGitRoot).toBeUndefined();
+    expect(build({ ...source, localPath: "/staging" }).trustedGitRoot).toBeUndefined();
+  });
+
   describe("Cloud upload destinations", () => {
     beforeEach(async () => {
       const { env } = await import("@repo/platform/engine/config/env");
@@ -3736,6 +3748,7 @@ describe("requestBuildAccess — folder-upload compose services", () => {
 
       const selected = build("selected");
       expect(selected.localPath).toBeUndefined();
+      expect(selected.trustedGitRoot).toBeUndefined();
       await selected.sourceTransfer!(executor, "/work", log);
       expect(transferIn).toHaveBeenCalledExactlyOnceWith(localPath, "/work", log);
     });

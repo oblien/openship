@@ -7,7 +7,7 @@ import { pipeline } from "node:stream/promises";
 import { crc32, createGunzip } from "node:zlib";
 import { list, extract } from "tar";
 import { ValidationError } from "@repo/contracts";
-import { MAX_SOURCE_BYTES, MAX_SOURCE_ENTRIES } from "./source-files";
+import { assertNoGitMetadata, MAX_SOURCE_BYTES, MAX_SOURCE_ENTRIES } from "./source-files";
 
 export function sourceByteLimit(limit = MAX_SOURCE_BYTES): Transform {
   let bytes = 0;
@@ -22,6 +22,7 @@ export function sourceByteLimit(limit = MAX_SOURCE_BYTES): Transform {
 function memberPath(path: string): string {
   if (!path || path.length > 4096 || /[\\\0:]/.test(path) || path.startsWith("/") || path.startsWith("~") || path.split("/").includes(".."))
     throw new ValidationError("Source archive contains an unsafe path");
+  assertNoGitMetadata(path);
   return posix.normalize(path).replace(/\/$/, "");
 }
 

@@ -31,6 +31,8 @@ export interface BuildConfigSnapshotLike {
   hasBuild: boolean;
   localPath?: string;
   uploadSessionId?: string;
+  releaseVersion?: string;
+  uploadedArtifact?: { digest: string };
   serverId?: string;
   buildStrategy?: BuildStrategy;
   /** ONE-TIME image handover (migration cutover): serviceName → an already-present
@@ -123,6 +125,11 @@ export function createBuildConfig(opts: BuildConfigFactoryOptions): BuildConfig 
     gitToken,
     gitCredentialHelperPath,
     ...overrides,
+    // Derive trust from the registered host source, never from a saved flag,
+    // repository metadata in an upload or a directory copied for a build.
+    trustedGitRoot: !env.CLOUD_MODE && project.localPath && project.localPath === snapshot.localPath &&
+      !snapshot.uploadSessionId && !snapshot.releaseVersion && !snapshot.uploadedArtifact
+      ? project.localPath : undefined,
     // Run intent is shared by generated, Dockerfile and monorepo builds. A
     // rollback replays its sources/artifacts without inheriting old pull hints.
     refreshBaseImages: dep.trigger !== "rollback" &&

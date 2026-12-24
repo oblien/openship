@@ -93,6 +93,7 @@ describe("owned source archives", () => {
     { path: "../escape" }, { path: "/absolute" }, { path: "C:/absolute" }, { path: "a\\..\\escape" },
     { path: "link", type: "SymbolicLink", linkpath: "../../outside" },
     { path: "link", type: "Link", linkpath: "../outside" },
+    { path: ".git" }, { path: "nested/.GiT/config" }, { path: ".git/", type: "Directory" },
     { path: "fifo", type: "FIFO" }, { path: "huge", size: MAX_SOURCE_BYTES + 1 },
   ])("rejects unsafe archive member $path before writing source files", async member => {
     const root = await directory(), destination = join(root, "source");
