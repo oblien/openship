@@ -9,8 +9,11 @@
  */
 
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
-import type { DockerContainerDetail } from "@repo/adapters";
-import { safeErrorMessage, swarmTaskOwner, withTimeout } from "@repo/core";
+import type { ExecutionContext } from "../../../context";
+import { isLocalHostRow } from "../../lib/box-org";
+import { instanceAuthorization } from "../../lib/instance-authorization";
+import type { DockerContainerDetail, DockerContainerSummary } from "@repo/adapters";
+import { NotFoundError, safeErrorMessage, swarmTaskOwner, withTimeout } from "@repo/core";
 import { repos } from "@repo/db";
 import { createMigrationDockerRuntime as createServerDockerRuntime } from "./migration-runtime";
 import { withMigrationExecution } from "./migration-runtime";
@@ -28,7 +31,7 @@ import {
   declaredKey,
 } from "./docker-reconcile";
 import { scanProxyRoutes } from "./proxy-route-scan";
-import { findOwnStack } from "../../lib/startup/self-services";
+import { controlPlaneStacks } from "../../lib/startup/self-services";
 import { mapWithLimit } from "../../lib/map-with-limit";
 
 /** Openship project-id shape — used to reject crafted `openship.project` labels
@@ -114,6 +117,52 @@ async function readComposeDeclarations(
   return declared;
 }
 
+// Match the execution layer, including an SSH row resolved to this host.
+async function migrationSource(organizationId: string, serverId: string) {
+  const server = await requireMigrationServer(organizationId, serverId);
+  return { purpose: server.purpose, isLocal: await isLocalHostRow(server) };
+}
+
+/** Classify the complete inventory before narrowing to a requested ID. Looking
+ * at a single row would lose the sibling services that identify our Compose stack.
+ * Flat imports may ignore ownership labels, but never these protected containers. */
+function migrationContainers(
+  all: DockerContainerSummary[],
+  server: Awaited<ReturnType<typeof migrationSource>>,
+  flatDocker: boolean,
+  scoped?: Set<string> | null,
+  step?: (message: string) => void,
+) {
+  const own = new Set<DockerContainerSummary>();
+  if (server.isLocal) {
+    const projects = new Set(controlPlaneStacks(all).map(([first]) => first!.composeProject));
+    // During a partial update the dashboard may be absent. Keep the local API
+    // image and the rest of its Compose project out of the selection as well.
+    for (const c of all) {
+      if (/(?:^|\/)openship-api(?:[:@]|$)/.test(c.image)) {
+        own.add(c);
+        if (c.composeProject) projects.add(c.composeProject);
+      }
+    }
+    for (const c of all) if (c.composeProject && projects.has(c.composeProject)) own.add(c);
+    if (own.size) step?.(`Excluding Openship's own ${own.size} container(s)…`);
+  }
+  const selected = all.filter((c) => !own.has(c) && (!scoped || scoped.has(c.id)));
+  const standalone = selected.filter((c) => !swarmTaskOwner(c.labels));
+  const swarmTasks = selected.length - standalone.length;
+  const adoptable = standalone.filter((c) => !isBuildHelper(c.labels));
+  if (swarmTasks)
+    step?.(`Excluding ${swarmTasks} Swarm task container(s). Review their stacks from a connected Swarm manager.`);
+
+  if (server.purpose === "migration_source" || flatDocker) return { candidates: adoptable, managedApp: [] };
+  const owned = (c: DockerContainerSummary) =>
+    Object.keys(c.labels).some((key) => key === "openship" || key.startsWith("openship."));
+  return {
+    candidates: adoptable.filter((c) => !owned(c)),
+    managedApp: adoptable.filter((c) => c.labels["openship.project"]),
+  };
+}
+
 export async function discoverServerStack(
   serverId: string,
   organizationId: string,
@@ -144,9 +193,8 @@ export async function discoverServerStack(
     onlyContainerIds?: string[];
   },
 ): Promise<DiscoveredStack> {
-  const sourceServer = await requireMigrationServer(organizationId, serverId);
+  const sourceServer = await migrationSource(organizationId, serverId);
   const step = (m: string) => onProgress?.(m);
-  const flatDocker = sourceServer.purpose === "migration_source" || opts?.flatDocker === true;
   // `undefined` = unscoped (scan the box). `[]` = an EMPTY scope, and therefore no candidates —
   // not "everything", which is the tempting `length > 0` reading and would turn a caller's
   // "these zero containers" into a full-host scan.
@@ -191,61 +239,8 @@ export async function discoverServerStack(
           rt.listAllNetworks(),
         ]);
 
-        // Narrow to the pre-set selection BEFORE anything expensive. Everything downstream —
-        // the ownership split, the inspect fan-out, the compose reads, the image lookups — is
-        // driven off this list, so one filter here scopes the whole scan. The volume and
-        // network lists stay whole: reconciliation matches mounts against them by name, and a
-        // filtered volume list would make a moved volume look like it does not exist.
-        const selected = scoped
-          ? allContainers.filter((c) => scoped.has(c.id))
-          : allContainers;
-        // Swarm owns the desired service and replaces its tasks. Adopting a task as a
-        // standalone container would leave two controllers managing the same workload.
-        // This applies to flat imports and containers carrying Openship labels too.
-        const containers = selected.filter(c => !swarmTaskOwner(c.labels));
-        if (containers.length !== selected.length)
-          step(`Excluding ${selected.length - containers.length} Swarm task container(s). Review their stacks from a connected Swarm manager.`);
-
-        // OPENSHIP'S OWN STACK IS NEVER A CANDIDATE — structurally, not because the
-        // database happens to remember it.
-        //
-        // `openship up` runs the control plane as a compose stack (api, dashboard,
-        // edge, postgres, redis) and its template sets NO labels, so the label split
-        // below cannot see it and offered Openship's own database as adoptable. The
-        // only thing that kept it out of a user's project was a service_deployment row
-        // written best-effort at boot by `linkSelfAppServices` — absent if Docker was
-        // unreachable then, or the box was never self-registered — and a name-based
-        // selection swept it in regardless (#584).
-        //
-        // Identified with the SAME predicate `linkSelfAppServices` uses to find its own
-        // stack, gated on the SAME fact that makes that predicate sound: the scanned
-        // server is this machine. `findOwnStack` keys on `api` + `dashboard` living in
-        // one compose project, which is only conclusive about OUR host — on a remote
-        // server that shape could be a user's app, and greying out their stack would be
-        // its own bug. Not this machine ⇒ our stack is not in this list ⇒ exclude
-        // nothing. Applies in FLAT mode too: flat exists to adopt an Openship-managed
-        // WORKLOAD as a plain project, and the control plane is not a workload.
-        const self = await repos.server.get(serverId).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/migration/docker-inspect.service"); return undefined; });
-        const ownIds =
-          self?.isLocal === true ? new Set(findOwnStack(containers).map((c) => c.id)) : new Set<string>();
-        if (ownIds.size > 0) step(`Excluding Openship's own ${ownIds.size} container(s)…`);
-        const adoptable = ownIds.size > 0 ? containers.filter((c) => !ownIds.has(c.id)) : containers;
-
-        // Split by ownership. GENERIC candidates (no openship.* label) feed the
-        // normal adopt grid. OPENSHIP-owned deploy containers are recovered as their
-        // own projects (re-import) — build helpers (`openship.build`) are neither.
-        //
-        // FLAT DOCKER mode ignores the openship.* namespace: every container (minus
-        // transient build helpers) is a generic candidate, so Openship-managed
-        // workloads adopt as plain compose/standalone — no managed set, no re-import.
-        const isOpenshipOwned = (labels: Record<string, string>) =>
-          Object.keys(labels).some((k) => k === "openship" || k.startsWith("openship."));
-        const managed = flatDocker ? [] : adoptable.filter((c) => isOpenshipOwned(c.labels));
-        const candidates = flatDocker
-          ? adoptable.filter((c) => !isBuildHelper(c.labels))
-          : adoptable.filter((c) => !isOpenshipOwned(c.labels));
-        const managedApp = managed.filter(
-          (c) => c.labels["openship.project"] && !isBuildHelper(c.labels),
+        const { candidates, managedApp } = migrationContainers(
+          allContainers, sourceServer, opts?.flatDocker === true, scoped, step,
         );
 
         // Say WHICH containers, not just how many. A pre-set selection reporting a bare
@@ -427,18 +422,18 @@ export async function discoverServerStack(
  * for a single container — inspect the container, its image env and its compose
  * declaration, then run the SAME `toDiscoveredService` merge — so the record is
  * byte-for-byte the keys the wizard shows masked (`maskDiscoveredStack`), only
- * with the real values. One round-trip, not a full re-scan. Read-only on the box.
- * Returns the full map; the controller narrows it to the requested keys.
- *
- * Write-gated at the route (`server:write`): the masked scan is a `:read`,
- * revealing the real secret is a `:write`, the same split as the service-env
- * reveal (#336).
+ * with the real values. List once, then inspect only the selected candidate.
+ * The controller requires server administration and narrows the result to requested keys.
  */
 export async function revealContainerEnv(
+  ctx: ExecutionContext,
   serverId: string,
-  organizationId: string,
   containerId: string,
+  flatDocker = false,
 ): Promise<Record<string, string>> {
+  const { organizationId } = ctx;
+  const sourceServer = await migrationSource(organizationId, serverId);
+  if (sourceServer.isLocal) await instanceAuthorization.assert(ctx);
   const rt = await createServerDockerRuntime(serverId, organizationId);
   try {
     await withTimeout(
@@ -452,8 +447,13 @@ export async function revealContainerEnv(
 
     return await withTimeout(
       (async () => {
-        const detail = await rt.inspectContainer(containerId);
-        if (!detail) throw new Error("Container not found on this server.");
+        const { candidates } = migrationContainers(
+          await rt.listAllContainers(), sourceServer, flatDocker, new Set([containerId]),
+        );
+        const candidate = candidates[0];
+        if (!candidate) throw new NotFoundError("Container");
+        const detail = await rt.inspectContainer(candidate.id);
+        if (!detail || detail.id !== candidate.id) throw new NotFoundError("Container");
         // Same inputs as discovery: image env (provenance split) + the compose
         // declaration (keeps declared keys that equal the image default). Skip the
         // image lookup when there's no resolvable ref — discovery drops those too

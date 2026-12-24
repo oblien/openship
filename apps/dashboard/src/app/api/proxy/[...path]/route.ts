@@ -27,6 +27,7 @@
 
 import { uploadContentLengthLimit } from "@repo/core";
 import { diagnosticId, reportError, type ErrorContext } from "@repo/core/diagnostics";
+import { acceptsDashboardHost } from "@/lib/local-host";
 import type { NextRequest } from "next/server";
 
 // Hop-by-hop headers — MUST NOT be forwarded by a proxy.
@@ -120,6 +121,7 @@ function buildForwardedHeaders(req: NextRequest, upstream: URL): Headers {
  * verbs would only work for GET (Next router quirk).
  */
 async function proxy(req: NextRequest, pathSegments: string[]): Promise<Response> {
+  if (!acceptsDashboardHost(req.headers)) return new Response(null, { status: 403 });
   const requestId = diagnosticId();
   const context: ErrorContext = {
     source: "dashboard", kind: "http", component: "dashboard-proxy",

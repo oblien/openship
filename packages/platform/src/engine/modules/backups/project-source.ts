@@ -4,7 +4,18 @@ import type { ServiceHandle } from "@repo/adapters";
 import { findActiveDeployment } from "../../lib/active-deployment";
 import { COMPOSE_SENTINEL, isArtifactRef, usableRef } from "../../lib/container-ref";
 import { decryptEnvMap } from "../../lib/encryption";
-import { assertResourceInOrg } from "../../lib/resource-access";
+import { assertNotControlPlane, assertResourceInOrg } from "../../lib/resource-access";
+
+/** Built-in data backups remain available. A hook or custom producer grants
+ * command execution, so check both policy edits and persisted work at use time. */
+export function assertBackupCommandAccess(
+  project: Pick<Project, "appTemplateId"> | null,
+  policy: { preHook?: string | null; postHook?: string | null; payloadKind?: string | null },
+) {
+  if (policy.preHook || policy.postHook || policy.payloadKind === "custom_command") {
+    assertNotControlPlane(project);
+  }
+}
 
 /** A standalone app is a backup unit without becoming a deployment service row.
  * Disabled services still count: never reinterpret a service stack as its app. */

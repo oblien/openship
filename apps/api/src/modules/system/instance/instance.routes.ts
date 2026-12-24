@@ -301,14 +301,24 @@ r.public(
   },
   authMiddleware,
   async (c) => {
+    const ctx = getRequestContext(c);
+    // A device session cannot carry a delegated credential's restrictions.
+    // Check the caller before a connected Desktop substitutes its relay session.
+    if (ctx.principalKind || ctx.credential || ctx.tokenScope)
+      throw new AppError("Sign in to pair a device.", 403, "USER_SESSION_REQUIRED");
     const state = await controllerState();
     if (["connected", "retired"].includes(state.role) && state.connection) {
       const { relayInstanceRequest } = await import("./desktop-relay");
       return relayInstanceRequest(c, state);
     }
-    const ctx = getRequestContext(c);
+    const offer = await createPairingCode(ctx.userId, ctx.organizationId, origin(c.req.raw));
+    await audit.record(operationAuditContext(operationContext(c)), {
+      eventType: "instance.pairing_requested",
+      resourceType: "instance",
+      resourceId: state.installationId,
+    });
     c.header("Cache-Control", "no-store");
-    return c.json(await createPairingCode(ctx.userId, ctx.organizationId, origin(c.req.raw)));
+    return c.json(offer);
   },
 );
 r.public(

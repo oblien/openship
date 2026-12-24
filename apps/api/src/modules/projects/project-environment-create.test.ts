@@ -428,7 +428,7 @@ describe("createProject — release image source", () => {
         } as never,
         "org_1",
       ),
-    ).rejects.toThrow(/invalid/);
+    ).rejects.toThrow("Invalid pinned release version.");
 
     expect(h.groupCreates).toHaveLength(0);
     expect(h.creates).toHaveLength(0);

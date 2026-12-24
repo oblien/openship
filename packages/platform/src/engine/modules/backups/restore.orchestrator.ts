@@ -55,7 +55,7 @@ import {
 import { staticReleaseDir, usableRef } from "../deployments/rollback/restore-plan";
 import { serviceHandleFor, withContainerEnv } from "./service-handle";
 import { resolveSourceExecutor } from "./source-platform";
-import { resolveProjectBackupSource } from "./project-source";
+import { assertBackupCommandAccess, resolveProjectBackupSource } from "./project-source";
 import {
   disposeRuntime,
   resolveDeploymentPlatform,
@@ -1629,6 +1629,7 @@ export class RestoreOrchestrator {
     if (!app && !serviceRow) throw new Error("Target service disappeared");
     const project = app?.project ?? await repos.project.findById(serviceRow!.projectId);
     if (!project) throw new Error("Project disappeared");
+    for (const artifact of recordedArtifacts(sourceRun)) assertBackupCommandAccess(project, artifact);
     // Resolved through the SAME rule the backup used (source-platform.ts): a
     // container-backed service whose adopt deployment says `runtimeMode: "bare"`
     // must restore through Docker, exactly as it was captured through Docker. If

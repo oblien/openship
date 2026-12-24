@@ -1,3 +1,4 @@
+import type { TarTransferOptions } from "../archive";
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { exec, spawn } from "node:child_process";
@@ -298,7 +299,7 @@ export class LocalExecutor implements CommandExecutor {
     onLog?: (log: LogEntry) => void,
     // alsoInclude is a no-op here: the `cp -a .` fallback already copies the
     // whole built tree (build output included) with no git/exclude filtering.
-    options?: { excludes?: string[]; includes?: string[]; alsoInclude?: string[] },
+    options?: TarTransferOptions,
   ): Promise<void> {
     const log = onLog ?? (() => {});
 

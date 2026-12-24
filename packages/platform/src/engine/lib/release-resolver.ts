@@ -8,7 +8,7 @@
  * Three-slot resolution (unchanged from the originals):
  *   1. env override           → point at a local dist (Docker/CI/air-gapped)
  *   2. repo-local dev path     → the checkout's built dist
- *   3. <dataDir>/<name>-dist/v<version>/ → cache; downloaded on miss, from a
+ *   3. <dataDir>/<project ID or built-in name>-dist/v<version>/ → cache; downloaded on miss, from a
  *      GitHub release asset OR an external HTTPS tarball, sha256-verified.
  *
  * Also exposes the "latest version" lookup used by the release-drift banner,
@@ -17,11 +17,11 @@
 
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { existsSync } from "node:fs";
-import { homedir } from "node:os";
+import { releaseCacheDir, releaseCacheEntry } from "./release-cache";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { GithubReleasePayload, ReleaseSource } from "@repo/core";
-import { releaseArtifactKind, renderAssetName, validateReleaseRepository } from "@repo/core";
+import { RELEASE_VERSION_PATTERN, ValidationError, releaseArtifactKind, renderAssetName, validateReleaseRepository } from "@repo/core";
 import type { ExecutionContext } from "../../context";
 import { APP_VERSION } from "./app-version";
 import { fetchAndExtractRelease } from "./release-download";
@@ -71,10 +71,6 @@ export function readApiVersion(): string {
   return APP_VERSION;
 }
 
-function computeDataDir(): string {
-  return process.env.OPENSHIP_DATA_DIR ?? join(homedir(), ".openship");
-}
-
 export class ReleaseDistMissingError extends Error {
   readonly code = "RELEASE_DIST_MISSING" as const;
   constructor(
@@ -92,8 +88,10 @@ export class ReleaseDistMissingError extends Error {
 }
 
 export interface ReleaseDistSpec {
-  /** Cache subdir + error text, e.g. "openship" | "email" | project slug. */
+  /** Default asset prefix and display name, e.g. "openship" or a project slug. */
   name: string;
+  /** Project archives use an immutable namespace. Built-in distributions use name. */
+  projectId?: string;
   /** Semver (leading "v" tolerated). */
   version: string;
   source: ReleaseSource;
@@ -117,6 +115,7 @@ export interface ReleaseDistResult {
 /** Resolve (and download on miss) the prebuilt dist directory for a release source. */
 export async function resolveReleaseDist(spec: ReleaseDistSpec): Promise<ReleaseDistResult> {
   const version = spec.version.replace(/^v/i, "");
+  if (!RELEASE_VERSION_PATTERN.test(version)) throw new ValidationError("Invalid release version.");
   const tag = `v${version}`;
 
   // Slot 1: env override.
@@ -135,9 +134,9 @@ export async function resolveReleaseDist(spec: ReleaseDistSpec): Promise<Release
   }
 
   // Slot 3: cache; download on miss.
-  const cacheDir = join(spec.dataDir ?? computeDataDir(), `${spec.name}-dist`);
-  const cachedTarget = join(cacheDir, tag);
-  if (existsSync(cachedTarget)) return { dir: cachedTarget, version, origin: "cache-hit" };
+  const cacheDir = releaseCacheDir(spec.projectId ?? spec.name, spec.dataDir);
+  const { target: cachedTarget, exists } = releaseCacheEntry(cacheDir, tag);
+  if (exists) return { dir: cachedTarget, version, origin: "cache-hit" };
 
   const src = spec.source;
   try {
@@ -171,6 +170,7 @@ export async function resolveReleaseDist(spec: ReleaseDistSpec): Promise<Release
 /** Non-throwing, no-download variant (env + repo-local + already-cached only). */
 export function resolveReleaseDistOrNull(spec: ReleaseDistSpec): string | null {
   const version = spec.version.replace(/^v/i, "");
+  if (!RELEASE_VERSION_PATTERN.test(version)) return null;
   if (spec.envOverride) {
     const raw = process.env[spec.envOverride];
     if (raw) {
@@ -179,8 +179,13 @@ export function resolveReleaseDistOrNull(spec: ReleaseDistSpec): string | null {
     }
   }
   if (spec.repoLocalPath && existsSync(spec.repoLocalPath)) return spec.repoLocalPath;
-  const cached = join(spec.dataDir ?? computeDataDir(), `${spec.name}-dist`, `v${version}`);
-  return existsSync(cached) ? cached : null;
+  try {
+    const entry = releaseCacheEntry(releaseCacheDir(spec.projectId ?? spec.name, spec.dataDir), `v${version}`);
+    return entry.exists ? entry.target : null;
+  } catch (err) {
+    observeCaughtError(err, "platform/engine/lib/release-resolver");
+    return null;
+  }
 }
 
 function subst(s: string, version: string, tag: string): string {

@@ -4,6 +4,8 @@ import { dirname, join } from "node:path";
 import { zipSync, strToU8, type Zippable } from "fflate";
 import { extract } from "tar";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { extractArtifactZip } from "../src/source-archive";
+import { sourceFileEntries } from "../src/source-files";
 import { preparePublish } from "../src/artifacts/prepare";
 import { admitPublish, publishOwners, reclaimPublishes, retainPublish, verifyPublish } from "../src/publish-store";
 
@@ -230,6 +232,15 @@ it("selects an inspected entry in one upload, binds it once and hides internal m
   }
 }, 30000);
 
+it("keeps Git metadata out of artifact ZIPs and generated source", async () => {
+  const files = { "nested/.git": strToU8("metadata") };
+  const archive = join(dir, "payload.zip");
+  await writeFile(archive, zipSync(files));
+  await expect(extractArtifactZip(archive, join(dir, "context"))).rejects.toThrow(/Git/);
+  expect(() => sourceFileEntries({ type: "files", files })).toThrow(/Git/);
+  expect(sourceFileEntries({ type: "files", files: { ".gitignore": "ignored" } })).toHaveLength(1);
+});
+
 it("only recognizes the original project's retained context outside native source roots", async () => {
   vi.stubEnv("INTERNAL_TOKEN", crypto.randomUUID());
   const { assertProjectSourceAccess } = await import("../src/engine/lib/local-source-authority");
@@ -248,6 +259,24 @@ it("only recognizes the original project's retained context outside native sourc
   await expect(check("project", localPath, "0".repeat(64))).rejects.toMatchObject({ code: "SOURCE_PATH_NOT_ALLOWED" });
   await expect(check("project", dir, digest)).rejects.toMatchObject({ code: "SOURCE_PATH_NOT_ALLOWED" });
   await expect(check("project", localPath, digest, dir)).rejects.toMatchObject({ code: "SOURCE_PATH_NOT_ALLOWED" });
+});
+
+it("only recognizes release snapshots at the project's exact version directory", async () => {
+  vi.stubEnv("INTERNAL_TOKEN", crypto.randomUUID());
+  vi.stubEnv("OPENSHIP_NATIVE", "true");
+  vi.stubEnv("OPENSHIP_DATA_DIR", dir);
+  const { assertProjectSourceAccess } = await import("../src/engine/lib/local-source-authority");
+  const ctx = {} as Parameters<typeof assertProjectSourceAccess>[0];
+  const check = (id: string, releaseVersion: string, localPath: string) =>
+    assertProjectSourceAccess(ctx, { id }, { releaseVersion, localPath });
+  const path = join(dir, "project-dist", "v1.0.0-rc.1");
+  await mkdir(path, { recursive: true });
+  await expect(check("project", "1.0.0-rc.1", path)).resolves.toBeUndefined();
+  for (const pending of [
+    () => check("another", "1.0.0-rc.1", path),
+    () => check("project", "2.0.0", path),
+    () => check("project", "1.0.0-rc.1", dir),
+  ]) await expect(pending()).rejects.toMatchObject({ code: "SOURCE_PATH_NOT_ALLOWED" });
 });
 
 it("refuses Cloud, managed workspaces and bare targets before Docker runs", async () => {

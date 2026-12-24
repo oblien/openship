@@ -1051,6 +1051,7 @@ export function ServerMigrationWizard({
               key={`${active.id}:${uid}`}
               service={service}
               sourceServerId={selectedId}
+              flatDocker={!selfHosted || flatDocker}
               isNew={isNew}
               deployAction={action}
               expanded={expandedServices[active.id]?.has(uid) ?? false}

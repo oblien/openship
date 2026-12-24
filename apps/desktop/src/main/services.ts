@@ -191,6 +191,7 @@ async function startDashboard(
     ...process.env,
     NODE_ENV: "production",
     OPENSHIP_TARGET: "local",
+    DEPLOY_MODE: "desktop",
     HOSTNAME: "127.0.0.1",
     PORT: String(dashPort),
     // Tell the dashboard (SSR + injected into the browser) where the API is.

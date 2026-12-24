@@ -66,6 +66,26 @@ const create = (payloadKind: string, payloadConfig?: Record<string, unknown>) =>
     payloadConfig,
   });
 
+describe("control-plane backup policies", () => {
+  it("keeps data backups available and refuses commands on create or update", async () => {
+    projectId = (await seedProject(organizationId, { appTemplateId: "openship" })).id;
+    const actor = ctx(organizationId, userId);
+    const input = { projectId, serviceId: null, destinationId };
+    for (const commands of [
+      { preHook: "unused" }, { postHook: "unused" },
+      { payloadKind: "custom_command", payloadConfig: { produceCommand: PRODUCE, restoreCommand: RESTORE } },
+    ]) {
+      await expect(createPolicy(actor, { ...input, ...commands })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    }
+    const policy = await create("auto");
+    await expect(updatePolicy(actor, policy.id, { postHook: "unused" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    const old = await seedBackupPolicy(destinationId, { projectId, preHook: "unused" });
+    await updatePolicy(actor, old.id, { enabled: false });
+    await expect(updatePolicy(actor, old.id, { enabled: true })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(updatePolicy(actor, old.id, { preHook: null, enabled: true })).resolves.toMatchObject({ enabled: true });
+  });
+});
+
 describe("createPolicy refuses a custom_command policy it could never restore", () => {
   it("rejects a produce command with no restore command", async () => {
     await expect(create("custom_command", { produceCommand: PRODUCE })).rejects.toThrow(
