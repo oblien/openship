@@ -219,7 +219,7 @@ export async function checkEdge(executor: CommandExecutor): Promise<ComponentSta
     return unhealthy(
       "edge",
       withReason(
-        `The edge container ${container} is serving on :80 but not answering — check \`docker logs ${container}\``,
+        `The edge container ${container} is serving on ${verdict.listeners?.http ?? ":80"} but not answering — check \`docker logs ${container}\``,
         version.error,
       ),
       { running: false },
@@ -227,7 +227,9 @@ export async function checkEdge(executor: CommandExecutor): Promise<ComponentSta
   }
 
   systemDebug("checks", `edge:healthy (${formatDuration(startedAt)})`);
-  return healthy("edge", systemCatalog.checks.openresty.parseVersion(version.output), true);
+  const status = healthy("edge", systemCatalog.checks.openresty.parseVersion(version.output), true);
+  if (verdict.listeners) status.message = `HTTP ${verdict.listeners.http} · HTTPS ${verdict.listeners.https}`;
+  return status;
 }
 
 // ─── Registry ────────────────────────────────────────────────────────────────

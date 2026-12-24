@@ -144,6 +144,41 @@ Domain redirects are supported on both deployment types. Redirect targets
 must belong to the same project, and redirect cycles are rejected. See
 [Redirect one domain to another](/docs/guides/custom-domains#redirect-one-domain-to-another).
 
+## Run behind your existing reverse proxy
+
+On a new **native Linux Docker** host, you can reserve the public ports for
+your frontend. Before installing the managed Edge or creating routes, run
+these commands as the server operator.
+
+```sh
+sudo install -d -m 755 /var/lib/openship/edge/sites-enabled
+printf '%s\n' '127.0.0.1:8080 127.0.0.1:8443' | sudo tee /var/lib/openship/edge/sites-enabled/_openship-listeners.txt
+```
+
+The file contains two IPv4 endpoints separated by a space, HTTP first and
+HTTPS second. Choose distinct unused ports. Ports 9145 and 49180 are
+reserved. The default remains 80 and 443, including IPv6 where available.
+Custom bindings disable the automatic IPv6 listeners. The frontend can
+still accept IPv6 traffic. This option requires host networking and a matching
+Edge image and control plane. Docker Desktop and VM port forwarding are
+unsupported. Cloud-managed ingress uses its own endpoints.
+
+- Forward public port 80 to 127.0.0.1:8080. Preserve the Host header,
+  path and query. Forward `/.well-known/acme-challenge/` over HTTP before
+  any authentication or redirects so HTTP-01 validation reaches Edge.
+- Prefer TCP passthrough from 443 to 127.0.0.1:8443 to preserve TLS and SNI.
+  If your frontend terminates TLS, proxy HTTPS to the HTTPS listener with
+  the original Host and SNI, verify the upstream certificate, and overwrite
+  the forwarded scheme with `https`. Forwarding to HTTP can loop on redirects.
+- Trust client IP headers only from the frontend. Keep private ports off
+  the public Internet and check both listeners with `ss -ltn` after setup.
+
+Back up the entire Edge state directory. The active binding is recorded
+alongside the settings for repairs and replacements. Restore the original
+settings if they drift. Converting an existing public installation with live
+routes requires a planned migration. Adding this file alone cannot convert
+an existing container or rewrite its routes.
+
 ## Taking over a server that's already serving
 
 This is the headline case. You have a server that's *already* running nginx, Apache, or Caddy on `:80/:443`

@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { CommandExecutor } from "../../types";
+import { edgeHealthCommand, type EdgeListeners } from "../../infra/edge-listeners";
 import { OPENRESTY_MGMT_PORT } from "../../infra/openresty-lua";
 import type { SystemLogCallback } from "../types";
 import { sq } from "../local-shell";
@@ -14,6 +15,7 @@ interface EdgeReplacement {
   mounts: readonly EdgeContainerMount[];
   predecessor: { id: string; labels: Record<string, string> };
   verifyTimeoutMs?: number;
+  listeners?: EdgeListeners;
 }
 
 /** One host-owned transaction. No SSH round trip separates stop, start and rollback. */
@@ -28,7 +30,10 @@ export function edgeReplacementCommand(opts: EdgeReplacement): string {
   const candidate = `${prefix}-next`;
   const backup = `${prefix}-previous`;
   const preflight = `${prefix}-check`;
-  const create = buildEdgeRunCommand(candidate, image, mounts, predecessor.labels, "create");
+  const create = buildEdgeRunCommand(candidate, image, mounts, predecessor.labels, "create", opts.listeners);
+  const checkCommand = opts.listeners
+    ? `${sq(image)} openship-bind ${sq(`${opts.listeners.http} ${opts.listeners.https}`)} -t`
+    : `--entrypoint openresty ${sq(image)} -t`;
   const seconds = Math.max(1, Math.min(60, Math.ceil((opts.verifyTimeoutMs ?? 30_000) / 1000)));
 
   return `sh -c ${sq(`set -eu
@@ -60,7 +65,7 @@ healthy() {
   health_deadline=$(( $(date +%s) + ${seconds} ))
   while [ "$(date +%s)" -lt "$health_deadline" ]; do
     if [ "$(bounded docker inspect -f '{{.State.Status}}' "$1")" = running ] &&
-      bounded docker exec "$1" sh -c 'openresty -t >/dev/null 2>&1 && curl -fsS --max-time 2 http://127.0.0.1:${OPENRESTY_MGMT_PORT}/health >/dev/null && curl -sS --max-time 2 -o /dev/null http://127.0.0.1:80/'; then
+      bounded docker exec "$1" sh -c 'openresty -t >/dev/null 2>&1 && curl -fsS --max-time 2 http://127.0.0.1:${OPENRESTY_MGMT_PORT}/health >/dev/null && ${edgeHealthCommand(opts.listeners)}'; then
       return 0
     fi
     sleep 1
@@ -100,7 +105,7 @@ trap 'exit 1' HUP INT TERM
 [ "$(bounded docker inspect -f '{{.Id}}' "$name")" = "$old" ] || exit 1
 candidate=$(bounded ${create})
 # -t validates without binding ports. Keep host networking for upstream DNS.
-check=$(bounded docker create --name ${sq(preflight)} --network host --volumes-from "$candidate:ro" --entrypoint openresty ${sq(image)} -t)
+check=$(bounded docker create --name ${sq(preflight)} --network host --volumes-from "$candidate:ro" ${checkCommand})
 # Hold the reservation while checking for a predecessor retained after cleanup
 # failed. Refuse before stopping traffic, including when Docker cannot answer.
 retained=$(bounded docker ps -a --filter "name=^/$backup$" --format '{{.ID}}')

@@ -17,6 +17,7 @@
 
 import { renderStaticFallback, renderStaticTryFiles } from "./static-routing";
 import { EDGE_PAGES_FILE, renderEdgePageFilters, renderMaintenanceGuard, renderServerEdgePages, readServerEdgePages } from "./edge-pages";
+import { bindEdgeVhost, readEdgeListeners } from "./edge-listeners";
 import { renderRouteProtection, assertRouteProtection, withRouteProtectionRuntime, ROUTE_AUTH_STATE, type RouteProtection } from "./route-protection";
 import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
 import {
@@ -1985,6 +1986,17 @@ export class NginxProvider implements RoutingProvider, SslProvider {
    * workers drop privileges.
    */
   private async updateConfig(changes: ConfigChange[]): Promise<void> {
+    if (this.containerEdge && changes.some(c => c.path.endsWith(".conf") && c.content?.includes("listen "))) {
+      const { createExecutor } = await import("../system/executor");
+      const listeners = await readEdgeListeners(
+        this.hostExecutor ?? this.executor ?? createExecutor(),
+        !this.hostExecutor && this.sitesDir === OPENRESTY_DEFAULT_PATHS.sitesDir,
+      );
+      if (listeners) {
+        changes = changes.map(c => c.path.endsWith(".conf") && c.content
+          ? { ...c, content: bindEdgeVhost(c.content) } : c);
+      }
+    }
     const inspected = await Promise.all(
       changes.map(async (change) => {
         // A successful lstat answers the existence probe too, so an unchanged file
