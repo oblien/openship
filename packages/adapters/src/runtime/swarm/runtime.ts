@@ -4,6 +4,7 @@ import { StringDecoder } from "node:string_decoder";
 import type Dockerode from "dockerode";
 import {
   AppError,
+  canonicalRegistryDigest,
   parseVolumeMount,
   isHostPathSource,
   UNLIMITED_RESOURCES,
@@ -221,6 +222,33 @@ export class SwarmRuntime implements MultiServiceRuntimeAdapter {
   build(config: BuildConfig, logger?: BuildLogger): Promise<BuildResult> {
     return this.images.build(config, logger);
   }
+  /** Only accept an application actually owned by this project on this manager.
+   * Check Docker's mounts too, including anonymous volumes declared by the image. */
+  async inspectDockerSource(source: { containerId: string; deploymentId: string }, imageRef: string) {
+    const docker = await this.client();
+    const container = await docker.getContainer(source.containerId).inspect();
+    const labels = container.Config.Labels;
+    if (container.Id !== source.containerId || !container.State.Running ||
+        labels?.["openship.project"] !== this.options.projectId ||
+        labels?.["openship.deployment"] !== source.deploymentId)
+      throw new AppError("The reviewed Docker application is no longer running on this manager.", 409, "CLUSTER_MIGRATION_SOURCE");
+    const image = await docker.getImage(imageRef).inspect();
+    if (image.Id !== container.Image)
+      throw new AppError("The image no longer matches the running Docker application.", 409, "CLUSTER_MIGRATION_IMAGE");
+    if (container.Mounts?.length || Object.keys(image.Config?.Volumes ?? {}).length)
+      throw new AppError("This application uses local storage. Migrate its data before moving it to Swarm.", 409, "CLUSTER_MIGRATION_STORAGE");
+    return image.Id;
+  }
+
+  async migrateDockerImage(
+    source: { containerId: string; deploymentId: string }, imageRef: string, sessionId: string, logger: BuildLogger,
+  ) {
+    const imageId = await this.inspectDockerSource(source, imageRef);
+    // Never resolve a moving tag again or push the running application's local alias.
+    if (canonicalRegistryDigest(imageRef)) return imageRef;
+    return this.images.publish(imageId, sessionId, logger);
+  }
+
   prepareImage(config: ImageArtifactConfig, logger?: BuildLogger) {
     return this.images.prepareImage(config, logger);
   }
