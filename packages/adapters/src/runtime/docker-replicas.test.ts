@@ -1,9 +1,12 @@
+import { gunzipSync } from "node:zlib";
+import { MAX_WORKLOAD_REPLICAS } from "@repo/core";
 import { describe, expect, it, vi } from "vitest";
 import type Dockerode from "dockerode";
 import { DockerRuntime } from "./docker";
 import {
   DockerReplicas,
   dockerReplicaRef,
+  replicaContainerName,
   replicaGroupIdentity,
   replicaInventoryStatus,
   replicaLabels,
@@ -98,6 +101,35 @@ describe("Docker workload references and lifecycle", () => {
     expect(h.runtime.docker.getContainer).not.toHaveBeenCalled();
     expect(h.runtime.docker.getImage).not.toHaveBeenCalled();
   });
+  it("bounds parallel Docker reads and finishes cleanup even after a member fails", async () => {
+    const h = fixture();
+    const count = 12;
+    h.anchor.Config.Labels["openship.replica-count"] = String(count);
+    for (let index = h.rows.length + 1; index <= count; index++) {
+      const row = h.rows[0]!;
+      h.rows.push({
+        ...row,
+        Id: "member-" + index,
+        Labels: { ...row.Labels, ...replicaLabels({ group: h.group, index }) },
+      });
+    }
+    let pending = 0;
+    let peak = 0;
+    h.runtime.getContainerInfo.mockImplementation(async (id) => {
+      peak = Math.max(peak, ++pending);
+      await Promise.resolve();
+      pending--;
+      return { containerId: id, status: "running" };
+    });
+    await h.replicas.info(h.ref);
+    expect(peak).toBeGreaterThan(1);
+    expect(peak).toBeLessThanOrEqual(4);
+    h.runtime.destroy.mockRejectedValueOnce(new Error("unavailable"));
+    await expect(h.replicas.destroy(h.ref)).rejects.toThrow(AggregateError);
+    expect(h.runtime.destroy).toHaveBeenCalledTimes(count);
+    expect(h.runtime.destroy).not.toHaveBeenCalledWith("gateway");
+  });
+
   it("verifies ownership and validates the reference before selecting members", async () => {
     const h = fixture();
     await expect(h.replicas.members("replicas:../../other")).rejects.toMatchObject({
@@ -203,6 +235,18 @@ describe("Docker workload references and lifecycle", () => {
 });
 
 describe("private workload gateway", () => {
+  it("fits the maximum group and all listeners into a Docker command", () => {
+    const targets = Array.from({ length: MAX_WORKLOAD_REPLICAS }, (_, i) =>
+      replicaContainerName("a".repeat(32), i + 1),
+    );
+    const ports = Array.from({ length: 128 }, (_, i) => `${60000 + i}/tcp`);
+    const config = workloadGatewayConfig(targets, ports);
+    const { Cmd } = workloadGatewayContainer(config);
+    expect(Buffer.byteLength(config)).toBeGreaterThan(128 * 1024);
+    expect(Buffer.byteLength(Cmd![4]!)).toBeLessThan(128 * 1024);
+    expect(gunzipSync(Buffer.from(Cmd![4]!, "base64")).toString()).toBe(config);
+  });
+
   it("validates all configuration fragments and confines its process", () => {
     expect(() => workloadGatewayConfig(["safe; evil"], ["80/tcp"])).toThrow();
     for (const port of ["0/tcp", "65536/tcp", "80/tcp;evil", "80/sctp", "80/tcp/evil"])

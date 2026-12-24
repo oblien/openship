@@ -1,9 +1,16 @@
 import { readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { MAX_WORKLOAD_REPLICAS } from "@repo/core";
 import { DockerRuntime } from "./docker";
-import { DockerReplicas, REPLICA_GROUP_LABEL, REPLICA_INDEX_LABEL } from "./docker-replicas";
-import { setDefaultEdgeImage } from "../system/proxy/ensure-container-edge";
+import {
+  DockerReplicas,
+  REPLICA_GROUP_LABEL,
+  REPLICA_INDEX_LABEL,
+  replicaContainerName,
+} from "./docker-replicas";
+import { workloadGatewayConfig, workloadGatewayContainer } from "./workload-gateway";
+import { resolveEdgeImage, setDefaultEdgeImage } from "../system/proxy/ensure-container-edge";
 import type { MultiServiceDeployConfig, MultiServiceGroupHandle } from "./types";
 import { sq } from "./build-pipeline";
 
@@ -96,6 +103,30 @@ describe.skipIf(!socket)("single-server replicas on Docker", () => {
     }
     setDefaultEdgeImage(undefined);
   }, 30_000);
+  it("loads the largest supported listener table in the pinned gateway image", async () => {
+    const hosts = Array.from({ length: MAX_WORKLOAD_REPLICAS }, (_, index) =>
+      replicaContainerName("a".repeat(32), index + 1),
+    );
+    const ports = Array.from({ length: 128 }, (_, index) => `${60000 + index}/tcp`);
+    const gateway = workloadGatewayContainer(workloadGatewayConfig(hosts, ports));
+    // Run the production startup command in config-test mode without publishing any ports.
+    const cmd = [...gateway.Cmd!];
+    cmd[2] = cmd[2]!.replace("exec openresty ", "exec openresty -t ");
+    const check = await runtime.docker.createContainer({
+      ...gateway,
+      Image: resolveEdgeImage(),
+      Cmd: cmd,
+      Labels: { "openship.project": projectId },
+      HostConfig: { ...gateway.HostConfig, NetworkMode: "none", RestartPolicy: { Name: "no" } },
+    });
+    try {
+      await check.start();
+      expect((await check.wait()).StatusCode).toBe(0);
+    } finally {
+      await check.remove({ force: true, v: true });
+    }
+  }, 30_000);
+
   it("balances private traffic, keeps member ports private and exposes one workload", async () => {
     const responses = await request(12);
     expect(new Set(responses.map((row) => row.id)).size).toBe(3);

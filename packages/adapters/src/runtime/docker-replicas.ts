@@ -4,6 +4,7 @@ import type Dockerode from "dockerode";
 import {
   AppError,
   assertWorkloadReplicas,
+  mapConcurrent,
   parseVolumeMount,
   replicaGatewayPorts,
   validateWorkloadReplicas,
@@ -37,6 +38,7 @@ export const REPLICA_INDEX_LABEL = "openship.replica-index";
 export const REPLICA_IMAGE_LABEL = "openship.replica-image";
 const DESIRED_LABEL = "openship.replica-count";
 const PREFIX = "replicas:";
+const INSTANCE_CONCURRENCY = 4;
 export const isDockerReplicaRef = (ref: string) => ref.startsWith(PREFIX);
 export const dockerReplicaRef = (group: string) => `${PREFIX}${group}`;
 export const replicaContainerName = (group: string, index: number) =>
@@ -347,25 +349,11 @@ export class DockerReplicas {
       },
     });
     try {
-      // Bounded creation avoids overwhelming a remote daemon; each member uses the existing Docker payload.
-      for (let offset = 0; offset < count; offset += 4) {
+      // Drain in-flight creations before cleanup discovers the group's members.
+      await mapConcurrent(targets, INSTANCE_CONCURRENCY, (_, index) => {
         this.signal?.throwIfAborted();
-        const results = await Promise.allSettled(
-          targets
-            .slice(offset, offset + 4)
-            .map((_, index) =>
-              start({ group, index: offset + index + 1, serviceName: config.serviceName }),
-            ),
-        );
-        const failures = results.filter(
-          (result): result is PromiseRejectedResult => result.status === "rejected",
-        );
-        if (failures.length)
-          throw new AggregateError(
-            failures.map((result) => result.reason),
-            "An application instance could not start.",
-          );
-      }
+        return start({ group, index: index + 1, serviceName: config.serviceName });
+      });
       this.signal?.throwIfAborted();
       await anchor.start();
       if (!(await anchor.inspect()).State.Running)
@@ -390,10 +378,14 @@ export class DockerReplicas {
   }
   private async each(ids: string[], action: (id: string) => Promise<unknown>) {
     const failures: unknown[] = [];
-    for (let offset = 0; offset < ids.length; offset += 4) {
-      const settled = await Promise.allSettled(ids.slice(offset, offset + 4).map(action));
-      for (const result of settled) if (result.status === "rejected") failures.push(result.reason);
-    }
+    await mapConcurrent(ids, INSTANCE_CONCURRENCY, async (id) => {
+      try {
+        await action(id);
+      } catch (error) {
+        // diagnostics-ignore: finish all lifecycle operations and rethrow the collected errors below.
+        failures.push(error);
+      }
+    });
     if (failures.length)
       throw new AggregateError(failures, "One or more instance operations failed.");
   }
@@ -449,7 +441,9 @@ export class DockerReplicas {
       throw error;
     }
     const { anchor, members, desired } = inventory;
-    const infos = await Promise.all(members.map((row) => this.runtime.getContainerInfo(row.Id)));
+    const infos = await mapConcurrent(members, INSTANCE_CONCURRENCY, (row) =>
+      this.runtime.getContainerInfo(row.Id),
+    );
     const gateway = await this.runtime.getContainerInfo(anchor.Id);
     const ready = infos.length === desired && infos.every((info) => info.status === "running");
     const limits = infos.map((info) => info.resources);
@@ -482,22 +476,20 @@ export class DockerReplicas {
   }
   async status(ref: string): Promise<ClusterWorkloadStatus> {
     const { anchor, members, desired } = await this.members(ref, true);
-    const pods = await Promise.all(
-      members.map(async (row) => {
-        const data = await this.runtime.docker.getContainer(row.Id).inspect();
-        return {
-          name: `Instance ${row.Labels[REPLICA_INDEX_LABEL]}`,
-          nodeName: null,
-          ready:
-            data.State.Running &&
-            !data.State.Paused &&
-            !data.State.Restarting &&
-            !["starting", "unhealthy"].includes(data.State.Health?.Status ?? ""),
-          phase: data.State.Status,
-          restarts: data.RestartCount,
-        };
-      }),
-    );
+    const pods = await mapConcurrent(members, INSTANCE_CONCURRENCY, async (row) => {
+      const data = await this.runtime.docker.getContainer(row.Id).inspect();
+      return {
+        name: `Instance ${row.Labels[REPLICA_INDEX_LABEL]}`,
+        nodeName: null,
+        ready:
+          data.State.Running &&
+          !data.State.Paused &&
+          !data.State.Restarting &&
+          !["starting", "unhealthy"].includes(data.State.Health?.Status ?? ""),
+        phase: data.State.Status,
+        restarts: data.RestartCount,
+      };
+    });
     const ready =
       anchor.State.Running && !anchor.State.Paused && !anchor.State.Restarting
         ? pods.filter((pod) => pod.ready).length
@@ -534,8 +526,10 @@ export class DockerReplicas {
       throw error;
     }
     const { anchor, members, desired } = inventory;
-    const samples = await Promise.all(
-      [anchor.Id, ...members.map((row) => row.Id)].map((id) => this.runtime.sampleStability(id)),
+    const samples = await mapConcurrent(
+      [anchor.Id, ...members.map((row) => row.Id)],
+      INSTANCE_CONCURRENCY,
+      (id) => this.runtime.sampleStability(id),
     );
     const failed = samples.find(
       (sample) => sample.state !== "running" || sample.health === "unhealthy" || sample.oomKilled,
@@ -554,15 +548,11 @@ export class DockerReplicas {
   async logs(ref: string, tail = 200) {
     if (tail <= 0) return [];
     const { members } = await this.members(ref, true);
-    const logs = await Promise.all(
-      members.map(async (row) =>
-        (await this.runtime.getRuntimeLogs(row.Id, Math.ceil(tail / members.length))).map(
-          (line) => ({
-            ...line,
-            message: `[instance ${row.Labels[REPLICA_INDEX_LABEL]}] ${line.message}`,
-          }),
-        ),
-      ),
+    const logs = await mapConcurrent(members, INSTANCE_CONCURRENCY, async (row) =>
+      (await this.runtime.getRuntimeLogs(row.Id, Math.ceil(tail / members.length))).map((line) => ({
+        ...line,
+        message: `[instance ${row.Labels[REPLICA_INDEX_LABEL]}] ${line.message}`,
+      })),
     );
     return logs
       .flat()
@@ -607,8 +597,10 @@ export class DockerReplicas {
   }
   async usage(ref: string): Promise<ResourceUsage> {
     const { members, anchor } = await this.members(ref, true);
-    const values = await Promise.all(
-      [anchor.Id, ...members.map((row) => row.Id)].map((id) => this.runtime.getUsage(id)),
+    const values = await mapConcurrent(
+      [anchor.Id, ...members.map((row) => row.Id)],
+      INSTANCE_CONCURRENCY,
+      (id) => this.runtime.getUsage(id),
     );
     return values.reduce(
       (sum, value) => ({
@@ -643,8 +635,8 @@ export class DockerReplicas {
       anchor.Config.Labels?.["openship.service"] !== options.serviceName
     )
       throw new AppError("Replica workload ownership changed.", 409, "WORKLOAD_OWNERSHIP_CHANGED");
-    const previous = await Promise.all(
-      members.map((row) => this.runtime.docker.getContainer(row.Id).inspect()),
+    const previous = await mapConcurrent(members, INSTANCE_CONCURRENCY, (row) =>
+      this.runtime.docker.getContainer(row.Id).inspect(),
     );
     const applied: Array<{ id: string; before: Dockerode.ContainerInspectInfo }> = [];
     const reload = async () => {
