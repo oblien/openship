@@ -39,6 +39,8 @@ describe("deployment contract", () => {
         projectId: "p1",
         reuseSnapshot: {},
         keepUnchangedTargets: true,
+        routedFromDeploymentId: "private-release",
+        queuedBuild: { expectedActiveDeploymentId: "private-release" },
         rollbackStrategy: "git",
         forcePullImages: true,
         handoverImages: [],

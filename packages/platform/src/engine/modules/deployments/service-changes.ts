@@ -32,6 +32,7 @@ export async function routeProjectChanges(
   base: string,
   head: string,
   files: string[],
+  workspaceServiceIds?: ReadonlySet<string>,
 ): Promise<ChangeRoute> {
   if (composeCouldHaveChanged(project.composePath, files)) return { mode: "all" };
 
@@ -58,7 +59,7 @@ export async function routeProjectChanges(
     reportCaughtError(error, "platform/engine/modules/deployments/service-changes");
     return { mode: "all" }; // let normal build validation report invalid contexts
   }
-  const route = routeServicesByChanges(sources, files);
+  const route = routeServicesByChanges(sources, files, workspaceServiceIds);
   if (route.mode !== "services") return route;
 
   const matched = new Set(route.serviceIds);

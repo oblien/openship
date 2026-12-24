@@ -97,17 +97,19 @@ async function deployProjectFromPush(
   if (input.forced) changeReason = "force-push";
   else if (FORCE_DEPLOY_MESSAGE.test(input.commitMessage ?? "")) changeReason = "commit-token";
   else if (consumed) changeReason = "force-deploy-next";
-  else if (!changedPaths) changeReason = active ? "unknown-deployed-diff" : "first-deployment";
 
+  // No subset already builds every service. Only an explicit override may
+  // bypass commit deduplication, including when this request gets queued.
+  const forceAll = Boolean(changeReason);
   let serviceIds: string[] | undefined;
-  let forceAll = Boolean(changeReason);
-  if (!forceAll && changedPaths && base && head) {
+  if (!forceAll && !changedPaths) {
+    changeReason = active ? "unknown-deployed-diff" : "first-deployment";
+  } else if (!forceAll && changedPaths && base && head) {
     const { impact, route } = await planCommitChanges(actor, p, repository, base, head, changedPaths);
     changeReason = impact.reason;
     if (route.mode === "skip")
       return { skipped: true as const, projectId: p.id, reason: changeReason };
     if (route.mode === "services") serviceIds = route.serviceIds;
-    else forceAll = route.forceAll;
   }
 
   // Rollback context (strategy + commit_sha_before anchor) is resolved inside
@@ -122,7 +124,7 @@ async function deployProjectFromPush(
       commitMessage: input.commitMessage,
       trigger: "webhook",
       serviceIds,
-      keepUnchangedTargets: serviceIds?.length ? true : undefined,
+      routedFromDeploymentId: forceAll ? undefined : p.activeDeploymentId,
       actionEvent: input.actionEvent,
       forceAll,
       // Let the compose-drift reconciler skip its repo scan when this push

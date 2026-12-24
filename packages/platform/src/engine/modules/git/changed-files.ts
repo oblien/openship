@@ -83,10 +83,11 @@ export function classifyChangedFiles(
 export function routeServicesByChanges(
   routableServices: Array<{ id: string; rootDirectory: string | null }>,
   files: Iterable<string>,
+  workspaceServiceIds?: ReadonlySet<string>,
 ): { mode: "all" } | { mode: "services"; serviceIds: string[] } | { mode: "skip" } {
   if (routableServices.length === 0) return { mode: "all" };
   const matched = routableServices
-    .filter((s) => serviceMatchesChanges(s.rootDirectory, files))
+    .filter((s) => workspaceServiceIds?.has(s.id) || serviceMatchesChanges(s.rootDirectory, files))
     .map((s) => s.id);
   if (matched.length === 0) return { mode: "skip" };
   return { mode: "services", serviceIds: matched };

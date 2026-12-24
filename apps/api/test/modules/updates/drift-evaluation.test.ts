@@ -90,9 +90,12 @@ beforeEach(() => {
   compareCommits.mockReset();
   const manifests: Record<string, unknown> = {
     "turbo.json": { globalDependencies: ["config/**"] },
-    "package.json": { workspaces: ["services/*"] },
+    "package.json": { workspaces: ["services/*", "packages/*"] },
     "services/backend/package.json": { name: "backend" },
-    "services/client/package.json": { name: "client" },
+    "services/client/package.json": { name: "client", dependencies: { ui: "workspace:*" } },
+    "services/worker/package.json": { name: "worker" },
+    "packages/ui/package.json": { name: "ui", dependencies: { theme: "workspace:*" } },
+    "packages/theme/package.json": { name: "theme" },
   };
   impactIO.read.mockReset().mockImplementation(async (_ctx, _owner, _repo, path) => {
     if (!(path in manifests)) throw Object.assign(new Error("Not found"), { status: 404 });
@@ -143,6 +146,34 @@ describe("commit drift — the deployed side is live", () => {
       .resolves.toMatchObject({ forceAll: true });
     expect(compareCommits).not.toHaveBeenCalled();
   });
+
+  it.each(["", "services/client"])(
+    "previews and admits direct changes plus transitive workspace consumers at '%s'",
+    async (rootDirectory) => {
+      const project = gitProject({ framework: "monorepo", rootDirectory });
+      deploymentRepo.findById.mockResolvedValue({
+        id: "dep_live", projectId: project.id, organizationId: project.organizationId, commitSha: SHIPPED,
+      });
+      serviceRepo.listByProject.mockResolvedValue(["backend", "client", "worker"].map(name => ({
+        id: name, name, enabled: true, kind: "monorepo", rootDirectory: "services/" + name,
+      })));
+      const files = ["services/backend/index.ts", "packages/theme/colors.ts"];
+      compareCommits.mockResolvedValue({ files, truncated: false });
+      const status = await evaluateDrift(project, commitUpstream(project, NEWER), {} as never, true);
+      if (!status.supported || status.mode !== "commit") throw new Error("Expected commit status");
+      expect(status.changes).toMatchObject({
+        scope: "services", builds: ["backend", "client"], fileCount: 2, updateRevision: expect.any(String),
+      });
+      const request = { smartRoute: true, commitSha: NEWER, updateRevision: status.changes!.updateRevision };
+      await expect(resolveSmartRoute({} as never, project, request)).resolves.toEqual({
+        forceAll: false, serviceIds: ["backend", "client"], changedPaths: files,
+      });
+      // A partial graph must invalidate the displayed scope, never omit a consumer.
+      impactIO.tree.mockRejectedValueOnce(new Error("Unavailable workspace catalog"));
+      await expect(resolveSmartRoute({} as never, project, request))
+        .rejects.toMatchObject({ code: "UPDATE_SCOPE_CHANGED" });
+    },
+  );
 
   it.each(["services/backend", ""])(
     "honors Turbo global inputs in the preview and manual update at root '%s'",

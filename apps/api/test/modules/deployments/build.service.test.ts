@@ -926,7 +926,10 @@ describe("triggerDeployment", () => {
     repos.project.findById.mockResolvedValue(baseProject({ gitOwner: "acme", gitRepo: "app", gitUrl: "https://github.com/acme/app", gitProvider: "github", localPath: null }));
     await triggerDeployment(ctx, { projectId: "project-1", trigger: "actions", branch: "main", commitSha: sha, actionRequestId: "receipt-1", actionLeaseOwner: "controller-1" });
     expect(resolveProjectInfo).toHaveBeenCalledWith(expect.objectContaining({ branch: sha }));
-    expect(repos.deployment.create).toHaveBeenCalledWith(expect.objectContaining({ branch: "main", commitSha: sha, actionRequestId: "receipt-1" }), undefined, "controller-1");
+    expect(repos.deployment.create).toHaveBeenCalledWith(expect.objectContaining({
+      branch: "main", commitSha: sha, actionRequestId: "receipt-1",
+      queuedBuild: expect.objectContaining({ actionLeaseOwner: "controller-1" }),
+    }));
     expect(kickoffBuild).toHaveBeenCalledOnce();
   });
 
@@ -1480,9 +1483,10 @@ describe("triggerDeployment", () => {
     await triggerDeployment(ctx, {
       projectId: "project-1", trigger, smartRoute,
       ...(!smartRoute && { serviceIds: targets }),
-      ...(trigger === "webhook" && { keepUnchangedTargets: true, changedPaths: paths }),
+      ...(trigger === "webhook" && { routedFromDeploymentId: "dep-live", changedPaths: paths }),
     });
-    const { meta, changedPaths, changedPathsTruncated } = repos.deployment.create.mock.calls.at(-1)![0];
+    const { meta, queuedBuild, changedPaths, changedPathsTruncated } = repos.deployment.create.mock.calls.at(-1)![0];
+    expect(queuedBuild.expectedActiveDeploymentId).toBe(trigger === "webhook" ? "dep-live" : smartRoute ? null : undefined);
     expect(changedPaths).toEqual(routed ? paths : null);
     expect(changedPathsTruncated).toBe(false);
     expect(meta.targetServiceIds).toEqual(targets);

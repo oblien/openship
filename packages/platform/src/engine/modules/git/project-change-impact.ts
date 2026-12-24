@@ -21,8 +21,10 @@ import { classifyChangedFiles, serviceMatchesChanges } from "./changed-files";
 export interface ProjectChangeImpact {
   affected: boolean;
   reason: string;
-  /** Only direct file matches can be narrowed to service build contexts. */
+  /** Filtered real paths. Absent when a narrower build cannot be proven safe. */
   servicePaths?: string[];
+  /** Additional consumers found through workspace dependencies. */
+  workspaceServiceIds?: ReadonlySet<string>;
 }
 type Manifest = Record<string, unknown>;
 interface Workspace {
@@ -69,7 +71,7 @@ function matchesPatterns(path: string, rules: string[]): boolean {
     )
   );
 }
-function dependencyNames(manifest: Manifest): string[] {
+function dependencyNames(manifest: Manifest, requiredNames: Set<string>): string[] {
   const names = new Set<string>();
   for (const field of [
     "dependencies",
@@ -92,10 +94,30 @@ function dependencyNames(manifest: Manifest): string[] {
         (version.startsWith("workspace:") && version.slice(10).includes("@"))
       )
         throw new Error("Workspace uses path-linked dependencies");
+      if (version.startsWith("workspace:")) requiredNames.add(name);
       names.add(name);
     }
   }
   return [...names];
+}
+
+/** Reverse the local dependency edges once. Visiting each package once
+ * covers transitive dependencies and cycles across all selected apps. */
+function workspaceConsumers(packages: Workspace[], changed: ReadonlySet<string>) {
+  const consumers = new Map<string, string[]>();
+  for (const pkg of packages) {
+    for (const dependency of pkg.dependencies) {
+      const names = consumers.get(dependency) ?? [];
+      names.push(pkg.name);
+      consumers.set(dependency, names);
+    }
+  }
+  const affected = new Set(changed);
+  // Set iteration visits newly added consumers and ignores duplicates.
+  for (const name of affected) {
+    for (const consumer of consumers.get(name) ?? []) affected.add(consumer);
+  }
+  return affected;
 }
 
 function collectTurboInputs(text: string, globalPaths: string[], taskDependencies = new Set<string>()) {
@@ -137,7 +159,7 @@ export async function resolveProjectChangeImpact(
     Partial<Pick<Project, "framework" | "buildKind" | "gitProvider">>,
   files: readonly string[],
   commitSha?: string | null,
-  services?: readonly Pick<Service, "kind" | "rootDirectory">[],
+  services?: readonly Pick<Service, "id" | "kind" | "rootDirectory">[],
 ): Promise<ProjectChangeImpact> {
   const root = normalizeProjectRootDirectory(project.rootDirectory ?? undefined);
   if (!files.length || files.some((file) => !file || normalizeRepoPath(file) !== file))
@@ -196,14 +218,15 @@ export async function resolveProjectChangeImpact(
         reason: included ? "explicitly-included" : "outside-explicit-includes",
       };
     }
-    const direct =
-      serviceMatchesChanges(root, remaining) ||
-      services?.some((s) => s.kind === "monorepo" && serviceMatchesChanges(s.rootDirectory ?? root, remaining));
+    const apps = services?.filter((s) => s.kind === "monorepo") ?? [];
+    const direct = serviceMatchesChanges(root, remaining);
     const custom =
       project.framework === "docker" ||
       project.framework === "docker-compose" ||
       project.buildKind === "dockerfile";
-    if (direct || custom) {
+    // A direct hit on one app says nothing about which other apps consume
+    // the changed packages. Resolve the whole diff for workspace services.
+    if (!apps.length && (direct || custom)) {
       const reason = direct ? "project-files" : "custom-build-context";
       if (!services?.length) return { affected: true, reason };
 
@@ -245,18 +268,7 @@ export async function resolveProjectChangeImpact(
         throw new Error("Workspace catalog exceeds analysis limit");
       const packages: Workspace[] = [];
       const requiredNames = new Set<string>();
-      const requireLocalNames = (manifest: Manifest) => {
-        for (const field of [
-          "dependencies",
-          "devDependencies",
-          "optionalDependencies",
-          "peerDependencies",
-        ])
-          for (const [name, version] of Object.entries((manifest[field] ?? {}) as Manifest))
-            if (typeof version === "string" && version.startsWith("workspace:"))
-              requiredNames.add(name);
-      };
-      requireLocalNames(rootManifest);
+      const rootDependencies = dependencyNames(rootManifest, requiredNames);
       // Keep GitHub fan-out bounded, sharing reads within the delivery request.
       for (let offset = 0; offset < manifestPaths.length; offset += 4) {
         await Promise.all(
@@ -266,11 +278,10 @@ export async function resolveProjectChangeImpact(
             const manifest = jsonObject(text);
             if (typeof manifest.name !== "string" || !manifest.name)
               throw new Error("Workspace has no unique package name");
-            requireLocalNames(manifest);
             packages.push({
               root: path.slice(0, -13),
               name: manifest.name,
-              dependencies: dependencyNames(manifest),
+              dependencies: dependencyNames(manifest, requiredNames),
             });
           }),
         );
@@ -299,34 +310,44 @@ export async function resolveProjectChangeImpact(
       return {
         packages,
         globalPaths,
-        globalDependencies: [...dependencyNames(rootManifest), ...taskDependencies],
+        globalDependencies: [...rootDependencies, ...taskDependencies],
       };
     });
-    const byName = new Map(catalog.packages.map((pkg) => [pkg.name, pkg]));
-    const selected = catalog.packages.find((pkg) => pkg.root === root);
-    if (!selected) throw new Error("Selected project is not a declared workspace");
     if (remaining.some((file) => matchesPatterns(file, catalog.globalPaths)))
       return { affected: true, reason: "turbo-global-input" };
-    const affectedRoots = new Set<string>();
-    const visit = (name: string) => {
-      const pkg = byName.get(name);
-      if (!pkg || affectedRoots.has(pkg.root)) return;
-      affectedRoots.add(pkg.root);
-      for (const dependency of pkg.dependencies) visit(dependency);
+
+    const names = new Map(catalog.packages.map((pkg) => [pkg.root, pkg.name]));
+    const workspaceName = (directory: string) => {
+      const name = names.get(directory);
+      if (!name) throw new Error("Selected project is not a declared workspace");
+      return name;
     };
-    visit(selected.name);
-    for (const dependency of catalog.globalDependencies) visit(dependency);
+    const selected = apps.length ? undefined : workspaceName(root);
+    const changed = new Set<string>();
     for (const file of remaining) {
-      const knownWorkspace = catalog.packages.some((pkg) =>
-        serviceMatchesChanges(pkg.root, [file]),
-      );
-      if (!knownWorkspace) return { affected: true, reason: "shared-or-unknown-file" };
-      // A parent package can consume files in a nested workspace through its
-      // own build context. A more specific workspace must not hide that input.
-      if ([...affectedRoots].some((root) => serviceMatchesChanges(root, [file])))
-        return { affected: true, reason: "workspace-dependency" };
+      // Include every enclosing workspace. A nested package may also be an
+      // input to its parent. A deleted or unknown package needs a full build.
+      const owners = catalog.packages.filter((pkg) => serviceMatchesChanges(pkg.root, [file]));
+      if (!owners.length) return { affected: true, reason: "shared-or-unknown-file" };
+      for (const owner of owners) changed.add(owner.name);
     }
-    return { affected: false, reason: "unrelated-workspaces" };
+    const affected = workspaceConsumers(catalog.packages, changed);
+    if (catalog.globalDependencies.some((name) => affected.has(name)))
+      return { affected: true, reason: "workspace-dependency" };
+
+    if (selected) {
+      return affected.has(selected)
+        ? { affected: true, reason: "workspace-dependency" }
+        : { affected: false, reason: "unrelated-workspaces" };
+    }
+    const workspaceServiceIds = new Set<string>();
+    for (const app of apps) {
+      const name = workspaceName(normalizeProjectRootDirectory(app.rootDirectory ?? root));
+      if (affected.has(name)) workspaceServiceIds.add(app.id);
+    }
+    if (!workspaceServiceIds.size && apps.length === services?.length)
+      return { affected: false, reason: "unrelated-workspaces" };
+    return { affected: true, reason: "workspace-dependency", servicePaths: remaining, workspaceServiceIds };
   } catch (error) {
     diagnostics.warn(
       "github/project-change-impact",
