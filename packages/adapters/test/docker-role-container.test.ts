@@ -62,6 +62,22 @@ async function fakeDaemon(opts: { startError?: Error; removeError?: Error } = {}
   return { runtime, creates, createContainer, start, remove, logs, onLog };
 }
 
+describe("DockerRuntime.roleHasShellInit", () => {
+  it.each([["sh", true], ["dash", true], ["ruby", false], ["tini", false]] as const)(
+    "checks the inspected init PID, ignoring shell children, for %s", async (name, shell) => {
+      const { runtime } = await fakeDaemon();
+      const inspect = vi.fn(async () => ({ State: { Running: true, Pid: 812 } }));
+      const top = vi.fn(async () => ({ Processes: [["1", "bash"], ["812", name]] }));
+      const getContainer = vi.fn(() => ({ inspect, top }));
+      Object.assign(runtime.docker, { getContainer });
+      const signal = AbortSignal.timeout(1500);
+      expect(await runtime.roleHasShellInit("container", signal)).toBe(shell);
+      expect(getContainer).toHaveBeenCalledWith("container");
+      expect(top).toHaveBeenCalledWith({ ps_args: "-o pid,comm", abortSignal: signal });
+    },
+  );
+});
+
 describe("DockerRuntime.deployRole: container shape", () => {
   it("names the replica, runs the role command through sh -c and keeps the image entrypoint", async () => {
     const { runtime, creates } = await fakeDaemon();

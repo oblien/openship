@@ -284,6 +284,21 @@ describe("runtimeRoleRolloutDeps: verify", () => {
     expect(h.runtime.inContainerExecutor).not.toHaveBeenCalled();
   });
 
+  it("warns about a shell only after stability and tolerates restricted process inspection", async () => {
+    const probe = vi.fn(async (id: string) => {
+      if (id === "c3") throw new Error("private process metadata");
+      return id === "c2";
+    });
+    const h = harness({ findings: stable(...refs), runtime: { roleHasShellInit: probe } });
+    expect(await h.deps.verify(refs)).toBeNull();
+    expect(h.logs).toEqual([{ level: "warn", message: expect.stringContaining('Role "worker" replica 2 has a shell as PID 1') }]);
+    expect(JSON.stringify(h.logs)).not.toContain("private process metadata");
+    probe.mockClear();
+    const failed = harness({ findings: [], runtime: { roleHasShellInit: probe } });
+    expect(await failed.deps.verify(refs)).toContain("Could not verify");
+    expect(probe).not.toHaveBeenCalled();
+  });
+
   it("passes the window through and names targets <role>-<replica>", async () => {
     const h = harness({ stabilizationWindowMs: 12_345 });
     await h.deps.verify(refs);
