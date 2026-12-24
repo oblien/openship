@@ -1,4 +1,5 @@
 import { Type, type Static } from "@sinclair/typebox";
+import { MAX_DEPLOY_SERVICE_TARGETS } from "@repo/core";
 import { SshServerInputSchema } from "./servers";
 import { ResourceIdSchema } from "./deployment-resources";
 import { UpdateTransferPrefsBody } from "./settings-inputs";
@@ -142,7 +143,13 @@ export const MigrationRequestSchemas = {
     targetServerId: ResourceIdSchema,
     intent: Type.Optional(Type.Union([Type.Literal("move"), Type.Literal("copy")])),
     newName: Type.Optional(Type.String()),
-    serviceNames: Type.Optional(Type.Array(Type.String())),
+    serviceNames: Type.Optional(
+      Type.Array(Type.String({ pattern: "\\S" }), {
+        minItems: 1,
+        maxItems: MAX_DEPLOY_SERVICE_TARGETS,
+        uniqueItems: true,
+      }),
+    ),
     ...UpdateTransferPrefsBody.properties,
     conflictResolution,
     customPaths,
