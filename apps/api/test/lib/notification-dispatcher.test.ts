@@ -102,6 +102,7 @@ beforeEach(() => {
   h.recentFailures = [];
 });
 
+import { scanServerGroupApplicationFailures, type ApplicationFailureSuppressionEntry } from "@repo/platform/engine/modules/monitoring/application-failures";
 import { applicationFailureCheck, loadRecentApplicationFailureState, notifyApplicationFailure } from "@repo/platform/engine/modules/notifications/application-failure";
 
 describe("notification dispatcher", () => {
@@ -115,7 +116,7 @@ describe("notification dispatcher", () => {
     h.channelsById.hook = ch("hook", "owner", "webhook", { verified: false });
     expect(await applicationFailureCheck(["p1"])("org", "p1")).toBe(false);
     const event = { organizationId: "org", projectId: "p1", deploymentId: "d",
-      level: "error" as const, journey: "answer", code: "stream_failed", count: 1, latestEventAtMs: Date.now() };
+      level: "error" as const, journey: "answer", code: "stream_failed", count: 1, latestEventAtMs: Date.now(), scannedAtMs: Date.now() };
     expect(await notifyApplicationFailure(event)).toBe(false);
     h.channelsById.hook.verified = true;
     expect(await notifyApplicationFailure(event)).toBe(true);
@@ -128,14 +129,14 @@ describe("notification dispatcher", () => {
     h.channelsById.hook = ch("hook", "owner", "webhook");
     h.scoped.set("application.failure:p1", [{ id: "s", userId: "owner", channelId: "hook" }]);
     const failure = { organizationId: "org", deploymentId: "d", level: "error" as const,
-      journey: "ask", code: "stream_failed", count: 1, latestEventAtMs: Date.now() };
+      journey: "ask", code: "stream_failed", count: 1, latestEventAtMs: Date.now(), scannedAtMs: Date.now() };
     await notifyApplicationFailure({ ...failure, projectId: "p1" });
     await notifyApplicationFailure({ ...failure, projectId: "p2" });
     expect(h.durable.map(row => row.channelId)).toEqual(["hook", "mail"]);
   });
   it("delivers application failures only to subscribed projects and rechecks access", async () => {
     const failure = { organizationId: "org", projectId: "p1", deploymentId: "d1",
-      level: "error" as const, journey: "answer", code: "stream_failed", count: 1, latestEventAtMs: Date.now() };
+      level: "error" as const, journey: "answer", code: "stream_failed", count: 1, latestEventAtMs: Date.now(), scannedAtMs: Date.now() };
     h.channelsById.hook = ch("hook", "owner", "webhook");
     h.scoped.set("application.failure:p1", [{ id: "s", userId: "owner", channelId: "hook" }]);
     const applicationFailureEnabled = applicationFailureCheck(["p1", "p2"]);
@@ -152,6 +153,49 @@ describe("notification dispatcher", () => {
     expect(h.durable[0].payload?.additionalFailures).toBeUndefined();
   });
 
+  it.each([
+    { scenario: "without restarts", restarts: [] },
+    { scenario: "with restarts", restarts: [14, 16, 74, 77, 314] },
+  ])("keeps the same reminder schedule for a sustained outage $scenario", async ({ restarts }) => {
+    h.channelsById.hook = ch("hook", "owner", "webhook");
+    h.scoped.set("application.failure:p1", [{ id: "s", userId: "owner", channelId: "hook" }]);
+    const start = Date.parse("2026-01-01T00:00:00Z");
+    const alerts: number[] = [];
+    let state = new Map<string, ApplicationFailureSuppressionEntry>();
+    for (let minute = 0; minute <= 555; minute++) {
+      if (restarts.includes(minute)) state = new Map();
+      const nowMs = start + minute * 60_000;
+      const timestamp = new Date(nowMs - 1_000).toISOString();
+      const before = h.durable.length;
+      const logs = ["checkout", "refund"].map(journey => ({
+        timestamp,
+        level: "error" as const,
+        message: JSON.stringify({ openship: "application.failure", level: "error", journey, code: "quota" }),
+      }));
+      await scanServerGroupApplicationFailures({
+        state,
+        nowMs,
+        loadRecent: loadRecentApplicationFailureState,
+        targets: [{
+          organizationId: "org",
+          projectId: "p1",
+          containerIds: ["web"],
+          deploymentId: minute < 10 ? "d1" : "d2",
+        }],
+        runtime: { getRuntimeLogs: async () => logs },
+      });
+      if (h.durable.length === before) continue;
+      expect(h.durable).toHaveLength(before + 1);
+      const payload = h.durable[before]!.payload;
+      expect(payload?.scannedAtMs).toBe(nowMs);
+      expect(payload?.additionalFailures).toHaveLength(1);
+      // Rehydrate the actual batched payload even when dispatch took several seconds.
+      h.recentFailures.unshift({ createdAt: new Date(nowMs + 6_000), payload });
+      alerts.push(minute);
+    }
+    expect(alerts).toEqual([0, 15, 75, 315, 555]);
+  });
+
   it("canonicalizes idempotencyKey across deployments and swapped batch order, truncates >3 extras, and unpacks history", async () => {
     h.channelsById.hook = ch("hook", "owner", "webhook");
     h.scoped.set("application.failure:p1", [{ id: "s", userId: "owner", channelId: "hook" }]);
@@ -160,6 +204,7 @@ describe("notification dispatcher", () => {
       organizationId: "org",
       projectId: "p1",
       deploymentId: "d1",
+      scannedAtMs: now,
       level: "error",
       journey: "answer",
       code: "stream_failed",
@@ -176,6 +221,7 @@ describe("notification dispatcher", () => {
       organizationId: "org",
       projectId: "p1",
       deploymentId: "d2",
+      scannedAtMs: now + 1_000,
       level: "warn",
       journey: "import",
       code: "retry_a",
@@ -194,7 +240,7 @@ describe("notification dispatcher", () => {
       "(+4 more in same scan: import retry_a (3), import retry_b (3), import retry_c (3), ...)",
     );
 
-    const createdAt = new Date(now);
+    const createdAt = new Date(now + 6_000);
     h.recentFailures = [
       { createdAt, payload: h.durable[0].payload },
       { createdAt, payload: null },
@@ -203,6 +249,8 @@ describe("notification dispatcher", () => {
       { createdAt, payload: { resourceId: "p1", level: "error", journey: "ok", code: "e1", additionalFailures: [{ level: "bad" }] } },
     ];
     const unpacked = await loadRecentApplicationFailureState("org", now - 60_000);
+    // One scan timestamp for the whole batch. Old rows fall back to their creation time.
+    expect(unpacked.map(r => r.notifiedAtMs)).toEqual([now, now, now, now, now, createdAt.getTime()]);
     expect(unpacked.map((r) => `${r.projectId}:${r.level}:${r.journey}:${r.code}`)).toEqual([
       "p1:error:answer:stream_failed",
       "p1:warn:import:retry_a",

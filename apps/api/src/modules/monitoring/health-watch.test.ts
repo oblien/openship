@@ -2987,7 +2987,7 @@ describe("application failure log monitoring", () => {
       ...overrides,
     });
 
-  it("notifies once per quiet period for an opted-in production container and re-notifies after quiet elapses", async () => {
+  it("reminds an opted-in production container after the first backoff interval", async () => {
     const app = seedApp();
     h.applicationFailureProjects.add(app.projectId);
     const eventTime = new Date(Date.now()).toISOString();
@@ -2997,6 +2997,7 @@ describe("application failure log monitoring", () => {
     expect(first.errors).toBe(0);
     expect(h.notifyApplicationFailure).toHaveBeenCalledTimes(1);
     expect(h.notifyApplicationFailure).toHaveBeenCalledWith({
+      scannedAtMs: Date.now(),
       organizationId: "org1",
       projectName: h.projects.find((p) => p.id === app.projectId)!.name,
       projectId: app.projectId,
@@ -3068,6 +3069,7 @@ describe("application failure log monitoring", () => {
     );
     expect(h.notifyApplicationFailure).toHaveBeenCalledTimes(1);
     expect(h.notifyApplicationFailure).toHaveBeenCalledWith({
+      scannedAtMs: Date.now(),
       organizationId: "org1",
       projectName: h.projects.find((p) => p.id === stack.projectId)!.name,
       projectId: stack.projectId,

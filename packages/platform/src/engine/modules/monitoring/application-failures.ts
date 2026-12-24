@@ -53,6 +53,9 @@ export type ApplicationFailureProjectTarget = {
 };
 
 export type ApplicationFailureSuppressionEntry = {
+  /** Only a successfully queued alert starts the next reminder interval. */
+  lastNotifiedAtMs: number;
+  /** Matching logs refresh activity for the quiet reset, never the reminder deadline. */
   lastEventAtMs: number;
   streak: number;
 };
@@ -80,8 +83,28 @@ function getOrCreateForState<T>(
   return value;
 }
 
-function quietPeriodMsForStreak(streak: number): number {
+function backoffMsForStreak(streak: number): number {
   return BACKOFF_MS[Math.min(Math.max(0, streak - 1), BACKOFF_MS.length - 1)]!;
+}
+
+function nextStreak(prev: ApplicationFailureSuppressionEntry | undefined, nowMs: number): number {
+  return prev && nowMs - prev.lastEventAtMs < STREAK_RESET_MS
+    ? Math.min(prev.streak + 1, BACKOFF_MS.length)
+    : 1;
+}
+
+// An in-memory alert can also appear in history after a failed lookup recovers.
+// Keep each clock independently and never count the same alert twice.
+function mergeSuppression(
+  current: ApplicationFailureSuppressionEntry | undefined,
+  next: ApplicationFailureSuppressionEntry,
+): ApplicationFailureSuppressionEntry {
+  if (!current) return next;
+  return {
+    lastNotifiedAtMs: Math.max(current.lastNotifiedAtMs, next.lastNotifiedAtMs),
+    lastEventAtMs: Math.max(current.lastEventAtMs, next.lastEventAtMs),
+    streak: Math.max(current.streak, next.streak),
+  };
 }
 
 function suppressionKey(
@@ -135,24 +158,18 @@ async function hydrateOrganizationState(
             nowMs - record.notifiedAtMs < HYDRATION_LOOKBACK_MS,
         )
         .sort((a, b) => a.notifiedAtMs - b.notifiedAtMs);
-      const hydrated = new Map<string, { burstStartMs: number; lastEventAtMs: number; streak: number }>();
+      const hydrated = new Map<string, ApplicationFailureSuppressionEntry>();
       for (const record of valid) {
         const key = suppressionKey(organizationId, record.projectId, record);
         const prev = hydrated.get(key);
-        if (!prev || record.notifiedAtMs - prev.lastEventAtMs >= STREAK_RESET_MS) {
-          hydrated.set(key, {
-            burstStartMs: record.notifiedAtMs,
-            lastEventAtMs: record.notifiedAtMs,
-            streak: 1,
-          });
-        } else {
-          // Non-sliding burst window collapses multi-channel fan-out siblings without masking real repeats.
-          if (record.notifiedAtMs - prev.burstStartMs > FANOUT_DEDUPE_MS) {
-            prev.burstStartMs = record.notifiedAtMs;
-            prev.streak = Math.min(prev.streak + 1, BACKOFF_MS.length);
-          }
-          prev.lastEventAtMs = record.notifiedAtMs;
-        }
+        const at = record.notifiedAtMs;
+        // Keep the first timestamp of a fan-out burst, even for legacy deliveries.
+        if (prev && at - prev.lastNotifiedAtMs <= FANOUT_DEDUPE_MS) continue;
+        hydrated.set(key, {
+          lastNotifiedAtMs: at,
+          lastEventAtMs: at,
+          streak: nextStreak(prev, at),
+        });
       }
       // Merge into a combined map sorted by recency so older hydrated rows never evict fresher active keys.
       const combined = new Map<string, ApplicationFailureSuppressionEntry>();
@@ -161,15 +178,7 @@ async function hydrateOrganizationState(
       }
       for (const [key, entry] of hydrated) {
         if (nowMs - entry.lastEventAtMs >= STREAK_RESET_MS) continue;
-        const current = combined.get(key);
-        if (!current) {
-          combined.set(key, { lastEventAtMs: entry.lastEventAtMs, streak: entry.streak });
-        } else {
-          combined.set(key, {
-            lastEventAtMs: Math.max(current.lastEventAtMs, entry.lastEventAtMs),
-            streak: Math.max(current.streak, entry.streak),
-          });
-        }
+        combined.set(key, mergeSuppression(combined.get(key), entry));
       }
       const retained = [...combined.entries()]
         .sort((a, b) => a[1].lastEventAtMs - b[1].lastEventAtMs)
@@ -403,7 +412,7 @@ export async function scanServerGroupApplicationFailures(opts: {
       for (const group of groups) {
         const key = suppressionKey(target.organizationId, target.projectId, group);
         const prev = state.get(key);
-        if (prev !== undefined && nowMs - prev.lastEventAtMs < quietPeriodMsForStreak(prev.streak)) {
+        if (prev !== undefined && nowMs - prev.lastNotifiedAtMs < backoffMsForStreak(prev.streak)) {
           state.delete(key);
           state.set(key, {
             ...prev,
@@ -411,11 +420,7 @@ export async function scanServerGroupApplicationFailures(opts: {
           });
           continue;
         }
-        const nextStreak =
-          prev !== undefined && nowMs - prev.lastEventAtMs < STREAK_RESET_MS
-            ? Math.min(prev.streak + 1, BACKOFF_MS.length)
-            : 1;
-        due.push({ group, key, nextStreak });
+        due.push({ group, key, nextStreak: nextStreak(prev, nowMs) });
       }
       if (due.length === 0) return;
       const primary = due[0]!;
@@ -426,6 +431,7 @@ export async function scanServerGroupApplicationFailures(opts: {
           projectId: target.projectId,
           deploymentId: target.deploymentId,
           projectName: target.projectName,
+          scannedAtMs: nowMs,
           ...primary.group,
           ...(additional.length > 0 ? { additionalFailures: additional } : {}),
         });
@@ -433,15 +439,14 @@ export async function scanServerGroupApplicationFailures(opts: {
         // Write in reverse so due[0] (highest-severity failure) lands at the MRU tail.
         for (let i = due.length - 1; i >= 0; i--) {
           const item = due[i]!;
-          const anchoredAtMs = Math.max(item.group.latestEventAtMs, nowMs);
-          const latest = state.get(item.key);
           setBoundedEntry(
             state,
             item.key,
-            {
-              lastEventAtMs: latest ? Math.max(latest.lastEventAtMs, anchoredAtMs) : anchoredAtMs,
-              streak: latest ? Math.max(latest.streak, item.nextStreak) : item.nextStreak,
-            },
+            mergeSuppression(state.get(item.key), {
+              lastNotifiedAtMs: nowMs,
+              lastEventAtMs: item.group.latestEventAtMs,
+              streak: item.nextStreak,
+            }),
             nowMs,
             maxEntries,
           );

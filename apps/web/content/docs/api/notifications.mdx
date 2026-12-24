@@ -264,6 +264,13 @@ openship notification subscription list
 A project subscription does not disable an existing workspace-wide subscription. Your app must also
 [write a structured failure line](/docs/guides/logs-monitoring#application-failure-alerts).
 
+If several failure groups are due for the same project in one scan, OpenShip sends one alert per
+subscribed channel. The primary failure keeps its usual `level`, `journey`, `code` and `count` fields.
+Errors take priority over warnings, then higher counts take priority. Webhook consumers can read the
+same four fields for each remaining group in `payload.additionalFailures`. This array is omitted for
+a single failure group. `payload.scannedAtMs` is the scan time in Unix milliseconds. See the
+[reminder schedule](/docs/guides/logs-monitoring#when-you-get-a-reminder).
+
 ## Org defaults
 
 Defaults seed the subscription grid for new members of the org. Setting a default is admin-only

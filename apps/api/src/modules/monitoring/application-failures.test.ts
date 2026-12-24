@@ -13,7 +13,7 @@ import type { RecentApplicationFailureRecord } from "@repo/platform/engine/modul
 
 const BASE_MS = Date.parse("2026-12-21T01:30:00.000Z");
 const WINDOW_MS = 5 * 60_000;
-const QUIET_MS = 15 * 60_000;
+const FIRST_REMINDER_MS = 15 * 60_000;
 const HOUR_MS = 60 * 60_000;
 const STREAK_RESET_MS = 8 * HOUR_MS;
 const isoAt = (offsetMs: number) => new Date(BASE_MS + offsetMs).toISOString();
@@ -269,6 +269,7 @@ describe("scanServerGroupApplicationFailures", () => {
     expect(getRuntimeLogs).toHaveBeenCalledTimes(1);
     expect(getRuntimeLogs).toHaveBeenCalledWith("c-on", 500);
     expect(notify).toHaveBeenCalledWith({
+      scannedAtMs: BASE_MS,
       organizationId: "org1",
       projectId: "prod-on",
       deploymentId: "dep1",
@@ -356,6 +357,7 @@ describe("scanServerGroupApplicationFailures", () => {
     expect(getRuntimeLogs).toHaveBeenCalledTimes(2);
     expect(notify).toHaveBeenCalledTimes(1);
     expect(notify).toHaveBeenCalledWith({
+      scannedAtMs: BASE_MS,
       organizationId: "org1",
       projectId: "multi",
       deploymentId: "dep1",
@@ -367,133 +369,59 @@ describe("scanServerGroupApplicationFailures", () => {
     });
   });
 
-  it("suppresses repeats without stretching on old lines, extends on new lines, and keeps suppression across deployments", async () => {
+  it("tracks log activity across deployments without moving the reminder deadline", async () => {
     const state = new Map<string, ApplicationFailureSuppressionEntry>();
     const notify = vi.fn(async () => {});
-    const oldLog = [{ timestamp: isoAt(0), level: "error" as const, message: failureLine() }];
-    const runtime = { getRuntimeLogs: vi.fn(async () => oldLog) };
+    const scan = (at: number, event: number, deploymentId = "dep1") =>
+      scanFailureAt(state, at, event, async () => [], notify, [target({ deploymentId })]);
 
-    await scanServerGroupApplicationFailures({
-      runtime,
-      targets: [target()],
-      nowMs: BASE_MS,
-      state,
-      isEnabled: async () => true,
-      notify,
-    });
-    await scanServerGroupApplicationFailures({
-      runtime,
-      targets: [target()],
-      nowMs: BASE_MS + 60_000,
-      state,
-      isEnabled: async () => true,
-      notify,
-    });
+    // A late scan queues at the scan time, even when the line is four minutes old.
+    await scan(0, -4 * 60_000);
+    await scan(60_000, -4 * 60_000);
+    expect([...state.values()]).toEqual([
+      { lastNotifiedAtMs: BASE_MS, lastEventAtMs: BASE_MS - 4 * 60_000, streak: 1 },
+    ]);
+
+    await scan(12 * 60_000, 12 * 60_000, "dep2");
     expect(notify).toHaveBeenCalledTimes(1);
-
-    // Genuinely newer event inside quiet period extends the anchor without paging.
-    const newerRuntime = {
-      getRuntimeLogs: vi.fn(async () => [
-        { timestamp: isoAt(5 * 60_000), level: "error" as const, message: failureLine() },
-      ]),
-    };
-    await scanServerGroupApplicationFailures({
-      runtime: newerRuntime,
-      targets: [target()],
-      nowMs: BASE_MS + 5 * 60_000,
-      state,
-      isEnabled: async () => true,
-      notify,
-    });
-    // Fresh event inside the 5m log window at +16m stays suppressed because the +5m event extended the anchor.
-    await scanServerGroupApplicationFailures({
-      runtime: {
-        getRuntimeLogs: async () => [
-          { timestamp: isoAt(12 * 60_000), level: "error" as const, message: failureLine() },
-        ],
-      },
-      targets: [target()],
-      nowMs: BASE_MS + 16 * 60_000,
-      state,
-      isEnabled: async () => true,
-      notify,
-    });
-    expect(notify).toHaveBeenCalledTimes(1);
-
-    // New deploymentId stays suppressed for an already active failure.
-    await scanServerGroupApplicationFailures({
-      runtime: newerRuntime,
-      targets: [target({ deploymentId: "dep2" })],
-      nowMs: BASE_MS + 5 * 60_000,
-      state,
-      isEnabled: async () => true,
-      notify,
-    });
-    expect(notify).toHaveBeenCalledTimes(1);
-
-    // After quiet period from the extended anchor elapses, a fresh error pages again.
-    const afterQuiet = [
-      { timestamp: isoAt(QUIET_MS + 12 * 60_000), level: "error" as const, message: failureLine() },
-    ];
-    await scanServerGroupApplicationFailures({
-      runtime: { getRuntimeLogs: async () => afterQuiet },
-      targets: [target()],
-      nowMs: BASE_MS + QUIET_MS + 12 * 60_000,
-      state,
-      isEnabled: async () => true,
-      notify,
-    });
+    expect([...state.values()]).toEqual([
+      { lastNotifiedAtMs: BASE_MS, lastEventAtMs: BASE_MS + 12 * 60_000, streak: 1 },
+    ]);
+    await scan(FIRST_REMINDER_MS, FIRST_REMINDER_MS, "dep2");
     expect(notify).toHaveBeenCalledTimes(2);
+    expect(notify).toHaveBeenLastCalledWith(expect.objectContaining({ deploymentId: "dep2" }));
   });
 
-  it("backs off repeating alerts 15m -> 1h -> 4h, stays capped at 4h, and resets after 8h of quiet", async () => {
+  it("resets the streak after eight hours without a match, measured from the last log", async () => {
     const state = new Map<string, ApplicationFailureSuppressionEntry>();
     const notify = vi.fn(async () => {});
-    const scanAt = (offsetMs: number) =>
-      scanServerGroupApplicationFailures({
-        runtime: {
-          getRuntimeLogs: async () => [
-            { timestamp: isoAt(offsetMs), level: "error" as const, message: failureLine() },
-          ],
-        },
-        targets: [target()],
-        nowMs: BASE_MS + offsetMs,
-        state,
-        isEnabled: async () => true,
-        notify,
-      });
+    const scan = (at: number) => scanFailureAt(state, at, at, async () => [], notify);
 
-    await scanAt(0);
-    expect(notify).toHaveBeenCalledTimes(1);
-
-    await scanAt(QUIET_MS);
+    await scan(0);
+    await scan(10 * 60_000);
+    // Eight hours since the first alert, but less than eight hours since the last match.
+    await scan(STREAK_RESET_MS);
+    await scan(STREAK_RESET_MS + FIRST_REMINDER_MS);
     expect(notify).toHaveBeenCalledTimes(2);
-
-    // Streak 2 uses a 1h quiet period.
-    await scanAt(QUIET_MS + 59 * 60_000);
-    expect(notify).toHaveBeenCalledTimes(2);
-    const streak3At = QUIET_MS + 59 * 60_000 + HOUR_MS;
-    await scanAt(streak3At);
-    expect(notify).toHaveBeenCalledTimes(3);
-
-    // Streak 3 uses a 4h quiet period and stays capped at 4h on subsequent alerts.
-    await scanAt(streak3At + 3 * HOUR_MS);
-    expect(notify).toHaveBeenCalledTimes(3);
-    const after4h = streak3At + 3 * HOUR_MS + 4 * HOUR_MS;
-    await scanAt(after4h);
+    const afterReset = 2 * STREAK_RESET_MS + FIRST_REMINDER_MS;
+    await scan(afterReset);
+    await scan(afterReset + FIRST_REMINDER_MS);
     expect(notify).toHaveBeenCalledTimes(4);
-    await scanAt(after4h + 3 * HOUR_MS);
-    expect(notify).toHaveBeenCalledTimes(4);
-    const afterSecond4h = after4h + 3 * HOUR_MS + 4 * HOUR_MS;
-    await scanAt(afterSecond4h);
-    expect(notify).toHaveBeenCalledTimes(5);
+  });
 
-    // After 8h of silence, streak resets to 1 (15m quiet period).
-    const afterReset = afterSecond4h + STREAK_RESET_MS;
-    await scanAt(afterReset);
-    expect(notify).toHaveBeenCalledTimes(6);
-    await scanAt(afterReset + QUIET_MS);
-    expect(notify).toHaveBeenCalledTimes(7);
+  it("only advances the reminder clock when a matching alert can be queued", async () => {
+    const state = new Map<string, ApplicationFailureSuppressionEntry>();
+    const notify = vi.fn(async () => true).mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    const scan = (at: number) => scanFailureAt(state, at, at, async () => [], notify);
+
+    await scan(0);
+    await scan(FIRST_REMINDER_MS);
+    expect([...state.values()][0]).toMatchObject({ lastNotifiedAtMs: BASE_MS, streak: 1 });
+    await scan(FIRST_REMINDER_MS + 60_000);
+    await scan(FIRST_REMINDER_MS + HOUR_MS);
+    expect(notify).toHaveBeenCalledTimes(3);
+    await scan(FIRST_REMINDER_MS + HOUR_MS + 60_000);
+    expect(notify).toHaveBeenCalledTimes(4);
   });
 
   it("batches due groups, skips already-suppressed groups, and leaves state clean when notify returns false", async () => {
@@ -542,6 +470,7 @@ describe("scanServerGroupApplicationFailures", () => {
     });
     expect(notify).toHaveBeenCalledTimes(2);
     expect(notify).toHaveBeenLastCalledWith({
+      scannedAtMs: BASE_MS,
       organizationId: "org1",
       projectId: "proj1",
       deploymentId: "dep1",
@@ -588,6 +517,7 @@ describe("scanServerGroupApplicationFailures", () => {
     });
     expect(notify).toHaveBeenCalledTimes(3);
     expect(notify).toHaveBeenLastCalledWith({
+      scannedAtMs: BASE_MS + 60_000,
       organizationId: "org1",
       projectId: "proj1",
       deploymentId: "dep1",
@@ -667,15 +597,15 @@ describe("scanServerGroupApplicationFailures", () => {
     expect(notify).toHaveBeenCalledTimes(1);
     expect(notify).toHaveBeenCalledWith(expect.objectContaining({ projectId: "proj2" }));
 
-    // 60 minutes later (past streak-2's 1h quiet from the extended -1s anchor, still under 4h), proj1 fires.
+    // The second notification was 30 minutes before this scan. Its 1h interval ends at +30m.
     await scanServerGroupApplicationFailures({
       runtime: {
         getRuntimeLogs: async () => [
-          { timestamp: isoAt(60 * 60_000), level: "error" as const, message: failureLine() },
+          { timestamp: isoAt(30 * 60_000), level: "error" as const, message: failureLine() },
         ],
       },
       targets: [target({ projectId: "proj1", containerIds: ["c1"] })],
-      nowMs: BASE_MS + 60 * 60_000,
+      nowMs: BASE_MS + 30 * 60_000,
       state,
       loadRecent,
       isEnabled: async () => true,
@@ -704,7 +634,7 @@ describe("scanServerGroupApplicationFailures", () => {
       orgId: string,
       sinceMs: number,
     ) => Promise<readonly RecentApplicationFailureRecord[]>,
-    notify: (failure: Omit<RecentApplicationFailureRecord, "notifiedAtMs">) => Promise<void>,
+    notify: (failure: Omit<RecentApplicationFailureRecord, "notifiedAtMs">) => Promise<boolean | void>,
     targets: readonly ApplicationFailureProjectTarget[] = [target()],
   ) =>
     scanServerGroupApplicationFailures({
@@ -745,8 +675,8 @@ describe("scanServerGroupApplicationFailures", () => {
     expect(notify).toHaveBeenCalledTimes(1);
     expect(notify).toHaveBeenCalledWith(expect.objectContaining({ projectId: "proj2" }));
 
-    // At +4h from the extended -1s anchor, proj1 fires again.
-    await scanFailureAt(state, 4 * HOUR_MS, 4 * HOUR_MS, loadRecent, notify, [
+    // The previous alert was 2h ago, so 2h more completes the 4h interval.
+    await scanFailureAt(state, 2 * HOUR_MS, 2 * HOUR_MS, loadRecent, notify, [
       target({ projectId: "proj1", containerIds: ["c1"] }),
     ]);
     expect(notify).toHaveBeenCalledTimes(2);
@@ -772,7 +702,7 @@ describe("scanServerGroupApplicationFailures", () => {
     expect(state.get("org1\0proj1\0error\0answer\0upstream_failed")?.streak).toBe(1);
   });
 
-  it("merges pre-restart history and fail-open anchor extension without double-counting streak", async () => {
+  it("merges history with activity observed during a failed lookup without postponing reminders", async () => {
     const state = new Map<string, ApplicationFailureSuppressionEntry>();
     const history: RecentApplicationFailureRecord[] = [historyRecord(BASE_MS - 30 * 60_000)];
     let fail = true;
@@ -788,7 +718,7 @@ describe("scanServerGroupApplicationFailures", () => {
     expect(loadRecent).toHaveBeenCalledTimes(1);
     expect(state.get("org1\0proj1\0error\0answer\0upstream_failed")?.streak).toBe(1);
 
-    // Second scan during DB blip suppresses and extends in-memory anchor to +60s.
+    // This scan refreshes the last matching log while history is unavailable.
     await scanFailureAt(state, 60_000, 60_000, loadRecent, notify);
     expect(notify).toHaveBeenCalledTimes(1);
 
@@ -796,9 +726,12 @@ describe("scanServerGroupApplicationFailures", () => {
     await scanFailureAt(state, 120_000, 120_000, loadRecent, notify);
     expect(loadRecent).toHaveBeenCalledTimes(3);
     expect(state.get("org1\0proj1\0error\0answer\0upstream_failed")?.streak).toBe(2);
-    expect(state.get("org1\0proj1\0error\0answer\0upstream_failed")?.lastEventAtMs).toBe(
-      BASE_MS + 120_000,
-    );
+    expect(state.get("org1\0proj1\0error\0answer\0upstream_failed")).toMatchObject({
+      lastEventAtMs: BASE_MS + 120_000,
+      lastNotifiedAtMs: BASE_MS,
+    });
+    await scanFailureAt(state, HOUR_MS, HOUR_MS, loadRecent, notify);
+    expect(notify).toHaveBeenCalledTimes(2);
   });
 
   it("bounds state via LRU eviction, prunes retired projects, and retries when notify throws", async () => {

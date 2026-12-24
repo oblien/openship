@@ -89,6 +89,17 @@ timestamp. If your logger adds fields automatically, write the serialized object
 - `code` must start with a lowercase letter and contain only lowercase letters, digits and underscores
   (48 characters maximum).
 
+### When you get a reminder
+
+OpenShip tracks each combination of project, level, journey and code across production deployments.
+If the same failure continues, the next reminder is due 15 minutes after the first alert. The next
+wait is one hour, then four hours between reminders. Each wait starts when an alert is queued.
+More log lines during that wait do not postpone the reminder.
+
+For example, if checkout keeps failing from 09:00 onward, you can expect alerts around 09:00,
+09:15, 10:15 and 14:15. The scanner only sends a reminder when it still finds matching failures
+in the five-minute log window. After eight hours without a match, the next alert starts a new sequence.
+
 ### Check that an alert arrived
 
 Use a test project with a production deployment and a channel you control. After deployment settles,
@@ -104,8 +115,8 @@ If the line is visible but there's no alert, check the following:
 - Only the latest 500 lines per scanned container are read. A burst of logs can push a failure
   out of view before the five-minute window ends. Each scan reads at most 60 containers per server group. With a
   stable scan order, containers beyond that limit can be missed repeatedly.
-- Repeated matches for the same deployment, level, journey and code are suppressed until the group
-  has been quiet for 15 minutes.
+- Check the last alert for that project and failure. A new deployment keeps the same reminder
+  schedule. Multiple failures due in one scan appear together in a single project alert.
 
 ## Request logs — the **Server** sub-tab
 

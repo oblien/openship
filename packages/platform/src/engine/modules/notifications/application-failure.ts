@@ -32,6 +32,7 @@ interface Failure extends ApplicationFailureSummary {
   projectId: string;
   projectName?: string;
   deploymentId: string;
+  scannedAtMs: number;
   additionalFailures?: ApplicationFailureSummary[];
 }
 
@@ -102,9 +103,17 @@ export async function loadRecentApplicationFailureState(
   );
   const records: RecentApplicationFailureRecord[] = [];
   for (const row of rows) {
-    const notifiedAtMs = row.createdAt instanceof Date ? row.createdAt.getTime() : NaN;
-    if (!Number.isFinite(notifiedAtMs) || !row.payload || typeof row.payload !== "object") continue;
+    const createdAtMs = row.createdAt instanceof Date ? row.createdAt.getTime() : NaN;
+    if (!Number.isFinite(createdAtMs) || !row.payload || typeof row.payload !== "object") continue;
     const payload = row.payload as Record<string, unknown>;
+    // Use the same scan clock as the live monitor. Older deliveries only have the
+    // database insert time, which can lag the scan by several seconds.
+    const { scannedAtMs } = payload;
+    const notifiedAtMs =
+      typeof scannedAtMs === "number" && Number.isSafeInteger(scannedAtMs) &&
+      scannedAtMs >= sinceMs && scannedAtMs <= createdAtMs
+        ? scannedAtMs
+        : createdAtMs;
     const projectId = typeof payload.resourceId === "string" ? payload.resourceId : null;
     if (!projectId) continue;
     const primary = parseFailureEntry(payload);
@@ -146,6 +155,7 @@ export async function notifyApplicationFailure(input: Failure): Promise<boolean>
     payload: {
       projectName: input.projectName,
       deploymentId,
+      scannedAtMs: input.scannedAtMs,
       level,
       journey,
       code,
