@@ -45,6 +45,7 @@
         "nodemailer": "^10.5.0",
         "pino": "^10.3.1",
         "stripe": "^20.4.0",
+        "tsx": "^4.21.0",
         "ws": "^8.21.3",
         "yaml": "^2.8.2",
         "zod": "^4.6.7",
@@ -55,7 +56,6 @@
         "@types/node": "^22.13.0",
         "@types/ws": "^8.18.1",
         "tsup": "^8.5.1",
-        "tsx": "^4.21.0",
         "typescript": "^5.9.3",
         "vitest": "^4.1.12",
       },
@@ -80,7 +80,7 @@
         "dockerode": "^5.0.1",
         "open": "^10.2.0",
         "ora": "^9.3.0",
-        "ssh2": "^1.17.0",
+        "ssh2": "^2.0.0",
         "ws": "^8.21.3",
       },
       "devDependencies": {
@@ -121,6 +121,7 @@
         "country-flag-icons": "^1.6.20",
         "modern-screenshot": "4.7.0",
         "next": "^16.4.6",
+        "oblien": "5.9.0",
         "qrcode.react": "4.2.0",
         "react": "~19.2.9",
         "react-chartjs-2": "^5.3.1",
@@ -275,8 +276,8 @@
         "fflate": "0.8.3",
         "ignore": "^7.0.5",
         "ioredis": "^5.10.0",
-        "oblien": "4.5.0",
-        "ssh2": "^1.17.0",
+        "oblien": "5.9.0",
+        "ssh2": "^2.0.0",
         "tar-fs": "^2.1.4",
         "undici": "^7.30.2",
         "yaml": "^2.8.2",
@@ -391,7 +392,7 @@
         "mindwire": "0.1.61",
         "open": "^10.2.0",
         "ora": "^9.3.0",
-        "ssh2": "^1.17.0",
+        "ssh2": "^2.0.0",
         "ws": "^8.21.3",
       },
       "devDependencies": {
@@ -430,7 +431,7 @@
         "nodemailer": "^10.5.0",
         "pino": "^10.3.1",
         "smol-toml": "1.9.1",
-        "ssh2": "^1.17.0",
+        "ssh2": "^2.0.0",
         "stripe": "^20.4.0",
         "tar": "^8.1.7",
         "yaml": "^2.8.2",
@@ -2915,7 +2916,7 @@
 
     "object.assign": ["object.assign@4.1.7", "", { "dependencies": { "call-bind": "^1.0.8", "call-bound": "^1.0.3", "define-properties": "^1.2.1", "es-object-atoms": "^1.0.0", "has-symbols": "^1.1.0", "object-keys": "^1.1.1" } }, "sha512-nK28WOo+QIjBkDduTINE4JkF/UJJKyf2EJxvJKfblDpyg0Q+pkOHNTL0Qwy6NP6FhE/EnzV73BxxqcJaXY9anw=="],
 
-    "oblien": ["oblien@4.5.0", "", { "dependencies": { "@modelcontextprotocol/sdk": "^1.27.1", "openapi-fetch": "0.17.0", "ws": "^8.18.3", "zod": "4.3.6" }, "bin": { "oblien": "dist/cli/index.js", "oblien-mcp": "dist/mcp/index.js" } }, "sha512-MkcrFepJ4a0umDu2BErnMa25FPw/DBjSP2+ufFrSTpQvnznE6pZOt6k2hTeG15Cvbl0HwErqnESaZHdMTPf/fQ=="],
+    "oblien": ["oblien@5.9.0", "", { "dependencies": { "@modelcontextprotocol/sdk": "^1.27.1", "@noble/hashes": "1.8.0", "fflate": "0.8.4", "openapi-fetch": "0.17.0", "ws": "^8.18.3", "zod": "4.3.6" }, "bin": { "oblien": "dist/cli/index.js", "oblien-mcp": "dist/mcp/index.js" } }, "sha512-iApHBebVGqxqbl0g8o+TB5jQEwX16Btg+w5Km4XEDlHRSNm3IXHHvJ09FrA/NB0vklh9UkNv9aAfRRby04bmmQ=="],
 
     "obliterator": ["obliterator@1.6.1", "", {}, "sha512-9WXswnqINnnhOG/5SLimUlzuU1hFJUc8zkwyD59Sd+dPOMf05PmnYG/d6Q7HZ+KmgkZJa1PxRso6QdM3sTNHig=="],
 
@@ -3373,7 +3374,7 @@
 
     "sql-escaper": ["sql-escaper@1.5.2", "", {}, "sha512-6CKD38c31SENivxOADeMNLdukOnUxUcflKtzVWzace7Riv1v7cAEym5Cx9Q7gYZ3ezIJI7ZpqecQq8cqNeSSFg=="],
 
-    "ssh2": ["ssh2@1.17.0", "", { "dependencies": { "asn1": "^0.2.6", "bcrypt-pbkdf": "^1.0.2" }, "optionalDependencies": { "cpu-features": "~0.0.10", "nan": "^2.23.0" } }, "sha512-wPldCk3asibAjQ/kziWQQt1Wh3PgDFpC0XpwclzKcdT1vql6KeYxf5LIt4nlFkUeR8WuphYMKqUA56X4rjbfgQ=="],
+    "ssh2": ["ssh2@2.0.0", "", { "dependencies": { "asn1": "^0.2.6", "bcrypt-pbkdf": "^1.0.2" }, "optionalDependencies": { "cpu-features": "~0.0.10", "nan": "^2.30.0" }, "hasInstallScript": true }, "sha512-Ha+KaFFB3eUkue711s80yOd+7dBmnQQQnkXIpoStT/Fa74IfQlhUV4HLT8Xf8wXVhjYnzGDSLSzpjlIpLlVRiQ=="],
 
     "ssri": ["ssri@9.0.1", "", { "dependencies": { "minipass": "^3.1.1" } }, "sha512-o57Wcn66jMQvfHG1FlYbWeZWW/dHZhJXjpIcTfXldXEk5nz5lStPo3mK0OJQfGR3RbZUlbISexbljkJzuEj/8Q=="],
 
@@ -4297,6 +4298,8 @@
 
     "bytesmap/jose": ["jose@6.2.8", "", {}, "sha512-Bsdjwm3Qsd/P0jR+BHDe3LytDfY7WBq2HmCCLIwuVRHMuEC9ae7/R474GIUdF1NgCyZjzVo/A9DOiOBtXq8ZoQ=="],
 
+    "bytesmap/ssh2": ["ssh2@1.17.0", "", { "dependencies": { "asn1": "^0.2.6", "bcrypt-pbkdf": "^1.0.2" }, "optionalDependencies": { "cpu-features": "~0.0.10", "nan": "^2.23.0" } }, "sha512-wPldCk3asibAjQ/kziWQQt1Wh3PgDFpC0XpwclzKcdT1vql6KeYxf5LIt4nlFkUeR8WuphYMKqUA56X4rjbfgQ=="],
+
     "bytesmap/tailwindcss": ["tailwindcss@4.3.3", "", {}, "sha512-gOhV3P7ufE62QDGg1zVaTgCR+EtPv92k2nIhVcVKcLmxT1sUBsQGhnZj175j+MqRt4zLF7ic+sCYjfhxMxj7YQ=="],
 
     "cacache/chownr": ["chownr@2.0.0", "", {}, "sha512-bIomtDF5KGpdogkLd9VspvFzk9KfpyyGlS8YFVZl7TGPBHL5snIOnxeshwVgPteQ9b4Eydl+pVbIyE1DcvCWgQ=="],
@@ -4328,6 +4331,8 @@
     "crc32-stream/readable-stream": ["readable-stream@4.8.0", "", { "dependencies": { "abort-controller": "^3.0.0", "buffer": "^6.0.3", "events": "^3.3.0", "process": "^0.11.10", "string_decoder": "^1.3.0" } }, "sha512-2jhTTU3Eilp/2DMT71gbcoqC35eQHasMJH0RHkYxwlxIv3+FR6Y5xAFZIwEGLxKkjZYEFlsiMNIdwUqjK2lLHQ=="],
 
     "defaults/clone": ["clone@1.0.4", "", {}, "sha512-JQHZ2QMW6l3aH/j6xCqQThY/9OH4D/9ls34cgkUBiEeocRTU04tHfKPBsUK1PqZCUQM7GiA0IIXJSuXHI64Kbg=="],
+
+    "docker-modem/ssh2": ["ssh2@1.17.0", "", { "dependencies": { "asn1": "^0.2.6", "bcrypt-pbkdf": "^1.0.2" }, "optionalDependencies": { "cpu-features": "~0.0.10", "nan": "^2.23.0" } }, "sha512-wPldCk3asibAjQ/kziWQQt1Wh3PgDFpC0XpwclzKcdT1vql6KeYxf5LIt4nlFkUeR8WuphYMKqUA56X4rjbfgQ=="],
 
     "electron/@electron/get": ["@electron/get@5.1.0", "", { "dependencies": { "debug": "^4.1.1", "env-paths": "^3.0.0", "graceful-fs": "^4.2.11", "progress": "^2.0.3", "semver": "^7.6.3", "sumchecker": "^3.0.1" }, "optionalDependencies": { "undici": "^7.24.4" } }, "sha512-3kSBtG8ObcTVfXanm5vVJ6UnBLEVmVsRk1M+vGqCuMBV+XLCbJYuWQful+yIy0GQDsSlK0kHEriEHn7SPk4EnA=="],
 
@@ -4454,6 +4459,10 @@
     "normalize-package-data/semver": ["semver@5.7.3", "", { "bin": { "semver": "bin/semver" } }, "sha512-kM18BPOqTi0+TB68703/GJRpAML5Me+IDQsR1J26YB3EFKKNEyHIVZuWDX7+WKQB3tHwDwgk24BfhdpWUbytvQ=="],
 
     "npm-run-path/path-key": ["path-key@2.0.1", "", {}, "sha512-fEHGKCSmUSDPv4uoj8AlD+joPlq3peND+HRYyxFz4KPw4z926S/b8rIuFs2FYJg3BwsxJf6A9/3eIdLaYC+9Dw=="],
+
+    "oblien/@noble/hashes": ["@noble/hashes@1.8.0", "", {}, "sha512-jCs9ldd7NwzpgXDIf6P3+NrHh9/sD6CQdxHyjQI+h/6rDNo88ypBxxz45UDuZHz9r3tNz7N/VInSVoVdtXEI4A=="],
+
+    "oblien/fflate": ["fflate@0.8.4", "", {}, "sha512-31zLjOeUJqsPvFbeH42HtJbWsD1yuoqmx8qkBr34rC7FbWbN8R8wdFydoXLcT2zM+LjOdXZxUQ6e7lcub5vuoQ=="],
 
     "oblien/zod": ["zod@4.3.6", "", {}, "sha512-rftlrkhHZOcjDwkGlnUtZZkvaPHCsDATp4pGpuOOMDaTdDDXF91wuVDJoWoPsKX/3YPQ5fHuF3STjcYyKr+Qhg=="],
 

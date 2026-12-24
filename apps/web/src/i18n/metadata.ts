@@ -35,7 +35,7 @@ export async function localizedMetadata(metadata: Metadata): Promise<Metadata> {
       ...result.alternates,
       canonical: localizedHref(pathname, locale),
       languages: languageAlternates(pathname),
-      ...(pathname === "/" || /^\/(features|compare|cloud-providers)(\/|$)/.test(pathname)
+      ...(pathname === "/" || /^\/(features|compare|cloud-providers|agents)(\/|$)/.test(pathname)
         ? {
             types: {
               ...result.alternates?.types,

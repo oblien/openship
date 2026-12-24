@@ -36,6 +36,7 @@ export async function GET() {
     { loc: `${SITE_URL}/blog`, changefreq: "daily", priority: 0.85 },
     { loc: `${SITE_URL}/features`, changefreq: "weekly", priority: 0.9 },
     { loc: `${SITE_URL}/cloud-providers`, changefreq: "weekly", priority: 0.9 },
+    { loc: `${SITE_URL}/agents`, changefreq: "weekly", priority: 0.9 },
     { loc: `${SITE_URL}/changelog`, changefreq: "weekly", priority: 0.85 },
     { loc: `${SITE_URL}/privacy`, changefreq: "yearly", priority: 0.3 },
     { loc: `${SITE_URL}/terms`, changefreq: "yearly", priority: 0.3 },

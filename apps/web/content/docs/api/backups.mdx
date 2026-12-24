@@ -167,7 +167,15 @@ POST /api/backup-runs/:runId/restore/prepare
   }}
 />
 
-The response is `{ data: { restoreId, confirmationToken } }`. Pass both to apply:
+The response is `{ data: { restoreId, confirmationToken } }`. Wait for `prepared` and review
+`restore.meta.integrity` in the stream snapshot before applying. The CLI shows this result
+when you run `openship backup run restore <runId> --follow`.
+
+- `sha256` means every artifact matched its recorded SHA-256 digest.
+- `size-only` means at least one artifact lacked a usable digest. Only its size was checked.
+- `deferred` means the backup policy disabled checksum verification during preparation.
+
+To proceed, pass the restore ID and confirmation token to apply:
 
 ```
 POST /api/backup-restores/:restoreId/apply
@@ -184,10 +192,15 @@ Cancel a staged or in-flight restore with `POST /api/backup-restores/:restoreId/
 
 ## Live progress (SSE)
 
-Both runs and restores expose a Server-Sent Events channel that emits a `snapshot` event with the current
-row immediately, then live `transition` / `progress` events, and a final `complete` event. Terminal
-statuses are `succeeded`, `failed`, `cancelled`, and `server_error`; the stream closes once one is reached
-(or right away if the row is already terminal).
+Both streams send an initial `snapshot` containing the current `run` or `restore`, then send updated
+snapshots as the saved state changes. Intermediate changes can be combined. Restore streams can also
+send transient `warning` events. On reconnect, read the latest snapshot for the verification result.
+
+At `prepared`, `bytesRestored` can already equal the total artifact size even though replacement
+hasn't started. Don't use it as a percentage of data written to the target.
+
+The stream sends `complete` and closes when the status reaches `succeeded`, `failed`, `cancelled`,
+or `server_error`, including when the initial snapshot is already terminal.
 
 ```
 GET /api/backup-runs/:runId/stream

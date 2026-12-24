@@ -1,36 +1,55 @@
+import type { StaticUploadArchive, StaticUploadProject, StaticUploadStatus, StaticUploadTicket } from "@repo/core";
+import type { FolderSessionResult, FolderSessionInput, FolderScanInput, SourceScan } from "@repo/contracts";
+import type { FolderFile } from "@/utils/tarGz";
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { api, getApiBaseUrl } from "./client";
 import { endpoints } from "./endpoints";
-import type { FolderScanInput, FolderSessionInput, FolderSessionResult, SourceScan } from "@repo/contracts";
-import type { ScanProjectResponse } from "./projects";
+import type { PrepareProjectResponse } from "./deploy";
 
-/**
- * Folder-upload deploy API (SaaS + self-hosted).
- *
- * The client is deliberately DUMB about where the bytes go: the server hands
- * back an opaque `upload` descriptor (url + headers + method), and we just POST
- * the archive there. It doesn't know whether that's an Oblien workspace, this
- * API, or a future object store — the destination is server-owned and can
- * change without touching this file.
- */
-
-export type UploadTarget = FolderSessionResult["upload"];
-export type FolderSession = FolderSessionResult & { success: boolean };
-export type FolderScanResponse = Omit<ScanProjectResponse, "path"> &
-  Pick<SourceScan, "artifact" | "artifactEntries" | "workspaceId" | "serverId"> & { sessionId: string };
+export type FolderScanResponse = Omit<PrepareProjectResponse, "repository"> & Pick<SourceScan, "artifact" | "artifactEntries"> & {
+  name: string;
+  sessionId: string;
+  workspaceId?: string;
+  serverId?: string;
+};
 
 export const folderApi = {
+  staticUpload: () => api.get<StaticUploadStatus>(endpoints.projects.folderStatic, { dedupe: false }),
+  async prepareStatic(files: FolderFile[]) {
+    const { zipFolder, uploadDigest } = await import("oblien/uploads");
+    const zip = await zipFolder(files.map(({ path, file }) => ({ path, data: file })));
+    return { zip, archive: { size: zip.size, sha256: await uploadDigest(zip) } };
+  },
+  openStatic: (input: {
+    name: string; serverId?: string; files: { path: string; size: number }[]; archive: StaticUploadArchive;
+  }, project?: StaticUploadProject | null) =>
+    api.post<StaticUploadTicket>(`${endpoints.projects.folderStatic}/session`, {
+      ...input, expected: project?.activeDeploymentId ?? project?.projectId ?? "new",
+    }),
+  async uploadStatic({ permit }: StaticUploadTicket, zip: Blob) {
+    const { uploadFile } = await import("oblien/uploads");
+    await uploadFile(permit, zip, { timeoutMs: 120_000 });
+  },
+  deployStatic: (sessionId: string) =>
+    api.post<StaticUploadProject>(`${endpoints.projects.folderStatic}/publish`, { sessionId }, { timeout: 120_000 }),
+
   /** Open an upload session; server returns an opaque upload target. */
   createSession: (body: FolderSessionInput) =>
-    api.post<FolderSession>(endpoints.projects.folderSession, body),
+    api.post<FolderSessionResult>(endpoints.projects.folderSession, body),
 
-  /** Use server detection unless the user explicitly selects a framework. */
+  /** Detect the project settings from the staged source. */
   scan: (sessionId: string, options: FolderScanInput = {}) =>
     api.post<FolderScanResponse>(endpoints.projects.folderScan(sessionId), options),
 
   /** Upload the archive to the session's target. Destination-agnostic. */
-  async upload(session: FolderSession, archive: Blob): Promise<void> {
+  async upload(session: FolderSessionResult, archive: Blob): Promise<void> {
     const { url, method, headers, withCredentials } = session.upload;
+    // The API relay must use the same active organization as the session.
+    // Keep external upload targets separate from OpenShip's request headers.
+    if (withCredentials && url === endpoints.projects.folderUpload(session.sessionId)) {
+      await api.post(url, archive, { headers, timeout: 15 * 60_000 });
+      return;
+    }
     // Absolute URL → use as-is; relative path → resolve against the API base.
     const target = /^https?:\/\//i.test(url)
       ? url
@@ -45,14 +64,7 @@ export const folderApi = {
     });
     if (!res.ok) {
       const detail = await res.text().catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "dashboard/lib/api/folder"); return ""; });
-      let message = detail;
-      if (res.headers.get("content-type")?.includes("application/json")) {
-        try {
-          const response = JSON.parse(detail);
-          if (typeof response.error === "string") message = response.error;
-        } catch (error) { observeCaughtError(error, "dashboard/lib/api/folder"); }
-      }
-      throw new Error(message?.slice(0, 500) || `Upload failed (${res.status})`);
+      throw new Error(`Upload failed (${res.status})${detail ? `: ${detail.slice(0, 200)}` : ""}`);
     }
   },
 };

@@ -58,6 +58,14 @@ export async function extractSourceArchive(archive: string, destination: string)
       });
       for await (const _chunk of bounded) { /* drain through the limit */ }
     });
+    if (!members.size) throw new ValidationError("Source archive is empty");
+    // Extraction applies tar's compression-ratio guard in addition to our
+    // byte limits. Surface those archive errors as validation failures too.
+    await extract({
+      file: archive, cwd: destination, strict: true, preservePaths: false,
+      preserveOwner: false, chmod: false, maxMetaEntrySize: 1024 * 1024,
+      filter(_path, entry) { entry.mode = (entry.mode ?? 0o644) & 0o777; return true; },
+    });
   } catch (error) {
     if (error instanceof ValidationError) throw error;
     if ((error as { code?: string }).code === "Z_BUF_ERROR")
@@ -65,12 +73,6 @@ export async function extractSourceArchive(archive: string, destination: string)
     if (/^(?:TAR_|Z_)/.test(String((error as { code?: string }).code))) throw new ValidationError("Invalid source archive");
     throw error;
   }
-  if (!members.size) throw new ValidationError("Source archive is empty");
-  await extract({
-    file: archive, cwd: destination, strict: true, preservePaths: false,
-    preserveOwner: false, chmod: false, maxMetaEntrySize: 1024 * 1024,
-    filter(_path, entry) { entry.mode = (entry.mode ?? 0o644) & 0o777; return true; },
-  });
 }
 
 // Read one member at a time. Never follow links or trust the advertised

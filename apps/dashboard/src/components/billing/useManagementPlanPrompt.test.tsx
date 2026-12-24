@@ -16,6 +16,7 @@ const h = vi.hoisted(() => ({
   org: "org-one",
   cloud: "cloud-one",
   get: vi.fn(),
+  startTrial: vi.fn(),
   purchase: vi.fn(),
   resumeCheckout: vi.fn(),
   cancelCheckout: vi.fn(),
@@ -102,7 +103,7 @@ it("opens checkout on Add and preserves the form with one billing read", async (
   expect(form()).not.toBeNull();
   expect(document.querySelector('a[href="/billing/manage"]')).toBeNull();
   expect(document.body.textContent).toContain("OpenShip Manage");
-  expect(document.body.textContent).not.toContain("Need dedicated hardware?");
+  expect(document.querySelector('a[href^="/billing/plans"]')).toBeNull();
   const openWindow = vi.spyOn(window, "open").mockReturnValue(null);
   h.purchase.mockImplementation(async () => {
     state.pendingCheckout = true;
@@ -119,7 +120,7 @@ it("opens checkout on Add and preserves the form with one billing read", async (
   expect(document.querySelector('a[href="https://checkout.stripe.com/inline"]')?.getAttribute("rel")).toBe("noopener noreferrer");
   await act(async () => { window.dispatchEvent(new Event("focus")); });
   expect(form()).not.toBeNull();
-  Object.assign(state, { pendingCheckout: false, active: true, serverLimit: 2 });
+  Object.assign(state, { pendingCheckout: false, active: true, serverLimit: 3 });
   await act(async () => { window.dispatchEvent(new Event("focus")); });
   expect(form()).not.toBeNull();
 });
@@ -140,12 +141,12 @@ it("selects Priority through the shared plan and submits its identity without gr
   expect(document.querySelector<HTMLInputElement>('input[type="radio"][value="basic"]')?.checked).toBe(true);
   expect(document.body.textContent).toContain("Email support");
   expect(document.body.textContent).toContain("Priority support");
-  expect(document.body.textContent).toContain("$20");
+  expect(document.body.textContent).toContain("$10");
   await act(async () => document.querySelector<HTMLInputElement>('input[type="radio"][value="priority"]')!.click());
   vi.stubGlobal("desktop", { isDesktop: true });
-  h.purchase.mockResolvedValue({ url: null, kind: "quote", monthlyCents: 2000, amountDueNow: 1500, quoteId: "priority-quote" });
+  h.purchase.mockResolvedValue({ url: null, kind: "quote", monthlyCents: 1000, amountDueNow: 500, quoteId: "priority-quote" });
   await click("Continue to checkout");
-  expect(h.purchase).toHaveBeenCalledWith({ servers: 2, plan: "priority", returnMode: "desktop", idempotencyKey: expect.any(String) });
+  expect(h.purchase).toHaveBeenCalledWith({ servers: 5, plan: "priority", returnMode: "desktop", idempotencyKey: expect.any(String) });
   expect(form()).not.toBeNull();
 });
 
@@ -191,7 +192,7 @@ it("waits for confirmed payment, then continues setup and stops polling", async 
   state.pendingCheckout = true;
   await open();
   expect(form()).not.toBeNull();
-  Object.assign(state, { pendingCheckout: false, active: true, serverLimit: 2 });
+  Object.assign(state, { pendingCheckout: false, active: true, serverLimit: 3 });
   await act(async () => vi.advanceTimersByTimeAsync(5_000));
   expect(form()).not.toBeNull();
   expect(h.proceed).toHaveBeenCalledTimes(1);
@@ -314,5 +315,24 @@ it("discards a previous workspace's late allowance response", async () => {
   await render();
   await act(async () => finish({ ...state, active: true, serverLimit: 10 }));
   expect(h.proceed).not.toHaveBeenCalled();
+  expect(dialog()).toBeNull();
+});
+
+it("resumes server setup after an explicit trial activation without opening checkout", async () => {
+  state.trial = { status: "eligible" };
+  h.startTrial.mockImplementationOnce(async () => {
+    state = {
+      ...state, active: true, serverLimit: 3,
+      trial: { status: "active", endsAt: "2027-01-23T12:00:00Z" },
+    };
+    return state;
+  });
+  await open();
+  expect(h.startTrial).not.toHaveBeenCalled();
+  expect(h.proceed).not.toHaveBeenCalled();
+  await click(baseDictionary.billing.managementPlans.startTrial);
+  expect(h.startTrial).toHaveBeenCalledOnce();
+  expect(h.purchase).not.toHaveBeenCalled();
+  expect(h.proceed).toHaveBeenCalledOnce();
   expect(dialog()).toBeNull();
 });

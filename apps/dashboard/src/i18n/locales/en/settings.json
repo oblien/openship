@@ -195,7 +195,6 @@
     "connectPrompt": "Connect your GitHub account to deploy repositories",
     "checkingConnection": "Checking connection…",
     "addAccount": "Add account",
-    "installApp": "Install GitHub App",
     "manageOnGithub": "Manage on GitHub",
     "disconnect": "Disconnect",
     "disconnectTitle": "Disconnect {label}",

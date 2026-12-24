@@ -18,6 +18,12 @@ export const referralCard = {
 } satisfies ShareCard;
 
 export const sectionCards = {
+  agents: {
+    title: "AI agents for your cloud.",
+    subtitle: "Deploy, debug and automate",
+    art: { feature: "ai-mcp" },
+    layout: "reverse",
+  },
   deployments: {
     title: "Deploy your full stack.",
     subtitle: "Managed Docker hosting on OpenShip Cloud.",

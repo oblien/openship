@@ -1,297 +1,379 @@
 "use client";
 
-import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
-import { MAX_SOURCE_BYTES } from "@repo/core";
 import { acceptsArtifactZip } from "@repo/contracts";
+import { MAX_SOURCE_BYTES, type StaticUploadStatus } from "@repo/core";
+import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { Icon as UiIcon } from "@repo/ui/icons";
 import { FeatureIllustration } from "@repo/ui/illustrations";
-
-import React, { useState, useRef } from "react";
-import { usePlatform } from "@/context/PlatformContext";
-import ServerSelector from "@/components/shared/ServerSelector";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
-import { buildFolderTarGz, collectFolderFiles, htmlSite, readDroppedSource, type FolderSelection } from "@/utils/tarGz";
+import { usePlatform } from "@/context/PlatformContext";
+import { ServerSelectorView, useServerSelection, type ServerOption } from "@/components/shared/ServerSelector";
+import { buildFolderTarGz, collectDroppedFolder, collectFolderFiles, collectHtmlFile, type FolderSelection } from "@/utils/tarGz";
 import { encodeUploadSlug } from "@/utils/repoSlug";
+import {
+  getActiveOrganizationId, getApiErrorMessage, getApiRequestScopeVersion, subscribeActiveOrganization,
+} from "@/lib/api/client";
 import { folderApi, type FolderScanResponse } from "@/lib/api/folder";
-import { frameworks, type FrameworkConfig } from "@/components/import-project/Frameworks";
 import { useI18n, interpolate } from "@/components/i18n-provider";
 import { useCloudDeployPricing } from "@/hooks/useCloudDeployPricing";
 
-type Phase = "idle" | "reading" | "packing" | "uploading" | "inspecting";
+type Phase = "idle" | "reading" | "packing" | "uploading" | "publishing";
 
-type Picked =
-  | { kind: "artifact"; file: File; name: string }
-  | (FolderSelection & { kind: "folder" | "html"; packageManager?: string });
-
-/** Detect the package manager from lockfiles present in the picked tree. */
-function detectPackageManager(paths: Set<string>): string {
-  if (paths.has("bun.lockb") || paths.has("bun.lock")) return "bun";
-  if (paths.has("pnpm-lock.yaml")) return "pnpm";
-  if (paths.has("yarn.lock")) return "yarn";
-  return "npm";
+interface Picked extends FolderSelection {
+  name: string;
+  zip?: File;
+  scan?: FolderScanResponse;
+  entry?: string;
 }
 
-/** One source session and deployment review for automatic detection, explicit
- * framework selections and prebuilt artifacts. No file is uploaded on drop. */
 export function FolderUpload() {
   const { t } = useI18n();
+  const copy = t.library.folderUpload;
+  const hosting = copy.hosting;
+  const [status, setStatus] = useState<StaticUploadStatus>();
+  const [confirm, setConfirm] = useState<"replace" | null>(null);
   const router = useRouter();
   const { selfHosted } = usePlatform();
-  const [serverId, setServerId] = useState<string>();
-  const [workspaceId, setWorkspaceId] = useState<string>();
-  const [destinationReady, setDestinationReady] = useState(selfHosted);
-  const showCloudPricing = useCloudDeployPricing(workspaceId);
-  const folderRef = useRef<HTMLInputElement>(null);
+  const organizationId = useSyncExternalStore(subscribeActiveOrganization, getActiveOrganizationId, () => null);
+  const [server, setServer] = useState<ServerOption | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
-  const [stack, setStack] = useState<FrameworkConfig | null>(null);
-  const [selectingStack, setSelectingStack] = useState(false);
-  const labels = t.library.folderUpload;
-  const [scan, setScan] = useState<FolderScanResponse>();
-  const [entry, setEntry] = useState("");
+  const singleRef = useRef<HTMLInputElement>(null);
   const [picked, setPicked] = useState<Picked | null>(null);
   const [phase, setPhase] = useState<Phase>("idle");
   const [error, setError] = useState("");
   const [dragging, setDragging] = useState(false);
   const busy = phase !== "idle";
-  const isArtifact = picked?.kind === "artifact";
+  const project = status?.project;
+  // The availability request can finish after the user picks a folder.
+  const checkSite = !selfHosted && status?.available !== false;
+  const site = status?.available ? picked?.site : undefined;
+  const issue = status?.available ? picked?.issue : undefined;
+  const canPublish = !!site;
+  // A replacement already has a Cloud Space, even on accounts with multiple destinations.
+  const boundServerId = canPublish ? project?.serverId : undefined;
+  const destination = useServerSelection({
+    value: boundServerId ?? server?.id,
+    readOnly: !!boundServerId,
+    destinationKind: canPublish ? "cloud" : undefined,
+    onSelect: setServer,
+    forDeployment: true,
+    disabled: busy,
+  }, !selfHosted && !!picked);
 
-  const select = async (read: () => FolderSelection | File | Promise<FolderSelection | File>) => {
-    if (busy) return;
-    setPhase("reading");
-    setError("");
-    try {
-      const source = await read();
-      if (source instanceof File) {
-        if (source.size > MAX_SOURCE_BYTES) throw new RangeError();
-        if (selfHosted && /\.zip$/i.test(source.name)) {
-          if (!source.size) throw new TypeError();
-          setPicked({ kind: "artifact", file: source, name: source.name.slice(0, -4) || "app" });
-        } else {
-          setPicked({ kind: "html", ...htmlSite(source) });
-        }
-        return;
-      }
-      const { entries } = source;
-      if (!entries.length) {
-        setError(labels.emptyFolder);
-        return;
-      }
-      let name = source.name;
-      const manifest = entries.find(e => e.path === "package.json")?.file;
-      if (manifest && manifest.size <= 1024 * 1024) {
-        try {
-          const pkg = JSON.parse(await manifest.text());
-          if (typeof pkg?.name === "string" && pkg.name.trim()) name = pkg.name.trim();
-        } catch (error) {
-          observeCaughtError(error, "dashboard/app/(dashboard)/library/components/FolderUpload");
-        }
-      }
-      setPicked({ kind: "folder", name, entries, packageManager: detectPackageManager(new Set(entries.map(e => e.path))) });
-    } catch (error) {
-      // File type and size are input errors. Report unexpected filesystem failures.
-      if (!(error instanceof TypeError || error instanceof RangeError)) {
-        observeCaughtError(error, "dashboard/app/(dashboard)/library/components/FolderUpload");
-      }
-      setError(error instanceof RangeError ? labels.tooLarge : labels.invalidDrop);
-    } finally {
-      setPhase("idle");
-    }
-  };
+  // Packing and uploading can span an account change. Never start the next
+  // request with a different organization or apply an old response to this view.
+  const generation = useRef(0);
+  function captureScope() {
+    const view = generation.current;
+    const version = getApiRequestScopeVersion();
+    return () => view === generation.current && version === getApiRequestScopeVersion();
+  }
 
-  const clearSelection = () => {
+  useEffect(() => {
     setPicked(null);
-    setStack(null);
-    setServerId(undefined);
-    setWorkspaceId(undefined);
-    setDestinationReady(selfHosted);
-    setSelectingStack(false);
-    setEntry("");
-    setScan(undefined);
+    setServer(null);
+    setStatus(undefined);
+    setConfirm(null);
+    setPhase("idle");
     setError("");
-  };
+    if (!selfHosted) void refreshStaticUpload(captureScope());
+    return () => { generation.current++; };
+  }, [selfHosted, organizationId, destination.resourceKey]);
 
-  const handleDeploy = async () => {
-    if (!picked || busy || (!selfHosted && !destinationReady)) return;
+  const showDestination = !selfHosted && !boundServerId && (!destination.ready ||
+    (!destination.automaticCloud && (!canPublish || destination.rows.length > 1)));
+  const showCloudPricing = useCloudDeployPricing(server?.raw.managed?.id);
+  const canUpload = !busy && (selfHosted || destination.ready);
+
+  function fileCount(count: number) {
+    return interpolate(count === 1 ? copy.filesSingular : copy.filesPlural, { count: String(count) });
+  }
+
+  function selectFolder(name: string, selection: FolderSelection) {
+    setConfirm(null);
+    setError(selection.source.length ? "" : copy.emptyFolder);
+    if (selection.source.length) setPicked({ name, ...selection });
+  }
+
+  function selectFile(file: File) {
+    if (busy) return;
+    if (file.size > MAX_SOURCE_BYTES) return setError(copy.tooLarge);
+    if (selfHosted && file.size && /\.zip$/i.test(file.name)) {
+      setError("");
+      setPicked({ name: file.name.slice(0, -4) || "app", zip: file, source: [] });
+      return;
+    }
+    const selection = collectHtmlFile(file, checkSite);
+    if (!selection.source.length) return setError(selfHosted ? copy.chooseFile : copy.chooseHtml);
+    selectFolder(file.name.replace(/\.html?$/i, "") || "site", selection);
+  }
+
+  function browse(files: FileList) {
+    const root = files[0]?.webkitRelativePath?.split("/")[0];
+    selectFolder(root || "app", collectFolderFiles(files, checkSite));
+  }
+
+  async function handleDrop(event: React.DragEvent) {
+    event.preventDefault();
+    setDragging(false);
+    if (busy) return;
+    const { items, files } = event.dataTransfer;
+    const entry = items.length === 1 ? items[0]?.webkitGetAsEntry?.() : null;
+    if (!entry || !entry.isDirectory) {
+      const root = files[0]?.webkitRelativePath?.split("/")[0];
+      if (root && Array.from(files).every((file) => file.webkitRelativePath.startsWith(`${root}/`))) browse(files);
+      else if (files.length === 1 && files[0]) selectFile(files[0]);
+      else setError(copy.singleFolder);
+      return;
+    }
+    setError("");
+    setPhase("reading");
+    const current = captureScope();
+    try {
+      const selection = await collectDroppedFolder(entry as FileSystemDirectoryEntry, checkSite);
+      if (current()) selectFolder(entry.name, selection);
+    } catch (err) {
+      observeCaughtError(err, "dashboard/app/(dashboard)/library/components/FolderUpload");
+      if (current()) setError(copy.readError);
+    } finally {
+      if (current()) setPhase("idle");
+    }
+  }
+
+  async function handleUpload(publish: boolean) {
+    const files = publish ? site : picked?.source;
+    if (!picked || !canUpload || !files) return;
+    if (publish && project && confirm !== "replace") {
+      setConfirm("replace");
+      return;
+    }
+    const current = captureScope();
     setError("");
     try {
-      const stackId = picked.kind === "html" ? "static" : picked.kind === "folder" ? stack?.id : undefined;
-      let sessionId = scan?.sessionId;
-      if (!sessionId) {
-        setPhase(isArtifact ? "uploading" : "packing");
-        const blob = isArtifact ? picked.file : await buildFolderTarGz(picked.entries);
+      const serverId = boundServerId ?? server?.id;
+      setPhase("packing");
+      if (publish) {
+        const { archive, zip } = await folderApi.prepareStatic(files);
+        if (!current()) return;
         setPhase("uploading");
-        const session = await folderApi.createSession({
-          serverId,
-          name: picked.name,
-          ...(isArtifact ? { artifact: true } : { stack: stackId, packageManager: picked.packageManager }),
-        });
-        if (isArtifact && !acceptsArtifactZip(session))
-          throw new Error(labels.uploadError);
+        const ticket = await folderApi.openStatic({
+          name: picked.name, serverId, archive, files: files.map(({ path, file }) => ({ path, size: file.size })),
+        }, project);
+        if (!current()) return;
+        await folderApi.uploadStatic(ticket, zip);
+        if (!current()) return;
+        setPhase("publishing");
+        const deployed = await folderApi.deployStatic(ticket.sessionId);
+        if (!current()) return;
+        setStatus({ available: true, project: deployed });
+        setPicked(null);
+        setConfirm(null);
+        setPhase("idle");
+        return;
+      }
+      let sessionId = picked.scan?.sessionId;
+      if (!sessionId) {
+        const blob = picked.zip ?? await buildFolderTarGz(files);
+        if (!current()) return;
+        setPhase("uploading");
+        const session = await folderApi.createSession({ serverId, name: picked.name, ...(picked.zip && { artifact: true }) });
+        if (!current()) return;
+        if (picked.zip && !acceptsArtifactZip(session)) throw new Error(copy.uploadError);
         await folderApi.upload(session, blob);
+        if (!current()) return;
         sessionId = session.sessionId;
       }
-      if (isArtifact && !scan?.artifact) {
-        setPhase("inspecting");
-        const result = await folderApi.scan(sessionId, entry ? { entry } : {});
-        if (!result.artifact && !result.artifactEntries?.length) throw new Error(labels.uploadError);
-        setScan(result);
-        setPhase("idle");
-        if (!entry || !result.artifact) return;
+      if (picked.zip && !picked.scan?.artifact) {
+        setPhase("reading");
+        const scan = await folderApi.scan(sessionId, picked.entry ? { entry: picked.entry } : {});
+        if (!current()) return;
+        if (!scan.artifact && !scan.artifactEntries?.length) throw new Error(copy.uploadError);
+        setPicked({ ...picked, scan });
+        if (!picked.entry || !scan.artifact) {
+          setPhase("idle");
+          return;
+        }
       }
-      const params = stackId ? "?" + new URLSearchParams({ stack: stackId, name: picked.name }) : "";
-      router.push(`/deploy/${encodeUploadSlug(sessionId)}${params}`);
-    } catch (err: unknown) {
-      observeCaughtError(err, "dashboard/app/(dashboard)/library/components/FolderUpload");
-      setPhase("idle");
-      if (!showCloudPricing(err)) {
-        setError(err instanceof Error ? err.message : t.library.folderUpload.uploadError);
+      router.push(`/deploy/${encodeUploadSlug(sessionId)}`);
+    } catch (err) {
+      if (!current()) return;
+      if (publish || !showCloudPricing(err)) setError(getApiErrorMessage(err, copy.uploadError));
+      if (publish) {
+        setConfirm(null);
+        await refreshStaticUpload(current);
       }
+      if (current()) setPhase("idle");
     }
-  };
+  }
 
-  const pickerClass = "inline-flex h-9 items-center gap-2 rounded-xl bg-muted px-4 text-sm font-medium text-foreground hover:bg-muted/70 disabled:opacity-50";
-  const count = picked && !isArtifact ? picked.entries.length : 0;
+  async function refreshStaticUpload(current: () => boolean) {
+    try {
+      const result = await folderApi.staticUpload();
+      if (current()) setStatus(result);
+    } catch (err) {
+      observeCaughtError(err, "dashboard/folder/static");
+    }
+  }
+
+  const primary = "flex shrink-0 items-center justify-center gap-2 rounded-lg bg-primary px-4 py-2.5 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-50";
+  const secondary = "rounded-lg px-3 py-2 text-sm font-medium text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50";
 
   return (
-    <div className="space-y-4 rounded-2xl bg-card p-5">
-      {!picked ? (
-        <div
-          onDragOver={e => { e.preventDefault(); setDragging(true); }}
-          onDragLeave={e => { if (!(e.relatedTarget instanceof Node && e.currentTarget.contains(e.relatedTarget))) setDragging(false); }}
-          onDrop={e => {
-            e.preventDefault();
-            setDragging(false);
-            const transfer = e.dataTransfer;
-            void select(() => readDroppedSource(transfer));
-          }}
-          className={dragging ? "rounded-2xl bg-muted py-10 text-center ring-2 ring-foreground/25" : "rounded-2xl bg-background/60 py-10 text-center"}
-        >
-          <input
-            type="file" ref={folderRef} className="hidden"
-            {...{ webkitdirectory: "", directory: "", multiple: true }}
-            onChange={e => {
-              const files = e.currentTarget.files;
-              if (files?.length) void select(() => collectFolderFiles(files));
-              e.currentTarget.value = "";
-            }}
-          />
-          <input
-            type="file" ref={fileRef} className="hidden"
-            accept={selfHosted ? ".html,.htm,.zip" : ".html,.htm"}
-            onChange={e => {
-              const file = e.currentTarget.files?.[0];
-              if (file) void select(() => file);
-              e.currentTarget.value = "";
-            }}
-          />
-          <FeatureIllustration name="local-folder-deploys" className="illustration-color mx-auto mb-4 h-auto w-20" />
-          <h2 className="px-4 text-lg font-medium text-foreground">{labels.dropTitle}</h2>
-          <p className="mx-auto mt-1 max-w-md px-4 text-sm text-muted-foreground">
-            {labels.dropSubtitle}
-          </p>
-          <div className="mt-5 flex flex-wrap items-center justify-center gap-2 px-3">
-            <button type="button" className={pickerClass} disabled={busy} onClick={() => folderRef.current?.click()}>
-              <UiIcon name="folder-open" className="size-4" />{labels.chooseFolder}
-            </button>
-            <button type="button" className={pickerClass} disabled={busy} onClick={() => fileRef.current?.click()}>
-              <UiIcon name="upload" className="size-4" />{selfHosted ? labels.chooseFile : labels.chooseHtml}
-            </button>
+    <div className="space-y-4">
+      {project && (
+        <div className="flex flex-wrap items-center gap-3 rounded-2xl bg-card p-4" aria-live="polite">
+          <UiIcon name="globe" className="size-5 text-muted-foreground" />
+          <div className="min-w-0 flex-1 space-y-1">
+            <p className="text-xs text-muted-foreground">{project.activeDeploymentId ? hosting.live : hosting.pending}</p>
+            {project.activeDeploymentId ? (
+              <a href={`https://${project.hostname}`} target="_blank" rel="noopener noreferrer" className="inline-flex max-w-full items-center gap-2 text-sm font-medium text-foreground hover:underline">
+                <span className="break-all" dir="ltr">{project.hostname}</span><UiIcon name="external-link" className="size-3.5 shrink-0" />
+              </a>
+            ) : <p className="break-all text-sm text-foreground" dir="ltr">{project.hostname}</p>}
           </div>
-          {busy && <UiIcon name="spinner" className="mx-auto mt-3 size-4 animate-spin" />}
+          <button type="button" className={secondary} disabled={busy} onClick={() => router.push(`/projects/${project.projectId}`)}>
+            {hosting.openProject}
+          </button>
         </div>
-      ) : (
+      )}
+      {!picked ? (
         <>
-          <div className="flex items-center gap-3 rounded-xl bg-muted/40 p-3">
-            <UiIcon name={isArtifact ? "archive" : "project"} className="size-5 shrink-0 text-muted-foreground" />
-            <div className="min-w-0 flex-1">
-              <p className="truncate text-sm font-medium text-foreground"><bdi>{picked.name}</bdi></p>
-              <p className="break-words text-xs text-muted-foreground">
-                {isArtifact
-                  ? <bdi>{scan?.artifact ? [scan.artifact.entry, scan.artifact.runtime, scan.artifact.architecture].filter(Boolean).join(" · ") : picked.file.name}</bdi>
-                  : picked.kind === "html" ? <bdi>{picked.entries[0]!.file.name} → index.html</bdi>
-                  : interpolate(count === 1 ? labels.filesSingular : labels.filesPlural, { count: String(count) })}
-              </p>
-            </div>
-            {!busy && (
-              <button type="button" onClick={clearSelection} className="rounded-lg p-2 text-muted-foreground hover:bg-muted hover:text-foreground" aria-label={labels.clearSelection}>
-                <UiIcon name="close" className="size-4" />
-              </button>
-            )}
-          </div>
-          {picked.kind === "folder" && <p className="text-xs text-muted-foreground">{labels.uploadSubtitle}</p>}
-          {isArtifact && !scan && <p className="text-xs text-muted-foreground">{labels.publishHint} {labels.publishExample}</p>}
-          {!selfHosted && (
-            <ServerSelector
-              label={t.billing.workspaces.destination}
-              value={serverId}
-              onSelect={server => {
-                setServerId(server?.id);
-                setWorkspaceId(server?.raw.managed?.id);
-              }}
-              onReadyChange={setDestinationReady}
-              forDeployment
-              disabled={busy}
-            />
+          <input
+            ref={fileRef}
+            type="file"
+            hidden
+            {...{ webkitdirectory: "" }}
+            multiple
+            onChange={(event) => {
+              const input = event.currentTarget;
+              if (input.files?.length) browse(input.files);
+              input.value = "";
+            }}
+          />
+          <button
+            type="button"
+            disabled={busy}
+            aria-busy={busy}
+            onDragOver={(event) => { event.preventDefault(); setDragging(true); }}
+            onDragLeave={() => setDragging(false)}
+            onDrop={handleDrop}
+            onClick={() => fileRef.current?.click()}
+            className={`flex w-full flex-col items-center rounded-2xl border border-dashed px-6 py-12 text-center transition-colors sm:py-16 ${
+              dragging ? "border-primary bg-primary/5" : "border-border bg-card hover:bg-muted/60"
+            }`}
+          >
+            <FeatureIllustration name="local-folder-deploys" className="illustration-color pointer-events-none mb-4 h-auto w-20" />
+            <span className="pointer-events-none text-[15px] font-medium text-foreground">
+              {phase === "reading" ? copy.reading : copy.dropTitle}
+            </span>
+            <span className="pointer-events-none mt-1 text-sm text-muted-foreground">{copy.dropSubtitle}</span>
+          </button>
+          <input
+            hidden type="file" ref={singleRef} accept={selfHosted ? ".html,.htm,.zip" : ".html,.htm"}
+            onChange={({ currentTarget }) => {
+              const file = currentTarget.files?.[0];
+              if (file) selectFile(file);
+              currentTarget.value = "";
+            }}
+          />
+          <button type="button" className={secondary} disabled={busy} onClick={() => singleRef.current?.click()}>
+            {selfHosted ? copy.chooseFile : copy.chooseHtml}
+          </button>
+          {status?.available && !project && (
+            <p className="flex items-center justify-center gap-2 px-2 text-xs leading-relaxed text-muted-foreground">
+              <UiIcon name="globe" className="size-4 shrink-0" />{hosting.hint}
+            </p>
           )}
         </>
-      )}
-
-      {picked?.kind === "folder" && (
-        <div>
-          <button
-            type="button" onClick={() => setSelectingStack(!selectingStack)}
-            className="flex w-full items-center justify-between gap-3 py-1 text-sm"
-            aria-expanded={selectingStack} disabled={busy}
-          >
-            <span className="text-muted-foreground">{labels.stackTitle}</span>
-            <span className="flex items-center gap-2">
-              {stack?.name ?? labels.automatic}
-              <UiIcon name="chevron-down" className={selectingStack ? "size-4 rotate-180" : "size-4"} />
-            </span>
-          </button>
-          {selectingStack && (
-            <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-4">
-              {[null, ...frameworks].map(fw => (
-                <button
-                  type="button" key={fw?.id ?? "auto"} disabled={busy} aria-pressed={stack === fw}
-                  onClick={() => { setStack(fw); setSelectingStack(false); }}
-                  className="flex items-center gap-2 rounded-xl bg-muted/40 px-3 py-3 text-left text-sm hover:bg-muted aria-pressed:bg-foreground aria-pressed:text-background"
-                >
-                  {fw && <span className="size-5 shrink-0">{fw.icon("currentColor")}</span>}
-                  <span className="truncate">{fw?.name ?? labels.automatic}</span>
-                </button>
-              ))}
+      ) : (
+        <div className="space-y-5 rounded-2xl bg-card p-5">
+          <div className="flex items-start gap-3">
+            <FeatureIllustration name="local-folder-deploys" className="illustration-color h-auto w-12 shrink-0" />
+            <div className="min-w-0 flex-1 pt-1">
+              <p className="truncate text-sm font-medium text-foreground">{picked.name}</p>
+              {picked.zip ? (
+                <p dir="auto" className="break-all text-xs text-muted-foreground">
+                  {picked.scan?.artifact
+                    ? [picked.scan.artifact.entry, picked.scan.artifact.runtime, picked.scan.artifact.architecture].filter(Boolean).join(" · ")
+                    : picked.zip.name}
+                </p>
+              ) : site ? (
+                <details className="text-xs text-muted-foreground">
+                  <summary className="w-fit cursor-pointer hover:text-foreground">{fileCount(site.length)}</summary>
+                  <ul dir="ltr" className="mt-2 max-h-36 space-y-1 overflow-y-auto break-all rounded-lg bg-muted p-3 font-mono">
+                    {site.map(({ path }) => <li key={path}>{path}</li>)}
+                  </ul>
+                </details>
+              ) : (
+                <p className="text-xs text-muted-foreground">{fileCount(picked.source.length)}</p>
+              )}
             </div>
-          )}
-        </div>
-      )}
-
-      {picked && (
-        <>
-          {scan?.artifactEntries && (
-            <fieldset disabled={busy}>
-              <legend className="mb-2 text-sm font-medium">{labels.publishEntry}</legend>
-              {scan.artifactEntries.map(path => (
-                <label key={path} className="flex cursor-pointer items-center gap-3 rounded-xl p-3 text-sm hover:bg-muted/50">
-                  <input type="radio" name="entry" value={path} checked={entry === path}
-                    onChange={() => setEntry(path)} className="accent-foreground" />
-                  <bdi className="break-all">{path}</bdi>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => { setPicked(null); setError(""); setConfirm(null); }}
+              className="rounded-lg p-2 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-50"
+              aria-label={copy.clearSelection}
+            >
+              <UiIcon name="close" className="size-4" />
+            </button>
+          </div>
+          {picked.scan?.artifactEntries && (
+            <fieldset disabled={busy} className="space-y-2 text-sm">
+              <legend className="font-medium">{copy.publishEntry}</legend>
+              {picked.scan.artifactEntries.map(path => (
+                <label key={path} className="flex items-center gap-2 break-all">
+                  <input type="radio" name="entry" checked={picked.entry === path}
+                    onChange={() => setPicked({ ...picked, entry: path })} />
+                  <bdi>{path}</bdi>
                 </label>
               ))}
             </fieldset>
           )}
-          <button
-            type="button" onClick={handleDeploy}
-            disabled={busy || (!!scan?.artifactEntries && !entry) || (!selfHosted && !destinationReady)}
-            className="flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-primary px-4 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-50"
-          >
-            {phase === "packing" ? labels.packing : phase === "uploading" ? labels.uploading
-              : isArtifact && !scan ? labels.inspectZip : labels.continue}
-            {busy ? <UiIcon name="spinner" className="size-4 animate-spin" /> : <UiIcon name="arrow-right" className="size-4 rtl:rotate-180" />}
-          </button>
-        </>
+          {showDestination && (
+            <ServerSelectorView selection={destination} label={t.billing.workspaces.destination} />
+          )}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="min-w-0 basis-full text-xs leading-relaxed text-muted-foreground sm:min-w-48 sm:flex-1">
+              {picked.zip ? `${copy.publishHint} ${copy.publishExample}` : canPublish
+                ? confirm === "replace" ? hosting.confirmReplace : hosting.public
+                : issue && issue.kind !== "missingIndex" ? hosting[issue.kind] : copy.uploadSubtitle}
+              {issue?.kind === "unsupported" && (
+                <code dir="ltr" className="mt-1 block break-all text-foreground">{issue.path}</code>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {confirm === "replace" ? (
+                <button type="button" disabled={busy} className={secondary} onClick={() => setConfirm(null)}>{t.actions.cancel}</button>
+              ) : (
+                <button type="button" onClick={() => handleUpload(false)} disabled={!canUpload || (!!picked.scan?.artifactEntries && !picked.entry)} className={canPublish ? secondary : primary}>
+                  {picked.zip && !picked.scan ? copy.inspectZip : canPublish ? hosting.advanced : copy.continue}
+                  {site && site.length !== picked.source.length && ` · ${fileCount(picked.source.length)}`}
+                </button>
+              )}
+              {canPublish && (
+                <button type="button" onClick={() => handleUpload(true)} disabled={!canUpload} className={primary}>
+                  {project ? hosting.replace : hosting.publish}
+                  <UiIcon name="arrow-right" className="size-4 rtl:rotate-180" />
+                </button>
+              )}
+            </div>
+          </div>
+          {busy && (
+            <div role="status" className="flex items-center gap-2 text-xs text-muted-foreground">
+              <UiIcon name="spinner" className="size-4 animate-spin" />
+              {phase === "packing" ? copy.packing : phase === "uploading" ? copy.uploading : hosting.publishing}
+            </div>
+          )}
+        </div>
       )}
-      {error && <p role="alert" className="rounded-xl bg-danger-bg p-3 text-sm text-danger">{error}</p>}
+      {error && (
+        <div role="alert" className="flex items-center gap-2 rounded-lg bg-danger-bg px-3 py-2 text-xs text-danger">
+          <UiIcon name="alert-circle" className="size-4 shrink-0" />
+          {error}
+        </div>
+      )}
     </div>
   );
 }

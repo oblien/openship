@@ -1,0 +1,30 @@
+---
+title: "Başarısız bir dağıtımdan taslak pull request’e"
+description: "Bir OpenShip ajanını derleme hatasını araştıracak, kanıtları gösterecek ve GitHub’da incelemeniz için değişiklik önerecek şekilde yapılandırın."
+date: "2026-12-18"
+category: "Guide"
+imageAlt: "Ödeme sayfasındaki Cart içe aktarma yolunu düzelten taslak pull request"
+author: "OpenShip Team"
+---
+
+Mağazanın derlemesi `Cannot find module './Cart'` hatasıyla duruyor. Önceki sürüm hâlâ müşterilere hizmet veriyor. Bu sürümü yeniden başlatmak hizmeti kesintiye uğratabilir ve sonraki derlemede aynı hata tekrarlanır.
+
+## Derleme günlüğüyle başlayın
+
+**AI Agents → Automations** altında test uygulaması için **Deployment failed** tetikleyicisi oluşturun. [Salt okunur bir ajan](/blog/mcp-agent-permissions) seçin, ilgili kaynak dosyalarını okumasına izin verin ve **Investigate & notify** seçeneğini seçin. Net bir görev verin.
+
+> Başarısız derlemedeki ilk hatayı bul. İlgili günlük satırını alıntıla, commit’i belirle ve içe aktarma yolunu o commit’teki dosyalarla karşılaştır. Nedeni doğrulayamıyorsan neyin eksik olduğunu belirt.
+
+Sonraki hata için akışı etkinleştirin. Örnekte `src/checkout.tsx` hâlâ `./Cart` yolunu kullanıyor, ancak dosya `src/ui/Cart.tsx` konumuna taşınmış. Tek satırlık bir değişiklik yeterli.
+
+## Önerilen değişikliği gözden geçirin
+
+Sonraki hatalar için **Ask before fixing** seçeneğini seçin ve **Open a pull request** işlemine izin verin. Uygulamanın GitHub deposunu bağlayın ve yalnızca ajanın değiştirebileceği yollara yazma yetkisi verin. Yetkileri değiştirdikten sonra akışı inceleyip tekrar etkinleştirin.
+
+Sohbette veya **Run history** bölümünde temel commit’i ve farkları inceleyin. Burada yalnızca içe aktarma yolu `./ui/Cart` olmalı. Temel commit değiştiyse yeni commit’i inceleyin.
+
+## Düzeltmeyi test ortamında deneyin
+
+Onayınızla bir dal ve taslak PR oluşturulur. Birleştirmeden önce derlemeyi çalıştırın, ödemeyi test edin ve değişiklikleri inceleyin. [Test ortamına dağıtımdan](/blog/deploy-with-ai-agent) sonra yeni commit’in çalıştığını doğrulayın.
+
+Çalışırken yanıt vermeyi kesen bir uygulama için [ayrı bir hizmet sağlığı otomasyonu](/docs/dashboard/assistant#automations) kullanın.

@@ -204,6 +204,8 @@ it("reserves each Worker update once, rejects changed targets and reconciles a l
   let active = "current";
   let split = false;
   let fail = false;
+  let history: "available" | "offline" | "empty" = "available";
+  let domainsOffline = false;
   const writes: unknown[] = [];
   let release!: () => void;
   const gate = new Promise<void>((resolve) => {
@@ -221,16 +223,19 @@ it("reserves each Worker update once, rejects changed targets and reconciles a l
     }
     switch (path) {
       case "scripts":
-        return ok([{ id: "shop", tag: "worker-id" }]);
+        return ok([{ id: "shop", tag: "worker-id", etag: "script-etag" }]);
       case "scripts/shop/settings":
         return ok({ bindings: [] });
       case "scripts/shop/subdomain":
         return ok({ enabled: false });
       case "domains":
+        if (domainsOffline) throw Error("Domains unavailable");
         return ok([]);
       case "scripts/shop/versions":
         return ok({ items: [{ id: "other" }, { id: active }] });
       case "scripts/shop/deployments":
+        if (history === "offline") throw Error("History unavailable");
+        if (history === "empty") return ok({ deployments: [] });
         return ok({
           deployments: [
             {
@@ -303,7 +308,25 @@ it("reserves each Worker update once, rejects changed targets and reconciles a l
   expect(lost.status).toBe(502);
   expect(JSON.stringify(lost)).not.toContain("unsafe-fixture");
   expect((await post(auth, "change", retry)).status).toBe(409);
-  expect((await post(auth, "refresh", link)).status).toBe(200);
+
+  const pending = (await repos.project.findById(projectId))!.providerImport!.change;
+  expect(pending).toMatchObject({ status: "unknown", target: "shop", value: "other" });
+  for (history of ["offline", "empty"] as const) {
+    const partial = await post(auth, "refresh", link);
+    expect(partial.status).toBe(200);
+    expect(partial.data).toMatchObject({ revision: "script-etag", releases: [], change: pending });
+    expect((await repos.project.findById(projectId))!.providerImport!.change).toEqual(pending);
+    expect((await post(auth, "controls", link)).status).toBe(409);
+  }
+
+  // A domain lookup failure does not prevent verifying the live deployment.
+  history = "available";
+  domainsOffline = true;
+  const refreshed = await post(auth, "refresh", link);
+  expect(refreshed.status).toBe(200);
+  expect(refreshed.data.warnings).toContain("Custom domains could not be read.");
+  expect(refreshed.data.change).toBeUndefined();
+  expect((await post(auth, "controls", link)).status).toBe(200);
   expect((await post(auth, "change", retry)).status).toBe(409);
   expect(writes).toHaveLength(2);
   expect((await post(auth, "unlink", link)).status).toBe(200);

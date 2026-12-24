@@ -421,6 +421,9 @@ export function GitHubConnection({ embedded = false, onManageClone }: {
                   ))}
                 </div>
               )}
+              {installUrl && !hasInstallations && (
+                <p className="text-sm text-muted-foreground">{t.library.repositoryList.installDesc}</p>
+              )}
               <div className="flex flex-wrap items-center gap-2">
                 {installUrl && hasInstallations && (
                   <a
@@ -448,7 +451,7 @@ export function GitHubConnection({ embedded = false, onManageClone }: {
                     ) : (
                       <UiIcon name="download" className="size-3.5" />
                     )}
-                    {t.settings.github.installApp}
+                    {t.library.repositoryList.installButton}
                   </button>
                 )}
                 <a

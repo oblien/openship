@@ -1,0 +1,32 @@
+---
+title: "Eine Next.js-App mit einem KI-Agenten aus Git deployen"
+description: "Lass Claude Code, Codex oder Cursor ein Staging-Projekt in OpenShip einrichten, eine Umgebungsvariable setzen und das Deployment prüfen."
+date: "2026-12-18"
+category: "Guide"
+imageAlt: "OpenShip zeigt Build- und Startbefehl, Port und Log-Level einer Next.js-App auf Staging"
+author: "OpenShip Team"
+---
+
+Eine Änderung auf `main` ist bereit für das Review. Dein Team braucht eine URL zum Testen. Da die Produktion dasselbe Repository nutzt, gib dem Agenten ein eigenes Staging-Projekt und nenne den Server ausdrücklich.
+
+## Prüfe den Plan vor dem ersten Deployment
+
+Verbinde GitHub mit OpenShip und [deinen Editor über MCP](/agents#mcp). Erlaube den Zugriff auf Repository und Staging-Server. Der Agent braucht Schreibrechte für Projekte zum Anlegen und Konfigurieren sowie für Deployments zum Veröffentlichen.
+
+> Prüfe `acme/storefront` auf `main`. Suche `storefront-staging` auf dem Server Staging. Zeige mir Framework, Build- und Startbefehl sowie Port. Nimm noch keine Änderungen vor.
+
+Hier erwarten wir Next.js, `npm run build`, `npm start` und Port `3000`. Prüfe bei einem Monorepo, ob die Befehle im Paket des Shops laufen.
+
+## Setze eine Variable und starte das Deployment
+
+Dieser Shop liest `LOG_LEVEL` und stellt `/health` bereit. Verwende die Variable und den Pfad deiner App.
+
+> Nutze `storefront-staging` oder lege das Projekt auf Staging an, falls es fehlt. Übernimm die geprüften Einstellungen. Setze nur `LOG_LEVEL=info`. Deploye `main` und gib mir die Deployment-ID, die URL und das Ergebnis des Healthchecks. Lass die Produktion unverändert.
+
+OpenShip kann [einzelne Variablen aktualisieren](/docs/api/projects#environment-variables). Gib geheime Werte direkt im Dashboard ein. Lass maskierte Werte unverändert.
+
+## Prüfe die laufende Version
+
+Öffne die URL und prüfe den veröffentlichten Commit. Auch die alte Version kann auf `/health` mit `200` antworten. Frage bei `action_required` vor einem neuen Versuch nach der ausstehenden Entscheidung.
+
+Schlägt der Build fehl, [lass den Agenten eine Lösung vorschlagen](/blog/ai-agent-deployment-failures).

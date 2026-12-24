@@ -1,7 +1,7 @@
 import { ProjectHostingPaths, type ProjectEdgePagesStatus, type RemoveProjectInput } from "@repo/contracts";
 import type { ProjectEdgePages } from "@repo/core";
 import { api } from "./client";
-import type { PrepareProjectResponse } from "./deploy";
+import type { PrepareComposeService, PrepareProjectResponse } from "./deploy";
 import type { BranchPageResponse } from "./github";
 import type {
   RoutingConfig,
@@ -168,10 +168,33 @@ export interface BindObjectStorageBody {
   secretAccessKey?: string;
 }
 
-export interface ScanProjectResponse extends Omit<PrepareProjectResponse, "repository"> {
+export interface ScanProjectResponse {
   success: boolean;
   name: string;
   path: string;
+  stack: PrepareProjectResponse["stack"];
+  projectType: PrepareProjectResponse["projectType"];
+  category: PrepareProjectResponse["category"];
+  packageManager: PrepareProjectResponse["packageManager"];
+  installCommand: PrepareProjectResponse["installCommand"];
+  buildCommand: PrepareProjectResponse["buildCommand"];
+  startCommand: PrepareProjectResponse["startCommand"];
+  releaseCommands?: PrepareProjectResponse["releaseCommands"];
+  roles?: PrepareProjectResponse["roles"];
+  rolePresets?: PrepareProjectResponse["rolePresets"];
+  buildImage: PrepareProjectResponse["buildImage"];
+  runtimeVersion?: string | null;
+  runtimeImage?: string | null;
+  outputDirectory: PrepareProjectResponse["outputDirectory"];
+  rootDirectory: PrepareProjectResponse["rootDirectory"];
+  productionPaths: PrepareProjectResponse["productionPaths"];
+  port: PrepareProjectResponse["port"];
+  services?: PrepareComposeService[];
+  rootEnv?: PrepareProjectResponse["rootEnv"];
+  openshipEnvKeys?: PrepareProjectResponse["openshipEnvKeys"];
+  configDiagnostics?: PrepareProjectResponse["configDiagnostics"];
+  unsupportedCompose?: PrepareProjectResponse["unsupportedCompose"];
+  workerPlan?: PrepareProjectResponse["workerPlan"];
 }
 
 /** A route_rule row as returned by the API. */
@@ -264,7 +287,6 @@ export const projectsApi = {
 
   /** Create or update a project (mandatory before build access) */
   ensure: (body: {
-    uploadSessionId?: string;
     expectDraft?: boolean;
     expectedWorkerDraft?: import("@repo/core").CloudflareReleaseDestination;
     awsRelease?: import("@repo/core").AwsReleaseDestination;

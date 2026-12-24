@@ -1,25 +1,22 @@
 ---
-title: Deploy a local folder, HTML file or application ZIP
-description: Deploy a folder or an HTML file to OpenShip Cloud or your own server. Upload a published ASP.NET Core ZIP to self-hosted Linux Docker.
+title: Deploy a local folder
+description: Put an app online straight from a folder on your computer — no GitHub required. The desktop picker, the browser upload, and the one-command CLI way.
 ---
 
 import { Step, Steps } from 'fumadocs-ui/components/steps';
 
-Deploy source files from your machine without a Git remote. Use Desktop to select a folder, upload
-through the browser, or submit it with the CLI. OpenShip builds the uploaded source on the selected build path.
+Publish a static site from your browser or deploy an app from source without a Git remote.
+You can also use Desktop or the CLI to deploy a local project.
 
 <Callout title="What you need first">
 - Openship up and running (you can see the dashboard). If not, start with [Installation](/docs/getting-started/installation).
-- A project folder, a standalone HTML page, or a supported application ZIP.
-- A deployment destination with the runtime components and capacity your app requires.
+- A folder on disk with your app in it — a website, an API, anything.
+- For apps that need a build or a running server, a destination with enough capacity.
 </Callout>
 
 ## What actually gets uploaded
 
-For folders, the browser skips dependencies, Git metadata, and build directories such as `dist` and `.next`.
-It also skips `.env`, `.env.*`, `.ssh`, `.npmrc` and `.netrc`. Set runtime secrets in the deployment settings.
-Review other files for credentials before uploading, especially when the whole directory will be served publicly.
-ZIP uploads keep the entire archive.
+For project source, the browser skips dependencies, Git metadata, and build output such as `dist` and `.next`.
 The CLI skips `node_modules`, `.git`, and `.DS_Store`, while retaining build output so you can also
 deploy an already-built site. Dependencies can be installed again during the build.
 
@@ -27,9 +24,10 @@ The **desktop app** is the exception: it reads your folder straight from disk an
 
 ## In the dashboard
 
+For a single page, drop one HTML file or pick it with **Choose HTML** (on self-hosted installations, **HTML or ZIP**). OpenShip stages it as `index.html`. To include stylesheets, scripts or images, choose the entire site folder.
+
 Open the **Library** page (the **New project** button lands you here too) and choose the **Folder** tab.
-Folder uploads are available on Openship Cloud and self-hosted instances without connecting Git.
-On Cloud, choose a plan or connected server before continuing. The upload stays bound to that destination.
+Folder uploads are available on OpenShip Cloud and self-hosted instances without connecting Git.
 
 What you see next depends on how you're using Openship. The **desktop app** can read a folder directly off
 your computer. A **web browser** (talking to a self-hosted or cloud instance) can't peek at your filesystem,
@@ -86,51 +84,47 @@ online. 🎉
 
 <Tab value="Web browser">
 
+### Publish a free static site
+
+If **Publish for free** is available in **Library → Folder**, select your built output
+with `index.html` at its root. Review the files before publishing. To update an existing
+site at the same address, confirm **Replace site**.
+
+See [Host a static site for free](/docs/guides/free-static-hosting) for availability,
+permissions, Vite and Next.js exports, supported files and upload limits.
+
+### Upload a source project
+
 <Steps>
 
 <Step>
 
-### Drop a project folder or HTML file
+### Choose your project folder
 
-Drop one folder onto the panel or use **Choose folder**. For a site with images, scripts or stylesheets,
-choose the folder containing `index.html` and its assets. OpenShip preserves their relative paths.
-For a prebuilt site, choose the output folder itself, such as `dist`.
-
-A single `.html` or `.htm` file becomes `index.html` in the upload. The file on your computer stays
-unchanged. For example, dropping `Welcome.html` prepares a static site called `Welcome`.
-The browser waits for you to press **Continue** before uploading.
+Drag one folder onto the drop zone or click to browse. Check the folder name and file count.
+For a source upload, OpenShip skips dependencies, Git metadata and build output.
 
 </Step>
 
 <Step>
 
-### Check your destination and framework
+### Upload and scan
 
-On OpenShip Cloud, choose a plan or connected server. For folders, leave **Framework** on
-**Detect automatically** or select a framework to override detection. A standalone HTML page
-uses the static site settings.
-
-</Step>
-
-<Step>
-
-### Press Continue
-
-The browser sends the archive to the OpenShip API, which validates the files and scans the project.
-Review the project name, environment variables and routing before starting the deployment.
-
-On OpenShip Cloud, the build runs at the destination you selected. OpenShip transfers the staged
-files to a managed workspace through Oblien or to your connected server through its existing connection.
-The browser never needs your server credentials.
+On Cloud, confirm the destination. The upload stays linked to that server.
+Select **Upload and scan** to pack the files in your browser and send them to OpenShip.
+OpenShip detects the framework, package manager, and build settings from the files.
 
 </Step>
 
 <Step>
 
-### Press Deploy and watch it go live
+### Review and deploy
 
-On the deploy screen, press **Deploy**. The build screen streams the logs as it goes, and when it's done you
-get a live link. 🎉
+Review the detected settings and adjust anything your app needs. Select **Deploy** to
+start the build and follow the logs.
+
+On OpenShip Cloud, you can upload and review a folder without a payment card.
+Running an app on managed compute requires a paid Cloud space.
 
 </Step>
 

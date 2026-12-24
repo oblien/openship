@@ -23,13 +23,12 @@ export function BillingHeader({ children }: { children?: React.ReactNode }) {
           {buyingServer ? purchase.intro.description : t.billing.layout.subtitle}
         </p>
       </div>
-      <div className="ms-auto flex w-full min-w-0 flex-wrap items-center justify-end gap-3 empty:hidden sm:w-auto">
-        {buyingServer && (
+      <div className="ms-auto flex w-full min-w-0 flex-wrap items-center gap-3 empty:hidden sm:w-auto sm:justify-end">
+        {buyingServer && purchase.mode === "monthly" && (
           <fieldset
             ref={purchase.setControlsTarget}
             disabled={purchase.busy}
             aria-busy={purchase.busy}
-            hidden={purchase.mode !== "monthly"}
             className="min-w-0 empty:hidden"
           />
         )}

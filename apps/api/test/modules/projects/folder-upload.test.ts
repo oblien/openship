@@ -45,6 +45,7 @@ beforeAll(async () => {
   const payload = randomBytes(12 * 1024 * 1024);
   digest = sha256(payload);
   await writeFile(join(source, "payload.bin"), payload);
+  await writeFile(join(source, "index.html"), "<h1>Folder preview</h1>");
   const packed = await archiveSourceDirectory(source, { temporaryRoot: join(root, "archives") });
   try {
     archive = await readFile(packed.path);
@@ -96,7 +97,7 @@ async function open(name?: string) {
   return target;
 }
 
-function upload(target: FolderSessionResult, bytes = archive, chunked = false) {
+function upload(target: FolderSessionResult, bytes = archive, chunked = false, account = owner) {
   const body = chunked
     ? Readable.toWeb(
         Readable.from(
@@ -109,7 +110,7 @@ function upload(target: FolderSessionResult, bytes = archive, chunked = false) {
     : new Blob([new Uint8Array(bytes)]);
   return fetch(target.upload.absoluteUrl, {
     method: "POST",
-    headers: { ...owner.auth, ...target.upload.headers },
+    headers: { ...account.auth, ...target.upload.headers },
     body,
     duplex: "half",
     signal: AbortSignal.timeout(15_000),
@@ -171,6 +172,29 @@ it("binds Cloud HTML uploads to an authorized connected server and checks its pl
   expect(await scan.json()).toMatchObject({ serverId: connected.id, stack: "static" });
 });
 
+it("lets a new Cloud account upload and detect a folder before choosing a plan", async () => {
+  env.CLOUD_MODE = true;
+  const account = await seedOwner();
+  const headers = { ...account.auth, "Content-Type": "application/json" };
+  const opened = await fetch(`${origin}/api/projects/folder/session`, {
+    method: "POST", headers, body: JSON.stringify({ name: "preview" }),
+  });
+  expect(opened.status, await opened.clone().text()).toBe(200);
+  const target = await opened.json() as FolderSessionResult;
+  sessions.push(target.sessionId);
+  const uploaded = await upload(target, archive, false, account);
+  expect(uploaded.status, await uploaded.clone().text()).toBe(200);
+  const scan = await fetch(`${origin}/api/projects/folder/scan/${target.sessionId}`, {
+    method: "POST", headers, body: JSON.stringify({ includeEnv: true }),
+  });
+  expect(scan.status, await scan.clone().text()).toBe(200);
+  expect(await scan.json()).toMatchObject({
+    name: "preview", stack: "static", serverId: target.serverId, workspaceId: target.workspaceId,
+  });
+  const spaces = await repos.cloudWorkspace.listByOrganization(account.orgId);
+  expect(spaces).toMatchObject([{ id: target.workspaceId, planTierId: "free", operation: null }]);
+});
+
 describe.each([false, true])("authenticated folder upload over HTTP (Cloud: %s)", (cloudMode) => {
   beforeEach(() => { env.CLOUD_MODE = cloudMode; });
   it("gates artifact sessions before staging and enforces the advertised archive type", async () => {
@@ -207,14 +231,17 @@ describe.each([false, true])("authenticated folder upload over HTTP (Cloud: %s)"
     expect(await response.json()).toMatchObject({ name: name ?? "app" });
   });
 
-  it("stages JSON source files without Git and scans the same uploaded bytes", async () => {
+  it("scans staged source files without applying the free publisher's file policy", async () => {
     const response = await fetch(`${origin}/api/projects/folder/files`, {
       method: "POST",
       headers: { ...owner.auth, "Content-Type": "application/json" },
       body: JSON.stringify({
         ...(cloudMode ? { serverId: managedServerId } : {}),
         name: "generated-site",
-        files: { "index.html": "<h1>مرحبا</h1>", "assets/style.css": "body { margin: 0 }" },
+        files: {
+          "index.html": "<h1>مرحبا</h1>", "assets/style.css": "body { margin: 0 }",
+          "assets/labels.json": "{}", "notes.txt": "for the build",
+        },
       }),
     });
     expect(response.status, await response.clone().text()).toBe(200);
@@ -225,6 +252,8 @@ describe.each([false, true])("authenticated folder upload over HTTP (Cloud: %s)"
     expect(session.serverId).toBe(cloudMode ? managedServerId : undefined);
     expect(await readFile(join(session.stagingDir!, "index.html"), "utf8")).toBe("<h1>مرحبا</h1>");
     expect(await readFile(join(session.stagingDir!, "assets/style.css"), "utf8")).toBe("body { margin: 0 }");
+    expect(await readFile(join(session.stagingDir!, "assets/labels.json"), "utf8")).toBe("{}");
+    expect(await readFile(join(session.stagingDir!, "notes.txt"), "utf8")).toBe("for the build");
     const scan = await fetch(`${origin}/api/projects/folder/scan/${target.sessionId}`, {
       method: "POST", headers: { ...owner.auth, "Content-Type": "application/json" }, body: "{}",
     });

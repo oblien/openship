@@ -13,8 +13,7 @@ import { AppError } from "@repo/core";
 import { repos } from "@repo/db";
 import type { FolderSessionInput, FolderSessionResult } from "@repo/contracts";
 import type { ExecutionContext } from "../../../../context";
-import { authorization } from "../../../lib/authorization";
-import { resolveCloudProjectServer, workspaceForServer } from "../../../lib/cloud-workspace-scope";
+import { resolveCloudProjectServer } from "../../../lib/cloud-workspace-scope";
 import { env } from "../../../config/env";
 import { resolveApiPublicUrl } from "../../../lib/public-url";
 import {
@@ -51,6 +50,26 @@ export interface CreateFolderSessionInput extends FolderSessionInput {
   apiBaseUrl?: string;
 }
 
+async function resolveFolderDestination(input: CreateFolderSessionInput, ctx?: ExecutionContext) {
+  let managedWorkspaceId: string | null = null;
+  let serverId = input.serverId;
+  if (env.CLOUD_MODE) {
+    const project = input.projectId ? await repos.project.findByIdInOrganization(input.projectId, input.orgId) : null;
+    if (input.projectId && !project) throw new AppError("Project not found", 404, "PROJECT_NOT_FOUND");
+    if (project && input.serverId && project.serverId !== input.serverId) throw new AppError("Upload target differs from this project's server", 409, "CLOUD_WORKSPACE_TARGET_CONFLICT");
+    if (!project || project.serverId) {
+      const selected = await resolveCloudProjectServer(input.orgId, project?.serverId ?? input.serverId, ctx, {
+        allowConnected: !!project || !!input.serverId,
+      });
+      if (!selected.workspace) await assertServerExecution(selected.server);
+      serverId = selected.server.id;
+      managedWorkspaceId = selected.workspace?.id ?? null;
+    }
+  }
+
+  return { managedWorkspaceId, serverId };
+}
+
 /**
  * Open a private staging directory and single-use upload ticket. Cloud placement
  * is authorized through the same server resource used by deployments.
@@ -66,27 +85,7 @@ export async function createFolderSession(
   const id = newFolderSessionId();
   const expiresAt = now + SESSION_TTL_MS;
 
-  let managedWorkspaceId: string | null = null;
-  let serverId = input.serverId;
-  if (env.CLOUD_MODE) {
-    const project = input.projectId ? await repos.project.findByIdInOrganization(input.projectId, input.orgId) : null;
-    if (input.projectId && !project) throw new AppError("Project not found", 404, "PROJECT_NOT_FOUND");
-    if (project && input.serverId && project.serverId !== input.serverId) throw new AppError("Upload target differs from this project's server", 409, "CLOUD_WORKSPACE_TARGET_CONFLICT");
-    // Explicit targets can be managed or connected. Only a new, unplaced
-    // project should resolve the organization's default Cloud workspace.
-    const targetId = project ? project.serverId : input.serverId;
-    const selected = targetId
-      ? await workspaceForServer(input.orgId, targetId)
-      : project ? null : await resolveCloudProjectServer(input.orgId);
-    serverId = selected?.server?.id;
-    if (selected?.server) {
-      if (ctx?.organizationId !== input.orgId)
-        throw new AppError("An authenticated workspace context is required", 403, "CLOUD_WORKSPACE_ACCESS_REQUIRED");
-      await authorization.authorize(ctx, { resourceType: "server", resourceId: selected.server.id, action: "write" });
-      if (!selected.workspace) await assertServerExecution(selected.server);
-      managedWorkspaceId = selected.workspace?.id ?? null;
-    }
-  }
+  const { managedWorkspaceId, serverId } = await resolveFolderDestination(input, ctx);
 
   // Store only uploaded bytes on the control plane; builds run on the destination.
   const stagingRoot = process.env.OPENSHIP_NATIVE === "true" ? join(process.env.OPENSHIP_DATA_DIR!, "sources") : tmpdir();

@@ -6,7 +6,6 @@ import { CloudBillingLink } from "@/components/billing/CloudBillingLink";
 import { BillingStatusPage } from "../_components/BillingHeader";
 import BillingTabSkeleton from "../_components/BillingTabSkeleton";
 import { useSession } from "@/lib/auth-client";
-import { ManagementPlanLayout } from "@/components/billing/ManagementPlanLayout";
 
 export default function ManagePage() {
   const query = useSearchParams();
@@ -24,9 +23,9 @@ export default function ManagePage() {
       returnQuery={Object.fromEntries(query?.entries() ?? [])} />;
   }
   return (
-    <ManagementPlanLayout><ManagementBilling
+    <ManagementBilling
       detailView
       initialPlan={requested === "basic" || requested === "priority" ? requested : undefined}
-    /></ManagementPlanLayout>
+    />
   );
 }

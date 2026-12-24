@@ -23,6 +23,7 @@ export function GET() {
     "",
     "## Product and migration",
     `- [OpenShip overview](${SITE_URL}/index.md): deployment workflow, self-hosting, imports and MCP access.`,
+    `- [AI agents and cloud automation](${SITE_URL}/agents.md): connect an MCP client, diagnose failed builds and automate service recovery.`,
     `- [Cloud providers](${SITE_URL}/cloud-providers.md): deploy from Git to your cloud account, a VPS or managed OpenShip Cloud.`,
     ...DEPLOYMENT_DESTINATIONS.map(
       ({ id, headline, summary }) =>
@@ -35,7 +36,8 @@ export function GET() {
     `- [Migration guides](${SITE_URL}/migrate): guided platform imports, Docker server imports and repository/data migration.`,
     `- [App deployments](${SITE_URL}/deployments): GitHub and Docker Compose hosting on your own VPS or OpenShip Cloud.`,
     `- [Pricing](${SITE_URL}/pricing.md): current self-hosted, OpenShip Cloud and server-management prices.`,
-    `- [OpenShip Mail](${SITE_URL}/email.md): Sending API, shared and dedicated mailboxes, mail included with Cloud plans, prices and AI agent access.`,
+    `- [Free static site hosting](${SITE_URL}/docs/guides/free-static-hosting.md): check availability, prepare a static export and review upload limits.`,
+    `- [OpenShip Mail](${SITE_URL}/email.md): Sending API, shared and dedicated mailboxes, prices and AI agent access.`,
     `- [Cloud SLA](${SITE_URL}/sla): coverage, service credits and claim requirements.`,
     "",
     "## Cloud hosting, deployment and security guides",
@@ -56,7 +58,7 @@ export function GET() {
     `- [Complete product and documentation text](${SITE_URL}/llms-full.txt): the English product catalog, comparisons and technical documentation in one file.`,
     `- [Source code](https://github.com/oblien/openship): Apache 2.0 codebase and release history.`,
     "",
-    "Public product pages are available in English, Arabic, German, Spanish, French, Japanese, Portuguese, Russian, Turkish and Chinese. The overview, cloud providers, features and comparisons have localized Markdown versions, including /ar/index.md, /de/cloud-providers.md and /fr/compare/dokploy.md. Technical documentation is in English.",
+    "Public product pages are available in English, Arabic, German, Spanish, French, Japanese, Portuguese, Russian, Turkish and Chinese. The overview, agents, cloud providers, features and comparisons have localized Markdown versions, including /ar/index.md, /de/cloud-providers.md and /fr/compare/dokploy.md. Technical documentation is in English.",
     "",
   ];
   return new Response(lines.join("\n"), {

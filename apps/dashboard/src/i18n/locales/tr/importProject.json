@@ -565,5 +565,9 @@
     "refused": "Reddedildi",
     "unrecognized": "Tanınmadı",
     "hint": "Sonraki dağıtımdan önce belirtilen yapılandırma dosyalarını kontrol edin ve desteklenmeyen ayarları güncelleyin."
+  },
+  "composeUnsupported": {
+    "title": "Bazı Compose seçenekleri uygulanmayacak",
+    "description": "Bu servisler yine de dağıtılır, ancak aşağıdaki seçenekler olmadan. Uygulamanızın bunlara bağlı olmadığını kontrol edin."
   }
 }

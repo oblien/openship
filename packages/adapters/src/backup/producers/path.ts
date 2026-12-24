@@ -79,6 +79,7 @@ import {
 } from "@repo/core";
 import { registerProducer } from "../registry";
 import { sourceArchiveName } from "../common/source-names";
+import { clearRestoreDirectory } from "../common/command-restore";
 import { yieldArtifact } from "../common/artifact-stream";
 import {
   codecSuffix,
@@ -175,11 +176,7 @@ function replacementCommand(path: string, codec: DumpCodec, artifact: ArtifactRe
     ),
     'test -s "$stage/entries" || { echo "Empty folder archive" >&2; exit 91; }',
     `mkdir -p ${q} || exit 91`,
-    // Check the directory itself too: find can succeed even when a child
-    // removal fails. Extracting over leftovers would silently merge two states.
-    `find ${q} -mindepth 1 -maxdepth 1 -exec rm -rf {} + &&`,
-    `remaining=$(find ${q}/. -mindepth 1 -maxdepth 1 -print -quit) &&`,
-    '[ -z "$remaining" ] || { echo "Could not clear the restore folder. Extraction stopped." >&2; exit 91; }',
+    clearRestoreDirectory(path),
     `( ${safeRestoreCommand(codec, `tar -x -C ${q}`)[2]} ) < "$stage/archive"`,
   );
   return ["sh", "-c", lines.join("\n")];

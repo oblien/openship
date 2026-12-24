@@ -22,10 +22,8 @@ import {
   hasProjectRepository,
   managedHostingKind,
   supportsAwsBuildMachine,
-  STACK_IDS,
   STACKS,
   runtimeNeedsInstall,
-  getBuildImage,
   detectTier,
   resolveTierResources,
   toWorkloadType,
@@ -692,6 +690,10 @@ function resolvePreparedRuntimeConfig(
       rootDirectory: project?.rootDirectory || response.rootDirectory || "./",
       hasServer: routing.effectiveHasServer,
       hasBuild: project?.hasBuild ?? context.preparedOptions.hasBuild,
+      // A worker and a static app are both portless. Preserve the distinction.
+      workloadType: (project ? project.workloadType : context.preparedOptions.workloadType) === "worker"
+        ? "worker"
+        : undefined,
     },
   };
 }
@@ -1077,6 +1079,9 @@ export function useDeploymentConfig() {
           // the scan just observed in the repo, not a value the operator owns, so a
           // config edit on an existing project must show the file's CURRENT state.
           configDiagnostics: response.configDiagnostics ?? undefined,
+          // Same rule: the Compose file's current state, so a rescan that no longer
+          // reports a key clears the notice.
+          unsupportedCompose: response.unsupportedCompose ?? undefined,
           workerPlan: response.workerPlan,
           workerPreviewKey: undefined,
           ...(!projectId &&
@@ -1614,15 +1619,11 @@ export function useDeploymentConfig() {
     ],
   );
 
-  // ── Folder upload: seed from the uploaded source's scan ─────────────────────
-  // The folder was already uploaded (to an Oblien workspace or the API staging
-  // dir) before we got here. We re-run the authoritative scan for that session
-  // and feed it through the SAME buildPreparedConfig core as repo/local, then
-  // carry `uploadSessionId` in the config so the deploy adopts that source.
+  // Scan the staged source and keep its session attached through deployment.
   const initializeFromUpload = useCallback(
     async (
       sessionId: string,
-      context?: { projectId?: string; stack?: string; packageManager?: string; name?: string },
+      context?: { projectId?: string },
     ): Promise<{ success: boolean; error?: string; errorType?: string }> => {
       try {
         let project: PersistedProject = null;
@@ -1636,43 +1637,22 @@ export function useDeploymentConfig() {
           }
         }
 
-        // Always read declared release commands, even when the operator chose
-        // the stack. Stack selection still owns the build defaults below.
         const scan = await folderApi.scan(sessionId, { includeEnv: true });
-        if (scan.error) return { success: false, error: scan.error, errorType: "api_error" };
-
-        const stack = scan.artifact || (context?.stack === "docker-compose" && scan.services?.length)
-          ? undefined
-          : STACK_IDS.find(id => id === context?.stack);
-        const name = (stack && context?.name) || scan.name || context?.name || "app";
-        const repository = { name, full_name: name, owner: { login: "upload" }, private: true, default_branch: "main" };
-
-        // Automatic detection carries the complete scan through the same
-        // configuration builder as a Git project, including Compose and workspaces.
-        let response: PrepareProjectResponse = { ...scan, repository };
-        if (stack) {
-          const stackDef: StackDefinition = STACKS[stack];
-          const pm = context?.packageManager || scan.packageManager || "npm";
-          response = {
-            repository,
-            stack,
-            projectType: "app",
-            category: stackDef.category,
-            packageManager: pm,
-            installCommand: "",
-            buildCommand: stackDef.defaultBuildCommand ?? "",
-            startCommand: stackDef.defaultStartCommand ?? "",
-            releaseCommands: scan.releaseCommands,
-            roles: scan.roles,
-            configDiagnostics: scan.configDiagnostics,
-            workerPlan: scan.workerPlan,
-            buildImage: getBuildImage(stack, pm),
-            outputDirectory: stackDef.outputDirectory ?? "",
-            rootDirectory: "",
-            productionPaths: stackDef.productionPaths ? [...stackDef.productionPaths] : [],
-            port: stackDef.defaultPort ?? 3000,
-          };
+        if (scan.error) {
+          return { success: false, error: scan.error, errorType: "api_error" };
         }
+
+        const name = scan.name || "app";
+        const response: PrepareProjectResponse = {
+          ...scan,
+          repository: {
+            name,
+            full_name: name,
+            owner: { login: "upload" },
+            private: true,
+            default_branch: "main",
+          },
+        };
 
         setConfig((prev) =>
           buildPreparedConfig(

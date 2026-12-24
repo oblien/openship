@@ -9,6 +9,7 @@ import { mailHostingPlacement } from "./sending-settings";
 import { assistantTarget } from "./assistant-targets";
 import { hasMailboxProvider } from "./assistant-connection-store";
 import { mailboxAssistantPermitted, usesEmbeddedAssistant } from "./assistant-hosting";
+import { pauseAgentNewsletters } from "./newsletters/queue";
 import { mailPermissions } from "../lib/mail-permissions";
 
 export const mailScope = z.enum(mailPermissions.map(({ scope }) => scope));
@@ -21,7 +22,15 @@ export const agentScopes = z
   .min(1)
   .max(mailScope.options.length)
   .refine((scopes) => new Set(scopes).size === scopes.length, "Choose each permission once.")
-  .refine((scopes) => !scopes.includes("mail:attachments") || scopes.includes("mail:read"), "Attachments require read access.");
+  .refine(
+    (scopes) =>
+      !scopes.some((s) => s.startsWith("mail:newsletter-")) || scopes.includes("mail:newsletters"),
+    "Newsletter changes require access to view campaigns and subscribers.",
+  )
+  .refine(
+    (scopes) => !scopes.includes("mail:attachments") || scopes.includes("mail:read"),
+    "Attachments require read access.",
+  );
 export const grantDays = z.number().int().min(1).max(90).default(30);
 export const agentName = z
   .string()
@@ -245,7 +254,7 @@ function updateAgentScopes(
   replacement?: { previousScopes: MailScope[]; hash: string },
 ) {
   return db.transaction(
-    () => {
+    (tx) => {
       const row = liveGrant(id, owner);
       if (!row || row.internal || row.parentId)
         throw new TRPCError({ code: "NOT_FOUND", message: "Connection not found" });
@@ -267,10 +276,12 @@ function updateAgentScopes(
       }
       // Rotate the secret in the same write as the consent change. Keep expiry
       // and queued mail bound to the original connection.
-      db.update(schema.mailGrant)
+      tx.update(schema.mailGrant)
         .set({ scopes, ...(replacement && { tokenHash: replacement.hash, lastUsedAt: null }) })
         .where(and(eq(schema.mailGrant.mailboxId, owner), eq(schema.mailGrant.id, id)))
         .run();
+      if (row.scopes.includes("mail:newsletter-send") && !scopes.includes("mail:newsletter-send"))
+        pauseAgentNewsletters(tx, owner, [id]);
       if (!scopes.includes("mail:send")) cancelAgentMail(owner, [id], false);
       if (!scopes.includes("mail:send-direct")) cancelAgentMail(owner, [id], true);
       return { ok: true };
@@ -305,10 +316,9 @@ export function endGrant(
       if (ifPresent) return;
       throw new TRPCError({ code: "NOT_FOUND", message: "Connection not found" });
     }
-    cancelAgentMail(
-      owner,
-      rows.map((row) => row.id),
-    );
+    const ids = rows.map((row) => row.id);
+    cancelAgentMail(owner, ids);
+    pauseAgentNewsletters(tx, owner, ids);
   });
   return { ok: true };
 }

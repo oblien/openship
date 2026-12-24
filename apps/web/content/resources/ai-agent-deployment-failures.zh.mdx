@@ -1,0 +1,30 @@
+---
+title: "部署失败后，让智能体提交修复草稿"
+description: "配置 OpenShip 智能体，让它调查构建失败的原因、列出证据并在 GitHub 上提出可供审查的变更。"
+date: "2026-12-18"
+category: "Guide"
+imageAlt: "修复结账页 Cart 导入路径的拉取请求草稿"
+author: "OpenShip Team"
+---
+
+商城构建失败，提示 `Cannot find module './Cart'`。上一个版本仍在为顾客提供服务。重启可能中断服务，下次构建时导入错误依然存在。
+
+## 从构建日志入手
+
+在 **AI Agents → Automations** 中，为预发布应用创建 **Deployment failed** 触发器。选择[只读智能体](/blog/mcp-agent-permissions)，允许它读取相关源码路径，然后选择 **Investigate & notify**。给它一项具体任务。
+
+> 找出本次构建的第一个错误。引用对应的日志行，指出相关提交，并对照该提交中的文件检查导入路径。如果无法确认原因，请说明还缺什么信息。
+
+启用流程，等待下一次失败。本例中 `src/checkout.tsx` 仍从 `./Cart` 导入组件，但文件已移到 `src/ui/Cart.tsx`。只需改动一行。
+
+## 审查修复建议
+
+对于后续失败，选择 **Ask before fixing** 并允许 **Open a pull request**。连接应用的 GitHub 仓库，仅为智能体可以修改的路径授予写入权限。调整权限后，检查并重新启用流程。
+
+在对话或 **Run history** 中检查基准提交和差异。本例只应将导入路径改为 `./ui/Cart`。如果基准提交已变更，请调查较新的提交。
+
+## 在预发布环境验证修复
+
+批准后会创建分支和 PR 草稿。合并前，重新构建、测试结账流程并审查差异。[部署到预发布环境](/blog/deploy-with-ai-agent)后，确认新提交正在运行。
+
+如果运行中的应用停止响应，请使用单独的[服务健康自动化流程](/docs/dashboard/assistant#automations)。

@@ -1,7 +1,16 @@
 import { gunzipSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 
-import { buildFolderTarGz, collectFolderFiles, htmlSite, readDroppedSource } from "./tarGz";
+import { buildFolderTarGz, collectDroppedFolder, collectFolderFiles, collectHtmlFile } from "./tarGz";
+
+it("stages one HTML file at the site root and only offers public hosting when requested", () => {
+  const file = new File(["<h1>Hello</h1>"], "Home.HTM");
+  const source = [{ path: "index.html", file }];
+  expect(collectHtmlFile(file)).toEqual({ source });
+  expect(collectHtmlFile(file, true)).toEqual({ source, site: source });
+  expect(collectHtmlFile(new File(["secret"], ".env"), true)).toEqual({ source: [] });
+  expect(collectHtmlFile(new File([], "empty.html"), true)).toEqual({ source: [] });
+});
 
 const LONG_PATHS = [
   // >100 bytes, non-ASCII: multi-byte UTF-8 makes bytes != UTF-16 length.
@@ -18,8 +27,8 @@ function folderFile(path: string, body: string): File {
 }
 
 async function buildTar(paths: string[]): Promise<Buffer> {
-  const { entries } = collectFolderFiles(paths.map((p) => folderFile(p, `content of ${p}`)));
-  const blob = await buildFolderTarGz(entries);
+  const { source } = collectFolderFiles(paths.map((p) => folderFile(p, `content of ${p}`)));
+  const blob = await buildFolderTarGz(source);
   return gunzipSync(Buffer.from(await blob.arrayBuffer()));
 }
 
@@ -37,6 +46,75 @@ function paxRecords(body: Buffer): { declared: number; actual: number }[] {
   return out;
 }
 
+function file(name: string) {
+  return { name, isFile: true, file: (read: (file: File) => void) => read(new File([name], name)) };
+}
+
+function directory(name: string, ...batches: unknown[][]) {
+  return {
+    name,
+    isDirectory: true,
+    createReader: () => ({
+      readEntries: (read: (entries: unknown[]) => void) => read(batches.shift() ?? []),
+    }),
+  } as unknown as FileSystemDirectoryEntry;
+}
+
+describe("folder collection", () => {
+  it("preserves the same paths for the picker and multi-batch directory drops", async () => {
+    const dropped = await collectDroppedFolder(directory("myapp",
+      [file("package.json"), directory("dist", [file("bundle.js")])],
+      [directory("src", [directory("node_modules", [file("pkg.js")]), directory("data", [file("info.json")])])],
+    ));
+    const picked = collectFolderFiles([
+      "package.json", "dist/bundle.js", "src/node_modules/pkg.js", "src/data/info.json",
+    ].map((path) => folderFile(path, "")));
+    const expected = ["package.json", "src/data/info.json"];
+    expect(dropped.source.map(({ path }) => path)).toEqual(expected);
+    expect(picked.source.map(({ path }) => path)).toEqual(expected);
+    const archive = gunzipSync(Buffer.from(await (await buildFolderTarGz(dropped.source)).arrayBuffer()));
+    expect(archive.toString()).toContain("src/data/info.json");
+  });
+
+  it("packs all public assets from either picker without changing the source archive", async () => {
+    const paths = ["index.html", "data/chart.js", "assets/vendor/theme.css", "build/base.css", "dist/main.js"];
+    const picked = collectFolderFiles(paths.map(path => folderFile(path, path)), true);
+    const dropped = await collectDroppedFolder(directory("site",
+      [file("index.html"), directory("data", [file("chart.js")])],
+      [directory("assets", [directory("vendor", [file("theme.css")])])],
+      [directory("build", [file("base.css")]), directory("dist", [file("main.js")])],
+    ), true);
+    for (const selection of [picked, dropped]) {
+      expect(selection.source.map(f => f.path)).toEqual(["index.html"]);
+      expect(selection.site?.map(f => f.path)).toEqual(paths);
+      const archive = await buildFolderTarGz(selection.site!);
+      const tar = gunzipSync(Buffer.from(await archive.arrayBuffer())).toString();
+      for (const path of paths) expect(tar).toContain(path);
+    }
+  });
+
+  it("prunes hidden and dependency directories without offering a partial publication", async () => {
+    for (const name of ["node_modules", ".git", ".next"]) {
+      const forbidden = { name, isDirectory: true, createReader() { throw new Error("must not descend"); } };
+      const dropped = await collectDroppedFolder(directory("site", [forbidden, file("index.html")]), true);
+      expect(dropped.issue).toEqual({ kind: "unsupported", path: name });
+      expect(dropped.site).toBeUndefined();
+      expect(dropped.source.map(f => f.path)).toEqual(["index.html"]);
+      const picked = collectFolderFiles([folderFile("index.html", "home"), folderFile(name + "/a.js", "")], true);
+      expect(picked.issue).toEqual({ kind: "unsupported", path: name + "/a.js" });
+      expect(picked.site).toBeUndefined();
+    }
+  });
+
+  it("counts assets in source-excluded directories against the site limits", () => {
+    const items = Array.from({ length: 1000 }, (_, i) => folderFile(`data/${i}.js`, "x"));
+    const picked = collectFolderFiles([...items, folderFile("index.html", "ok")], true);
+    expect(picked.issue).toEqual({ kind: "tooMany" });
+    expect(picked.site).toBeUndefined();
+    expect(picked.source).toHaveLength(1);
+  });
+});
+
 describe("buildFolderTarGz long paths", () => {
   // The server extracts uploads with node-tar, which skips a PAX record whose
   // declared length is wrong and falls back to the truncated 100-byte ustar
@@ -52,46 +130,5 @@ describe("buildFolderTarGz long paths", () => {
     expect(records[0]!.declared).toBe(records[0]!.actual);
     expect(records[0]!.actual).toBe(size);
     expect(body.toString("utf8")).toBe(`${size} path=${path}\n`);
-  });
-});
-
-describe("browser uploads", () => {
-  it("publishes a single HTML file as index.html and preserves its exact bytes", async () => {
-    const original = "<title>Example</title><script>throw new Error()</script>";
-    const file = new File([original], "Landing.HTM");
-    const site = htmlSite(file);
-    expect(site.name).toBe("Landing");
-    const tar = gunzipSync(Buffer.from(await (await buildFolderTarGz(site.entries)).arrayBuffer()));
-    expect(tar.subarray(0, 100).toString().split("\0")[0]).toBe("index.html");
-    expect(tar.subarray(512, 512 + original.length).toString()).toBe(original);
-    expect(file.name).toBe("Landing.HTM");
-    expect(() => htmlSite(new File(["not html"], "tool.js"))).toThrow();
-    expect(() => htmlSite(new File([], "empty.html"))).toThrow();
-  });
-
-  it("keeps nested assets and filters credentials and generated files before packing", () => {
-    const selection = collectFolderFiles([
-      "index.html", "css/main.css", ".env", "src/.env.production", ".git/HEAD",
-      ".npmrc", ".ssh/id_rsa", "node_modules/package/index.js", "dist/output.js",
-    ].map(path => folderFile(path, "test")));
-    expect(selection.name).toBe("myapp");
-    expect(selection.entries.map(item => item.path)).toEqual(["index.html", "css/main.css"]);
-  });
-
-  it("drains every batch of a dropped directory and skips ignored directories before reading", async () => {
-    const file = (name: string) => ({
-      name, isDirectory: false, file: (accept: (file: File) => void) => accept(new File([name], name)),
-    });
-    const directory = (name: string, ...batches: unknown[][]) => ({
-      name, isDirectory: true,
-      createReader: () => ({ readEntries: (accept: (items: unknown[]) => void) => accept(batches.shift() ?? []) }),
-    });
-    const root = directory("site", [file("index.html")], [
-      directory("images", [file("icon.svg")]), { name: "node_modules", isDirectory: true },
-    ]);
-    const drop = { items: [{ kind: "file", webkitGetAsEntry: () => root }] } as unknown as DataTransfer;
-    const site = await readDroppedSource(drop);
-    expect(site).toMatchObject({ name: "site", entries: [{ path: "index.html" }, { path: "images/icon.svg" }] });
-    await expect(readDroppedSource({ files: [], items: [] } as unknown as DataTransfer)).rejects.toThrow();
   });
 });
