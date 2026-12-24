@@ -24,8 +24,8 @@ type Bucket = ServerUsageHistory["buckets"][number];
 const round = (value: number) => Math.round(value * 100) / 100;
 
 export function hostProcessShares(processes: Bucket["processes"], cores: number) {
-  return processes.map(({ pid, name, memoryMb, cpuPercent }) => ({
-    pid, name, memoryMb, cpuPercent: cores ? round(cpuPercent / cores) : 0,
+  return processes.map(({ pid, name, memoryMb, threads, cpuSeconds, cpuPercent }) => ({
+    pid, name, memoryMb, threads, cpuSeconds, cpuPercent: cores ? round(cpuPercent / cores) : 0,
   }));
 }
 

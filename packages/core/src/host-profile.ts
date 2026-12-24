@@ -21,6 +21,8 @@ export interface HostProcessSample {
   name: string;
   cpuPercent: number;
   memoryMb: number;
+  threads?: number;
+  cpuSeconds?: number;
 }
 
 // ─── The unions ──────────────────────────────────────────────────────────────

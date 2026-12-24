@@ -1,4 +1,4 @@
-import { dockerProjectStorage, dockerStorageTotals, readServerUsageDetail } from "@repo/adapters";
+import { dockerProjectStorage, dockerStorageTotals, readServerStats, readServerUsageDetail } from "@repo/adapters";
 import type { ServerUsageConsumers, ServerUsageConsumersInput } from "@repo/contracts";
 import { AppError, isGrantRestricted, NotFoundError } from "@repo/core";
 import { reportCaughtError } from "@repo/core/diagnostics";
@@ -12,13 +12,13 @@ import { createServerDockerRuntime } from "../../lib/deployment-runtime";
 import { mapWithLimit } from "../../lib/map-with-limit";
 import { isControlPlaneProject } from "../../lib/resource-access";
 import { withServerExecution } from "../../lib/server-execution";
-import { readDockerStorage } from "../../lib/server-usage";
+import { readDockerStorage, serverUsageGauges } from "../../lib/server-usage";
 import { isInfrastructureServer, requireConnectedServer } from "../system/server-access";
 import { sampleTargets } from "./project-usage";
 import { hostProcessShares } from "./server-usage-history";
 
 type Project = Awaited<ReturnType<typeof repos.project.listActiveByServer>>[number];
-type Measurement = Pick<ServerUsageConsumers["projects"][number], "id" | "cpuPercent" | "memoryMb" | "diskBytes">;
+type Measurement = Pick<ServerUsageConsumers["projects"][number], "id" | "cpuPercent" | "memoryMb" | "diskBytes" | "containers" | "storage">;
 type Snapshot = Omit<ServerUsageConsumers, "projects"> & { projects: Measurement[] };
 
 // Cache measurements only. A click on CPU then RAM, or two viewers of one
@@ -52,11 +52,30 @@ async function recentSample(serverId: string, projects: Project[]): Promise<Snap
   return {
     measuredAt: new Date(host.minute * 60_000).toISOString(),
     partial: true,
+    recorded: true,
+    host: {
+      cpuPercent: host.cpuPercent, memoryUsedMb: host.memoryUsedMb, memoryTotalMb: host.memoryTotalMb,
+      diskUsedMb: host.diskUsedMb, diskTotalMb: host.diskTotalMb,
+    },
     projects: totals.map(row => ({
       id: row.projectId, cpuPercent: row.cpuSum, memoryMb: row.memorySum, diskBytes: null,
     })),
     processes: hostProcessShares(host.topProcesses, host.cpuCores),
   };
+}
+
+// One execution lease for both host measurements. Disk never walks the process table.
+async function readHost(organizationId: string, serverId: string, includeProcesses: boolean) {
+  return withServerExecution(organizationId, serverId, async executor => {
+    const [stats, detail] = await Promise.all([
+      readServerStats(executor).catch(diagnostic),
+      includeProcesses ? readServerUsageDetail(executor).catch(diagnostic) : null,
+    ]);
+    return {
+      host: stats ? { ...serverUsageGauges(stats), memoryTotalMb: stats.memTotal / (1024 * 1024) } : undefined,
+      detail,
+    };
+  }).catch(diagnostic);
 }
 
 async function measure(
@@ -69,13 +88,15 @@ async function measure(
       const storage = await readDockerStorage(runtime.docker).catch(diagnostic);
       if (!storage) throw unavailable();
       const sizes = dockerProjectStorage(storage, projects);
+      const reading = await readHost(organizationId, serverId, false);
       return {
+        host: reading?.host,
         measuredAt: new Date().toISOString(),
         partial: sizes.some(p => p.bytes == null),
         storage: dockerStorageTotals(storage),
         processes: [],
-        projects: sizes.flatMap(({ id, bytes }) => bytes
-          ? [{ id, cpuPercent: null, memoryMb: null, diskBytes: bytes }]
+        projects: sizes.flatMap(({ id, bytes, storage }) => bytes
+          ? [{ id, cpuPercent: null, memoryMb: null, diskBytes: bytes, storage }]
           : []),
       };
     }
@@ -85,7 +106,10 @@ async function measure(
     const targets = (inventory ?? []).flatMap(container => {
       const id = container.labels["openship.project"];
       return container.state === "running" && id && ids.has(id)
-        ? [{ containerId: container.id, projectId: id, status: "running" as const }]
+        ? [{
+            containerId: container.id, projectId: id, status: "running" as const,
+            service: (container.labels["openship.service"] || container.labels["com.docker.compose.service"] || "").slice(0, 100),
+          }]
         : [];
     });
     const overBudget = targets.length > LIVE_LIMIT;
@@ -95,24 +119,25 @@ async function measure(
       // A newly connected host may have no sweep yet. Its process list
       // is still available in a single bounded read.
     }
-    const [detail, samples] = await Promise.all([
-      withServerExecution(organizationId, serverId, readServerUsageDetail).catch(diagnostic),
+    const [reading, samples] = await Promise.all([
+      readHost(organizationId, serverId, true),
       runtime && !overBudget ? sampleTargets(runtime, targets) : [],
     ]);
+    const detail = reading?.detail;
     const cores = detail?.cores || (samples.length && runtime ? (await runtime.docker.info().catch(diagnostic))?.NCPU : 0);
     if (!detail?.cores && !samples.some(s => s.usage)) throw unavailable();
-    const totals = new Map<string, Measurement>();
-    for (const { projectId: id, usage } of samples) {
+    const totals = new Map<string, Measurement & { containers: NonNullable<Measurement["containers"]> }>();
+    for (const { projectId: id, service, usage } of samples) {
       if (!usage) continue;
-      const total = totals.get(id);
-      totals.set(id, {
-        id,
-        cpuPercent: cores ? (total?.cpuPercent ?? 0) + usage.cpuPercent / cores : null,
-        memoryMb: (total?.memoryMb ?? 0) + usage.memoryMb,
-        diskBytes: null,
-      });
+      const cpuPercent = cores ? usage.cpuPercent / cores : null;
+      const total = totals.get(id) ?? { id, cpuPercent: null, memoryMb: null, diskBytes: null, containers: [] };
+      total.containers.push({ service, cpuPercent, memoryMb: usage.memoryMb });
+      if (cpuPercent !== null) total.cpuPercent = (total.cpuPercent ?? 0) + cpuPercent;
+      total.memoryMb = (total.memoryMb ?? 0) + usage.memoryMb;
+      totals.set(id, total);
     }
     return {
+      host: reading?.host,
       measuredAt: new Date().toISOString(),
       partial: overBudget || !detail?.cores || (!inventory && projects.length > 0) || samples.some(s => !s.usage),
       projects: [...totals.values()],
@@ -157,6 +182,8 @@ export async function getServerUsageConsumers(
   return {
     measuredAt: snapshot.measuredAt,
     partial: snapshot.partial,
+    recorded: snapshot.recorded,
+    host: restricted ? undefined : snapshot.host,
     processes: restricted ? [] : snapshot.processes,
     ...(!restricted && snapshot.storage && { storage: snapshot.storage }),
     projects: await mapWithLimit([...top], 4, async row => {

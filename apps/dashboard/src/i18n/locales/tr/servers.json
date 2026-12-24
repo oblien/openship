@@ -576,6 +576,18 @@
     "hostChannelReauthorizeFix": "Kanal anahtarını yeniden yetkilendirmek için bunu ana makinede çalıştırın, ardından tekrar deneyin:"
   },
   "consumers": {
+    "filter": "Ada veya PID’ye göre filtrele",
+    "noResults": "Bu listede eşleşme yok.",
+    "pause": "Duraklat",
+    "resume": "Sürdür",
+    "threads": "İş parçacıkları",
+    "cpuTime": "CPU süresi",
+    "storageInfo": {
+      "images": "Docker imajlarının katmanları. Birden çok proje aynı katmanı kullanabilir.",
+      "volumes": "Paylaşılan ve konteyner durduktan sonra kalan birimler dahil Docker birimlerindeki veriler.",
+      "layers": "Konteynerlerin içinde, bağlı birimlerin dışında yazılan dosyalar.",
+      "cache": "İmaj katmanları dışında Docker’ın yeniden kullanabileceği derleme verileri."
+    },
     "title": "En çok kaynak kullananlar",
     "projects": "Docker projeleri",
     "processes": "Sunucu işlemleri",

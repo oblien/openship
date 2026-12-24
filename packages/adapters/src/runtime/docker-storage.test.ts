@@ -38,9 +38,25 @@ describe("workspace disk accounting", () => {
       projects,
     );
     expect(result).toEqual([
-      { id: "a", bytes: 130 },
-      { id: "b", bytes: 55 },
+      { id: "a", bytes: 130, storage: { layers: 30, volumes: 100 } },
+      { id: "b", bytes: 55, storage: { layers: 5, volumes: 50 } },
     ]);
+  });
+  it("leaves volumes shared with an unlisted or unmanaged container in the host totals", () => {
+    const mounts = ["outside", "unmanaged", "conflicting"].map(Name => ({ Type: "volume", Name }));
+    const inventory = {
+      Containers: [
+        { Labels: { "openship.project": "a" }, Mounts: mounts, SizeRw: 20 },
+        { Labels: { "openship.project": "foreign" }, Mounts: [mounts[0]!] },
+        { Mounts: [mounts[1]!] },
+      ],
+      Volumes: mounts.map(({ Name }) => ({
+        Name, UsageData: { Size: 100 },
+        Labels: { "openship.project": Name === "conflicting" ? "b" : "a" },
+      })),
+    };
+    expect(dockerProjectStorage(inventory, projects).map(p => p.bytes)).toEqual([20, 0]);
+    expect(dockerStorageTotals(inventory).volumes).toBe(300);
   });
   it("does not attribute ambiguous names or foreign labels to a project", () => {
     expect(
@@ -63,8 +79,8 @@ describe("workspace disk accounting", () => {
         projects,
       ),
     ).toEqual([
-      { id: "a", bytes: 80 },
-      { id: "b", bytes: 0 },
+      { id: "a", bytes: 80, storage: { layers: 0, volumes: 80 } },
+      { id: "b", bytes: 0, storage: { layers: 0, volumes: 0 } },
     ]);
   });
   it("keeps unavailable measurements unknown instead of displaying zero", () => {
@@ -75,7 +91,7 @@ describe("workspace disk accounting", () => {
       ),
     ).toEqual([
       { id: "a", bytes: null },
-      { id: "b", bytes: 0 },
+      { id: "b", bytes: 0, storage: { layers: 0, volumes: 0 } },
     ]);
   });
   it("counts volume data when the daemon omits a zero-byte writable layer", () => {
@@ -93,8 +109,8 @@ describe("workspace disk accounting", () => {
         projects,
       ),
     ).toEqual([
-      { id: "a", bytes: 8192 },
-      { id: "b", bytes: 0 },
+      { id: "a", bytes: 8192, storage: { layers: 0, volumes: 8192 } },
+      { id: "b", bytes: 0, storage: { layers: 0, volumes: 0 } },
     ]);
   });
 });

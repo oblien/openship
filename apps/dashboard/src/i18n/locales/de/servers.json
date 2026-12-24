@@ -564,6 +564,18 @@
     "hostChannelReauthorizeFix": "Führen Sie dies auf dem Host aus, um den Kanalschlüssel erneut zu autorisieren, und versuchen Sie es dann erneut:"
   },
   "consumers": {
+    "filter": "Nach Name oder PID filtern",
+    "noResults": "Keine Treffer in dieser Liste.",
+    "pause": "Pausieren",
+    "resume": "Fortsetzen",
+    "threads": "Threads",
+    "cpuTime": "CPU-Zeit",
+    "storageInfo": {
+      "images": "Image-Schichten von Docker. Mehrere Projekte können dieselbe Schicht nutzen.",
+      "volumes": "Daten in Docker-Volumes, auch gemeinsam genutzte Volumes und solche von gestoppten Containern.",
+      "layers": "Dateien, die Container außerhalb eingebundener Volumes schreiben.",
+      "cache": "Wiederverwendbare Build-Daten ohne Schichten, die bereits in Images enthalten sind."
+    },
     "title": "Größte Verbraucher",
     "projects": "Docker-Projekte",
     "processes": "Hostprozesse",

@@ -564,6 +564,18 @@
     "hostChannelReauthorizeFix": "ホスト上でこれを実行してチャネルキーを再承認し、再試行してください:"
   },
   "consumers": {
+    "filter": "名前または PID で絞り込み",
+    "noResults": "一致する項目がありません。",
+    "pause": "一時停止",
+    "resume": "再開",
+    "threads": "スレッド数",
+    "cpuTime": "CPU 時間",
+    "storageInfo": {
+      "images": "Docker イメージのレイヤーです。複数のプロジェクトが同じレイヤーを使用できます。",
+      "volumes": "共有ボリュームやコンテナの停止後に残るボリュームを含む Docker ボリュームのデータです。",
+      "layers": "マウントしたボリュームの外でコンテナ内に書き込まれたファイルです。",
+      "cache": "Docker が再利用できるビルドデータです。イメージに計上済みのレイヤーは除きます。"
+    },
     "title": "リソース使用量の上位",
     "projects": "Docker プロジェクト",
     "processes": "ホストのプロセス",

@@ -112,14 +112,14 @@ describe("server monitor host command", () => {
       /proc/*/stat)
         if [ -f "$STATS_FIXTURE/sample" ]; then ticks=125; started=20
         else ticks=100; started=10; touch "$STATS_FIXTURE/sample"; fi
-        echo "17 (web (job)) S 0 0 0 0 0 0 0 0 0 0 $ticks 0 0 0 0 0 0 0 5 0 256"
+        echo "17 (web (job)) S 0 0 0 0 0 0 0 0 0 0 $ticks 15 0 0 0 0 6 0 5 0 256"
         echo "18 (short) S 0 0 0 0 0 0 0 0 0 0 $ticks 0 0 0 0 0 0 0 $started 0 256" ;;
       *) exit 1 ;;
     esac`);
     const raw = execFileSync("/bin/sh", ["-c", SERVER_USAGE_DETAIL_COMMAND], { env, encoding: "utf8", timeout: 12000 });
     expect(JSON.parse(raw)).toEqual({
       cores: 4, netRx: 120, netTx: 450, diskRead: 5120, diskWrite: 10240,
-      top: [{ pid: 17, name: "web__job_", cpu: 25, memMb: 1 }],
+      top: [{ pid: 17, name: "web__job_", cpu: 25, memMb: 1, threads: 6, cpuSeconds: 1.4 }],
     });
   });
   it("fails a broken macOS probe instead of emitting invented zero statistics", () => {

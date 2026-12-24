@@ -564,6 +564,18 @@
     "hostChannelReauthorizeFix": "Exécutez ceci sur l'hôte pour réautoriser la clé du canal, puis réessayez :"
   },
   "consumers": {
+    "filter": "Filtrer par nom ou PID",
+    "noResults": "Aucun résultat dans cette liste.",
+    "pause": "Pause",
+    "resume": "Reprendre",
+    "threads": "Threads",
+    "cpuTime": "Temps CPU",
+    "storageInfo": {
+      "images": "Couches des images Docker. Plusieurs projets peuvent utiliser la même couche.",
+      "volumes": "Données des volumes Docker, y compris les volumes partagés et ceux qui subsistent après l’arrêt d’un conteneur.",
+      "layers": "Fichiers écrits dans les conteneurs en dehors des volumes montés.",
+      "cache": "Données de compilation réutilisables, hors couches déjà comptées dans les images."
+    },
     "title": "Principaux consommateurs",
     "projects": "Projets Docker",
     "processes": "Processus de l’hôte",

@@ -1,13 +1,10 @@
-import dynamic from "next/dynamic";
-import { useState } from "react";
+import Link from "next/link";
 import type { ServerMetric } from "@/components/servers/ServerResourceInspector";
 import { formatBytes } from "@/lib/formatBytes";
 import { Icon as UiIcon, type IconName } from "@repo/ui/icons";
 import type { ComponentStatus, ServerStats } from "@/lib/api/system";
 import { useI18n, interpolate } from "@/components/i18n-provider";
 import { Button } from "@/components/ui/button";
-
-const ServerResourceInspector = dynamic(() => import("@/components/servers/ServerResourceInspector"));
 
 function formatUptime(seconds: string): string {
   const s = Math.floor(parseFloat(seconds));
@@ -47,23 +44,17 @@ function StatCard({
   value,
   sub,
   pct,
-  onInspect,
+  href,
 }: {
   icon: IconName;
   label: string;
   value: string;
   sub?: string;
   pct?: number;
-  onInspect?: () => void;
+  href?: string;
 }) {
-  const Card = onInspect ? "button" : "div";
-  return (
-    <Card
-      type={onInspect ? "button" : undefined}
-      aria-haspopup={onInspect ? "dialog" : undefined}
-      onClick={onInspect}
-      className={`min-w-0 bg-card rounded-2xl p-5 text-start ${onInspect ? "group cursor-pointer transition-colors hover:bg-muted/70 focus-visible:outline-2 focus-visible:outline-ring" : ""}`}
-    >
+  const content = (
+    <>
       <span className="flex items-center gap-2 mb-3">
         <UiIcon name={Icon}
           className="size-4 text-muted-foreground"
@@ -71,7 +62,7 @@ function StatCard({
         <span className="text-xs font-medium text-muted-foreground uppercase tracking-wide">
           {label}
         </span>
-        {onInspect && <UiIcon name="arrow-up-right" className="ms-auto size-4 text-muted-foreground group-hover:text-foreground" />}
+        {href && <UiIcon name="arrow-up-right" className="ms-auto size-4 text-muted-foreground group-hover:text-foreground" />}
       </span>
       <span className="block text-2xl font-semibold text-foreground tracking-tight tabular-nums">
         {value}
@@ -80,8 +71,15 @@ function StatCard({
         <span className="block text-xs text-muted-foreground mt-1 tabular-nums">{sub}</span>
       )}
       {pct != null && <UsageBar pct={pct} />}
-    </Card>
+    </>
   );
+  const surface = "min-w-0 bg-card rounded-2xl p-5 text-start";
+  return href ? (
+    <Link href={href} prefetch={false}
+      className={`${surface} group transition-colors hover:bg-muted/70 focus-visible:outline-2 focus-visible:outline-ring`}>
+      {content}
+    </Link>
+  ) : <div className={surface}>{content}</div>;
 }
 
 export function OverviewTab({
@@ -92,7 +90,7 @@ export function OverviewTab({
   monitorError,
   onReconnectMonitor,
   showComponents = true,
-  inspectServerId,
+  activityHref,
 }: {
   stats: ServerStats | null;
   components: ComponentStatus[];
@@ -101,11 +99,9 @@ export function OverviewTab({
   monitorError: string | null;
   onReconnectMonitor: () => void;
   showComponents?: boolean;
-  inspectServerId?: string;
+  activityHref?: (metric: ServerMetric) => string;
 }) {
   const { t } = useI18n();
-  const [metric, setMetric] = useState<ServerMetric | null>(null);
-  const inspect = (key: ServerMetric) => inspectServerId ? () => setMetric(key) : undefined;
   const healthyCount = components.filter((c) => c.healthy).length;
   const totalCount = components.length;
   const allHealthy = totalCount > 0 && healthyCount === totalCount;
@@ -129,7 +125,7 @@ export function OverviewTab({
       <div className="grid grid-cols-2 @min-[44rem]/server-overview:grid-cols-4 gap-4">
         <StatCard
           icon={"cpu"}
-          onInspect={inspect("cpu")}
+          href={activityHref?.("cpu")}
           label={t.servers.overview.cpu}
           value={stats ? `${stats.cpu}%` : "-"}
           sub={
@@ -145,7 +141,7 @@ export function OverviewTab({
         />
         <StatCard
           icon={"memory"}
-          onInspect={inspect("memory")}
+          href={activityHref?.("memory")}
           label={t.servers.overview.memory}
           value={stats ? `${memPct}%` : "-"}
           sub={
@@ -160,7 +156,7 @@ export function OverviewTab({
         />
         <StatCard
           icon={"hard-drive"}
-          onInspect={inspect("disk")}
+          href={activityHref?.("disk")}
           label={t.servers.overview.disk}
           value={stats ? `${diskPct}%` : "-"}
           sub={
@@ -180,15 +176,6 @@ export function OverviewTab({
           sub={stats ? t.servers.overview.sinceLastBoot : undefined}
         />
       </div>
-
-      {metric && inspectServerId && (
-        <ServerResourceInspector
-          key={inspectServerId}
-          serverId={inspectServerId}
-          initialMetric={metric}
-          onClose={() => setMetric(null)}
-        />
-      )}
 
       {/* Components - inline-header card pattern matching the rest of
           the dashboard. No icon-in-emerald-circle; just a small muted

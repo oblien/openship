@@ -16,38 +16,41 @@ export function dockerProjectStorage(
   snapshot: DockerStorageSnapshot,
   projects: Array<{ id: string; slug?: string | null }>,
 ) {
-  const bytes = new Map<string, number | null>(projects.map((project) => [project.id, 0]));
-  const owners = new Map<string, Set<string>>();
-  const add = (id: string, value: number | undefined) => {
-    if (!bytes.has(id) || bytes.get(id) === null) return;
-    bytes.set(
-      id,
-      typeof value === "number" && Number.isFinite(value) && value >= 0
-        ? bytes.get(id)! + value
-        : null,
-    );
+  type Storage = { layers: number; volumes: number };
+  const sizes = new Map<string, Storage | null>(projects.map(p => [p.id, { layers: 0, volumes: 0 }]));
+  // null means at least one unowned mount or multiple distinct projects.
+  const owners = new Map<string, string | null>();
+  const add = (id: string, field: keyof Storage, value: number | undefined) => {
+    const current = sizes.get(id);
+    if (!current) return;
+    if (typeof value === "number" && Number.isFinite(value) && value >= 0) current[field] += value;
+    else sizes.set(id, null);
   };
   for (const container of snapshot.Containers ?? []) {
     const id = container.Labels?.["openship.project"];
-    if (!id || !bytes.has(id)) continue;
     // Engines using an omitempty integer omit SizeRw for an empty writable
     // layer. /system/df still measured it; negative sizes remain unavailable.
-    add(id, container.SizeRw === undefined ? 0 : container.SizeRw);
+    if (id) add(id, "layers", container.SizeRw === undefined ? 0 : container.SizeRw);
     for (const mount of container.Mounts ?? [])
       if (mount.Type === "volume" && mount.Name) {
-        const set = owners.get(mount.Name) ?? new Set<string>();
-        set.add(id);
-        owners.set(mount.Name, set);
+        const previous = owners.get(mount.Name);
+        if (previous === undefined) owners.set(mount.Name, id || null);
+        else if (previous !== id) owners.set(mount.Name, null);
       }
   }
   for (const volume of snapshot.Volumes ?? []) {
     const attached = owners.get(volume.Name);
-    // If users explicitly share a volume, account for it with shared storage.
-    if (attached && attached.size > 1) continue;
-    const id = attached?.values().next().value ?? volume.Labels?.["openship.project"];
-    if (id) add(id, volume.UsageData?.Size);
+    const label = volume.Labels?.["openship.project"];
+    // Only exclusive volumes belong in project totals. Even an unlisted
+    // container can make a volume shared, and conflicting labels are ambiguous.
+    if (attached === null || (attached && label && label !== attached)) continue;
+    const id = attached ?? label;
+    if (id) add(id, "volumes", volume.UsageData?.Size);
   }
-  return projects.map((project) => ({ id: project.id, bytes: bytes.get(project.id) ?? null }));
+  return projects.map(({ id }) => {
+    const storage = sizes.get(id);
+    return storage ? { id, bytes: storage.layers + storage.volumes, storage } : { id, bytes: null };
+  });
 }
 
 /** Host-wide totals from the same sized inventory, without exposing

@@ -1,38 +1,54 @@
 // @vitest-environment happy-dom
-import { act } from "react";
+import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { I18nProvider } from "@/components/i18n-provider";
 import { OverviewTab } from "@/app/(dashboard)/servers/[serverId]/_components/overview-tab";
-import ServerResourceInspector from "./ServerResourceInspector";
+import { serverTabHref } from "@/app/(dashboard)/servers/[serverId]/_components/server-tabs";
+import ServerResourceInspector, { type ServerMetric } from "./ServerResourceInspector";
 
-const read = vi.hoisted(() => vi.fn());
-vi.mock("@/lib/api/system", () => ({ systemApi: { serverUsageConsumers: read } }));
-
+const monitor = vi.hoisted(() => vi.fn());
+vi.mock("@/hooks/useMonitorStream", () => ({ useMonitorStream: monitor }));
 let root: Root;
 let host: HTMLElement;
-const close = vi.fn();
 const snapshot = {
   measuredAt: "2026-12-10T10:30:00Z", partial: false,
+  host: { cpuPercent: 68, memoryUsedMb: 1024, memoryTotalMb: 2048, diskUsedMb: 3000, diskTotalMb: 5000 },
   projects: [
     { id: "worker", name: "Worker", deploymentId: "old", environment: "Testing", cpuPercent: 5, memoryMb: 500, diskBytes: null, canStop: false, canDelete: false },
-    { id: "api", name: "API", deploymentId: "live", environment: "Production", cpuPercent: 50, memoryMb: 30, diskBytes: null, canStop: true, canDelete: true },
+    { id: "api", name: "API", deploymentId: "live", environment: "Production", cpuPercent: 50, memoryMb: 30, diskBytes: null, canStop: true, canDelete: true,
+      containers: [{ service: "web", cpuPercent: 50, memoryMb: 30 }] },
   ],
-  processes: [{ name: "node", pid: 32, cpuPercent: 45, memoryMb: 100 }],
+  processes: [{ name: "node", pid: 32, cpuPercent: 45, memoryMb: 100, threads: 8, cpuSeconds: 46 }],
 };
-const dialog = () => document.querySelector<HTMLElement>('[role="dialog"]')!;
-const first = () => dialog().querySelector("li")!.textContent;
+const disk = {
+  ...snapshot, projects: [{ ...snapshot.projects[1], containers: undefined, diskBytes: 2048, storage: { layers: 512, volumes: 1536 } }],
+  processes: [], storage: { volumes: 4096, images: 2048, layers: 0, cache: null },
+};
+
+function Activity() {
+  const [metric, select] = useState<ServerMetric>("cpu");
+  return <I18nProvider><ServerResourceInspector serverId="s1" metric={metric} onMetricChange={select} /></I18nProvider>;
+}
+
 const select = async (label: string) => {
-  const tab = [...dialog().querySelectorAll("button")].find(el => el.textContent?.trim() === label)!;
-  await act(async () => tab.click());
+  const button = [...host.querySelectorAll("button")].find(el =>
+    el.getAttribute("aria-label") === label || el.textContent?.startsWith(label));
+  expect(button, label).toBeTruthy();
+  await act(async () => button!.click());
 };
+const first = () => host.querySelector("li")!.textContent;
+const render = () => act(async () => root.render(<Activity />));
 
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  localStorage.clear();
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
-  read.mockReset().mockResolvedValue(snapshot);
+  monitor.mockReset().mockImplementation((_id, enabled, resource) => ({
+    consumers: resource === "disk" ? disk : snapshot, isConnected: enabled, paused: false, error: null,
+  }));
 });
 
 afterEach(async () => {
@@ -41,62 +57,86 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-it("requests nothing on the overview and makes only the three resource cards interactive", async () => {
-  const render = (id?: string) => act(async () => root.render(
+it("links the three eligible cards to Activity, keeping other URL options without opening a stream", async () => {
+  const show = (enabled: boolean) => act(async () => root.render(
     <I18nProvider>
       <OverviewTab stats={null} components={[]} checking={false} showComponents={false}
-        monitorConnected monitorError={null} onReconnectMonitor={vi.fn()} inspectServerId={id} />
+        monitorConnected monitorError={null} onReconnectMonitor={vi.fn()}
+        activityHref={enabled ? metric => serverTabHref("/servers/s1", "source=list", "activity", metric) : undefined} />
     </I18nProvider>,
   ));
-  await render();
-  expect(host.querySelectorAll("button")).toHaveLength(0);
-  await render("s1");
-  const cards = host.querySelectorAll<HTMLButtonElement>('button[aria-haspopup="dialog"]');
-  expect(cards).toHaveLength(3);
-  expect(read).not.toHaveBeenCalled();
-  await act(async () => cards[1].click());
-  expect(read).toHaveBeenCalledExactlyOnceWith("s1", "compute");
-  expect(first()).toContain("Worker");
-  await act(async () => dialog().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
-  expect(dialog()).toBeNull();
+  await show(false);
+  expect(host.querySelector("a")).toBeNull();
+  await show(true);
+  expect([...host.querySelectorAll("a")].map(a => a.getAttribute("href"))).toEqual(
+    ["cpu", "memory", "disk"].map(metric => "/servers/s1?source=list&tab=activity&metric=" + metric),
+  );
+  expect(serverTabHref("/servers/s1", "tab=activity&metric=disk", "overview")).toBe("/servers/s1?tab=overview");
+  expect(monitor).not.toHaveBeenCalled();
 });
 
-it("reorders the same compute reading and exposes review links only on authorized projects", async () => {
-  await act(async () => root.render(<I18nProvider><ServerResourceInspector serverId="s1" initialMetric="cpu" onClose={close} /></I18nProvider>));
+it("sorts in place and only exposes project review links inside authorized expanded rows", async () => {
+  await render();
   expect(first()).toContain("API");
-  const actions = dialog().querySelectorAll('a[href*="review="]');
-  expect([...actions].map(el => el.getAttribute("href"))).toEqual([
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+  expect(host.querySelector("a")).toBeNull();
+  await select("API");
+  expect(first()).toContain("web");
+  expect([...host.querySelectorAll('a[href*="review="]')].map(el => el.getAttribute("href"))).toEqual([
     "/projects/api/advanced?review=stop&deployment=live",
     "/projects/api/advanced?review=delete&deployment=live",
   ]);
-  expect(dialog().textContent).toContain("node");
   await select("Memory");
   expect(first()).toContain("Worker");
-  expect(read).toHaveBeenCalledTimes(1);
-  read.mockResolvedValueOnce({
-    ...snapshot, projects: [{ ...snapshot.projects[1], diskBytes: 2048 }], processes: [],
-    storage: { volumes: 4096, images: 2048, layers: 0, cache: null },
-  });
+  expect(host.textContent).toContain("web");
+  expect(monitor).toHaveBeenLastCalledWith("s1", true, "compute");
+  await select("Worker");
+  expect(host.querySelector('a[href*="review="]')).toBeNull();
+  await select("node");
+  expect(host.textContent).toContain("Threads");
+  expect(host.textContent).toContain("46 s");
+  await select("Host processes");
+  expect(host.textContent).not.toContain("node");
+  await select("Pause");
+  expect(monitor).toHaveBeenLastCalledWith("s1", false, "compute");
+  expect(first()).toContain("Worker");
+  await select("Resume");
   await select("Disk");
-  expect(read).toHaveBeenLastCalledWith("s1", "disk");
+  expect(monitor).toHaveBeenLastCalledWith("s1", true, "disk");
   expect(first()).toContain("2.0 KB");
-  expect(dialog().textContent).not.toContain("node");
-  const totals = dialog().querySelectorAll("ol")[1];
-  expect(totals.querySelector("li")?.textContent).toContain("Volumes");
+  await select("API");
+  expect(first()).toContain("1.5 KB");
+  const totals = host.querySelectorAll("ol")[1];
   expect(totals.querySelectorAll("li")).toHaveLength(3);
-  expect(totals.querySelector("a,button")).toBeNull();
+  await select("Volumes");
+  expect(totals.textContent).toContain("shared volumes");
+  expect(totals.querySelector("a")).toBeNull();
 });
 
-it("discards a late compute response after choosing disk and allows retry", async () => {
-  let finish!: (value: typeof snapshot) => void;
-  read.mockReturnValueOnce(new Promise(resolve => { finish = resolve; })).mockRejectedValueOnce(new Error("Unavailable"));
-  await act(async () => root.render(<I18nProvider><ServerResourceInspector serverId="s1" initialMetric="cpu" onClose={close} /></I18nProvider>));
+it("keeps one paused reading across compute metrics and starts Disk on selection", async () => {
+  await render();
+  await select("Pause");
+  await select("Memory");
+  expect(monitor).toHaveBeenLastCalledWith("s1", false, "compute");
+  monitor.mockClear();
   await select("Disk");
-  await act(async () => finish(snapshot));
-  expect(dialog().querySelector('[role="alert"]')).toBeTruthy();
-  expect(dialog().textContent).not.toContain("Worker");
-  read.mockResolvedValueOnce({ ...snapshot, projects: [], processes: [] });
-  await act(async () => dialog().querySelector<HTMLButtonElement>('[aria-label="Refresh resource usage"]')!.click());
-  expect(read).toHaveBeenCalledTimes(3);
-  expect(dialog().textContent).toContain("No measurable");
+  expect(monitor).not.toHaveBeenCalledWith("s1", true, "compute");
+  expect(monitor).toHaveBeenLastCalledWith("s1", true, "disk");
+});
+
+it("filters locally by PID and keeps disconnected results read-only", async () => {
+  const reconnect = vi.fn();
+  monitor.mockReturnValue({ consumers: snapshot, isConnected: false, paused: false, error: "Connection lost", reconnect });
+  await render();
+  await select("API");
+  expect(host.querySelector('a[href*="review="]')).toBeNull();
+  await select("Retry");
+  expect(reconnect).toHaveBeenCalledOnce();
+  const input = host.querySelector("input")!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "32");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  expect(host.textContent).not.toContain("Worker");
+  expect(host.textContent).toContain("node");
 });

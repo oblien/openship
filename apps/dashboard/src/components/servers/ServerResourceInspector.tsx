@@ -4,44 +4,148 @@ import { useEffect, useState, type ReactNode } from "react";
 import Link from "next/link";
 import type { ServerUsageConsumers } from "@repo/contracts";
 import { Icon as UiIcon } from "@repo/ui/icons";
-import { useI18n } from "@/components/i18n-provider";
+import { useI18n, interpolate } from "@/components/i18n-provider";
+import { CollapsibleCard } from "@/components/monitoring/CollapsibleCard";
 import { formatBytes, formatMb } from "@/components/monitoring/format";
 import { Button } from "@/components/ui/button";
-import { Modal } from "@/components/ui/Modal";
-import { SkeletonList } from "@/components/ui/Skeleton";
-import { Tabs } from "@/components/ui/Tabs";
-import { useDialogFocus } from "@/hooks/useDialogFocus";
+import { Input } from "@/components/ui/input";
+import { SkeletonBlock, SkeletonList } from "@/components/ui/Skeleton";
 import { projectEnvironmentHref } from "@/context/project-environments";
-import { systemApi } from "@/lib/api/system";
-import { getApiErrorMessage } from "@/lib/api/client";
+import { useMonitorStream } from "@/hooks/useMonitorStream";
 
-export type ServerMetric = "cpu" | "memory" | "disk";
+const metrics = {
+  cpu: { icon: "cpu", color: "var(--chart-series-3)" },
+  memory: { icon: "memory", color: "var(--chart-series-1)" },
+  disk: { icon: "hard-drive", color: "var(--chart-series-4)" },
+} as const;
+
+export type ServerMetric = keyof typeof metrics;
 type Project = ServerUsageConsumers["projects"][number];
+type Process = ServerUsageConsumers["processes"][number];
+type ActivityProps = {
+  serverId: string;
+  metric: ServerMetric;
+  onMetricChange: (metric: ServerMetric) => void;
+};
 
-function ProjectActions({ project }: { project: Project }) {
-  const { t } = useI18n();
+function percent(value: number | null, locale: string) {
+  return value == null ? "—" : value.toLocaleString(locale, { maximumFractionDigits: 2 }) + "%";
+}
+
+function Meter({ metric, value, segmented = false }: { metric: ServerMetric; value: number; segmented?: boolean }) {
+  return (
+    <span aria-hidden className={`block overflow-hidden bg-foreground/[.07] ${segmented ? "h-2 rounded-sm" : "h-1 rounded-full"}`}
+      style={segmented ? { maskImage: "repeating-linear-gradient(to right, black 0 5px, transparent 5px 7px)" } : undefined}>
+      <span className="block h-full motion-safe:transition-[width] duration-500"
+        style={{ width: `${Math.max(0, Math.min(100, value))}%`, backgroundColor: metrics[metric].color }} />
+    </span>
+  );
+}
+
+function MetricPicker({ metric, onMetricChange, host, loading }: Pick<ActivityProps, "metric" | "onMetricChange"> & {
+  host?: ServerUsageConsumers["host"];
+  loading: boolean;
+}) {
+  const { t, locale } = useI18n();
+  const labels = t.servers.overview;
+  return (
+    <div className="grid grid-cols-3 gap-1 rounded-2xl bg-card p-1.5" role="group" aria-label={t.servers.resources.usageTitle}>
+      {(["cpu", "memory", "disk"] as const).map(key => {
+        const { icon, color } = metrics[key];
+        const used = key === "memory" ? host?.memoryUsedMb : key === "disk" ? host?.diskUsedMb : undefined;
+        const total = key === "memory" ? host?.memoryTotalMb : key === "disk" ? host?.diskTotalMb : undefined;
+        const pct = key === "cpu" ? host?.cpuPercent : total && used != null ? used * 100 / total : undefined;
+        const capacity = used != null && total ? interpolate(labels.usageOf, { used: formatMb(used), total: formatMb(total) }) : undefined;
+        return (
+          <button key={key} type="button" aria-pressed={key === metric} aria-label={labels[key]} title={capacity}
+            onClick={() => onMetricChange(key)}
+            className="min-w-0 space-y-3 rounded-xl px-2 py-3 text-start text-muted-foreground transition-colors hover:bg-muted/60 focus-visible:outline-ring aria-pressed:bg-muted aria-pressed:text-foreground @min-[36rem]/activity:px-5 @min-[36rem]/activity:py-4">
+            <span className="flex items-center gap-2 text-sm font-medium">
+              <UiIcon name={icon} className="size-4 shrink-0" style={{ color }} aria-hidden />
+              <span className="truncate">{labels[key]}</span>
+              {key === metric && <UiIcon name="check" className="ms-auto hidden size-4 shrink-0 @min-[36rem]/activity:block" />}
+            </span>
+            {loading && <>
+              <SkeletonBlock className="my-4 h-5 w-12" />
+              <SkeletonBlock className="h-2" />
+            </>}
+            {host && <>
+              <span className="flex flex-wrap items-baseline gap-x-3 tabular-nums">
+                <span className="text-xl font-semibold tracking-tight text-foreground">{pct == null ? "—" : percent(Math.round(pct), locale)}</span>
+                {capacity && <span className="hidden text-xs text-muted-foreground @min-[44rem]/activity:inline">{capacity}</span>}
+              </span>
+              <Meter metric={key} value={pct ?? 0} segmented />
+            </>}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+function ProjectDetails({ project, metric, connected }: { project: Project; metric: ServerMetric; connected: boolean }) {
+  const { t, locale } = useI18n();
+  const copy = t.servers.consumers;
   const review = (action: "stop" | "delete") =>
     projectEnvironmentHref(project.id, "advanced") + "?" +
       new URLSearchParams({ review: action, deployment: project.deploymentId });
+  const containers = project.containers?.slice().sort((a, b) => metric === "cpu"
+    ? (b.cpuPercent ?? 0) - (a.cpuPercent ?? 0) : b.memoryMb - a.memoryMb);
   return (
-    <div className="flex shrink-0 items-center">
-      {project.canStop && (
-        <Button asChild variant="ghost" size="icon">
-          <Link prefetch={false} href={review("stop")} title={t.servers.consumers.stop}
-            aria-label={`${t.servers.consumers.stop} · ${project.name} · ${project.environment}`}>
-            <UiIcon name="pause" />
+    <div className="space-y-3">
+      {containers?.map(({ service, cpuPercent, memoryMb }, i) => (
+        <div key={i} className="flex items-center gap-3 text-xs tabular-nums">
+          <UiIcon name="layers" aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+          <span className="min-w-0 flex-1 truncate">{service || `${t.actions.container} ${i + 1}`}</span>
+          <span>{percent(cpuPercent, locale)} {t.servers.overview.cpu}</span>
+          <bdi className="min-w-16 text-end" dir="ltr">{formatMb(memoryMb)}</bdi>
+        </div>
+      ))}
+      {project.storage && (
+        <dl className="flex flex-wrap gap-x-6 gap-y-2">
+          <Fact label={copy.layers} value={formatBytes(project.storage.layers)} />
+          <Fact label={copy.volumes} value={formatBytes(project.storage.volumes)} />
+        </dl>
+      )}
+      <div className="flex flex-wrap items-center gap-2">
+        <Button asChild variant="secondary" size="sm">
+          <Link prefetch={false} href={projectEnvironmentHref(project.id)}>
+            {t.servers.managedControls.workloads.openProject}<UiIcon name="arrow-up-right" />
           </Link>
         </Button>
-      )}
-      {project.canDelete && (
-        <Button asChild variant="ghost" size="icon" className="hover:text-danger">
-          <Link prefetch={false} href={review("delete")} title={t.projectSettings.advanced.projectMenu.delete}
-            aria-label={`${t.projectSettings.advanced.projectMenu.delete} · ${project.name} · ${project.environment}`}>
-            <UiIcon name="trash" />
-          </Link>
-        </Button>
-      )}
+        {connected && project.canStop && (
+          <Button asChild variant="ghost" size="sm">
+            <Link prefetch={false} href={review("stop")}><UiIcon name="pause" />{copy.stop}</Link>
+          </Button>
+        )}
+        {connected && project.canDelete && (
+          <Button asChild variant="ghost" size="sm" className="text-danger hover:text-danger">
+            <Link prefetch={false} href={review("delete")}><UiIcon name="trash" />{t.projectSettings.advanced.projectMenu.delete}</Link>
+          </Button>
+        )}
+      </div>
     </div>
+  );
+}
+
+function Fact({ label, value }: { label: string; value: ReactNode }) {
+  return <div className="space-y-1 text-xs">
+    <dt className="text-muted-foreground">{label}</dt>
+    <dd className="font-medium tabular-nums"><bdi dir="ltr">{value}</bdi></dd>
+  </div>;
+}
+
+function ProcessDetails({ process }: { process: Process }) {
+  const { t, locale } = useI18n();
+  const copy = t.servers.consumers;
+  return (
+    <dl className="flex flex-wrap gap-x-6 gap-y-3">
+      <Fact label={t.servers.usageHistory.pid} value={process.pid} />
+      <Fact label={t.servers.overview.cpu} value={percent(process.cpuPercent, locale)} />
+      <Fact label={t.servers.overview.memory} value={formatMb(process.memoryMb)} />
+      {process.threads != null && <Fact label={copy.threads} value={process.threads} />}
+      {process.cpuSeconds != null && <Fact label={copy.cpuTime} value={process.cpuSeconds.toLocaleString(locale) + " s"} />}
+    </dl>
   );
 }
 
@@ -50,146 +154,118 @@ interface ConsumerRow {
   name: string;
   detail?: string;
   value: number | null;
-  project?: Project;
+  content: ReactNode;
 }
 
-function RankedList({ title, rows, metric, tools }: {
-  title: string; rows: ConsumerRow[]; metric: ServerMetric; tools?: ReactNode;
+function RankedList({ group, metric, rows, query }: {
+  group: "projects" | "processes" | "totals"; metric: ServerMetric; rows: ConsumerRow[]; query: string;
 }) {
   const { t, locale } = useI18n();
+  const copy = t.servers.consumers;
+  const [expanded, setExpanded] = useState<string | null>(null);
   const ranked = rows
     .filter((row): row is ConsumerRow & { value: number } => row.value !== null)
     .sort((a, b) => b.value - a.value)
     .slice(0, 10);
-  const format = (value: number) => metric === "cpu"
-    ? value.toLocaleString(locale, { maximumFractionDigits: 2 }) + "%"
-    : metric === "disk" ? formatBytes(value) : formatMb(value);
-  if (!ranked.length && !tools) return null;
   const peak = metric === "cpu" ? 100 : ranked[0]?.value || 1;
+  const visible = ranked.filter(row => `${row.name} ${row.detail ?? ""}`.toLocaleLowerCase(locale).includes(query));
+  const format = (value: number) => metric === "cpu"
+    ? percent(value, locale) : metric === "disk" ? formatBytes(value) : formatMb(value);
   return (
-    <section className="space-y-2">
-      <div className="flex items-center justify-between gap-2">
-        <h3 className="text-sm font-medium">{title}</h3>
-        {tools}
-      </div>
-      {ranked.length === 0 ? (
-        <p className="py-3 text-sm text-muted-foreground">{t.servers.consumers.empty}</p>
+    <CollapsibleCard title={copy[group]} summary={String(visible.length)} storageKey={`server-activity:${group}`} defaultOpen>
+      {visible.length === 0 ? (
+        <p className="px-5 pb-5 pt-3 text-sm text-muted-foreground">{query ? copy.noResults : copy.empty}</p>
       ) : (
-        <ol className="divide-y divide-border/40 rounded-2xl bg-muted/40 px-4">
-          {ranked.map(({ key, name, detail, value, project }) => (
-            <li key={key} className="flex items-center gap-3 py-3">
-              <div className="min-w-0 flex-1 space-y-2">
-                <div className="flex items-center justify-between gap-2 text-sm">
-                  <span className="truncate" title={[name, detail].filter(Boolean).join(" · ")}>
-                    {project ? (
-                      <Link prefetch={false} href={projectEnvironmentHref(project.id)} className="hover:underline">{name}</Link>
-                    ) : name}
-                    {detail && <span className="text-xs text-muted-foreground"> · {detail}</span>}
+        <ol className="@container/ranking divide-y divide-border/40 pb-1">
+          {visible.map(({ key, name, detail, value, content }) => {
+            const open = key === expanded;
+            return (
+              <li key={key}>
+                <button type="button" aria-expanded={open} onClick={() => setExpanded(open ? null : key)}
+                  className="flex w-full items-center gap-2 px-5 py-3.5 text-start text-sm @min-[27rem]/ranking:gap-3 hover:bg-muted/50 focus-visible:bg-muted focus-visible:outline-none">
+                  <span className="min-w-0 flex-1">
+                    <span className={`block font-medium ${open ? "[overflow-wrap:anywhere]" : "truncate"}`} title={name}><bdi>{name}</bdi></span>
+                    {detail && <span className="block truncate text-xs text-muted-foreground">{detail}</span>}
                   </span>
-                  <span className="shrink-0 font-medium tabular-nums">{format(value)}</span>
-                </div>
-                <div className="h-1 overflow-hidden rounded-full bg-muted" aria-hidden="true">
-                  <div className="h-full rounded-full bg-foreground/50" style={{ width: `${Math.min(100, value / peak * 100)}%` }} />
-                </div>
-              </div>
-              {project && (project.canStop || project.canDelete) && <ProjectActions project={project} />}
-            </li>
-          ))}
+                  <span className="hidden w-[18%] @min-[21rem]/ranking:block @min-[27rem]/ranking:w-[28%]"><Meter metric={metric} value={value / peak * 100} /></span>
+                  <span className="min-w-[5.5em] text-end font-medium tabular-nums"><bdi dir="ltr">{format(value)}</bdi></span>
+                  <UiIcon name="chevron-down" aria-hidden className={`size-4 shrink-0 text-muted-foreground motion-safe:transition-transform ${open ? "rotate-180" : ""}`} />
+                </button>
+                {open && <div className="mx-3 mb-3 rounded-xl bg-background/60 p-4">{content}</div>}
+              </li>
+            );
+          })}
         </ol>
       )}
-    </section>
+    </CollapsibleCard>
   );
 }
 
-function Snapshot({ serverId, metric }: { serverId: string; metric: ServerMetric }) {
+export default function ServerResourceInspector({ serverId, metric, onMetricChange }: ActivityProps) {
   const { t, locale } = useI18n();
   const copy = t.servers.consumers;
-  const [attempt, setAttempt] = useState(0);
-  const [data, setData] = useState<ServerUsageConsumers | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const status = t.servers.resources;
+  const [paused, setPaused] = useState(false);
+  const [search, setSearch] = useState("");
   const resource = metric === "disk" ? "disk" : "compute";
-  useEffect(() => {
-    let active = true;
-    systemApi.serverUsageConsumers(serverId, resource)
-      .then(result => { if (active) setData(result); })
-      .catch(failure => { if (active) setError(getApiErrorMessage(failure)); });
-    return () => { active = false; };
-  }, [serverId, resource, attempt]);
+  // CPU and Memory sort the same paused sample. A different feed needs its own first reading.
+  useEffect(() => setPaused(false), [serverId, resource]);
+  const stream = useMonitorStream(serverId, !paused, resource);
+  const data = stream.consumers;
+  const live = stream.isConnected && !data?.recorded;
+  const query = search.trim().toLocaleLowerCase(locale);
+  const state = paused || stream.paused ? status.paused
+    : stream.error || data?.recorded ? status.lastReading : live ? status.live : status.connecting;
+  const secondary = resource === "disk" ? "totals" : "processes";
+  const storage = data?.storage;
+  const rows: ConsumerRow[] = resource === "disk"
+    ? (["images", "volumes", "layers", "cache"] as const).flatMap(key => storage?.[key] == null ? [] : [{
+        key, name: copy[key], value: storage[key],
+        content: <p className="text-xs leading-relaxed text-muted-foreground">{copy.storageInfo[key]}</p>,
+      }])
+    : (data?.processes ?? []).map(process => ({
+        key: `${process.pid}:${process.name}`, name: process.name, detail: `${t.servers.usageHistory.pid} ${process.pid}`,
+        value: metric === "cpu" ? process.cpuPercent : process.memoryMb,
+        content: <ProcessDetails process={process} />,
+      })).filter(row => row.value > 0);
 
-  const refresh = (
-    <Button type="button" variant="ghost" size="icon" aria-label={t.billing.resourceOverview.refresh}
-      onClick={() => { setData(null); setError(null); setAttempt(n => n + 1); }}>
-      <UiIcon name="refresh" />
-    </Button>
-  );
-  if (error) return (
-    <div className="flex items-center justify-between gap-3">
-      <p role="alert" className="text-sm text-danger">{error}</p>
-      {refresh}
-    </div>
-  );
-  if (!data) return <SkeletonList label={copy.title} count={4} />;
-  const storage = data.storage;
   return (
-    <div className="space-y-5">
-      {data.partial && <p role="status" className="text-xs text-warning">{copy.partial}</p>}
-      <RankedList title={copy.projects} metric={metric} tools={
-        <div className="flex items-center gap-1">
-          <time dateTime={data.measuredAt} className="text-xs text-muted-foreground tabular-nums">
-            {new Date(data.measuredAt).toLocaleTimeString(locale)}
-          </time>
-          {refresh}
-        </div>
-      } rows={data.projects.map(project => ({
-        key: project.id, name: project.name, detail: project.environment, project,
-        value: metric === "cpu" ? project.cpuPercent : metric === "memory" ? project.memoryMb : project.diskBytes,
-      }))} />
-      {metric !== "disk" && data.processes.length > 0 &&
-        <RankedList title={copy.processes} metric={metric} rows={data.processes.map(process => ({
-          key: String(process.pid), name: process.name, detail: `${t.servers.usageHistory.pid} ${process.pid}`,
-          value: (metric === "cpu" ? process.cpuPercent : process.memoryMb) || null,
-        }))} />}
-      {metric === "disk" && storage && (
-        <RankedList title={copy.totals} metric={metric} rows={
-          (["images", "volumes", "layers", "cache"] as const).map(key => ({
-            key, name: copy[key], value: storage[key],
-          }))
-        } />
-      )}
-      <p className="text-xs leading-relaxed text-muted-foreground">
-        {metric === "disk" ? copy.diskHint : copy.computeHint}
-      </p>
-    </div>
-  );
-}
-
-export default function ServerResourceInspector({ serverId, initialMetric, onClose }: {
-  serverId: string; initialMetric: ServerMetric; onClose: () => void;
-}) {
-  const { t } = useI18n();
-  const [metric, setMetric] = useState(initialMetric);
-  const title = t.servers.consumers.title;
-  const { dialog, onKeyDown } = useDialogFocus(onClose);
-  return (
-    <Modal isOpen onClose={onClose} showCloseButton={false} width="620px" maxWidth="100%" maxHeight="85dvh" overflow="hidden">
-      <div className="flex min-h-0 flex-col gap-3 p-5 sm:p-6" role="dialog" aria-modal="true" aria-label={title}
-        ref={dialog} tabIndex={-1} onKeyDown={onKeyDown}>
-        <header className="flex shrink-0 items-center justify-between gap-3">
-          <h2 className="text-lg font-semibold">{title}</h2>
-          <Button variant="ghost" size="icon" onClick={onClose} aria-label={t.billing.deployGate.close}>
-            <UiIcon name="close" aria-hidden />
-          </Button>
-        </header>
-        <Tabs<ServerMetric> className="shrink-0" size="sm" variant="pills" fullWidth centered value={metric} onChange={setMetric} ariaLabel={title}
-          tabs={[
-            { key: "cpu", label: t.servers.overview.cpu, icon: "cpu" },
-            { key: "memory", label: t.servers.overview.memory, icon: "memory" },
-            { key: "disk", label: t.servers.overview.disk, icon: "hard-drive" },
-          ]} />
-        <div className="min-h-0 overflow-y-auto">
-          <Snapshot key={metric === "disk" ? "disk" : "compute"} serverId={serverId} metric={metric} />
+    <section className="@container/activity space-y-5" aria-label={copy.title}>
+      <MetricPicker metric={metric} host={data?.host} loading={!data && !stream.error} onMetricChange={onMetricChange} />
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <label className="relative min-w-0 flex-1 basis-48 @min-[32rem]/activity:max-w-xs">
+          <UiIcon name="search" aria-hidden className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+          <Input type="search" variant="filled" className="h-9 ps-9" value={search} aria-label={copy.filter}
+            placeholder={copy.filter} onChange={event => setSearch(event.target.value)} />
+        </label>
+        <div className="ms-auto flex items-center gap-3 text-xs text-muted-foreground">
+          {data && <time className="tabular-nums" dateTime={data.measuredAt}>{new Date(data.measuredAt).toLocaleTimeString(locale)}</time>}
+          <span className={live ? "text-success" : ""}>{state}</span>
+          {!stream.error && <Button variant="secondary" size="sm" disabled={!data && !paused} onClick={() => setPaused(!paused)}>
+            <UiIcon name={paused ? "play" : "pause"} />{paused ? copy.resume : copy.pause}
+          </Button>}
         </div>
       </div>
-    </Modal>
+      {stream.error && (
+        <div role="alert" className="flex items-center justify-between gap-3 rounded-2xl bg-card p-4">
+          <span className="text-sm text-muted-foreground">{stream.error}</span>
+          <Button variant="secondary" size="sm" onClick={stream.reconnect}><UiIcon name="refresh" />{t.servers.banner.retry}</Button>
+        </div>
+      )}
+      {data ? <>
+        {data.partial && <p role="status" className="text-xs text-muted-foreground">{copy.partial}</p>}
+        <div className={`grid grid-cols-1 items-start gap-5 ${rows.length ? "@min-[56rem]/activity:grid-cols-2" : ""}`}>
+          <RankedList group="projects" metric={metric} query={query} rows={data.projects.map(project => ({
+            key: `${project.id}:${project.deploymentId}`, name: project.name, detail: project.environment,
+            value: metric === "cpu" ? project.cpuPercent : metric === "memory" ? project.memoryMb : project.diskBytes,
+            content: <ProjectDetails project={project} metric={metric} connected={!stream.error} />,
+          }))} />
+          {rows.length > 0 && <RankedList key={secondary} group={secondary} metric={metric} rows={rows} query={query} />}
+        </div>
+        <p className="text-xs leading-relaxed text-muted-foreground">
+          {metric === "disk" ? copy.diskHint : copy.computeHint}
+        </p>
+      </> : !stream.error && <SkeletonList label={copy.title} count={5} />}
+    </section>
   );
 }

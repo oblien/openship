@@ -627,6 +627,18 @@
     "showRawError": "Show raw error"
   },
   "consumers": {
+    "filter": "Filter by name or PID",
+    "noResults": "No matches in this list.",
+    "pause": "Pause",
+    "resume": "Resume",
+    "threads": "Threads",
+    "cpuTime": "CPU time",
+    "storageInfo": {
+      "images": "Layers stored by Docker images. Several projects can use the same layer.",
+      "volumes": "Data in Docker volumes, including shared volumes and volumes left after a container stops.",
+      "layers": "Files written inside containers, outside mounted volumes.",
+      "cache": "Build data that Docker can reuse, excluding layers already counted in images."
+    },
     "title": "Top consumers",
     "projects": "Docker projects",
     "processes": "Host processes",

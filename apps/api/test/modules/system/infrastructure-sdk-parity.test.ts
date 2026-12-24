@@ -79,7 +79,7 @@ describe("independent infrastructure through native SDK and HTTP", () => {
     const control = await seedProject(owner.orgId, { serverId, name: "control", appTemplateId: "openship" });
     await setActive(control.id, (await seedDeployment(control)).id);
     const container = (id: string, projectId: string, state = "running") =>
-      ({ id, state, labels: { "openship.project": projectId } });
+      ({ id, state, labels: { "openship.project": projectId, "openship.service": id } });
     const runtime = {
       listAllContainers: vi.fn(async () => [
         container("web", project.id), container("worker", project.id), container("old", project.id, "exited"),
@@ -97,7 +97,8 @@ describe("independent infrastructure through native SDK and HTTP", () => {
     };
     const create = vi.spyOn(deploymentRuntime, "createServerDockerRuntime").mockResolvedValue(runtime as never);
     const readHost = vi.spyOn(serverExecution, "withServerExecution").mockResolvedValue({
-      cores: 4, processes: [{ pid: 30, name: "node", cpuPercent: 200, memoryMb: 65 }],
+      host: { cpuPercent: 67, memoryUsedMb: 2048, memoryTotalMb: 4096, diskUsedMb: 2048, diskTotalMb: 10000 },
+      detail: { cores: 4, processes: [{ pid: 30, name: "node", cpuPercent: 200, memoryMb: 65 }] },
     });
     const [snapshot, http] = await Promise.all([
       native.usageConsumers(serverId, { resource: "compute" }),
@@ -108,6 +109,11 @@ describe("independent infrastructure through native SDK and HTTP", () => {
       { id: project.id, deploymentId: release.id, cpuPercent: 20, memoryMb: 300, diskBytes: null, canStop: true, canDelete: true },
       { id: control.id, canStop: false, canDelete: false },
     ]);
+    expect(snapshot.host?.memoryTotalMb).toBe(4096);
+    expect(snapshot.projects[0].containers).toEqual([
+      { service: "web", cpuPercent: 10, memoryMb: 150 },
+      { service: "worker", cpuPercent: 10, memoryMb: 150 },
+    ]);
     expect(snapshot.processes).toEqual([{ pid: 30, name: "node", cpuPercent: 50, memoryMb: 65 }]);
     expect(runtime.getUsage).toHaveBeenCalledTimes(3);
     expect(runtime.docker.info).not.toHaveBeenCalled();
@@ -116,6 +122,7 @@ describe("independent infrastructure through native SDK and HTTP", () => {
     const disk = await remote.usageConsumers(serverId, { resource: "disk" });
     expect(disk.projects).toMatchObject([{ id: project.id, diskBytes: 2048, cpuPercent: null, memoryMb: null }]);
     expect(disk.processes).toEqual([]);
+    expect(disk.projects[0].storage).toEqual({ layers: 1024, volumes: 1024 });
     expect(disk.storage).toMatchObject({ layers: 1024, volumes: 1024 });
     expect(runtime.docker.df).toHaveBeenCalledTimes(1);
     expect(runtime.listAllContainers).toHaveBeenCalledTimes(1);
@@ -138,9 +145,24 @@ describe("independent infrastructure through native SDK and HTTP", () => {
     const restricted = await scoped.native.usageConsumers(serverId, { resource: "compute" });
     expect(restricted.projects).toMatchObject([{ id: project.id, canStop: false, canDelete: false }]);
     expect(restricted.processes).toEqual([]);
+    expect(restricted.host).toBeUndefined();
     expect((await scoped.native.usageConsumers(serverId, { resource: "disk" })).storage).toBeUndefined();
+    for (const client of [scoped.native, scoped.remote]) {
+      const abort = new AbortController();
+      try {
+        const stream = client.monitor(serverId, { format: "compute", signal: abort.signal });
+        const iterator = stream[Symbol.asyncIterator]();
+        const event = (await iterator.next()).value;
+        expect(event?.event).toBe("consumers");
+        expect(JSON.parse(event.data)).toEqual(restricted);
+        abort.abort();
+        await iterator.return?.();
+      } finally {
+        abort.abort();
+      }
+    }
     expect(create).toHaveBeenCalledTimes(2);
-    expect(readHost).toHaveBeenCalledTimes(1);
+    expect(readHost).toHaveBeenCalledTimes(2);
   });
 
   it("refuses stale Stop and Delete confirmations after a redeploy, even with force", async () => {
@@ -191,6 +213,7 @@ describe("independent infrastructure through native SDK and HTTP", () => {
     expect(runtime.getUsage).not.toHaveBeenCalled();
     expect(runtime.docker.df).not.toHaveBeenCalled();
     expect(runtime.dispose).toHaveBeenCalledTimes(2);
+    host.mockResolvedValueOnce({ detail: null });
 
     // A failed read must not poison the shared cache for a later retry.
     runtime.docker.info.mockResolvedValueOnce({ Driver: "overlay2" });

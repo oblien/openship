@@ -285,7 +285,7 @@ export async function createNativePlatform(value: NativePlatformOptions): Promis
     openContainerApplyEvents: (ctx, id, input, settings = {}) => openStreamValues<DeploymentEvent>("servers.containerApplyEvents", ctx, [id, input], settings.signal),
     openInstallStream: (ctx, id, input, settings = {}) => openStreamValues<DeploymentEvent>("servers.installComponents", ctx, [id, input], settings.signal),
     openInstallEvents: (ctx, input = {}, settings = {}) => openStreamValues<DeploymentEvent>("servers.installEvents", ctx, [input], settings.signal),
-    openMonitor: (ctx, id, settings = {}) => openStreamValues<DeploymentEvent>("servers.monitor", ctx, [id], settings.signal),
+    openMonitor: (ctx, id, settings = {}) => openStreamValues<DeploymentEvent>("servers.monitor", ctx, [id, settings.format], settings.signal),
   };
   const operator: NativeOperator | undefined = options.administration ? Object.freeze<NativeOperator>({
     notices: Object.freeze<NativeOperator["notices"]>({

@@ -564,6 +564,18 @@
     "hostChannelReauthorizeFix": "Execute isto no host para autorizar novamente a chave do canal e tente de novo:"
   },
   "consumers": {
+    "filter": "Filtrar por nome ou PID",
+    "noResults": "Nenhum resultado nesta lista.",
+    "pause": "Pausar",
+    "resume": "Retomar",
+    "threads": "Threads",
+    "cpuTime": "Tempo de CPU",
+    "storageInfo": {
+      "images": "Camadas de imagens do Docker. Vários projetos podem usar a mesma camada.",
+      "volumes": "Dados em volumes do Docker, incluindo os compartilhados e os que permanecem após a parada de um contêiner.",
+      "layers": "Arquivos gravados nos contêineres fora dos volumes montados.",
+      "cache": "Dados que o Docker pode reutilizar em builds, excluindo as camadas já contabilizadas nas imagens."
+    },
     "title": "Maior consumo",
     "projects": "Projetos Docker",
     "processes": "Processos do servidor",

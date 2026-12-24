@@ -43,8 +43,9 @@ import {
   type ApplyServerContainerInput,
 } from "./server-containers";
 
-/** Default host stats remain compatible; usage is an opt-in managed resource sample. */
-export const ServerMonitorFormatSchema = Type.Union([Type.Literal("stats"), Type.Literal("usage")]);
+const ConsumerResource = Type.Union([Type.Literal("compute"), Type.Literal("disk")]);
+/** Host stats by default, managed allocation usage, or the open Activity view. */
+export const ServerMonitorFormatSchema = Type.Union([Type.Literal("stats"), Type.Literal("usage"), ConsumerResource]);
 export interface ServerMonitorOptions {
   signal?: AbortSignal;
   format?: Static<typeof ServerMonitorFormatSchema>;
@@ -57,10 +58,11 @@ export type ResourceUsageSample = Static<typeof ResourceUsageSampleSchema>;
 
 const ServerProcessesSchema = Type.Array(Type.Object({
   pid: Type.Number(), name: Type.String(), cpuPercent: Type.Number(), memoryMb: Type.Number(),
+  threads: Type.Optional(Type.Number()), cpuSeconds: Type.Optional(Type.Number()),
 }));
 
 const ServerUsageConsumersInput = Type.Object({
-  resource: Type.Union([Type.Literal("compute"), Type.Literal("disk")]),
+  resource: ConsumerResource,
 }, { additionalProperties: false });
 
 const measuredValue = Type.Union([Type.Number(), Type.Null()]);
@@ -68,6 +70,14 @@ export const ServerUsageConsumersSchema = Type.Object({
   measuredAt: Type.String(),
   partial: Type.Boolean(),
   processes: ServerProcessesSchema,
+  recorded: Type.Optional(Type.Boolean()),
+  host: Type.Optional(Type.Object({
+    cpuPercent: Type.Number(),
+    memoryUsedMb: Type.Number(),
+    memoryTotalMb: Type.Number(),
+    diskUsedMb: Type.Number(),
+    diskTotalMb: Type.Number(),
+  })),
   storage: Type.Optional(Type.Object({
     images: measuredValue,
     layers: measuredValue,
@@ -82,6 +92,10 @@ export const ServerUsageConsumersSchema = Type.Object({
     cpuPercent: measuredValue,
     memoryMb: measuredValue,
     diskBytes: measuredValue,
+    storage: Type.Optional(Type.Object({ layers: Type.Number(), volumes: Type.Number() })),
+    containers: Type.Optional(Type.Array(Type.Object({
+      service: Type.String(), cpuPercent: measuredValue, memoryMb: Type.Number(),
+    }))),
     canStop: Type.Boolean(),
     canDelete: Type.Boolean(),
   })),

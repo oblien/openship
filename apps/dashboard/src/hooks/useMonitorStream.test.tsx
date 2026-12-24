@@ -2,6 +2,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { ServerMonitorOptions } from "@repo/contracts";
 import { useMonitorStream } from "./useMonitorStream";
 
 const scope = vi.hoisted(() => ({ value: "account-a:org-a" }));
@@ -29,12 +30,12 @@ function Harness({
   format = "usage",
 }: {
   id?: string;
-  format?: "usage" | "stats";
+  format?: ServerMonitorOptions["format"];
 }) {
   state = useMonitorStream(id, true, format);
   return null;
 }
-const render = async (id = "server-a", format: "usage" | "stats" = "usage") => {
+const render = async (id = "server-a", format: ServerMonitorOptions["format"] = "usage") => {
   await act(async () => root.render(<Harness id={id} format={format} />));
   await act(async () => vi.advanceTimersByTimeAsync(50));
 };
@@ -158,4 +159,38 @@ it("preserves the default host stats event format", async () => {
   await act(async () => streams[0]!.send({ cpu: 10, memUsed: 1024 }, "stats"));
   expect(state.stats).toMatchObject({ cpu: 10, memUsed: 1024 });
   expect(state.usage).toBeNull();
+});
+
+it("shares the compute feed, cancels hidden and replaced feeds, and validates each Activity reading", async () => {
+  const data = { measuredAt: new Date().toISOString(), partial: false, processes: [], projects: [] };
+  await render("one", "compute");
+  expect(String(fetcher.mock.calls[0]?.[0])).toContain("format=compute");
+  await act(async () => streams[0].send(data, "consumers"));
+  await render("one", "compute");
+  expect(streams).toHaveLength(1);
+  expect(state.consumers).toEqual(data);
+  expect(state.isConnected).toBe(true);
+  visibility = "hidden";
+  await act(async () => document.dispatchEvent(new Event("visibilitychange")));
+  expect(streams[0].signal.aborted).toBe(true);
+  expect(state.consumers).toEqual(data);
+  expect(state.paused).toBe(true);
+  visibility = "visible";
+  await act(async () => document.dispatchEvent(new Event("visibilitychange")));
+  await act(async () => vi.advanceTimersByTimeAsync(55));
+  expect(streams).toHaveLength(2);
+  await render("one", "disk");
+  expect(streams[1].signal.aborted).toBe(true);
+  expect(state.consumers).toBeNull();
+  expect(String(fetcher.mock.calls[2]?.[0])).toContain("format=disk");
+  await act(async () => streams[2].send(data, "consumers"));
+  expect(state.consumers).toEqual(data);
+  scope.value = "account-b:org-b";
+  await render("one", "disk");
+  expect(streams[2].signal.aborted).toBe(true);
+  expect(state.consumers).toBeNull();
+  await act(async () => streams[3].send({ ...data, projects: [{}] }, "consumers"));
+  expect(state.consumers).toBeNull();
+  expect(state.isConnected).toBe(false);
+  expect(state.error).toBeTruthy();
 });
