@@ -501,8 +501,15 @@ async function driftItem(
 ) {
   const resolved = await upstreamFor(actor, project, row, local);
   if (!resolved) return null;
-  // A poll can take seconds, long enough for a deployment to finish: read the
-  // deployed side again after one instead of comparing against older rows.
+  // A deployment may have finished during a remote poll. Refresh the pointer
+  // too, so we never compare against the previous release after a cutover.
+  if (resolved.polled) {
+    const current = await repos.project.findById(project.id);
+    if (!current || current.organizationId !== project.organizationId || !hasDeployedSide(current))
+      return null;
+    if (!(await upstreamMatchesSource(current, resolved.upstream))) return null;
+    project = current;
+  }
   const rows = resolved.polled ? undefined : local;
   const status = await currentDrift(actor, project, resolved.upstream, deadline, false, rows).catch(
     (error) => { observeCaughtError(error, "platform/engine/modules/updates/updates.service"); return { supported: false as const }; },

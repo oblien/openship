@@ -155,7 +155,7 @@ const flush = () => new Promise((r) => setTimeout(r, 0));
 
 function setup(projects: Project[], rows: UpdateStatus[]) {
   projectRepo.listByOrganization.mockResolvedValue({ rows: projects });
-  projectRepo.findById.mockResolvedValue(projects[0]);
+  projectRepo.findById.mockImplementation(async (id: string) => projects.find((p) => p.id === id));
   updateStatusRepo.listByOrg.mockResolvedValue(rows);
   const deployments = new Map(projects.filter((p) => p.activeDeploymentId).map((p) => [
     p.activeDeploymentId,
@@ -227,6 +227,25 @@ describe("a project with no cached row", () => {
       currentLabel: SHIPPED.slice(0, 7),
       latestLabel: NEWER.slice(0, 7),
     });
+  });
+
+  it("compares with the new active release when a deployment finishes during a poll", async () => {
+    const p = project();
+    setup([p], []);
+    const read = deploymentRepo.findById.getMockImplementation()!;
+    resolveUpstreamDrift.mockImplementationOnce(async () => {
+      projectRepo.findById.mockResolvedValue({ ...p, activeDeploymentId: "dep_new" });
+      deploymentRepo.findById.mockImplementation(async (id: string) =>
+        id === "dep_new"
+          ? { id, projectId: p.id, organizationId: p.organizationId, commitSha: NEWER }
+          : read(id),
+      );
+      return upstream(p, NEWER);
+    });
+
+    expect(await listOrganizationUpdates(ctx)).toMatchObject([
+      { projectId: p.id, behind: false, currentLabel: NEWER.slice(0, 7) },
+    ]);
   });
 
   it("writes what it polled back, so the next surface reads it for free", async () => {

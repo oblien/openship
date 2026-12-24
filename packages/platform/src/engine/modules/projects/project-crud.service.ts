@@ -2741,18 +2741,20 @@ export interface DriftRows {
  * over: once for Updates and once for the issue counts.
  */
 export async function loadDriftRows(projects: Project[]): Promise<Map<string, DriftRows>> {
-  const activeIds = (rows: Project[]) => rows.flatMap((p) => p.activeDeploymentId ?? []);
-  // Only image drift compares services.
   const imageProjects = projects.filter((p) => driftMode(p) === "image");
-  const [inFlight, active, services, serviceDeployments] = await Promise.all([
+  const [inFlight, active, services] = await Promise.all([
     repos.deployment.listInFlightByProjects(projects.map((p) => p.id)),
-    repos.deployment.findManyById(activeIds(projects)),
+    repos.deployment.findManyById(projects.flatMap((p) => p.activeDeploymentId ?? [])),
     repos.service.listByProjects(imageProjects.map((p) => p.id)),
-    repos.serviceDeployment.listByDeployments(activeIds(imageProjects)),
   ]);
+  const deployed = (p: Project) => activeDeploymentForProject(p, active.get(p.activeDeploymentId ?? ""));
+  // Only load service rows after validating the parent deployment's ownership.
+  const serviceDeployments = await repos.serviceDeployment.listByDeployments(
+    imageProjects.flatMap((p) => deployed(p)?.id ?? []),
+  );
   return new Map(
     projects.map((p) => {
-      const deployment = activeDeploymentForProject(p, active.get(p.activeDeploymentId ?? ""));
+      const deployment = deployed(p);
       return [
         p.id,
         {
@@ -2905,44 +2907,20 @@ export async function resolveDeployedDrift(
   mode: "commit" | "release" | "image",
   rows?: DriftRows,
 ): Promise<DeployedDrift> {
-  if (mode === "commit") {
-    let deployedSha: string | null = null;
-    if (p.activeDeploymentId) {
-      const dep = rows
-        ? rows.active
-        : await findActiveDeployment(p).catch((diagnosticFailure) => {
-            observeCaughtError(
-              diagnosticFailure,
-              "platform/engine/modules/projects/project-crud.service",
-            );
-            return null;
-          });
-      deployedSha = dep?.commitSha ?? null;
-    }
-    return { mode: "commit", deployedSha };
-  }
+  if (mode !== "image") {
+    // A self-update without a release source tracks the running API version.
+    const self = p.appTemplateId === "openship";
+    if (mode === "release" && self && !isReleaseProvider(p.gitProvider))
+      return { mode, currentVersion: readApiVersion() };
 
-  if (mode === "release") {
-    // The self-app without a releaseSource tracks the running API's own
-    // version — it never ships a releaseVersion through the pipeline.
-    if (!isReleaseProvider(p.gitProvider) && p.appTemplateId === "openship") {
-      return { mode: "release", currentVersion: readApiVersion() };
-    }
-    let currentVersion: string | null = null;
-    if (p.activeDeploymentId) {
-      const dep = rows
-        ? rows.active
-        : await findActiveDeployment(p).catch((diagnosticFailure) => {
-            observeCaughtError(
-              diagnosticFailure,
-              "platform/engine/modules/projects/project-crud.service",
-            );
-            return null;
-          });
-      currentVersion = dep?.releaseVersion ?? null;
-    }
-    if (!currentVersion && p.appTemplateId === "openship") currentVersion = readApiVersion();
-    return { mode: "release", currentVersion };
+    const active = rows
+      ? rows.active
+      : await findActiveDeployment(p).catch((error) => {
+          observeCaughtError(error, "platform/engine/modules/projects/project-crud.service");
+          return undefined;
+        });
+    if (mode === "commit") return { mode, deployedSha: active?.commitSha ?? null };
+    return { mode, currentVersion: active?.releaseVersion || (self ? readApiVersion() : null) };
   }
 
   const deployedByService = new Map<string, { ref?: string; digest?: string }>();
