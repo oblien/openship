@@ -19,7 +19,7 @@ import { faq } from "./_data";
 
 export const revalidate = 60;
 const DESCRIPTION =
-  "Compare OpenShip plans to manage your own VPS, deploy apps on managed cloud servers at a fixed renewal rate, or send and receive email on your domain.";
+  "Compare OpenShip plans for cloud hosting, VPS management and email. Compute plans renew at the same price every month or year.";
 const pageMetadata: Metadata = {
   title: "Pricing",
   description: DESCRIPTION,

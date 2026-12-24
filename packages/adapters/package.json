@@ -7,6 +7,7 @@
   "exports": {
     "./compute": "./src/compute/index.ts",
     "./cloudflare-api": "./src/cloudflare-api.ts",
+    "./cloudflare-ips": "./src/infra/cloudflare-ips.generated.ts",
     "./outbound-target": {
       "types": "./src/system/outbound-target.ts",
       "import": "./src/system/outbound-target.ts"
@@ -85,8 +86,8 @@
     "fflate": "0.8.3",
     "ignore": "^7.0.5",
     "ioredis": "^5.10.0",
-    "oblien": "5.1.0",
-    "ssh2": "^1.17.0",
+    "oblien": "5.6.0",
+    "ssh2": "^2.0.0",
     "tar-fs": "^2.1.4",
     "undici": "^7.30.2",
     "yaml": "^2.8.2"

@@ -354,12 +354,6 @@
     }
   },
   "resourcesGuide": {
-    "freeEmail": "Correo gratis",
-    "recipientsPerMonth": "{count} envíos/mes",
-    "mailboxOne": "{count} buzón",
-    "mailboxesMany": "{count} buzones",
-    "mailDomainOne": "{count} dominio de correo",
-    "mailDomainsMany": "{count} dominios de correo",
     "concurrentBuilds": "Compilaciones simultáneas",
     "title": "Cómo funciona el uso de Cloud",
     "credits": "Créditos Cloud",
@@ -414,7 +408,8 @@
     "usageNote": "Nota de uso.",
     "planUsageNote": "Las compilaciones y las apps en ejecución comparten una asignación. Su duración depende del consumo. Las apps se pausan al agotarse; añade saldo de uso para continuar.",
     "poolNote": "La CPU, la RAM y el almacenamiento se comparten entre espacios, incluidos los detenidos y los cambios pendientes.",
-    "creditAllowances": "Créditos incluidos por ciclo de facturación"
+    "creditAllowances": "Créditos incluidos por ciclo de facturación",
+    "freeSubdomains": "Subdominios {suffix} gratuitos"
   },
   "onboarding": {
     "workspaceDescription": "Elige un plan para empezar a compilar y ejecutar tus aplicaciones.",
@@ -444,7 +439,7 @@
     "paymentDescription": "Los datos de pago y las facturas estarán disponibles después de tu primera compra.",
     "topupsTitle": "Empieza con un plan de Cloud",
     "topupsDescription": "Tu plan incluye uso para compilaciones y apps. Puedes añadir más cuando la suscripción esté activa.",
-    "compareTitle": "Encuentra el plan adecuado",
+    "compareTitle": "Planes de cómputo",
     "compareDescription": "Compara proyectos, servicios, tiempo de compilación, CPU y memoria disponibles para cada app.",
     "savedProjects": "Proyectos guardados en este espacio de trabajo: {count}. Suscríbete para añadir más."
   },
@@ -739,7 +734,7 @@
     "manage": "Gestiona tu servidor",
     "manageDescription": "Conecta tus servidores para gestionar despliegues, dominios, supervisión y copias de seguridad.",
     "mode": "Modelo de facturación",
-    "monthly": "Planes Cloud"
+    "monthly": "Cómputo"
   },
   "compute": {
     "title": "Cobertura mensual",
@@ -826,15 +821,24 @@
   "managementPlans": {
     "checkingAccess": "Comprobando el acceso a la gestión…",
     "accessUnavailable": "No se pudo comprobar el acceso a la gestión",
+    "trialOffer": "Un mes gratis · Sin tarjeta",
+    "startTrial": "Probar Basic gratis",
+    "trialDescription": "Gestiona hasta {count} servidores propios con Basic. La prueba finaliza automáticamente.",
+    "trialEnds": "La prueba de Basic termina el {date}",
+    "trialEnded": "La prueba de Basic terminó el {date}",
+    "trialHint": "Tus aplicaciones siguen funcionando al finalizar la prueba. El plan de pago solo comienza cuando completas la compra.",
+    "trialReminder": "Elige un plan para seguir desplegando aplicaciones y supervisando tus servidores con OpenShip. Si dejas que termine la prueba, tus aplicaciones seguirán funcionando y no se te cobrará nada.",
+    "trialLater": "Ahora no",
+    "trialPayment": "En cuanto se confirme el pago, terminará la prueba y empezará tu suscripción.",
     "externalSlotsFull": "Las {count} plazas para servidores SSH están en uso. Aumenta tu límite para añadir otro servidor SSH.",
     "label": "Plan de soporte",
     "basic": "Básico",
     "priority": "Prioritario",
     "email": "Soporte por correo",
     "prioritySupport": "Soporte prioritario",
-    "description": "Despliega y actualiza aplicaciones, supervisa su estado y haz copias de seguridad. Tus servidores, gestionados desde OpenShip.",
-    "basicDescription": "Para aplicaciones cotidianas y proyectos personales.",
-    "priorityDescription": "Para aplicaciones en producción que necesitan soporte prioritario.",
+    "description": "Despliega y supervisa tus apps en tu VPS o en una máquina virtual de AWS, Azure o Google Cloud.",
+    "basicDescription": "Despliega tus proyectos personales desde Git y recibe ayuda por correo para configurarlos.",
+    "priorityDescription": "Recibe atención prioritaria si falla un despliegue o se interrumpe un servicio en producción.",
     "serversIncluded": "{count} servidores conectados",
     "serverCount": "Servidores",
     "extraServers": "{included} incluidos · {price}/mes por servidor adicional",
@@ -849,13 +853,25 @@
     "cloudBasic": "Incluido con Cloud",
     "perMonth": "/mes",
     "features": {
-      "updates": "Despliegues y actualizaciones de imágenes",
-      "health": "Comprobaciones de estado y alertas",
-      "monitoring": "Supervisión de CPU, memoria y almacenamiento",
-      "domains": "Dominios y HTTPS automático",
-      "backups": "Copias de seguridad programadas y restauración",
-      "automation": "Acceso por API, SDK y CLI"
-    }
+      "deployments": {
+        "title": "Despliegues y HTTPS",
+        "description": "Despliega desde Git o una imagen de Docker. OpenShip activa HTTPS para tus dominios."
+      },
+      "monitoring": {
+        "title": "Monitoreo y alertas",
+        "description": "Supervisa la CPU, la memoria y el disco. Recibe alertas si una app deja de funcionar."
+      },
+      "backups": {
+        "title": "Copias y automatización",
+        "description": "Programa copias y restaura datos. Automatiza tareas con la API, el SDK o la CLI."
+      }
+    },
+    "included": "Incluidos",
+    "additionalServer": "Servidor adicional",
+    "computeTitle": "¿Necesitas un servidor?",
+    "computeDescription": "Obtén un servidor administrado con OpenShip Compute y despliega directamente desde Git.",
+    "computeAction": "Ver planes de Compute",
+    "dedicatedQuote": "Cotizar un servidor dedicado"
   },
   "hub": {
     "addPlan": "Añadir plan",
@@ -960,5 +976,13 @@
     "monthly": "Mes",
     "resource": "Servicio",
     "value": "Cantidad"
+  },
+  "mailPricing": {
+    "webmail": "Acceso por webmail e IMAP",
+    "assistant": "Resúmenes y borradores de respuesta con IA",
+    "usage": "Seguimiento del consumo de envíos",
+    "sendingDomains": "Dominios de envío",
+    "mailDomains": "Dominios de correo",
+    "vmCapacity": "Capacidad de la VM"
   }
 }

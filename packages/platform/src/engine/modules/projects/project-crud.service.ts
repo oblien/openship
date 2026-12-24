@@ -13,6 +13,7 @@ import {
 import { managedReleaseUrls } from "../../lib/managed-release-urls";
 import { isCustomerServer } from "../billing/management.service";
 import { attachedProviderAccount } from "../system/server-view";
+import { serverWritePermission } from "../../../authorization";
 /**
  * Project CRUD service - create, read, update, list, ensure.
  */
@@ -108,7 +109,7 @@ import {
 } from "../deployments/compose/project-services";
 import { isMaterializedAppRow } from "../services/materialized-app-row";
 import { assertFreeEndpointsAllowed, composeEndpointChanges } from "../../lib/free-domain-guard";
-import { currentPlanTier, planProjectLimit, PlanUpgradeRequiredError } from "../../lib/plan-guard";
+import { assertCloudProjectQuota, type ProjectPlacement } from "../../lib/plan-guard";
 import { assertValidCustomDomains, customHostnamesOf } from "../../lib/custom-domain-guard";
 import { hasMaskedValue, unmaskBuildArgs, unmaskEnv } from "../../lib/secret-env";
 import { getFolderSession } from "./folder/session-store";
@@ -123,7 +124,7 @@ import { UpdateProjectBody } from "@repo/contracts";
 import { canProxyProjectWebhooks, ensureProjectWebhook } from "./project-webhook-route";
 import { readDeployMeta, resolveProjectDeployTarget } from "./project-deploy-target";
 import { assertDestinationRoutingCapabilities, assertProjectRoutingCapabilities } from "./project-routing-capabilities";
-import { withLiveProjectRuntimeMutation, withProjectRuntimeLock } from "../../lib/project-runtime-lock";
+import { staticUploadProjectError, withLiveProjectRuntimeMutation, withProjectRuntimeLock } from "../../lib/project-runtime-lock";
 import { requireOrgServer } from "../../lib/server-target";
 import { resolveCloudProjectServer, requireCloudWorkspace } from "../../lib/cloud-workspace-scope";
 export { resolveProjectDeployTarget } from "./project-deploy-target";
@@ -1168,13 +1169,9 @@ async function createProductionProject(
   // Workspace ownership is always derived from the selected server.
   data = { ...data, workspaceId: undefined };
   if ((!hosting && env.CLOUD_MODE && !await isCustomerServer(organizationId, selectedServer?.id)) || selectedServer?.workspaceId) {
-    const { workspace, server } = await resolveCloudProjectServer(organizationId, data.serverId);
+    const { workspace, server } = await resolveCloudProjectServer(organizationId, data.serverId, ctx);
     if (workspace) {
-      if (!ctx) throw new AppError("Workspace placement requires an authenticated execution context", 403, "CLOUD_WORKSPACE_ACCESS_REQUIRED");
-      const { authorization } = await import("../../lib/authorization");
-      await authorization.authorize(ctx, { resourceType: "server", resourceId: server!.id, action: "write" });
-      if (workspace.deletionInProgress) throw new AppError("Cloud workspace is unavailable for this project", 409, "CLOUD_WORKSPACE_UNAVAILABLE");
-      data = { ...data, workspaceId: workspace.id, serverId: server!.id };
+      data = { ...data, workspaceId: workspace.id, serverId: server.id };
     }
   }
 
@@ -1671,28 +1668,11 @@ async function findProjectByAppSlug(
 
 // ─── Ensure project (create or return existing) ─────────────────────────────
 
-/**
- * Enforce the project cap before creating one.
- *
- * On Openship Cloud the cap comes from the org's PLAN (`limits.maxProjects` in
- * the pricing catalog). It used to be a single env value,
- * `CLOUD_MAX_PROJECTS_PER_USER` (default 2), applied to every cloud org
- * regardless of tier — so a customer paying $99 was capped at two projects
- * exactly like a free one, and no amount of upgrading changed it. A customer
- * without a paid plan has zero project slots; an unlimited paid plan stays uncapped.
- *
- * Self-hosted is not metered — it uses the high SYSTEM.PROJECTS.MAX_PER_USER
- * safety cap. Called from BOTH createProject and ensureProject so the
- * folder-upload/ensure path can't bypass it.
- *
- * Refuses with the plan-shaped 402 on cloud (so the dashboard can offer an
- * upgrade) and keeps the plain 400 for the self-hosted safety cap, which is not
- * something you can buy your way past.
- *
- * Exported for the project CLONE: a duplicate is a new project and must count like one, or
- * "duplicate" becomes the way around the cap.
- */
-export async function assertProjectQuota(organizationId: string, workspaceId?: string | null, serverId?: string | null): Promise<void> {
+/** All project creators count groups under the same lock, including prebuilt uploads. */
+export async function assertProjectQuota(
+  organizationId: string, workspaceId?: string | null, serverId?: string | null,
+  placement: ProjectPlacement = "compute",
+): Promise<void> {
   if (!env.CLOUD_MODE || await isCustomerServer(organizationId, serverId)) {
     const { total } = await repos.projectGroup.listByOrganization(organizationId, {
       page: 1,
@@ -1704,19 +1684,7 @@ export async function assertProjectQuota(organizationId: string, workspaceId?: s
     return;
   }
 
-  const planCap = await planProjectLimit(organizationId, workspaceId);
-  if (planCap === null) return; // Team/Enterprise publish an unlimited project allowance.
-  const cap = planCap;
-  const total = await repos.project.countGroupsForOrganization(organizationId, workspaceId);
-  if (total >= cap) {
-    throw new PlanUpgradeRequiredError(
-      cap === 0 ? "Choose a Cloud plan to create projects."
-        : `Your plan includes ${cap} projects and you're using ${total}. Upgrade to add more.`,
-      "project-limit",
-      await currentPlanTier(organizationId, workspaceId),
-      workspaceId,
-    );
-  }
+  await assertCloudProjectQuota(organizationId, workspaceId, placement);
 }
 
 /** Reserve the project-group row under one organization lock. Every new group,
@@ -1747,6 +1715,7 @@ export async function ensureProject(data: EnsureProjectBody, organizationId: str
   if (project && project.organizationId !== organizationId) {
     throw new NotFoundError("Project", data.projectId ?? desiredSlug);
   }
+  if (project?.staticPublisherKey) throw staticUploadProjectError();
   if (project?.providerImport)
     throw new ConflictError(
       "This project is linked to a provider. Choose a different project name.",
@@ -2163,6 +2132,8 @@ async function updateProjectUnlocked(
   assertResourceInOrg(p, "Project", organizationId, projectId);
 
   if (p.providerImport) throw new ConflictError("Linked projects are read-only.");
+  if (p.staticPublisherKey && Object.keys(data).some(key => key !== "name" && key !== "iconUrl"))
+    throw staticUploadProjectError();
   // Shared route validation covers custom hostnames and scoped free-domain
   // allowances before any accompanying project fields are written.
   await assertProjectRoutingCapabilities(p, data.routingConfig);
@@ -2435,6 +2406,7 @@ export async function createProjectEnvironment(
   const { userId, organizationId } = ctx;
   const base = await repos.project.findById(projectId);
   assertResourceInOrg(base, "Project", organizationId, projectId);
+  if (base.staticPublisherKey) throw staticUploadProjectError();
   if (base.providerImport) throw new ConflictError("Linked projects are read-only.");
   const placement = await authorizeHostingPlacement(
     ctx,
@@ -2446,7 +2418,7 @@ export async function createProjectEnvironment(
     const { authorization } = await import("../../lib/authorization");
     const { requireWorkspaceServer } = await import("../../lib/cloud-workspace-scope");
     const server = await requireWorkspaceServer(organizationId, base.workspaceId);
-    await authorization.authorize(ctx, { resourceType: "server", resourceId: server.id, action: "write" });
+    await authorization.authorize(ctx, serverWritePermission(server.id));
   }
 
   const environmentSlug = normalizeEnvironmentSlug(
@@ -3150,6 +3122,7 @@ export async function updateOptions(
   assertResourceInOrg(p, "Project", organizationId, projectId);
 
   if (p.providerImport) throw new ConflictError("Linked projects are read-only.");
+  if (p.staticPublisherKey) throw staticUploadProjectError();
   const update: Record<string, unknown> = {};
   if (options.awsBuildSize !== undefined || options.awsBuildCache !== undefined || options.awsPageCache !== undefined) {
     if (!p.awsRelease) throw new ValidationError("Choose an AWS destination.");

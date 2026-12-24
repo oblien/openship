@@ -16,9 +16,10 @@ openship billing manage [options] [command]
 
 | Subcommand | Purpose |
 | --- | --- |
-| [`get`](/docs/cli/reference/billing/manage#openship-billing-manage-get) | Show the paid allowance, subscription, pending checkout and changes |
+| [`get`](/docs/cli/reference/billing/manage#openship-billing-manage-get) | Show trial eligibility, server allowance, subscription and pending changes |
 | [`purchase [options]`](/docs/cli/reference/billing/manage#openship-billing-manage-purchase) | Create a payment link or preview an allowance change without confirming it |
 | [`apply [options] <quote>`](/docs/cli/reference/billing/manage#openship-billing-manage-apply) | Confirm a reviewed allowance quote and its amount due |
+| [`start-trial [options]`](/docs/cli/reference/billing/manage#openship-billing-manage-start-trial) | Start the one-time, one-month Manage Basic trial without a card |
 | [`cancel-change [options]`](/docs/cli/reference/billing/manage#openship-billing-manage-cancel-change) | Cancel the pending Manage allowance change |
 | [`cancel [options]`](/docs/cli/reference/billing/manage#openship-billing-manage-cancel) | Cancel Manage renewal? Apps and data stay on your servers. |
 | [`resume [options]`](/docs/cli/reference/billing/manage#openship-billing-manage-resume) | Resume Manage renewal at its saved price |
@@ -100,7 +101,7 @@ openship billing manage checkout resume [options]
 
 ## openship billing manage get
 
-Show the paid allowance, subscription, pending checkout and changes
+Show trial eligibility, server allowance, subscription and pending changes
 
 ```text
 openship billing manage get [options]
@@ -140,3 +141,15 @@ openship billing manage resume [options]
 | Option | Meaning |
 | --- | --- |
 | `-y, --yes` | Confirm this subscription change |
+
+## openship billing manage start-trial
+
+Start the one-time, one-month Manage Basic trial without a card
+
+```text
+openship billing manage start-trial [options]
+```
+
+| Option | Meaning |
+| --- | --- |
+| `-y, --yes` | Start the trial now |

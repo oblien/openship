@@ -113,7 +113,7 @@ jobs:
         if: steps.resume.outputs.reused != 'true'
         uses: actions/setup-node@v6
         with:
-          node-version: '22'
+          node-version-file: '.nvmrc'
 
       - name: Cache bun install
         if: steps.resume.outputs.reused != 'true'

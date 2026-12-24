@@ -1,5 +1,5 @@
 import type { FeatureIllustrationName } from "@repo/ui/illustrations";
-import { CLOUD_DESCRIPTION, DEPLOYMENT_FLOW } from "./product";
+import { CLOUD_DESCRIPTION, DEPLOYMENT_FLOW, FREE_STATIC_HOSTING } from "./product";
 
 /**
  * Features catalog — one source of truth for the `/features` grid and each
@@ -230,6 +230,7 @@ export const FEATURES: Feature[] = [
     ],
     guide: "/docs/architecture/runtime-model",
     screenshot: null,
+    faq: [{ q: FREE_STATIC_HOSTING.question, a: FREE_STATIC_HOSTING.answer }],
   },
   {
     slug: "traffic-analytics",
@@ -947,7 +948,7 @@ export const FEATURES: Feature[] = [
     summary:
       "Host mailboxes on OpenShip Cloud, shared or on a dedicated VM, or run a mail server on your own server. Read mail in webmail or an IMAP client, and send from your app with the Sending API.",
     body: [
-      "Paid Cloud compute plans include mailboxes and a monthly sending allowance on one domain. Separate mail plans add shared mailboxes, a dedicated mail VM or Sending API capacity. On your own server, OpenShip installs and manages the mail stack, domains, mailboxes and aliases.",
+      "Choose a separate Mail plan for shared mailboxes, a dedicated mail VM or Sending API capacity. On your own server, OpenShip installs and manages the mail stack, domains, mailboxes and aliases.",
       "The Sending API sends text and HTML email from a verified domain with a send-only key for that domain. Self-hosted servers can deliver directly or through an SMTP relay. Delivery depends on correct DNS records, which OpenShip can apply through a connected Cloudflare or DigitalOcean account.",
     ],
     highlights: [

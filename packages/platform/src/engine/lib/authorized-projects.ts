@@ -1,10 +1,11 @@
+import { isGrantRestricted } from "@repo/core";
 import { repos, type Project } from "@repo/db";
 import type { ExecutionContext } from "../../context";
 import { authorization } from "./authorization";
 
 /** Apply before grouping, paging or counting projects for a restricted principal. */
 export function projectReadFilter(ctx: ExecutionContext) {
-  if (!ctx.tokenScope && ctx.role !== "restricted") return undefined;
+  if (!isGrantRestricted(ctx)) return undefined;
   const scope = { ...ctx, scopeMode: "fixed" as const };
   return (id: string) => authorization.checkPermissionOnResource(scope, {
     resourceType: "project", resourceId: id, action: "read",

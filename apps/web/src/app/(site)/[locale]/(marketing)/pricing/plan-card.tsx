@@ -54,11 +54,13 @@ export function PlanCard({
       data-section={popular ? "dark" : undefined}
       aria-label={copy("{value0} plan", { value0: String(name) })}
     >
-      <div className="pp-plan-heading">
-        <h3 className="pp-plan-name">{copy(name)}</h3>
-        {popular && <span className="pp-plan-ribbon">{copy(UI.mostPopular)}</span>}
-      </div>
-      {description && <p className="pp-plan-lead">{copy(description)}</p>}
+      <header>
+        <div className="pp-plan-heading">
+          <h3 className="pp-plan-name">{copy(name)}</h3>
+          {popular && <span className="pp-plan-ribbon">{copy(UI.mostPopular)}</span>}
+        </div>
+        {description && <p className="pp-plan-lead">{copy(description)}</p>}
+      </header>
       <div className="pp-plan-price-block">
         <div className="pp-plan-price">
           <span className="pp-plan-charge">

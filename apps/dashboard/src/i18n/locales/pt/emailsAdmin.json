@@ -371,7 +371,7 @@
       "remediation": "O servidor está escutando, mas uma ou mais portas públicas estão indisponíveis. Permita TCP 25, 465, 587 e 993 no firewall do host e no firewall/grupo de segurança/NSG do provedor.",
       "reachableHint": "Escutando no host e acessível pelo plano de controle.",
       "blockedHint": "Escutando no host, mas a conexão pública foi recusada.",
-      "blockedTimeoutHint": "Escutando no host, mas a conexão pública expirou — geralmente por causa do firewall do provedor.",
+      "blockedTimeoutHint": "Escutando no host, mas a conexão pública expirou.",
       "notListeningHint": "Nenhum processo está escutando nesta porta.",
       "notExposedHint": "Escutando apenas em loopback; clientes remotos não podem conectar.",
       "unknownHint": "Não foi possível verificar o acesso público.",

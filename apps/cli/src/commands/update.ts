@@ -19,7 +19,7 @@
  * TARBALL installs (scripts/install.sh / install.ps1, marked by
  * ~/.openship/cli-install.json) take yet another path: instead of `bun add -g`/
  * `npm i -g`, `openship update` re-downloads the verified payload tarball and
- * repoints cli/current (lib/cli-payload.ts), refreshing the Node runtime first
+ * activates the verified payload and its Node runtime together
  * so a release that raises the Node floor self-heals. This is the default
  * `curl … | sh` distribution — Node is the runtime, never the user's global Bun.
  *
@@ -38,9 +38,8 @@ import { restart as restartService, selfInvocation } from "../lib/service";
 import { readInstallMethod, composeUpdate, recoverComposeUpdate } from "../lib/compose";
 import { err, info, isJsonMode, ok, printJson } from "../lib/output";
 import { shortSha } from "../lib/from-source";
-import { readCliInstall, writeCliInstall, type CliInstall } from "../lib/cli-install";
-import { ensureCliPayload } from "../lib/cli-payload";
-import { ensureNodeRuntime, writeLauncher } from "../lib/node-runtime";
+import { readCliInstall, type CliInstall } from "../lib/cli-install";
+import { installCliRelease, repairCliRuntime } from "../lib/cli-activation";
 import { runUpdateWorker, UPDATE_WORKER } from "../lib/update-worker";
 import { applyOnlyArgv, isReexecChild, REEXEC_ENV } from "../lib/update-reexec";
 import {
@@ -140,9 +139,9 @@ async function reconcileCurrentCompose(): Promise<void> {
  * spawned=false (only on a spawn failure, e.g. ENOENT) tells the caller to fall
  * back to an in-process reconcile so the box is never left un-reconciled.
  */
-function reexecApply(): { spawned: boolean; status: number | null } {
+function reexecApply(invocation?: ReturnType<typeof selfInvocation>): { spawned: boolean; status: number | null } {
   if (isReexecChild()) return { spawned: false, status: null };
-  const { runtime, args } = selfInvocation();
+  const { runtime, args } = invocation ?? selfInvocation();
   const argv = applyOnlyArgv(args, isJsonMode());
   const res = spawnSync(runtime, argv, {
     stdio: "inherit",
@@ -218,7 +217,7 @@ const REINSTALL_HINT = "curl -fsSL https://get.openship.io | sh";
 
 /**
  * Update a tarball install: re-download the verified payload for the latest tag
- * and repoint cli/current, refreshing the Node runtime + launcher first so a
+ * and publish a complete payload + runtime pair so a
  * release that raises the Node floor self-heals. Mirrors the release path's
  * check/plan/reconcile, swapping `bun add -g`/`npm i -g` for the payload fetch —
  * the CLI never touches the user's global runtime.
@@ -249,6 +248,10 @@ async function runTarballUpdate(install: CliInstall, opts: UpdateOpts): Promise<
   }
 
   if (plan.action === "up-to-date") {
+    if (await repairCliRuntime(install, "v" + current, info)) {
+      await runReconcile();
+      return;
+    }
     ok(`Already on the latest version (v${current}).`);
     await reconcileCurrentCompose();
     return;
@@ -257,32 +260,20 @@ async function runTarballUpdate(install: CliInstall, opts: UpdateOpts): Promise<
   const tag = `v${latest}`;
   info(`Updating v${current} → v${latest} (verified payload)…`);
 
-  // Refresh Node first so the new bundle lands on a runtime that satisfies it.
-  // Best-effort: a satisfying system node is a no-op; a vendor failure (offline,
-  // or Windows where provisioning lives in install.ps1) keeps the current
-  // runtime rather than aborting an otherwise-valid CLI update.
-  let runtime = install.runtime;
+  let installed: ReturnType<typeof selfInvocation>;
   try {
-    runtime = (await ensureNodeRuntime((m) => info(m))).source;
+    installed = await installCliRelease(tag, info);
   } catch (e) {
-    observeCaughtError(e, "cli/commands/update");
-    info(`Keeping the current Node runtime (couldn't refresh it: ${(e as Error).message}).`);
-  }
-
-  try {
-    await ensureCliPayload(tag);
-    if (process.platform !== "win32") writeLauncher();
-  } catch (e) {
-    err(`Update failed: ${(e as Error).message} Reinstall: ${REINSTALL_HINT}`);
+    err(`Update failed: ${(e as Error).message}. Retry with openship update.`);
     process.exitCode = 1;
     return;
   }
-  writeCliInstall({ ...install, tag, runtime });
 
   // Re-exec the freshly-repointed binary so ITS code runs the reconcile — the
   // NEW compose template / service unit lands in this same command. Fall back to
   // an in-process reconcile only if the spawn fails (box never left un-reconciled).
-  const applyViaChild = reexecApply();
+  // Windows cannot spawn a .cmd launcher without a shell. Use the verified pair directly.
+  const applyViaChild = reexecApply(process.platform === "win32" ? installed : undefined);
   if (applyViaChild.spawned) {
     process.exitCode = applyViaChild.status ?? 1;
     return;
@@ -320,8 +311,12 @@ export const updateCommand = new Command("update")
   // (freshly-fetched) bundle. Set by reexecApply after the fetch; not for users.
   .addOption(new Option("--apply-only").hideHelp())
   .action(async (opts: UpdateOpts) => {
-    // Phase 2: the new binary re-exec'd itself to apply its own template/unit.
-    // Skip every fetch path and just reconcile.
+    // A pre-ML-KEM launcher may have installed this bundle under Node 22.
+    // The detached worker inherits the repaired launcher. Recovery stays offline.
+    if (opts.applyOnly && process.env[UPDATE_WORKER] !== "1") {
+      const install = readCliInstall();
+      if (install) await repairCliRuntime(install, "v" + __CLI_VERSION__, info);
+    }
     if (opts.applyOnly || opts.recover) {
       await runReconcile(opts.recover);
       return;

@@ -90,6 +90,7 @@ beforeEach(() => {
   h.user = "owner-a";
   h.org = "org-a";
   h.cloud = "cloud-a";
+  localStorage.clear();
   h.list.mockResolvedValue({ servers: [] });
   h.management.mockResolvedValue(freeManagement());
   h.mail.mockResolvedValue({ plan: null, service: null });
@@ -139,6 +140,68 @@ it("shows one card per Cloud space, a saved Manage subscription and an Add plan 
   expect(h.list).toHaveBeenCalledOnce();
   expect(h.management).toHaveBeenCalledOnce();
   expect(h.replace).not.toHaveBeenCalled();
+});
+
+const trialManagement = (days: number): ManagementState => ({
+  ...freeManagement(), active: true, serverLimit: 3,
+  trial: { status: "active", endsAt: new Date(Date.now() + days * 86_400_000).toISOString() },
+});
+
+it("keeps paid plan selection available from day one without opening a reminder", async () => {
+  h.management.mockResolvedValue(trialManagement(25));
+  await render();
+  const link = host.querySelector('a[href="/billing/manage?organizationId=org-a"]');
+  expect(link?.textContent).toContain("Basic trial ends");
+  expect(link?.textContent).toContain(baseDictionary.billing.onboarding.choosePlan);
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+});
+
+it("offers plans in the final week and remembers dismissal per customer and organization", async () => {
+  h.management.mockResolvedValue(trialManagement(7));
+  const dialog = () => document.querySelector('[role="dialog"]');
+  await render();
+  expect(dialog()?.textContent).toContain(baseDictionary.billing.managementPlans.trialReminder);
+  expect(dialog()?.querySelector("a")?.getAttribute("href")).toBe("/billing/manage?organizationId=org-a");
+  await act(async () => dialog()!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+  expect(dialog()).toBeNull();
+  h.org = "org-b";
+  await render();
+  expect(dialog()?.querySelector("a")?.getAttribute("href")).toBe("/billing/manage?organizationId=org-b");
+  await act(async () => dialog()!.querySelector("button")!.click());
+  h.org = "org-a";
+  await render();
+  expect(dialog()).toBeNull();
+  h.user = "owner-b";
+  await render();
+  expect(dialog()).not.toBeNull();
+  expect(h.replace).not.toHaveBeenCalled();
+});
+
+it.each([
+  ["expired", { ...trialManagement(-1), active: false }],
+  ["checkout", { ...trialManagement(2), pendingCheckout: true }],
+  ["disabled purchases", { ...trialManagement(2), purchasesAvailable: false }],
+  ["covered", { ...trialManagement(2), cloudIncluded: true }],
+  ["subscribed", { ...trialManagement(2), subscription: paidManagement().subscription }],
+  ["past deadline", trialManagement(0)],
+] as const)("suppresses the Manage reminder for %s", async (_, state) => {
+  h.management.mockResolvedValue(state);
+  await render();
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+});
+
+it("does not cover a pending payment with a trial prompt", async () => {
+  h.management.mockResolvedValue(trialManagement(3));
+  h.checkouts.mockResolvedValue({ items: [pendingPayment()] });
+  await render();
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+});
+
+it("keeps the reminder out of dedicated mail checkout recovery", async () => {
+  h.management.mockResolvedValue(trialManagement(2));
+  h.mail.mockResolvedValue({ services: [{ id: "mail-1", placement: "dedicated", pendingCheckout: true }] });
+  await render();
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
 });
 
 it("does not invent a separate purchased subscription for included Basic management", async () => {

@@ -1,0 +1,78 @@
+---
+title: Host a static site for free
+description: Upload a built folder to OpenShip Cloud and get a live HTTPS address. One static site, up to 25 MB and 1,000 files, with no payment card, Git repository or server.
+---
+
+You can host one static site for free on OpenShip Cloud. Upload a folder that contains `index.html`, select
+**Publish for free**, and the site goes live at an HTTPS address ending in `.opsh.io`. You don't need a payment
+card, a Git repository or a server.
+
+## What does the free plan include?
+
+| | Free static hosting |
+| --- | --- |
+| Price | $0, no payment card |
+| Sites | One per organization, across all its Cloud Spaces |
+| Size | Up to 25 MB before compression |
+| Files | Up to 1,000 |
+| Address | A generated HTTPS address ending in `.opsh.io` |
+| Uploads | Up to 10 per hour, including replacements |
+| Builds, APIs, databases | Not included |
+| Who can publish | The organization owner, with a verified email address |
+
+## How do I publish a folder?
+
+1. Build your site. For a Vite app, run `npm run build` and use the `dist` folder it creates. A plain HTML site
+   needs no build.
+2. Check that `index.html` is at the top level of the folder. Remove private files, because anyone with the
+   address can read what you publish.
+3. In [OpenShip Cloud](https://app.openship.io), open **Library → Folder** and choose the folder or drop it on
+   the page.
+4. Select **Publish for free**. OpenShip shows the site's address when it's live.
+
+## Which files can I upload?
+
+Free hosting accepts files a browser loads: HTML, CSS, JavaScript, WebAssembly, images, fonts, audio and video.
+At the top level it also accepts `robots.txt`, `sitemap.xml` and `manifest.json`.
+
+You can't publish a folder for free if it contains anything else, including:
+
+- other JSON, text, PDF or source map files
+- server and configuration scripts, such as `server.js` or `vite.config.js`
+- hidden files, such as `.env`
+
+If **Publish for free** doesn't appear, check that you chose the build output and not the project's source folder.
+The upload skips `node_modules`, `.git` and top-level folders named `build`, `dist` or `data`, so open the output
+folder and select it directly. If your finished site has its own top-level folder with one of those names, rename it first.
+
+## How do I update or remove the site?
+
+Open **Library → Folder**, choose the new folder and confirm **Replace site**. The address stays the same, and
+each upload is added to the deployment history. If an upload fails, the previous version stays live.
+
+To take the site offline and release its address, delete the project in its settings.
+
+## When do I need a paid plan or my own server?
+
+Free hosting serves finished files. Choose another option when you need:
+
+| You need | Use |
+| --- | --- |
+| A build from source, an API, a worker or a database | A paid [OpenShip Cloud plan](/pricing) |
+| The same platform on hardware you control | [Self-hosted OpenShip](/docs/getting-started/installation), free under Apache 2.0 |
+| To upload source code and let OpenShip build it | [Deploy a local folder](/docs/guides/deploy-local-folder) |
+
+## Common questions
+
+### Can I host a React, Vue or Astro site for free?
+
+Yes, if it builds to static files. Run the build on your computer and upload the output folder. Pages that need
+a server to render each request need a paid plan or your own server.
+
+### Do I need GitHub?
+
+No. You upload the folder from your browser.
+
+### Do I need a credit card?
+
+No. Free static hosting doesn't ask for a payment card.

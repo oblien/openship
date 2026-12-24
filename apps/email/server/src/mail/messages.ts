@@ -1,3 +1,4 @@
+import { maxMailLength, prepareInlineImages } from "../lib/compose-content";
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 import addresses from "email-addresses";
@@ -69,6 +70,8 @@ export const mailRouteInternals = {
   send: driverSend,
 };
 
+const maxAttachments = 100;
+export const mailAttachments = z.array(mailAttachment).max(maxAttachments);
 const folderInput = z.string().optional();
 export const sendInput = z
   .object({
@@ -76,11 +79,11 @@ export const sendInput = z
     cc: z.array(senderInput).max(100).optional(),
     bcc: z.array(senderInput).max(100).optional(),
     subject: header,
-    message: z.string().max(256_000).optional(),
-    text: z.string().max(256_000).optional(),
-    html: z.string().max(256_000).optional(),
-    body: z.string().max(256_000).optional(),
-    attachments: z.array(mailAttachment).max(100).optional(),
+    message: z.string().max(maxMailLength).optional(),
+    text: z.string().max(maxMailLength).optional(),
+    html: z.string().max(maxMailLength).optional(),
+    body: z.string().max(maxMailLength).optional(),
+    attachments: mailAttachments.optional(),
     fromEmail: address.optional(),
     fromName: senderDisplayNameSchema.optional(),
     draftId: z.string().optional(),
@@ -133,15 +136,21 @@ export async function prepareMessage(
     }));
   }
 
+  const files = [...(forwardedAttachments ?? []), ...(input.attachments ?? [])];
+  const body = input.message ?? input.html ?? input.body;
+  const inline = prepareInlineImages(body ?? "", files);
+  if (inline.attachments.length) {
+    const checked = mailAttachments.safeParse(inline.attachments);
+    if (!checked.success || files.length + checked.data.length > maxAttachments)
+      throw new TRPCError({ code: "BAD_REQUEST", message: "Invalid or too many inline images." });
+    files.push(...checked.data);
+  }
   const outgoingHtml = input.isForward
-    ? `${input.message ?? input.html ?? input.body ?? ""}${originalHtml ?? ""}`
+    ? inline.html + (originalHtml ?? "")
     : originalHtml && (input.inReplyTo || inReplyToHeader)
-      ? `${input.message ?? input.html ?? input.body ?? ""}<blockquote>${originalHtml}</blockquote>`
-      : (input.message ?? input.html ?? input.body ?? undefined);
-  const attachments =
-    forwardedAttachments?.length || input.attachments?.length
-      ? [...(forwardedAttachments ?? []), ...(input.attachments ?? [])]
-      : undefined;
+      ? inline.html + "<blockquote>" + originalHtml + "</blockquote>"
+      : body === undefined ? undefined : inline.html;
+  const attachments = files.length ? files : undefined;
 
   if (attachments && usesOpenShipRelay(mailbox.email)) {
     const { error } = managedAttachmentUsage(attachments.map(file => Buffer.byteLength(file.base64, "base64")));

@@ -51,7 +51,7 @@ export const PRODUCT_ADVANTAGES = {
   mail: {
     title: "A mail server, built in",
     description:
-      "Host mailboxes on OpenShip Cloud, shared or on a dedicated VM, or run a mail server on your own server, with webmail, IMAP and aliases. Send from your app with the Sending API and send-only keys per domain. Paid Cloud plans include mailboxes and a monthly sending allowance.",
+      "Host mailboxes on OpenShip Cloud, shared or on a dedicated VM, or run a mail server on your own server, with webmail, IMAP and aliases. Send from your app with the Sending API and send-only keys per domain.",
     feature: "mail",
   },
   data: {
@@ -122,6 +122,12 @@ const existingServer = {
     "Yes. Select a Linux VM from AWS, Azure or Google Cloud, or connect a reachable server over SSH. Deploy Git repositories, images and Compose stacks to it.",
 };
 
+export const FREE_STATIC_HOSTING: ProductQuestion = {
+  question: "Can I host a static site for free?",
+  answer:
+    "Yes. Upload a built folder to OpenShip Cloud and it goes live at an HTTPS address ending in .opsh.io. You don't need a payment card, a Git repository or a server. The free plan covers one static site per organization, up to 25 MB and 1,000 files. Apps that need a build step, an API or a database run on a paid Cloud plan or your own server.",
+};
+
 export const HOME_QUESTIONS: readonly ProductQuestion[] = [
   {
     question: "What is OpenShip?",
@@ -131,6 +137,7 @@ export const HOME_QUESTIONS: readonly ProductQuestion[] = [
   gitPush,
   { question: "Which cloud providers does OpenShip support?", answer: CLOUD_DESCRIPTION },
   selfHosting,
+  FREE_STATIC_HOSTING,
   liveImport,
   {
     question: "Can I deploy with an AI agent?",

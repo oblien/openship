@@ -1387,9 +1387,28 @@ it("enables sending on the first cap only with an active grant and denies read-o
   expect(h.mail.senders.clearCap).not.toHaveBeenCalled();
 });
 
+it("returns empty sender lists before first use of included mail", async () => {
+  const owner = await seedOwner();
+  await coverCompute(owner.orgId, "hobby");
+  const missing = new OblienError("Namespace not found", 404, "namespace_not_found");
+  h.mail.domains.list.mockRejectedValue(missing);
+  h.mail.keys.list.mockRejectedValue(missing);
+
+  const domains = await call(owner, "/sending/domains");
+  const keys = await call(owner, "/sending/keys");
+  expect([domains.status, keys.status]).toEqual([200, 200]);
+  expect(await domains.json()).toEqual({ data: [], nextCursor: null });
+  expect(await keys.json()).toEqual({ data: [] });
+  expect(h.mail.domains.list).not.toHaveBeenCalled();
+  expect(h.mail.keys.list).not.toHaveBeenCalled();
+  expect(await repos.managedMail.account(owner.orgId)).toBeFalsy();
+});
+
 it("lists every page of the organization's sending domains", async () => {
   const owner = await seedOwner();
   const namespace = sendingNamespace(owner.orgId);
+  await repos.managedMail.ensureAccount(owner.orgId, namespace);
+  await repos.managedMail.updateAccount(owner.orgId, { sendingEnabled: true, namespaceReady: true });
   h.mail.domains.list
     .mockResolvedValueOnce({ data: [{ id: "first" }], nextCursor: "next" })
     .mockResolvedValueOnce({ data: [{ id: "last" }], nextCursor: null });
@@ -1581,32 +1600,57 @@ it("routes two Cloud organizations to one shared worker with different sending a
   }
 });
 
-async function coverCompute(org: string, tier: "hobby" | "starter" | "pro" | "team") {
+async function coverCompute(
+  org: string, tier: "hobby" | "starter" | "pro" | "team", interval: "monthly" | "annual" = "monthly",
+) {
   const compute = "compute-" + org;
   await db.update(schema.organization).set({ oblienNamespace: compute }).where(eq(schema.organization.id, org));
   const periodStart = new Date(Date.now() - 60000).toISOString(), periodEnd = new Date(Date.now() + 86400000).toISOString();
-  const offer = subscriptionOffer(tier, "monthly");
-  const subscription = { tierId: "reseller", status: "active", billingInterval: "monthly", periodStart, periodEnd, offer,
-    metadata: subscriptionMetadata(tier, org, compute) };
+  const offer = subscriptionOffer(tier, interval);
+  const subscription = { tierId: "reseller", status: "active", billingInterval: interval === "annual" ? "yearly" : "monthly",
+    periodStart, periodEnd, offer, metadata: subscriptionMetadata(tier, org, compute) } as const;
   const entitlement = { namespace: compute, tierId: "capacity", status: "active", billingMode: "monthly", computeCovered: true,
     periodStart, periodEnd, capacity: { namespace: compute, provider: "stripe", billingMode: "monthly", computeCovered: true,
       periodStart, periodEnd, capacity: offer.capacity } };
   h.provider.getSubscription.mockImplementation(async ns => ({ namespace: ns, subscription: ns === compute ? subscription : null }));
   h.provider.getEntitlement.mockResolvedValue(entitlement);
-  return entitlement;
+  return { entitlement, subscription };
 }
+
+it.each(["monthly", "annual"] as const)("separates Mail from new %s Compute purchases and preserves existing terms", async interval => {
+  const { mailEntitlement } = await import("@repo/platform/engine/modules/managed-mail/billing");
+  const { orgId } = await seedOwner();
+  const { subscription, entitlement } = await coverCompute(orgId, "starter", interval);
+  const change = () => subscriptionMetadata("pro", orgId, entitlement.namespace, undefined, subscription);
+  expect(subscription.metadata.openship_compute_mail).toBe("separate");
+  expect(change().openship_compute_mail).toBe("separate");
+  await expect(mailEntitlement(orgId)).resolves.toBeNull();
+  await expect(mailEntitlement(orgId, "mailboxes")).resolves.toBeNull();
+
+  // Some purchases included Mail after Manage had already been unbundled.
+  delete subscription.metadata.openship_compute_mail;
+  expect(change()).toMatchObject({ openship_manage_basic: "separate", openship_compute_mail: "included" });
+  await expect(mailEntitlement(orgId)).resolves.toMatchObject({ allowance: { recipients: 10000 } });
+  subscription.metadata.openship_compute_mail = "included";
+  await expect(mailEntitlement(orgId, "mailboxes")).resolves.toMatchObject({ allowance: { mailboxes: 10 } });
+  subscription.metadata.openship_compute_mail = "unknown";
+  await expect(mailEntitlement(orgId)).rejects.toMatchObject({ code: "OBLIEN_RESELLER_CONTRACT_INVALID" });
+});
 
 it.each([
   ["hobby", 3000, 500, 3, 60],
   ["starter", 10000, 1500, 10, 120],
   ["pro", 50000, 5000, 25, 240],
   ["team", 100000, 10000, 50, 360],
-] as const)("enforces the published free email benefit for paid %s compute", async (tier, recipients, dailyRecipients, mailboxes, recipientsPerMinute) => {
+] as const)("honors the original mail allowance on existing %s Compute subscriptions", async (tier, recipients, dailyRecipients, mailboxes, recipientsPerMinute) => {
   const owner = await seedOwner(), other = await seedOwner();
   const org = owner.orgId;
-  const entitlement = await coverCompute(org, tier);
+  const { entitlement, subscription } = await coverCompute(org, tier);
+  delete subscription.metadata.openship_compute_mail;
   const limits = { recipients, dailyRecipients, recipientsPerMinute, mailboxes, storageMB: mailboxes * 1024, domains: 1 };
-  expect(presentCloudPlans().plans.find(plan => plan.id === tier)?.includedMail).toEqual(limits);
+  const offer = presentCloudPlans().plans.find(plan => plan.id === tier);
+  expect(offer).toBeDefined();
+  expect(offer).not.toHaveProperty("includedMail");
   expect(await (await call(owner, "/managed")).json()).toMatchObject({
     plan: "included", sendingDomainLimit: 1, limits: { recipients, recipientsPerMinute, mailboxes, storageMB: limits.storageMB, domains: 1 },
   });
@@ -1627,6 +1671,24 @@ it.each([
   expect(await repos.managedMail.senderByDomain(org, "second.example")).toBeUndefined();
   h.provider.getEntitlement.mockResolvedValue({ ...entitlement, computeCovered: false });
   expect(await (await call(owner, "/managed")).json()).toMatchObject({ plan: null });
+});
+
+it("does not raise or extend an existing mail allowance when a larger Compute space is added", async () => {
+  const { mailEntitlement } = await import("@repo/platform/engine/modules/managed-mail/billing");
+  const { orgId } = await seedOwner();
+  const { subscription, entitlement } = await coverCompute(orgId, "team");
+  const workspace = await repos.cloudWorkspace.create({ organizationId: orgId, name: "Existing space" });
+  const namespace = "existing-" + orgId;
+  await repos.cloudWorkspace.setNamespace(workspace.id, orgId, namespace);
+  const until = new Date(Date.now() + 3600000);
+  const existing = { tierId: "hobby", status: "active", periodStart: entitlement.periodStart, periodEnd: until.toISOString() };
+  h.provider.getEntitlement.mockImplementation(async ns => ns === namespace ? { namespace, ...existing } : entitlement);
+  h.provider.getSubscription.mockImplementation(async ns => ({ namespace: ns, subscription: ns === namespace ? existing : subscription }));
+  await expect(mailEntitlement(orgId)).resolves.toMatchObject({
+    until, allowance: { recipients: 10000, mailboxes: 10 },
+  });
+  existing.periodEnd = new Date(Date.now() - 1000).toISOString();
+  await expect(mailEntitlement(orgId)).resolves.toBeNull();
 });
 
 it("uses the strongest funded compute workspace once and falls back when its coverage ends", async () => {
@@ -3484,7 +3546,8 @@ it("lets a Cloud admin set up included sending and manage only their own domain 
   expect((await call(teammate, "/sending/domains", connect)).status).toBe(402);
   expect(h.prepare).not.toHaveBeenCalled();
 
-  await coverCompute(org, "hobby");
+  const { subscription } = await coverCompute(org, "hobby");
+  delete subscription.metadata.openship_compute_mail;
   expect(await (await call(owner, "/managed")).json()).toMatchObject({
     plan: "included", canManageMailBilling: true, canManageSenders: true,
   });

@@ -8,6 +8,8 @@ import * as clipboard from "@/lib/clipboard";
 import { PlatformProvider } from "@/context/PlatformContext";
 import { ModalProvider } from "@/context/ModalContext";
 import { EmailPlans } from "@/components/billing/EmailPlans";
+import { CloudPurchaseProvider, CloudPurchaseTabs } from "@/components/billing/CloudPurchaseContext";
+import { BillingHeader } from "../../billing/_components/BillingHeader";
 import { DedicatedMailAppStatus } from "./dedicated-mail-installation";
 import { MailConsole } from "./mail-console";
 import { DnsHoldBanner } from "./dns-hold-banner";
@@ -2378,6 +2380,47 @@ it.each(["mailboxes", "sending", "dedicated"] as const)("shows the catalog rate 
   await act(async () => root.render(<I18nProvider><EmailPlans requestedProduct={product} /></I18nProvider>));
   const card = buttonNamed("Choose Team").closest("article")!;
   expect(card.textContent).toContain("240 recipients/min");
+});
+
+it("keeps the loading announcement accessible and replaces the plan skeleton with live offers", async () => {
+  h.summary.mockResolvedValue({ plan: null, service: null });
+  const renderPlans = () => act(async () => root.render(<I18nProvider><EmailPlans /></I18nProvider>));
+  await renderPlans();
+  const status = () => container.querySelector('#email-plans [role="status"][aria-busy="true"]');
+  expect(status()?.getAttribute("aria-label")).toBe("Loading email plans…");
+  expect(container.textContent).not.toContain("Loading email plans");
+  expect(container.querySelector("#email-plans button")).toBeNull();
+  mockMailPlans();
+  await renderPlans();
+  expect(status()).toBeNull();
+  expect(buttonNamed("Choose Team")).toBeDefined();
+  expect(h.checkout).not.toHaveBeenCalled();
+});
+
+it("puts one Mail switch beside the billing tabs and updates the cards in place", async () => {
+  mockMailPlans();
+  await act(async () => root.render(
+    <I18nProvider>
+      <CloudPurchaseProvider tabs="header" management product="email" navigateProduct={h.navigate}>
+        <BillingHeader />
+        <CloudPurchaseTabs />
+        <EmailPlans requestedProduct="dedicated" />
+      </CloudPurchaseProvider>
+    </I18nProvider>,
+  ));
+  const bar = container.querySelector('[role="tablist"]')!.closest("fieldset")!;
+  const options = [...bar.querySelectorAll<HTMLButtonElement>('[role="group"] button')];
+  expect(options.map(button => button.value)).toEqual(["mailboxes", "sending", "dedicated"]);
+  expect(container.querySelector("#email-plans button[value=dedicated]")).toBeNull();
+  expect(options[2]!.getAttribute("aria-pressed")).toBe("true");
+  const price = () => container.querySelector("article [data-plan-price]")?.textContent;
+  expect(price()).toBe("$29");
+  await act(async () => options[1]!.click());
+  expect(options[1]!.getAttribute("aria-pressed")).toBe("true");
+  expect(price()).toBe("$5");
+  await act(async () => options[0]!.click());
+  expect(price()).toBe("$9");
+  expect(h.checkout).not.toHaveBeenCalled();
 });
 
 it("closes hosted plan purchases while keeping the Email API purchase available", async () => {

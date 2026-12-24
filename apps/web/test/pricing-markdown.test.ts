@@ -29,6 +29,9 @@ describe("pricing markdown", () => {
     };
     const faqs = pricingFaqs(pricing, copy);
     const text = pricingMarkdown(pricing, copy);
+    expect(faqs.compute[0]?.q).toContain("after the first month or year");
+    expect(text).toContain("keep the same plan");
+    expect(text).toContain("temporary discount");
     expect(faqs.compute.some(({ a }) => a.includes("physical CPU cores"))).toBe(true);
     expect(faqs.manage[0]?.link?.href).toBe("/docs/guides/custom-servers");
     const routing = faqs.manage.find(({ q }) => q.includes("traffic"))?.a;
@@ -77,6 +80,22 @@ describe("pricing markdown", () => {
     expect(text).toContain("### How much does OpenShip Cloud cost?");
     expect(text).toContain("Cloud plans start at $12/month.");
     expect(text).not.toContain("Paid Cloud Spaces include basic management");
+  });
+
+  test("offers free static hosting only when the live catalog has a free project", () => {
+    const pricing = {
+      available: true,
+      annual: { enabled: false, monthsFree: 0 },
+      tiers: [plan("Hobby", 1200, 12000)],
+      customTiers: [],
+    } as CloudPricing;
+    const guide = "/docs/guides/free-static-hosting";
+    expect(pricingMarkdown(pricing, copy)).not.toContain(guide);
+
+    const text = pricingMarkdown({ ...pricing, freeTier: plan("Free", 0, 0, 1) }, copy);
+    expect(text).toContain("Free plan: $0, no payment card.");
+    expect(text).toContain("### Can I host a static site for free?");
+    expect(text).toContain(`https://openship.io${guide}`);
   });
 
   test("prices email separately using the cheapest purchasable tier for each product", () => {

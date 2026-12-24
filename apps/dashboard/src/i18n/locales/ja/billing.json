@@ -354,12 +354,6 @@
     }
   },
   "resourcesGuide": {
-    "freeEmail": "無料メール",
-    "recipientsPerMonth": "月{count}回の送信",
-    "mailboxOne": "メールボックス{count}個",
-    "mailboxesMany": "メールボックス{count}個",
-    "mailDomainOne": "メールドメイン{count}個",
-    "mailDomainsMany": "メールドメイン{count}個",
     "concurrentBuilds": "同時ビルド数",
     "title": "Cloudの使用量について",
     "credits": "Cloudクレジット",
@@ -414,7 +408,8 @@
     "usageNote": "使用量について。",
     "planUsageNote": "ビルドと実行中のアプリは同じ利用枠を共有します。利用できる時間はリソースの消費量によって変わります。使い切るとアプリは一時停止します。利用枠を追加すると続行できます。",
     "poolNote": "CPU、RAM、ストレージは、停止中のワークスペースや保留中の変更も含め、すべてのワークスペースで共有されます。",
-    "creditAllowances": "請求サイクルごとの付属クレジット"
+    "creditAllowances": "請求サイクルごとの付属クレジット",
+    "freeSubdomains": "無料の {suffix} サブドメイン"
   },
   "onboarding": {
     "workspaceDescription": "プランを選択して、アプリのビルドと実行を始めましょう。",
@@ -444,7 +439,7 @@
     "paymentDescription": "初回購入後に支払い情報と請求書を確認できます。",
     "topupsTitle": "Cloud プランで始める",
     "topupsDescription": "プランにはビルドとアプリの利用枠が含まれます。契約が有効になった後で追加できます。",
-    "compareTitle": "最適なプランを探す",
+    "compareTitle": "コンピュートプラン",
     "compareDescription": "プロジェクト数、サービス数、ビルド時間、各アプリで使えるCPUとメモリを比較できます。",
     "savedProjects": "ワークスペースには保存済みのプロジェクトが{count}件あります。追加するにはプランを契約してください。"
   },
@@ -739,7 +734,7 @@
     "manage": "自分のサーバーを管理",
     "manageDescription": "自分のサーバーを接続して、デプロイ、ドメイン、監視、バックアップを管理します。",
     "mode": "課金方式",
-    "monthly": "クラウドプラン"
+    "monthly": "コンピュート"
   },
   "compute": {
     "title": "月額プランの適用範囲",
@@ -826,15 +821,24 @@
   "managementPlans": {
     "checkingAccess": "サーバー管理の利用権限を確認しています…",
     "accessUnavailable": "サーバー管理の利用権限を確認できませんでした",
+    "trialOffer": "1か月無料 · カード不要",
+    "startTrial": "Basic を無料で試す",
+    "trialDescription": "Basic ではご自身のサーバーを最大 {count} 台管理できます。体験期間は自動的に終了します。",
+    "trialEnds": "Basic の無料体験は {date} に終了します",
+    "trialEnded": "Basic の無料体験は {date} に終了しました",
+    "trialHint": "無料体験後もアプリは稼働し続けます。有料プランは購入手続きが完了したときにのみ開始されます。",
+    "trialReminder": "OpenShip でのデプロイとサーバー監視を続けるには、プランを選択してください。無料体験が終了してもアプリは動作し続け、料金は発生しません。",
+    "trialLater": "今はしない",
+    "trialPayment": "お支払いが確認されると無料体験が終了し、すぐにサブスクリプションが始まります。",
     "externalSlotsFull": "SSH サーバーの枠 {count} 件はすべて使用中です。別の SSH サーバーを追加するには上限を増やしてください。",
     "label": "サポートプラン",
     "basic": "ベーシック",
     "priority": "優先",
     "email": "メールサポート",
     "prioritySupport": "優先サポート",
-    "description": "アプリのデプロイと更新、稼働状況の監視、データのバックアップ。OpenShipからお使いのサーバーを管理できます。",
-    "basicDescription": "日常的なアプリや個人プロジェクト向け。",
-    "priorityDescription": "優先サポートが必要な本番アプリ向け。",
+    "description": "お使いの VPS や AWS、Azure、Google Cloud の仮想マシンにアプリをデプロイして監視できます。",
+    "basicDescription": "個人用アプリを Git からデプロイできます。設定についてはメールでサポートします。",
+    "priorityDescription": "本番環境でデプロイに失敗したりサービスが停止したりした場合は、優先的にサポートします。",
     "serversIncluded": "接続サーバー {count} 台",
     "serverCount": "サーバー数",
     "extraServers": "{included} 台込み · 追加1台につき月額 {price}",
@@ -849,13 +853,25 @@
     "cloudBasic": "Cloudに含まれます",
     "perMonth": "/月",
     "features": {
-      "updates": "アプリのデプロイとイメージ更新",
-      "health": "アプリのヘルスチェックとアラート",
-      "monitoring": "CPU・メモリ・ストレージの監視",
-      "domains": "ドメインと自動HTTPS",
-      "backups": "定期バックアップと復元",
-      "automation": "API・SDK・CLIアクセス"
-    }
+      "deployments": {
+        "title": "デプロイと HTTPS",
+        "description": "Git または Docker イメージからデプロイできます。ドメインの HTTPS は自動で設定されます。"
+      },
+      "monitoring": {
+        "title": "監視とアラート",
+        "description": "CPU、メモリ、ディスクの使用状況を確認し、アプリが停止したら通知を受け取れます。"
+      },
+      "backups": {
+        "title": "バックアップと自動化",
+        "description": "定期バックアップとデータの復元に対応。API、SDK、CLI でタスクを自動化できます。"
+      }
+    },
+    "included": "プランに含まれる台数",
+    "additionalServer": "サーバー 1 台の追加料金",
+    "computeTitle": "サーバーも必要ですか？",
+    "computeDescription": "OpenShip Compute なら、マネージドサーバーに Git から直接デプロイできます。",
+    "computeAction": "Compute プランを見る",
+    "dedicatedQuote": "専用サーバーの見積もりを依頼"
   },
   "hub": {
     "addPlan": "プランを追加",
@@ -960,5 +976,13 @@
     "monthly": "月",
     "resource": "サービス",
     "value": "数量"
+  },
+  "mailPricing": {
+    "webmail": "ウェブメールと IMAP 対応",
+    "assistant": "AI による要約と返信の下書き",
+    "usage": "送信量の確認",
+    "sendingDomains": "送信ドメイン",
+    "mailDomains": "メールドメイン",
+    "vmCapacity": "VM 容量に応じて"
   }
 }

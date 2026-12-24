@@ -104,3 +104,8 @@ export function useAuth(): AuthState {
   }
   return ctx;
 }
+
+/** Visibility hint only. The system API verifies the persisted instance role on each request. */
+export function useInstanceAdmin(): boolean {
+  return useAuth().user?.role === "admin";
+}
