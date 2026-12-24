@@ -13,6 +13,7 @@ import { syncCloudPublishingLimits } from "../../lib/cloud-resource-limits";
 import { assertCloudProjectQuota, assertDeployShapeForPlan, assertFreeSubdomainQuota } from "../../lib/plan-guard";
 import { withCloudBillingLock } from "../billing/billing-oblien-quota";
 import { isDedicatedMailNamespace } from "../managed-mail/dedicated-contract";
+import { staticPublisherConfigured, staticUploadsEnabled } from "./static-publishing-config";
 
 export const STATIC_UPLOAD_TTL_SECONDS = 600;
 const uploadIdentifier = z.uuidv4();
@@ -28,14 +29,6 @@ type StaticRelease = {
 /** Bind the hostname to a specific Pages account namespace and API origin. */
 export function staticPublisherKey(namespace: string, hostname: string) {
   return createHash("sha256").update(JSON.stringify(["direct", namespace, oblienApiBaseUrl(env.OBLIEN_API_URL).href, hostname])).digest("hex");
-}
-
-function configured() {
-  return env.CLOUD_MODE && !!env.OBLIEN_CLIENT_ID && !!env.OBLIEN_CLIENT_SECRET;
-}
-
-export function staticUploadsEnabled() {
-  return env.OPENSHIP_STATIC_UPLOADS_ENABLED && configured();
 }
 
 function unavailable() {
@@ -101,7 +94,7 @@ export function removeStaticPage(project: Project) {
 async function withStaticPublisher<T>(
   target: Project | NewPage, purpose: "publish" | "cleanup", action: (publisher: ReturnType<typeof staticPublisher>) => Promise<T>,
 ) {
-  if (!configured()) throw unavailable();
+  if (!staticPublisherConfigured()) throw unavailable();
   if (!target.workspaceId) throw conflict();
   const [workspace, domain] = await Promise.all([
     requireCloudWorkspace(target.organizationId, target.workspaceId),

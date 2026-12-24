@@ -65,7 +65,7 @@ const serverMigration = {
 };
 
 /** The same rows feed the comparison page and its Markdown representation. */
-export function comparisonRows(item: Comparison): ComparisonPoint[] {
+export function comparisonRows(item: Comparison, freeStatic: boolean): ComparisonPoint[] {
   return [
     ...(item.highlights ?? []),
     {
@@ -81,11 +81,11 @@ export function comparisonRows(item: Comparison): ComparisonPoint[] {
       ours: "Git, container images, Compose, static sites, workers and serverless functions.",
       theirs: item.runtime,
     },
-    {
+    ...(freeStatic ? [{
       label: "Free static hosting",
       ours: "Upload a built folder to OpenShip Cloud: one site, up to 25 MB and 1,000 files, at an HTTPS .opsh.io address. No payment card.",
       theirs: item.freeStatic,
-    },
+    }] : []),
     {
       label: "Control plane",
       ours: "Always-on self-hosted web dashboard, managed Cloud or optional Desktop. Dashboard, CLI, API, SDK and MCP access.",

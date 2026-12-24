@@ -84,38 +84,12 @@ online. 🎉
 
 ### Publish a free static site
 
-Each organization can publish one free static site across all OpenShip Cloud spaces.
-You get an HTTPS address ending in `.opsh.io` without a payment card or compute plan.
-Verify your email first. You need access to deploy to the selected Cloud server and
-permission to create a project or update the existing site.
+If **Publish for free** is available in **Library → Folder**, select your built output
+with `index.html` at its root. Review the files before publishing. To update an existing
+site at the same address, confirm **Replace site**.
 
-1. Choose the folder that contains `index.html` and the files a browser needs.
-   For Vite, run `npm run build` locally and select `dist`. For a Next.js app
-   configured with `output: 'export'`, run `next build` and select `out`.
-2. Check the file count. The limit is 1,000 files and 25 MB before compression.
-   Remove private files first. Anyone with the URL can read the published files.
-3. Select **Publish for free**. Your browser packs the folder into a ZIP and sends
-   it directly to Oblien. OpenShip checks the upload, publishes the site on Pages
-   and shows its HTTPS address.
-   Choose **Open project** to see its deployment history.
-
-To update the project, open **Library → Folder** again and confirm **Replace site**.
-Each upload creates a deployment and keeps the same URL. A failed upload leaves
-your previous deployment live. To take the site offline and release its address,
-delete the project from its settings.
-
-A free Cloud space includes 100 deployments and 1 GB of completed uploads per
-calendar month, measured in UTC. Each replacement counts as a deployment.
-You can have two uploads in progress at once.
-
-Free hosting serves the whole selected site, including public assets inside
-`data/`, `vendor/`, `dist/` and `build/`. Keep the generated Next.js route files
-alongside the exported pages so links work after the first page loads.
-
-If OpenShip finds an unsupported path, it shows you which path blocked publication.
-Check that you selected the built output. Keep secrets, source maps, package manifests
-and unrelated text or JSON files outside that folder. For apps that need a build,
-API or server, use **Deployment wizard** or **Upload and scan**.
+See [Host a static site for free](/docs/guides/free-static-hosting) for availability,
+permissions, Vite and Next.js exports, supported files and upload limits.
 
 ### Upload a source project
 

@@ -34,7 +34,7 @@ describe("comparison and policy publishing", () => {
       expect(points).toHaveLength(3);
       expect(points[0].figures?.ours).toBeTruthy();
       expect(points[0].figures?.theirs).toBeTruthy();
-      expect(comparisonRows(item).slice(0, points.length)).toEqual([...points]);
+      expect(comparisonRows(item, true).slice(0, points.length)).toEqual([...points]);
       for (const point of points) {
         expect(descriptions.has(point.ours)).toBe(false);
         descriptions.add(point.ours);

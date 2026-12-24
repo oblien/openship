@@ -1,6 +1,8 @@
 import { BreadcrumbData, StructuredData } from "@/components/marketing/structured-data";
 import { localizedMetadata } from "@/i18n/metadata";
 
+import { getCloudPricing } from "@/lib/pricing";
+import { featureQuestions, featureUsesPricing } from "@/lib/features";
 import { getCopy } from "@/i18n/copy-server";
 import { getLocale } from "next-intl/server";
 import type { AppLocale } from "@repo/core/locale";
@@ -59,6 +61,8 @@ export default async function FeatureDetailPage({ params }: { params: Params }) 
   const feature = getFeature(slug);
   if (!feature) notFound();
   const related = relatedFeatures(feature);
+  const freeStatic = featureUsesPricing(feature) && !!(await getCloudPricing(locale)).freeTier;
+  const faq = featureQuestions(feature, freeStatic);
 
   return (
     <>
@@ -144,13 +148,13 @@ export default async function FeatureDetailPage({ params }: { params: Params }) 
           </div>
         </section>
 
-        {feature.faq?.length ? (
+        {faq?.length ? (
           <section className="site-container">
             <StructuredData
               data={{
                 "@context": "https://schema.org",
                 "@type": "FAQPage",
-                mainEntity: feature.faq.map((item) => ({
+                mainEntity: faq.map((item) => ({
                   "@type": "Question",
                   name: copy(item.q),
                   acceptedAnswer: { "@type": "Answer", text: copy(item.a) },
@@ -159,7 +163,7 @@ export default async function FeatureDetailPage({ params }: { params: Params }) 
             />
             <div className="ft-faq">
               <h2>{copy("Common questions")}</h2>
-              {feature.faq.map((item) => (
+              {faq.map((item) => (
                 <div key={item.q}>
                   <h3>{copy(item.q)}</h3>
                   <p>{copy(item.a)}</p>

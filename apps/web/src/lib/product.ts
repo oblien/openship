@@ -82,7 +82,12 @@ export const DEPLOYMENT_FLOW =
 export const CLOUD_DESCRIPTION =
   "Deploy from Git to AWS, Google Cloud, Azure, Cloudflare, your own servers or managed OpenShip Cloud.";
 
-export type ProductQuestion = { question: string; answer: string };
+export type ProductQuestion = { question: string; answer: string; requiresFreeHosting?: true };
+
+/** The same availability rule applies to visible copy, structured data and Markdown. */
+export function visibleProductContent(freeStatic: boolean) {
+  return (item: object) => freeStatic || !("requiresFreeHosting" in item && item.requiresFreeHosting);
+}
 
 const liveImport = {
   question: "Can I import a live project without changing DNS?",
@@ -123,6 +128,7 @@ const existingServer = {
 };
 
 export const FREE_STATIC_HOSTING: ProductQuestion = {
+  requiresFreeHosting: true,
   question: "Can I host a static site for free?",
   answer:
     "Yes. Upload a built folder to OpenShip Cloud and it goes live at an HTTPS address ending in .opsh.io. You don't need a payment card, a Git repository or a server. The free plan covers one static site per organization, up to 25 MB and 1,000 files. Apps that need a build step, an API or a database run on a paid Cloud plan or your own server.",
@@ -145,6 +151,10 @@ export const HOME_QUESTIONS: readonly ProductQuestion[] = [
       "Yes. Connect your agent to the OpenShip MCP server to inspect projects, start deployments and check logs with the permissions you grant.",
   },
 ];
+
+export function homeQuestions(freeStatic: boolean) {
+  return HOME_QUESTIONS.filter(visibleProductContent(freeStatic));
+}
 
 export const CLOUD_QUESTIONS: readonly ProductQuestion[] = [
   pushToDeploy,

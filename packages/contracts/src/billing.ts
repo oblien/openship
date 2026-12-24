@@ -57,6 +57,13 @@ export const BillingCustomQuoteSchema = Type.Object({
 });
 export const BillingPlansSchema = Type.Object({
   provider: Type.Optional(Type.Literal("oblien")),
+  freeStaticHosting: Type.Optional(Type.Object({
+    maxFiles: Type.Integer({ minimum: 1 }),
+    maxBytes: Type.Integer({ minimum: 1 }),
+    monthlyDeployments: Type.Integer({ minimum: 1 }),
+    monthlyUploadBytes: Type.Integer({ minimum: 1 }),
+    maxPendingUploads: Type.Integer({ minimum: 1 }),
+  })),
   management: Type.Optional(ManagementPricingSchema),
   mail: Type.Optional(MailPricingSchema),
   locale: Type.String(), annual: Type.Object({ enabled: Type.Boolean(), monthsFree: Type.Number() }),

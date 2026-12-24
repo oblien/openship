@@ -1,3 +1,5 @@
+import { visibleProductContent } from "./product";
+
 /** One table comparing six self-hosted deployment platforms. Every rival cell was checked
  * against that tool's own documentation, pricing page or repository on the review date.
  * The page and its Markdown representation render this same data. */
@@ -24,7 +26,7 @@ export const SELF_HOSTED_TITLE = SELF_HOSTED_TOOLS.join(" vs ");
 export type Mark = "yes" | "partial" | "no" | "undocumented" | "text";
 /** `raw` notes are product names, versions or numbers and stay untranslated. */
 export type Cell = { mark: Mark; note?: string; raw?: boolean };
-type Row = { label: string; cells: readonly [Cell, Cell, Cell, Cell, Cell, Cell] };
+type Row = { label: string; cells: readonly [Cell, Cell, Cell, Cell, Cell, Cell]; requiresFreeHosting?: true };
 
 const yes = (note?: string, raw = false): Cell => ({ mark: "yes", note, raw });
 const partial = (note?: string): Cell => ({ mark: "partial", note });
@@ -226,6 +228,7 @@ export const SELF_HOSTED_FEATURE_GROUPS: readonly { title: string; rows: readonl
       },
       {
         label: "Free hosted static site",
+        requiresFreeHosting: true,
         cells: [yes("One site on OpenShip Cloud, uploaded as a folder"), no(), no(), no(), no(), no()],
       },
       {
@@ -327,6 +330,7 @@ export const SELF_HOSTED_FEATURE_GROUPS: readonly { title: string; rows: readonl
 export const SELF_HOSTED_HOSTED_OPTIONS = [
   {
     option: "OpenShip Cloud Free",
+    requiresFreeHosting: true,
     what: "One static site from a built folder: up to 25 MB and 1,000 files, no payment card",
     price: "$0",
   },
@@ -485,6 +489,7 @@ export const SELF_HOSTED_FAQ = [
   },
   {
     question: "Which can host a static site for free?",
+    requiresFreeHosting: true,
     answer:
       "OpenShip Cloud hosts one static site for free. Upload a built folder, up to 25 MB and 1,000 files, and it goes live at an HTTPS .opsh.io address with no payment card. We found no free hosted plan for the other five. All six are free to self-host on a server you provide.",
   },
@@ -629,6 +634,16 @@ export const SELF_HOSTED_LABELS = {
 
 /** Prices such as "$12" carry no words to translate. */
 export const hasWords = (value: string) => /[a-z]{2}/i.test(value);
+
+/** Keep the comparison, structured FAQ and Markdown on the same catalog snapshot. */
+export function selfHostedComparison(freeStatic: boolean) {
+  const visible = visibleProductContent(freeStatic);
+  return {
+    groups: SELF_HOSTED_FEATURE_GROUPS.map(group => ({ ...group, rows: group.rows.filter(visible) })),
+    options: SELF_HOSTED_HOSTED_OPTIONS.filter(visible),
+    faq: SELF_HOSTED_FAQ.filter(visible),
+  };
+}
 
 /** Every English source string the page translates; the catalog tests read this list. */
 export function selfHostedComparisonCopy(): string[] {

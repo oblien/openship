@@ -13,7 +13,8 @@ import { env } from "../../config/env";
 import { withProjectRuntimeLock } from "../../lib/project-runtime-lock";
 import { ensureNamespace } from "../../lib/openship-cloud";
 import { isDedicatedMailNamespace } from "../managed-mail/dedicated-contract";
-import { openStaticPageUpload, publishStaticPage, staticUploadsEnabled } from "../cloud/static-publisher";
+import { openStaticPageUpload, publishStaticPage } from "../cloud/static-publisher";
+import { staticUploadsEnabled } from "../cloud/static-publishing-config";
 import { uniqueProjectSlug, withProjectCreationLock } from "../projects/project-crud.service";
 import {
   parseUploadManifest, signUploadReceipt, verifyUploadReceipt, type UploadManifest, type UploadReceipt,
