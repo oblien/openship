@@ -79,6 +79,35 @@ describe("published deployment verification", () => {
     expect(logger.step).toHaveBeenCalledWith("verify", "completed", "Startup verification finished");
   });
 
+  it.each([true, false])("runs the final commit before retiring Docker (accepted %s)", async accepted => {
+    const events: string[] = [];
+    const result = await runDeployPipeline(recordingEnv(events, {
+      canOverlap: true,
+      verifyPublished: async () => { events.push("verify"); },
+      commitVerified: async id => {
+        expect(id).toBe("new-container");
+        events.push("commit");
+        if (!accepted) throw new Error("Project changed");
+      },
+      restorePublishedRoutes: async () => { events.push("restore"); },
+    }), makeInput(), fakeLogger());
+    expect(result.status).toBe(accepted ? "ready" : "failed");
+    expect(events).toEqual(["activate", "route", "verify", "commit", accepted ? "deactivate" : "restore"]);
+  });
+
+  it("never commits or retires Docker when cancellation wins at the verification boundary", async () => {
+    const events: string[] = [];
+    const controller = new AbortController();
+    const result = await runDeployPipeline(recordingEnv(events, {
+      canOverlap: true,
+      verifyPublished: async () => controller.abort(),
+      commitVerified: async () => { events.push("commit"); },
+      restorePublishedRoutes: async () => { events.push("restore"); },
+    }), makeInput({ signal: controller.signal }), fakeLogger());
+    expect(result.status).toBe("cancelled");
+    expect(events).toEqual(["activate", "route", "restore"]);
+  });
+
   it("restores the old route on failed verification without retiring the incumbent", async () => {
     const events: string[] = [];
     const result = await runDeployPipeline(recordingEnv(events, {

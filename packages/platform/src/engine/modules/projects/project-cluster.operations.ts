@@ -1,9 +1,11 @@
 import { assertProjectClusterAccess } from "../../lib/cluster-access";
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
-import { repos } from "@repo/db";
+import { repos, type Deployment, type Project } from "@repo/db";
+import { dockerMigrationSource, portableMigrationImage, type DockerMigration } from "../deployments/swarm-migration-policy";
 import {
   AppError,
   releaseArtifactKind,
+  isProviderManagedRelease,
   resolveProjectVolumes,
   safeErrorMessage,
   validateClusterWorkload,
@@ -26,17 +28,85 @@ import { withLiveProjectRuntimeMutation } from "../../lib/project-runtime-lock";
 import { assertProjectStorageEmpty } from "../../lib/project-storage-guard";
 import { assertProjectRoutingTarget } from "./project-routing-capabilities";
 import { fleetAdmin } from "../system/managed-network.operations";
-import {
-  authorizeMember,
-} from "../system/server-cluster.operations";
+import { authorizeMember } from "../system/server-cluster.operations";
 import { projectToClass, snapshotToClass } from "../deployments/deployment-class";
+
+// Failed and cancelled attempts may also retain containers, data and routes.
+// Check again under the project lock when saving a new Swarm target.
+async function swarmMigrationReason(projectId: string, hasActiveRelease = false) {
+  if (hasActiveRelease || (await repos.deployment.hasProjectDeployments(projectId)))
+    return "This project has deployment history. Use Scale to move a running stateless Docker app, or migrate its data and routes separately.";
+}
+
+function assertClusterProject(project: Project) {
+  if (project.workspaceId || isProviderManagedRelease(project))
+    throw new AppError(
+      "This application is managed by its hosting provider.",
+      409,
+      "CLUSTER_WORKLOAD_UNSUPPORTED",
+    );
+}
+
+type ScaleInput = Parameters<ResourceServices<typeof ProjectClusterSchemas>["scaleClusterWorkload"]>[2];
+
+async function reviewDockerMigration(
+  ctx: ExecutionContext,
+  project: Project,
+  active: Deployment | undefined,
+  move: NonNullable<ScaleInput["migration"]>,
+  config: DockerMigration["config"],
+): Promise<DockerMigration> {
+  const services = await repos.service.listByProject(project.id);
+  const source = dockerMigrationSource(
+    project,
+    active,
+    services.some((service) => service.enabled),
+  );
+  if (!source || !move.stateless || !move.acknowledgeDowntime)
+    throw new AppError(
+      "Review a running, stateless Docker application and confirm the interruption before moving it.",
+      409,
+      "CLUSTER_MIGRATION_REQUIRED",
+    );
+  await assertProjectRoutingTarget(project, "cluster");
+  const { runtime } = await requireClusterDeploymentTarget(
+    ctx.organizationId,
+    move.clusterId,
+  );
+  if (
+    runtime.provider !== "swarm" ||
+    runtime.plan.hosts.length !== 1 ||
+    runtime.plan.hosts[0]?.serverId !== source.serverId
+  )
+    throw new AppError(
+      "Choose the Swarm manager on this application's current server.",
+      409,
+      "CLUSTER_MIGRATION_TARGET",
+    );
+  await authorizeMember(ctx, source.serverId);
+  await assertClusterWorkloadSupported({
+    provider: "swarm",
+    projectId: project.id,
+    workload: "web",
+    image: portableMigrationImage(project, active?.imageRef),
+    imageRepository: config.imageRepository,
+  });
+  return {
+    ...source,
+    expectedUpdatedAt: project.updatedAt.toISOString(),
+    clusterId: move.clusterId,
+    runtimeId: runtime.id,
+    config,
+  };
+}
 
 export function createProjectClusterOperations(
   recordAudit: ProjectDependencies["recordAudit"],
-): ResourceServices<typeof ProjectClusterSchemas> {
+) {
   async function read(ctx: ExecutionContext, id: string): Promise<ProjectCluster> {
     const project = await repos.project.findById(id);
     assertResourceInOrg(project, "Project", ctx.organizationId, id);
+    assertClusterProject(project);
     await assertProjectClusterAccess(ctx.organizationId, project.clusterId);
     const services = (await repos.service.listByProject(id)).filter((service) => service.enabled);
     const selectedRuntime = project.clusterId
@@ -46,23 +116,39 @@ export function createProjectClusterOperations(
     const meta = active?.meta as DeploymentMeta | null;
     if (meta?.clusterId && meta.clusterId !== project.clusterId)
       await assertProjectClusterAccess(ctx.organizationId, meta.clusterId);
+    const workload = {
+      workload: projectToClass(project).workload,
+      framework: project.framework,
+      image: project.releaseSource?.imageTemplate,
+      volumes: resolveProjectVolumes(project.volumes, project.framework),
+      services,
+    };
+    const reasonFor = (provider?: "swarm" | "k3s") =>
+      project.appTemplateId === "openship"
+        ? "The OpenShip control plane cannot be replicated through application scaling."
+        : clusterWorkloadUnsupportedReason({ ...workload, provider });
+    // An unbound draft can have services that only Swarm can place. Keep the
+    // selected runtime authoritative once the project has a cluster.
+    let unavailableReason = reasonFor(selectedRuntime?.provider);
+    let targetRestrictions: ProjectCluster["targetRestrictions"];
+    const source = dockerMigrationSource(project, active, !!services.length);
+    if (!project.clusterId) {
+      const k3s = unavailableReason;
+      const swarm =
+        reasonFor("swarm") ?? (source ? undefined : await swarmMigrationReason(id, !!active));
+      unavailableReason = k3s && swarm ? swarm : null;
+      if (!unavailableReason && (k3s || swarm)) targetRestrictions = k3s ? { k3s } : { swarm };
+    }
     const result: ProjectCluster = {
-      unavailableReason:
-        project.appTemplateId === "openship"
-          ? "The OpenShip control plane cannot be replicated through application scaling."
-          : clusterWorkloadUnsupportedReason({
-              provider: selectedRuntime?.provider,
-              workload: projectToClass(project).workload,
-              framework: project.framework,
-              image: project.releaseSource?.imageTemplate,
-              volumes: resolveProjectVolumes(project.volumes, project.framework),
-              services,
-            }),
+      unavailableReason,
+      ...(source && { canMigrateToSwarm: true as const }),
+      ...(targetRestrictions && { targetRestrictions }),
       clusterId: project.clusterId,
       serverId: project.serverId,
       config: project.clusterConfig,
       requiresImageRepository: services.length
         ? services.some((service) => !service.image || !!service.advanced?.build)
+        : source ? !portableMigrationImage(project, active?.imageRef)
         : !project.releaseSource || releaseArtifactKind(project.releaseSource) !== "image",
       updatedAt: project.updatedAt.toISOString(),
       activeDeploymentId: active?.id ?? null,
@@ -130,6 +216,7 @@ export function createProjectClusterOperations(
       await fleetAdmin(ctx);
       const changed = await withLiveProjectRuntimeMutation(id, async (project) => {
         assertResourceInOrg(project, "Project", ctx.organizationId, id);
+        assertClusterProject(project);
         if (!input.clusterId || (project.clusterId && project.clusterId !== input.clusterId))
           await assertProjectClusterAccess(ctx.organizationId, project.clusterId);
         if (input.clusterId) await assertProjectRoutingTarget(project, "cluster");
@@ -178,17 +265,10 @@ export function createProjectClusterOperations(
               422,
               "CLUSTER_PLACEMENT_ACKNOWLEDGEMENT_REQUIRED",
             );
-          if (
-            runtime.provider === "swarm" &&
-            project.clusterId !== input.clusterId &&
-            // Failed/cancelled attempts can retain containers, images and data too.
-            (await repos.deployment.findLatestByProject(project.id))
-          )
-            throw new AppError(
-              "Create a new project on this Swarm. Moving a previously deployed project requires an explicit data and routing migration.",
-              422,
-              "CLUSTER_MIGRATION_REQUIRED",
-            );
+          if (runtime.provider === "swarm" && project.clusterId !== input.clusterId) {
+            const reason = await swarmMigrationReason(project.id);
+            if (reason) throw new AppError(reason, 422, "CLUSTER_MIGRATION_REQUIRED");
+          }
           for (const host of runtime.plan.hosts) await authorizeMember(ctx, host.serverId);
           await assertClusterWorkloadSupported({
             provider: runtime.provider,
@@ -224,9 +304,9 @@ export function createProjectClusterOperations(
     async scaleClusterWorkload(ctx, id, input) {
       const result = await withLiveProjectRuntimeMutation(id, async (project) => {
         assertResourceInOrg(project, "Project", ctx.organizationId, id);
+        assertClusterProject(project);
         if (
-          !project.clusterId ||
-          !project.clusterConfig ||
+          (!input.migration && (!project.clusterId || !project.clusterConfig)) ||
           project.activeDeploymentId !== input.expectedDeploymentId ||
           project.updatedAt.toISOString() !== input.expectedUpdatedAt
         )
@@ -235,10 +315,12 @@ export function createProjectClusterOperations(
             409,
             "CLUSTER_WORKLOAD_CONFLICT",
           );
+        const move = input.migration;
+        if (move) await fleetAdmin(ctx);
         await assertProjectClusterAccess(ctx.organizationId, project.clusterId);
         const active = await findActiveDeployment(project);
         const meta = active?.meta as DeploymentMeta | null;
-        if (!meta?.clusterId || meta.clusterId !== project.clusterId)
+        if (!move && (!meta?.clusterId || meta.clusterId !== project.clusterId))
           throw new AppError(
             "Deploy this project to its selected cluster before scaling it.",
             409,
@@ -247,29 +329,46 @@ export function createProjectClusterOperations(
         const { checkNoActiveBuild, triggerDeployment } =
           await import("../deployments/build.service");
         await checkNoActiveBuild(id);
-        const config = { ...project.clusterConfig, replicas: input.replicas };
+        const config = move
+          ? { replicas: input.replicas, imageRepository: move.imageRepository }
+          : { ...project.clusterConfig, replicas: input.replicas };
         validateClusterWorkload(config);
-        await repos.clusterRuntime.bindProject(
-          ctx.organizationId,
-          id,
-          project.clusterId,
-          config,
-          input.expectedUpdatedAt,
-        );
-        record(ctx, id, { action: "cluster.replicas", replicas: input.replicas });
+        const migration = move
+          ? await reviewDockerMigration(ctx, project, active, move, config)
+          : undefined;
+        if (!migration) {
+          await repos.clusterRuntime.bindProject(
+            ctx.organizationId,
+            id,
+            project.clusterId,
+            config,
+            input.expectedUpdatedAt,
+          );
+        }
         // A configuration release reuses the immutable image. It uses the same
         // admission, cancellation, logs, history and recovery as every deploy.
-        const deployed = await triggerDeployment(ctx, {
-          projectId: id,
-          refresh: true,
-          forceAll: true,
-        });
+        const deployed = await triggerDeployment(
+          ctx,
+          {
+            projectId: id,
+            refresh: true,
+            forceAll: true,
+            ...(migration && { routedFromDeploymentId: migration.deploymentId }),
+          },
+          migration,
+        );
         if (!deployed.deployment)
           throw new AppError("Deployment was not queued", 409, "ACTIONS_CHECKS_PENDING");
+        record(ctx, id, {
+          action: move ? "cluster.migration.requested" : "cluster.replicas",
+          clusterId: move?.clusterId ?? project.clusterId,
+          replicas: input.replicas,
+          deploymentId: deployed.deployment.id,
+        });
         return { deploymentId: deployed.deployment.id };
       });
       if (!result) throw new AppError("Project is being removed.", 409, "PROJECT_UNAVAILABLE");
       return result;
     },
-  };
+  } satisfies ResourceServices<typeof ProjectClusterSchemas>;
 }
