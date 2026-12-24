@@ -3,7 +3,6 @@ import type { PlatformActionOperations } from "./actions";
 /** Passive host facade. The engine is loaded only by an explicitly constructed worker. */
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { Worker } from "node:worker_threads";
-import { setFlagsFromString } from "node:v8";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, realpath } from "node:fs/promises";
@@ -169,9 +168,6 @@ export async function createNativePlatform(value: NativePlatformOptions): Promis
     OPENSHIP_REQUIRE_REDIS: String(!!options.cloud?.redisUrl), REDIS_URL: options.cloud?.redisUrl ?? "redis://127.0.0.1:6379",
     GITHUB_AUTH_MODE: options.environment?.GITHUB_AUTH_MODE ?? "auto",
   });
-  // Node 24 can abort the whole process while it frees PGlite's WebAssembly code after a
-  // worker closes. Remove once 24.x has the V8 fix: https://github.com/nodejs/node/issues/66366
-  if (process.versions.v8.startsWith("13.6.")) setFlagsFromString("--no-wasm-code-gc");
   const worker = new Worker(pathToFileURL(entry), { workerData: { options }, env: environment, execArgv: [], name: `openship-${options.instanceId}`, stdout: true, stderr: true });
   if (options.diagnostics === "silent") { worker.stdout.resume(); worker.stderr.resume(); }
   else {
