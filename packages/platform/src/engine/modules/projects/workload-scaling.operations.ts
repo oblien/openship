@@ -1,7 +1,9 @@
-import { repos } from "@repo/db";
+import { repos, type Project } from "@repo/db";
 import {
   AppError,
   assertWorkloadReplicas,
+  isSingleServerReplicaTarget,
+  serviceReplicaWorkload,
   composeNamespaceDependencies,
   resolveProjectVolumes,
   safeErrorMessage,
@@ -13,21 +15,22 @@ import type { ResourceServices } from "../../../resource-operations";
 import type { ProjectDependencies } from "../../../projects";
 import type { ExecutionContext } from "../../../context";
 import { assertResourceInOrg } from "../../lib/resource-access";
-import { withDeploymentRuntime } from "../../lib/deployment-runtime";
+import { platform } from "../../lib/platform-config";
+import { resolveEffectiveTarget, withDeploymentRuntime } from "../../lib/deployment-runtime";
 import type { DeploymentConfigSnapshot } from "../deployments/build.service";
 import { usableRef, COMPOSE_SENTINEL } from "../../lib/container-ref";
 import { containerIdForService } from "../services/service-container";
 import { withLiveProjectRuntimeMutation } from "../../lib/project-runtime-lock";
 import { findActiveDeployment } from "../../lib/active-deployment";
+import { readDeployMeta } from "./project-deploy-target";
 import { projectToClass } from "../deployments/deployment-class";
 import { isMaterializedAppRow } from "../services/materialized-app-row";
-import { isStaticService, resolveSubAppRecipe } from "../../lib/deployable-service";
 
 export function createWorkloadScalingOperations(
   recordAudit: ProjectDependencies["recordAudit"],
 ): ResourceServices<typeof WorkloadScalingSchemas> {
-  async function load(ctx: ExecutionContext, id: string, serviceId?: string) {
-    const project = await repos.project.findById(id);
+  async function load(ctx: ExecutionContext, id: string, serviceId?: string, locked?: Project) {
+    const project = locked ?? (await repos.project.findById(id));
     assertResourceInOrg(project, "Project", ctx.organizationId, id);
     const services = (await repos.service.listByProject(id)).filter((item) => item.enabled);
     const selected = serviceId ? services.find((item) => item.id === serviceId) : undefined;
@@ -36,21 +39,15 @@ export function createWorkloadScalingOperations(
     const service = selected && !materializedApp ? selected : undefined;
     const active = await findActiveDeployment(project);
     const meta = active?.meta as DeploymentConfigSnapshot | null;
+    const controlPlane = project.appTemplateId === "openship";
     const configuration = service
-      ? {
-          workload: isStaticService(resolveSubAppRecipe(service, project)) ? "static" : undefined,
-          image: service.image,
-          framework: service.framework,
-          volumes: service.volumes,
-          advanced: service.advanced,
-          controlPlane: project.appTemplateId === "openship",
-        }
+      ? serviceReplicaWorkload(service, project, controlPlane)
       : {
           workload: projectToClass(project).workload,
           framework: project.framework,
           image: project.releaseSource?.imageTemplate,
           volumes: resolveProjectVolumes(project.volumes, project.framework),
-          controlPlane: project.appTemplateId === "openship",
+          controlPlane,
         };
     const serviceRelease =
       active?.containerId === COMPOSE_SENTINEL ||
@@ -82,6 +79,25 @@ export function createWorkloadScalingOperations(
       status: null,
       error: null,
     };
+    const result = { project, service, target, active, configuration, view };
+    if (view.unavailableReason) return result;
+
+    // A project may have moved to a managed destination since its last Docker release.
+    const { deployTarget } = readDeployMeta(project, active);
+    const unsupported = "Multiple instances require a single-server Docker runtime.";
+    if (deployTarget && !isSingleServerReplicaTarget(deployTarget, project.runtimeMode)) {
+      view.unavailableReason = unsupported;
+      return result;
+    }
+    if (
+      active &&
+      ((meta?.serverId ?? null) !== project.serverId ||
+        (meta?.clusterId ?? null) !== project.clusterId ||
+        resolveEffectiveTarget(platform().target, meta ?? {}) !== deployTarget)
+    ) {
+      view.unavailableReason = "Deploy to the selected destination before changing instances.";
+      return result;
+    }
     const containerId = usableRef(
       active && target
         ? await containerIdForService(active, target)
@@ -89,19 +105,11 @@ export function createWorkloadScalingOperations(
           ? null
           : active?.containerId,
     );
-    if (!view.unavailableReason && active && containerId) {
+    if (active && containerId && deployTarget) {
       try {
         await withDeploymentRuntime(active, async (runtime) => {
           if (!runtime.supports("replicas") || !runtime.status) {
-            view.unavailableReason = "Multiple instances require a single-server Docker runtime.";
-            return;
-          }
-          if (
-            (meta?.serverId ?? null) !== project.serverId ||
-            (meta?.clusterId ?? null) !== project.clusterId
-          ) {
-            view.unavailableReason =
-              "Deploy to the selected destination before changing instances.";
+            view.unavailableReason = unsupported;
             return;
           }
           view.status = await runtime.status(containerId);
@@ -110,9 +118,8 @@ export function createWorkloadScalingOperations(
         reportCaughtError(error, "platform/engine/modules/projects/workload-scaling.operations");
         view.error = safeErrorMessage(error);
       }
-    } else if (!view.unavailableReason && !containerId)
-      view.unavailableReason = "Deploy this workload before changing its instance count.";
-    return { project, service, target, active, configuration, view };
+    } else view.unavailableReason = "Deploy this workload before changing its instance count.";
+    return result;
   }
   return {
     async getWorkloadScaling(ctx, id, input) {
@@ -120,11 +127,11 @@ export function createWorkloadScalingOperations(
     },
     async scaleWorkload(ctx, id, input) {
       const result = await withLiveProjectRuntimeMutation(id, async (locked) => {
-        assertResourceInOrg(locked, "Project", ctx.organizationId, id);
         const { project, service, target, active, configuration, view } = await load(
           ctx,
           id,
           input.serviceId,
+          locked,
         );
         if (
           view.updatedAt !== input.expectedUpdatedAt ||

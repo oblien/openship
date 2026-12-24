@@ -10,6 +10,7 @@ import {
   UNKNOWN_CAPACITY,
   formatCpuCores,
   formatMemoryMb,
+  isSingleServerReplicaTarget,
   resolveWorkload,
   validateAgainstCapacity,
   type ProjectResources,
@@ -111,7 +112,7 @@ export function TopologyScaling({
       )}
       {!databaseService && !staticApplication && project.appTemplateId !== "openship" && (
         <>
-          {project.deployTarget !== "cluster" && (
+          {isSingleServerReplicaTarget(project.deployTarget, project.runtimeMode) && (
             <TopologyWorkloadScaling
               key={`${project.id}:${service?.id ?? "app"}`}
               project={project}

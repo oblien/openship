@@ -25,6 +25,7 @@ import { posix as pathPosix } from "node:path";
 import {
   SYSTEM,
   assertWorkloadReplicas,
+  serviceReplicaWorkload,
   assertWorkloadReplicaTopology,
   mapConcurrent,
   runDependencyTasks,
@@ -131,7 +132,7 @@ import { ensureRoutingReady } from "../../../lib/edge-reconcile";
 import { resolveEdgeProviderOptions } from "../../../lib/edge-provider-options";
 import { pinnedEdgeImage } from "../../../lib/edge-image";
 import * as sessionManager from "../session-manager";
-import { isStaticService, resolveSubAppRecipe, parseServicePort, serviceAliasExtras } from "../../../lib/deployable-service";
+import { parseServicePort, serviceAliasExtras } from "../../../lib/deployable-service";
 import { auditPorts } from "../port-audit.service";
 import {
   allocateAndReservePinnedHostPort,
@@ -1169,15 +1170,14 @@ async function deployComposeServicesCore(
     validateComposeNamespaces(service.advanced);
     if (!opts?.strictScope || !opts.targetServiceIds || opts.targetServiceIds.has(service.id)) {
       const replicas = serviceReplicaCount(project, dep, service) ?? 1;
-      assertWorkloadReplicas(replicas, {
-        ...service,
-        volumes: appRowVolumes(project, service),
-        workload: isStaticService(resolveSubAppRecipe(service, securitySnapshot ?? {})) ? "static" : undefined,
-        controlPlane: project.appTemplateId === "openship",
-      });
-      if (replicas > 1 && !securitySnapshot?.clusterId && !runtime.supports("replicas"))
-        throw new Error("Multiple service instances require a single-server Docker runtime.");
-      assertDeployVolumePolicy(appRowVolumes(project, service), runtime);
+      const volumes = appRowVolumes(project, service);
+      if (replicas !== 1) {
+        const workload = serviceReplicaWorkload(service, securitySnapshot ?? {}, project.appTemplateId === "openship");
+        assertWorkloadReplicas(replicas, { ...workload, volumes });
+        if (!securitySnapshot?.clusterId && !runtime.supports("replicas"))
+          throw new Error("Multiple service instances require a single-server Docker runtime.");
+      }
+      assertDeployVolumePolicy(volumes, runtime);
       parseContainerHosts(service.advanced?.extraHosts);
       validateComposeGpuConfig(service.advanced);
       parseComposeShmSize(service.advanced?.shmSize);

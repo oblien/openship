@@ -22,7 +22,11 @@ vi.mock("@repo/platform/engine/lib/project-runtime-lock", () => ({
   withLiveProjectRuntimeMutation: async (_id: string, work: (project: unknown) => unknown) =>
     work(await h.find()),
 }));
-vi.mock("@repo/platform/engine/lib/deployment-runtime", () => ({
+vi.mock("@repo/platform/engine/lib/platform-config", () => ({
+  platform: () => ({ target: "selfhosted", runtime: { name: "docker" } }),
+}));
+vi.mock("@repo/platform/engine/lib/deployment-runtime", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@repo/platform/engine/lib/deployment-runtime")>()),
   withDeploymentRuntime: h.runtime,
 }));
 vi.mock("@repo/platform/engine/modules/deployments/build.service", () => ({
@@ -93,6 +97,7 @@ describe("single-server replica operations", () => {
     expect(await operations.scaleWorkload(ctx, "project", input())).toEqual({
       deploymentId: "configuration-release",
     });
+    expect(h.find).toHaveBeenCalledOnce(); // Reuse the project loaded under the mutation lock.
     expect(h.trigger).toHaveBeenCalledWith(ctx, {
       projectId: "project",
       refresh: true,
@@ -183,6 +188,37 @@ describe("single-server replica operations", () => {
     );
     expect(h.audit).not.toHaveBeenCalled();
   });
+  it.each([
+    ["managed Cloud with an old server release", { workspaceId: "workspace" }],
+    ["hosted provider", { providerImport: { provider: "aws" } }],
+    ["different server", { serverId: "other" }],
+    ["bare server", { runtimeMode: "bare" }],
+  ] as const)("blocks %s before inspecting containers or queuing a release", async (_, binding) => {
+    h.find.mockResolvedValue({ ...project(), ...binding });
+    h.services.mockResolvedValue([service()]);
+    const view = await operations.getWorkloadScaling(ctx, "project", { serviceId: "api" });
+    expect(view.unavailableReason).toBeTruthy();
+    await expect(operations.scaleWorkload(ctx, "project", input())).rejects.toMatchObject({
+      code: "WORKLOAD_REPLICAS_UNAVAILABLE",
+    });
+    expect(h.rows).not.toHaveBeenCalled();
+    expect(h.runtime).not.toHaveBeenCalled();
+    expect(h.trigger).not.toHaveBeenCalled();
+  });
+
+  it("does not inspect a legacy Cloud release after switching the project to a server", async () => {
+    h.active.mockResolvedValue({
+      id: "active",
+      containerId: "old",
+      meta: { managedWorkspaceId: "old-space", serverId: "server" },
+    });
+    await expect(operations.scaleWorkload(ctx, "project", input())).rejects.toMatchObject({
+      code: "WORKLOAD_REPLICAS_UNAVAILABLE",
+    });
+    expect(h.runtime).not.toHaveBeenCalled();
+    expect(h.trigger).not.toHaveBeenCalled();
+  });
+
   it("refuses foreign projects and services before resolving any runtime", async () => {
     await expect(
       operations.getWorkloadScaling(ctx, "project", { serviceId: "foreign" }),

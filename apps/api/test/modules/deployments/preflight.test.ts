@@ -140,6 +140,39 @@ describe("runPreflightChecks", () => {
     });
   });
 
+  it.each([
+    ["explicit Cloud", { deployTarget: "cloud" }],
+    ["implicit desktop Cloud", {}],
+    ["legacy managed workspace", { serverId: "vm-1", managedWorkspaceId: "workspace-1" }],
+    ["Cloudflare", { deployTarget: "cloudflare" }],
+    ["AWS", { deployTarget: "aws" }],
+    ["bare server", { deployTarget: "server", runtimeMode: "bare" }],
+  ] as const)("rejects replicas on %s before checking quotas or contacting the runtime", async (_, destination) => {
+    await expect(runPreflightChecks({
+      organizationId: "org-1", framework: "express", hasServer: true, replicas: 2, ...destination,
+    } as any, {
+      ctx: { userId: "u-1", organizationId: "org-1" } as ExecutionContext,
+    })).rejects.toMatchObject({ code: "WORKLOAD_REPLICAS_UNSUPPORTED" });
+    expect(runCloudPreflight).not.toHaveBeenCalled();
+    expect(preflightFn).not.toHaveBeenCalled();
+  });
+
+  it("accepts an inherited Docker server even when the domain uses managed routing", async () => {
+    await runPreflightChecks({
+      serverId: "server-1", organizationId: "org-1", framework: "express", hasServer: true, replicas: 2,
+    } as any, {
+      slug: "app", ctx: { userId: "u-1", organizationId: "org-1" } as ExecutionContext,
+    });
+    expect(preflightFn).toHaveBeenCalledOnce();
+  });
+
+  it("rejects a replicated control plane service before deploying the stack", async () => {
+    await expect(runPreflightChecks({ deployTarget: "server", runtimeMode: "docker" } as any, {
+      multiService: true, appTemplateId: "openship",
+      composeServices: [{ name: "api", kind: "compose", image: "app", replicas: 2 }] as any,
+    })).rejects.toMatchObject({ code: "WORKLOAD_REPLICAS_UNSUPPORTED" });
+  });
+
   it("rejects multiple instances of a static sub-app before contacting the deployment target", async () => {
     await expect(runPreflightChecks({ deployTarget: "server", runtimeMode: "docker" } as any, {
       multiService: true,
@@ -666,6 +699,7 @@ describe("runPreflightChecks", () => {
         {
           ctx: { userId: "user-1", organizationId: "org-1" } as any,
           buildStrategy: "local",
+          slug: "unused-project-slug",
           // A real custom host, but domainType is stale/wrong. Coarse predicate
           // -> cloud-gated (the bug); hostname-aware -> not gated.
           publicEndpoints: [{ port: 3000, customDomain: "app.example.com", domainType: "free" }],
@@ -863,7 +897,7 @@ describe("runPreflightChecks", () => {
 
 // The application seams moved with the shared engine.
 vi.mock("@repo/platform/engine/lib/platform-config", () => ({
-  platform: () => ({ target: "desktop" }),
+  platform: () => ({ target: "desktop", runtime: { name: "docker" } }),
 }));
 
 vi.mock("@repo/platform/engine/lib/resource-access", () => ({

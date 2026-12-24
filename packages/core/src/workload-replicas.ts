@@ -1,10 +1,21 @@
 import { AppError } from "./errors";
 import { clusterWorkloadNeedsOperator } from "./cluster-workload";
+import { isStaticService, resolveSubAppRecipe } from "./sub-app-recipe";
 import { parseVolumeMount } from "./volume-spec";
-import type { ComposeAdvanced } from "./types";
+import type { ComposeAdvanced, DeployTarget } from "./types";
 import { composeNamespaceDependencies } from "./compose-namespace";
 
 export const MAX_WORKLOAD_REPLICAS = 100;
+
+/** Destination eligibility only. The active runtime must also advertise replica support. */
+export function isSingleServerReplicaTarget(
+  target: DeployTarget | null | undefined,
+  runtimeMode?: string | null,
+): boolean {
+  return (
+    (target === "local" || target === "server") && (runtimeMode == null || runtimeMode === "docker")
+  );
+}
 
 export function validateWorkloadReplicas(value: number): void {
   if (!Number.isSafeInteger(value) || value < 1 || value > MAX_WORKLOAD_REPLICAS)
@@ -104,15 +115,34 @@ export function replicaGatewayPorts(entries: readonly string[]): string[] {
   return [...ports];
 }
 
-/** Shared by the editor, admission and Docker. Replicas never imply database replication. */
-export function workloadReplicaUnsupportedReason(input: {
+interface ReplicaWorkload {
   workload?: string;
   framework?: string | null;
   image?: string | null;
   volumes?: readonly string[] | null;
   advanced?: ComposeAdvanced | null;
   controlPlane?: boolean;
-}): string | null {
+}
+
+/** Resolve inherited stack commands identically for the inspector, admission and release. */
+export function serviceReplicaWorkload(
+  service: Parameters<typeof resolveSubAppRecipe>[0] &
+    Pick<ReplicaWorkload, "image" | "volumes" | "advanced">,
+  defaults: Parameters<typeof resolveSubAppRecipe>[1],
+  controlPlane: boolean,
+): ReplicaWorkload {
+  return {
+    workload: isStaticService(resolveSubAppRecipe(service, defaults)) ? "static" : undefined,
+    framework: service.framework,
+    image: service.image,
+    volumes: service.volumes,
+    advanced: service.advanced,
+    controlPlane,
+  };
+}
+
+/** Shared by the editor, admission and Docker. Replicas never imply database replication. */
+export function workloadReplicaUnsupportedReason(input: ReplicaWorkload): string | null {
   if (input.controlPlane)
     return "The OpenShip control plane cannot be replicated through application scaling.";
   if (input.workload === "static") return "Static files have no application process to replicate.";
@@ -127,10 +157,7 @@ export function workloadReplicaUnsupportedReason(input: {
   return null;
 }
 
-export function assertWorkloadReplicas(
-  replicas: number,
-  input: Parameters<typeof workloadReplicaUnsupportedReason>[0],
-): void {
+export function assertWorkloadReplicas(replicas: number, input: ReplicaWorkload): void {
   validateWorkloadReplicas(replicas);
   if (replicas === 1) return;
   const reason = workloadReplicaUnsupportedReason(input);

@@ -17,6 +17,7 @@ import { env } from "../../config/env";
 import { platform } from "../../lib/platform-config";
 import {
   resolveEffectiveTarget,
+  resolveSnapshotRuntimeMode,
   resolvePlannedTargetTopology,
   usesManagedRouting as usesManagedRoutingFor,
 } from "../../lib/deployment-runtime";
@@ -25,6 +26,8 @@ import {
   AppError,
   assertWorkloadReplicaTopology,
   assertWorkloadReplicas,
+  isSingleServerReplicaTarget,
+  serviceReplicaWorkload,
   normalizeCustomHostname,
   cloudRequiredCode,
   CLOUD_UNREACHABLE_CODE,
@@ -502,57 +505,6 @@ function composeServicesNeedCloud(
     if (route && isCloudManagedHostname(route.hostname)) return true;
   }
   return false;
-}
-
-async function resolveCloudPreflight(
-  snapshot: DeploymentConfigSnapshot,
-  opts?: PreflightOptions,
-): Promise<CloudPreflightData | null> {
-  const plat = platform();
-  // The deploy target. On SaaS we ARE the cloud, so cloud is implicit.
-  // Resolve the effective target through the single authority so this matches
-  // exactly where the build pipeline will land the deploy (resolveDeploymentPlatform
-  // uses the same function). buildConfigSnapshot derives deployTarget from
-  // `project.workspaceId`, the canonical "is this a cloud project" test.
-  const effectiveTarget = resolveEffectiveTarget(plat.target, snapshot);
-
-  // Managed routing = "the deploy lands on the operator's own server,
-  // but the public hostname is a free .openship.io slug served by
-  // cloud edge". That's the only reason a server-target deploy needs
-  // to ping cloud preflight. Cloud-target deploys obviously need it
-  // too (cloud IS doing the deploy). Single authority shared with the pipeline.
-  const usesManagedRouting = usesManagedRoutingFor(plat.target, effectiveTarget);
-  const hasManagedPublicEndpoints = storedPublicEndpointsNeedCloud(opts?.publicEndpoints);
-  // The project-level free-domain slug is a routable web hostname only for a
-  // single-app project. In services mode there is no project domain — each
-  // service routes via its own endpoint (needsManagedComposeDomains), so an
-  // internal-only services deploy (nothing exposed, e.g. an adopted Docker
-  // stack migrated to a self-hosted server) must NOT demand a managed free
-  // .opsh.io domain it can't route without cloud.
-  const needsManagedProjectDomain =
-    (!opts?.multiService && !!opts?.slug && !opts?.customDomain && usesManagedRouting) ||
-    (usesManagedRouting && hasManagedPublicEndpoints);
-  const needsManagedComposeDomains = composeServicesNeedCloud(opts?.composeServices, opts?.slug);
-  const needsCloudPreflight =
-    effectiveTarget === "cloud" || needsManagedProjectDomain || needsManagedComposeDomains;
-  const requestInput = opts?.publicEndpoints?.length
-    ? {}
-    : {
-        slug: opts?.slug,
-        customDomain: opts?.customDomain,
-      };
-
-  // Authenticated-context gate so preflight only runs for a real request
-  // (anonymous callers can't bridge to SaaS). The bridge itself keys off
-  // snapshot.organizationId; the user identity comes from ctx. Gating on a
-  // legacy `userId` field that deploy callers no longer set was the bug
-  // that made cloud preflight silently no-op → the misleading "connected
-  // but unreachable" runtime check. ctx is the single source now.
-  if (!needsCloudPreflight || !opts?.ctx?.userId) {
-    return null;
-  }
-
-  return requestCloudPreflight(snapshot, requestInput);
 }
 
 function checkConfig(snapshot: DeploymentConfigSnapshot, opts?: PreflightOptions): PreflightCheck {
@@ -1164,34 +1116,40 @@ export async function runPreflightChecks(
     });
   }
   if (opts?.composeServices) assertWorkloadReplicaTopology(opts.composeServices);
-  const replicaWorkloads = opts?.multiService ? (opts.composeServices ?? []).map(service => ({
-    ...service,
-    workload: isStaticService(resolveSubAppRecipe(service, snapshot)) ? "static" : undefined,
-  })) : [{
-    replicas: snapshot.replicas, framework: snapshot.framework, image: snapshot.releaseImageRef,
-    volumes: snapshot.volumes, workload: snapshotToClass(snapshot).workload, controlPlane: opts?.appTemplateId === "openship",
-  }];
-  for (const workload of replicaWorkloads) {
-    assertWorkloadReplicas(workload.replicas ?? 1, workload);
-    if ((workload.replicas ?? 1) > 1 && (snapshot.runtimeMode === "bare" || snapshot.deployTarget === "cloud"))
-      throw new AppError("Multiple instances require a Docker server or compatible cluster.", 422, "WORKLOAD_REPLICAS_UNSUPPORTED");
-  }
-  const cloudPreflight = await resolveCloudPreflight(snapshot, opts);
-
-  // Determine whether this deployment requires cloud directly or via managed routing
+  // Admission and execution must agree even when an older snapshot omits its target.
   const plat = platform();
   const effectiveTarget = resolveEffectiveTarget(plat.target, snapshot);
+  const controlPlane = opts?.appTemplateId === "openship";
+  const appReplicas = opts?.multiService ? 1 : (snapshot.replicas ?? 1);
+  const scaledServices = opts?.multiService
+    ? (opts.composeServices ?? []).filter((service) => (service.replicas ?? 1) !== 1)
+    : [];
+  if (appReplicas !== 1) {
+    assertWorkloadReplicas(appReplicas, {
+      framework: snapshot.framework,
+      image: snapshot.releaseImageRef || snapshot.handoverAppImage,
+      volumes: snapshot.volumes,
+      workload: snapshotToClass(snapshot).workload,
+      controlPlane,
+    });
+  }
+  for (const service of scaledServices) {
+    assertWorkloadReplicas(service.replicas!, serviceReplicaWorkload(service, snapshot, controlPlane));
+  }
+  if ((appReplicas > 1 || scaledServices.length) && effectiveTarget !== "cluster") {
+    const runtimeMode = resolveSnapshotRuntimeMode(snapshot, effectiveTarget, plat);
+    if (!isSingleServerReplicaTarget(effectiveTarget, runtimeMode)) {
+      throw new AppError("Multiple instances require a Docker server or compatible cluster.", 422, "WORKLOAD_REPLICAS_UNSUPPORTED");
+    }
+  }
+
   // Managed routing = the deploy lands on the operator's own host (server/local)
   // but the public hostname is served by cloud edge. Single authority shared
   // with the pipeline (deployment-runtime.ts).
   const usesManagedRouting = usesManagedRoutingFor(plat.target, effectiveTarget);
   const hasEndpointRouting = !!opts?.publicEndpoints?.length;
   const hasManagedProjectDomain =
-    !opts?.multiService &&
-    !hasEndpointRouting &&
-    !!opts?.slug &&
-    !opts?.customDomain &&
-    usesManagedRouting;
+    !opts?.multiService && !hasEndpointRouting && !!opts?.slug && !opts?.customDomain && usesManagedRouting;
   const hasManagedPublicEndpoints = storedPublicEndpointsNeedCloud(opts?.publicEndpoints);
   const hasManagedComposeDomains = composeServicesNeedCloud(opts?.composeServices, opts?.slug);
   const cloudRequirement =
@@ -1202,6 +1160,12 @@ export async function runPreflightChecks(
         : hasManagedComposeDomains
           ? "managed-compose-domains"
           : "none";
+
+  // Only authenticated deployments can request a SaaS preflight. A server with
+  // an internal-only stack or custom domain can deploy independently of Cloud.
+  const cloudPreflight = cloudRequirement !== "none" && opts?.ctx?.userId
+    ? await requestCloudPreflight(snapshot, hasEndpointRouting ? {} : { slug: opts.slug, customDomain: opts.customDomain })
+    : null;
 
   // The github-auth checks (checkGitHubAppInstallation,
   // checkRemoteBuildTokenLeak, checkRemoteCloneToken) run against the
