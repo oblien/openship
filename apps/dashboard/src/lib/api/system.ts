@@ -1,3 +1,4 @@
+import type { EdgePages } from "@repo/core";
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { api, ApiError, getApiBaseUrl, getActiveOrganizationId } from "./client";
 import {
@@ -751,6 +752,7 @@ export const systemApi = {
   createManagedServer: (input: Parameters<ServerOperations["createManaged"]>[0]) => checkedResponse(ServerCollectionSchemas.createManaged, api.post(`${endpoints.system.servers}/managed`, input)),
   availableManagedServers: () => checkedResponse(ServerCollectionSchemas.availableManaged, api.get(`${endpoints.system.servers}/managed/available`)),
   connectManagedServer: (input: Parameters<ServerOperations["connectManaged"]>[0]) => checkedResponse(ServerCollectionSchemas.connectManaged, api.post(`${endpoints.system.servers}/managed/connect`, input)),
+  serverFirewall: (id: string) => checkedResponse(ServerResourceSchemas.getFirewall, api.get(`${endpoints.system.server(id)}/firewall`)),
   serverUsage: (id: string) => checkedResponse(ServerResourceSchemas.usage, api.get(`${endpoints.system.server(id)}/usage`, { timeout: 45_000 })),
   ensureServer: (id: string) => checkedResponse(ServerResourceSchemas.ensure, api.post(`${endpoints.system.server(id)}/ensure`)),
   previewServerResize: (id: string) => checkedResponse(ServerResourceSchemas.previewResize, api.get(`${endpoints.system.server(id)}/resize`)),
@@ -759,6 +761,10 @@ export const systemApi = {
   removeManagedServer: (id: string, input: Parameters<ServerOperations["removeManaged"]>[1]) => checkedResponse(ServerResourceSchemas.removeManaged, api.delete(`${endpoints.system.server(id)}/managed`, { body: input })),
 
   /** List all configured servers */
+  serverPurchaseProviders: async () => (await api.get<{ data: import("@repo/core").ServerPurchaseProvider[] }>(endpoints.system.serverPurchaseProviders)).data,
+  openServerPurchase: async (destination: { provider: string; region: string }) => (await api.post<{ data: { url: string; organizationId: string; provider: string; region: string } }>(
+    endpoints.system.serverPurchaseLink, destination,
+  )).data,
   listServers: () =>
     api.get<ServerInfo[]>(endpoints.system.servers),
 
@@ -993,6 +999,10 @@ export const systemApi = {
   // ── Rate Limiting (per-server) ─────────────────────────────────────────────
 
   /** Get rate limit config for a server */
+  getEdgePages: (serverId: string) =>
+    checkedResponse(ServerResourceSchemas.getEdgePages, api.get(`system/servers/${serverId}/edge-pages`)),
+  updateEdgePages: (serverId: string, config: EdgePages) =>
+    checkedResponse(ServerResourceSchemas.updateEdgePages, api.put(`system/servers/${serverId}/edge-pages`, config)),
   getRateLimit: (serverId: string) =>
     checkedResponse(ServerResourceSchemas.getRateLimit, api.get(endpoints.system.serverRateLimit(serverId))),
 

@@ -1,8 +1,17 @@
 import { describe, expect, it } from "vitest";
 import { NextRequest } from "next/server";
-import { proxy } from "./proxy";
+import { unstable_doesMiddlewareMatch } from "next/experimental/testing/server";
+import { config, proxy } from "./proxy";
 
 describe("dashboard proxy middleware", () => {
+  it.each(["/api", "/api/proxy/api/projects/folder/upload/session", "/api/auth/sign-in/email", "/api/mcp"])(
+    "does not buffer API request bodies through middleware: %s", (url) => {
+      expect(unstable_doesMiddlewareMatch({ config, nextConfig: {}, url })).toBe(false);
+    },
+  );
+  it.each(["/projects", "/login", "/api-docs"])("still matches page requests: %s", (url) => {
+    expect(unstable_doesMiddlewareMatch({ config, nextConfig: {}, url })).toBe(true);
+  });
   it("mirrors a valid theme cookie for the initial server render", () => {
     const response = proxy(new NextRequest("https://app.openship.io/login", {
       headers: { cookie: "openship-theme=system:dim", "x-openship-theme": "light:light" },
@@ -65,6 +74,34 @@ describe("dashboard proxy middleware", () => {
     const destination = "/billing/plans?newServer=1&plan=starter";
     const response = proxy(new NextRequest(`https://app.openship.io${destination}`));
     expect(new URL(response.headers.get("location")!).searchParams.get("returnTo")).toBe(destination);
+  });
+
+  it.each([
+    "/support?new=1",
+    "/billing/payment?organizationId=org_one&workspaceId=ws_one",
+    "/billing/overview?organizationId=org_one&workspaceId=ws_one",
+    "/billing/manage?organizationId=org_one",
+    "/resources?product=email&organizationId=org_one&tab=payment",
+    "/resources?product=email&serviceId=managed-mail-one&organizationId=org_one",
+  ])("retains the customer email destination %s through login", (destination) => {
+    const response = proxy(new NextRequest(`https://app.openship.io${destination}`));
+    const login = new URL(response.headers.get("location")!);
+    expect(login.pathname).toBe("/login");
+    expect(login.searchParams.get("returnTo")).toBe(destination);
+  });
+
+  it.each(["/library", "/library/migrate", "/library/migrate?from=railway", "/library/migrate?from=vercel", "/library/migrate?from=server"])(
+    "retains the library entry %s through login", (destination) => {
+      const response = proxy(new NextRequest(`https://app.openship.io${destination}`));
+      const login = new URL(response.headers.get("location")!);
+      expect(login.pathname).toBe("/login");
+      expect(login.searchParams.get("returnTo")).toBe(destination);
+    },
+  );
+
+  it("allows checkout to return to the original form without a Cloud session cookie", () => {
+    const response = proxy(new NextRequest("https://app.openship.io/cloud-billing/return?desktop=1"));
+    expect(response.headers.get("location")).toBeNull();
   });
 
   it.each([

@@ -12,7 +12,12 @@ const h = vi.hoisted(() => ({
 }));
 vi.mock("@repo/platform/engine/config", () => ({ env: h.env }));
 vi.mock("@repo/platform/engine/config/env", () => ({ env: h.env }));
-vi.mock("@repo/db", () => ({ repos: { server: { getInOrganization: h.server } } }));
+vi.mock("@repo/db", () => ({
+  repos: {
+    server: { getInOrganization: h.server },
+    computeDestination: { clusterHosts: async () => [] },
+  },
+}));
 vi.mock("@repo/platform/engine/lib/box-org", () => ({ isLocalHostRow: async () => false }));
 vi.mock("@repo/platform/engine/lib/deployment-runtime", () => ({
   createServerDockerRuntime: h.runtime,
@@ -54,7 +59,7 @@ it("uses the selected server transport and releases it after inspection and erro
   expect(h.dispose).toHaveBeenCalledTimes(3);
 });
 
-it("refuses Cloud, foreign servers, managed destinations and import-only connections before opening Docker", async () => {
+it("refuses Cloud without eligible VMs, foreign servers, managed destinations and import-only connections before opening Docker", async () => {
   h.env.CLOUD_MODE = true;
   await expect(serverSwarmResources.inspectSwarm(ctx, "server-a")).rejects.toMatchObject({
     code: "CAPABILITY_UNAVAILABLE",

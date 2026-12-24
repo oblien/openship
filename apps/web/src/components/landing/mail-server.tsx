@@ -1,140 +1,145 @@
-/**
- * Mail server spotlight - editorial copy on the left, dashboard preview on
- * the right. Layout is symmetric: the left column's heading + body + points +
- * stats and the right column's image + status row + CTAs balance to roughly
- * equal heights so the two columns center as a single composition.
- */
-export function MailServer() {
+import { Fragment } from "react";
+import { Icon } from "@repo/ui/icons";
+import Image from "next/image";
+import { useLocale } from "next-intl";
+import { FeatureIllustration } from "@repo/ui/illustrations";
+import { Link } from "@/i18n/Link";
+import { useCopy } from "@/i18n/use-copy";
+
+function MailActivity() {
+  const copy = useCopy();
+  const messages = [
+    { icon: "receipt", subject: copy("Your order receipt"), recipient: "maya@example.com" },
+    { icon: "key", subject: copy("Reset your password"), recipient: "sam@example.com" },
+    { icon: "mail-check", subject: copy("Welcome to Storefront"), recipient: "alex@example.com" },
+  ] as const;
+
   return (
-    <section className="ms-section">
-      <div className="ms-container">
-        <div className="ms-grid">
-          {/* Text side */}
-          <div className="ms-lead">
-            <p className="ms-eyebrow">Built-in mail server</p>
-            <h2 className="ms-title">
-              Transactional email,<br />
-              <span className="ms-title-soft">unlimited domains.</span>
-            </h2>
-            <p className="ms-body">
-              A real mail server on your own box - not a send-only API. Outbound relays through a
-              trusted provider (Amazon SES or any SMTP) so mail lands with a warmed, high-reputation
-              IP, while every mailbox, message, and byte stays on your server. One click sets up the
-              domains, certificates, and SPF/DKIM/DMARC chain.
-            </p>
-
-            <ul className="ms-points">
-              {POINTS.map((p, i) => (
-                <li key={p.name}>
-                  <span className="ms-point-num">{String(i + 1).padStart(2, '0')}</span>
-                  <div className="ms-point-text">
-                    <span className="ms-point-name">{p.name}</span>
-                    <span className="ms-point-desc">{p.desc}</span>
-                  </div>
-                </li>
-              ))}
-            </ul>
-          </div>
-
-          {/* Image side - image + status row + CTAs */}
-          <div className="ms-right">
-            <figure className="ms-shot">
-              <div className="ms-shot-frame">
-                <span className="ms-shot-chrome" aria-hidden="true">
-                  <span className="ms-shot-dot" />
-                  <span className="ms-shot-dot" />
-                  <span className="ms-shot-dot" />
-                  <span className="ms-shot-chrome-live">
-                    <span className="ms-shot-chrome-live-dot" />
-                    Live · 247 sending
-                  </span>
-                </span>
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src="/email-preview.png"
-                  alt="Openship mail dashboard"
-                  loading="lazy"
-                  decoding="async"
-                  width={1920}
-                  height={1080}
-                  className="ms-shot-img"
-                />
-              </div>
-            </figure>
-
-            {/* Status row - DNS records auto-configured */}
-            <div className="ms-status-row">
-              <div className="ms-status-head">
-                <svg
-                  className="ms-status-check"
-                  viewBox="0 0 16 16"
-                  fill="none"
-                  aria-hidden="true"
-                >
-                  <circle cx="8" cy="8" r="7.25" stroke="currentColor" strokeWidth="1.4" />
-                  <path
-                    d="M4.5 8.25 L7 10.5 L11.5 5.5"
-                    stroke="currentColor"
-                    strokeWidth="1.6"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    fill="none"
-                  />
-                </svg>
-                <span>Auto-configured</span>
-              </div>
-              <div className="ms-status-pills">
-                <span className="ms-status-pill">SPF</span>
-                <span className="ms-status-pill">DKIM</span>
-                <span className="ms-status-pill">DMARC</span>
-                <span className="ms-status-pill">TLS</span>
-              </div>
-            </div>
-
-            <div className="ms-cta-row">
-              <a href="/login" className="th-btn group rounded-full px-6 py-2.5 text-[14px] font-medium">
-                Get started
-                <svg
-                  className="ml-1 -mr-1 h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5"
-                  fill="none"
-                  viewBox="0 0 24 24"
-                  stroke="currentColor"
-                  strokeWidth={2.2}
-                >
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M13 7l5 5m0 0l-5 5m5-5H6" />
-                </svg>
-              </a>
-              <a href="/mail" className="th-btn-ghost group rounded-full px-6 py-2.5 text-[14px] font-medium">
-                See more
-                <svg
-                  className="ml-1 -mr-1 h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5"
-                  fill="none"
-                  viewBox="0 0 24 24"
-                  stroke="currentColor"
-                  strokeWidth={2.2}
-                >
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M13 7l5 5m0 0l-5 5m5-5H6" />
-                </svg>
-              </a>
-            </div>
-          </div>
-        </div>
+    <div className="ms-activity">
+      <div className="ms-activity-head">
+        <h3>{copy("Send from your code")}</h3>
+        <Link href="/docs/api/mail">
+          {copy("API docs")} <Icon name="arrow-up-right" size={15} aria-hidden="true" />
+        </Link>
       </div>
-    </section>
+      <ul>
+        {messages.map(({ icon, subject, recipient }) => (
+          <li key={recipient}>
+            <Icon name={icon} size={19} aria-hidden="true" />
+            <div>
+              <strong>{subject}</strong>
+              <bdi>{recipient}</bdi>
+            </div>
+            <span>{copy("Sent")}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 
-const POINTS = [
-  {
-    name: 'One-click setup.',
-    desc: 'SPF, DKIM, DMARC, reverse DNS - verified and configured for you.',
-  },
-  {
-    name: 'Unlimited domains.',
-    desc: 'Add as many sending domains as you need. No add-on, no per-domain pricing.',
-  },
-  {
-    name: 'Open SMTP & REST API.',
-    desc: 'Plug straight in from your code. Webhooks for opens, clicks, bounces.',
-  },
-];
+export function MailServer() {
+  const copy = useCopy();
+  const locale = useLocale();
+  const views = [
+    {
+      id: "inbox",
+      label: copy("Webmail"),
+      icon: "inbox",
+      content: (
+        <picture>
+          <source
+            media="(max-width: 639px)"
+            srcSet="/screenshots/mail-inbox-mobile.webp"
+            width={780}
+            height={1040}
+          />
+          <Image
+            src="/screenshots/mail-inbox.webp"
+            width={2464}
+            height={1360}
+            loading="lazy"
+            unoptimized
+            alt={copy("OpenShip Mail showing a team inbox.")}
+          />
+        </picture>
+      ),
+    },
+    {
+      id: "accounts",
+      label: copy("Mailboxes"),
+      icon: "users",
+      content: (
+        <Image
+          src={`/screenshots/${locale}/mail-control-panel.webp`}
+          width={2400}
+          height={1520}
+          loading="lazy"
+          unoptimized
+          alt={copy(
+            "OpenShip Mail control panel showing mailbox accounts, quotas, and administration tabs.",
+          )}
+        />
+      ),
+    },
+    {
+      id: "api",
+      label: copy("Mail API"),
+      icon: "send",
+      content: <MailActivity />,
+    },
+  ] as const;
+
+  return (
+    <section id="mail" className="site-container ms-section" aria-labelledby="mail-spotlight-title">
+      <div className="ms-copy">
+        <div className="ms-brand">
+          <FeatureIllustration name="mail" className="ms-art" />
+          OpenShip Mail
+        </div>
+        <h2 id="mail-spotlight-title" className="spotlight-title">
+          {copy("Your domain.")}
+          <br />
+          <em>{copy("Your inbox.")}</em>
+        </h2>
+        <p>
+          {copy(
+            "Give your team mailboxes and send receipts or password resets from your app. Run mail on your server or let OpenShip Cloud host it.",
+          )}
+        </p>
+        <div className="ms-actions">
+          <Link href="/email" className="spotlight-cta">
+            {copy("Explore Mail")} <Icon name="arrow-right" size={16} aria-hidden="true" />
+          </Link>
+          <Link href="/docs/guides/email-webmail">
+            {copy("Read the guide")} <Icon name="arrow-right" size={16} aria-hidden="true" />
+          </Link>
+        </div>
+      </div>
+      <fieldset className="ms-stage">
+        <legend className="sr-only">{copy("OpenShip Mail")}</legend>
+        <div className="ms-views">
+          {views.map(({ id, label, icon, content }, i) => (
+            <Fragment key={id}>
+              <label>
+                <input
+                  type="radio"
+                  className="sr-only"
+                  name="mail-view"
+                  defaultChecked={i === 0}
+                  value={id}
+                  aria-controls={`mail-${id}`}
+                />
+                <Icon name={icon} size={16} aria-hidden="true" />
+                {label}
+              </label>
+              <div className="ms-window" id={`mail-${id}`}>
+                {content}
+              </div>
+            </Fragment>
+          ))}
+        </div>
+      </fieldset>
+    </section>
+  );
+}

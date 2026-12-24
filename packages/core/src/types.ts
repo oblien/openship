@@ -19,6 +19,7 @@ export type DeploymentStatus =
 
 export type Environment = "production" | "preview" | "development";
 
+import { CLOUD_ACCOUNT_PROVIDER_IDS, isHostedTarget } from "./providers/accounts";
 import type { StackId, Language } from "./stacks";
 
 /** Framework / stack identifier - derived from STACKS registry */
@@ -48,9 +49,14 @@ export type BuildStrategy = "server" | "local";
  *   "local"  → This machine (desktop/dev)
  *   "server" → User's remote server via SSH (selfhosted)
  *   "cloud"  → Oblien cloud workspace
- *   "cluster" → Kubernetes workloads on a self-hosted server cluster
+ *   "cluster" → Workloads on a connected cluster
+ *   Providers with hosting capabilities add their own managed targets.
  */
-export type DeployTarget = "local" | "server" | "cloud" | "cluster";
+export const DEPLOY_TARGETS = [
+  "local", "server", "cloud", "cluster",
+  ...CLOUD_ACCOUNT_PROVIDER_IDS.filter(isHostedTarget),
+] as const;
+export type DeployTarget = (typeof DEPLOY_TARGETS)[number];
 
 /**
  * A project's deploy target, derived from its durable infrastructure bindings.
@@ -65,10 +71,14 @@ export type DeployTarget = "local" | "server" | "cloud" | "cluster";
  * first-class, separately pickable target.
  */
 export function deriveProjectDeployTarget(project: {
+  cloudflareRelease?: import("./managed-release").CloudflareReleaseDestination | null;
+  awsRelease?: import("./providers/aws/release").AwsReleaseDestination | null;
   workspaceId?: string | null;
   serverId?: string | null;
   clusterId?: string | null;
 }): DeployTarget {
+  if (project.cloudflareRelease) return "cloudflare";
+  if (project.awsRelease) return "aws";
   if (project.workspaceId) return "cloud";
   if (project.clusterId) return "cluster";
   if (project.serverId) return "server";
@@ -192,15 +202,9 @@ export type ComposeGpuConfig = Pick<ComposeAdvanced, "gpus" | "runtime">;
  *                         a restart loop. It is the only one that can hold up — or
  *                         veto — a deploy.
  *
- * EVERYTHING HERE IS OFF BY DEFAULT, and that is the point. Omit the block and a
- * deploy does no post-start waiting whatsoever: activate → route → ready. The
- * pipeline still runs *advisory* probes once the deploy is live (`auditPorts` →
- * `meta.portCheck`, `auditStaticOutput` → `meta.outputCheck`, both re-runnable on
- * demand), so "is it listening?" and "will it 404?" are answered without a gate
- * that can delay or fail a working deploy.
- *
- * Turn these on when you want the deploy itself to refuse to go green — e.g. a
- * release pipeline that must not advance on a broken build.
+ * Docker and managed Cloud automatically check container stability. A
+ * confirmed crash fails startup even when the optional TCP/HTTP probe is
+ * disabled or configured to warn. Static releases have no process to watch.
  *
  * Settable per PROJECT (the project's `readiness` column) and per compose SERVICE
  * (`service.advanced.readiness`, which overrides the project's for that service).
@@ -225,13 +229,13 @@ export type OpenshipReadiness = {
   /**
    * Watch the container for a restart loop before reporting ready. Independent of
    * `enabled` — this reads the runtime (so it also covers remote/SSH targets)
-   * rather than dialing anything. `false`/absent ⇒ not watched.
+   * rather than dialing anything. Cannot disable automatic startup checks.
    */
   stabilization?: boolean;
   /** How long to watch for a restart loop. Default 15. */
   stabilizationSeconds?: number;
   /**
-   * What a failed check does.
+   * What a failed optional check does.
    *   "warn" (default) — the deploy stays `ready` and carries an
    *                      action-required warning. Never destroys anything.
    *   "fail"           — the deploy fails and reverts to the previous
@@ -263,6 +267,13 @@ export type ComposeAdvancedPatch = {
 };
 
 export type ComposeAdvanced = {
+  /** Named Dockerfile stage selected by the service’s Compose build declaration. */
+  buildTarget?: string | null;
+  /** Authored stage expression used to detect source edits independently of environment changes. */
+  buildTargetTemplate?: { expression: string };
+  /** Long-form Compose startup conditions; short-form dependencies only require
+   * container startup. Kept with the imported service snapshot. */
+  dependsOnConditions?: Record<string, "service_started" | "service_healthy" | "service_completed_successfully">;
   /**
    * Provenance for a Compose `image:` expression. `resolved` remains in the
    * service's ordinary `image` column for display and rollback snapshots; this
@@ -320,6 +331,9 @@ export type ComposeAdvanced = {
    * round-trip through service/deployment responses.
    */
   buildArgTemplateKeys?: string[];
+  /** Names only. ECS stores these arguments as plaintext, so callers need
+   * to distinguish Compose interpolation from escaped runtime references. */
+  interpolatedTaskFields?: ("entrypoint" | "healthcheck")[];
   healthcheck?: ComposeHealthcheck;
   /** False opts this service out of steady-state outage monitoring and Docker
    * event acceleration. Deployment readiness remains independent. */
@@ -488,6 +502,8 @@ export function mergeAdvanced(
  * upstream/LB weights, …) as a pure shape-widening — no migration (JSONB).
  */
 export type RouteRuleSpec = {
+  /** Domain-scoped virtual route. Access rules are evaluated independently first. */
+  response?: import("./edge-response").EdgeResponse;
   /**
    * Per-client rate limit (fixed 1s window, keyed by client IP). Omit = unlimited.
    * `status` overrides the 429 response code. Runs alongside (does not replace)

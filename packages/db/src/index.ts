@@ -72,6 +72,7 @@ export {
   restoreDatabase,
   DUMP_FORMAT_VERSION,
   PkCollisionError,
+  RestoreSchemaError,
   ENCRYPTED_COLUMNS,
   EXCLUDED_TABLES,
   topoOrderedTables,
@@ -152,6 +153,7 @@ export {
   type NewDnsCredential,
   type Credential,
   type NewCredential,
+  type ComputeDestination,
   type MailInboundRule,
   type NewMailInboundRule,
   type MailInboundScope,
@@ -301,3 +303,5 @@ export type { AssistantAutomationRow, AssistantAutomationRunRow } from "./repos/
 export type { ChatAppConnection, ChatAppIdentity, ChatAppThread, ChatAppReceipt } from "./repos/chat-apps.repo";
 
 export type { AssistantAgentRow } from "./repos/assistant-agents.repo";
+
+export type { MailChangeIntent, DedicatedMailOrder } from "./schema/managed-mail";

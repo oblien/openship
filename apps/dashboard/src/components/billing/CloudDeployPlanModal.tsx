@@ -1,5 +1,6 @@
 "use client";
 
+import { BillingPlansSkeleton } from "@/app/(dashboard)/billing/_components/BillingTabSkeleton";
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { Icon as UiIcon } from "@repo/ui/icons";
 
@@ -164,13 +165,7 @@ export function CloudDeployPlanModal({
         </p>
         {retryError && <p role="alert" className="mb-4 text-sm text-danger">{retryError}</p>}
         {loading && !state ? (
-          <div
-            role="status"
-            className="flex items-center justify-center gap-2 py-12 text-sm text-muted-foreground"
-          >
-            <UiIcon name="spinner" className="size-4 animate-spin" aria-hidden="true" />
-            {copy.loading}
-          </div>
+          <BillingPlansSkeleton />
         ) : error ? (
           <p role="alert" className="rounded-xl bg-muted/30 p-5 text-sm">
             {error === "owner" ? copy.ownerRequired : copy.loadError}

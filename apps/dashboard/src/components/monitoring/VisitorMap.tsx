@@ -237,6 +237,7 @@ interface Props {
   isLoading: boolean;
   /** Rendered in the header beside the colour toggle — the tab's domain scope picker. */
   domainSelector?: React.ReactNode;
+  hostname?: string;
   /**
    * Live-hit plumbing. Absent → no switch is rendered at all, which is what keeps the
    * fixture-driven preview and the static-project case from advertising a stream that has
@@ -308,7 +309,7 @@ function lightnessDarkFor(rank: number): number {
   return Math.round(70 - rankT(rank) * 36);
 }
 
-export const VisitorMap: React.FC<Props> = ({ data, isLoading, domainSelector, live }) => {
+export const VisitorMap: React.FC<Props> = ({ data, isLoading, domainSelector, live, hostname }) => {
   const { t, locale } = useI18n();
   const m = t.projects.monitoring;
   // Localized country names, resolved once per render rather than per <path>.
@@ -488,7 +489,7 @@ export const VisitorMap: React.FC<Props> = ({ data, isLoading, domainSelector, l
         <div>
           <div className="flex items-center gap-2">
             <UiIcon name="globe" className="size-4 text-primary" />
-            <h3 className="text-sm font-medium text-foreground">{m.visitorsTitle}</h3>
+            <h3 className="break-all text-sm font-medium text-foreground">{hostname ? "Cloudflare · " + hostname : m.visitorsTitle}</h3>
           </div>
           <p className="mt-1 text-xs text-muted-foreground">
             {hasCountries && <>{interpolate(m.visitorsSubtitle, {
@@ -579,7 +580,12 @@ export const VisitorMap: React.FC<Props> = ({ data, isLoading, domainSelector, l
               ))}
             </div>
           )}
-        {!!data?.visitorDays && (
+        {data?.source === "cloudflare" ? data.visits != null && (
+          <div className="text-end">
+            <p className="text-lg font-semibold text-foreground">{formatCount(data.visits)}</p>
+            <p className="text-xs text-muted-foreground">{m.visits}{data.approximate ? " · " + m.approximate : ""}</p>
+          </div>
+        ) : !!data?.visitorDays && (
           <div className="text-right">
             {/* Deliberately NOT labelled "visitors": this is per-day distinct summed
                 over the window, so a returning visitor counts once per day. The

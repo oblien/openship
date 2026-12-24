@@ -41,7 +41,7 @@ vi.mock("../src/engine/lib/cloud-workspace-host", () => ({
     return {
       binding: { workspaceId: "owned-provider-vm" },
       client: {
-        workspace: (id: string) => {
+        vm: (id: string) => {
           expect(id).toBe("owned-provider-vm");
           return {
             runtime: async (options?: { force?: boolean }) => {
@@ -77,6 +77,7 @@ import {
   assistantProfileKey,
 } from "../src/engine/modules/assistant/remote-target";
 import type { AssistantNativeClient } from "../src/engine/modules/assistant/native-target";
+import * as releases from "../src/engine/modules/assistant/mindwire-release";
 import { nativeAgents } from "../src/engine/modules/assistant/native-agents";
 
 // Explicit opt-in: downloads the SDK-matched daemon if absent. Native account login/logout is never called.
@@ -227,6 +228,38 @@ describe.skipIf(process.env.OPENSHIP_ASSISTANT_E2E !== "1")(
           });
       if (directory) await rm(directory, { recursive: true, force: true });
     });
+
+    it("reconnects offline and keeps the running daemon if its replacement cannot download", async () => {
+      const row = connection("offline-reconnect");
+      rows.push(row);
+      const first = await createRemoteAssistantClient(row);
+      clients.push(first);
+      const path = join(
+        directory,
+        ".openship/assistants",
+        assistantProfileKey(row),
+        "service.json",
+      );
+      const original = JSON.parse(await readFile(path, "utf8"));
+      await first.close();
+
+      const download = vi
+        .spyOn(releases, "remoteDaemonBinary")
+        .mockRejectedValue(new Error("mirror offline"));
+      try {
+        const again = await createRemoteAssistantClient(row);
+        clients.push(again);
+        expect(download).not.toHaveBeenCalled();
+        const outdated = JSON.stringify({ ...original, policy: "old" });
+        await writeFile(path, outdated);
+        await expect(createRemoteAssistantClient(row)).rejects.toThrow("mirror offline");
+        expect(download).toHaveBeenCalledTimes(1);
+        expect(await readFile(path, "utf8")).toBe(outdated);
+        expect((await again.mindwire.health()).version).toBe(original.version);
+      } finally {
+        download.mockRestore();
+      }
+    }, 120000);
 
     it("installs privately, serves over SSH, reuses its daemon, and isolates members", async () => {
       const first = connection("alice"),

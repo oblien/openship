@@ -21,19 +21,18 @@ permissions:
   contents: write
 
 jobs:
-  # Typecheck + tests. Ordinary releases and manual npm publication require this
-  # gate; npm tooling repairs verify the original release's completed gate.
+  # Docker images runs the complete release suite once per tag. A manual npm
+  # publish still needs a fresh run. Named repairs verify their original run.
   gate:
-    name: Release gate
-    # A repair of npm tooling verifies the existing tag's completed gates in
-    # publish-npm, then builds that exact commit. Other dispatches run the gate.
-    if: github.event_name != 'workflow_dispatch' || inputs.npm_release_run == ''
+    name: Manual npm checks
+    if: github.event_name == 'workflow_dispatch' && inputs.npm_release_run == ''
     uses: ./.github/workflows/release-gate.yml
 
-  # Observe the existing parallel image workflow; do not dispatch another build.
-  # Named npm-only resumes retain their separately verified historical source.
+  # Keep this under "Release gate / " for the historical npm repair verifier.
+  # Tag builds run in parallel with the tests. Publication requires proof of
+  # the matching Docker workflow, its checks, upgrades and published manifests.
   images-ready:
-    name: Verify published Docker images
+    name: Release gate / Verify tested Docker images
     if: github.event_name == 'push' || inputs.npm_release_run == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 100
@@ -287,7 +286,7 @@ jobs:
 
   build-cli-payload:
     name: Build CLI runtime payload (downloaded by scripts/install.sh)
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' || inputs.npm_release_run == ''
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout
@@ -363,6 +362,50 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  installed-cli-update:
+    name: Installed CLI update from ${{ matrix.baseline }} (${{ matrix.runner }}, Node ${{ matrix.node }})
+    if: github.event_name == 'push' || inputs.npm_release_run == ''
+    needs: [images-ready, build-cli-payload]
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+        node: ['22', '24']
+        baseline: [previous]
+        # Also exercise a direct update that skips the 2.0.x patches.
+        include:
+          - runner: ubuntu-24.04
+            node: '22'
+            baseline: '2.0.0'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v6
+        with:
+          node-version: ${{ matrix.node }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: openship-cli-release
+          path: cli-payload
+      - name: Exercise the installed updater before publication
+        env:
+          OPENSHIP_TEST_ISOLATED_VPS: '1'
+          OPENSHIP_E2E_OLD_VERSION: ${{ matrix.baseline }}
+        run: |
+          set -euo pipefail
+          VERSION="$(node -p 'require("./apps/cli/package.json").version')"
+          export OPENSHIP_E2E_CLI_PAYLOAD="$PWD/cli-payload/openship-cli-v${VERSION}.tar.gz"
+          export OPENSHIP_E2E_NEW_API_IMAGE="ghcr.io/oblien/openship-api:${VERSION}"
+          export OPENSHIP_E2E_NEW_DASHBOARD_IMAGE="ghcr.io/oblien/openship-dashboard:${VERSION}"
+          export OPENSHIP_E2E_NEW_EDGE_IMAGE="ghcr.io/oblien/openship-edge:${VERSION}"
+          node scripts/verify-vps-cli-update.mjs
+
   build-desktop:
     name: Build desktop installer (${{ matrix.label }})
     if: github.event_name == 'push'
@@ -374,7 +417,9 @@ jobs:
             label: Windows x64
             find: "-name *.zip"
             asset: Openship-win32-x64.zip
-          - os: ubuntu-latest
+          # Keep the installer toolchain stable. Ubuntu 26.04's RPM 6 changes
+          # the build directory layout expected by electron-installer-redhat.
+          - os: ubuntu-24.04
             label: Linux x64
             find: "-name *.AppImage -o -name *.deb -o -name *.rpm"
             asset: Openship.AppImage
@@ -776,11 +821,12 @@ jobs:
     # checkout and again before publication. It builds the original tested source;
     # only the package verifier comes from this workflow's maintenance revision.
     # An ordinary dispatch still requires a fresh gate.
-    needs: [gate, publish, images-ready]
+    needs: [gate, publish, images-ready, installed-cli-update]
     if: >-
       always() &&
-      ((needs.gate.result == 'success' &&
-        ((github.event_name == 'workflow_dispatch' && needs.images-ready.result == 'success') || needs.publish.result == 'success')) ||
+      ((needs.images-ready.result == 'success' && needs.installed-cli-update.result == 'success' &&
+        ((github.event_name == 'push' && needs.publish.result == 'success') ||
+         (github.event_name == 'workflow_dispatch' && inputs.npm_release_run == '' && needs.gate.result == 'success'))) ||
        (github.event_name == 'workflow_dispatch' && inputs.npm_release_run != ''))
     env:
       NPM_SOURCE_ROOT: ${{ inputs.npm_release_run != '' && format('{0}/release-source', github.workspace) || github.workspace }}
@@ -924,7 +970,7 @@ jobs:
   publish:
     name: Publish GitHub release
     if: github.event_name == 'push'
-    needs: [gate, images-ready, build-openship, build-email, build-dashboard, build-cli-payload, build-desktop, notarize-desktop-macos]
+    needs: [images-ready, installed-cli-update, build-openship, build-email, build-dashboard, build-cli-payload, build-desktop, notarize-desktop-macos]
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout
@@ -1039,7 +1085,7 @@ jobs:
             fi
           else
             gh release create "${TAG}" \
-              --title "Openship ${TAG}" \
+              --title "OpenShip ${TAG}" \
               --notes-file "${NOTES_FILE}" \
               ${PRERELEASE_FLAG} \
               "${CORE_ASSETS[@]}"

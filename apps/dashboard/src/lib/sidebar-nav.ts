@@ -55,17 +55,7 @@ export interface NavSection {
   items: NavItem[];
 }
 
-const MAIN_ITEMS: NavItem[] = [
-  { key: "home", href: "/", icon: "home" },
-  { key: "projects", href: "/projects", icon: "project" },
-  { key: "apps", href: "/apps", icon: "grid" },
-  // MAIN, not infrastructure: `/api/issues` reports project, domain and update items on
-  // the SaaS too (only the server/container sources resolve empty there), and the
-  // infrastructure section is `if (selfHosted)` — putting Issues in it would delete the
-  // page from cloud. No count badge: the nav's single getHome() fetch carries no issue
-  // total, and a badge here would be the only notification-style one in the rail.
-  { key: "issues", href: "/monitoring", icon: "activity" },
-];
+const EMAILS_ITEM: NavItem = { key: "emails", href: "/emails", icon: "mail" };
 
 const HELP_SECTION: NavSection = {
   section: "help",
@@ -78,23 +68,32 @@ export function getNavSections(
   selfHosted: boolean,
   supportAvailable = isSaaS,
 ): NavSection[] {
+  const cloudMail = isSaaS && !selfHosted;
+  const mainItems: NavItem[] = [
+    { key: "home", href: "/", icon: "home" },
+    { key: "projects", href: "/projects", icon: "project" },
+    { key: "apps", href: "/apps", icon: "grid" },
+    ...(cloudMail ? [EMAILS_ITEM] : []),
+    { key: "issues", href: "/monitoring", icon: "activity" },
+    { key: "assistant", href: "/assistant", icon: "assistant" },
+  ];
   const settingsItems: NavItem[] = [
     { key: "settings", href: "/settings", icon: "settings" },
   ];
-  // Billing is available on Cloud and on installations linked to a Cloud account.
+  // Connected account statements stay local even without an OpenShip Cloud plan.
   if (isSaaS) {
-    settingsItems.push({ key: "billing", href: "/billing", icon: "credit-card" });
-    settingsItems.push({ key: "affiliates", href: "/affiliates", icon: "gift" });
+    settingsItems.push({ key: "billing", href: "/billing", icon: "credit-card", alsoAt: ["/resources"] });
+    settingsItems.push({ key: "referrals", href: "/referrals", icon: "gift" });
+  } else {
+    settingsItems.push({ key: "billing", href: "/billing/providers", icon: "credit-card", alsoAt: ["/billing"] });
   }
   // Keep audit history alongside account settings and billing.
   settingsItems.push({ key: "audit", href: "/audit", icon: "clipboard-list" });
 
-  // Cloud's Emails entry connects existing IMAP/SMTP backends through the
-  // generic webmail app; local control planes retain mail-server administration.
   const infraItems: NavItem[] = [
-    ...(!selfHosted ? [{ key: "resources", href: "/resources", icon: "cloud" as const }] : []),
+    { key: "providers", href: "/providers", icon: "clouds" },
     { key: "servers", href: "/servers", icon: "server" },
-    { key: "emails", href: "/emails", icon: "mail" },
+    ...(cloudMail ? [] : [EMAILS_ITEM]),
     { key: "jobs", href: "/jobs", icon: "clock" },
     { key: "actions", href: "/actions", icon: "play-circle" },
     { key: "backups", href: "/backups", icon: "database-backup" },
@@ -108,10 +107,7 @@ export function getNavSections(
   const infrastructure: NavSection = { section: "infrastructure", items: infraItems };
   // Linked Cloud accounts keep the self-hosted navigation order.
   return [
-    {
-      section: "main",
-      items: [...MAIN_ITEMS, { key: "assistant", href: "/assistant", icon: "assistant" as const }],
-    },
+    { section: "main", items: mainItems },
     ...(selfHosted ? [infrastructure, settings] : [settings, infrastructure]),
     ...(supportAvailable ? [HELP_SECTION] : []),
   ].filter((s) => s.items.length > 0);
@@ -292,7 +288,7 @@ export function getMailNavSections(i: MailNavInput): NavSection[] {
     { section: "delivery", items: tabs(MAIL_TABS_DELIVERY) },
     { section: "infrastructure", items: infraItems },
     // "System" — the box itself rather than the mail on it. Issues is not gated on
-    // selfHosted (see MAIN_ITEMS): it reports domain and update problems too, and
+    // selfHosted: it reports domain and update problems too, and
     // in mail mode a broken cert or a stale instance is exactly what an operator
     // needs to see. Every other group here carries a heading, so leaving this one
     // bare read as an unfinished rail rather than a deliberate grouping.
@@ -335,5 +331,7 @@ export function isNavItemActive(
   // Home is an exact match or it would swallow every route below it.
   if (item.href === "/") return pathname === "/";
   const path = item.href.split("?")[0];
-  return owns(path) || pathname.startsWith(path + "/");
+  return [path, ...(item.alsoAt ?? [])].some(
+    (alias) => pathname === alias || (alias !== "/" && pathname.startsWith(alias + "/")),
+  );
 }

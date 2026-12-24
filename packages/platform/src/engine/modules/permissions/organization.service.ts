@@ -1,10 +1,9 @@
-import { AppError, ConflictError, NotFoundError, generateId, type Permission, type ResourceType } from "@repo/core";
+import { AppError, ConflictError, NotFoundError, generateId, hasOrganizationRole, isGrantRestricted, type Permission, type ResourceType } from "@repo/core";
 import { db, repos, schema, eq, and, sql, type DatabaseTransaction } from "@repo/db";
 import { createResourceGrantRepo, createInvitationPendingGrantRepo } from "@repo/db/repos";
 import type { InviteWithGrantsInput, PermissionGrantInput, WorkspaceList } from "@repo/contracts";
 import type { ContextRole, ExecutionContext } from "../../../context";
 import { organizationOptions, deliverOrganizationInvitation, INVITE_RATE_LIMIT_PER_HOUR, INVITE_RATE_LIMIT_WINDOW_MS } from "../../lib/organization-lifecycle";
-import { smtpEnabled } from "../../lib/mail";
 import { withInvitationLifecycleLock } from "../../lib/invitation-lifecycle-lock";
 import { captureExecutionAuthority, resolveExecutionAuthority } from "../../lib/execution-authority";
 import { audit, operationAuditContext } from "../../lib/audit-emitter";
@@ -37,7 +36,7 @@ export async function listWorkspaces(ctx: ExecutionContext): Promise<WorkspaceLi
 }
 
 export function assertOrgAdmin(ctx: ExecutionContext): void {
-  if (ctx.tokenScope || !["owner", "admin"].includes(ctx.role))
+  if (!hasOrganizationRole(ctx, "admin"))
     throw new AppError("An organization administrator is required", 403, "ORG_ADMIN_REQUIRED");
 }
 
@@ -67,7 +66,7 @@ export async function lockOrganization(tx: DatabaseTransaction, ctx: ExecutionCo
 export async function createInvitationWithGrants(ctx: ExecutionContext, body: InviteWithGrantsInput) {
   assertOrgAdmin(ctx);
   const email = body.email.trim().toLowerCase(), role = body.role ?? "member";
-  if (role === "owner" && ctx.role !== "owner")
+  if (role === "owner" && !hasOrganizationRole(ctx, "owner"))
     throw new AppError("Only an owner may invite another owner", 403, "ORG_OWNER_REQUIRED");
   const user = (await repos.user.findById(ctx.userId))!;
   const authority = await captureExecutionAuthority(ctx);
@@ -91,7 +90,7 @@ export async function createInvitationWithGrants(ctx: ExecutionContext, body: In
       throw new ConflictError("The user is already invited to this organization");
     if (pending.filter(invitation => invitation.expiresAt.getTime() > Date.now()).length >= 100)
       throw new AppError("The organization invitation limit has been reached", 403, "INVITATION_LIMIT_REACHED");
-    if (role === "owner" && member.role !== "owner") throw new AppError("Only an owner may invite another owner", 403, "ORG_OWNER_REQUIRED");
+    if (role === "owner" && !hasOrganizationRole(member, "owner")) throw new AppError("Only an owner may invite another owner", 403, "ORG_OWNER_REQUIRED");
     const recent = await tx.select({ count: sql<number>`count(*)` }).from(schema.invitation).where(and(eq(schema.invitation.inviterId, ctx.userId), sql`${schema.invitation.createdAt} >= ${new Date(Date.now() - INVITE_RATE_LIMIT_WINDOW_MS)}`));
     if (Number(recent[0]?.count ?? 0) >= INVITE_RATE_LIMIT_PER_HOUR)
       throw new AppError("Invitation rate limit reached", 429, "INVITATION_RATE_LIMIT");
@@ -109,7 +108,7 @@ export async function createInvitationWithGrants(ctx: ExecutionContext, body: In
     eventType: "invitation.sent", resourceType: "resource_grant", resourceId: result.invitation.id,
     after: { email, role, pendingGrantCount: grants.length },
   });
-  if (body.delivery !== "link" && smtpEnabled) await deliverOrganizationInvitation({
+  if (body.delivery !== "link") await deliverOrganizationInvitation({
     id: result.invitation.id, role, email, organization: result.organization,
     inviter: { ...result.member, user }, invitation: result.invitation,
   }).catch(providerError);
@@ -144,7 +143,7 @@ export async function resolveInviter(invitation: StoredInvitation): Promise<Exec
 /** Recheck the persisted actor after acquiring row locks, without leaving the transaction. */
 export async function checkInviter(tx: DatabaseTransaction, invitation: StoredInvitation, inviter: ExecutionContext) {
   const [member] = await tx.select().from(schema.member).where(and(eq(schema.member.organizationId, invitation.organizationId), eq(schema.member.userId, invitation.inviterId))).for("update");
-  if (!member || !["owner", "admin"].includes(member.role) || (invitation.role === "owner" && member.role !== "owner"))
+  if (!member || !hasOrganizationRole(member, invitation.role === "owner" ? "owner" : "admin"))
     throw new AppError("The inviter no longer has authority", 403, "INVITATION_AUTHORITY_REVOKED");
   const authority = invitation.executionAuthority;
   if (authority?.restrictions?.expiresAt != null && authority.restrictions.expiresAt <= Date.now())
@@ -255,7 +254,7 @@ export async function cancelInvitation(ctx: ExecutionContext, id: string) {
 
 export async function listMembers(ctx: ExecutionContext) {
   const members = await repos.member.listByOrganization(ctx.organizationId);
-  return ctx.role === "restricted" || ctx.tokenScope ? members.filter(member => member.userId === ctx.userId) : members;
+  return isGrantRestricted(ctx) ? members.filter(member => member.userId === ctx.userId) : members;
 }
 
 export async function setMemberRole(ctx: ExecutionContext, userId: string, input: { role: ContextRole }) {
@@ -274,7 +273,7 @@ async function mutateMember(ctx: ExecutionContext, userId: string, role: Context
     const members = await tx.select().from(schema.member).where(eq(schema.member.organizationId, ctx.organizationId));
     const member = members.find(member => member.userId === userId);
     if (!member) throw new NotFoundError("Member", userId);
-    if ((member.role === "owner" || role === "owner") && context.role !== "owner")
+    if ((member.role === "owner" || role === "owner") && !hasOrganizationRole(context, "owner"))
       throw new AppError("Only an owner can change ownership", 403, "ORG_OWNER_REQUIRED");
     await changeMembership(tx, ctx.organizationId, userId, role);
     return { organization: { ...organization, slug: organization.slug ?? organization.id }, member: { ...member, role: role ?? member.role }, previousRole: member.role };
@@ -304,14 +303,14 @@ export async function resendInvitation(ctx: ExecutionContext, id: string, input:
       const { organization, member } = await lockOrganization(tx, ctx);
       const [invitation] = await tx.select().from(schema.invitation).where(and(eq(schema.invitation.id, id), eq(schema.invitation.organizationId, ctx.organizationId))).for("update");
       if (!invitation || invitation.status !== "pending") throw new ConflictError("The invitation is no longer pending");
-      if (invitation.role === "owner" && member.role !== "owner") throw new AppError("Only an owner may invite another owner", 403, "ORG_OWNER_REQUIRED");
+      if (invitation.role === "owner" && !hasOrganizationRole(member, "owner")) throw new AppError("Only an owner may invite another owner", 403, "ORG_OWNER_REQUIRED");
       const [updated] = await tx.update(schema.invitation).set({
         expiresAt: new Date(Date.now() + organizationOptions.invitationExpiresIn * 1000),
         executionAuthority: authority, inviterId: ctx.userId,
       }).where(eq(schema.invitation.id, id)).returning();
       return { invitation: { ...updated!, status: "pending" as const }, organization: { ...organization, slug: organization.slug ?? organization.id }, member };
     });
-    if (input.delivery !== "link" && smtpEnabled) await deliverOrganizationInvitation({
+    if (input.delivery !== "link") await deliverOrganizationInvitation({
       id, email: result.invitation.email, role: result.invitation.role, invitation: result.invitation,
       organization: result.organization, inviter: { ...result.member, user },
     }).catch(providerError);

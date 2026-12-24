@@ -1,7 +1,7 @@
 import type { RouteConfig, RoutingProvider } from "@repo/adapters";
 import { repos, type Project } from "@repo/db";
 import { resolveProjectRouteProtection, withRouteProtectionLock } from "./route-protection";
-import { AppError } from "@repo/core";
+import { AppError, resolveProjectEdgePages } from "@repo/core";
 
 /** Project-owned routes apply saved policies on deploy, retry, and live edits. */
 export async function registerProjectRoute(
@@ -23,7 +23,11 @@ export async function registerProjectRoute(
       project.id,
       route.domain,
     );
-    await routing.registerRoute({ ...route, ...routeOptions });
+    await routing.registerRoute({
+      ...route,
+      ...routeOptions,
+      edgePages: resolveProjectEdgePages(current.routingConfig?.edgePages, route.domain),
+    });
     await onApplied?.();
   });
 }
@@ -32,8 +36,14 @@ export async function registerProjectRoute(
 export function createProjectRouteRegistrar(
   project: Pick<Project, "id">,
   routing?: Pick<RoutingProvider, "registerRoute">,
+  onRegistered?: (hostname: string) => void,
 ): Pick<RoutingProvider, "registerRoute"> | undefined {
-  return routing
-    ? { registerRoute: (route) => registerProjectRoute(project, routing, route) }
-    : undefined;
+  if (!routing) return undefined;
+  return {
+    async registerRoute(route) {
+      await registerProjectRoute(project, routing, route);
+      // The pipeline can skip routing without a warning when no target resolved.
+      onRegistered?.(route.domain);
+    },
+  };
 }

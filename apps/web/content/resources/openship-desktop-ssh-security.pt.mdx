@@ -1,0 +1,26 @@
+---
+title: "Como o OpenShip Desktop se conecta ao seu VPS por SSH"
+description: "Acompanhe uma implantação do seu computador até o servidor Linux e veja como acessar um painel privado."
+date: "2026-12-17"
+category: "Security"
+imageAlt: "OpenShip Desktop conectado a um servidor Linux por SSH"
+author: "OpenShip Team"
+---
+
+Você pode publicar uma loja e consultar os registros do VPS sem expor o painel de administração na internet.
+
+## O que fica no computador
+
+O Desktop inicia o painel e a API em `127.0.0.1` e mantém o banco de dados local. A janela roda em um ambiente isolado. Proteja a conta do sistema, criptografe o disco e evite expor a API local por um proxy reverso.
+
+## O que o SSH protege
+
+Escolha SSH direto. Com a opção de agente, o cliente SSH do sistema pode usar uma chave já carregada sem que você cole a chave privada no OpenShip. Antes da primeira conexão, compare a impressão digital do servidor com a exibida no console do provedor. Investigue mudanças posteriores.
+
+[O SSH criptografa a conexão](https://www.rfc-editor.org/rfc/rfc4251.html) entre o computador e o servidor. O servidor lê os comandos que executa. Os visitantes usam outra conexão, via HTTPS.
+
+## Consulte as métricas
+
+Em **Portas**, encaminhe a porta remota `3000` para uma porta local livre. Abra o painel no computador e encerre o encaminhamento ao terminar.
+
+[Conectar um servidor](/docs/guides/custom-servers) · [Acesso local no Desktop](/docs/security/auth#desktop--zero-auth-loopback-mode)

@@ -23,14 +23,14 @@
   },
   "serverCta": {
     "title": "部署到你自己的服务器",
-    "description": "通过 SSH 连接一台服务器，在你自己的基础设施上运行项目，与 Openship Cloud 并行使用。",
+    "description": "通过 SSH 连接一台服务器，在你自己的基础设施上运行项目，与 OpenShip Cloud 并行使用。",
     "button": "连接服务器"
   },
   "filters": {
     "title": "按目标筛选",
     "subtitle": "项目部署的位置",
     "allProjects": "全部项目",
-    "cloud": "Openship Cloud",
+    "cloud": "OpenShip Cloud",
     "local": "本地"
   },
   "card": {
@@ -45,6 +45,8 @@
     "appBadge": "应用"
   },
   "hosting": {
+    "aws": "由 AWS 管理",
+    "cluster": "服务器集群",
     "cloud": "云端",
     "server": "服务器",
     "local": "本地"
@@ -111,7 +113,7 @@
     "cleanupPending": "删除已开始。清理完成前，项目将保持不可用。",
     "alreadyDeleted": "项目已删除",
     "forceModalTitle": "无法从源端移除",
-    "forceModalBody": "无法连接到运行时（或持续失败），因此该项目未被拆除。你仍然可以将它从 Openship 中删除——记录会立即移除，服务器恢复可访问后会自动回收残留资源。",
+    "forceModalBody": "无法连接到运行时（或持续失败），因此该项目未被拆除。你仍然可以将它从 OpenShip 中删除——记录会立即移除，服务器恢复可访问后会自动回收残留资源。",
     "forceModalConfirm": "从存储中删除",
     "forceModalCancel": "取消",
     "unlinked": "已解除与 {projects} 的关联 — 重新部署以生效。",
@@ -202,13 +204,15 @@
     "subtextNoSource": "连接源代码以配置首次部署。"
   },
   "overview": {
-    "platformCloud": "Openship Cloud",
+    "platformCloud": "OpenShip Cloud",
     "platformServer": "自托管（服务器）",
     "platformLocal": "自托管（本地）",
     "modeStatic": "静态站点",
     "modeStandalone": "独立",
     "modeServer": "服务器",
     "modeWorker": "工作进程",
+    "modeComposeOne": "Compose 服务栈 · {count} 个服务",
+    "modeComposeOther": "Compose 服务栈 · {count} 个服务",
     "infrastructure": "基础设施",
     "platform": "平台",
     "mode": "模式",
@@ -232,12 +236,13 @@
   },
   "stats": {
     "serverRequests": "服务器请求",
-    "uniqueIPs": "独立 IP",
+    "providerRequests": "{provider} 请求",
+    "pageRequests": "页面请求",
     "avgResponse": "平均响应",
     "bandwidthOut": "出站带宽",
     "bandwidth": "带宽",
     "requestsSubtext": "共 {total} 次，平均 {avg}/小时",
-    "uniqueIPsSubtext": "占总数的 {pct}%",
+    "pageRequestsSubtext": "占总数的 {pct}%",
     "responseTime": "响应时间",
     "bandwidthInSubtext": "入站 {value}",
     "loading": "加载中……",
@@ -254,6 +259,7 @@
   },
   "monitoring": {
     "noDataTitle": "暂无监控数据",
+    "trafficUnsupported": "此部署不支持流量指标。",
     "noDataDescription": "部署的应用开始接收流量后，分析数据将显示在此处。",
     "resourcesTitle": "资源使用情况",
     "resourcesSubtitle": "实时，每隔几秒刷新",
@@ -270,6 +276,7 @@
     "reconnect": "重新连接",
     "live": "实时",
     "offline": "已断开",
+    "visits": "访问次数",
     "visitorsTitle": "访客国家分布",
     "visitorsSubtitle": "来自 {countries} 个国家的 {total} 次请求",
     "visitors": "访客",
@@ -352,7 +359,7 @@
     "failedCreateService": "创建服务失败",
     "requestFailed": "请求失败",
     "application": "应用程序",
-    "applicationHint": "通过此项目的部署进行管理。",
+    "applicationHint": "管理此应用的环境变量和部署。",
     "companionsTitle": "添加其他应用或服务"
   },
   "serviceStatus": {
@@ -413,15 +420,24 @@
     "fixStep2": "为服务端口添加路由或自定义域名。",
     "fixStep3": "验证域名并部署。",
     "composeReview": {
-      "title": "Compose 已更改",
+      "title": "审核 Compose 更改",
       "addedTitle": "新服务需要配置",
-      "description": "Compose 文件自上次配置以来已更改。请在重新部署前检查最新的服务和设置。",
+      "description": "查看 Compose 文件的更改。立即应用并部署，或先配置服务。",
       "configure": "配置",
       "cancel": "取消",
       "added": "已添加",
       "changed": "已更改",
       "removed": "已移除",
-      "reviewHint": "检查这些 Compose 更改，然后部署以应用更改。已移除的服务将在部署时停止，其持久化数据将保留。"
+      "reviewHint": "检查这些 Compose 更改，然后部署以应用更改。已移除的服务将在部署时停止，其持久化数据将保留。",
+      "apply": "应用并部署",
+      "applying": "正在启动部署…",
+      "before": "之前",
+      "after": "更新后",
+      "secretsHidden": "环境变量值已隐藏",
+      "preservationHint": "已保存的自定义设置将被保留。移除的服务将在部署时停止，但其卷会被保留。",
+      "changedAgain": "Compose 文件再次发生了更改。请在部署前查看更新后的差异。",
+      "applyFailed": "无法启动部署。请查看错误或配置服务。",
+      "settingsChanged": "服务设置已更改。"
     }
   },
   "connections": {
@@ -440,7 +456,7 @@
     "modePublic": "公开",
     "modePublicDesc": "使用已发布的 host:port。可在任何地方使用；需要开放数据库端口。",
     "envKeyLabel": "环境变量",
-    "redeployHint": "如果目标已部署，Openship 会立即尝试重新部署。请先保存其他环境更改。",
+    "redeployHint": "如果目标已部署，OpenShip 会立即尝试重新部署。请先保存其他环境更改。",
     "cancel": "取消",
     "connect": "连接",
     "connected": "连接已保存。请检查目标的部署状态。",
@@ -556,7 +572,7 @@
     "watchOffTitle": "容器健康监控已关闭",
     "watchOffBody": "不会记录任何故障，也不会发送任何告警，因此此处为空并不代表一切正常。",
     "watchOffCta": "在任务中开启",
-    "serverDownTitle": "Openship 无法连接到该项目的服务器",
+    "serverDownTitle": "OpenShip 无法连接到该项目的服务器",
     "serverDownBody": "已有 {duration} 未能观测这台机器，下面的故障记录可能已过期。",
     "loadFailed": "无法加载故障记录。",
     "ongoing": "已持续 {duration}",

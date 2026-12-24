@@ -20,6 +20,14 @@ import { sizeOfMoveSet, type SizedItem } from "./migration-size";
 import { probeTargetVolumeConflicts } from "./volume-conflict";
 import { assertMigrationEndpoints } from "./migration-access";
 
+/** Directory identity for policy and overlap checks. posix.normalize keeps a
+ * trailing slash, so `/out/` must match `/out` here. The transfer still writes
+ * the destination string the caller reviewed. */
+export function canonicalMigrationPath(input: string): string {
+  const path = posix.normalize(input);
+  return path.length > 1 && path.endsWith("/") ? path.slice(0, -1) : path;
+}
+
 /**
  * Which bind-mount host paths are worth (and safe to) copy across servers.
  * App data dirs move; sockets, devices, and system paths never do — copying
@@ -28,7 +36,7 @@ import { assertMigrationEndpoints } from "./migration-access";
  */
 export function isMovableBind(hostPath: string | undefined): boolean {
   if (!hostPath || /[\x00-\x1f:]/.test(hostPath)) return false;
-  const p = posix.normalize(hostPath.trim());
+  const p = canonicalMigrationPath(hostPath.trim());
   if (!p || p === "/" || !p.startsWith("/")) return false;
   if (p.endsWith(".sock")) return false;
   const denyPrefixes = ["/proc", "/sys", "/dev", "/run", "/var/run"];

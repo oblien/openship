@@ -1,5 +1,6 @@
 "use client";
 
+import { DisclosureSummary } from "@/components/ui/DisclosureSummary";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import type { ProjectSecurityResult } from "@repo/contracts";
@@ -12,8 +13,9 @@ import { updatesApi } from "@/lib/api/updates";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/Switch";
 import Link from "next/link";
-import { encodeProjectSlug } from "@/utils/repoSlug";
+import { projectConfigurationHref } from "@/utils/repoSlug";
 import { InvestigationLink } from "@/components/assistant/InvestigationLink";
+import { RuntimeSourceUpdate } from "./RuntimeSourceUpdate";
 
 type Finding = ProjectSecurityResult["findings"][number];
 type ReviewGroup = {
@@ -159,10 +161,10 @@ export function SecurityProjectReview({
   };
   return (
     <details className="rounded-2xl bg-card p-4" open={findings.length > 0 ? true : undefined}>
-      <summary className="cursor-pointer text-sm font-medium text-foreground">
+      <DisclosureSummary className="cursor-pointer text-sm font-medium text-foreground">
         {name ?? copy.title}
         {findings.length > 0 && <span className="ms-2 text-warning">{findings.length}</span>}
-      </summary>
+      </DisclosureSummary>
       <div className="mt-4 space-y-4">
         {(unavailable || !findings.length) && (
           <p className="text-sm text-muted-foreground">
@@ -220,6 +222,35 @@ export function SecurityProjectReview({
             ))}
             {services.map(
               (finding) =>
+                finding.runtimePatch && (
+                  <div key={JSON.stringify(finding.serviceId)} className="space-y-1 text-sm">
+                    <p>
+                      {copy.runtimePatchDescription
+                        .replace(
+                          "{runtime}",
+                          finding.runtimePatch.runtime === "bun" ? "Bun" : "Node.js",
+                        )
+                        .replace("{current}", finding.runtimePatch.currentVersion)
+                        .replace("{target}", finding.runtimePatch.targetVersion)}
+                    </p>
+                    <p className="break-all font-mono text-xs text-muted-foreground">
+                      {[
+                        ...new Set([
+                          finding.runtimePatch.buildImage,
+                          finding.runtimePatch.runtimeImage,
+                        ]),
+                      ].join(" · ")}
+                    </p>
+                    {finding.runtimePatch.runtime === "bun" && (
+                      <p className="text-xs text-muted-foreground">
+                        {copy.bunRuntimePatchDescription}
+                      </p>
+                    )}
+                  </div>
+                ),
+            )}
+            {services.map(
+              (finding) =>
                 (finding.refresh || finding.refreshBlockedReason) && (
                   <div key={JSON.stringify(finding.serviceId)} className="space-y-1">
                     {services.length > 1 && (finding.serviceName || finding.serviceId) && (
@@ -275,7 +306,7 @@ export function SecurityProjectReview({
                 className="text-sm text-muted-foreground"
                 open={services.some((item) => item.runtimeUpgradeRequired)}
               >
-                <summary className="cursor-pointer">{copy.details}</summary>
+                <DisclosureSummary className="cursor-pointer">{copy.details}</DisclosureSummary>
                 <p className="mt-2 leading-relaxed">{advisory.message}</p>
               </details>
             )}
@@ -307,12 +338,17 @@ export function SecurityProjectReview({
                           advisoryId: advisory.id,
                           deploymentId: data.deploymentId!,
                           serviceId: finding.serviceId,
+                          ...(finding.runtimePatch && {
+                            runtimePatchId: finding.runtimePatch.reviewId,
+                          }),
                         })
                       }
                     >
                       {action.updating
                         ? t.projectSettings.runtimeUpdates.refreshing
-                        : t.projectSettings.runtimeUpdates.refresh}
+                        : finding.runtimePatch
+                          ? copy.applyPatch
+                          : t.projectSettings.runtimeUpdates.refresh}
                     </Button>
                   ),
               )}
@@ -336,21 +372,29 @@ export function SecurityProjectReview({
                   variant="secondary"
                   onClick={() =>
                     router.push(
-                      `/deploy/${encodeProjectSlug(projectId)}?${new URLSearchParams({ projectId, mode: "config" })}`,
+                      projectConfigurationHref(projectId),
                     )
                   }
                 >
                   {copy.openRuntimeConfiguration}
                 </Button>
               )}
+              {services.some(
+                (item) => !item.canRefresh && !item.runtimePatch && !item.sourceRedeployRequired,
+              ) && (
+                <RuntimeSourceUpdate
+                  projectId={projectId}
+                  serviceId={serviceId ?? (services.length === 1 ? services[0]?.serviceId ?? undefined : undefined)}
+                />
+              )}
             </div>
           </div>
         ))}
         {!serviceId && (
           <details>
-            <summary className="cursor-pointer text-sm text-muted-foreground">
+            <DisclosureSummary className="cursor-pointer text-sm text-muted-foreground">
               {copy.automatic}
-            </summary>
+            </DisclosureSummary>
             <div className="mt-3 flex items-start justify-between gap-4">
               <div className="space-y-1">
                 <p className="max-w-2xl text-xs text-muted-foreground">

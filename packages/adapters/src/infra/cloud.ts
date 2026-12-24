@@ -1,6 +1,5 @@
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import type { Oblien, DomainRoute, RoutesInput } from "oblien";
-import { OblienError } from "oblien";
 import { posix } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { AppError, SYSTEM } from "@repo/core";
@@ -12,6 +11,7 @@ import type {
   ProjectRouteCleanupResult,
 } from "./types";
 import type { CloudAdminProxy } from "./cloud-admin";
+import { createCloudPagePublisher, getCloudPage } from "./cloud-page";
 import { cloudPageHostnames } from "../runtime/cloud/page-hostnames";
 import { CLOUD_DOCKER_ROUTE_ROOT } from "../runtime/cloud/docker-paths";
 import { sq } from "../runtime/git-clone";
@@ -32,13 +32,6 @@ interface PageDomainInfo {
 }
 
 const normalizeHostname = (hostname: string) => hostname.trim().toLowerCase();
-const httpStatus = (error: unknown) => error instanceof AppError
-  ? error.statusCode : (error as { status?: number } | null)?.status;
-// Direct SDK errors preserve the provider status; either Cloud relay transport
-// identifies provider errors by code. Ownership and endpoint 404s stay failures.
-const notFound = (error: unknown) => httpStatus(error) === 404 &&
-  (error instanceof OblienError ||
-    (error as { code?: unknown } | null)?.code === "CLOUD_PROVIDER_ERROR");
 const disconnected = () =>
   new AppError(
     "This domain has no Cloud route for this project. Retry routing from Domains & Routes, then verify HTTPS.",
@@ -109,7 +102,7 @@ export class CloudInfraProvider implements RoutingProvider, SslProvider {
   }
 
   async getQuota(): Promise<unknown> {
-    return this.client.workspaces.getQuota();
+    return this.client.vms.getQuota();
   }
 
   // ── Domain / Slug checks ───────────────────────────────────────────────
@@ -160,6 +153,17 @@ export class CloudInfraProvider implements RoutingProvider, SslProvider {
     return this.options.adminProxy?.pages ?? this.client.pages;
   }
 
+  private projectPage(slug: string) {
+    const { workspaceId, routeRoot } = this;
+    const { namespace } = this.options;
+    if (!workspaceId || !routeRoot || !namespace)
+      throw new Error("A managed Page requires an owning project and server");
+    return createCloudPagePublisher(this.pages, {
+      slug, domain: this.publicDomain, namespace,
+      source: { kind: "route", vmId: workspaceId, path: `${routeRoot}/${slug}` },
+    });
+  }
+
   private async pageForDomain(domain: string) {
     if (!this.options.namespace)
       throw new Error("Cloud infrastructure requires an organization-scoped platform");
@@ -170,13 +174,8 @@ export class CloudInfraProvider implements RoutingProvider, SslProvider {
     );
     if (matches.length > 1) throw new Error("Cloud hostname has ambiguous Page ownership");
     if (!matches[0]) return undefined;
-    let page;
-    try {
-      page = (await this.pages.get(matches[0].slug)).page;
-    } catch (error) {
-      if (notFound(error)) return undefined;
-      throw error;
-    }
+    const page = await getCloudPage(this.pages, matches[0].slug);
+    if (!page) return undefined;
     if (
       page.namespace !== this.options.namespace ||
       !cloudPageHostnames(page).includes(normalized)
@@ -196,13 +195,7 @@ export class CloudInfraProvider implements RoutingProvider, SslProvider {
 
   private async certificatePage(domain: string) {
     const page = await this.pageForDomain(domain);
-    if (
-      !page ||
-      (this.workspaceId &&
-        (page.source_workspace_id !== this.workspaceId ||
-          page.exported_path !== `${this.routeRoot}/${page.slug}`))
-    )
-      throw disconnected();
+    if (!page || (this.workspaceId && !this.projectPage(page.slug).owns(page))) throw disconnected();
     return page;
   }
 
@@ -227,14 +220,15 @@ export class CloudInfraProvider implements RoutingProvider, SslProvider {
   }
 
   async registerRoute(route: RouteConfig): Promise<void> {
+    if (route.edgePages) throw new Error("Custom edge pages require a self-hosted OpenResty edge.");
     if (route.protection) throw new Error("Password protection is not supported by the Cloud edge.");
     if (route.webhookProxy)
       throw new Error("Managed application routes cannot proxy control-plane webhooks");
-    const proxyTargets = new Map<string, { workspace: string; port: number }>();
+    const proxyTargets = new Map<string, { vm: string; port: number }>();
     for (const location of route.proxyLocations ?? []) {
       if (location.external) continue;
       proxyTargets.set(location.targetUrl, {
-        workspace: this.scope.workspaceId,
+        vm: this.scope.workspaceId,
         port: await this.scope.resolveUrl(location.targetUrl),
       });
     }
@@ -251,7 +245,7 @@ export class CloudInfraProvider implements RoutingProvider, SslProvider {
         trailingSlash: route.trailingSlash,
       },
       {
-        root: port ? { workspace: this.scope.workspaceId, port } : undefined,
+        root: port ? { vm: this.scope.workspaceId, port } : undefined,
         staticPage: route.staticRoot ? slug : undefined,
         proxyTargets,
       },
@@ -291,19 +285,8 @@ export class CloudInfraProvider implements RoutingProvider, SslProvider {
     const hostnames: string[] = [];
     for (const summary of (await this.pages.list()).pages) {
       if (summary.namespace !== this.options.namespace) continue;
-      let page;
-      try {
-        page = (await this.pages.get(summary.slug)).page;
-      } catch (error) {
-        if (notFound(error)) continue;
-        throw error;
-      }
-      if (
-        page.namespace === this.options.namespace &&
-        page.source_workspace_id === this.workspaceId &&
-        page.exported_path === `${this.routeRoot}/${page.slug}`
-      )
-        hostnames.push(...cloudPageHostnames(page));
+      const page = await getCloudPage(this.pages, summary.slug);
+      if (page && this.projectPage(summary.slug).owns(page)) hostnames.push(...cloudPageHostnames(page));
     }
     return [...new Set(hostnames)];
   }
@@ -348,14 +331,14 @@ export class CloudInfraProvider implements RoutingProvider, SslProvider {
     )
       throw new Error("Invalid cloud routing port");
     const pathsOnly = hostPort === undefined && !staticRoot;
-    if (pathsOnly && !input?.routes.some((rule) => rule.action.kind === "proxy"))
+    if (pathsOnly && !input?.routes?.some((rule) => rule.action.kind === "proxy"))
       throw new Error("A route needs a process or a static release");
     const slug = this.routeSlug(hostname, custom);
     let routes = input ?? {
       routes: [
         {
           match: { path: "/", type: "prefix" as const },
-          action: { kind: "proxy" as const, workspace: this.scope.workspaceId, port: hostPort! },
+          action: { kind: "proxy" as const, vm: this.scope.workspaceId, port: hostPort! },
         },
       ],
     };
@@ -366,23 +349,10 @@ export class CloudInfraProvider implements RoutingProvider, SslProvider {
       routes = { ...routes, spa: false };
     }
     await this.assertRouteTargets(routes, hostPort, staticRoot ? slug : undefined);
-    const path = `${this.routeRoot}/${slug}`;
-    let page;
-    try {
-      page = (await this.pages.get(slug)).page;
-    } catch (error) {
-      if (!notFound(error)) throw error;
-    }
-    const assertPage = () => {
-      if (
-        page!.source_workspace_id !== this.workspaceId ||
-        page!.namespace !== this.options.namespace ||
-        page!.exported_path !== path
-      )
-        throw new Error("Cloud hostname is not owned by this project's route");
-    };
-    if (page) assertPage();
-    const hadPage = Boolean(page);
+    const publisher = this.projectPage(slug);
+    const previous = await publisher.current();
+    const path = publisher.exportPath();
+    const publish = () => publisher.publish({ previous, name: `Route ${hostname}` });
     let staged: { next: string; previous: string } | undefined;
     let published = false;
     try {
@@ -406,43 +376,22 @@ export class CloudInfraProvider implements RoutingProvider, SslProvider {
         await this.scope.executor.exec(
           `set -eu\n${staticExportCopyCommand(real, next)}\nif [ -e ${sq(path)} ]; then mv ${sq(path)} ${sq(staged.previous)}; fi\nif ! mv ${sq(next)} ${sq(path)}; then if [ -e ${sq(staged.previous)} ]; then mv ${sq(staged.previous)} ${sq(path)}; fi; exit 1; fi`,
         );
-        if (page) {
-          const deployed = await this.pages.deploy(slug, {
-            workspace_id: this.scope.workspaceId,
-            path,
-          });
-          if (!deployed.success) throw new Error("Could not publish the static release");
-        }
-      } else if (!page) {
+      } else if (!previous) {
         await this.scope.executor.writeFile(
           `${path}/index.html`,
           "<!doctype html><title>Application starting</title>",
         );
       }
-      if (!page) {
-        try {
-          await this.pages.create({
-            workspace_id: this.scope.workspaceId,
-            path,
-            name: `Route ${hostname}`,
-            slug,
-            domain: this.publicDomain,
-          });
-        } catch (error) {
-          if (httpStatus(error) !== 409) throw error;
-        }
-        page = (await this.pages.get(slug)).page;
-        assertPage();
-      }
+      const page = staticRoot || !previous ? await publish() : previous;
       if (custom) {
         if (page.custom_domain && page.custom_domain !== hostname)
           throw new Error("Cloud route is already bound to a different hostname");
         if (page.custom_domain !== hostname)
           await this.pages.connectDomain(slug, { domain: hostname });
       }
-      const ports = routes.routes.flatMap((rule) =>
+      const ports = (routes.routes ?? []).flatMap((rule) =>
         rule.action.kind === "proxy" &&
-        rule.action.workspace === this.workspaceId &&
+        rule.action.vm === this.workspaceId &&
         rule.action.port
           ? [rule.action.port]
           : [],
@@ -460,13 +409,7 @@ export class CloudInfraProvider implements RoutingProvider, SslProvider {
           );
           // Pages stores an exported copy. Restoring the host directory alone
           // would leave a failed release live at the edge.
-          if (hadPage && restored.trim() === "restored") {
-            if (
-              !(await this.pages.deploy(slug, { workspace_id: this.scope.workspaceId, path }))
-                .success
-            )
-              throw new Error("Could not republish the previous static release");
-          }
+          if (previous && restored.trim() === "restored") await publish();
         } catch (restoreError) {
           observeCaughtError(restoreError, "adapters/infra/cloud");
           throw new AggregateError(
@@ -490,9 +433,9 @@ export class CloudInfraProvider implements RoutingProvider, SslProvider {
   async resolveRoutingTarget(
     containerId: string,
     port: number,
-  ): Promise<{ workspace: string; port: number }> {
+  ): Promise<{ vm: string; port: number }> {
     return {
-      workspace: this.scope.workspaceId,
+      vm: this.scope.workspaceId,
       port: await this.scope.resolveTarget(containerId, port),
     };
   }
@@ -513,9 +456,9 @@ export class CloudInfraProvider implements RoutingProvider, SslProvider {
         throw new AppError("Domain does not belong to this project", 404, "DOMAIN_NOT_FOUND");
       await this.assertRouteTargets(input);
       await this.ensureIngressPorts(
-        input.routes.flatMap((route) =>
+        (input.routes ?? []).flatMap((route) =>
           route.action.kind === "proxy" &&
-          route.action.workspace === this.workspaceId &&
+          route.action.vm === this.workspaceId &&
           route.action.port
             ? [route.action.port]
             : [],
@@ -531,12 +474,8 @@ export class CloudInfraProvider implements RoutingProvider, SslProvider {
     staticPage?: string,
   ) {
     if (input.static?.page && input.static.page !== staticPage) {
-      const { page } = await this.pages.get(input.static.page);
-      if (
-        page.namespace !== this.options.namespace ||
-        page.source_workspace_id !== this.workspaceId ||
-        page.exported_path !== `${this.routeRoot}/${page.slug}`
-      )
+      const page = await getCloudPage(this.pages, input.static.page);
+      if (!page || !this.projectPage(input.static.page).owns(page))
         throw new AppError(
           "Static route does not belong to this project",
           409,
@@ -545,11 +484,11 @@ export class CloudInfraProvider implements RoutingProvider, SslProvider {
     }
     const ports = new Set<number>();
     if (publishedPort !== undefined) ports.add(publishedPort);
-    for (const route of input.routes) {
+    for (const route of input.routes ?? []) {
       if (
         route.action.kind === "proxy" &&
         !route.action.origin &&
-        (route.action.workspace !== this.workspaceId ||
+        (route.action.vm !== this.workspaceId ||
           typeof route.action.port !== "number")
       )
         throw new AppError(
@@ -570,7 +509,7 @@ export class CloudInfraProvider implements RoutingProvider, SslProvider {
    * only ensures the project's validated route ports can receive edge traffic. */
   private async ensureIngressPorts(add: number[]) {
     if (!add.length) return;
-    const workspace = this.client.workspace(this.scope.workspaceId);
+    const workspace = this.client.vm(this.scope.workspaceId);
     const network = await workspace.network.get();
     const current = Array.isArray(network.ingress_ports) ? (network.ingress_ports as number[]) : [];
     const next = [...new Set([...current, ...add])];
@@ -593,7 +532,7 @@ export class CloudInfraProvider implements RoutingProvider, SslProvider {
    * is uncertain state and must retain the deletion fence. */
   private isForeignProjectRoute(page: {
     slug: string;
-    source_workspace_id?: string | null;
+    source_vm_id?: string | null;
     exported_path?: string | null;
   }): boolean {
     const prefix = `${CLOUD_DOCKER_ROUTE_ROOT}/projects/`;
@@ -602,7 +541,7 @@ export class CloudInfraProvider implements RoutingProvider, SslProvider {
     if (
       !this.routeRoot ||
       !canonicalRoot(this.routeRoot) ||
-      !page.source_workspace_id?.trim() ||
+      !page.source_vm_id?.trim() ||
       !page.exported_path ||
       !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(page.slug)
     )
@@ -628,19 +567,15 @@ export class CloudInfraProvider implements RoutingProvider, SslProvider {
       // files. Inventory by Page hostname also makes their cleanup retryable.
       const page = await this.pageForDomain(domain);
       if (!page) return "absent";
-      if (
-        page.source_workspace_id !== this.workspaceId ||
-        page.exported_path !== `${this.routeRoot}/${page.slug}`
-      ) {
+      const publisher = this.projectPage(page.slug);
+      if (!publisher.owns(page)) {
         if (mode === "project-cleanup" && this.isForeignProjectRoute(page)) return "foreign";
         throw new Error("Cloud route is not owned by this project");
       }
       if (page.custom_domain && normalizeHostname(page.custom_domain) === normalizeHostname(domain))
         await this.pageDomain(page.slug, domain);
       opts?.signal?.throwIfAborted();
-      if (!(await this.pages.delete(page.slug)).success)
-        throw new Error("Could not remove the managed route");
-      return "removed";
+      return publisher.remove(page, opts?.signal);
     });
   }
 
@@ -673,21 +608,27 @@ export class CloudInfraProvider implements RoutingProvider, SslProvider {
     };
   }
 
-  private async certificateStatus(domain: string): Promise<SslResult> {
+  private async activeCertificateBinding(domain: string) {
     const owner = await this.owner(domain);
     if (!owner) throw disconnected();
-    if (!owner.is_custom)
-      return { domain, expiresAt: "", issuer: "oblien", verified: false, reason: "not_local" };
-    if (owner.owner_type === "page") {
-      const page = await this.certificatePage(domain);
-      const info = await this.pageDomain(page.slug, domain);
-      return this.certificate(
-        domain,
-        info.ssl?.status ?? info.sslStatus,
-        info.ssl?.expiresAt ?? info.sslExpiry,
-      );
-    }
-    throw new Error("Certificate is not owned by this project's route");
+    if (!owner.is_custom) return undefined;
+    // The registry can disable a hostname independently of its backing Page.
+    if (owner.status !== "active") throw disconnected();
+    if (owner.owner_type !== "page") throw new Error("Certificate is not owned by this project's route");
+    const page = await this.certificatePage(domain);
+    if (page.status !== "active") throw disconnected();
+    return { slug: page.slug, info: await this.pageDomain(page.slug, domain) };
+  }
+
+  private async certificateStatus(domain: string): Promise<SslResult> {
+    const binding = await this.activeCertificateBinding(domain);
+    if (!binding) return { domain, expiresAt: "", issuer: "oblien", verified: false, reason: "not_local" };
+    const { info } = binding;
+    return this.certificate(
+      domain,
+      info.ssl?.status ?? info.sslStatus,
+      info.ssl?.expiresAt ?? info.sslExpiry,
+    );
   }
 
   async verifyCert(domain: string): Promise<SslResult> {
@@ -705,15 +646,10 @@ export class CloudInfraProvider implements RoutingProvider, SslProvider {
   }
 
   async renewCert(domain: string): Promise<SslResult> {
-    const owner = await this.owner(domain);
-    if (!owner) throw disconnected();
-    if (!owner.is_custom) return this.verifyCert(domain);
-    if (owner.owner_type === "page") {
-      const page = await this.certificatePage(domain);
-      await this.pageDomain(page.slug, domain);
-      const accepted = await this.pages.renewSSL(page.slug);
-      if (accepted?.success === false) throw new Error("The provider did not accept certificate renewal");
-    } else throw new Error("Certificate is not owned by this project's route");
+    const binding = await this.activeCertificateBinding(domain);
+    if (!binding) return this.verifyCert(domain);
+    const accepted = await this.pages.renewSSL(binding.slug);
+    if (accepted?.success === false) throw new Error("The provider did not accept certificate renewal");
     const result = await this.verifyCert(domain);
     return result.verified ? { ...result, reason: "renewed" } : {
       ...result, reason: "pending",

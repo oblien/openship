@@ -13,7 +13,7 @@
 
 import { createHash } from "node:crypto";
 import { user } from "../schema/auth";
-import { and, desc, eq, inArray, lte, or, sql } from "drizzle-orm";
+import { and, desc, eq, getTableColumns, inArray, lte, or, sql } from "drizzle-orm";
 import { generateId } from "@repo/core";
 import type { Database } from "../client";
 import {
@@ -39,7 +39,8 @@ export type ChannelKind =
   | "slack"
   | "discord"
   | "msteams"
-  | "telegram";
+  | "telegram"
+  | "x";
 export type DeliveryStatus = "queued" | "sending" | "sent" | "failed" | "seen";
 
 // ─── notification_channel repo ───────────────────────────────────────────────
@@ -170,6 +171,21 @@ export function createNotificationChannelRepo(db: Database) {
       return row;
     },
 
+    /**
+     * Swap the config only if it is still exactly `expected.config`. Returns
+     * the updated row, or undefined when another writer got there first —
+     * used for single-use OAuth state and rotating refresh tokens.
+     */
+    async replaceConfigIfUnchanged(
+      expected: Pick<NotificationChannel, "id" | "config">,
+      config: Record<string, unknown>,
+      extra: Partial<Pick<NotificationChannel, "verified">> = {},
+    ): Promise<NotificationChannel | undefined> {
+      const [row] = await db.update(notificationChannel).set({ config, ...extra, updatedAt: new Date() })
+        .where(and(eq(notificationChannel.id, expected.id), eq(notificationChannel.config, expected.config))).returning();
+      return row;
+    },
+
     async delete(id: string): Promise<void> {
       await db.delete(notificationChannel).where(eq(notificationChannel.id, id));
     },
@@ -215,15 +231,21 @@ export function createNotificationSubscriptionRepo(db: Database) {
      */
     async listEnabledForDispatch(
       organizationId: string,
-      category: string,
+      category: string | string[],
     ): Promise<NotificationSubscription[]> {
       return db
-        .select()
+        .select(getTableColumns(notificationSubscription))
         .from(notificationSubscription)
+        .innerJoin(notificationChannel, and(
+          eq(notificationChannel.id, notificationSubscription.channelId),
+          eq(notificationChannel.userId, notificationSubscription.userId),
+          eq(notificationChannel.enabled, true),
+          eq(notificationChannel.verified, true),
+        ))
         .where(
           and(
             eq(notificationSubscription.organizationId, organizationId),
-            eq(notificationSubscription.category, category),
+            Array.isArray(category) ? inArray(notificationSubscription.category, category) : eq(notificationSubscription.category, category),
             eq(notificationSubscription.enabled, true),
           ),
         );
@@ -238,7 +260,7 @@ export function createNotificationSubscriptionRepo(db: Database) {
      */
     async listUserIdsWithSubscription(
       organizationId: string,
-      category: string,
+      category: string | string[],
     ): Promise<string[]> {
       const rows = await db
         .selectDistinct({ userId: notificationSubscription.userId })
@@ -246,7 +268,7 @@ export function createNotificationSubscriptionRepo(db: Database) {
         .where(
           and(
             eq(notificationSubscription.organizationId, organizationId),
-            eq(notificationSubscription.category, category),
+            Array.isArray(category) ? inArray(notificationSubscription.category, category) : eq(notificationSubscription.category, category),
           ),
         );
       return rows.map((r) => r.userId);
@@ -434,14 +456,28 @@ export function createNotificationDeliveryRepo(db: Database) {
       return db.transaction(async tx => {
         const rows = await tx.select().from(notificationDelivery).where(or(
           and(eq(notificationDelivery.status, "queued"), lte(notificationDelivery.nextAttemptAt, new Date())),
-          and(eq(notificationDelivery.status, "sending"), sql`${notificationDelivery.payload}->>'durable' = 'true'`,
+          and(eq(notificationDelivery.status, "sending"),
             sql`(${notificationDelivery.leaseUntil} IS NULL OR ${notificationDelivery.leaseUntil} <= NOW())`),
         ))
           .orderBy(notificationDelivery.createdAt).limit(limit).for("update", { skipLocked: true });
-        if (rows.length) await tx.update(notificationDelivery)
+        // The provider may have accepted an interrupted send. Only durable
+        // notices opt into replay. Surface uncertain outcomes without resending.
+        const interrupted = rows.filter(row => {
+          const durable = (row.payload as { durable?: unknown } | null)?.durable;
+          return row.status === "sending" && durable !== true && durable !== "true";
+        });
+        if (interrupted.length) await tx.update(notificationDelivery)
+          .set({
+            status: "failed",
+            leaseUntil: null,
+            lastError: "Delivery interrupted. Check whether it arrived before retrying.",
+          })
+          .where(inArray(notificationDelivery.id, interrupted.map(row => row.id)));
+        const claimed = rows.filter(row => !interrupted.includes(row));
+        if (claimed.length) await tx.update(notificationDelivery)
           .set({ status: "sending", attempts: sql`${notificationDelivery.attempts} + 1`, leaseUntil: sql`NOW() + INTERVAL '60 seconds'` })
-          .where(inArray(notificationDelivery.id, rows.map(row => row.id)));
-        return rows;
+          .where(inArray(notificationDelivery.id, claimed.map(row => row.id)));
+        return claimed;
       });
     },
 

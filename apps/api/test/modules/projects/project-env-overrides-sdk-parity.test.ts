@@ -40,6 +40,31 @@ import { seedProject } from "../../helpers/seed";
 import { encrypt, decrypt } from "@repo/platform/engine/lib/encryption";
 
 describe("project env override diagnostics through SDK/HTTP (#844)", () => {
+  it("saves phase-only edits without exposing a saved secret or broadening it on a later value edit", async () => {
+    const { owner, targets } = await clients();
+    const project = await seedProject(owner.orgId);
+    for (const client of targets) {
+      await client.projects.mergeEnvVars(project.id, {
+        environment: "production", deletes: [], upserts: [{ key: "TOKEN", value: "test-value", isSecret: true }],
+      });
+      const before = (await repos.project.getEnvMap(project.id, "production", null)).TOKEN;
+      await client.projects.mergeEnvVars(project.id, {
+        environment: "production", upserts: [], deletes: [], envPhases: { TOKEN: "runtime" },
+      });
+      expect((await repos.project.getEnvMap(project.id, "production", null)).TOKEN).toBe(before);
+      expect(await client.projects.listEnvVars(project.id)).toMatchObject([{ key: "TOKEN", phase: "runtime", value: ENV_MASK }]);
+      await client.projects.mergeEnvVars(project.id, {
+        environment: "production", deletes: [], upserts: [{ key: "TOKEN", value: "rotated", isSecret: true }],
+      });
+      expect(await repos.project.getEnvMap(project.id, "production", null, "build")).toEqual({});
+      expect(decrypt((await repos.project.getEnvMap(project.id, "production", null, "runtime")).TOKEN!)).toBe("rotated");
+      await expect(client.projects.mergeEnvVars(project.id, {
+        environment: "production", deletes: ["TOKEN"], upserts: [], envPhases: { UNKNOWN: "runtime" },
+      })).rejects.toThrow();
+      expect(await client.projects.listEnvVars(project.id)).toHaveLength(1);
+    }
+  });
+
   it("lists only project variables, even when services reuse their keys", async () => {
     const { owner, targets } = await clients();
     const project = await seedProject(owner.orgId);

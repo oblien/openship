@@ -1,92 +1,75 @@
-/**
- * On-demand DNS auto-configure for mail domains, via a connected DNS provider.
- *
- * The manual-publish path (`domain-dns.service`) is untouched and stays the
- * fallback when no provider owns the zone. This reads the SAME persisted record
- * set the "publish these records" banner shows and, on operator press, writes it
- * through the org's connected provider (Settings→DNS). Nothing is written on add:
- * plan is a read-only preview, apply is the button.
- */
-
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
+import { AppError } from "@repo/core";
+import type { InboxDnsRequest } from "@repo/contracts/managed-mail";
 import {
+  applyReviewedRecords,
   planRecords,
-  provisionRecords,
-  type DnsPlanResult,
-  type DnsProvisionResult,
 } from "@repo/platform/engine/modules/dns/dns-credential.service";
+import { normalizeName } from "@repo/platform/engine/modules/dns/names";
 import type { DnsRecordInput, DnsRecordType } from "@repo/platform/engine/modules/dns/types";
 import type { DnsRecordSet, PersistedDnsRecord } from "@repo/platform/engine/modules/mail/mail-state";
-import { acknowledgeDomainDns, getDomainDnsState } from "@repo/platform/engine/modules/mail/admin/domain-dns.service";
+import { acknowledgeDomainDns, getPublishableDomainDns } from "@repo/platform/engine/modules/mail/admin/domain-dns.service";
 
-/**
- * The persisted mail record set as provider inputs. MX carries its `priority`
- * (Cloudflare rejects an MX create without one); empty-value records are dropped
- * — plan/provision treat "" as nothing to write. `extraRecords` (relay send-hop:
- * SES DKIM CNAMEs + MAIL FROM) are included so auto-configure covers exactly what
- * the banner would have the operator paste.
- */
-function recordSetToInputs(set: DnsRecordSet): DnsRecordInput[] {
-  const all: Array<PersistedDnsRecord | undefined> = [
-    set.mx,
-    set.spf,
-    set.dkim,
-    set.dmarc,
-    ...(set.extraRecords ?? []),
-  ];
-  return all
+export type MailDnsReview = {
+  organizationId: string;
+  userId: string;
+  serverId?: string;
+} & ({ action: "plan"; credentialId?: string } | { action: "apply"; planId: string });
+
+/** A mail review is valid only for this source and step. The shared DNS engine
+ * also binds the preview to the account, zone, desired records and live state. */
+export function reviewMailRecords(
+  request: MailDnsReview,
+  source: ["mailbox"] | ["inbox", InboxDnsRequest["stage"], string] | ["sender", string],
+  domain: string,
+  records: DnsRecordInput[],
+) {
+  const { organizationId, userId, serverId } = request;
+  const hostname = normalizeName(domain);
+  const scope = { domainId: JSON.stringify(["mail", ...source, hostname]), userId, serverId };
+  for (const record of records) {
+    const name = normalizeName(record.name);
+    if (!hostname || (name !== hostname && !name.endsWith("." + hostname))) {
+      throw new AppError("A DNS record is outside the selected mail domain.", 409);
+    }
+  }
+  return request.action === "plan"
+    ? planRecords(organizationId, hostname, records, scope, request.credentialId)
+    : applyReviewedRecords(organizationId, hostname, records, scope, request.planId);
+}
+
+type DomainDnsSource = {
+  read(serverId: string, domain: string): Promise<{ records: Partial<DnsRecordSet>; primary?: boolean } | null>;
+  acknowledge(serverId: string, domain: string): Promise<unknown>;
+};
+
+const localSource: DomainDnsSource = { read: getPublishableDomainDns, acknowledge: acknowledgeDomainDns };
+
+function recordSetToInputs(set: Partial<DnsRecordSet>): DnsRecordInput[] {
+  return [set.a, set.aaaa, set.mx, set.spf, set.dkim, set.dmarc, ...(set.extraRecords ?? [])]
     .filter((r): r is PersistedDnsRecord => Boolean(r?.value))
     .map((r) => ({
       type: r.type as DnsRecordType,
       name: r.name,
       content: r.value,
-      ...(typeof r.priority === "number" ? { priority: r.priority } : {}),
+      ...(typeof r.priority === "number" && { priority: r.priority }),
+      ...(["A", "AAAA", "CNAME"].includes(r.type) && { proxied: false }),
     }));
 }
 
-/**
- * The desired inputs for a mail domain, read from its persisted DNS state. An
- * additional domain always has a saved record set (written at add time); a
- * domain with none (e.g. the primary install, whose records live elsewhere)
- * yields nothing to plan/apply here.
- */
-async function resolveMailDnsInputs(
-  serverId: string,
+/** Re-read the authoritative mail state for both preview and apply. */
+export async function configureMailDomainDns(
+  request: MailDnsReview & { serverId: string },
   domain: string,
-): Promise<DnsRecordInput[]> {
-  const state = await getDomainDnsState(serverId, domain);
-  if (!state) return [];
-  return recordSetToInputs(state.records);
-}
-
-/** Dry-run: what auto-configuring this mail domain's DNS would do. Reads only. */
-export async function planMailDomainDns(
-  organizationId: string,
-  serverId: string,
-  domain: string,
-): Promise<DnsPlanResult> {
-  const inputs = await resolveMailDnsInputs(serverId, domain);
-  return planRecords(organizationId, domain, inputs);
-}
-
-/**
- * Write this mail domain's records through the connected provider, on press.
- *
- * On full success the manual "publish these records" banner is cleared — the
- * same acknowledgement the operator would make by hand — so the automated and
- * manual paths converge on one state. A failed ack only re-shows the banner; the
- * records are already live, so it is best-effort and never fails the apply.
- */
-export async function applyMailDomainDns(
-  organizationId: string,
-  serverId: string,
-  domain: string,
-): Promise<DnsProvisionResult> {
-  const inputs = await resolveMailDnsInputs(serverId, domain);
-  const result = await provisionRecords(organizationId, domain, inputs);
-  if (result.provisioned) {
-    await acknowledgeDomainDns(serverId, domain).catch((diagnosticFailure) => {
-      observeCaughtError(diagnosticFailure, "api/modules/mail/admin/domain-dns-provider.service");
+  source: DomainDnsSource = localSource,
+) {
+  const { serverId } = request;
+  const state = await source.read(serverId, domain);
+  const records = state ? recordSetToInputs(state.records) : [];
+  const result = await reviewMailRecords(request, ["mailbox"], domain, records);
+  if ("provisioned" in result && result.provisioned && state && !state.primary) {
+    await source.acknowledge(serverId, domain).catch((error) => {
+      observeCaughtError(error, "api/modules/mail/admin/domain-dns-provider.service");
     });
   }
   return result;

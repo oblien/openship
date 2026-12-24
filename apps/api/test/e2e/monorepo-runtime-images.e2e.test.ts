@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { afterAll, beforeAll, expect, it } from "vitest";
+import { UNLIMITED_RESOURCES } from "@repo/core";
 import { BuildLogger, DockerRuntime, DEFAULT_RESOURCE_CONFIG } from "@repo/adapters";
 import type { Deployment, Project } from "@repo/db";
 import { resolveSubAppImages } from "@repo/platform/engine/lib/deployable-service";
@@ -65,6 +66,7 @@ describeDockerE2E("monorepo service build and runtime toolchains", () => {
         runtimeImage: "ubuntu:22.04",
         localPath: dir,
         installCommand: "",
+        runtimeInstallCommand: "test ! -f /run/secrets/openship-build-env && printf ready > /usr/local/share/openship-runtime-tool",
         buildCommand: "",
         startCommand: "",
         outputDirectory: "",
@@ -80,8 +82,8 @@ describeDockerE2E("monorepo service build and runtime toolchains", () => {
         dep: { branch: "main", trigger: "manual" } as Deployment,
         snapshot,
         sessionId: id,
-        envVars: {},
-        resources: DEFAULT_RESOURCE_CONFIG,
+        envVars: { TEST_BUILD_VALUE: "fixture" },
+        resources: UNLIMITED_RESOURCES,
         overrides: {
           ...resolveSubAppImages(service, snapshot),
           stack: framework ?? "unknown",
@@ -127,6 +129,8 @@ describeDockerE2E("monorepo service build and runtime toolchains", () => {
         env: dockerEnv,
       });
       expect(npm.stdout.trim()).toMatch(/^\d+\./);
+      const tool = await exec("docker", ["exec", deployed.containerId!, "cat", "/usr/local/share/openship-runtime-tool"], { env: dockerEnv });
+      expect(tool.stdout).toBe("ready");
     },
   );
 });

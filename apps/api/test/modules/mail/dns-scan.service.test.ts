@@ -77,16 +77,30 @@ vi.mock("@repo/platform/engine/lib/ssh-manager", () => ({
   },
 }));
 
-vi.mock("@repo/platform/engine/modules/mail/mail-state", () => ({
+vi.mock("@repo/platform/engine/modules/mail/mail-state", async (original) => ({
+  ...(await original<typeof import("@repo/platform/engine/modules/mail/mail-state")>()),
   readState: async () => state,
 }));
 
+import { getPublishableDomainDns } from "@repo/platform/engine/modules/mail/admin/domain-dns.service";
 import { scanDns,
   looksSyntheticAddress,
 } from "../../../src/modules/mail/admin/dns-scan.service";
 
 beforeEach(() => {
   state = BASE_STATE;
+});
+
+test("never uses primary DNS records for a missing or additional domain", async () => {
+  const domain = "secondary.test";
+  const records = { mx: { type: "MX", name: domain, value: "mail.example.com", priority: 10 } };
+  state = { ...BASE_STATE, additionalDomains: { [domain]: { records } } };
+  expect(await getPublishableDomainDns("srv_test", BASE_STATE.domain)).toEqual({ primary: true, records: BASE_STATE.dnsRecords });
+  expect(await getPublishableDomainDns("srv_test", domain)).toEqual({ primary: false, records });
+  expect(await getPublishableDomainDns("srv_test", "missing.test")).toBeNull();
+  expect((await scanDns("srv_test", "missing.test")).checks).toEqual([]);
+  dns.resolveMx.mockResolvedValue([{ exchange: "mail.example.com", priority: 10 }]);
+  expect((await scanDns("srv_test", domain)).checks.map(row => row.key)).toEqual(["mx"]);
 });
 
 describe("scanDns SPF checks", () => {
@@ -580,6 +594,18 @@ describe("scanDns PTR under a relay", () => {
 });
 
 describe("resolver selection", () => {
+  test("uses the mail worker's configured public resolvers for internet-view DNS checks", async () => {
+    vi.stubEnv("OPENSHIP_MAIL_DNS_RESOLVERS", "185.12.64.1, 185.12.64.2");
+    try {
+      vi.resetModules();
+      dns.setServers.mockClear();
+      await import("../../../src/modules/mail/admin/dns-scan.service");
+      expect(dns.setServers).toHaveBeenCalledWith(["185.12.64.1", "185.12.64.2"]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   test("scans public resolvers, not the host's stub", async () => {
     // The mail host's /etc/hosts carries `127.0.1.1 mail.<domain>` (written by
     // the hostname step), which the system stub would synthesize into an A

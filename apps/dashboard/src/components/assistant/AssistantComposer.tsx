@@ -1,9 +1,11 @@
 "use client";
 
-import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useRef, useState, type ReactNode, type RefObject } from "react";
+import { useChatComposer } from "@mindwire-ai/client";
 import { Icon } from "@repo/ui/icons";
 import { Button } from "@/components/ui/button";
 import { ASSISTANT_IMAGE_TYPES } from "@repo/contracts";
+import { useI18n, interpolate } from "@/components/i18n-provider";
 import type { ComposerImage } from "./use-assistant-images";
 
 /** One composer for the opening prompt and an ongoing conversation. */
@@ -19,7 +21,7 @@ export function AssistantComposer({
   disabled,
   canSend,
   compact = false,
-  placeholder = "Ask about your apps, or describe what you want to do…",
+  placeholder,
   inputRef,
   images = [],
   onImages,
@@ -48,6 +50,8 @@ export function AssistantComposer({
   imagesPending?: boolean;
   imagesSupported?: boolean;
 }) {
+  const { t } = useI18n();
+  const c = t.assistant.composer;
   const localInput = useRef<HTMLTextAreaElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
@@ -62,38 +66,18 @@ export function AssistantComposer({
     !imagesPending &&
     (!!value.trim() || !!images.length) &&
     (!images.length || imagesSupported);
-  useLayoutEffect(() => {
-    const field = input.current;
-    if (!field) return;
-    const resize = () => {
-      // Empty inputs use their two-row baseline, not a previous draft's
-      // measured height or the height of a wrapped placeholder.
-      if (!value) {
-        field.style.height = "auto";
-        field.scrollTop = 0;
-        return;
-      }
-      field.style.height = "0px";
-      field.style.height = `${field.scrollHeight}px`;
-    };
-    resize();
-    // Sidebar and viewport changes can wrap an unchanged draft onto more lines.
-    let width = field.clientWidth;
-    const observer = new ResizeObserver(() => {
-      if (field.clientWidth === width) return;
-      width = field.clientWidth;
-      resize();
-    });
-    observer.observe(field);
-    return () => observer.disconnect();
-  }, [value, input, compact]);
+  const composer = useChatComposer({
+    value,
+    onChange,
+    onSend,
+    canSend: sendable,
+    inputRef: input,
+    hasAttachments: images.length > 0,
+  });
   return (
     <form
-      aria-label="Message composer"
-      onSubmit={(event) => {
-        event.preventDefault();
-        if (sendable) onSend();
-      }}
+      aria-label={c.composerLabel}
+      onSubmit={composer.onSubmit}
       onDragEnter={(event) => {
         if (!event.dataTransfer.types.includes("Files")) return;
         event.preventDefault();
@@ -119,11 +103,11 @@ export function AssistantComposer({
     >
       {dragging && (
         <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-3xl bg-card/95 text-sm font-medium">
-          Drop images here
+          {c.dropImages}
         </div>
       )}
       {!!images.length && (
-        <div className="mb-3 flex flex-wrap gap-2 px-1" aria-label="Attached images">
+        <div className="mb-3 flex flex-wrap gap-2 px-1" aria-label={c.attachedImages}>
           {images.map((image) => (
             <div key={image.id} className="relative">
               {/* Validated local bytes only; never a model-supplied remote image URL. */}
@@ -136,7 +120,7 @@ export function AssistantComposer({
               />
               <button
                 type="button"
-                aria-label={`Remove ${image.name}`}
+                aria-label={interpolate(c.removeImage, { name: image.name })}
                 disabled={busy}
                 onClick={() => onRemoveImage?.(image.id)}
                 className="absolute -end-1 -top-1 flex size-6 items-center justify-center rounded-full bg-foreground text-background shadow-sm focus-visible:ring-2 focus-visible:ring-ring"
@@ -147,10 +131,12 @@ export function AssistantComposer({
           ))}
         </div>
       )}
+      {composer.menu}
       <textarea
-        ref={input}
-        aria-label="Message your assistant"
-        placeholder={placeholder}
+        {...composer.textareaProps}
+        ref={composer.inputRef}
+        aria-label={c.messageLabel}
+        placeholder={placeholder ?? c.placeholder}
         rows={2}
         maxLength={32000}
         value={value}
@@ -162,20 +148,11 @@ export function AssistantComposer({
           event.preventDefault();
           onImages?.(files);
         }}
-        onKeyDown={(event) => {
-          if (
-            event.key === "Enter" &&
-            !event.shiftKey &&
-            !event.nativeEvent.isComposing &&
-            event.nativeEvent.keyCode !== 229 &&
-            !window.matchMedia("(pointer: coarse)").matches
-          ) {
-            event.preventDefault();
-            if (sendable) onSend();
-          }
-        }}
+        onKeyDown={composer.onKeyDown}
         className={`block max-h-[min(168px,25dvh)] ${compact ? "min-h-16" : "min-h-20"} w-full resize-none overflow-y-auto bg-transparent px-2 py-1 text-base leading-7 text-foreground placeholder:text-muted-foreground focus:outline-none disabled:opacity-60`}
       />
+      {composer.feedback}
+      {composer.dialog}
       {imageError && (
         <p role="alert" className="px-2 pt-2 text-xs text-danger">
           {imageError}
@@ -190,7 +167,7 @@ export function AssistantComposer({
               accept={ASSISTANT_IMAGE_TYPES.join(",")}
               multiple
               hidden
-              aria-label="Upload images"
+              aria-label={c.uploadImages}
               onChange={(event) => {
                 if (canAttach) onImages(Array.from(event.target.files ?? []));
                 event.target.value = "";
@@ -200,12 +177,8 @@ export function AssistantComposer({
               type="button"
               size="icon"
               variant="ghost"
-              aria-label="Attach images"
-              title={
-                imagesSupported
-                  ? "Attach images · PNG, JPEG, WebP"
-                  : "Images are unavailable for this agent"
-              }
+              aria-label={c.attachImages}
+              title={imagesSupported ? c.attachImageTypes : c.imagesUnavailable}
               className="size-10 shrink-0 rounded-full text-muted-foreground hover:text-foreground [&_svg]:size-[18px]"
               disabled={!canAttach || imagesPending}
               onClick={() => fileInput.current?.click()}
@@ -223,7 +196,7 @@ export function AssistantComposer({
             type="button"
             size="icon"
             variant="secondary"
-            aria-label="Stop response"
+            aria-label={c.stopResponse}
             className="size-10 shrink-0 rounded-full"
             disabled={busy}
             onClick={onStop}
@@ -235,7 +208,7 @@ export function AssistantComposer({
           <Button
             size="icon"
             type="submit"
-            aria-label="Send message"
+            aria-label={c.sendMessage}
             className="size-10 shrink-0 rounded-full"
             disabled={!sendable}
           >

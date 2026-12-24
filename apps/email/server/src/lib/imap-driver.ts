@@ -19,11 +19,15 @@
  */
 
 import { TextDecoder } from 'node:util';
+import addresses from 'email-addresses';
 import type { ImapFlow } from 'imapflow';
 import { simpleParser } from 'mailparser';
+import { mailLabel } from './schemas';
 import { sanitizeMailHtml } from './sanitize';
 import { withImap, type ImapAuth } from './imap';
-import { sendMail, type SmtpAuth, type SendInput } from './smtp';
+import { composeRfc822, decodeAttachments, type UploadedAttachment, type SmtpAuth, type SendInput } from './smtp';
+
+import { deliverMailboxMessage } from './outbound';
 
 export type FolderSlug =
   | 'inbox'
@@ -65,7 +69,7 @@ const FOLDER_SLUGS: readonly FolderSlug[] = [
 export function normalizeFolderSlug(input: string | undefined | null): FolderSlug {
   if (!input) return 'inbox';
   const lower = input.toLowerCase();
-  if (lower in FOLDER_ALIASES) return FOLDER_ALIASES[lower]!;
+  if (Object.hasOwn(FOLDER_ALIASES, lower)) return FOLDER_ALIASES[lower]!;
   return (FOLDER_SLUGS as readonly string[]).includes(lower) ? (lower as FolderSlug) : 'inbox';
 }
 
@@ -132,7 +136,8 @@ const KNOWN_FILTERS = new Set([
   'has:attachment',
 ]);
 
-function parseSearchQuery(q: string): { criteria: Record<string, unknown>; bodyText: string } {
+function parseSearchQuery(q: string) {
+  const labels: string[] = [];
   const tokens = q.trim().split(/\s+/);
   const criteria: Record<string, unknown> = {};
   const leftover: string[] = [];
@@ -163,6 +168,10 @@ function parseSearchQuery(q: string): { criteria: Record<string, unknown>; bodyT
       }
       continue;
     }
+    if (token.startsWith('label:') && raw.length > 6) {
+      labels.push(raw.slice(6));
+      continue;
+    }
     if (token.startsWith('from:')) {
       criteria.from = raw.slice(5);
       continue;
@@ -177,10 +186,7 @@ function parseSearchQuery(q: string): { criteria: Record<string, unknown>; bodyT
     }
     leftover.push(raw);
   }
-  if (needsAttachmentFilter) {
-    (criteria as { _hasAttachment?: boolean })._hasAttachment = true;
-  }
-  return { criteria, bodyText: leftover.join(' ') };
+  return { criteria, labels, needsAttachmentFilter, bodyText: leftover.join(' ') };
 }
 
 export interface Address {
@@ -261,6 +267,7 @@ export interface ThreadResponse {
   to?: Address[];
   cc?: Address[];
   bcc?: Address[];
+  replyTo?: string;
   /**
    * IMAP UID hint - the UID this thread lives at in its source folder right
    * now. UIDs are UIDVALIDITY-stable (effectively permanent on Dovecot) so
@@ -286,6 +293,7 @@ export interface AttachmentMeta {
   contentType: string;
   size: number;
   inline: boolean;
+  contentId?: string;
   // Legacy ParsedMessage attachment fields the client still reads.
   // `body` (base64) is empty on list/thread reads - the download
   // path returns it separately. Keeping them required-with-empty
@@ -306,6 +314,7 @@ export function encodeAttachmentBody(
 
 export interface GetThreadOptions {
   includeAttachmentBytes?: boolean;
+  preserveContentIds?: boolean;
 }
 
 export interface ListThreadsInput {
@@ -402,34 +411,36 @@ export async function listThreads(
       // from inbox). Search returns UIDs newest-last-in-array? No -
       // returns ascending UIDs, we reverse on render.
       const criteria = virtualFolderCriteria(input.folder);
-      const hasQuery = !!(input.q && input.q.trim().length);
-      const useSearch = criteria !== null || hasQuery;
+      const parsed = parseSearchQuery(input.q ?? '');
+      const labels = [...new Set([...(input.labelIds ?? []), ...parsed.labels])];
+      const useSearch = criteria !== null || !!input.q?.trim() || labels.length > 0;
 
       let fetchRange: string;
       let totalMatching: number;
       let useUid: boolean;
 
       if (useSearch) {
-        const searchOpts: Record<string, unknown> = { ...(criteria ?? {}) };
-        let postFilterAttachment = false;
-        if (hasQuery) {
-          // Gmail-style operators (is:starred, has:attachment, from:..., …)
-          // map onto real IMAP search criteria. Anything left over is
-          // genuine free text and goes through `body` search.
-          const parsed = parseSearchQuery(input.q!);
-          const { _hasAttachment, ...realCriteria } = parsed.criteria as {
-            _hasAttachment?: boolean;
-            [k: string]: unknown;
-          };
-          postFilterAttachment = !!_hasAttachment;
-          Object.assign(searchOpts, realCriteria);
-          if (parsed.bodyText) {
-            searchOpts.body = parsed.bodyText;
-          }
+        const searchOpts: Record<string, unknown> = { ...criteria, ...parsed.criteria };
+        if (parsed.bodyText) searchOpts.body = parsed.bodyText;
+        if (labels.length) {
+          // ImapFlow drops unsupported keyword predicates. Without this check
+          // an unavailable label could accidentally return the entire folder.
+          const selected = client.mailbox;
+          const keywords = labels.filter(
+            (label) =>
+              mailLabel.safeParse(label).success &&
+              selected &&
+              (!selected.permanentFlags ||
+                selected.permanentFlags.has('\\*') ||
+                selected.permanentFlags.has(label) ||
+                selected.flags.has(label)),
+          );
+          if (!keywords.length || keywords.length > 32) return { threads: [], nextPageToken: null };
+          searchOpts.or = keywords.map((keyword) => ({ keyword }));
         }
         const searchResult = await client.search(searchOpts, { uid: true });
         let uids: number[] = Array.isArray(searchResult) ? searchResult : [];
-        if (postFilterAttachment && uids.length > 0) {
+        if (parsed.needsAttachmentFilter && uids.length > 0) {
           const filtered: number[] = [];
           for await (const msg of client.fetch(
             uids.join(','),
@@ -853,7 +864,7 @@ function normalizeMessageId(id: string | null | undefined): string {
   return value.trim();
 }
 
-async function resolveMessageUids(
+export async function resolveMessageUids(
   client: Pick<ImapFlow, 'search' | 'fetch'>,
   id: string,
 ): Promise<number[] | null> {
@@ -1014,7 +1025,7 @@ export async function getThread(
       }
       gtDebug('hit', { totalMs: Math.round(performance.now() - startedAt), bytes: (msg.source as Buffer).length });
 
-      const parsed = await simpleParser(msg.source as Buffer);
+      const parsed = await simpleParser(msg.source as Buffer, { skipImageLinks: options.preserveContentIds });
       const env = msg.envelope;
 
       const html =
@@ -1043,12 +1054,16 @@ export async function getThread(
           ? (parsed.headers.get('list-unsubscribe-post') as string)
           : null;
       const sender = addrOne(env?.from?.[0]) ?? addrOneParsed(parsed.from) ?? EMPTY_ADDR;
+      // Read Reply-To from the parsed RFC 5322 header rather than IMAP ENVELOPE:
+      // RFC 3501 §7.4.2 requires servers to populate ENVELOPE reply-to with From
+      // when no Reply-To header is present.
+      const replyTo = formatReplyTo(parsed.replyTo);
       const dateIso = toIso(env?.date ?? parsed.date ?? undefined);
 
       const message: ThreadMessage = {
         id,
         threadId: id,
-        messageId: id,
+        messageId: parsed.messageId ?? env?.messageId ?? '',
         subject: env?.subject ?? parsed.subject ?? '(no subject)',
         snippet: (parsed.text ?? '').slice(0, 240),
         from: sender,
@@ -1056,6 +1071,7 @@ export async function getThread(
         to: addrMany(env?.to) ?? addrManyParsed(parsed.to),
         cc: addrManyParsed(parsed.cc),
         bcc: addrManyParsed(parsed.bcc),
+        ...(replyTo ? { replyTo } : {}),
         date: dateIso,
         receivedOn: dateIso,
         unread: isUnread,
@@ -1087,6 +1103,7 @@ export async function getThread(
             mimeType: ct,
             size: a.size ?? 0,
             inline: a.contentDisposition === 'inline',
+            ...(a.cid && a.contentType.startsWith('image/') && { contentId: a.cid }),
             body: encodeAttachmentBody(a.content, options.includeAttachmentBytes),
             attachmentId: attId,
             headers: [],
@@ -1107,6 +1124,7 @@ export async function getThread(
         to: message.to,
         cc: message.cc,
         bcc: message.bcc,
+        ...(message.replyTo ? { replyTo: message.replyTo } : {}),
       };
     } finally {
       lock.release();
@@ -1114,10 +1132,16 @@ export async function getThread(
   });
 }
 
+interface MailparserAddressEntry {
+  name?: string;
+  address?: string;
+  group?: ReadonlyArray<{ name?: string; address?: string }>;
+}
+
 interface MailparserAddress {
   name?: string;
   address?: string;
-  value?: ReadonlyArray<{ name?: string; address?: string }>;
+  value?: ReadonlyArray<MailparserAddressEntry>;
 }
 
 function addrOneParsed(a: MailparserAddress | MailparserAddress[] | undefined): Address | null {
@@ -1134,10 +1158,33 @@ function addrManyParsed(
   if (!a) return [];
   const arr = Array.isArray(a) ? a : [a];
   return arr.flatMap((x) => {
-    if (x.value && x.value.length > 0) return addrMany(x.value);
+    if (x.value && x.value.length > 0) {
+      return x.value.flatMap((entry) =>
+        entry.group && entry.group.length > 0 ? addrMany(entry.group) : addrMany([entry]),
+      );
+    }
     const one = addrOne({ name: x.name, address: x.address });
     return one ? [one] : [];
   });
+}
+
+function formatReplyTo(
+  a: MailparserAddress | MailparserAddress[] | undefined,
+): string | undefined {
+  const seen = new Set<string>();
+  const emails: string[] = [];
+  for (const addr of addrManyParsed(a)) {
+    const trimmed = addr.email.trim();
+    // Validate each mailbox before joining. One invalid entry would otherwise
+    // make the composer's list parser discard every valid Reply-To recipient.
+    const mailbox = addresses.parseOneAddress({ input: trimmed, rejectTLD: true, rfc6532: true });
+    if (mailbox?.type !== 'mailbox' || mailbox.address !== trimmed) continue;
+    const key = trimmed.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    emails.push(trimmed);
+  }
+  return emails.length > 0 ? emails.join(', ') : undefined;
 }
 
 export interface FlagInput {
@@ -1282,9 +1329,8 @@ export async function deleteThreads(auth: ImapAuth, input: FlagInput): Promise<v
 
 // Snooze: stamp the $Snoozed custom keyword on INBOX messages so they
 // disappear from inbox (we exclude that keyword in listThreads/inbox)
-// and surface under /mail/snoozed. The `until` timestamp is accepted by
-// the API for forward-compat but not persisted yet - there's no
-// wake-up worker, so messages stay snoozed until manually unsnoozed.
+// and surface under /mail/snoozed. The mail outbox persists the wake-up
+// time and invokes the same unsnooze operation when it is due.
 export async function snoozeThreads(
   auth: ImapAuth,
   input: { ids: string[]; until?: string },
@@ -1296,10 +1342,40 @@ export async function unsnoozeThreads(
   auth: ImapAuth,
   input: { ids: string[] },
 ): Promise<void> {
-  // After unsnooze we don't know which mailbox the message currently
-  // lives in - but snoozed messages live in INBOX with $Snoozed set, so
-  // INBOX is where the keyword needs to be removed.
-  return modifyFlag(auth, input.ids, 'inbox', SNOOZE_KEYWORD, false);
+  if (!input.ids.length) return;
+  return withImap(auth, async (client) => {
+    // Messages can be moved or deleted while asleep. List actual mailboxes so
+    // absence is a safe no-op, while connection/SELECT failures still retry.
+    const mailboxes = (await client.list())
+      .filter((mailbox) => !mailbox.flags.has('\\Noselect') && !mailbox.flags.has('\\NonExistent'))
+      .map((mailbox) => mailbox.path);
+    const remaining = new Set(input.ids);
+    for (const mailbox of new Set(['INBOX', ...mailboxes])) {
+      if (!remaining.size) break;
+      const ids = [...remaining].filter((id) => mailbox === 'INBOX' || !/^uid:\d+$/.test(id));
+      if (!ids.length) continue;
+      const lock = await client.getMailboxLock(mailbox);
+      try {
+        for (const id of ids) {
+          // Legacy UID handles belong to INBOX; another mailbox's equal UID
+          // identifies an unrelated message and must never be modified.
+          const uid = /^uid:(\d+)$/.exec(id)?.[1];
+          const found = uid
+            ? (await client.fetchOne(uid, { uid: true }, { uid: true }))
+              ? [Number(uid)]
+              : null
+            : await resolveMessageUids(client, id);
+          if (!found?.length) continue;
+          if (!(await client.messageFlagsRemove(found, [SNOOZE_KEYWORD], { uid: true }))) {
+            throw new Error(`IMAP refused snooze removal: ${id}`);
+          }
+          remaining.delete(id);
+        }
+      } finally {
+        lock.release();
+      }
+    }
+  });
 }
 
 export async function modifyLabels(
@@ -1353,6 +1429,7 @@ export async function modifyLabels(
 }
 
 export interface SendMailInput {
+  messageId?: string;
   to: string[];
   cc?: string[];
   bcc?: string[];
@@ -1361,7 +1438,7 @@ export interface SendMailInput {
   html?: string;
   inReplyTo?: string;
   references?: string[];
-  attachments?: Array<{ name: string; type: string; base64: string }>;
+  attachments?: UploadedAttachment[];
 }
 
 export async function send(
@@ -1369,8 +1446,9 @@ export async function send(
   imap: ImapAuth,
   from: string,
   input: SendMailInput,
-): Promise<{ messageId: string }> {
+): Promise<{ messageId: string; sentCopySaved?: boolean }> {
   const send: SendInput = {
+    messageId: input.messageId,
     from,
     to: input.to,
     cc: input.cc,
@@ -1380,41 +1458,15 @@ export async function send(
     html: input.html,
     inReplyTo: input.inReplyTo,
     references: input.references,
-    attachments: input.attachments?.map((a) => ({
-      filename: a.name,
-      content: Buffer.from(a.base64, 'base64'),
-      contentType: a.type,
-    })),
+    attachments: decodeAttachments(input.attachments),
   };
-  const result = await sendMail(smtp, send);
+  const result = await deliverMailboxMessage(smtp, imap, send);
 
-  // Append a copy to Sent so the user sees the message in the UI.
-  // Postfix's sender_bcc would also do this, but appending lets us
-  // reflect the message immediately without waiting for delivery.
-  await withImap(imap, async (client) => {
-    const rfc822 = buildRfc822(from, send, result.messageId);
-    await client.append('Sent', rfc822, ['\\Seen']);
-  }).catch(() => {
-    // Best-effort: an APPEND failure shouldn't fail the send.
-  });
+  // Submission has succeeded. An IMAP failure must never trigger another send.
+  const sentCopySaved = await withImap(imap, async (client) => {
+    const rfc822 = await composeRfc822({ ...send, messageId: result.messageId });
+    return Boolean(await client.append('Sent', rfc822, ['\\Seen']));
+  }).catch(() => false);
 
-  return result;
-}
-
-function buildRfc822(from: string, m: SendInput, messageId: string): Buffer {
-  const headers = [
-    `From: ${from}`,
-    `To: ${m.to.join(', ')}`,
-    m.cc?.length ? `Cc: ${m.cc.join(', ')}` : null,
-    `Subject: ${m.subject}`,
-    `Date: ${new Date().toUTCString()}`,
-    `Message-Id: ${messageId}`,
-    m.inReplyTo ? `In-Reply-To: ${m.inReplyTo}` : null,
-    m.references?.length ? `References: ${m.references.join(' ')}` : null,
-    'MIME-Version: 1.0',
-    m.html ? 'Content-Type: text/html; charset=UTF-8' : 'Content-Type: text/plain; charset=UTF-8',
-  ]
-    .filter(Boolean)
-    .join('\r\n');
-  return Buffer.from(`${headers}\r\n\r\n${m.html ?? m.text ?? ''}`);
+  return { ...result, sentCopySaved };
 }

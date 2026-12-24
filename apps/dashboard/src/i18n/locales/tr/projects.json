@@ -23,14 +23,14 @@
   },
   "serverCta": {
     "title": "Kendi sunucunuza dağıtın",
-    "description": "Openship Bulut'un yanında kendi altyapınızda da projeler çalıştırmak için SSH üzerinden bir sunucu bağlayın.",
+    "description": "OpenShip Bulut'un yanında kendi altyapınızda da projeler çalıştırmak için SSH üzerinden bir sunucu bağlayın.",
     "button": "Bir sunucu bağla"
   },
   "filters": {
     "title": "Hedefe göre filtrele",
     "subtitle": "Projelerin dağıtıldığı yer",
     "allProjects": "Tüm projeler",
-    "cloud": "Openship Bulut",
+    "cloud": "OpenShip Bulut",
     "local": "Yerel"
   },
   "card": {
@@ -45,6 +45,8 @@
     "updateAvailable": "Güncelle"
   },
   "hosting": {
+    "aws": "AWS yönetiminde",
+    "cluster": "Sunucu kümesi",
     "cloud": "Bulut",
     "server": "Sunucu",
     "local": "Yerel"
@@ -111,8 +113,8 @@
     "cleanupPending": "Silme işlemi başladı. Temizleme tamamlanana kadar proje kullanılamaz.",
     "alreadyDeleted": "Proje zaten silinmiş",
     "forceModalTitle": "Kaynaktan kaldırılamadı",
-    "forceModalBody": "Çalışma zamanına ulaşılamadı (veya hata vermeye devam etti), bu nedenle bu proje kaldırılamadı. Yine de Openship'ten silebilirsiniz — kayıt şimdi kaldırılır ve sunucu erişilebilir olduğunda kalan kaynaklar otomatik olarak temizlenir.",
-    "forceModalConfirm": "Openship kayıtlarından sil",
+    "forceModalBody": "Çalışma zamanına ulaşılamadı (veya hata vermeye devam etti), bu nedenle bu proje kaldırılamadı. Yine de OpenShip'ten silebilirsiniz — kayıt şimdi kaldırılır ve sunucu erişilebilir olduğunda kalan kaynaklar otomatik olarak temizlenir.",
+    "forceModalConfirm": "OpenShip kayıtlarından sil",
     "forceModalCancel": "İptal",
     "unlinked": "{projects} bağlantısı kaldırıldı — uygulamak için yeniden dağıtın.",
     "unlinkedTitle": "Bağlı projeler güncellendi"
@@ -202,13 +204,15 @@
     "subtextNoSource": "İlk dağıtımını yapılandırmak için bir kaynak bağla."
   },
   "overview": {
-    "platformCloud": "Openship Bulut",
+    "platformCloud": "OpenShip Bulut",
     "platformServer": "Self-hosted (Sunucu)",
     "platformLocal": "Self-hosted (Yerel)",
     "modeStatic": "Statik Site",
     "modeStandalone": "Bağımsız",
     "modeServer": "Sunucu",
     "modeWorker": "Worker",
+    "modeComposeOne": "Compose yığını · {count} hizmet",
+    "modeComposeOther": "Compose yığını · {count} hizmet",
     "infrastructure": "Altyapı",
     "platform": "Platform",
     "mode": "Mod",
@@ -232,12 +236,13 @@
   },
   "stats": {
     "serverRequests": "Sunucu İstekleri",
-    "uniqueIPs": "Benzersiz IP adresleri",
+    "providerRequests": "{provider} istekleri",
+    "pageRequests": "Sayfa istekleri",
     "avgResponse": "Ort. Yanıt Süresi",
     "bandwidthOut": "Giden Bant Genişliği",
     "bandwidth": "Bant Genişliği",
     "requestsSubtext": "Toplam {total}, ort. {avg}/saat",
-    "uniqueIPsSubtext": "Toplamın %{pct}'si",
+    "pageRequestsSubtext": "Toplamın %{pct}'si",
     "responseTime": "Yanıt süresi",
     "bandwidthInSubtext": "Gelen: {value}",
     "loading": "Yükleniyor...",
@@ -254,6 +259,7 @@
   },
   "monitoring": {
     "noDataTitle": "Henüz izleme verisi yok",
+    "trafficUnsupported": "Bu dağıtım için trafik ölçümleri kullanılamıyor.",
     "noDataDescription": "Analiz verileri, dağıtılan uygulama trafik almaya başladıktan sonra burada görünecektir.",
     "resourcesTitle": "Kaynak kullanımı",
     "resourcesSubtitle": "Canlı, birkaç saniyede bir yenilenir",
@@ -270,6 +276,7 @@
     "reconnect": "Yeniden bağlan",
     "live": "Canlı",
     "offline": "Bağlantı kesildi",
+    "visits": "Ziyaretler",
     "visitorsTitle": "Ülkeye göre ziyaretçiler",
     "visitorsSubtitle": "{countries} ülkeden {total} istek",
     "visitors": "Ziyaretçiler",
@@ -352,7 +359,7 @@
     "failedCreateService": "Servis oluşturulamadı",
     "requestFailed": "İstek başarısız oldu",
     "application": "Uygulama",
-    "applicationHint": "Bu projenin dağıtımları üzerinden yönetilir.",
+    "applicationHint": "Bu uygulamanın ortamını ve dağıtımlarını yönetin.",
     "companionsTitle": "Başka bir uygulama veya servis ekle"
   },
   "serviceStatus": {
@@ -413,15 +420,24 @@
     "fixStep2": "Servis portu için bir rota veya özel alan adı ekleyin.",
     "fixStep3": "Alan adını doğrulayın ve dağıtın.",
     "composeReview": {
-      "title": "Compose değişti",
+      "title": "Compose değişikliklerini incele",
       "addedTitle": "Yeni hizmetlerin yapılandırılması gerekiyor",
-      "description": "Compose dosyası son yapılandırmadan bu yana değişti. Yeniden dağıtmadan önce güncel hizmetleri ve ayarları gözden geçirin.",
+      "description": "Compose dosyanızdaki değişiklikleri inceleyin. Şimdi uygulayıp dağıtın veya önce hizmetleri yapılandırın.",
       "configure": "Yapılandır",
       "cancel": "İptal",
       "added": "Eklenen",
       "changed": "Değişen",
       "removed": "Kaldırılan",
-      "reviewHint": "Bu Compose değişikliklerini gözden geçirin, ardından uygulamak için dağıtın. Kaldırılan hizmetler dağıtım sırasında durdurulur; kalıcı verileri korunur."
+      "reviewHint": "Bu Compose değişikliklerini gözden geçirin, ardından uygulamak için dağıtın. Kaldırılan hizmetler dağıtım sırasında durdurulur; kalıcı verileri korunur.",
+      "apply": "Uygula ve dağıt",
+      "applying": "Dağıtım başlatılıyor…",
+      "before": "Önceki",
+      "after": "Yeni",
+      "secretsHidden": "Ortam değişkenlerinin değerleri gizlidir",
+      "preservationHint": "Kaydedilen özel ayarlar korunur. Kaldırılan hizmetler dağıtım sırasında durdurulur; birimleri korunur.",
+      "changedAgain": "Compose dosyası yeniden değişti. Dağıtımdan önce güncellenen farkları inceleyin.",
+      "applyFailed": "Dağıtım başlatılamadı. Hatayı inceleyin veya hizmetleri yapılandırın.",
+      "settingsChanged": "Hizmet ayarları değişti."
     }
   },
   "incomingWebhooks": {
@@ -501,7 +517,7 @@
     "modePublic": "Genel",
     "modePublicDesc": "Yayınlanan host:port kullanın. Her yerde çalışır; veritabanı portunun açık olması gerekir.",
     "envKeyLabel": "Ortam değişkeni",
-    "redeployHint": "Hedef zaten dağıtılmışsa Openship onu hemen yeniden dağıtmayı dener. Önce diğer ortam değişikliklerini kaydedin.",
+    "redeployHint": "Hedef zaten dağıtılmışsa OpenShip onu hemen yeniden dağıtmayı dener. Önce diğer ortam değişikliklerini kaydedin.",
     "cancel": "İptal",
     "connect": "Bağla",
     "connected": "Bağlantı kaydedildi. Hedefin dağıtım durumunu kontrol edin.",
@@ -556,7 +572,7 @@
     "watchOffTitle": "Konteyner sağlık izlemesi kapalı",
     "watchOffBody": "Hiçbir olay kaydedilmiyor ve uyarı gönderilmiyor; bu yüzden buradaki boş liste her şeyin yolunda olduğu anlamına gelmez.",
     "watchOffCta": "Görevler bölümünden aç",
-    "serverDownTitle": "Openship bu projenin sunucusuna erişemiyor",
+    "serverDownTitle": "OpenShip bu projenin sunucusuna erişemiyor",
     "serverDownBody": "Bu makinede {duration} boyunca hiçbir şey gözlemlenemedi, bu nedenle aşağıdaki olaylar güncel olmayabilir.",
     "loadFailed": "Olaylar yüklenemedi.",
     "ongoing": "{duration} sürüyor",

@@ -5,13 +5,9 @@ description: Run an app that's really several pieces at once — web, worker, da
 
 import { Step, Steps } from 'fumadocs-ui/components/steps';
 
-Some apps aren't one thing — they're a team. A website out front, a background **worker** doing slow jobs,
-and a **database** holding the data. Think of a restaurant: the dining room, the kitchen, and the pantry are
-three separate stations, but together they're one restaurant. Openship calls a set of services that run
-together a **stack**, and it can run the whole stack for you.
-
-Each service in the stack is its own little box (a **container**) with its own image, ports, storage, and
-settings — but you manage them all from one place: the project's **Services** tab.
+Manage an application, worker, database, and other workloads as services in one project. Import a Compose
+file or add services from images and the app catalog. Use **Services** for per-service environment,
+ports, storage, and runtime actions; a single application uses the same controls.
 
 <Callout title="What you need first">
 - A project in Openship. A stack is just a project that has more than one service.
@@ -80,8 +76,16 @@ Two consequences worth knowing:
 
 - A service whose `build:` directory has no Dockerfile fails with a clear error. It does not fall back
   to a Dockerfile elsewhere in the repo — that would build a different image under this service's name.
-- Compose `build.args` and `build.target` are not modelled. Build arguments come from the service's
-  environment variables instead (each is passed as a `--build-arg`).
+- Set `build.target` to select a named Dockerfile stage. For example, an API and a migration job can
+  share a build context and Dockerfile while each builds its own stage. Omit the target to build
+  the final stage. A target such as `${APP_STAGE:-production}` uses the Compose environment for
+  that deployment. An unresolved target stops the affected service before it builds.
+  Use `build.args` for per-service build arguments.
+
+For a named target, BuildKit skips unrelated stages. On a Docker socket or TCP connection with
+CPU or memory limits, OpenShip uses the classic builder when the Dockerfile permits it. That
+builder can execute earlier stages. If the Dockerfile also requires BuildKit, use an SSH server
+or OpenShip Cloud to enforce the limits on the build worker.
 
 #### BuildKit
 
@@ -296,13 +300,17 @@ comparing each field against the previously imported version:
 | removed from the repo | no | removes it only if it has no saved environment |
 | removed from the repo | yes | keeps it until you explicitly delete it |
 
-Routine Compose changes do not require **Accept upstream** or **Keep mine** before redeploying.
+When the Compose file changes, a deploy is blocked until the new source is reviewed
+(`COMPOSE_REVIEW_REQUIRED`, HTTP 409). Review the changed services in **Configure** and redeploy
+from the dashboard. Automated callers can accept the current source for one deploy instead:
+pass `--accept-compose-changes` to `openship deploy`, or set `acceptComposeChanges: true` in an
+incoming webhook's `actionConfig`. Acceptance applies only to the source scanned for that deploy;
+it never accepts a different revision.
 Saved project and service environment values remain in place. A key omitted from the repo is retained
 as a local override, and an unresolved expression cannot replace the only saved value for that key.
 Remove a saved variable explicitly from the environment editor when you no longer need it.
 
-If an older version left a pending review, the next deploy reconciles it automatically. The legacy
-resolution actions remain available: **Accept upstream** applies source configuration while preserving
+If an older version left a pending review, resolve it from its banner: **Accept upstream** applies source configuration while preserving
 saved environment values; **Keep mine** retains the current configuration.
 
 <Tabs items={['Dashboard', 'CLI']}>

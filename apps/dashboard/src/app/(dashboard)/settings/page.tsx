@@ -11,10 +11,11 @@ import { Icon as UiIcon } from "@repo/ui/icons";
  * Tabs:
  *   - general        → appearance, build preferences, language, interface, preferences
  *   - security       → authenticator 2FA, recovery codes and passkeys
- *   - tokens         → clone credentials, API access tokens
+ *   - git            → repository provider connections and clone credentials
+ *   - tokens         → API access tokens
  *   - mcp             → MCP connection (endpoint + client config)
  *   - team           → organization members + invitations (moved from /members)
- *   - dns            → DNS provider credentials for automatic records, admin+ only
+ *   - connections    → registry, DNS and migration connections
  *   - audit          → audit log feed (moved from /audit), admin+ only
  *   - cloud          → cloud connection (self-hosted only)
  *   - infrastructure → edge/mail container versions + scan, untracked edge
@@ -24,7 +25,8 @@ import { Icon as UiIcon } from "@repo/ui/icons";
 
 import { Suspense, useEffect } from "react";
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
+import { gitProviderDefinition, gitProviderSettingsHref } from "@repo/core";
 import { usePlatform } from "@/context/PlatformContext";
 import { useCloud } from "@/context/CloudContext";
 import { useToast } from "@/context/ToastContext";
@@ -32,13 +34,12 @@ import { useI18n } from "@/components/i18n-provider";
 
 import { BuildPreferences } from "./_components/BuildPreferences";
 import { AppearanceSetting } from "./_components/AppearanceSetting";
+import { ProfileSetting } from "./_components/ProfileSetting";
 import { AppearanceEditor } from "@/components/appearance/AppearanceEditor";
 import { RoutePreferences } from "./_components/RoutePreferences";
 import { DeployDefaults } from "./_components/DeployDefaults";
 import { CloudConnection } from "./_components/CloudConnection";
-import { GitHubConnection } from "./_components/GitHubConnection";
-import { GitHubSources } from "./_components/GitHubSources";
-import { CloneCredentials } from "./_components/CloneCredentials";
+import { GitProviderSettings } from "./_components/GitProviderSettings";
 import { PersonalAccessTokens } from "./_components/PersonalAccessTokens";
 import { McpConnection } from "./_components/McpConnection";
 import { InstanceInfo } from "./_components/InstanceInfo";
@@ -55,7 +56,7 @@ import { InfrastructureTab } from "./_components/InfrastructureTab";
 import { TeamTab } from "./_components/TeamTab";
 import { NotificationsTab } from "./_components/NotificationsTab";
 import { EmailSettings } from "./_components/EmailSettings";
-import { Credentials } from "./_components/Credentials";
+import { Connections } from "./_components/Connections";
 import { DataTransferTab } from "./_components/DataTransferTab";
 import { InstanceLocation } from "@/components/instance/InstanceLocation";
 import {
@@ -64,17 +65,12 @@ import {
   useSettingsTabs,
 } from "./_components/SettingsSidebar";
 import { PageContainer } from "@/components/ui/PageContainer";
+import SettingsSkeleton from "./loading";
 import { HelpMenu } from "@/components/HelpMenu";
 
 export default function SettingsPage() {
   return (
-    <Suspense
-      fallback={
-        <PageContainer>
-          <UiIcon name="spinner" className="size-6 animate-spin text-muted-foreground" />
-        </PageContainer>
-      }
-    >
+    <Suspense fallback={<SettingsSkeleton />}>
       <SettingsPageInner />
     </Suspense>
   );
@@ -86,6 +82,7 @@ function SettingsPageInner() {
   const { showToast } = useToast();
   const { t } = useI18n();
   const searchParams = useSearchParams();
+  const router = useRouter();
   const { activeTab } = useSettingsTabs();
   // Customization is a nested General view; retain the original preview URL too.
   const customizeAppearance = activeTab === "general" &&
@@ -102,6 +99,17 @@ function SettingsPageInner() {
    * mail-only box needs no stored git credential to deploy or update it.
    */
   const mailOnly = productView === "mail";
+
+  useEffect(() => {
+    if (activeTab !== "connections" || mailOnly) return;
+    const forwardGitBookmark = () => {
+      const provider = gitProviderDefinition(window.location.hash.slice(1));
+      if (provider) router.replace(gitProviderSettingsHref(provider.id), { scroll: false });
+    };
+    forwardGitBookmark();
+    window.addEventListener("hashchange", forwardGitBookmark);
+    return () => window.removeEventListener("hashchange", forwardGitBookmark);
+  }, [activeTab, mailOnly, router]);
 
   // Build preferences: only self-hosted — SaaS manages builds.
   const showBuildPreferences = selfHosted && !mailOnly;
@@ -144,6 +152,7 @@ function SettingsPageInner() {
         <div className="space-y-6 min-w-0">
           {activeTab === "general" && !customizeAppearance && (
             <>
+              <ProfileSetting />
               <AppearanceSetting />
               {/* Deploy Defaults + Routing hidden for now — advanced/rarely-needed,
                   reduces general-settings noise. The edge defaults to loopback-port
@@ -176,8 +185,7 @@ function SettingsPageInner() {
             </>
           )}
 
-          {/* Tokens is INBOUND only — somebody authenticating TO Openship. The clone PAT
-              moved to Credentials, which is everything pointing the other way. */}
+          {/* API tokens authenticate callers to Openship. */}
           {activeTab === "tokens" && <PersonalAccessTokens />}
 
           {activeTab === "mcp" && <McpConnection />}
@@ -195,19 +203,9 @@ function SettingsPageInner() {
 
           {activeTab === "email" && selfHosted && <EmailSettings />}
 
-          {/* Git sources — the App installation (per-org, mints tokens on demand) and the
-              clone PAT (per-USER). Neither fits an org-scoped credential row, which is why
-              they keep their own storage; they get their own TAB because they are one
-              subject with several shapes, and further providers land beside them. */}
-          {activeTab === "git" && !mailOnly && (
-            <>
-              {selfHosted && <GitHubSources />}
-              <GitHubConnection />
-              <CloneCredentials />
-            </>
-          )}
+          {activeTab === "git" && !mailOnly && <GitProviderSettings />}
 
-          {activeTab === "credentials" && <Credentials />}
+          {activeTab === "connections" && <Connections />}
 
           {activeTab === "cloud" && selfHosted && <CloudConnection />}
 

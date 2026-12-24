@@ -1,11 +1,11 @@
 import { savedOffer as subscriptionOffer, savedMetadata as subscriptionMetadata, savedLimits as planLimits } from "../../../test/helpers/saved-cloud-offer";
-import { describe, it, expect, beforeEach, vi } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 
 const h = vi.hoisted(() => ({
   org: {} as Record<string, unknown>,
   entitlement: vi.fn(), subscription: vi.fn(), balance: vi.fn(), defaults: vi.fn(), mirror: vi.fn(), limits: vi.fn(),
   setQuota: vi.fn(), resetQuota: vi.fn(), setDefaultQuota: vi.fn(),
-  grant: vi.fn(),
+  grant: vi.fn(), binding: vi.fn(),
 }));
 vi.mock("@repo/platform/engine/config/env", () => ({ env: { CLOUD_MODE: true } }));
 vi.mock("@repo/db", () => ({
@@ -16,7 +16,7 @@ vi.mock("@repo/db", () => ({
     listByOrganization: async () => [{ ...h.org, id: "workspace_1", organizationId: "org_1", namespace: h.org.oblienNamespace }],
     findByIdInOrganization: async (id: string, org: string) => id === "workspace_1" && org === "org_1" ? { ...h.org, id, organizationId: org, namespace: h.org.oblienNamespace } : undefined,
     setBillingEntitlement: h.mirror,
-  }, billingPlanGrant: { current: h.grant } },
+  }, billingPlanGrant: { current: h.grant }, cloudDockerWorkspace: { find: h.binding } },
   withAdvisoryLock: async (_key: string, work: () => Promise<unknown>) => work(),
 }));
 vi.mock("@repo/platform/engine/lib/oblien-client", () => ({
@@ -29,15 +29,16 @@ vi.mock("@repo/platform/engine/lib/cloud-resource-limits", async (original) => (
 }));
 import {
   syncOblienEntitlement, reconcileOblienEntitlement, entitlementQuota,
-  assertCloudCanSpend, assertNamespaceHasQuota, ensureOblienDefaultQuota, resetAndRegrant, getQuotaState,
+  assertCloudCanDeploy, assertCloudCanSpend, assertNamespaceHasQuota, ensureOblienDefaultQuota, resetAndRegrant, getQuotaState,
 } from "@repo/platform/engine/modules/billing/billing-oblien-quota";
 import { PRICING } from "@repo/core";
+import { oblienEntitlementSchema } from "@repo/platform/engine/lib/oblien-billing-api";
 import {
   cloudPlan,
   complimentaryCloudPlan,
 } from "@repo/platform/engine/modules/billing/billing-catalog";
 import { planGrantPeriod } from "@repo/platform/engine/modules/billing/billing-plan-grants";
-import { monthlyCloudBilling } from "../../../test/helpers/monthly-cloud-offer";
+import { monthlyCloudBilling, unpaidMonthlyCloudBilling } from "../../../test/helpers/monthly-cloud-offer";
 
 const entitlement = () => ({
   success: true as const, namespace: "os-customer", tierId: "pro", status: "active" as const,
@@ -57,6 +58,95 @@ beforeEach(() => {
   h.defaults.mockResolvedValue({ autoApply: true, quotaLimit: 0, overdraft: 0, suspendThreshold: 0, onOverdraftAction: "stop_workspaces" });
 });
 describe("Oblien-managed entitlements", () => {
+  describe("renewal grace on existing managed VMs", () => {
+    const ready = { state: "ready", workspaceId: "vm_1", namespace: "os-customer" };
+
+    function useGrace() {
+      const state = unpaidMonthlyCloudBilling();
+      const capacity = state.entitlement.capacity!;
+      state.subscription.status = "active";
+      capacity.renewalGrace = {
+        version: 1, namespace: capacity.namespace, contractId: capacity.id, fundedPeriodId: "period_1",
+        state: "grace", eligible: true, startsAt: capacity.periodEnd, deadline: "2026-11-01T02:00:00Z",
+        capabilities: { redeployExistingVm: true },
+      };
+      h.entitlement.mockResolvedValue(state.entitlement);
+      h.subscription.mockResolvedValue({ namespace: capacity.namespace, subscription: state.subscription });
+      h.balance.mockResolvedValue({ ...state.balance, blocking: false });
+      h.binding.mockResolvedValue(ready);
+      return { state, grace: capacity.renewalGrace };
+    }
+
+    beforeEach(() => vi.useFakeTimers({ toFake: ["Date"] }).setSystemTime(new Date("2026-11-01T01:00:00Z")));
+    afterEach(() => vi.useRealTimers());
+
+    it("admits a deployment on the owned VM within the provider's configured window", async () => {
+      useGrace();
+      await expect(assertCloudCanDeploy("org_1", "workspace_1", "vm_1")).resolves.toBeUndefined();
+      expect(h.binding).toHaveBeenCalledWith({ ownerWorkspaceId: "workspace_1" }, "org_1");
+      expect(h.limits).not.toHaveBeenCalled();
+      await expect(assertCloudCanSpend("org_1", "workspace_1")).rejects.toMatchObject({ code: "CLOUD_BILLING_BLOCKED" });
+    });
+
+    it("uses the sole workspace binding when preflight has no explicit selector", async () => {
+      useGrace();
+      await expect(assertCloudCanDeploy("org_1", null, "vm_1")).resolves.toBeUndefined();
+      expect(h.binding).toHaveBeenCalledWith({ ownerWorkspaceId: "workspace_1" }, "org_1");
+    });
+
+    it.each([
+      { status: "canceled" }, { status: "paused" }, { cancelAtPeriodEnd: true },
+      { canceledAt: "2026-11-01T00:10:00Z" },
+    ])("rejects a stale grace response after a subscription change (%j)", async change => {
+      const { state } = useGrace();
+      Object.assign(state.subscription, change);
+      await expect(assertCloudCanDeploy("org_1", "workspace_1")).rejects.toMatchObject({ code: "CLOUD_BILLING_BLOCKED" });
+      expect(h.binding).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      undefined, { ...ready, state: "provisioning" }, { ...ready, workspaceId: null },
+      { ...ready, workspaceId: "another-vm" }, { ...ready, namespace: "another-namespace" },
+    ])("requires a ready binding to the selected VM (%j)", async (binding) => {
+      useGrace();
+      h.binding.mockResolvedValue(binding);
+      await expect(assertCloudCanDeploy("org_1", "workspace_1", "vm_1")).rejects.toMatchObject({ code: "CLOUD_BILLING_BLOCKED" });
+    });
+
+    it.each([false, true])("ignores an unsupported grace proof while preserving paid coverage (%s)", async paid => {
+      const { state } = useGrace();
+      const { subscription, entitlement, balance } = paid ? monthlyCloudBilling() : state;
+      h.entitlement.mockResolvedValue(oblienEntitlementSchema.parse({
+        ...entitlement, capacity: { ...entitlement.capacity, renewalGrace: { version: 2 } },
+      }));
+      h.subscription.mockResolvedValue({ namespace: entitlement.namespace, subscription });
+      h.balance.mockResolvedValue({ ...balance, blocking: false });
+      const result = assertCloudCanDeploy("org_1", "workspace_1", "vm_1");
+      if (paid) await expect(result).resolves.toBeUndefined();
+      else await expect(result).rejects.toMatchObject({ code: "CLOUD_BILLING_BLOCKED" });
+      expect(h.binding).not.toHaveBeenCalled();
+    });
+
+    it("enforces the configured deadline even if the provider response is stale", async () => {
+      useGrace();
+      vi.setSystemTime(new Date("2026-11-01T02:00:00Z"));
+      await expect(assertCloudCanDeploy("org_1", "workspace_1")).rejects.toMatchObject({ code: "CLOUD_BILLING_BLOCKED" });
+    });
+
+    it("fails closed for another contract, a denied capability or a blocking balance", async () => {
+      const { state, grace } = useGrace();
+      grace.contractId = "another-contract";
+      await expect(assertCloudCanDeploy("org_1", "workspace_1")).rejects.toMatchObject({ code: "CLOUD_BILLING_BLOCKED" });
+      grace.contractId = state.entitlement.capacity!.id;
+      grace.capabilities.redeployExistingVm = false;
+      await expect(assertCloudCanDeploy("org_1", "workspace_1")).rejects.toMatchObject({ code: "CLOUD_BILLING_BLOCKED" });
+      grace.capabilities.redeployExistingVm = true;
+      h.balance.mockResolvedValue(state.balance);
+      await expect(assertCloudCanDeploy("org_1", "workspace_1")).rejects.toMatchObject({ code: "CLOUD_BILLING_BLOCKED" });
+      expect(h.binding).not.toHaveBeenCalled();
+    });
+  });
+
   function useMonthly() {
     const state = monthlyCloudBilling();
     h.subscription.mockResolvedValue({ namespace: state.entitlement.namespace, subscription: state.subscription });
@@ -115,6 +205,39 @@ describe("Oblien-managed entitlements", () => {
     const state = useMonthly();
     h.balance.mockResolvedValue({ ...state.balance, billingMode: "payg" });
     await expect(assertCloudCanSpend("org_1")).rejects.toMatchObject({ code: "CLOUD_BILLING_BLOCKED" });
+  });
+  it.each(["active", "past_due"] as const)("allows billing recovery during a %s unpaid renewal without granting compute or credits", async status => {
+    const state = unpaidMonthlyCloudBilling();
+    state.subscription.status = status;
+    h.entitlement.mockResolvedValue(state.entitlement);
+    h.subscription.mockResolvedValue({ namespace: state.entitlement.namespace, subscription: state.subscription });
+    h.balance.mockResolvedValue(state.balance);
+    const result = await syncOblienEntitlement("org_1", { syncResourceLimits: false });
+    expect(result).toMatchObject({ tier: "pro", subscription: { status }, entitlement: { status: "canceled", computeCovered: false } });
+    await expect(assertNamespaceHasQuota("org_1")).resolves.toBeUndefined();
+    await expect(assertCloudCanSpend("org_1")).rejects.toMatchObject({ statusCode: 402, code: "CLOUD_BILLING_BLOCKED" });
+    expect(h.mirror).toHaveBeenCalledWith("workspace_1", "org_1", "os-customer", {
+      planTierId: "pro", subscriptionStatus: "canceled",
+      currentPeriodStart: new Date(state.entitlement.periodStart!),
+      currentPeriodEnd: new Date(state.entitlement.periodEnd!),
+    });
+    // A newer balance response alone must not turn old, uncovered capacity into
+    // paid compute. Both authoritative reads must confirm the funded month.
+    h.balance.mockResolvedValue({ ...state.balance, blocking: false, computeCovered: true });
+    await expect(assertCloudCanSpend("org_1")).rejects.toMatchObject({ statusCode: 402, code: "CLOUD_BILLING_BLOCKED" });
+    expect(h.limits).not.toHaveBeenCalled();
+    expect(h.setQuota).not.toHaveBeenCalled();
+    expect(h.resetQuota).not.toHaveBeenCalled();
+    // Paying the existing renewal restores the provider's funded month; the
+    // normal strict validation and compute gate must accept that transition.
+    state.subscription.status = "active";
+    state.entitlement.status = "active";
+    state.entitlement.periodStart = state.entitlement.capacity!.periodStart = state.subscription.periodStart!;
+    state.entitlement.periodEnd = state.entitlement.capacity!.periodEnd = state.subscription.periodEnd!;
+    state.entitlement.capacity!.status = "active";
+    state.entitlement.computeCovered = state.entitlement.capacity!.computeCovered = true;
+    h.balance.mockResolvedValue({ ...state.balance, blocking: false, computeCovered: true, paidThrough: state.subscription.periodEnd });
+    await expect(assertCloudCanSpend("org_1")).resolves.toBeUndefined();
   });
   it("keeps complimentary Pro through provider reconciliation while enforcing the real credit balance", async () => {
     const createdAt = new Date(Date.now() - 86_400_000);

@@ -1,5 +1,6 @@
 import type { BuildConfig, ResourceConfig } from "@repo/adapters";
 import type { Deployment, Project } from "@repo/db";
+import type { DeployableService } from "../../lib/deployable-service";
 import { env } from "../../config/env";
 import { compileProjectRoutingFields } from "../../lib/project-routing-fields";
 import type { BuildStrategy } from "@repo/core";
@@ -16,10 +17,14 @@ export interface BuildConfigSnapshotLike {
   runtimeImage: string;
   packageManager: string;
   installCommand: string;
+  runtimeInstallCommand?: string;
+  composeServices?: DeployableService[];
   buildCommand: string;
   outputDirectory: string;
   productionPaths: string[];
   rootDirectory: string;
+  /** The declared compose file or folder, repository-relative; see composeBuildDirectory. */
+  composePath?: string;
   port: number;
   startCommand: string;
   hasServer: boolean;
@@ -99,6 +104,7 @@ export function createBuildConfig(opts: BuildConfigFactoryOptions): BuildConfig 
     runtimeImage: snapshot.runtimeImage,
     packageManager: snapshot.packageManager,
     installCommand: snapshot.hasBuild ? snapshot.installCommand : "",
+    runtimeInstallCommand: snapshot.runtimeInstallCommand,
     workspacePrepareCommand: project.workspacePrepareCommand?.trim() || undefined,
     buildCommand: snapshot.hasBuild ? snapshot.buildCommand : "",
     outputDirectory: snapshot.outputDirectory,
@@ -128,6 +134,7 @@ export function createDockerfileBuildConfig(opts: BuildConfigFactoryOptions): Bu
       stack: "docker",
       buildStrategy: "server",
       installCommand: "",
+      runtimeInstallCommand: undefined,
       buildCommand: "",
       outputDirectory: "",
       startCommand: "",

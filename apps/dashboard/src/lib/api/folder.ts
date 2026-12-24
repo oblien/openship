@@ -1,57 +1,55 @@
+import type { StaticUploadArchive, StaticUploadProject, StaticUploadStatus, StaticUploadTicket } from "@repo/core";
+import type { FolderSessionResult } from "@repo/contracts";
+import type { FolderFile } from "@/utils/tarGz";
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { api, getApiBaseUrl } from "./client";
 import { endpoints } from "./endpoints";
-import type { ScanProjectResponse } from "./projects";
+import type { PrepareProjectResponse } from "./deploy";
 
-/**
- * Folder-upload deploy API (SaaS + self-hosted).
- *
- * The client is deliberately DUMB about where the bytes go: the server hands
- * back an opaque `upload` descriptor (url + headers + method), and we just POST
- * the tar.gz there. It doesn't know whether that's an Oblien workspace, this
- * API, or a future object store — the destination is server-owned and can
- * change without touching this file.
- */
-
-/** Opaque upload target — mirror of the server's UploadTarget. */
-export interface UploadTarget {
-  /** Absolute URL, or an API-relative path resolved against the API base. */
-  url: string;
-  /** Pre-resolved absolute form, for clients with no API base of their own
-   *  (MCP/curl). The browser deliberately keeps using `url` + its own base:
-   *  same-origin is what makes the session cookie work. */
-  absoluteUrl: string;
-  method: "POST";
-  headers: Record<string, string>;
-  /** Target needs the caller's API credentials (the same-origin relay) — the
-   *  browser supplies them via `withCredentials`. */
-  requiresAuth: boolean;
-  withCredentials: boolean;
-}
-
-export interface FolderSession {
-  workspaceId?: string;
-  success: boolean;
+export type FolderScanResponse = Omit<PrepareProjectResponse, "repository"> & {
+  name: string;
   sessionId: string;
-  expiresAt: number;
-  upload: UploadTarget;
-}
-
-export type FolderScanResponse = ScanProjectResponse & { sessionId: string; workspaceId?: string; serverId?: string };
+  workspaceId?: string;
+  serverId?: string;
+};
 
 export const folderApi = {
-  /** Open an upload session; server returns an opaque upload target. */
-  createSession: (body: { serverId?: string; stack?: string; packageManager?: string; name?: string }) =>
-    api.post<FolderSession>(endpoints.projects.folderSession, body),
+  staticUpload: () => api.get<StaticUploadStatus>(endpoints.projects.folderStatic, { dedupe: false }),
+  async prepareStatic(files: FolderFile[]) {
+    const { zipFolder, uploadDigest } = await import("oblien/uploads");
+    const zip = await zipFolder(files.map(({ path, file }) => ({ path, data: file })));
+    return { zip, archive: { size: zip.size, sha256: await uploadDigest(zip) } };
+  },
+  openStatic: (input: {
+    name: string; serverId?: string; files: { path: string; size: number }[]; archive: StaticUploadArchive;
+  }, project?: StaticUploadProject | null) =>
+    api.post<StaticUploadTicket>(`${endpoints.projects.folderStatic}/session`, {
+      ...input, expected: project?.activeDeploymentId ?? project?.projectId ?? "new",
+    }),
+  async uploadStatic({ permit }: StaticUploadTicket, zip: Blob) {
+    const { uploadFile } = await import("oblien/uploads");
+    await uploadFile(permit, zip, { timeoutMs: 120_000 });
+  },
+  deployStatic: (sessionId: string) =>
+    api.post<StaticUploadProject>(`${endpoints.projects.folderStatic}/publish`, { sessionId }, { timeout: 120_000 }),
 
-  /** Authoritative framework detection on the uploaded source (fallback path;
-   *  the UI normally seeds from the user-picked stack instead). */
+  /** Open an upload session; server returns an opaque upload target. */
+  createSession: (body: { serverId?: string; name?: string }) =>
+    api.post<FolderSessionResult>(endpoints.projects.folderSession, body),
+
+  /** Detect the project settings from the staged source. */
   scan: (sessionId: string, options: { includeEnv?: boolean } = {}) =>
     api.post<FolderScanResponse>(endpoints.projects.folderScan(sessionId), options),
 
   /** Upload the gzipped tarball to the session's target. Destination-agnostic. */
-  async upload(session: FolderSession, gz: Blob): Promise<void> {
+  async upload(session: FolderSessionResult, gz: Blob): Promise<void> {
     const { url, method, headers, withCredentials } = session.upload;
+    // The API relay must use the same active organization as the session.
+    // Keep external upload targets separate from OpenShip's request headers.
+    if (withCredentials && url === endpoints.projects.folderUpload(session.sessionId)) {
+      await api.post(url, gz, { headers, timeout: 15 * 60_000 });
+      return;
+    }
     // Absolute URL → use as-is; relative path → resolve against the API base.
     const target = /^https?:\/\//i.test(url)
       ? url

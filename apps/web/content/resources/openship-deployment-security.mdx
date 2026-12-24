@@ -1,0 +1,35 @@
+---
+title: "How OpenShip protects a production deployment"
+description: "From the first SSH connection to the next security patch, follow the choices that keep a storefront public and its admin tools private."
+date: "2026-12-17"
+category: "Security"
+imageAlt: "OpenShip’s security shield surrounded by a laptop, access key, server and database"
+featured: true
+author: "OpenShip Team"
+---
+
+Your storefront needs to accept orders from anyone. The engineer investigating a failed checkout needs to read one project’s logs. Neither task requires public access to the database or a copy of your server’s private key.
+
+Here’s how to set up those boundaries in OpenShip, and how to check that they still hold after a release.
+
+## Keep the administration tools private
+
+For a single operator with an existing VPS, [OpenShip Desktop connects over SSH](/blog/openship-desktop-ssh-security). The dashboard and API run on your computer. The shop keeps serving customers on the VPS after you close the app. Desktop needs to be running to perform its own background checks.
+
+If you need scheduled checks while your laptop is off, use an always-on installation. If you want OpenShip to create servers for you, [review the cloud permissions](/blog/cloud-deployment-permissions) before connecting the account. Creating infrastructure and deploying to an existing machine require different levels of access.
+
+## Give each person the access their job needs
+
+Invite the engineer as a **restricted** member. Grant read access to the storefront project, then check that they can see the failed deployment. The ordinary member role has much broader access. Review the [role and resource permissions](/docs/security/permissions) before inviting someone to a production workspace.
+
+An assistant can investigate the same incident through [a read-only MCP connection](/blog/mcp-agent-permissions). Review its access separately. Logs can contain customer information even when the reader has no permission to change anything.
+
+## Expose only the storefront
+
+Route the public domain to the web service. Let it reach PostgreSQL and Redis by service name on the [project’s Docker network](/blog/docker-project-isolation). Check the published ports and mounted directories every time you import an existing Compose file.
+
+## Check the app and the server after release
+
+Open **Monitoring → Security**. If an alert names the web service, [inspect its running image and runtime](/blog/security-advisories). If it names an Ubuntu package, [review the server patch](/blog/ubuntu-security-patches). One fix can leave the other finding open.
+
+After maintenance, check the evidence again and place a test order. Both checks matter. The first tells you which version is running. The second tells you whether customers can still buy something.

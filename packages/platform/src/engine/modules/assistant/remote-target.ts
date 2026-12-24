@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomInt, randomUUID } from "node:crypto";
 import { basename, dirname, posix } from "node:path";
-import { Mindwire, ensureDaemonBinary, SDK_VERSION, type TargetHandle } from "mindwire";
+import { Mindwire, SDK_VERSION, type TargetHandle } from "mindwire";
 import { sq, type CommandExecutor } from "@repo/adapters";
 import type { AssistantConnectionRow } from "@repo/db";
 import type { AssistantProvider } from "@repo/contracts";
@@ -19,6 +19,7 @@ import {
 } from "./harness-policy";
 import { CODEX_GUARD } from "./codex-guard";
 import type { AssistantNativeClient, MindwireHostConnection } from "./native-target";
+import { remoteDaemonBinary } from "./mindwire-release";
 import { managedHarness } from "./managed-harness";
 
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");
@@ -187,7 +188,7 @@ export async function createRemoteAssistantClient(
           connection.organizationId,
           server!.workspaceId,
         );
-        let runtime = await owned.client.workspace(owned.binding.workspaceId!).runtime();
+        let runtime = await owned.client.vm(owned.binding.workspaceId!).runtime();
         const baseUrl = "http://openship-assistant.invalid";
         return {
           id: `assistant:${server!.id}`,
@@ -210,7 +211,7 @@ export async function createRemoteAssistantClient(
             let result = await send();
             if (result.status === 401) {
               runtime = await owned.client
-                .workspace(owned.binding.workspaceId!)
+                .vm(owned.binding.workspaceId!)
                 .runtime({ force: true });
               result = await send();
             }
@@ -234,13 +235,12 @@ export async function createRemoteAssistantClient(
       ).run(async () => {
         await assertAccess();
         const policy = hash(JSON.stringify([CODEX_GUARD, harnessWrapper.toString(), mcpUrl]));
-        // Download and verify before reserving an idle daemon for replacement.
-        const binary = await ensureDaemonBinary({
-          platform: os === "Linux" ? "linux" : "darwin",
-          arch: machine === "x86_64" ? "x64" : "arm64",
-          exactVersion: true,
-          fetch: (url, init) => fetch(url, { ...init, signal: AbortSignal.timeout(60_000) }),
-        });
+        const resolveBinary = () =>
+          remoteDaemonBinary(
+            os === "Linux" ? "linux" : "darwin",
+            machine === "x86_64" ? "x64" : "arm64",
+          );
+        let replacement: string | undefined;
         let record: Installed | undefined;
         try {
           const value = JSON.parse(await access.executor.readFile(`${root}/service.json`));
@@ -263,38 +263,42 @@ export async function createRemoteAssistantClient(
           });
           let retained = false;
           try {
-            const health = await existing.health();
-            if (health.version === SDK_VERSION && record.policy === policy) {
+            const health = await existing.health().catch(async (error: unknown) => {
+              // A managed gateway can report a dead loopback listener as 502/503/504.
+              // Confirm inside the guest before rebuilding. Never replace a busy daemon.
+              if (
+                error &&
+                typeof error === "object" &&
+                "status" in error &&
+                ![502, 503, 504].includes(Number(error.status))
+              )
+                throw error;
+              const output = await access.executor.exec(
+                `curl -s --max-time 3 -o /dev/null -w '%{http_code}' http://127.0.0.1:${record.port}/healthz || true`,
+              );
+              if (output.trim() !== "000")
+                throw fail(
+                  "The assistant service could not be safely updated. Finish its active work and retry.",
+                );
+              return null;
+            });
+            if (health?.version === SDK_VERSION && record.policy === policy) {
               retained = true;
               return previous;
             }
-            // Normal Mindwire idle update lease: never interrupt another member's running work.
-            const lease = await existing.service.acquireUpdate();
-            if (!Number.isSafeInteger(lease.pid) || lease.pid <= 1)
-              throw fail("Invalid assistant update lease.");
-            await access.run((ex) => ex.exec(`kill -TERM ${lease.pid}`));
-          } catch (error) {
-            // A reachable busy daemon must not be replaced. Only transport failure permits a fresh start.
-            // Managed gateways report a dead loopback endpoint as 502/503/504.
-            // Confirm it is unreachable inside the guest before rebuilding it.
-            if (
-              error &&
-              typeof error === "object" &&
-              "status" in error &&
-              ![502, 503, 504].includes(Number(error.status))
-            )
-              throw error;
-            const output = await access.executor.exec(
-              `curl -s --max-time 3 -o /dev/null -w '%{http_code}' http://127.0.0.1:${record.port}/healthz || true`,
-            );
-            if (output.trim() !== "000")
-              throw fail(
-                "The assistant service could not be safely updated. Finish its active work and retry.",
-              );
+            if (health) {
+              // Verify the replacement before acquiring a lease or stopping the old daemon.
+              replacement = await resolveBinary();
+              const lease = await existing.service.acquireUpdate();
+              if (!Number.isSafeInteger(lease.pid) || lease.pid <= 1)
+                throw fail("Invalid assistant update lease.");
+              await access.run((ex) => ex.exec(`kill -TERM ${lease.pid}`));
+            }
           } finally {
             if (!retained) await previous.stop();
           }
         }
+        const binary = replacement ?? (await resolveBinary());
         await withServerExecution(
           connection.organizationId,
           server!.id,

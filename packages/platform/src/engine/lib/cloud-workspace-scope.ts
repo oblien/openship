@@ -1,5 +1,7 @@
-import { AppError } from "@repo/core";
+import { AppError, isGrantRestricted } from "@repo/core";
 import { repos, type CloudWorkspace } from "@repo/db";
+import { serverWritePermission } from "../../authorization";
+import type { ExecutionContext } from "../../context";
 import { createProvisionLock } from "./provision-lock";
 
 /** Optional selector; absent selection is valid only when the organization has one server. */
@@ -28,16 +30,45 @@ export async function workspaceForServer(organizationId: string, serverId: strin
   return { server, workspace: server.workspaceId ? await requireCloudWorkspace(organizationId, server.workspaceId) : null };
 }
 
-/** Write-path placement. A new organization may create its initial workspace;
- * previews use workspaceForServer/cloudBillingOwner and never create resources. */
-export async function resolveCloudProjectServer(organizationId: string, serverId?: string) {
-  if (serverId) {
-    const selected = await workspaceForServer(organizationId, serverId);
-    if (!selected.workspace) throw new AppError("Choose a managed Cloud server", 400, "CLOUD_WORKSPACE_TARGET_UNAVAILABLE");
-    return selected;
+/** Read-only availability. No workspace is created while browsing destinations. */
+export async function hasCloudDeployTarget(ctx: ExecutionContext, serverId?: string): Promise<boolean> {
+  const { authorization } = await import("./authorization");
+  if (serverId || !isGrantRestricted(ctx))
+    return authorization.checkPermissionOnResource(ctx, serverWritePermission(serverId ?? "*"));
+  const ids = await repos.server.listManagedIds(ctx.organizationId);
+  if (!ids.length) return authorization.checkPermissionOnResource(ctx, serverWritePermission("*"));
+  for (const id of ids) {
+    if (await authorization.checkPermissionOnResource(ctx, serverWritePermission(id))) return true;
   }
-  const workspace = await ensureDefaultCloudWorkspace(organizationId);
-  return { workspace, server: workspace ? await requireWorkspaceServer(organizationId, workspace.id) : null };
+  return false;
+}
+
+/** Project, catalog and folder writes share placement and server authorization.
+ * Only an existing project's folder may target a connected server here. */
+export async function resolveCloudProjectServer(
+  organizationId: string,
+  serverId: string | undefined,
+  ctx: ExecutionContext | undefined,
+  options?: { allowConnected: boolean },
+) {
+  if (!ctx || ctx.organizationId !== organizationId)
+    throw new AppError("Workspace placement requires an authenticated execution context", 403, "CLOUD_WORKSPACE_ACCESS_REQUIRED");
+  const { authorization } = await import("./authorization");
+  const authorize = (id: string) => authorization.authorize(ctx, serverWritePermission(id));
+  const selected = serverId
+    ? await workspaceForServer(organizationId, serverId)
+    : await defaultProjectServer(organizationId, () => authorize("*"));
+  if (!selected.workspace && !options?.allowConnected)
+    throw new AppError("Choose a managed Cloud server", 400, "CLOUD_WORKSPACE_TARGET_UNAVAILABLE");
+  await authorize(selected.server.id);
+  if (selected.workspace?.deletionInProgress)
+    throw new AppError("Cloud workspace is unavailable for this project", 409, "CLOUD_WORKSPACE_UNAVAILABLE");
+  return selected;
+}
+
+async function defaultProjectServer(organizationId: string, beforeCreate: () => Promise<unknown>) {
+  const workspace = await ensureDefaultCloudWorkspace(organizationId, beforeCreate);
+  return { workspace, server: await requireWorkspaceServer(organizationId, workspace.id) };
 }
 
 /** Read-only resolution. Never guesses between independent paid subscriptions. */
@@ -73,10 +104,12 @@ export async function cloudBillingOwner(organizationId: string, workspaceId?: Cl
 /** The first deployment or checkout creates a single managed server identity. */
 export async function ensureDefaultCloudWorkspace(
   organizationId: string,
+  beforeCreate?: () => Promise<unknown>,
 ): Promise<CloudWorkspace> {
   return createProvisionLock(`cloud:default-workspace:${organizationId}`).run(async () => {
     const owner = await cloudBillingOwner(organizationId);
     if (owner.workspace) return owner.workspace;
+    await beforeCreate?.();
     return repos.cloudWorkspace.create({
       organizationId,
       name: "Production",

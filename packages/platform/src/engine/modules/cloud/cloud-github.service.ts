@@ -181,6 +181,7 @@ export async function getGithubInstallSelection(
           login: installation.account.login,
           avatarUrl: installation.account.avatar_url,
           type: installation.account.type,
+          repositorySelection: installation.repository_selection,
           connected: connected.some(
             (entry) => !entry.sourceId && entry.installationId === installation.id,
           ),
@@ -309,8 +310,6 @@ export async function attributeGithubInstall(input: {
       );
     });
 
-    const { cloudAnalytics } = await import("../cloud-analytics");
-    cloudAnalytics.capture({ organizationId, userId, source: "dashboard" }, "cloud_github_connected", { method: "app" }, `github:${organizationId}:app:${installationId}`);
     await repos.auditEvent
       .create({
         organizationId,

@@ -1,5 +1,6 @@
 "use client";
 
+import { projectEnvironmentHref } from "@/context/project-environments";
 import { useComposeReview } from "@/hooks/useComposeReview";
 import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
 import { Icon as UiIcon } from "@repo/ui/icons";
@@ -26,7 +27,19 @@ import {
   isPotentiallyPublicService,
   shouldWarnAboutUnreachableServices,
 } from "./redeploy-unreachable-warning";
+import { DeploymentDetails } from "@/components/migration/ProviderDeployment";
+import { ProviderDeploymentActions } from "./ProviderProject";
+
 export const Deployments = () => {
+  const { projectData } = useProjectSettings();
+  const link = projectData.providerImport;
+  if (link) return (
+    <DeploymentDetails deployment={link} historyOnly actions={<ProviderDeploymentActions link={link} />} />
+  );
+  return <ProjectDeployments />;
+};
+
+const ProjectDeployments = () => {
   const {
     id,
     projectData,
@@ -91,16 +104,16 @@ export const Deployments = () => {
   }, [projectData?.id, isBlocked, projectData?.latestDeploymentId]);
 
   // Redeploy saved settings against the latest source. Source changes stop at
-  // the shared review gate and open the existing configuration wizard.
+  // the shared review gate, then retry this same operation after explicit review.
   const runRedeploy = React.useCallback(
-    async (mode: "smart" | "all" | "refresh" | "update" = "smart") => {
+    async function runRedeploy(mode: "smart" | "all" | "refresh" | "update" = "smart", composeRevision?: string): Promise<void> {
       if (!projectData?.id) return;
       setIsRedeploying(true); // drive the loading state for menu paths too
       try {
         if (mode === "update") {
           // Image updates must force-pull the tag through the existing update
           // operation; a normal rebuild can reuse the currently running image.
-          const res = await updatesApi.apply(projectData.id);
+          const res = await updatesApi.apply(projectData.id, composeRevision ? { composeRevision } : undefined);
           openTriggeredBuild(
             router,
             { data: { deployment: { id: res.data?.deployment_id } } },
@@ -114,10 +127,11 @@ export const Deployments = () => {
             : mode === "refresh"
               ? { projectId: projectData.id, refresh: true }
               : { projectId: projectData.id, smartRoute: true };
-        const res = await deployApi.trigger(body);
+        const res = await deployApi.trigger({ ...body, ...(composeRevision && { composeRevision }) });
         openTriggeredBuild(router, res, projectData.id);
       } catch (error) {
-        if (showComposeReview(error)) {
+        if (composeRevision && !isAbortError(error)) { setIsRedeploying(false); throw error; }
+        if (showComposeReview(error, (revision) => runRedeploy(mode, revision))) {
           setIsRedeploying(false);
           return;
         }
@@ -134,7 +148,7 @@ export const Deployments = () => {
             "success",
             t.projects.redeploy.deployingTitle,
           );
-          router.push(`/projects/${projectData.id}/deployments`);
+          router.push(projectEnvironmentHref(projectData.id, "deployments"));
           return;
         }
         errorDiagnostics.error("dashboard/app/(dashboard)/projects/[id]/components/Deployments", "Redeploy failed:", error);

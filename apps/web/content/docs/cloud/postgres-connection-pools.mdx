@@ -1,0 +1,54 @@
+---
+title: Size a PostgreSQL connection pool for web apps and workers
+description: Calculate how many PostgreSQL connections your app can use during a rollout, identify session owners and test a smaller pool before scaling.
+---
+
+A pool limit usually applies to one application process. Multiply it by the **largest number of processes that can run together**, including workers and temporary copies during deployment. Keep a separate allowance for maintenance, migrations and other clients.
+
+## What limit is actually available?
+
+For a direct PostgreSQL connection, ask the server for its settings. These are read-only checks. Use an approved SQL client, and keep connection strings out of logs.
+
+```sql
+SELECT name, setting
+FROM pg_settings
+WHERE name IN ('max_connections', 'superuser_reserved_connections', 'reserved_connections')
+ORDER BY name;
+```
+
+Older PostgreSQL versions may omit `reserved_connections`. For an ordinary application role, subtract both sets of [reserved slots](https://www.postgresql.org/docs/current/runtime-config-connection.html) that exist on your server. If a managed provider imposes a smaller client or role limit, respect that too.
+
+With a pooler between the application and PostgreSQL, check two limits separately. Client connections terminate at the pooler. The pooler's backend connections and any clients bypassing it count against PostgreSQL.
+
+## Example with two web replicas
+
+A database allows 100 connections, with three reserved for administrators. Reserve another 17 for monitoring, migrations, other applications and unexpected work. That leaves **80** for this application.
+
+| Consumer | Processes at peak | Pool per process | Maximum connections |
+| --- | ---: | ---: | ---: |
+| Two web replicas with two processes each | 4 | 10 | 40 |
+| Two workers | 2 | 5 | 10 |
+| One extra web replica during rollout | 2 | 10 | 20 |
+| **Total** | **8** | | **70** |
+
+Ten slots remain in the application budget. Overlapping a complete second set of web replicas would use 90 connections with the workers still running. One option is to limit each web process to eight connections. Eight web processes then use at most 64, plus ten for workers, leaving six spare.
+
+Use the peak process count your deployment actually creates. A process that creates two pools needs two entries in the calculation.
+
+## Find the clients holding connections
+
+```sql
+SELECT datname, application_name, state, count(*) AS sessions
+FROM pg_stat_activity
+WHERE backend_type = 'client backend'
+GROUP BY datname, application_name, state
+ORDER BY sessions DESC;
+```
+
+Give the web app, worker and migration job different `application_name` values in their client configuration. Some details can be hidden from restricted roles. An idle session can be a reusable pool connection. A long-lived `idle in transaction` session warrants investigation because the unfinished transaction can retain locks.
+
+## Verify a change before scaling
+
+Replay a representative request mix in staging. Watch pool acquisition time, query time, queue depth and failed requests during a release. If requests wait for a connection while PostgreSQL is busy, adding more concurrent queries can increase latency. Inspect slow queries and transaction duration first.
+
+Change one pool at a time and rerun the same test. Keep the previous configuration for rollback. Compare [application logs](/docs/guides/logs-monitoring) with the database session count before you [add replicas](/docs/guides/mcp-clusters-and-scaling) or change [server capacity](/docs/cloud/size-a-server).

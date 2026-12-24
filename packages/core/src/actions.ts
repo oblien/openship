@@ -4,6 +4,7 @@ export const ACTIONS_ENGINE_VERSION = "0.2.89";
 export const ACTIONS_MAX_JOBS = 256;
 export const ACTIONS_MAX_WORKFLOW_BYTES = 256 * 1024;
 export const ACTIONS_MAX_LOG_BYTES = 8 * 1024 * 1024;
+export const ACTIONS_WORKER_READY_TIMEOUT_MS = 15 * 60_000;
 export const ACTIONS_MAX_JOB_SECONDS = 6 * 60 * 60;
 
 /** Exactly one controller owns a workflow's scheduling and job results. */
@@ -17,7 +18,7 @@ export interface ActionWorkflowNotifications {
 
 /** Account IDs, rather than mutable names, own execution permissions. */
 export interface ActionActorIdentity {
-  provider: "github" | "openship";
+  provider: string;
   id: string;
   login: string;
 }
@@ -296,6 +297,7 @@ export interface ActionCallFrame {
 }
 
 export interface ActionWorkflowSnapshot {
+  gitProvider?: string;
   modified?: boolean;
   owner: string | null;
   repo: string | null;

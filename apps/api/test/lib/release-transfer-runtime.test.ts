@@ -55,16 +55,16 @@ async function run(relative: string, args: string[] = []) {
 }
 
 describe("source release transfer entry points (#869)", () => {
-  it("ships runnable affiliate administration and its account lookup without opening local storage", async () => {
+  it("ships runnable referral administration and its account lookup without opening local storage", async () => {
     await symlink(resolve(import.meta.dirname, "../../node_modules"), join(directory, "api/node_modules"), "dir");
-    const help = await run("api/scripts/affiliate.ts", ["--help"]);
+    const help = await run("api/scripts/referral.ts", ["--help"]);
     expect(help.code, help.stderr).toBe(0);
-    expect(help.stdout).toContain("affiliate queue");
-    const refused = await run("api/scripts/affiliate.ts", ["queue"]);
+    expect(help.stdout).toContain("referral queue");
+    const refused = await run("api/scripts/referral.ts", ["queue"]);
     expect(refused.code).toBe(1);
     expect(refused.stderr).toContain("Run in the Cloud API environment with PostgreSQL");
-    expect(await readFile(join(directory, "api/scripts/affiliate-accounts.ts"), "utf8"))
-      .toContain("affiliateQueueAccounts");
+    expect(await readFile(join(directory, "api/scripts/referral-accounts.ts"), "utf8"))
+      .toContain("referralQueueAccounts");
   });
 
   it("ships dependency patches with the manifest that installs the source release", async () => {
@@ -116,7 +116,7 @@ describe("source release transfer entry points (#869)", () => {
     await mkdir(join(directory, "api/src"));
     await mkdir(join(directory, "dashboard/apps/dashboard"), { recursive: true });
     const child = (name: string) => `import { writeFileSync } from "node:fs";
-writeFileSync(${JSON.stringify(join(directory, name))}, JSON.stringify({ assets: process.env.OPENSHIP_PGLITE_ASSETS_DIR ?? null, ordinary: process.env.AUDIT_INHERITED, port: process.env.PORT }));
+writeFileSync(${JSON.stringify(join(directory, name))}, JSON.stringify({ bun: !!process.versions.bun, assets: process.env.OPENSHIP_PGLITE_ASSETS_DIR ?? null, ordinary: process.env.AUDIT_INHERITED, port: process.env.PORT }));
 setInterval(() => {}, 1000);`;
     await writeFile(join(directory, "api/src/index.ts"), child("api.json"));
     await writeFile(
@@ -139,11 +139,13 @@ setInterval(() => {}, 1000);`;
           expect(JSON.parse(await readFile(join(directory, "api.json"), "utf8"))).toEqual({
             assets: null,
             ordinary: "kept",
+            bun: false,
             port: "4000",
           });
           expect(JSON.parse(await readFile(join(directory, "dashboard.json"), "utf8"))).toEqual({
             assets: null,
             ordinary: "kept",
+            bun: false,
             port: "3000",
           });
         },

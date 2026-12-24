@@ -82,6 +82,10 @@ export const SYSTEM_JOB_DEFS: SystemJobDef[] = [
     run: async () => (await import("../deployments/deployment-checks")).runDeploymentChecksSweep(),
   },
   {
+    key: "compute:recovery", label: "Compute destination operations", defaultCron: "*/10 * * * * *",
+    run: async () => (await import("../compute/destinations")).runComputeRecovery(),
+  },
+  {
     key: "cloud:workspace-recovery",
     label: "Cloud workspace operations",
     defaultCron: "* * * * *",
@@ -256,10 +260,15 @@ export const SYSTEM_JOB_DEFS: SystemJobDef[] = [
   },
   {
     key: "deployments:cloud-build-recovery",
-    label: "Cloud build recovery",
-    available: () => env.CLOUD_MODE,
+    label: "Deployment worker recovery",
     defaultCron: "* * * * *",
     run: async () => {
+      if (!env.CLOUD_MODE) {
+        const { recoverUnfinishedDeploymentExecutions } = await import("../deployments/deployment-recovery");
+        // Provider watchers run asynchronously under their execution locks.
+        await recoverUnfinishedDeploymentExecutions("managed");
+        return {};
+      }
       // Command recovery on an unreachable server must not delay normal queue
       // dispatch on unrelated servers. It has its own independently scheduled job.
       const { recoverCloudBuildQueue } = await import("../deployments/cloud-build-queue");
@@ -285,7 +294,10 @@ export const SYSTEM_JOB_DEFS: SystemJobDef[] = [
     // that remote server over its stored SSH connection.
     defaultCron: "*/13 * * * *",
     run: async () => {
-      const r = await verifyPendingDomains();
+      // Both destinations share one scheduled retry and the same Jobs controls.
+      // Interactive setup starts immediately. Only recover expired hosted leases here.
+      const { recoverHostingDomainVerifications } = await import("../projects/hosting-domain-verification");
+      const [r, hosted] = await Promise.all([verifyPendingDomains(), recoverHostingDomainVerifications()]);
       return {
         verified: r.verified,
         failed: r.failed,
@@ -293,6 +305,7 @@ export const SYSTEM_JOB_DEFS: SystemJobDef[] = [
         total: r.total,
         sslIssued: r.sslIssued ?? 0,
         sslRetrying: r.sslRetrying ?? 0,
+        ...(hosted.checked && { hosted: hosted.checked }),
       };
     },
   },
@@ -461,8 +474,8 @@ export const SYSTEM_JOB_DEFS: SystemJobDef[] = [
   {
     key: "build-cache:gc",
     label: "Docker build-cache garbage collection",
-    // Build cache is daemon-wide and has no reliable project label. Keep a 5 GiB
-    // LRU budget on each Docker host instead of coupling it to image retention.
+    // Native build cache is daemon-wide and has no reliable project label, so it keeps a
+    // 5 GiB LRU budget per Docker host; managed project caches use the disk-relative budget.
     defaultCron: "37 4 * * *",
     run: async () => {
       const r = await runBuildCacheGcSweep();

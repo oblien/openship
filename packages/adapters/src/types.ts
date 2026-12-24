@@ -137,6 +137,8 @@ export interface BuildConfig {
   refreshBaseImages?: boolean;
   /** Shell command to install dependencies */
   installCommand: string;
+  /** Shell command baked into the generated runtime image before application files are copied. */
+  runtimeInstallCommand?: string;
   /**
    * Monorepo-only: shell command run ONCE at the workspace root after
    * the repo is cloned, before any per-service build runs. Use for any
@@ -225,10 +227,13 @@ export interface BuildConfig {
   /** Explicit image-build arguments. Kept separate from runtime/container env;
    * compose services sharing one Dockerfile may carry different values. */
   buildArgs?: Record<string, string>;
+  buildTarget?: string;
   /** Resources allocated for the build container */
   resources: ResourceConfig;
   /** Ephemeral token for cloning private repos - never persisted */
   gitToken?: string;
+  /** Provider login bound to the exact HTTPS repository authorized for this token. */
+  gitTokenIdentity?: { username: string; repoUrl: string };
   /** Server-authorized expanded App repository grant, never persisted. */
   gitTokenRepositories?: string[];
   /**
@@ -598,6 +603,7 @@ export interface RouteHostRedirect {
 }
 
 interface BaseRouteConfig {
+  edgePages?: import("@repo/core").CompiledEdgePages | null;
   /** Private edge material. null explicitly unlocks; omission preserves an existing lock. */
   protection?: RouteProtection | null;
   /** External domain (e.g. "my-app.example.com") */
@@ -680,6 +686,8 @@ interface BaseRouteConfig {
 }
 
 export interface ProxyRouteConfig extends BaseRouteConfig {
+  /** Retry one reset on dashboard page reads at the control plane’s loopback listener. */
+  controlPlaneDashboard?: boolean;
   /** Target container IP + port */
   targetUrl: string;
   staticRoot?: never;
@@ -837,6 +845,13 @@ export interface ExecOnly {
   exec(command: string, opts?: { timeout?: number }): Promise<string>;
 }
 
+/** What {@link CommandExecutor.lstat} reports about a path. */
+export interface FileStat {
+  kind: "file" | "symlink" | "directory" | "other";
+  /** Permission bits only (`mode & 0o7777`). */
+  mode: number;
+}
+
 /**
  * Abstraction for running commands and file operations on a target machine.
  *
@@ -894,8 +909,17 @@ export interface CommandExecutor extends ExecOnly {
   /** Check if a file or directory exists. */
   exists(path: string): Promise<boolean>;
 
-  /** Create a directory (recursive). */
-  mkdir(path: string): Promise<void>;
+  /**
+   * Type and permission bits of `path`, without following a symlink. `null` means
+   * the path does not exist.
+   *
+   * Optional, and best-effort where implemented: callers must treat a missing method
+   * or a rejected probe as "unknown", never as "absent".
+   */
+  lstat?(path: string): Promise<FileStat | null>;
+
+  /** Create a directory (recursive), applying mode when requested. */
+  mkdir(path: string, opts?: { mode?: number }): Promise<void>;
 
   /** Remove a file or directory recursively. Silently succeeds if already gone. */
   rm(path: string): Promise<void>;
@@ -967,7 +991,7 @@ export interface CommandExecutor extends ExecOnly {
    * Run a command and return the raw stdout/stderr streams without
    * line splitting.  Enables byte-for-byte piping of command output.
    *
-   * Only available on SshExecutor - local executors do not implement this.
+   * Local execution enforces the shared Cloud-host refusal at invocation time.
    */
   rawExec?(command: string): Promise<{
     stdout: Readable;
@@ -983,7 +1007,7 @@ export interface CommandExecutor extends ExecOnly {
    * rawExec (stdout) — lets a Readable move INTO a remote command byte-for-byte
    * without staging to a temp file first.
    *
-   * Only available on SshExecutor — local executors do not implement this.
+   * Local execution enforces the shared Cloud-host refusal at invocation time.
    */
   execWithInput?(
     command: string,

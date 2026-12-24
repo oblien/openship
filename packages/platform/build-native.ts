@@ -3,6 +3,7 @@ import { cpSync, mkdirSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { jsoncParserPlugin } from "./node-bundle.mjs";
 import { stageActionRunnerAssets } from "../actions-runner/assets.mjs";
 
 const packageDir = dirname(fileURLToPath(import.meta.url));
@@ -17,6 +18,7 @@ const result = await Bun.build({
   // NODE_ENV from the build process, including when a test builds the worker.
   env: "disable",
   define: { "process.env.NODE_ENV": "process.env.NODE_ENV" },
+  plugins: [jsoncParserPlugin],
   external: ["cpu-features", "ssh2", "dockerode"],
 });
 if (!result.success) throw new AggregateError(result.logs, "Native engine build failed");

@@ -13,7 +13,7 @@ const SECRET = "whsec_test_oblien";
 
 const h = vi.hoisted(() => ({
   secret: undefined as string | undefined,
-  usageUpsert: vi.fn(),
+  findWorkspace: vi.fn(),
   orgFindById: vi.fn(),
   auditRecord: vi.fn(),
   notificationEmit: vi.fn(),
@@ -45,7 +45,6 @@ vi.mock("@repo/platform/engine/lib/org-actor", () => ({
   resolveOrgOwner: async () => ({ user: { email: "owner@example.com", name: "Owner" } }),
 }));
 vi.mock("@repo/platform/engine/modules/billing/billing-oblien-quota", () => ({
-  fromOblienCredits: (c: number) => c * 1000,
   withCloudBillingLock: async (_orgId: string, work: (sync: typeof h.sync) => Promise<unknown>) => work(h.sync),
 }));
 vi.mock("@repo/db", () => {
@@ -73,10 +72,9 @@ vi.mock("@repo/db", () => {
       oblienWebhookEvent: { kind: "event", oblienEventId: {}, processedAt: {} },
     },
     repos: {
-      cloudWorkspace: { findByNamespace: async () => undefined },
+      cloudWorkspace: { findByNamespace: h.findWorkspace },
       actionBilling: { byNamespace: async () => undefined },
       managementBilling: { byNamespace: async () => undefined, get: async () => undefined },
-      billingUsageSnapshot: { upsert: h.usageUpsert },
       organization: { findById: h.orgFindById },
     },
     eq: (_column: unknown, value: string) => ({ value }),
@@ -112,7 +110,7 @@ beforeEach(() => {
   h.orgRows = [{ id: "org_1" }];
   h.existingRows = [];
   h.orgFindById.mockReset();
-  h.usageUpsert.mockReset();
+  h.findWorkspace.mockReset();
   h.auditRecord.mockReset();
   h.enqueue.mockReset().mockResolvedValue(undefined);
   h.notificationEmit.mockReset().mockResolvedValue(h.enqueue);
@@ -165,7 +163,6 @@ describe("oblienWebhook — dispatch", () => {
     expect(h.sync).toHaveBeenCalledOnce();
     expect(h.processed.size).toBe(1);
     expect(h.notificationEmit).not.toHaveBeenCalled();
-    expect(h.usageUpsert).not.toHaveBeenCalled();
   });
   it("does not replay an old credit-exhaustion alert after adopting monthly coverage", async () => {
     const { entitlement } = monthlyCloudBilling("org_1", "os-abc");
@@ -176,26 +173,16 @@ describe("oblienWebhook — dispatch", () => {
     expect(h.notificationEmit).not.toHaveBeenCalled();
     expect(h.auditRecord).not.toHaveBeenCalled();
   });
-  it("credits.usage uses the fresh namespace balance instead of an owner-wallet or stale payload balance", async () => {
-    h.sync.mockResolvedValue({ entitlement: { namespace: "os-abc", status: "active", quota: { balance: 5 } } });
-    const body = JSON.stringify({
-      event: "credits.usage",
-      timestamp: "t1",
-      data: {
-        namespace: "os-abc",
-        balance: -999999,
-        credits_used: 2,
-        usage: { cpu_time_minutes: 120, memory_gb_minutes: 30, disk_io_gb: 1, network_gb: 0.5 },
-      },
-    });
-    const res = (await oblienWebhook(makeCtx(body, sign(body)))) as unknown as JsonResult;
-    expect(res.status).toBe(200);
-    expect(h.usageUpsert).toHaveBeenCalledTimes(1);
-    const arg = h.usageUpsert.mock.calls[0][0];
-    expect(arg.organizationId).toBe("org_1");
-    expect(arg.balance).toBe(5000); // 5 Oblien credits → 5000 milli
-    expect(arg.creditsUsed).toBe(2000);
-    expect(arg.cpuTimeMinutes).toBe(120); // physical unit, not converted
+  it("acknowledges in-flight usage reports without looking up tenants or refreshing billing", async () => {
+    const id = "evt-debit";
+    const body = JSON.stringify({ id, event: "credits.usage", data: { namespace: "os-abc", balance: -999 } });
+    const receive = () => oblienWebhook(makeCtx(body, sign(body), id)) as unknown as Promise<JsonResult>;
+    expect((await receive()).status).toBe(200);
+    expect((await receive()).status).toBe(200);
+    expect(h.findWorkspace).not.toHaveBeenCalled();
+    expect(h.sync).not.toHaveBeenCalled();
+    expect(h.notificationEmit).not.toHaveBeenCalled();
+    expect(h.auditRecord).not.toHaveBeenCalled();
   });
 
   it("credits.depleted queues a notification and records activity before acknowledgement", async () => {
@@ -239,17 +226,18 @@ describe("oblienWebhook — dispatch", () => {
     const body = JSON.stringify({ event: "vm.stopped", data: { namespace: "os-abc" } });
     const res = (await oblienWebhook(makeCtx(body, sign(body)))) as unknown as JsonResult;
     expect(res.status).toBe(200);
-    expect(h.usageUpsert).not.toHaveBeenCalled();
     expect(h.auditRecord).not.toHaveBeenCalled();
     expect(h.sendMail).not.toHaveBeenCalled();
+    expect(h.sync).not.toHaveBeenCalled();
   });
 
   it("unknown namespace → 200 no-op", async () => {
     h.orgRows = [];
-    const body = JSON.stringify({ event: "credits.usage", data: { namespace: "os-nope" } });
+    const body = JSON.stringify({ event: "credits.depleted", data: { namespace: "os-nope" } });
     const res = (await oblienWebhook(makeCtx(body, sign(body)))) as unknown as JsonResult;
     expect(res.status).toBe(200);
-    expect(h.usageUpsert).not.toHaveBeenCalled();
+    expect(h.findWorkspace).toHaveBeenCalledWith("os-nope");
+    expect(h.sync).not.toHaveBeenCalled();
   });
 
   it.each(["payment.succeeded", "subscription.renewed", "subscription.tier_changed", "subscription.past_due", "subscription.canceled", "subscription.updated", "entitlement.changed", "namespace.restored"])("%s refreshes authoritative entitlement", async (event) => {
@@ -294,7 +282,7 @@ describe("oblienWebhook — dispatch", () => {
 
 describe("durable quota alert receipt", () => {
   it("returns 503 without a checkpoint when notification storage fails, then retries the same event", async () => {
-    const body = JSON.stringify({ id: "evt-critical", event: "credits.depleted", data: { namespace: "os-abc", service: "workspace_vm" } });
+    const body = JSON.stringify({ id: "evt-critical", event: "credits.depleted", data: { namespace: "os-abc", service: "vm_compute" } });
     h.enqueue.mockRejectedValueOnce(new Error("database unavailable"));
     expect(((await oblienWebhook(makeCtx(body, sign(body), "evt-critical"))) as unknown as JsonResult).status).toBe(503);
     expect(h.processed.size).toBe(0);
@@ -305,7 +293,7 @@ describe("durable quota alert receipt", () => {
     expect(h.processed.size).toBe(1);
   });
   it("leaves the event retryable when exhaustion activity cannot be recorded", async () => {
-    const body = JSON.stringify({ id: "evt-activity", event: "credits.depleted", data: { namespace: "os-abc", service: "workspace_vm" } });
+    const body = JSON.stringify({ id: "evt-activity", event: "credits.depleted", data: { namespace: "os-abc", service: "vm_compute" } });
     h.auditRecord.mockRejectedValueOnce(new Error("activity storage unavailable"));
     expect(((await oblienWebhook(makeCtx(body, sign(body), "evt-activity"))) as unknown as JsonResult).status).toBe(503);
     expect(h.processed.size).toBe(0);

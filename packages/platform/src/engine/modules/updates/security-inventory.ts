@@ -10,11 +10,15 @@ import { reportCaughtError } from "@repo/core/diagnostics";
 import type { ExecutionContext } from "../../../context";
 import { assertResourceInOrg } from "../../lib/resource-access";
 import { findActiveDeployment } from "../../lib/active-deployment";
-import { disposeRuntime, resolveDeploymentRuntimeForRead } from "../../lib/deployment-runtime";
+import {
+  disposeRuntime,
+  resolveDeploymentRuntimeForRead,
+  resolveDeploymentStaticRoot,
+} from "../../lib/deployment-runtime";
 import { liveContainerIdWithRuntime, livePrimaryContainerId } from "../services/service-container";
 import { mapWithLimit } from "../../lib/map-with-limit";
 import { getProjectRuntimeImages } from "./runtime-image-check";
-import { parseRuntimeProbe, runtimeVersionProbe } from "./runtime-probes";
+import { hasNoApplicableRuntime, parseRuntimeProbe, runtimeVersionProbe } from "./runtime-probes";
 import { assertSecurityChecksEnabled } from "./security-check-policy";
 import { nextSecurityInspection, securityObservationDue } from "./security-freshness";
 
@@ -41,11 +45,13 @@ function runtimeRules(advisories: readonly SecurityAdvisory[]) {
 export function securityProbeKey(advisories: readonly SecurityAdvisory[]): string {
   return createHash("sha256")
     .update(
-      JSON.stringify(
-        runtimeRules(advisories)
+      JSON.stringify({
+        // Invalidate observations made before absent runtimes had explicit evidence.
+        probeVersion: 2,
+        rules: runtimeRules(advisories)
           .map((rule) => JSON.stringify(rule))
           .sort(),
-      ),
+      }),
     )
     .digest("hex");
 }
@@ -148,8 +154,12 @@ async function readSecurityInventory(
   const scopes = services.length
     ? services.map((service) => ({ id: service.id as string | null, name: service.name }))
     : [{ id: null, name: project.name }];
+  // The edge serves a file-only release from its directory. No process of the
+  // project runs, so there is no runtime to probe. Enabled services are still probed.
+  const fileOnly = !services.length && resolveDeploymentStaticRoot(active, project) !== null;
+  const probe = runtimes.length > 0 && !fileOnly;
   // Image notices use existing deployment receipts. No runtime advisory means no exec.
-  const resolved = runtimes.length
+  const resolved = probe
     ? await resolveDeploymentRuntimeForRead(active).catch((error) => {
         reportCaughtError(error, "platform/updates/security-inventory.resolve-runtime");
         return null;
@@ -157,8 +167,8 @@ async function readSecurityInventory(
     : null;
   try {
     const runtime = resolved?.runtime;
-    if (!runtimes.length) {
-      // The feed has no runtime checks to perform.
+    if (!probe) {
+      // The feed has no runtime checks to perform, or the release has no runtime.
     } else if (!runtime?.supports("isolatedExec") || !runtime.inContainerExecutor) {
       inventory.unknownServices = scopes.map((scope) => scope.id);
     } else {
@@ -185,7 +195,8 @@ async function readSecurityInventory(
           const output = await executor.exec(runtimeVersionProbe(runtimes), { timeout: 10_000 });
           const observations = parseRuntimeProbe(output.slice(0, 16_384), scope.id);
           inventory.runtimes.push(...observations);
-          if (!observations.length) inventory.unknownServices.push(scope.id);
+          if (!observations.length && !hasNoApplicableRuntime(output))
+            inventory.unknownServices.push(scope.id);
         } catch (error) {
           reportCaughtError(error, "platform/updates/security-inventory.inspect");
           inventory.unknownServices.push(scope.id);

@@ -1,3 +1,4 @@
+import { BuildLogger, type LogEntry } from "@repo/adapters";
 import { createEncryption } from "@repo/db/encryption";
 import { describe, expect, it, beforeEach, vi } from "vitest";
 
@@ -34,6 +35,7 @@ function jsonbRejection(value: unknown): string | null {
 }
 
 const h = vi.hoisted(() => ({
+  registryRecheck: vi.fn(),
   finishError: null as Error | null,
   /** Rejects every status write, whatever the payload (a dead connection). */
   rejectAllStatusWrites: false,
@@ -43,9 +45,15 @@ const h = vi.hoisted(() => ({
   sessionStatuses: [] as Array<{ id: string; status: string; detail?: Record<string, unknown> }>,
   activePointer: [] as string[],
   notifications: [] as string[],
+  notificationPayloads: [] as unknown[],
   deletedUpdateStatuses: [] as string[],
   deleteUpdateStatusError: null as Error | null,
   finishedLogs: [] as unknown[][],
+}));
+
+vi.mock("@repo/platform/engine/modules/credentials/credential.service", async importOriginal => ({
+  ...await importOriginal<typeof import("@repo/platform/engine/modules/credentials/credential.service")>(),
+  recheckRejectedRegistryCredential: h.registryRecheck,
 }));
 
 vi.mock("@repo/db", () => ({
@@ -106,11 +114,11 @@ vi.mock("@repo/platform/engine/lib/notification-dispatcher", () => ({
   notification: {
     emit: (e: { eventType: string }) => {
       h.notifications.push(e.eventType);
+      h.notificationPayloads.push(e);
     },
   },
 }));
 vi.mock("../../../src/lib/audit", () => ({ audit: { recordAsync: () => {} } }));
-vi.mock("@repo/platform/engine/lib/favicon-detector", () => ({ detectAndStoreFavicon: async () => {} }));
 vi.mock("@repo/platform/engine/modules/mail/webmail/webmail-install.service", () => ({
   onWebmailDeployed: async () => {},
 }));
@@ -147,6 +155,35 @@ function deeplyNestedHostile(): Record<string, unknown> {
 
 const statusPairs = () => h.statusWrites.map((w) => `${w.id}:${w.status}`);
 
+describe("registry checks after deployment failure", () => {
+  it("publishes the original failure before rechecking the owning organization's registry", async () => {
+    h.registryRecheck.mockImplementation(async () => {
+      expect(statusPairs()).toContain("dep_1:failed");
+      expect(h.sessionStatuses).toContainEqual(expect.objectContaining({ id: "dep_1", status: "failed" }));
+    });
+    await onFailure(ctxFor(), "Image denied", 1000, {
+      errorCode: "REGISTRY_ACCESS_DENIED", errorDetails: { registry: "ghcr.io" },
+    });
+    expect(h.registryRecheck).toHaveBeenCalledExactlyOnceWith("org_1", "ghcr.io");
+    expect(h.statusWrites.at(-1)?.extra).toMatchObject({ errorCode: "REGISTRY_ACCESS_DENIED", errorMessage: "Image denied" });
+  });
+
+  it("does not replace the pull failure if the diagnostic check fails", async () => {
+    h.registryRecheck.mockRejectedValue(new Error("Verification unavailable"));
+    const ctx = ctxFor();
+    await expect(onFailure(ctx, "Image denied", 1000, {
+      errorCode: "REGISTRY_ACCESS_DENIED", errorDetails: { registry: "ghcr.io" },
+    })).resolves.toBeUndefined();
+    expect(ctx.settled).toBe("failed");
+    expect(h.statusWrites.at(-1)?.extra?.errorMessage).toBe("Image denied");
+  });
+
+  it("does not probe credentials for unrelated failures", async () => {
+    await onFailure(ctxFor(), "Host unavailable", 1000, { errorCode: "HOST_UNREACHABLE" });
+    expect(h.registryRecheck).not.toHaveBeenCalled();
+  });
+});
+
 function loggerSpy() {
   const lines: Array<{ message: string; level?: string }> = [];
   return {
@@ -156,6 +193,7 @@ function loggerSpy() {
 }
 
 beforeEach(() => {
+  h.registryRecheck.mockReset();
   h.finishError = null;
   h.rejectAllStatusWrites = false;
   h.containerIdError = null;
@@ -164,6 +202,7 @@ beforeEach(() => {
   h.sessionStatuses = [];
   h.activePointer = [];
   h.notifications = [];
+  h.notificationPayloads = [];
   h.deletedUpdateStatuses = [];
   h.deleteUpdateStatusError = null;
   h.finishedLogs = [];
@@ -236,6 +275,24 @@ describe("lifecycle: a rejected log payload cannot invert the outcome", () => {
         level: "error",
       }),
     ]);
+  });
+
+  it("redacts build output and failure details before every lifecycle sink (#1663)", async () => {
+    const secret = "example-private-lifecycle-value";
+    const ctx = ctxFor();
+    const logs: LogEntry[] = [];
+    const logger = new BuildLogger(entry => logs.push(entry));
+    logger.protectSecrets([secret]);
+    ctx.logger = logger;
+    ctx.persistLogs = () => { logger.flush(); return logs; };
+    logger.callback({ timestamp: "now", message: secret, rawData: Buffer.from(secret).toString("base64"), level: "info" });
+    await onFailure(ctx, `build failed: ${secret}`, 99, { errorDetails: { provider: { message: secret } } });
+    const sinks = JSON.stringify([h.statusWrites, h.sessionStatuses, h.finishedLogs, h.notificationPayloads]);
+    expect(sinks).not.toContain(secret);
+    expect(sinks).not.toContain(Buffer.from(secret).toString("base64"));
+    expect(h.statusWrites.at(-1)?.extra?.errorMessage).toBe("build failed: ***");
+    expect(h.notificationPayloads).toHaveLength(1);
+    expect(ctx.settled).toBe("failed");
   });
 
   it("does not duplicate a terminal reason already emitted by a lower layer", async () => {

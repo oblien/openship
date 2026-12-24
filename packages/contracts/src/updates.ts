@@ -1,4 +1,14 @@
+import { ComposeRevisionSchema } from "./compose-review";
 import { ServerSecurityResultSchema } from "./server-security";
+import {
+  RuntimeSourceInputSchema,
+  RuntimeSourceEditSchema,
+  RuntimeSourceSchema,
+  RuntimeSourcePreviewSchema,
+  PublishRuntimeSourceSchema,
+} from "./runtime-source";
+import { PublishedRepositoryChange } from "./repository-changes";
+export * from "./runtime-source";
 import { Type, type Static } from "@sinclair/typebox";
 import type { ReleaseFeedSnapshot, SecurityManifest } from "@repo/core";
 import { CreateDeploymentResultSchema, isCreateDeploymentResult } from "./deployments";
@@ -33,6 +43,16 @@ export const ProjectSecurityResultSchema = Type.Object({
       evidence: Type.Array(Type.String()),
       confidence: Type.Union([Type.Literal("confirmed"), Type.Literal("possible")]),
       canRefresh: Type.Boolean(),
+      runtimePatch: Type.Optional(
+        Type.Object({
+          reviewId: Type.String(),
+          runtime: Type.Union([Type.Literal("node"), Type.Literal("bun")]),
+          currentVersion: Type.String(),
+          targetVersion: Type.String(),
+          buildImage: Type.String(),
+          runtimeImage: Type.String(),
+        }),
+      ),
       manualReviewRequired: Type.Optional(Type.Boolean()),
       refresh: Type.Optional(
         Type.Object({
@@ -115,6 +135,7 @@ export const ProjectUpdateSchema = Type.Object({
   appTemplateId: nullableString,
   kind: Type.Union([Type.Literal("commit"), Type.Literal("release"), Type.Literal("image")]),
   behind: Type.Boolean(),
+  unverified: Type.Optional(Type.Boolean()),
   latestInProgress: Type.Boolean(),
   inProgressDeploymentId: Type.Optional(nullableString),
   currentLabel: nullableString,
@@ -145,6 +166,17 @@ export const UpdateCollectionSchemas = {
   },
 } as const satisfies Record<string, ResourceOperationSchema>;
 export const UpdateProjectSchemas = {
+  runtimeSource: { action: "read", input: RuntimeSourceInputSchema, output: RuntimeSourceSchema },
+  previewRuntimeSource: {
+    action: "read",
+    input: RuntimeSourceEditSchema,
+    output: RuntimeSourcePreviewSchema,
+  },
+  publishRuntimeSource: {
+    action: "write",
+    input: PublishRuntimeSourceSchema,
+    output: PublishedRepositoryChange,
+  },
   security: { action: "read", output: ProjectSecurityResultSchema },
   checkSecurity: { action: "read", output: ProjectSecurityResultSchema },
   securityPolicy: {
@@ -156,9 +188,11 @@ export const UpdateProjectSchemas = {
     action: "write",
     input: Type.Object(
       {
+        composeRevision: Type.Optional(ComposeRevisionSchema),
         advisoryId: Type.String({ minLength: 1, maxLength: 100 }),
         deploymentId: Type.String({ minLength: 1 }),
         serviceId: Type.Optional(nullableString),
+        runtimePatchId: Type.Optional(Type.String({ pattern: "^[a-f0-9]{64}$" })),
       },
       { additionalProperties: false },
     ),
@@ -167,12 +201,14 @@ export const UpdateProjectSchemas = {
   },
   apply: {
     action: "write",
+    input: Type.Object({ composeRevision: Type.Optional(ComposeRevisionSchema) }, { additionalProperties: false }),
+    optionalInput: true,
     output: CreateDeploymentResultSchema,
     outputCheck: isCreateDeploymentResult,
   },
   updateRuntime: {
     action: "write",
-    input: RuntimeScopeSchema,
+    input: Type.Object({ ...RuntimeScopeSchema.properties, composeRevision: Type.Optional(ComposeRevisionSchema) }, { additionalProperties: false }),
     optionalInput: true,
     output: CreateDeploymentResultSchema,
     outputCheck: isCreateDeploymentResult,
@@ -190,6 +226,7 @@ export type AdvisoryFeedResult = Static<typeof AdvisoryFeedResultSchema>;
 export type SecurityOverview = Static<typeof SecurityOverviewSchema>;
 export type SecurityCheckPolicy = Static<typeof SecurityCheckPolicySchema>;
 export type ApplySecurityInput = Static<typeof UpdateProjectSchemas.applySecurity.input>;
+export type ApplyProjectUpdateInput = Static<typeof UpdateProjectSchemas.apply.input>;
 export type UpdateRuntimeInput = Static<typeof UpdateProjectSchemas.updateRuntime.input>;
 export type RuntimeImageCheckResult = Static<typeof RuntimeImageCheckResultSchema>;
 export interface UpdateOperations

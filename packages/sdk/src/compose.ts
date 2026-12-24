@@ -20,13 +20,16 @@ export function normalizeComposeServices(
 }
 import {
   commandToArgv,
-  composeBuildIssues,
+  readComposeBuildOptions,
+  composeDependencyNames,
   composeMountIssues,
   composeMountToSpec,
   composePortToSpec,
   parseComposeNamespace,
   parseContainerHosts,
+  readComposeDependsOnConditions,
   readComposeGpuConfig,
+  readComposeHealthcheckConfig,
   readComposeShmConfig,
   type ComposeAdvanced,
 } from "@repo/core";
@@ -98,12 +101,6 @@ function mapEnv(env: unknown): Record<string, string> {
   return {};
 }
 
-function mapDependsOn(deps: unknown): string[] {
-  if (Array.isArray(deps)) return deps.filter((d): d is string => typeof d === "string");
-  if (deps && typeof deps === "object") return Object.keys(deps);
-  return [];
-}
-
 function mapBuildArgs(raw: unknown): Record<string, string | null> | undefined {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
   const args: Record<string, string | null> = {};
@@ -158,9 +155,10 @@ export function mapComposeService(
   // `docker compose config` has already normalized local contexts to absolute
   // paths, so those are safe here (and are relativized back below). Everything
   // else follows the same fail-closed build policy as the API YAML importer:
-  // syncing must not silently discard a target, secret/SSH contract, malformed
+  // syncing must not silently discard a secret/SSH contract, malformed
   // arg, or another build option that can change the produced image.
-  for (const issue of composeBuildIssues(build, { allowAbsoluteContext: true })) {
+  const buildOptions = readComposeBuildOptions(build, { allowAbsoluteContext: true });
+  for (const issue of buildOptions.issues) {
     if (issue.blocking) errors.push(`  ${name}: ${issue.reason}`);
   }
   if (typeof build === "string") {
@@ -175,7 +173,7 @@ export function mapComposeService(
 
   const ports = mapPorts(d.ports);
   if (ports.length) svc.ports = ports;
-  const dependsOn = mapDependsOn(d.depends_on);
+  const dependsOn = composeDependencyNames(d.depends_on);
   if (dependsOn.length) svc.dependsOn = dependsOn;
   const environment = mapEnv(d.environment);
   if (Object.keys(environment).length) svc.environment = environment;
@@ -197,11 +195,21 @@ export function mapComposeService(
   // object; this mapper simply never filled it, so a synced stack lost its shared
   // namespaces the same way it lost read-only mounts.
   const { advanced, errors: namespaceErrors } = mapNamespaces(name, d);
+  Object.assign(advanced, buildOptions.config);
   errors.push(...namespaceErrors);
   const gpu = readComposeGpuConfig(d);
   Object.assign(advanced, gpu.config);
   const shm = readComposeShmConfig(d.shm_size);
   Object.assign(advanced, shm.config);
+  const healthcheck = readComposeHealthcheckConfig(d.healthcheck);
+  Object.assign(advanced, healthcheck.config);
+  const dependsOnConditions = readComposeDependsOnConditions(d.depends_on);
+  Object.assign(advanced, dependsOnConditions.config);
+  errors.push(
+    ...dependsOnConditions.issues
+      .filter((issue) => issue.blocking)
+      .map((issue) => `  ${name}: ${issue.reason}`),
+  );
   errors.push(...shm.issues.map((issue) => `  ${name}: ${issue.reason}`));
   errors.push(
     ...gpu.issues.filter((issue) => issue.blocking).map((issue) => `  ${name}: ${issue.reason}`),

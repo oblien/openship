@@ -2,6 +2,8 @@ import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics"
 import type { Context } from "hono";
 import { z } from "zod";
 import { AppError } from "@repo/core";
+import { checkPermissionOnResource } from "@repo/platform/engine/lib/authorization";
+import type { CloudResourceType } from "@repo/platform/engine/lib/cloud/resource-authority";
 import { getRequestContext } from "../../lib/request-context";
 import { ensureNamespace } from "@repo/platform/engine/lib/openship-cloud";
 import { createTenantCloudAdmin } from "@repo/platform/engine/lib/cloud-tenant-admin";
@@ -10,9 +12,9 @@ import { authorizeCloudRelayWorkspace } from "./cloud-relay-access";
 const id = z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/);
 const path = z.string().min(1).max(2048);
 const domain = z.string().min(1).max(253);
-const source = z.object({ workspace_id: id, path }).strict();
+const source = z.object({ vm_id: id, path }).strict();
 const action = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("proxy"), workspace: id, port: z.number().int().min(1).max(65535),
+  z.object({ kind: z.literal("proxy"), vm: id, port: z.number().int().min(1).max(65535),
     stripPrefix: z.boolean().optional(), path: path.optional() }).strict(),
   z.object({ kind: z.literal("rewrite"), to: path }).strict(),
   z.object({ kind: z.literal("redirect"), to: path, status: z.union([z.literal(301), z.literal(302), z.literal(307), z.literal(308)]).optional() }).strict(),
@@ -36,6 +38,17 @@ async function tenant(c: Context) {
   const ctx = getRequestContext(c);
   const workspaceId = await authorizeCloudRelayWorkspace(ctx, c.req.query("serverId"));
   return createTenantCloudAdmin(ctx.organizationId, await ensureNamespace(ctx.organizationId, workspaceId), workspaceId);
+}
+
+/** Resolve only against the authenticated Cloud tenant. A missing or
+ * inaccessible object gives the same response and never returns metadata. */
+export async function cloudResourceAccess(c: Context) {
+  const ctx = getRequestContext(c);
+  const { resourceType, resourceId } = await c.req.json<{ resourceType: CloudResourceType; resourceId: string }>();
+  if (resourceId === "*" || c.req.header("X-Organization-Id") !== ctx.organizationId ||
+    !await checkPermissionOnResource({ ...ctx, scopeMode: "fixed" }, { resourceType, resourceId, action: "read" }))
+    return c.json({ error: "Resource not found", code: "NOT_FOUND" }, 404);
+  return c.body(null, 204);
 }
 
 /** Each operation validates ownership through the same SaaS tenant delegate. */

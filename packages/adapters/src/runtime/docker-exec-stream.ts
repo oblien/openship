@@ -346,8 +346,8 @@ export function installDockerodeBuildKitSessionWorkaround(docker: { modem?: unkn
   };
   if (typeof modem.dial !== "function" || patchedBuildKitModems.has(modem)) return;
 
-  const originalDial = modem.dial.bind(modem);
-  modem.dial = (options, callback) => {
+  const originalDial = modem.dial;
+  modem.dial = function (options, callback) {
     const upgrade = headerValue(options.headers, "upgrade");
     if (
       options.path !== "/session" ||
@@ -355,7 +355,9 @@ export function installDockerodeBuildKitSessionWorkaround(docker: { modem?: unkn
       upgrade.toLowerCase() !== "h2c" ||
       !callback
     ) {
-      return originalDial(options, callback);
+      // Scoped requests (e.g. graceful stop) inherit this wrapper but have
+      // their own inactivity budget. Preserve the calling modem.
+      return originalDial.call(this ?? modem, options, callback);
     }
 
     const sessionId = headerValue(options.headers, "x-docker-expose-session-uuid");

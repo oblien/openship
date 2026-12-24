@@ -1,4 +1,36 @@
 {
+  "mailProducts": {
+    "mailboxes": {
+      "name": "共有メールボックス",
+      "description": "OpenShip がホストするチーム用メールボックス。"
+    },
+    "dedicated": {
+      "name": "専用メールサーバー",
+      "description": "新しい専用 VM でメールボックスを運用。マネージド送信を含みます。"
+    },
+    "sending": {
+      "name": "送信 API",
+      "description": "確認済みドメインからアプリのトランザクションメールを送信。"
+    }
+  },
+  "mailPlans": {
+    "solo": {
+      "name": "個人",
+      "tagline": "個人のプロジェクト向け。"
+    },
+    "team": {
+      "name": "チーム",
+      "tagline": "小規模なチーム向け。"
+    },
+    "business": {
+      "name": "ビジネス",
+      "tagline": "複数のブランドを運営するチーム向け。"
+    },
+    "scale": {
+      "name": "スケール",
+      "tagline": "顧客にサービスを提供するプラットフォーム向け。"
+    }
+  },
   "plans": {
     "free": {
       "name": "Free",
@@ -27,7 +59,7 @@
   },
   "features": {
     "everythingIn": "{inherited} の全機能に加えて:",
-    "staticOnly": "静的サイトのみ — SSG、SPA、素の HTML",
+    "staticOnly": "ビルド済みフォルダーから静的プロジェクトを{maxProjects}件公開",
     "anyWorkload": "何でも動かせる — コンテナ、Compose、ワーカー、Postgres、Redis",
     "runningServices": "同時に稼働するアプリ・データベース・ワーカー {runningServices} 個",
     "buildMinutes": "毎月 {buildMinutes} 分のビルド時間",

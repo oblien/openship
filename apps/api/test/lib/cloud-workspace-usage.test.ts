@@ -7,7 +7,11 @@ const h = vi.hoisted(() => ({
   allocation: vi.fn(),
   owner: vi.fn(),
   binding: vi.fn(),
+  runtimeStatus: vi.fn(),
   projects: vi.fn(),
+  project: vi.fn(),
+  service: vi.fn(),
+  deployment: vi.fn(),
   verifyLink: vi.fn(),
 }));
 vi.mock("@repo/platform/engine/config/env", async (original) => {
@@ -18,7 +22,9 @@ vi.mock("@repo/db", () => ({
   repos: {
     cloudWorkspace: { findByIdInOrganization: h.owner },
     cloudDockerWorkspace: { find: h.binding },
-    project: { listByWorkspace: h.projects },
+    project: { listByWorkspace: h.projects, findByIdInOrganization: h.project },
+    service: { findById: h.service },
+    deployment: { findById: h.deployment },
   },
 }));
 vi.mock("@repo/platform/engine/lib/cloud-capacity", () => ({
@@ -28,7 +34,10 @@ vi.mock("@repo/platform/engine/lib/cloud/server-link", () => ({
   requireLinkedCloudServer: h.verifyLink,
 }));
 vi.mock("@repo/platform/engine/lib/openship-cloud", () => ({
-  getNamespaceClient: async () => ({ client: {}, namespace: "ns-test" }),
+  getNamespaceClient: async () => ({
+    client: { vm: () => ({ apiAccess: { status: h.runtimeStatus } }) },
+    namespace: "ns-test",
+  }),
 }));
 vi.mock("@repo/adapters", async (original) => ({
   ...(await original<typeof import("@repo/adapters")>()),
@@ -42,6 +51,7 @@ vi.mock("@repo/adapters", async (original) => ({
   },
 }));
 import {
+  cloudServiceTerminalHasExited,
   measureCloudWorkspace,
   sampleCloudWorkspaceResources,
   workspaceBuildResources,
@@ -71,12 +81,13 @@ beforeEach(() => {
     linkedProjects: [],
     namespace: "ns-test",
   });
-  h.binding.mockResolvedValue({ workspaceId: "vm-test", namespace: "ns-test" });
+  h.binding.mockResolvedValue({ workspaceId: "vm-test", namespace: "ns-test", state: "ready" });
+  h.runtimeStatus.mockResolvedValue({ enabled: true });
   h.projects.mockResolvedValue([
     { id: "project-a", name: "API", slug: "api" },
     { id: "project-b", name: "Database", slug: "db" },
   ]);
-  h.allocation.mockResolvedValue({ workspace: { status: "running" }, allocation: capacity });
+  h.allocation.mockResolvedValue({ workspace: { id: "vm-test", status: "running" }, allocation: capacity });
   h.exec.mockImplementation(async (command) =>
     command.startsWith("for p in") ? "1024\n2048\n" : JSON.stringify(sample),
   );
@@ -179,6 +190,13 @@ describe("measured subscription workspace resources", () => {
     expect(h.dispose).not.toHaveBeenCalled();
     expect(workspaceBuildResources(result.capacity, result.usage)).toMatchObject({ cpuCores: 0, memoryMb: 0 });
   });
+  it("rejects build admission while a Cloud runtime still needs owner initialization", async () => {
+    h.runtimeStatus.mockResolvedValue({ enabled: false });
+    await expect(sampleCloudWorkspaceResources("org-test", "cws-test", false)).rejects.toMatchObject({
+      code: "CLOUD_RUNTIME_OWNER_INITIALIZATION_REQUIRED",
+    });
+    expect(h.exec).not.toHaveBeenCalled();
+  });
   it("uses a cheap host sample for build admission without scanning filesystem data", async () => {
     const result = await sampleCloudWorkspaceResources("org-test", "cws-test");
     expect(result.capacity).toEqual(capacity);
@@ -218,5 +236,51 @@ describe("builds inside the subscribed host", () => {
     expect(() => workspaceBuildResources(capacity, { ...usage, memoryAvailableMb: 500 }, { cpuCores: 1, memoryMb: 128 })).toThrow(
       "too little free memory",
     );
+  });
+});
+
+describe("Cloud service terminal exit confirmation", () => {
+  beforeEach(() => {
+    h.service.mockResolvedValue({ id: "svc-a", projectId: "project-a" });
+    h.project.mockResolvedValue({
+      id: "project-a", organizationId: "org-test", workspaceId: "cws-test", activeDeploymentId: "dep-a",
+    });
+    h.deployment.mockResolvedValue({
+      id: "dep-a", projectId: "project-a", organizationId: "org-test",
+      meta: {
+        managedWorkspaceId: "cws-test",
+        managedServer: { projectId: "project-a", ownerWorkspaceId: "cws-test", workspaceId: "vm-test" },
+      },
+    });
+  });
+
+  it.each([
+    ["idle\nidle\n", true],
+    ["idle\nbusy\n", false],
+    ["", false],
+  ])("requires a confirmed idle daemon for %j", async (output, idle) => {
+    h.exec.mockResolvedValue(output);
+    await expect(cloudServiceTerminalHasExited("org-test", "cws-test", "svc-a")).resolves.toBe(idle);
+    expect(h.exec).toHaveBeenCalledExactlyOnceWith(
+      expect.stringContaining("--filter 'label=openship.project=project-a'"), { timeout: 10_000 },
+    );
+    expect(h.dispose).toHaveBeenCalledOnce();
+  });
+
+  it("does not inspect a foreign project or a replacement provider VM", async () => {
+    h.project.mockResolvedValueOnce(null);
+    await expect(cloudServiceTerminalHasExited("org-test", "cws-test", "svc-a")).resolves.toBe(false);
+    expect(h.project).toHaveBeenCalledWith("project-a", "org-test");
+    expect(h.deployment).not.toHaveBeenCalled();
+
+    h.allocation.mockResolvedValueOnce({ workspace: { id: "other-vm", status: "running" } });
+    await expect(cloudServiceTerminalHasExited("org-test", "cws-test", "svc-a")).resolves.toBe(false);
+    expect(h.exec).not.toHaveBeenCalled();
+  });
+
+  it("does not inspect another VM when the active release's binding has changed", async () => {
+    h.binding.mockResolvedValue({ workspaceId: "vm-replacement", namespace: "ns-test", state: "ready" });
+    await expect(cloudServiceTerminalHasExited("org-test", "cws-test", "svc-a")).resolves.toBe(false);
+    expect(h.exec).not.toHaveBeenCalled();
   });
 });

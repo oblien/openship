@@ -13,6 +13,7 @@ import { defineConfig } from "vitest/config";
  */
 export default defineConfig({
   test: {
+    env: { BETTER_AUTH_SECRET: crypto.randomUUID() },
     hookTimeout: 60_000,
     testTimeout: 30_000,
   },

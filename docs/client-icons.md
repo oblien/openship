@@ -1,8 +1,13 @@
 # Client icons
 
+Feature cards, onboarding and empty-state graphics use the approved
+[product illustration style](illustrations.md) and shared
+`@repo/ui/illustrations` entry point. That larger artwork complements the
+compact control glyphs documented here.
+
 The dashboard, Openship Cloud UI, and desktop chrome use the same icon catalog
-from `@repo/ui/icons`. The default theme is `outline-modern`, with 201 bundled
-PNGs in `apps/dashboard/public/icons` (about 454 KiB total). Source files retain
+from `@repo/ui/icons`. The default theme is `outline-modern`, with 202 bundled
+PNGs in `apps/dashboard/public/icons` (about 455 KiB total). Source files retain
 their original square dimensions.
 
 The dashboard's `ThemeIcon` shares the current-theme symbols across the sidebar,
@@ -160,11 +165,13 @@ Charts, progress geometry, topology edges, decorative illustrations, and the
 Openship wordmark remain vectors. Dynamic application/framework/provider logos,
 favicons, flags, and user artwork retain their existing content sources. The
 separate marketing site and `apps/email/client` are outside this pass.
+The marketing language switcher reuses the catalog's `languages` icon, with the
+same original PNG bundled in `apps/web/public/icons` and the shared mask renderer.
 
 ## Asset provenance
 
-- 182 assets were selected from the supplied `~/Documents/png-icons` library;
-  their filenames are preserved for CDN mirroring.
+- 184 assets were selected from the supplied `~/Documents/png-icons` library;
+  their filenames are preserved for CDN mirroring. Use `terminal-prompt` for the unboxed CLI prompt and `terminal` for a terminal window.
 - 9 symbols retain the previous Lucide artwork as bundled outline PNGs where
   the library did not offer a suitable equivalent: `archive`, `bug`,
   `circle-dashed`, `hard-drive`, `infinity`, `memory`, `more`, `pin-off`, and

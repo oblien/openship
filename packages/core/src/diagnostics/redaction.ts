@@ -1,3 +1,4 @@
+import { redactAuthentication } from "../redact-authentication";
 import { KnownValueText } from "./known-value-text";
 
 /** Diagnostics are an allowlist, never a serialization of a request or SDK error. */
@@ -24,29 +25,22 @@ export function redactDiagnosticText(value: string, limit = 2048, secrets: reado
   const input = secrets.some(Boolean)
     ? new KnownValueText(value, secrets, MAX_SECRET_INPUT)
     : value.slice(0, MAX_INPUT);
-  const text = input
+  const sanitized = input
     .replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, "")
-    .replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, "")
-    .replace(
-      /-----BEGIN [^-]*(?:PRIVATE KEY|CERTIFICATE)-----[\s\S]*?(?:-----END [^-]+-----|$)/g,
-      "[REDACTED PEM]",
-    )
-    .replace(
-      /\b(?:authorization|proxy-authorization|cookie|set-cookie|x-internal-token|x-api-key)\s*[:=][^\r\n]*/gi,
-      "[REDACTED HEADER]",
-    )
-    .replace(/\b(?:Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+/gi, "[REDACTED AUTH]")
+    .replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, "");
+  const text = redactAuthentication(sanitized)
     .replace(
       /\bchallenge\s+["'][^"'\r\n]*(?:["']|$)(?:,\s*expected\s+["'][^"'\r\n]*(?:["']|$))?/gi,
       "challenge [REDACTED]",
     )
     .replace(/\b(?:command failed|executing command|command:)\s*[^\n]*/gi, "[REDACTED COMMAND]")
+    // Compose argv and health checks can carry the same options as JSON arrays.
     .replace(
-      /(?:--(?:password|passwd|secret|token|api-key|private-key|eab-hmac-key|eab-kid)|-pass)\s+(?:"[^"\n]*(?:"|$)|'[^'\n]*(?:'|$)|[^\s]+)/gi,
+      /(?:--(?:password|passwd|secret|token|api-key|private-key|eab-hmac-key|eab-kid|requirepass|masterauth)|-pass)(?:\s+|"\s*,\s*)(?:"(?:\\.|[^"\\\n])*(?:"|$)|'[^'\n]*(?:'|$)|[^\s]+)/gi,
       "[REDACTED ARGUMENT]",
     )
     .replace(
-      /\b(?:gh[pousr]_|github_pat_|sk_(?:live_|test_)?|oblien_)[A-Za-z0-9_-]{12,}/g,
+      /\b(?:gh[pousr]_|github_pat_|opsh_(?:pat|send|mail)_|omk_|sk_(?:live_|test_)?|oblien_)[A-Za-z0-9_-]{12,}/g,
       "[REDACTED TOKEN]",
     )
     .replace(/\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]*)?/g, "[REDACTED TOKEN]")

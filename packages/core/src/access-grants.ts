@@ -33,7 +33,9 @@
  * doors — `checkPermission` or `canUseGitHubRepo`.
  */
 
+import { GIT_PROVIDERS } from "./git-providers";
 import type { Capability } from "./access-capabilities";
+import type { TeamRole } from "./types";
 
 /**
  * "create" is a collection-only capability: it authorizes creating NEW rows of a
@@ -49,27 +51,58 @@ export type Permission = "read" | "write" | "admin" | "create";
  */
 export type GrantPermission = Permission | Capability;
 
+type OrganizationPrincipal = {
+  readonly role?: string | null;
+  readonly tokenScope?: { readonly tokenId: string } | null;
+};
+
+/** Organization-wide duties such as managing membership or transferring ownership.
+ * Resource operations always use their own grants. A scoped credential cannot
+ * inherit a role from the account that issued it. */
+export function hasOrganizationRole(
+  principal: OrganizationPrincipal | null | undefined,
+  minimum: TeamRole,
+): boolean {
+  if (!principal || principal.tokenScope) return false;
+  const { role } = principal;
+  switch (minimum) {
+    case "owner": return role === "owner";
+    case "admin": return role === "owner" || role === "admin";
+    case "member": return role === "owner" || role === "admin" || role === "member";
+    default: return false;
+  }
+}
+
+/** Resource lists must apply individual grants before grouping or counting. */
+export function isGrantRestricted(principal: OrganizationPrincipal): boolean {
+  return !!principal.tokenScope || principal.role === "restricted";
+}
+
 /**
  * Every value a grant row's `resource_type` may hold. Wider than the grantable
  * set: the nested leaves are here because a permission tag names them, not
  * because a grant can key on them. Runtime validators and the TypeScript union
  * derive from this same list.
  */
+const providerRoots = GIT_PROVIDERS.map(({ grantTypes }) => grantTypes.root);
+const repositoryGrantTypes = GIT_PROVIDERS.flatMap(({ grantTypes }) => [
+  grantTypes.namespace,
+  grantTypes.repository,
+]);
+type RepositoryGrantType = (typeof repositoryGrantTypes)[number];
+
 export const RESOURCE_TYPES = [
   "project",
   "server",
   "mail_server",
+  "mail_sender",
   "backup_destination",
   "billing",
   "audit",
   "analytics",
-  "github",
-  // GitHub access control is default-deny and owner-granted. "github"
-  // (resourceId "*") = all GitHub; "github_installation" (resourceId = the
-  // account LOGIN, not an installation id) = every repo under one account;
-  // "github_repository" (resourceId = "owner/repo") = a single repo.
-  "github_installation",
-  "github_repository",
+  ...providerRoots,
+  "git",
+  ...repositoryGrantTypes,
   "permissions",
   "domain",
   "settings",
@@ -98,7 +131,7 @@ export const ORG_SINGLETON_RESOURCE_TYPES: readonly ResourceType[] = [
   "billing",
   "audit",
   "analytics",
-  "github",
+  ...providerRoots,
   "permissions",
   "settings",
   "job",
@@ -122,30 +155,7 @@ export function isOrgSingletonResourceType(type: string): boolean {
  * MCP tool layer hard-denies the `tokens` module. `terminal` is withheld because
  * its only routes are WebSocket upgrades, so no grant can produce a usable
  * capability.
- */
-export type GrantableResourceType = Extract<
-  ResourceType,
-  | "project"
-  | "server"
-  | "mail_server"
-  | "backup_destination"
-  | "billing"
-  | "audit"
-  | "github_installation"
-  | "github_repository"
-  // Platform features. Enforcement for these already worked — the wildcard arm of
-  // `checkPermission` authorizes a `{type,"*",[verb]}` grant — but no UI or API
-  // could produce the grant, so ~59 MCP tools were reachable only by an unscoped
-  // "full account access" binding. There was no middle setting.
-  | "job"
-  | "notifications"
-  | "analytics"
-  | "settings"
-  | "updates"
-  | "cloud"
->;
-
-/**
+ *
  * Grantable types in canonical DISPLAY order — resources first (most-used first),
  * then the platform features. Order is load-bearing: the picker's tab strip, the
  * consent screen's offering, and the summary panel's grouping all read it, so one
@@ -153,11 +163,10 @@ export type GrantableResourceType = Extract<
  * the first. Every membership check goes through the derived Set, so callers that
  * only care about "is this grantable" are unaffected by reordering.
  */
-export const GRANTABLE_RESOURCE_TYPES: readonly GrantableResourceType[] = [
+export const GRANTABLE_RESOURCE_TYPES = [
   "project",
-  // Authorized by canUseGitHubRepo, NOT by checkPermission — see github-access.ts.
-  "github_installation",
-  "github_repository",
+  // Namespace and repository grants are authorized by their provider adapter.
+  ...repositoryGrantTypes,
   "server",
   "mail_server",
   "backup_destination",
@@ -170,7 +179,9 @@ export const GRANTABLE_RESOURCE_TYPES: readonly GrantableResourceType[] = [
   "cloud",
   "audit",
   "billing",
-];
+] as const satisfies readonly ResourceType[];
+
+export type GrantableResourceType = (typeof GRANTABLE_RESOURCE_TYPES)[number];
 
 const GRANTABLE_SET: ReadonlySet<string> = new Set(GRANTABLE_RESOURCE_TYPES);
 
@@ -198,8 +209,7 @@ export const PLATFORM_GRANT_TYPES: readonly GrantableResourceType[] =
  */
 export const PRIMARY_GRANT_TYPES: readonly GrantableResourceType[] = [
   "project",
-  "github_installation",
-  "github_repository",
+  ...repositoryGrantTypes,
 ];
 
 const PRIMARY_SET: ReadonlySet<string> = new Set(PRIMARY_GRANT_TYPES);
@@ -259,6 +269,13 @@ export function grantableTypesForMode(selfHosted: boolean): GrantableResourceTyp
   );
 }
 
+function repositoryGrantLabels(plural: boolean) {
+  return Object.fromEntries(GIT_PROVIDERS.flatMap(({ name, grantTypes, namespaceLabel }) => [
+    [grantTypes.namespace, `${name} ${namespaceLabel}${plural ? "s" : ""}`],
+    [grantTypes.repository, `${name} repo${plural ? "s" : ""}`],
+  ])) as Record<RepositoryGrantType, string>;
+}
+
 /** Plural label for a picker tab or a summary group heading. */
 export const RESOURCE_TYPE_LABELS: Record<GrantableResourceType, string> = {
   project: "Projects",
@@ -267,8 +284,7 @@ export const RESOURCE_TYPE_LABELS: Record<GrantableResourceType, string> = {
   backup_destination: "Backup destinations",
   billing: "Billing",
   audit: "Audit log",
-  github_installation: "GitHub orgs",
-  github_repository: "GitHub repos",
+  ...repositoryGrantLabels(true),
   job: "Jobs",
   notifications: "Notifications",
   analytics: "Analytics",
@@ -289,8 +305,7 @@ export const RESOURCE_TYPE_LABELS_SINGULAR: Record<GrantableResourceType, string
   backup_destination: "Backup destination",
   billing: "Billing",
   audit: "Audit log",
-  github_installation: "GitHub org",
-  github_repository: "GitHub repo",
+  ...repositoryGrantLabels(false),
   job: "Jobs",
   notifications: "Notifications",
   analytics: "Analytics",

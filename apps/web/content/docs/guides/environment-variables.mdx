@@ -1,21 +1,19 @@
 ---
 title: Environment variables & secrets
-description: Give your app its settings and secrets — add them in the Configuration tab or the CLI, keep the sensitive ones masked, and apply changes without a full rebuild.
+description: Configure shared build inputs and service runtime overrides, protect secrets, and apply changes to the intended workload.
 ---
 
 import { Step, Steps } from "fumadocs-ui/components/steps";
 
-Most apps need a few pieces of information to run: a database address, an API key, a "am I in production?"
-flag. Those are **environment variables** — little named settings your app reads when it starts. Think of
-them as sticky notes you hand your app: `DATABASE_URL = ...`, `STRIPE_KEY = ...`. Openship keeps those notes
-for you, hands them to your app every time it builds and runs, and hides the sensitive ones so nobody can
-read them over your shoulder.
+Manage build inputs and runtime configuration without committing secrets to source. Shared project
+values, Compose values, and service overrides have distinct scopes. Check the scope and apply behavior
+before rotating a value used by more than one service.
 
 <Callout title="What you need first">
 
 - A project you've already created in Openship (if not, start with [Deploy from GitHub](/docs/guides/deploy-from-github)).
 - The names and values you want to set — for example `DATABASE_URL` and its connection string.
-- Nothing else. Openship encrypts and stores the values for you.
+- Access to edit the project or service and a plan to apply or rebuild affected workloads.
 
 </Callout>
 
@@ -25,11 +23,15 @@ read them over your shoulder.
 
 <Step>
 
-### Open the Configuration tab
+<span id="open-the-configuration-tab" />
 
-Go to your project and open the **Configuration** tab. Find the **Environment variables** card and press
-**Edit**. A panel opens showing the variables you already have (empty is fine — a brand-new app often has
-none).
+### Choose the environment scope
+
+For a running workload, open **Services → select a service → Environment**. Single applications
+and Compose services use this same editor.
+
+For shared build inputs, open the project settings and **Project environment**. The single-application
+shortcut opens its service editor. Check each row's source before editing an inherited value.
 
 </Step>
 
@@ -37,10 +39,24 @@ none).
 
 ### Add a variable
 
+In the project environment, choose **Build & runtime**, **Build only**, or **Runtime only**.
+New environments open on **Build & runtime**. Adding rows, pasting text, and dropping a
+`.env` file all use the selected tab.
+
 Press **Add variable**. You get a row with two boxes: the **KEY** on the left (the name, like `DATABASE_URL`)
 and the **value** on the right. Type both.
 
 Add as many rows as you need. To remove one, press the trash icon at the end of its row.
+
+**Add variable** is also in the top toolbar and inserts a row at the top of a long list.
+Choose **Edit as text** to switch this card to a `.env` textarea for the selected scope. It accepts
+`KEY=value` entries, comments and quoted multiline values. **Edit as rows** switches back.
+After an edit, choose **Apply changes** to return to the rows, then save or deploy as usual. Removing an entry removes that variable.
+
+Saved values remain masked as `••••••••`. Leave that placeholder on its original key to
+keep the stored value, or enter a replacement, including an empty value. Opening text editing
+does not reveal secrets. Connection-managed variables must remain unchanged. Invalid syntax
+or duplicate names block Apply, and Cancel discards the text draft.
 
 </Step>
 
@@ -89,6 +105,42 @@ never re-typed it, so it's never re-sent.
   immediately — see [Apply without a full rebuild](#apply-without-a-full-rebuild) below. Otherwise
   the new values take effect the next time you deploy.
 </Callout>
+
+## Link a runtime variable to OpenBao or Infisical
+
+1. In **Settings → Connections**, add **OpenBao** or **Infisical**. Give its machine identity read access to the secret paths these workloads may use. For OpenBao, enter an AppRole role ID, secret ID, and KV v2 mount. For Infisical, enter the Universal Auth client ID and secret, project ID, and environment slug.
+2. Grant the connection to the specific OpenShip project and environment. Editors of that project can select secrets the machine identity can read. Use separate identities when two projects need different access. OpenShip Cloud requires a publicly reachable HTTPS origin. Self-hosted and desktop installations can use a private HTTPS origin reachable from the controller.
+3. In the project or service **Environment** editor, choose **Link external secret**. For example, link the app variable `DATABASE_URL` to the `url` field of the OpenBao secret at `payments/database`. For Infisical, enter the folder path and secret name.
+4. Redeploy the workload. A fresh deployment reads the current version. Rotation takes effect on the next deployment. A retry of a retained build or a rollback requests the version recorded for that release. If access was revoked or that version was deleted, deployment stops before replacing the running workload.
+
+The application receives the resolved value in its runtime environment. The build and dashboard use the reference only. Keep historical versions at the provider for as long as you need to roll back. Revoking a grant stops future reads. Replace or stop already-running workloads to remove a previously injected value.
+
+## Build logs and Docker secrets
+
+Generated Docker builds pass the environment through temporary BuildKit secret
+mounts. Values are available to workspace preparation, installation and build
+commands, without embedding them in the generated Dockerfile or image history.
+BuildKit must be available on the build host. Cloud and protected SSH builds use the existing
+worker; trusted SSH servers using native BuildKit also receive secret mounts.
+Docker Engine API builds with explicit CPU/memory limits
+must use a protected server worker because the Engine API cannot enforce those
+limits under BuildKit.
+
+Deployment logs mask configured environment values before live streaming and
+storage, including values not marked secret in the editor. Failure summaries and
+notifications use the same protection. Shell-quoted, JSON-escaped and multi-line
+values are covered; an application's own encoding or transformation of a value
+cannot be reliably detected. Avoid printing credentials in application code.
+
+Repository Dockerfiles retain their existing build-argument behavior. Docker `ARG`
+and `ENV` can persist values in image metadata or layers, so they should not carry
+private runtime-only values. A framework may also intentionally bake public build
+variables into browser assets. Log masking does not make those assets private or
+change which variables your build receives.
+
+This protection applies to new builds. If an earlier build exposed credentials,
+rotate those credentials and remove the affected historical deployment logs and
+copies retained in notifications or backups.
 
 ## When your app sees these values
 
@@ -226,12 +278,11 @@ values, including dollar signs, quotes, and multiline values, without expanding 
 
 ## Apply without a full rebuild
 
-Rebuilding an app just to change a setting is slow — nothing about your _code_ changed. So when you save an
-env change and the project is already deployed, the editor shows an **Apply (restart, no rebuild)** button.
+A runtime-only change can use the existing image. Save the values and use the available apply action
+for that workload. Values consumed during a build require a rebuild.
 
 Press it and Openship recreates the running container from the image it already built, with the new values
-injected. No git clone, no build — just a quick restart. It's the fastest way to roll out a changed key or a
-rotated secret.
+injected. No git clone, no build — just a quick restart. Use this for runtime configuration or credential changes that do not alter the built artifact.
 
 From the terminal, `openship deploy --refresh` (shown below) applies environment
 changes through a deployment without rebuilding.

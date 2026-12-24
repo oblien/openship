@@ -24,6 +24,7 @@ export const NotificationCollectionSchemas = {
 export const NotificationResourceSchemas = {
   updateChannel: { action: "write", input: UpdateChannelBody, output: Type.Object({ channel: Type.Union([NotificationChannelSchema, Type.Null()]), secret: Type.Optional(Type.String()) }) },
   testChannel: { action: "write", output: Type.Union([Type.Object({ ok: Type.Literal(true), verified: Type.Boolean() }), Type.Object({ ok: Type.Literal(false), error: Type.String() })]) },
+  authorizeX: { action: "write", output: Type.Object({ authorizeUrl: Type.String() }) },
   removeChannel: { action: "write", output: ok },
   removeSubscription: { action: "write", output: ok },
   markSeen: { action: "write", output: ok },

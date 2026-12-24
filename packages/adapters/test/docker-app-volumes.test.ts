@@ -58,6 +58,16 @@ describe("DockerRuntime.deploy persistent storage", () => {
     expect(created.HostConfig.Binds).toEqual(["/srv/uploads:/app/storage"]);
   });
 
+  it("keeps combined options at container creation and scopes only named volumes", async () => {
+    const created = await captureCreate({
+      volumes: ["assets:/app/assets:ro,nocopy", "/srv/config:/app/config:ro,Z"],
+    });
+    expect(created.HostConfig.Binds).toEqual([
+      "openship-my-app-assets:/app/assets:ro,nocopy",
+      "/srv/config:/app/config:ro,Z",
+    ]);
+  });
+
   it("falls back to runtimeName for the scope when slug is absent", async () => {
     const created = await captureCreate({ slug: undefined, volumes: ["storage:/app/storage"] });
     expect(created.HostConfig.Binds).toEqual(["openship-my-app-storage:/app/storage"]);

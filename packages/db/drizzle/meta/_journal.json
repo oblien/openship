@@ -1569,6 +1569,342 @@
       "when": 1793725200000,
       "tag": "0223_cloud_customer_email",
       "breakpoints": true
+    },
+    {
+      "idx": 224,
+      "version": "7",
+      "when": 1793728800000,
+      "tag": "0224_server_build_cache_budget",
+      "breakpoints": true
+    },
+    {
+      "idx": 225,
+      "version": "7",
+      "when": 1794012724829,
+      "tag": "0225_retire_cloud_product_analytics",
+      "breakpoints": true
+    },
+    {
+      "idx": 226,
+      "version": "7",
+      "when": 1794189670404,
+      "tag": "0226_build_execution_ownership",
+      "breakpoints": true
+    },
+    {
+      "idx": 227,
+      "version": "7",
+      "when": 1794197400000,
+      "tag": "0227_customer_cancellation_email",
+      "breakpoints": true
+    },
+    {
+      "idx": 228,
+      "version": "7",
+      "when": 1794348000000,
+      "tag": "0228_connection_value_template",
+      "breakpoints": true
+    },
+    {
+      "idx": 229,
+      "version": "7",
+      "when": 1794373200000,
+      "tag": "0229_support_intake_blocks",
+      "breakpoints": true
+    },
+    {
+      "idx": 230,
+      "version": "7",
+      "when": 1794373201000,
+      "tag": "0230_restore_workspace_security_fields",
+      "breakpoints": true
+    },
+    {
+      "idx": 231,
+      "version": "7",
+      "when": 1794373202000,
+      "tag": "0231_project_icon_url",
+      "breakpoints": true
+    },
+    {
+      "idx": 232,
+      "version": "7",
+      "when": 1794373203000,
+      "tag": "0232_project_icon_cleanup",
+      "breakpoints": true
+    },
+    {
+      "idx": 233,
+      "version": "7",
+      "when": 1795223436981,
+      "tag": "0233_git_provider_previews",
+      "breakpoints": true
+    },
+    {
+      "idx": 234,
+      "version": "7",
+      "when": 1795223437981,
+      "tag": "0234_git_webhook_delivery_scope",
+      "breakpoints": true
+    },
+    {
+      "idx": 235,
+      "version": "7",
+      "when": 1795223438981,
+      "tag": "0235_default_rollback_window",
+      "breakpoints": true
+    },
+    {
+      "idx": 236,
+      "version": "7",
+      "when": 1795223438982,
+      "tag": "0236_managed_mail_service",
+      "breakpoints": true
+    },
+    {
+      "idx": 237,
+      "version": "7",
+      "when": 1795223439981,
+      "tag": "0237_shared_mail_hosts",
+      "breakpoints": true
+    },
+    {
+      "idx": 238,
+      "version": "7",
+      "when": 1795223440981,
+      "tag": "0238_dedicated_mail_orders",
+      "breakpoints": true
+    },
+    {
+      "idx": 239,
+      "version": "7",
+      "when": 1795223441981,
+      "tag": "0239_mail_plan_changes",
+      "breakpoints": true
+    },
+    {
+      "idx": 240,
+      "version": "7",
+      "when": 1795223442982,
+      "tag": "0240_mail_tenant_access",
+      "breakpoints": true
+    },
+    {
+      "idx": 241,
+      "version": "7",
+      "when": 1795223443982,
+      "tag": "0241_mail_placement_services",
+      "breakpoints": true
+    },
+    {
+      "idx": 242,
+      "version": "7",
+      "when": 1795223444982,
+      "tag": "0242_mail_sending_services",
+      "breakpoints": true
+    },
+    {
+      "idx": 243,
+      "version": "7",
+      "when": 1795223445982,
+      "tag": "0243_dedicated_mail_installer_binding",
+      "breakpoints": true
+    },
+    {
+      "idx": 244,
+      "version": "7",
+      "when": 1795223446982,
+      "tag": "0244_mail_recipient_packs",
+      "breakpoints": true
+    },
+    {
+      "idx": 245,
+      "version": "7",
+      "when": 1795223447982,
+      "tag": "0245_expired_registry_images",
+      "breakpoints": true
+    },
+    {
+      "idx": 246,
+      "version": "7",
+      "when": 1795223448982,
+      "tag": "0246_runtime_install_command",
+      "breakpoints": true
+    },
+    {
+      "idx": 247,
+      "version": "7",
+      "when": 1795223448983,
+      "tag": "0247_oblien_connected_servers",
+      "breakpoints": true
+    },
+    {
+      "idx": 248,
+      "version": "7",
+      "when": 1795223448984,
+      "tag": "0248_compute_destinations",
+      "breakpoints": true
+    },
+    {
+      "idx": 249,
+      "version": "7",
+      "when": 1795223449982,
+      "tag": "0249_external_secrets",
+      "breakpoints": true
+    },
+    {
+      "idx": 250,
+      "version": "7",
+      "when": 1795223450982,
+      "tag": "0250_compute_provision_step",
+      "breakpoints": true
+    },
+    {
+      "idx": 251,
+      "version": "7",
+      "when": 1795223451982,
+      "tag": "0251_cloud_account_reports",
+      "breakpoints": true
+    },
+    {
+      "idx": 252,
+      "version": "7",
+      "when": 1795223452982,
+      "tag": "0252_server_source_machine",
+      "breakpoints": true
+    },
+    {
+      "idx": 253,
+      "version": "7",
+      "when": 1795223452983,
+      "tag": "0253_compute_deletion_receipts",
+      "breakpoints": true
+    },
+    {
+      "idx": 254,
+      "version": "7",
+      "when": 1795223452984,
+      "tag": "0254_compute_power",
+      "breakpoints": true
+    },
+    {
+      "idx": 255,
+      "version": "7",
+      "when": 1795223452985,
+      "tag": "0255_advisory_feed_authentication",
+      "breakpoints": true
+    },
+    {
+      "idx": 256,
+      "version": "7",
+      "when": 1795223452986,
+      "tag": "0256_google_compute_provider",
+      "breakpoints": true
+    },
+    {
+      "idx": 257,
+      "version": "7",
+      "when": 1795223452987,
+      "tag": "0257_aws_release_destination",
+      "breakpoints": true
+    },
+    {
+      "idx": 258,
+      "version": "7",
+      "when": 1795223452988,
+      "tag": "0258_aws_release_account_binding",
+      "breakpoints": true
+    },
+    {
+      "idx": 259,
+      "version": "7",
+      "when": 1795223452989,
+      "tag": "0259_env_var_phase",
+      "breakpoints": true
+    },
+    {
+      "idx": 260,
+      "version": "7",
+      "when": 1795223452990,
+      "tag": "0260_cloudflare_account_services",
+      "breakpoints": true
+    },
+    {
+      "idx": 261,
+      "version": "7",
+      "when": 1795223452991,
+      "tag": "0261_cloudflare_release_destination",
+      "breakpoints": true
+    },
+    {
+      "idx": 262,
+      "version": "7",
+      "when": 1795223452992,
+      "tag": "0262_managed_backup_destinations",
+      "breakpoints": true
+    },
+    {
+      "idx": 263,
+      "version": "7",
+      "when": 1795223452993,
+      "tag": "0263_hosted_dns_records",
+      "breakpoints": true
+    },
+    {
+      "idx": 264,
+      "version": "7",
+      "when": 1795223452994,
+      "tag": "0264_hosted_dns_ownership",
+      "breakpoints": true
+    },
+    {
+      "idx": 265,
+      "version": "7",
+      "when": 1795223452995,
+      "tag": "0265_reconcile_provider_preview",
+      "breakpoints": true
+    },
+    {
+      "idx": 266,
+      "version": "7",
+      "when": 1795223452996,
+      "tag": "0266_operator_managed_origin",
+      "breakpoints": true
+    },
+    {
+      "idx": 267,
+      "version": "7",
+      "when": 1795223452997,
+      "tag": "0267_provider_imports",
+      "breakpoints": true
+    },
+    {
+      "idx": 268,
+      "version": "7",
+      "when": 1795223452998,
+      "tag": "0268_mail_attachment_sends",
+      "breakpoints": true
+    },
+    {
+      "idx": 269,
+      "version": "7",
+      "when": 1795223452999,
+      "tag": "0269_mail_newsletter_setup",
+      "breakpoints": true
+    },
+    {
+      "idx": 270,
+      "version": "7",
+      "when": 1795223453000,
+      "tag": "0270_project_static_publisher",
+      "breakpoints": true
+    },
+    {
+      "idx": 271,
+      "version": "7",
+      "when": 1795223453001,
+      "tag": "0271_management_trial",
+      "breakpoints": true
     }
   ]
 }

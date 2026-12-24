@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import {
+  DEFAULT_GIT_PROVIDER,
   AppError,
   ACTIONS_MAX_JOB_SECONDS,
   safeErrorMessage,
@@ -191,7 +192,7 @@ export async function synchronizeGitHubRun(
       ref,
       eventName: remote.event,
       event: {},
-      actor: remote.actor?.login ?? "github",
+      actor: remote.actor?.login ?? DEFAULT_GIT_PROVIDER,
       untrusted:
         remote.head_repository?.id !== remote.repository.id ||
         remote.event === "pull_request_target",
@@ -355,22 +356,26 @@ export async function synchronizeGitHubWorkflow(ctx: ExecutionContext, workflow:
   }
 }
 
-const controllerId = `github-actions-${randomUUID()}`;
-export async function reconcileGitHubWorkflows(signal?: AbortSignal) {
-  for (const candidate of await repos.actions.pendingGitHubWorkflows()) {
+export async function reconcileGitHubWorkflows(signal?: AbortSignal, requestedOnly = false) {
+  if (signal?.aborted) return;
+  const candidates = await repos.actions.pendingGitHubWorkflows(new Date(), requestedOnly ? 3 : 25, requestedOnly);
+  for (const candidate of candidates) {
     if (signal?.aborted) return;
+    // A delayed renewal must never extend a later claim, even on this controller.
+    const owner = `github-actions-${randomUUID()}`;
     const workflow = await repos.actions.claimGitHubSync(
       candidate.organizationId,
       candidate.id,
-      controllerId,
+      owner,
+      requestedOnly,
     );
     if (!workflow) continue;
     let lost = false;
     const timer = setInterval(() => {
       void repos.actions
-        .claimGitHubSync(workflow.organizationId, workflow.id, controllerId)
-        .then((row) => {
-          if (!row) lost = true;
+        .renewGitHubSync(workflow.organizationId, workflow.id, owner)
+        .then((renewed) => {
+          if (!renewed) lost = true;
         })
         .catch((error) => {
           lost = true;
@@ -393,7 +398,7 @@ export async function reconcileGitHubWorkflows(signal?: AbortSignal) {
         await repos.actions.finishGitHubSync(
           workflow.organizationId,
           workflow.id,
-          controllerId,
+          owner,
           null,
         );
     } catch (error) {
@@ -401,7 +406,7 @@ export async function reconcileGitHubWorkflows(signal?: AbortSignal) {
         await repos.actions.finishGitHubSync(
           workflow.organizationId,
           workflow.id,
-          controllerId,
+          owner,
           safeErrorMessage(error),
           60_000,
         );

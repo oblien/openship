@@ -1,5 +1,7 @@
 # Self-hosted email - target architecture
 
+For the implemented self-hosted and Cloud flows, see [Managed mail](MANAGED.md).
+
 Status: **target state, not current.** Today only the engine (iRedMail) and Zero
 (server + client) exist side-by-side. This document is the blueprint we're
 moving toward.
@@ -43,6 +45,19 @@ don't receive mail through this system unless an admin creates a mailbox for
 themselves separately.
 
 ---
+
+## Mail engine security updates
+
+The mail image requires Debian 12's Dovecot/Pigeonhole security backports from
+[DLA-4873-1](https://security-tracker.debian.org/tracker/DLA-4873-1).
+`dovecot-core`, `dovecot-sieve` and `dovecot-managesieved` must be installed at
+`1:2.3.19.1+dfsg1-2.1+deb12u7` or newer; the image build fails otherwise. Check
+the full Debian package version with `dpkg-query`, since `dovecot --version`
+does not identify Debian's backported fixes.
+
+Updating the API or dashboard does not update existing mail engine or webmail
+containers. Those images must also be updated, preserving their existing data
+mounts. Host-installed engines need the corresponding distribution security updates.
 
 ## Database topology - one host, four DBs
 
@@ -403,3 +418,77 @@ This document covers Phase 0. Phase 1 has shipped (db-email).
 - A shared user table between openship and email. They're separate
   identities; openship admins create mailboxes for OTHER people (or
   themselves separately).
+
+## Personal notification channels
+
+Webmail owns personal notification rules in its SQLite database. The authenticated mailbox
+determines the owner. The submitted mailbox ID only guards against another tab switching accounts.
+The encrypted destination and filters are bound to the mailbox, the channel ID and the mailbox
+credential at setup. Only enabled channels retain a separate, encrypted IMAP grant.
+Removing the channel deletes both. Neither MCP grants nor control-plane permissions grant access.
+
+The Webmail worker polls only enabled channels. Count alerts share a read-only IMAP check
+when their mailbox credentials match. These alerts use UIDs and, when filtering, envelopes.
+They never request message bodies. Each channel starts at the inbox's current
+UIDNEXT. Changed UIDVALIDITY or rejected credentials pause the channel. Keep the SQLite file
+and SESSION_ENCRYPTION_KEY persistent across restarts.
+
+Each pass checks up to 128 UID positions per folder. For alerts the worker leases rows, stores
+a pending count before sending and checks the lease and settings revision before dispatch and acknowledgement.
+Delivery retries back off. Five failed deliveries pause the channel. A provider can accept a request
+before a timeout or restart, so consumers should deduplicate by event ID. Pausing cannot recall
+an HTTP request that has already left the server.
+
+Custom HTTPS endpoints are restricted to dedicated and standalone installations. They receive
+JSON with an event ID, category (`test` or `mail.received`), creation time and a payload with
+`count` and `message`. When a signing secret is set, verify `X-Openship-Signature-256`
+against `sha256=` followed by the hex HMAC-SHA256 of the raw request body.
+
+OpenShip and Webmail share the stateless channel adapters and pinned HTTP transport in
+`packages/core`. The release builder bundles only the Webmail imports. The administrator's
+channel store, domain-wide rules and engine access stay in the control plane.
+
+### Notification authorization
+
+Webmail keeps one pending OAuth setup per signed-in session and provider in
+`mail_notification_authorization`. Starting again replaces only that provider's attempt.
+The callback claims its state once before contacting the provider. The server accepts a
+response only while the same attempt is active. Signing out removes pending approvals.
+
+The mailbox owner has ten minutes to confirm the provider's account and permissions.
+Webmail verifies mailbox access first, then consumes the approval and creates the
+`mail_notification_channel` row in a single transaction. A temporary IMAP error leaves
+the approval available for retry. Existing connections keep working after sign-out.
+
+### Enabling HubSpot in Webmail
+
+Set up one [HubSpot OAuth app](https://developers.hubspot.com/docs/apps/developer-platform/build-apps/authentication/oauth/working-with-oauth)
+for the Webmail installation. Register the exact public callback, for example
+`https://mail.example.com/auth/hubspot/callback`. Configure the required
+[scopes](https://developers.hubspot.com/docs/apps/developer-platform/build-apps/authentication/scopes)
+`oauth`, `crm.objects.contacts.read` and `crm.objects.contacts.write`. Add `tickets` and
+`files` as conditionally required scopes for ticket creation and uploads.
+
+Set these variables on the Webmail server and restart it.
+
+```dotenv
+MAIL_PUBLIC_URL=https://mail.example.com
+MAIL_HUBSPOT_CLIENT_ID=<app client ID>
+MAIL_HUBSPOT_CLIENT_SECRET=<app client secret>
+```
+
+Preserve the public Host header and route `/auth/hubspot/callback` to Webmail. Exclude
+callback query strings from proxy logs. Keep the client secret in the operator's secret
+store. Each independently operated server needs its own app configuration. Never distribute
+the Cloud secret to customer machines. The HubSpot option appears only on a configured origin.
+
+Only account information, sync choices and a one-use confirmation ID return to the browser.
+No sync begins before confirmation.
+The worker refreshes tokens and keeps them encrypted alongside the channel settings.
+
+HubSpot uses a separate read-only mailbox check so CRM permissions cannot affect count alerts.
+Only the body or attachment options enable MIME reads. The worker records progress by folder,
+UID validity and UID. It reuses successful ticket and file IDs on retries. If a write may have
+succeeded without a response, sync pauses for manual review. Review HubSpot for partial records
+before resuming. Resume starts at the current Inbox and Sent cutoffs. Removing a channel clears
+local credentials. Revoke the app in HubSpot to remove account-wide access.

@@ -1,4 +1,6 @@
 "use client";
+import type { RemoveProjectInput } from "@repo/contracts";
+import { managedReleaseTarget } from "@repo/core";
 import { ProjectActions } from "@/components/actions/ProjectActions";
 
 import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
@@ -13,9 +15,11 @@ import { Deployments } from "../components/Deployments";
 import { HealthTab } from "../components/HealthTab";
 import { MonitoringTab } from "../components/MonitoringTab";
 import { AdvancedSettings } from "../components/AdvancedSettings";
+import { DedicatedMailAppStatus } from "../../../emails/_components/dedicated-mail-installation";
 import { OverviewTab } from "../components/OverviewTab";
 import { ServicesTab } from "../components/ServicesTab";
 import { ProjectTopologyPage } from "@/components/topology/ProjectTopologyPage";
+import { DomainSection } from "../components/DomainSection";
 import { ProjectSidebar, ProjectMobileTabs } from "../components/ProjectSidebar";
 import { ProjectTabSections } from "../components/ProjectTabSections";
 import { DraftProjectView } from "../components/DraftProjectView";
@@ -28,7 +32,11 @@ import {
   projectEnvironmentHref,
   removeProjectEnvironment,
 } from "@/context/project-environments";
-import { useProjectInfo, PROJECT_INFO_NOT_FOUND } from "@/hooks/useProjectEndpoints";
+import {
+  useProjectInfo,
+  PROJECT_INFO_NOT_FOUND,
+  retryProjectRequests,
+} from "@/hooks/useProjectEndpoints";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useToast } from "@/context/ToastContext";
@@ -37,6 +45,7 @@ import { useI18n, interpolate } from "@/components/i18n-provider";
 import { ApiError, getApiErrorMessage, projectsApi } from "@/lib/api";
 import { invalidateSidebarNavCounts } from "@/lib/sidebar-nav-counts";
 import ErrorState from "@/components/shared/ErrorState";
+import { ProviderSync } from "../components/ProviderProject";
 import { PageContainer } from "@/components/ui/PageContainer";
 import { Button } from "@/components/ui/button";
 import { HelpMenu } from "@/components/HelpMenu";
@@ -170,7 +179,7 @@ const EnvironmentSwitcher = ({ disabled = false }: { disabled?: boolean }) => {
     if (!projectData.id || !shouldCreateEnvironment) return;
 
     activateBranchCreator(searchParams.get("branch")?.trim() || undefined);
-    router.replace(`/projects/${projectData.id}/${activeTab}`);
+    router.replace(projectEnvironmentHref(projectData.id, activeTab));
   }, [activeTab, activateBranchCreator, projectData.id, router, searchParams]);
 
   useEffect(() => {
@@ -237,7 +246,7 @@ const EnvironmentSwitcher = ({ disabled = false }: { disabled?: boolean }) => {
   const handleSwitch = (projectId: string) => {
     if (!projectId || projectId === projectData.id) return;
     closeMenus();
-    router.push(`/projects/${projectId}/${activeTab}`);
+    router.push(projectEnvironmentHref(projectId, activeTab));
   };
 
   const handleAddBranch = async (selectedBranch: string) => {
@@ -560,7 +569,11 @@ const ProjectSettingsContent = () => {
   // Project shell waits for project info specifically (not analytics).
   // Analytics is per-card now; the page-level gate is about whether we
   // know enough about the project to even render its tabs.
-  const { isLoading: isLoadingProjectInfo, error: projectInfoError } = useProjectInfo(id);
+  const {
+    isLoading: isLoadingProjectInfo,
+    isRefreshing: isRetryingProjectInfo,
+    error: projectInfoError,
+  } = useProjectInfo(id);
   const [topologyHasPending, setTopologyHasPending] = useState(false);
   const [retryDeletionFor, setRetryDeletionFor] = useState<string | null>(null);
   const [unconfirmedDeletionFor, setUnconfirmedDeletionFor] = useState<string | null>(null);
@@ -586,7 +599,7 @@ const ProjectSettingsContent = () => {
       // The DELETE response and the completion poll can settle together.
       if (finishedDeletions.current.has(deletedId)) return;
       finishedDeletions.current.add(deletedId);
-      const projectPath = `/projects/${encodeURIComponent(deletedId)}`;
+      const projectPath = projectEnvironmentHref(deletedId);
       const pathname = window.location.pathname;
       // A background deletion still invalidates its caches, but only owns
       // navigation while its resource is being viewed. Check the URL too:
@@ -624,7 +637,7 @@ const ProjectSettingsContent = () => {
       inFlight = true;
       try {
         const response = await projectsApi.getInfo(id);
-        if (active && response.project && (response.project.lifecycleOperation?.status === "failed" || unconfirmedDeletionFor === id)) {
+        if (active && response.project && (response.project.deletionInProgress || unconfirmedDeletionFor === id)) {
           setProjectData((prev) =>
             prev.id === id
               ? {
@@ -664,15 +677,7 @@ const ProjectSettingsContent = () => {
     unconfirmedDeletionFor,
   ]);
 
-  const handleDeleteProject = async (
-    wipeVolumes = false,
-    // Record-only (soft) delete — kept ahead of force/forceOrphan so the delete
-    // modal's (wipeVolumes, recordOnly) call maps positionally, and so it survives
-    // the force/forceOrphan retries below.
-    recordOnly = false,
-    force = false,
-    forceOrphan = false,
-  ) => {
+  const handleDeleteProject = async (options: RemoveProjectInput = {}) => {
     const deletedId = projectData.id;
     setUnconfirmedDeletionFor(prev => prev === deletedId ? null : prev);
     const setDeletionState = (deletedAt: string | null) => {
@@ -701,6 +706,7 @@ const ProjectSettingsContent = () => {
                 }
               : prev,
           );
+        if (current?.deletionInProgress && current.lifecycleOperation?.status === "running") return "running";
         if (current) return "found";
       } catch (error) {
         if (error instanceof ApiError && error.status === 404) {
@@ -716,12 +722,7 @@ const ProjectSettingsContent = () => {
     setDeletionState(new Date().toISOString());
 
     try {
-      const response = await projectsApi.delete(deletedId, {
-        wipeVolumes,
-        recordOnly,
-        force,
-        forceOrphan,
-      });
+      const response = await projectsApi.delete(deletedId, options);
       // 200: full success. 207 (partial success — row deleted but some
       // external cleanup failed) lands here too because ApiClient only
       // throws on >=400. Surface it as a warning toast and STILL leave
@@ -808,6 +809,9 @@ const ProjectSettingsContent = () => {
       if (deletionState === "deleted") return;
       if (deletionState === "found") setDeletionState(null);
 
+      // A client/proxy timeout can precede a long provider operation's acknowledgement.
+      // The confirmed running operation is already visible and polled for completion.
+      if (deletionState === "running") return;
       if (err instanceof ApiError && err.status === 409) {
         const body = (err.body ?? {}) as {
           code?: string;
@@ -824,9 +828,9 @@ const ProjectSettingsContent = () => {
         // Guard on `!force` so a forced call that somehow still reports active
         // work can't loop.
         if (body.code === "PROJECT_HAS_ACTIVE_WORK") {
-          if (!force) {
+          if (!options.force) {
             showToast(t.projects.delete.cancellingActiveWork, "success", t.projects.delete.cleaningUpTitle);
-            void handleDeleteProject(wipeVolumes, recordOnly, true, forceOrphan);
+            void handleDeleteProject({ ...options, force: true });
             return;
           }
           showToast(
@@ -890,7 +894,7 @@ const ProjectSettingsContent = () => {
                     type="button"
                     onClick={() => {
                       hideModal(modalId);
-                      void handleDeleteProject(wipeVolumes, recordOnly, force, true);
+                      void handleDeleteProject({ ...options, forceOrphan: true });
                     }}
                     className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-danger-solid px-4 text-sm font-medium text-white transition-colors hover:bg-danger-solid/90"
                   >
@@ -920,18 +924,21 @@ const ProjectSettingsContent = () => {
 
   const renderTabContent = () => {
     switch (activeTab) {
-      case "overview":
-        return <OverviewTab />;
       case "topology":
         return (
           <ProjectTopologyPage
             key={id}
-            environmentControl={<EnvironmentSwitcher disabled={topologyHasPending} />}
+            environmentControl={projectData.providerImport ? null : <EnvironmentSwitcher disabled={topologyHasPending} />}
             onPendingChange={setTopologyHasPending}
           />
         );
       case "services":
         return <ServicesTab />;
+      case "routing":
+      case "access":
+      case "edge-pages":
+      case "proxy":
+        return <DomainSection section={activeTab} />;
       case "domains":
         return <DomainSettings />;
       case "actions":
@@ -953,8 +960,13 @@ const ProjectSettingsContent = () => {
         return <BackupSettings />;
       case "advanced":
         return <AdvancedSettings onDeleteProject={handleDeleteProject} />;
+      case "overview":
       default:
-        return <OverviewTab />;
+        return <>
+          {projectData?.managedMailServiceId && !projectData.deletedAt && !projectData.deletionInProgress &&
+            <DedicatedMailAppStatus projectId={id} serviceId={projectData.managedMailServiceId} />}
+          <OverviewTab />
+        </>;
     }
   };
 
@@ -970,6 +982,18 @@ const ProjectSettingsContent = () => {
   // still-loading. The `!projectInfoError` guard avoids an infinite skeleton
   // when the fetch genuinely failed (non-404) and the seed will never arrive.
   const projectDataReady = projectData.id === id;
+  // Keep the error and its actions visible during a retry. The shared reader
+  // retains the failure until a new response arrives, then seeds the project.
+  if (projectInfoError && projectInfoError !== PROJECT_INFO_NOT_FOUND && !projectDataReady) {
+    return (
+      <ErrorState
+        type="load-failed"
+        error={{ details: projectInfoError }}
+        retrying={isRetryingProjectInfo}
+        onRetry={() => retryProjectRequests(id)}
+      />
+    );
+  }
   if (isLoadingProjectInfo || (!projectDataReady && !projectInfoError)) {
     // Mirror the post-load shell (header + two-column grid) so the
     // page doesn't jump when data lands. The right column gets its
@@ -1032,55 +1056,53 @@ const ProjectSettingsContent = () => {
       </PageContainer>
     );
   }
-  // A non-404 fetch failure (cloud unreachable, network, 5xx) never delivers
-  // the real project — the empty seed still reads as "draft" below, so guard
-  // here and surface the actual load error instead of a fake draft screen.
-  // (404 / access errors are already handled via projectNotFound above.)
-  if (projectInfoError && projectInfoError !== PROJECT_INFO_NOT_FOUND && !projectDataReady) {
-    return <ErrorState type="load-failed" error={{ details: projectInfoError }} />;
-  }
-
   // Draft / never-successfully-deployed projects (no active deployment)
   // get a focused screen instead of the analytics dashboard, which would
   // otherwise render empty. In-flight first builds (queued/building/
   // deploying) and live projects fall through to the normal layout.
   const status = getProjectStatus(projectData);
   const cleanupFailure =
-    projectData.lifecycleOperation?.status === "failed" ? projectData.lifecycleOperation : null;
+    projectData.lifecycleOperation?.kind === "delete" && projectData.lifecycleOperation.status === "failed" ? projectData.lifecycleOperation : null;
+  const runningCleanup = projectData.lifecycleOperation?.kind === "delete" && projectData.lifecycleOperation.status === "running" ? projectData.lifecycleOperation : null;
+  const recentlyChecked = runningCleanup?.checkedAt && Date.now() - Date.parse(runningCleanup.checkedAt) < 120_000;
+  const canRetryCleanup = !!cleanupFailure || unconfirmedDeletionFor === id ||
+    (!projectData.deletedAt && !recentlyChecked);
   const deletionNotice = projectData.deletionInProgress || unconfirmedDeletionFor === id ? (
     <>
       <div
-        role="alert"
-        className="mb-6 flex flex-wrap items-center justify-between gap-4 rounded-2xl bg-danger-bg p-5 text-sm"
+        role={cleanupFailure ? "alert" : "status"}
+        className={`mb-6 flex flex-wrap items-center justify-between gap-4 rounded-2xl p-5 text-sm ${cleanupFailure ? "bg-danger-bg" : "bg-card"}`}
       >
         <div className="min-w-0 flex-1 space-y-1">
-          <p className="font-medium text-danger">
+          <p className={`flex items-center gap-2 font-medium ${cleanupFailure ? "text-danger" : "text-foreground"}`}>
+            {runningCleanup && recentlyChecked && <UiIcon name="spinner" aria-hidden="true" className="size-4 motion-safe:animate-spin" />}
             {cleanupFailure
               ? t.projects.delete.cleanupFailedTitle
               : t.projects.delete.deletionInProgressTitle}
           </p>
-          <p className="text-muted-foreground">{t.projects.delete.cleanupPending}</p>
+          <p className="text-muted-foreground">{runningCleanup?.progress ?? t.projects.delete.cleanupPending}</p>
           {cleanupFailure?.error && (
             <p className="break-words text-danger">{cleanupFailure.error}</p>
           )}
         </div>
-        <Button
+        {canRetryCleanup && <Button
           variant="secondary"
-          disabled={!!projectData.deletedAt && unconfirmedDeletionFor !== id}
           onClick={() => setRetryDeletionFor(id)}
         >
           {t.projects.delete.retryCleanup}
-        </Button>
+        </Button>}
       </div>
       <DeletionModal
         isOpen={retryDeletionFor === id}
         onClose={() => setRetryDeletionFor(null)}
         projectId={id}
         projectName={projectData.name}
+        managedProvider={managedReleaseTarget(projectData)}
+        awsCompose={projectData.awsRelease?.compose}
         selfHosted={projectData.deployTarget !== "cloud"}
-        onConfirm={(wipeVolumes, recordOnly) => {
+        onConfirm={(options) => {
           setRetryDeletionFor(null);
-          void handleDeleteProject(wipeVolumes, recordOnly);
+          void handleDeleteProject(options);
         }}
       />
     </>
@@ -1094,9 +1116,10 @@ const ProjectSettingsContent = () => {
     // has no activeDeploymentId — that's the discriminator vs. a live delete.
     (projectData.deletionInProgress && !projectData.activeDeploymentId) ||
     (status === "deleting" && !projectData.activeDeploymentId);
-  // Configured drafts can inspect their services in Topology before deploying.
-  // Other draft tabs keep the focused setup screen, including stale runtime links.
-  if (isNeverDeployed && activeTab !== "topology" && activeTab !== "actions") {
+  // A Webmail App owns its login route as soon as its catalog draft exists.
+  const webmailDomains = projectData.isApp && projectData.appTemplateId === "webmail" && activeTab === "domains" && !projectData.deletionInProgress && !projectData.deletedAt;
+  const managedMailApp = projectData.managedMailServiceId && !projectData.deletedAt && !projectData.deletionInProgress && !deletionNotice;
+  if (isNeverDeployed && !managedMailApp && !webmailDomains && activeTab !== "topology" && activeTab !== "actions") {
     return (
       <PageContainer className="@container/project-draft">
         {deletionNotice}
@@ -1118,7 +1141,7 @@ const ProjectSettingsContent = () => {
           </Link>
           <span>/</span>
           <Link
-            href={`/projects/${projectData.id || "projectId"}/overview`}
+            href={projectEnvironmentHref(projectData.id || "projectId", "overview")}
             className="hover:text-foreground transition-colors font-medium"
           >
             {projectData.name || t.projects.detail.projectFallback}
@@ -1142,7 +1165,9 @@ const ProjectSettingsContent = () => {
           </div>
 
           <div className="flex items-center gap-2">
-            <EnvironmentSwitcher disabled={topologyHasPending} />
+            {projectData.providerImport
+              ? <ProviderSync key={id} link={projectData.providerImport} />
+              : <EnvironmentSwitcher disabled={topologyHasPending} />}
             {/* Shared definition — the same ⋮ the Apps page header carries. */}
             <HelpMenu />
           </div>

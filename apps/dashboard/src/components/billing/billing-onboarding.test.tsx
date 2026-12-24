@@ -25,7 +25,6 @@ import { BillingUsage } from "./BillingUsage";
 import { CloudPlanPicker } from "./CloudPlanPicker";
 import { BillingWorkspaceProvider } from "./BillingWorkspaceContext";
 import { SubscriptionChangeStatus } from "./SubscriptionChangeStatus";
-import { CloudHomePlanCard } from "./CloudHomePlanCard";
 import type { ApiPlan } from "./PricingCards";
 import { monthlyCompute } from "../../../test/helpers/monthly-billing";
 
@@ -33,7 +32,7 @@ const mocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), usage: vi.fn() })
 vi.mock("@/lib/api/system", () => ({ systemApi: { serverUsage: mocks.usage } }));
 vi.mock("@/lib/api/client", async original => ({ ...await original<typeof import("@/lib/api/client")>(), api: { get: mocks.get, post: mocks.post } }));
 vi.mock("@/lib/auth-client", () => ({ useSession: () => ({ data: { user: { id: "billing-viewer" }, session: { activeOrganizationId: "billing-org" } } }) }));
-vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
+vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(), useRouter: () => ({ refresh: vi.fn() }) }));
 
 const copy = baseDictionary.billing;
 const free: BillingState = {
@@ -172,11 +171,11 @@ describe("Cloud billing before the first subscription", () => {
     await render(<BillingSidebar state={free} />);
     expect(button("Subscribe to Hobby")).toBeDefined();
     await render(<BillingSidebar state={paid} />);
-    expect(container.textContent).toContain(copy.pricing.currentPlan);
+    expect(container.querySelector(`section[aria-label="${copy.pricing.currentPlan}"]`)).not.toBeNull();
     expect(container.textContent).toContain("Hobby");
     expect(container.textContent).not.toContain("Subscribe to Hobby");
     await render(<BillingSidebar state={{ ...paid, subscription: { ...paid.subscription!, cancelAtPeriodEnd: true } }} />);
-    expect(container.textContent).toContain(copy.pricing.currentPlan);
+    expect(container.querySelector(`section[aria-label="${copy.pricing.currentPlan}"]`)).not.toBeNull();
     await render(<BillingSidebar state={{ ...paid, subscription: { ...paid.subscription!, status: "canceled" } }} />);
     expect(container.textContent).toContain(copy.sidebar.noActivePlan);
     expect(container.textContent).not.toContain("Subscribe to Hobby");
@@ -486,56 +485,11 @@ describe("existing server plan-change review", () => {
   });
 });
 
-describe("Cloud home plan card", () => {
-  it("gives a new workspace a direct plan comparison without another catalog or checkout request", async () => {
-    await render(<CloudHomePlanCard state={free} />);
-    expect(container.textContent).toContain(copy.home.title);
-    expect(container.querySelector('a[href="/billing/plans"]')?.textContent).toContain(copy.home.viewPlans);
-    expect(mocks.get).not.toHaveBeenCalled();
-    expect(mocks.post).not.toHaveBeenCalled();
-  });
-
-  it("removes the offer after the workspace subscribes", async () => {
-    await render(<CloudHomePlanCard state={free} />);
-    expect(container.querySelector("section")).not.toBeNull();
-    await render(<CloudHomePlanCard state={paid} />);
-    expect(container.querySelector("section")).toBeNull();
-    expect(container.querySelector("a")).toBeNull();
-  });
-
-  it("recognizes complimentary access without prompting for another subscription", async () => {
-    await render(<CloudHomePlanCard state={complimentary} />);
-    expect(container.querySelector("section")).toBeNull();
-  });
-
-  it("does not advertise an available subscription while purchases are disabled", async () => {
-    await render(<CloudHomePlanCard state={{ ...free, billing: { enabled: false } }} />);
-    expect(container.querySelector("section")).toBeNull();
-  });
-
-  it("does not invent a free or active plan when billing is unavailable", async () => {
-    await render(<CloudHomePlanCard state={null} />);
-    expect(container.querySelector("section")).toBeNull();
-  });
-
-  it.each(["credit_exhausted", "past_due", "paused"])("keeps the card hidden for an existing %s customer", async status => {
-    await render(<CloudHomePlanCard state={{ ...paid, status }} />);
-    expect(container.querySelector("section")).toBeNull();
-  });
-
-  it("does not treat a canceled subscriber or an account with saved credits as a new customer", async () => {
-    await render(<CloudHomePlanCard state={{ ...free, subscription: { ...paid.subscription!, status: "canceled" } }} />);
-    expect(container.querySelector("section")).toBeNull();
-    await render(<CloudHomePlanCard state={{ ...free, balance: paid.balance }} />);
-    expect(container.querySelector("section")).toBeNull();
-  });
-});
-
 describe("complimentary Cloud plans", () => {
   it.each(["active", "credit_exhausted"])("shows the current Scale grant without a paid subscription when %s", async status => {
     await render(<BillingSidebar state={{ ...complimentary, status }} />);
     expect(container.querySelector("h2")?.textContent).toBe("Scale");
-    expect(visibleText()).toContain(copy.pricing.currentPlan);
+    expect(container.querySelector(`section[aria-label="${copy.pricing.currentPlan}"]`)).not.toBeNull();
     expect(visibleText()).toContain(copy.complimentary.label);
     expect(visibleText()).toContain(copy.complimentary.untilRevoked);
     expect(visibleText()).toContain("Credits renew on Oct 27, 2026");
@@ -613,6 +567,16 @@ describe("customer credit limits", () => {
     expect(container.textContent).toContain(copy.compute.recovery);
     expect(container.textContent).not.toContain(copy.capacity.unlimited);
   });
+  it("shows renewal pending with the configured grace deadline", async () => {
+    const compute = monthlyCompute({
+      covered: false, status: "expired", renewalGraceUntil: new Date(Date.now() + 3_600_000).toISOString(),
+    });
+    const state = { ...paid, compute };
+    await render(<><BillingPlanSummary state={state} /><BillingComputeCoverage state={state} /></>);
+    expect(container.textContent?.split(copy.compute.renewalPending)).toHaveLength(3);
+    expect(container.textContent).not.toContain(copy.compute.needsAttention);
+    expect(container.textContent).not.toContain(copy.compute.recovery);
+  });
   it("shows paid monthly coverage without a credit donut or exhausted-balance copy", async () => {
     const monthly = { ...paid, compute: monthlyCompute(), monthlyCreditLimit: null,
       balance: { total: null, quotaLimit: null, quotaUsed: 0, quotaRemaining: null },
@@ -629,6 +593,16 @@ describe("customer credit limits", () => {
     expect(container.textContent).toContain(copy.compute.features.noCredits);
     expect(container.textContent).not.toContain(copy.resourcesGuide.creditAllowances);
   });
+  it("does not offer compute credits or load credit packs for a saved monthly plan without live coverage", async () => {
+    const monthly = { ...paid, compute: undefined, plan: { ...hobby, billingMode: "monthly" as const, monthlyCredits: null },
+      topups: { available: true, status: "available" as const } };
+    await render(<><BillingOverview state={monthly} /><BillingTopups state={monthly} /></>);
+    expect(container.querySelector('[role="meter"][aria-label="Cloud usage"]')).toBeNull();
+    expect(container.textContent).not.toContain(copy.creditAlert.exhaustedTitle);
+    expect(mocks.get.mock.calls.some(([path]) => String(path).includes("billing/topup-packs"))).toBe(false);
+    expect(container.querySelector('a[href*="/billing/topups"]')).toBeNull();
+  });
+
   it("separates retained storage charges from expired compute coverage", async () => {
     const compute = monthlyCompute({ covered: false, status: "storage_payment_required" });
     compute.retention.amountDue = 1.25;
@@ -702,6 +676,17 @@ describe("customer credit limits", () => {
     expect(visibleText()).not.toContain("96 GB");
     expect(visibleText()).toContain(copy.resourceOverview.measuredUsage);
     expect(visibleText()).not.toContain("3,000 min");
+  });
+  it("uses the catalog's static allowance on Free and handles older plans with no projects", async () => {
+    const plan: ApiPlan = {
+      ...hobby, id: "free", limits: PLANS.free.limits,
+      featureKeys: ["communitySupport", "staticOnly"], features: ["Community", "1 static project from a built folder"],
+    };
+    await render(<PlanResources plan={plan} />);
+    expect(visibleText()).toContain(plan.features[1]);
+    expect(visibleText()).not.toContain(copy.resourcesGuide.setupHint);
+    await render(<PlanResources plan={{ ...plan, limits: { ...plan.limits, maxProjects: 0 } }} />);
+    expect(visibleText()).toContain(copy.resourcesGuide.setupHint);
   });
   it("displays the supplied offer's total capacity without claiming unlimited build time", async () => {
     await render(<PlanResources plan={{ ...hobby, resourceLimits: { ...PLANS.pro.oblienLimits,

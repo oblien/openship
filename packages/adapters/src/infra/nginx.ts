@@ -16,6 +16,7 @@
  */
 
 import { renderStaticFallback, renderStaticTryFiles } from "./static-routing";
+import { EDGE_PAGES_FILE, renderEdgePageFilters, renderMaintenanceGuard, renderServerEdgePages, readServerEdgePages } from "./edge-pages";
 import { renderRouteProtection, assertRouteProtection, withRouteProtectionRuntime, ROUTE_AUTH_STATE, type RouteProtection } from "./route-protection";
 import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
 import {
@@ -38,6 +39,7 @@ import { posix as edgePath } from "node:path";
 
 import type {
   CommandExecutor,
+  FileStat,
   ProvisionLock,
   ManualCert,
   RouteConfig,
@@ -53,8 +55,10 @@ import {
   luaSourceAvailable,
   buildReloadCommand,
   detectOpenRestyPaths,
+  ACME_HTTP01_ADDRESS,
   ACME_HTTP01_PORT,
   ACME_CHALLENGE_LOCATION,
+  WEBHOOK_LOCATION_PREFIX,
   EDGE_CHALLENGE_DIR,
   EDGE_CHALLENGE_LOCATION,
   EDGE_CHALLENGE_URL_PREFIX,
@@ -63,6 +67,7 @@ import {
   edgeChallengeVhostConf,
   type OpenRestyPaths,
 } from "./openresty-lua";
+import { edgeIpv6Include } from "./edge-ipv6";
 import { reloadBareOpenResty } from "./openresty-reload";
 import {
   assertLocalHostExecutionAllowed,
@@ -76,15 +81,19 @@ import {
   resolveProxyDirectives,
   type NginxVersion,
   type ProxySettings,
+  type EdgePages,
 } from "@repo/core";
 import {
-  EDGE_CONTAINER_REAL_IP_CONF_NAME,
+  CLOUD_EDGE_PEERS_FILE,
+  CLOUD_EDGE_TRUST_FILE,
   cloudEdgeRealIpConf,
-  edgeContainerRealIpConf,
+  cloudEdgeTrustedProxyConf,
+  edgeContainerRealIpFiles,
   isCloudFrontedHost,
 } from "./edge-real-ip";
-import { EDGE_UPSTREAM_DOWN_HANDLER } from "./edge-upstream-down";
+import { EDGE_UPSTREAM_DOWN_HANDLER, EDGE_UPSTREAM_DOWN_LOCATION_NAME } from "./edge-upstream-down";
 import { sq } from "../system/local-shell";
+import { lstatFile } from "../system/file-stat";
 import type { RootChecked } from "../system/privilege";
 import { edgeDownExplanation } from "../system/edge-exec-error";
 import { BOOTSTRAP_CERT_SEGMENT, validateCertFor } from "../system/proxy/cert-material";
@@ -164,7 +173,7 @@ const PROXY_HEADERS = `proxy_set_header Host $host;
         proxy_set_header X-Forwarded-Proto $openship_fwd_proto;
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
-        proxy_set_header Connection "upgrade";
+        proxy_set_header Connection $openship_connection;
         proxy_pass_header X-Accel-Buffering;`;
 
 /**
@@ -196,7 +205,11 @@ const PROXY_HEADERS = `proxy_set_header Host $host;
  * was https) — it can't affect anyone else's traffic, and it could simply have
  * used https to begin with.
  */
-const FORWARD_VARS = `    set $openship_fwd_proto $scheme;
+const FORWARD_VARS = `    set $openship_connection close;
+    if ($http_upgrade != "") {
+        set $openship_connection upgrade;
+    }
+    set $openship_fwd_proto $scheme;
     set $openship_redirect_https 1;
     if ($http_x_forwarded_proto = "https") {
         set $openship_fwd_proto https;
@@ -222,8 +235,12 @@ const FORWARD_VARS = `    set $openship_fwd_proto $scheme;
  *     written before it serve OpenResty's stock 502 — which, behind Openship Cloud's
  *     edge, is a page branded for a third party on the operator's own domain (#556).
  * 4 — explicit static SPA fallback with isolated custom 404 handling.
+ * 5 — neutral default error pages and optional per-route maintenance/pages.
+ * 6 — only request an upstream protocol upgrade when the client asks for one.
+ * 7 — bind the free-domain client-IP header to trusted Cloud proxy addresses.
+ * 8 — add conditional IPv6 listeners to HTTP and TLS server blocks.
  */
-export const VHOST_GENERATION = 4;
+export const VHOST_GENERATION = 8;
 
 /** Marker line carrying {@link VHOST_GENERATION}, matched by {@link readVhostGeneration}. */
 const GENERATION_MARKER = `# openship-vhost-gen: ${VHOST_GENERATION}`;
@@ -264,12 +281,6 @@ const HTTPS_UPGRADE = `if ($openship_redirect_https) {
         }
 
         `;
-
-/**
- * Our own webhook-delivery location. Named so {@link renderProxyLocations} can claim it
- * and a generated location can never collide with it.
- */
-const WEBHOOK_LOCATION_PREFIX = "/_openship/hooks/";
 
 /**
  * Render extra path-prefix proxy locations (composite single-domain routing, and
@@ -777,6 +788,8 @@ export interface NginxProviderOptions {
    * edge. The command executor itself runs inside the edge. Local socket edges
    * omit this and read the resolved configuration through their command channel. */
   hostExecutor?: CommandExecutor;
+  /** Write private ACME material in Certbot's filesystem, not on a bind mount. */
+  writeAcmeFile?: (path: string, content: string, mode: number) => Promise<void>;
   /**
    * Directory edge-target challenge tokens are WRITTEN to, as seen by whatever
    * performs the write. Default = the container path (`EDGE_CHALLENGE_DIR`), which
@@ -1196,7 +1209,8 @@ function certbotDiagnosis(output: string, domain: string): string | undefined {
       `of three ways — set SSL/TLS → Overview to "Full" (not "Full (strict)") until the first ` +
       `certificate is issued, or turn the orange cloud off for this record until it is, or upload a ` +
       `Cloudflare Origin CA certificate from the Domains tab and skip Let's Encrypt entirely.`;
-  } else if (/404|invalid response|unauthorized|"?status"?:?\s*40\d/i.test(text)) {
+  } else if (/(?:^|\s)404\b|invalid response|unauthorized|\bstatus"?:?\s*40\d\b/i.test(text)) {
+    // A generated DNS hook path can contain the digits 404 before Certbot even runs.
     // Same status, two different causes, told apart by which port answered.
     //
     // Redirected to HTTPS: the request never reached whatever is on :80, so "another
@@ -1228,11 +1242,43 @@ interface FileSnapshot {
   linkTarget?: string;
 }
 
+/**
+ * State of one turn of the edge config lock.
+ *
+ * `siteFiles` remembers what this turn read or wrote under the sites directory
+ * (content, or `null` for a path known to be absent). One route registration reads
+ * the same vhost and sidecar several times (slug resolution, the protection check,
+ * the transaction snapshot), and over a non-root SSH login each read is a refused
+ * SFTP read plus a `sudo cat`. Only the provider's own file helpers change these
+ * files, every one of them under this lock, so the turn can trust what it saw.
+ * Certificates are not cached: certbot changes them through commands.
+ *
+ * The caller supplies the per-edge lock (including cross-process coordination in
+ * the platform). Discard the cache before releasing it so another owner can write.
+ */
+interface ConfigTransaction {
+  active: boolean;
+  siteFiles: Map<string, string | null>;
+}
+
+/** One file of an {@link NginxProvider.updateConfig} transaction; `null` removes it. */
+interface ConfigChange {
+  path: string;
+  content: string | null;
+}
+
+/** Mode of every vhost, route-state sidecar and challenge vhost the edge writes. */
+const ROUTE_FILE_MODE = 0o600;
+
 // A shared config file could not be restored. Callers may restore their own
 // files, but must not reload a configuration whose rollback is incomplete.
 class ConfigRollbackError extends Error {}
 
 // ─── Implementation ──────────────────────────────────────────────────────────
+
+const standaloneChallengeArgs = [
+  "--standalone", "--http-01-address", ACME_HTTP01_ADDRESS, "--http-01-port", String(ACME_HTTP01_PORT),
+];
 
 export class NginxProvider implements RoutingProvider, SslProvider {
   async dnsChallengeProvider() {
@@ -1262,9 +1308,12 @@ export class NginxProvider implements RoutingProvider, SslProvider {
   private readonly pinPaths: boolean;
   private readonly containerEdge: boolean;
   private readonly hostExecutor: CommandExecutor | undefined;
+  private readonly writeAcmeFile: NginxProviderOptions["writeAcmeFile"];
   private readonly challengeDir: string;
   private readonly configLock: ProvisionLock;
-  private readonly configContext = new AsyncLocalStorage<{ active: boolean }>();
+  private readonly configContext = new AsyncLocalStorage<ConfigTransaction>();
+  /** The sites directory this provider has already created, if any. */
+  private ensuredSitesDir: string | null = null;
   /**
    * nginx version of the edge, when `detectOpenRestyPaths` could read it. Gates the
    * one directive whose syntax is version-dependent (`http2`); undefined = unknown,
@@ -1289,6 +1338,7 @@ export class NginxProvider implements RoutingProvider, SslProvider {
     this.paths = opts.paths;
     this.containerEdge = opts.containerEdge ?? false;
     this.hostExecutor = opts.hostExecutor;
+    this.writeAcmeFile = opts.writeAcmeFile;
     this.reloadCommand = buildReloadCommand(opts.paths);
     this.pinPaths = opts.pinPaths ?? false;
     this.challengeDir = opts.challengeDir ?? EDGE_CHALLENGE_DIR;
@@ -1315,11 +1365,12 @@ export class NginxProvider implements RoutingProvider, SslProvider {
     // Nested calls share the transaction; unrelated async requests still queue.
     if (this.configContext.getStore()?.active) return fn();
     return this.configLock.run(async () => {
-      const context = { active: true };
+      const context: ConfigTransaction = { active: true, siteFiles: new Map() };
       try {
         return await this.configContext.run(context, fn);
       } finally {
         context.active = false;
+        context.siteFiles.clear();
       }
     }, signal);
   }
@@ -1327,6 +1378,12 @@ export class NginxProvider implements RoutingProvider, SslProvider {
   // ── File operation helpers (dual-path: local or remote) ──────────────
 
   private async _writeFile(path: string, content: string, mode?: number): Promise<void> {
+    this.forgetSiteFile(path);
+    await this.writeAtomic(path, content, mode);
+    this.siteFileCache(path)?.set(path, content);
+  }
+
+  private async writeAtomic(path: string, content: string, mode?: number): Promise<void> {
     // Random suffix (not just pid+ms) so two same-ms writes to the same conf
     // can't collide on the temp path and defeat the atomic rename.
     const tmpPath = `${path}.tmp-${process.pid}-${Date.now()}-${randomBytes(4).toString("hex")}`;
@@ -1366,28 +1423,52 @@ export class NginxProvider implements RoutingProvider, SslProvider {
     }
   }
 
-  private async _readFile(path: string): Promise<string> {
-    if (this.executor) {
-      return this.executor.readFile(path);
+  /** This turn's cache for `path`, when the path is one {@link ConfigTransaction} covers. */
+  private siteFileCache(path: string): Map<string, string | null> | undefined {
+    const turn = this.configContext.getStore();
+    if (!turn?.active || !path.startsWith(`${this.sitesDir}/`)) return undefined;
+    return turn.siteFiles;
+  }
+
+  /** Forget `path` and anything beneath it in this turn's cache. */
+  private forgetSiteFile(path: string): void {
+    const turn = this.configContext.getStore();
+    if (!turn?.active) return;
+    for (const key of turn.siteFiles.keys()) {
+      if (key === path || key.startsWith(`${path}/`)) turn.siteFiles.delete(key);
     }
-    return fsReadFile(path, "utf-8");
+  }
+
+  private async _readFile(path: string): Promise<string> {
+    const cache = this.siteFileCache(path);
+    const cached = cache?.get(path);
+    if (typeof cached === "string") return cached;
+    const content = this.executor ? await this.executor.readFile(path) : await fsReadFile(path, "utf-8");
+    cache?.set(path, content);
+    return content;
   }
 
   private async _exists(path: string): Promise<boolean> {
+    const cache = this.siteFileCache(path);
+    if (cache?.has(path)) return cache.get(path) !== null;
+    let exists: boolean;
     if (this.executor) {
-      return this.executor.exists(path);
+      exists = await this.executor.exists(path);
+    } else {
+      try {
+        await fsAccess(path);
+        exists = true;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+        exists = false;
+      }
     }
-
-    try {
-      await fsAccess(path);
-      return true;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
-      throw error;
-    }
+    if (!exists) cache?.set(path, null);
+    return exists;
   }
 
   private async _rm(path: string): Promise<void> {
+    this.forgetSiteFile(path);
     if (this.executor) {
       await this.executor.rm(path);
     } else {
@@ -1395,6 +1476,7 @@ export class NginxProvider implements RoutingProvider, SslProvider {
       // config transaction so it can restore the other files before returning.
       await fsRm(path, { recursive: true, force: true });
     }
+    this.siteFileCache(path)?.set(path, null);
   }
 
   private async _mkdir(path: string): Promise<void> {
@@ -1752,6 +1834,28 @@ export class NginxProvider implements RoutingProvider, SslProvider {
     return this.acmeEabHmacKey ? value.split(this.acmeEabHmacKey).join("[REDACTED]") : value;
   }
 
+  private async createAcmeScratchDir(kind: "dns" | "eab"): Promise<string> {
+    const dir = join(this.writeAcmeFile ? "/tmp" : dirname(this.certDir), `.openship-${kind}-${randomBytes(12).toString("hex")}`);
+    if (this.writeAcmeFile && this.executor) await this.executor.exec(`mkdir -m 700 ${sq(dir)}`);
+    else {
+      // Certbot executes the files we publish here. Both channels must see this path.
+      this._assertOneNamespace(dir, `stage ACME ${kind} files in ${dir}`);
+      if (this.executor) await this.executor.mkdir(dir, { mode: 0o700 });
+      else await fsMkdir(dir, { recursive: true, mode: 0o700 });
+    }
+    return dir;
+  }
+
+  private async removeAcmeScratchDir(dir: string): Promise<void> {
+    if (this.writeAcmeFile && this.executor) await this.executor.exec(`rm -rf ${sq(dir)}`);
+    else await this._rm(dir);
+  }
+
+  private async writeAcmeScratchFile(path: string, content: string, mode: number): Promise<void> {
+    if (this.writeAcmeFile) await this.writeAcmeFile(path, content, mode);
+    else await this._writeFile(path, content, mode);
+  }
+
   /**
    * Keep EAB HMAC material out of argv/process listings and remove it after use.
    *
@@ -1763,24 +1867,17 @@ export class NginxProvider implements RoutingProvider, SslProvider {
    */
   private async createEphemeralEabConfig(): Promise<string | null> {
     if (!this.acmeEabKid || !this.acmeEabHmacKey) return null;
-    const dir = join(dirname(this.certDir), `.openship-eab-${randomBytes(12).toString("hex")}`);
+    const dir = await this.createAcmeScratchDir("eab");
     const path = join(dir, "eab.ini");
-    if (this.executor) await this.executor.mkdir(dir);
-    else await fsMkdir(dir, { recursive: true, mode: 0o700 });
     try {
-      // Remote: mkdir is a FILE op with no mode, so the tightening is its own step —
-      // and it has to be INSIDE this try, or a chmod the edge refuses (a path its
-      // shell can't see, a read-only mount) leaks the directory. provisionCert's
-      // `finally` cannot clean it up: it only ever sees a RETURNED path.
-      await this._chmod(dir, 0o700);
-      await this._writeFile(
+      await this.writeAcmeScratchFile(
         path,
         `eab-kid = ${this.acmeEabKid}\neab-hmac-key = ${this.acmeEabHmacKey}\n`,
         0o600,
       );
     } catch (err) {
       // A partial write must not leave key material behind (git-ssh-material rule).
-      await this._rm(dir).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "adapters/infra/nginx"); return undefined; });
+      await this.removeAcmeScratchDir(dir).catch((err) => { observeCaughtError(err, "adapters/infra/nginx"); });
       throw err;
     }
     return path;
@@ -1791,19 +1888,17 @@ export class NginxProvider implements RoutingProvider, SslProvider {
     opts?: ProvisionCertOptions,
   ): Promise<{ dir: string; authCommand: string; cleanupCommand?: string } | null> {
     if (!opts?.dnsAuthHookScript) return null;
-    const dir = join(dirname(this.certDir), `.openship-dns-${randomBytes(12).toString("hex")}`);
+    const dir = await this.createAcmeScratchDir("dns");
     const authPath = join(dir, "auth.sh");
     const cleanupPath = join(dir, "cleanup.sh");
     const recordPath = join(dir, "record-id.txt");
-    await this._mkdir(dir);
     try {
-      await this._chmod(dir, 0o700);
-      await this._writeFile(authPath, opts.dnsAuthHookScript, 0o700);
+      await this.writeAcmeScratchFile(authPath, opts.dnsAuthHookScript, 0o700);
       if (opts.dnsCleanupHookScript) {
-        await this._writeFile(cleanupPath, opts.dnsCleanupHookScript, 0o700);
+        await this.writeAcmeScratchFile(cleanupPath, opts.dnsCleanupHookScript, 0o700);
       }
     } catch (err) {
-      await this._rm(dir).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "adapters/infra/nginx"); return undefined; });
+      await this.removeAcmeScratchDir(dir).catch((err) => { observeCaughtError(err, "adapters/infra/nginx"); });
       throw err;
     }
     const recordEnv = `OPENSHIP_DNS_RECORD_FILE=${sq(recordPath)}`;
@@ -1832,6 +1927,7 @@ export class NginxProvider implements RoutingProvider, SslProvider {
   }
 
   private async _restoreFile(path: string, snapshot: FileSnapshot, mode?: number): Promise<void> {
+    this.forgetSiteFile(path);
     if (!snapshot.exists) {
       await this._rm(path);
       return;
@@ -1842,34 +1938,67 @@ export class NginxProvider implements RoutingProvider, SslProvider {
       await this._rm(path);
       if (this.executor) await this.executor.exec(`ln -s ${sq(snapshot.linkTarget)} ${sq(path)}`);
       else await fsSymlink(snapshot.linkTarget, path);
+      // `_rm` above recorded the path as absent; the link now exists.
+      this.forgetSiteFile(path);
       return;
     }
     await this._writeFile(path, snapshot.content ?? "", mode);
   }
 
-  /** Called under the edge config lock. Publish all files before one validation
-   * and reload; restore every snapshot on any write, removal, or reload failure. */
-  private async updateConfig(changes: { path: string; content: string | null }[]): Promise<void> {
-    const snapshots = await Promise.all(
-      changes.map(async ({ path }) => ({ path, snapshot: await this._captureFile(path) })),
+  /**
+   * Called under the edge config lock. Publish the files that differ from disk before
+   * one validation and reload; restore every published file on any write, removal, or
+   * reload failure.
+   *
+   * A change is skipped when the file already holds exactly that content as a regular
+   * file with the desired mode, or when it removes a path that does not exist. If
+   * nothing is left, still validate and reload: matching files cannot prove the
+   * running edge loaded them. Other providers, API processes and certificate writers
+   * can change disk between transactions, including a write whose reload failed.
+   * Vhosts and sidecars contain password verifiers and session-signing keys. Keep
+   * them private on publication and rollback; the nginx master reads them before
+   * workers drop privileges.
+   */
+  private async updateConfig(changes: ConfigChange[]): Promise<void> {
+    const inspected = await Promise.all(
+      changes.map(async (change) => {
+        // A successful lstat answers the existence probe too, so an unchanged file
+        // still costs two file operations. Absent or unknown keeps the old probe:
+        // the host not seeing a path does not prove the edge cannot.
+        const stat = await this._lstat(change.path);
+        // Snapshot readable contents, not links: route files must remain private
+        // regular files after rollback too. A dangling link has no content to keep.
+        const snapshot: FileSnapshot =
+          stat?.kind === "file"
+            ? { exists: true, content: await this._readFile(change.path) }
+            : await this._captureFile(change.path);
+        return { ...change, snapshot, stat };
+      }),
     );
+    const pending = inspected.filter((change) => this.isPendingChange(change));
+
+    // Recorded before each operation: one that throws may still have published.
+    const attempted: typeof pending = [];
     try {
-      for (const { path, content } of changes) {
+      for (const change of pending) {
+        attempted.push(change);
+        const { path, content } = change;
         if (content === null) await this._rm(path);
-        else await this._writeFile(path, content, 0o600);
+        else await this._writeFile(path, content, ROUTE_FILE_MODE);
       }
       await this.reload();
     } catch (error) {
       const failures: string[] = [];
       // One failed restore must not prevent restoration of the other files.
-      for (const { path, snapshot } of snapshots) {
-        await this._restoreFile(path, snapshot, 0o600).catch((err) => {
+      for (const { path, snapshot } of attempted) {
+        await this._restoreFile(path, snapshot, ROUTE_FILE_MODE).catch((err) => {
           observeCaughtError(err, "adapters/infra/nginx");
           failures.push(`${path}: ${safeErrorMessage(err)}`);
         });
       }
-      // Never reload a partially restored configuration.
-      if (!failures.length && !(error instanceof ConfigRollbackError)) {
+      // Never reload a partially restored configuration. With nothing published there
+      // is nothing to restore, and repeating the reload that just failed proves nothing.
+      if (attempted.length && !failures.length && !(error instanceof ConfigRollbackError)) {
         await this.reloadConfig({}).catch((err) => {
           observeCaughtError(err, "adapters/infra/nginx");
           failures.push(safeErrorMessage(err));
@@ -1881,6 +2010,32 @@ export class NginxProvider implements RoutingProvider, SslProvider {
         });
       }
       throw error;
+    }
+  }
+
+  private isPendingChange({
+    content,
+    snapshot,
+    stat,
+  }: ConfigChange & { snapshot: FileSnapshot; stat: FileStat | null | undefined }): boolean {
+    if (content === null) return snapshot.exists;
+    if (!snapshot.exists || snapshot.content !== content) return true;
+    // Matching text cannot establish the permissions or rule out a symlink. Keep
+    // the existing atomic write when the file channel cannot inspect metadata.
+    if (!stat) return true;
+    return stat.kind !== "file" || stat.mode !== ROUTE_FILE_MODE;
+  }
+
+  /** Best-effort {@link CommandExecutor.lstat}; `undefined` when it cannot say. */
+  private async _lstat(path: string): Promise<FileStat | null | undefined> {
+    try {
+      if (!this.executor) {
+        return await lstatFile(path);
+      }
+      return await this.executor.lstat?.(path);
+    } catch (error) {
+      observeCaughtError(error, "adapters/infra/nginx");
+      return undefined;
     }
   }
 
@@ -1911,14 +2066,61 @@ export class NginxProvider implements RoutingProvider, SslProvider {
     });
   }
 
+  async getEdgePages(): Promise<EdgePages> {
+    const path = join(this.sitesDir, EDGE_PAGES_FILE);
+    return await this._exists(path) ? readServerEdgePages(await this._readFile(path)) : { files: [], errors: [] };
+  }
+
+  async getRouteEdgePages(domain: string) {
+    assertValidDomain(domain);
+    const path = this.routeStatePath(await this.resolveSlug(domain));
+    if (!await this._exists(path)) return undefined;
+    const route = this.parseRouteState(await this._readFile(path));
+    if (route.domain !== domain) throw new Error("Stored route hostname does not match.");
+    return route.edgePages ?? null;
+  }
+
+  async setRouteEdgePages(domain: string, edgePages: RouteConfig["edgePages"]): Promise<boolean> {
+    assertValidDomain(domain);
+    return this.withConfigLock(async () => {
+      const path = this.routeStatePath(await this.resolveSlug(domain));
+      if (!await this._exists(path)) return false;
+      const route = this.parseRouteState(await this._readFile(path));
+      if (route.domain !== domain) throw new Error("Stored route hostname does not match.");
+      await this.writeRoute({ ...route, edgePages });
+      return true;
+    });
+  }
+
+  async setEdgePages(config: EdgePages): Promise<void> {
+    const content = renderServerEdgePages(config);
+    return this.withConfigLock(async () => {
+      await this.assertEdgePagesRuntime();
+      await this.updateConfig([{ path: join(this.sitesDir, EDGE_PAGES_FILE), content }]);
+    });
+  }
+
+  private async assertEdgePagesRuntime(): Promise<void> {
+    if (!luaSourceAvailable()) throw new Error("Custom pages require the OpenResty Lua bundle.");
+    try { await this._exec("sh", ["-c", "test -r /usr/local/openresty/site/lualib/openship/edge_pages.lua && test -r /usr/local/openresty/site/lualib/openship/response_headers.lua"]); }
+    catch (error) {
+      throw new Error("Update the Openship edge scripts before applying custom pages, then retry.", { cause: error });
+    }
+  }
+
   private async writeRoute(route: RouteConfig): Promise<void> {
     assertValidDomain(route.domain);
-    await this._mkdir(this.sitesDir);
+    // Once per provider: the atomic writes below create missing parents anyway, and
+    // on a non-root login every mkdir is a `sudo` round trip.
+    if (this.ensuredSitesDir !== this.sitesDir) {
+      await this._mkdir(this.sitesDir);
+      this.ensuredSitesDir = this.sitesDir;
+    }
 
     const slug = await this.resolveSlug(route.domain);
     const configPath = join(this.sitesDir, `${slug}.conf`);
     const statePath = this.routeStatePath(slug);
-    if (route.protection === undefined) {
+    if (route.protection === undefined || route.edgePages === undefined) {
       let saved: RouteConfig | undefined;
       if (await this._exists(statePath)) {
         const state = await this._readFile(statePath);
@@ -1930,12 +2132,18 @@ export class NginxProvider implements RoutingProvider, SslProvider {
         }
       }
       if (saved && saved.domain !== route.domain) throw new Error("Stored route hostname does not match.");
-      if (saved?.protection) route = { ...route, protection: saved.protection };
-      if (!saved?.protection && await this._exists(configPath) &&
-          (await this._readFile(configPath)).includes("$openship_route_auth")) {
+      const previousConfig = await this._exists(configPath) ? await this._readFile(configPath) : "";
+      if (route.edgePages === undefined) {
+        if (!saved && previousConfig.includes('require("openship.edge_pages")'))
+          throw new Error("Cannot recover this route's saved pages. Reapply its page settings before updating the route.");
+        route = { ...route, edgePages: saved?.edgePages };
+      }
+      if (route.protection === undefined && saved?.protection) route = { ...route, protection: saved.protection };
+      if (route.protection === undefined && !saved?.protection && previousConfig.includes("$openship_route_auth")) {
         throw new Error("Cannot recover this protected route's policy. Reapply its saved password protection before updating the route.");
       }
     }
+    if (route.edgePages) await this.assertEdgePagesRuntime();
     const runtimeChanges: { path: string; content: string }[] = [];
     if (route.protection) {
       assertRouteProtection(route.protection);
@@ -1973,6 +2181,27 @@ export class NginxProvider implements RoutingProvider, SslProvider {
     // its own, so the upstream/root is validated above (the destination is kept so
     // dropping the redirect restores a serving route) but never emitted.
     const hostRedirect = renderHostRedirect(route);
+    // A second connection can recover a reset before response headers. Only the
+    // adopted panel's root proxy opts in. Preserve the literal primary proxy_pass
+    // so route recovery and the host-port ownership inventory still see it.
+    const dashboard = !hostRedirect && "controlPlaneDashboard" in route && route.controlPlaneDashboard
+      ? new URL(route.targetUrl) : null;
+    const retryPanel = dashboard && isLoopbackHost(dashboard.hostname) &&
+      dashboard.pathname === "/" && !dashboard.search && !dashboard.hash;
+    const retryErrors = retryPanel ? `
+        recursive_error_pages on;
+        error_page 502 = @osh_retry_dashboard;
+        error_page 504 ${EDGE_UPSTREAM_DOWN_LOCATION_NAME};` : "";
+    const retryLocation = retryPanel ? `
+
+    location @osh_retry_dashboard {
+        # API callbacks, WebSockets and writes must never be replayed.
+        if ($request_method !~ ^(GET|HEAD)$) { return 502; }
+        if ($uri ~ ^/api(?:/|$)) { return 502; }
+        if ($http_upgrade != "") { return 502; }
+        proxy_pass ${dashboard.origin};
+        ${PROXY_HEADERS}
+    }` : "";
     const locationBody = hostRedirect
       ? hostRedirect
       : route.notFound
@@ -1982,7 +2211,7 @@ export class NginxProvider implements RoutingProvider, SslProvider {
         index index.html;
         ${renderStaticTryFiles(route)}`
           : `proxy_pass ${(route as { targetUrl: string }).targetUrl};
-        ${PROXY_HEADERS}`;
+        ${PROXY_HEADERS}${retryErrors}`;
 
     // `cleanUrls` / `trailingSlash` redirects. They live INSIDE `location /` so they
     // never see an internal rewrite or an ACME challenge — see renderUrlShape.
@@ -2020,14 +2249,7 @@ export class NginxProvider implements RoutingProvider, SslProvider {
     // The :443-only slice, appended inside the TLS blocks alone.
     const proxyTlsOpts = renderProxyTlsOptions(route.proxy, this.nginxVersion);
 
-    // What every generated block opens with. A free `<slug>.opsh.io` host is fronted by
-    // Openship Cloud's edge, which names the visitor in X-Real-IP; without a
-    // server-scope override the vhost inherits the http-scope CF-Connecting-IP block —
-    // a header that front never sends — and `remote_addr` stays the edge for every
-    // visitor, taking the rate limiter, IP bans, analytics and the app's own X-Real-IP
-    // with it. Inlined rather than `include`d on purpose: a vhost referencing a file an
-    // older edge image doesn't have fails `openresty -t`, and a failed test means the
-    // reload is refused and the route rolls back.
+    // Free domains use a distinct header and a dedicated origin-side proxy list.
     const preamble = isCloudFrontedHost(route.domain)
       ? `${cloudEdgeRealIpConf()}\n${FORWARD_VARS}`
       : FORWARD_VARS;
@@ -2086,7 +2308,7 @@ export class NginxProvider implements RoutingProvider, SslProvider {
     // `location /` for a block that serves the app.
     const serveLocation = `    location / {
         ${redirectRules}${urlShape}${locationBody}
-    }${staticFallback}${upstreamDown}`;
+    }${staticFallback}${upstreamDown}${retryLocation}`;
 
     // `location /` for the :80 block of a route that has a real cert: send the
     // visitor to https — unless a CDN already terminated TLS and reached us on
@@ -2102,15 +2324,20 @@ export class NginxProvider implements RoutingProvider, SslProvider {
       ? serveLocation
       : `    location / {
         ${HTTPS_UPGRADE}${redirectRules}${urlShape}${locationBody}
-    }${staticFallback}${upstreamDown}`;
+    }${staticFallback}${upstreamDown}${retryLocation}`;
 
     // Everything both server blocks share, after the per-block preamble.
-    const sharedBody = `${route.protection ? renderRouteProtection(route.protection) : ""}${serverHeaders}${proxyOpts}
+    const maintenance = renderMaintenanceGuard(route.edgePages);
+    const filters = route.edgePages ? renderEdgePageFilters(route.edgePages, !!route.protection) : undefined;
+    const accessPages = route.protection
+      ? renderRouteProtection(route.protection, maintenance, filters)
+      : `${maintenance ? `    server_rewrite_by_lua_block {\n${maintenance}    }\n` : ""}${filters ?? ""}`;
+    const sharedBody = `${accessPages}${serverHeaders}${proxyOpts}
 ${webhookLocation}${extraLocations}`;
     // Same, for the :80 block that pairs with `redirectOrServeLocation`: every location
     // that serves project traffic upgrades, not just `/`. The webhook location is the one
     // exemption — a 30x there drops the delivery's POST body.
-    const httpsUpgradeBody = `${route.protection ? renderRouteProtection(route.protection) : ""}${serverHeaders}${proxyOpts}
+    const httpsUpgradeBody = `${accessPages}${serverHeaders}${proxyOpts}
 ${webhookLocation}${upgradingExtraLocations}`;
 
     // No TLS listener: either TLS isn't ours to terminate for this host, or a
@@ -2119,6 +2346,7 @@ ${webhookLocation}${upgradingExtraLocations}`;
     const httpOnlyBlock = `${GENERATED_HEADER}
 server {
     listen 80;
+    ${edgeIpv6Include("http")}
     server_name ${route.domain};
 
 ${preamble}
@@ -2151,6 +2379,7 @@ ${serveLocation}
       serverBlock = `${GENERATED_HEADER}
 server {
     listen 80;
+    ${edgeIpv6Include("http")}
     server_name ${route.domain};
 
 ${preamble}
@@ -2166,6 +2395,7 @@ ${redirectOrServeLocation}
 
 server {
     listen 443 ssl;
+    ${edgeIpv6Include("https")}
     server_name ${route.domain};
 
 ${preamble}
@@ -2195,6 +2425,7 @@ ${serveLocation}
 # replaces this file automatically once it lands. Do not adopt this material.
 server {
     listen 80;
+    ${edgeIpv6Include("http")}
     server_name ${route.domain};
 
 ${preamble}
@@ -2210,6 +2441,7 @@ ${serveLocation}
 
 server {
     listen 443 ssl;
+    ${edgeIpv6Include("https")}
     server_name ${route.domain};
 
 ${preamble}
@@ -2256,7 +2488,16 @@ ${serveLocation}
     // OpenResty is still reading the bootstrap paths, and removing them first would
     // break TLS for the domain on the next unrelated reload.
     if (!bootstrapServed) {
-      await this._rm(this.bootstrapCertDir(route.domain)).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "adapters/infra/nginx"); return undefined; });
+      // Not a config change: the conf just loaded no longer names these files. Probe
+      // first: the removal is a `sudo` round trip on a non-root login, while absence
+      // answers over SFTP. Skip only when lstat says absent AND `_exists` agrees, since
+      // a container edge can hold a path the host does not; unknown still removes.
+      const bootstrapDir = this.bootstrapCertDir(route.domain);
+      const absent =
+        (await this._lstat(bootstrapDir)) === null && !(await this._exists(bootstrapDir));
+      if (!absent) {
+        await this._rm(bootstrapDir).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "adapters/infra/nginx"); return undefined; });
+      }
     }
 
     // The full RouteConfig sidecar was committed with the vhost above, so TLS
@@ -2486,7 +2727,7 @@ ${serveLocation}
 
     // Nothing references the placeholder cert once the vhost is gone. Real certs
     // in certbot's tree are deliberately left alone (a re-add reuses them); this
-    // material is disposable by construction.
+    // material is disposable by construction, and no loaded config names it.
     await this._rm(this.bootstrapCertDir(domain)).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "adapters/infra/nginx"); return undefined; });
   }
 
@@ -2547,8 +2788,8 @@ ${serveLocation}
    * this feature, and including a rollback. The baked image's catch-all cannot make
    * that claim, which is why it is not the mechanism.
    *
-   * Idempotent: skips the vhost write AND the reload when what is on disk already
-   * matches, so re-asserting on every deploy costs a couple of stats.
+   * Skips a matching regular vhost with the correct permissions, then validates
+   * and reloads it: another transaction may have written files without loading them.
    *
    * `tokens` is a list because a re-issued verification resets the token while an
    * older record may still be probed, and because two orgs can target one box. All
@@ -2641,11 +2882,9 @@ ${serveLocation}
     const vhost = edgeChallengeVhostConf(host);
     const slug = await this.resolveSlug(host, "_oblien-challenge-");
     const path = join(this.sitesDir, `${slug}.conf`);
-    const existing = await this._captureFile(path);
     const duplicates = (await this.ownedChallengeVhosts(host)).filter((p) => p !== path);
-    if (existing.content === vhost && !duplicates.length) {
-      return { served: true, via: "challenge-vhost" };
-    }
+    // Check content and permissions, then confirm the edge loaded the files.
+    // A content-only early return cannot establish either guarantee.
     await this.updateConfig([
       { path, content: vhost },
       ...duplicates.map((path) => ({ path, content: null })),
@@ -2693,6 +2932,11 @@ ${serveLocation}
       }
     }
 
+    if (opts?.issueDnsCertificate) {
+      const certificate = await opts.issueDnsCertificate(await this.dnsChallengeProvider());
+      return this.installCert(domain, certificate);
+    }
+
     const lineage =
       (await this.findCertbotLineage(domain)) ?? (await this.unusedCertbotLineageName(domain));
 
@@ -2727,7 +2971,7 @@ ${serveLocation}
                 ]
               : []),
           ]
-        : ["certonly", "--standalone", "--http-01-port", String(ACME_HTTP01_PORT)];
+        : ["certonly", ...standaloneChallengeArgs];
       certonlyOut = await this._execCertbot(
         [
           ...(eabConfig ? ["--config", eabConfig] : []),
@@ -2780,8 +3024,8 @@ ${serveLocation}
     } finally {
       // Remove the whole 0700 directory, not just the ini — one unit, like
       // git-ssh-material's cleanup.
-      if (eabConfig) await this._rm(dirname(eabConfig)).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "adapters/infra/nginx"); return undefined; });
-      if (generatedDnsHooks) await this._rm(generatedDnsHooks.dir).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "adapters/infra/nginx"); return undefined; });
+      if (eabConfig) await this.removeAcmeScratchDir(dirname(eabConfig)).catch((err) => { observeCaughtError(err, "adapters/infra/nginx"); });
+      if (generatedDnsHooks) await this.removeAcmeScratchDir(generatedDnsHooks.dir).catch((err) => { observeCaughtError(err, "adapters/infra/nginx"); });
     }
 
     // An imported pair keeps its served path while Certbot issues into a free
@@ -2799,7 +3043,13 @@ ${serveLocation}
     return this.ensureIssued(domain, certonlyOut);
   }
 
-  /** One route activation path for Certbot, manual DNS, and uploaded certs. */
+  /**
+   * One route activation path for Certbot, manual DNS, and uploaded certs.
+   *
+   * Always reloads, even when the vhost text is unchanged: new certificate material
+   * lands at the same paths the vhost already names, so the file contents cannot tell
+   * the edge that it must load it.
+   */
   async activateCert(domain: string): Promise<void> {
     return this.withConfigLock(() => this.activateRouteCert(domain));
   }
@@ -2956,7 +3206,7 @@ ${serveLocation}
     // No `--server` here: the matched lineage's conf already records it, and the
     // mismatch case above never reaches this call.
     await this._execCertbot(
-      ["renew", "--cert-name", lineage, "--standalone", "--http-01-port", String(ACME_HTTP01_PORT), ...acmeKeyArgs(this.acmeKeyType), "--non-interactive", "--no-random-sleep-on-renew"],
+      ["renew", "--cert-name", lineage, ...standaloneChallengeArgs, ...acmeKeyArgs(this.acmeKeyType), "--non-interactive", "--no-random-sleep-on-renew"],
       opts?.onLog,
     );
     if (lineage !== domain) await this.useCertbotLineage(domain, join(this.certDir, lineage));
@@ -3278,29 +3528,34 @@ ${serveLocation}
    */
   private async reload(opts: { allowStopped?: boolean } = {}): Promise<void> {
     return this.withConfigLock(async () => {
-      if (!this.containerEdge) return this.reloadConfig(opts);
-
-      // Stage operator trust with the candidate config, but retain the previous
-      // include if publishing, validation or reload fails. Recovery callers use
-      // reloadConfig directly so they never regenerate the rejected candidate.
-      const path = join(this.sitesDir, EDGE_CONTAINER_REAL_IP_CONF_NAME);
-      const previous = await this._captureFile(path);
-      const content = edgeContainerRealIpConf();
-      const changed = previous.content !== content;
+      // Trust belongs to the origin. A shared control plane must never copy a
+      // fleet-wide proxy list onto a different customer's connected server.
+      const peers = await this._captureFile(join(this.sitesDir, CLOUD_EDGE_PEERS_FILE));
+      const files: Array<readonly [string, string]> = [[CLOUD_EDGE_TRUST_FILE, cloudEdgeTrustedProxyConf(peers.content)]];
+      if (this.containerEdge) files.push(...edgeContainerRealIpFiles());
+      // Recovery calls reloadConfig directly to preserve the last validated policy.
+      const published: { path: string; previous: FileSnapshot }[] = [];
       try {
-        if (changed) await this._writeFile(path, content);
+        for (const [name, content] of files) {
+          const path = join(this.sitesDir, name);
+          const previous = await this._captureFile(path);
+          if ((previous.content ?? "") === content) continue;
+          published.push({ path, previous });
+          await this._writeFile(path, content, ROUTE_FILE_MODE);
+        }
         await this.reloadConfig(opts);
       } catch (error) {
-        if (changed) {
+        const failures: string[] = [];
+        for (const { path, previous } of published.reverse()) {
           try {
-            await this._restoreFile(path, previous);
+            await this._restoreFile(path, previous, ROUTE_FILE_MODE);
           } catch (restoreError) {
             observeCaughtError(restoreError, "adapters/infra/nginx");
-            throw new ConfigRollbackError(
-              `${safeErrorMessage(error)}; rollback failed: ${safeErrorMessage(restoreError)}`,
-              { cause: error },
-            );
+            failures.push(safeErrorMessage(restoreError));
           }
+        }
+        if (failures.length) {
+          throw new ConfigRollbackError(`${safeErrorMessage(error)}; rollback failed: ${failures.join("; ")}`, { cause: error });
         }
         throw error;
       }

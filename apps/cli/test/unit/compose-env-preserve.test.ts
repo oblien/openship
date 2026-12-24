@@ -1,3 +1,4 @@
+import * as os from "node:os";
 import { join } from "node:path";
 import { parse as parseYaml } from "yaml";
 
@@ -64,7 +65,13 @@ const h = vi.hoisted(() => ({
    * the fallthrough changes.
    */
   channelAuth: () => ({ status: 0, stdout: "openship-sudo=ok\n", stderr: "" }),
+  localSudoStatus: 0,
 }));
+
+vi.mock("node:os", async (importOriginal) => {
+  const original = await importOriginal<typeof os>();
+  return { ...original, userInfo: vi.fn(original.userInfo) };
+});
 
 vi.mock("node:child_process", () => ({
   // LocalExecutor (pulled in by compose.ts for the vhost sanitize) uses execFile.
@@ -92,6 +99,7 @@ vi.mock("node:child_process", () => ({
     if (cmd === "ss" || cmd === "netstat") return h.listeners();
     // ...then the dial that asks sshd whether the key actually works (#527).
     if (cmd === "ssh") return h.channelAuth();
+    if (cmd === "sudo" && args.includes("-k")) return { status: h.localSudoStatus };
     // #486 preflight: registry manifest probe. Driven per-ref by h.manifestInspect.
     if (cmd === "docker" && args[0] === "manifest" && args[1] === "inspect") {
       return h.manifestInspect(String(args[2]));
@@ -266,6 +274,8 @@ const without = (...keys: string[]) =>
 
 beforeEach(() => {
   h.sourceInstall = null;
+  h.localSudoStatus = 0;
+  h.channelAuth = () => ({ status: 0, stdout: "openship-sudo=ok\n", stderr: "" });
   // An ordinary rootful box: the daemon socket is where the api's mount defaults to,
   // so the #482 detection has nothing to write and nothing to warn about. The rootless
   // cases below take it back out.
@@ -906,6 +916,83 @@ describe("composeUp — operator-set variables survive a re-run (#485)", () => {
   });
 });
 
+/**
+ * The `.env` is read the way Docker Compose reads it, because Compose is what the stack
+ * actually runs with. Compose accepts CRLF line endings (a file saved by a Windows editor)
+ * and lowercase keys (`http_proxy`, `no_proxy`, the spelling most tools look for), so a
+ * reader that skipped either one treated a working install as half-configured: `up`
+ * deleted the lowercase keys on the next regenerate, and a CRLF file read as empty.
+ */
+describe("the .env is read like Docker Compose reads it", () => {
+  /** Seed the exact bytes of `.env`, line endings included. */
+  const seedRawEnv = (text: string) => {
+    h.written.set(composePaths.env, text);
+    h.existing.add(composePaths.env);
+    h.existing.add(composePaths.file);
+  };
+  const crlf = (env: Record<string, string>) =>
+    Object.entries(env)
+      .map(([k, v]) => `${k}=${v}\r\n`)
+      .join("");
+
+  it("keeps lowercase operator keys across a re-run (#485)", async () => {
+    seedEnv({
+      ...CONFIGURED,
+      http_proxy: "http://proxy.internal:3128",
+      no_proxy: "localhost,127.0.0.1",
+    });
+    expect((await composeUp({})).ok).toBe(true);
+
+    // Raw text, not writtenEnv(): that helper only parses uppercase keys.
+    const lines = (h.written.get(composePaths.env) ?? "").split("\n");
+    expect(lines).toContain("http_proxy=http://proxy.internal:3128");
+    expect(lines).toContain("no_proxy=localhost,127.0.0.1");
+  });
+
+  it("reads the configured ports from a CRLF .env", async () => {
+    seedRawEnv(crlf(CONFIGURED));
+    expect(composeEnvPorts()).toEqual({ api: 4100, dashboard: 3100 });
+  });
+
+  it("keeps the secrets of a CRLF .env instead of refusing to rotate them", async () => {
+    seedRawEnv(crlf(CONFIGURED));
+    h.dbVolumes.add("openship_postgres_data");
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+    const res = await composeUp({});
+    err.mockRestore();
+
+    expect(res.ok).toBe(true);
+    const env = writtenEnv();
+    expect(env.POSTGRES_PASSWORD).toBe("pg-secret");
+    expect(env.BETTER_AUTH_SECRET).toBe("auth-secret");
+    expect(env.INTERNAL_TOKEN).toBe("internal-secret");
+    expect(env.API_PORT).toBe("4100");
+    // No stray carriage return carried into a value.
+    expect(h.written.get(composePaths.env)).not.toContain("\r");
+  });
+
+  it("lists preserved operator settings without exposing their values in the dry-run plan", () => {
+    seedEnv({
+      ...CONFIGURED,
+      http_proxy: "http://fixture-user:fixture-password@proxy.internal:3128",
+      registry_password: "fixture-registry-password",
+      aws_secret_access_key: "fixture-access-key",
+      CUSTOM_OPTION: "fixture-operator-value",
+    });
+    const plan = composePlan({});
+    expect(plan.settings).toEqual(
+      expect.arrayContaining([
+        { key: "http_proxy", value: "<preserved>" },
+        { key: "registry_password", value: "<preserved>" },
+        { key: "aws_secret_access_key", value: "<preserved>" },
+        { key: "CUSTOM_OPTION", value: "<preserved>" },
+        { key: "API_PORT", value: "4100" },
+      ]),
+    );
+    expect(plan.newSecrets).toEqual([]);
+  });
+});
+
 describe("composeUpdate", () => {
   it("repins the version, regenerates both files, and keeps the config", async () => {
     seedEnv(CONFIGURED);
@@ -935,6 +1022,8 @@ describe("composeUpdate", () => {
     const spec = parseYaml(h.written.get(composePaths.file)!);
     expect(spec.services.dashboard.environment.HOSTNAME).toBe("0.0.0.0");
     expect(spec.services.dashboard.healthcheck.test).toContain("node");
+    expect(spec.services.dashboard.healthcheck.test.at(-1)).toContain("'/login'");
+    expect(spec.services.dashboard.healthcheck.test.at(-1)).toContain("r.status===200");
     expect(spec.services.edge.depends_on).toEqual({
       api: { condition: "service_healthy" },
       dashboard: { condition: "service_healthy" },
@@ -1138,6 +1227,14 @@ describe("composeUp — image tag preflight + override (#486)", () => {
     expect(h.composeCalls).toHaveLength(0);
     expect(writtenEnv().OPENSHIP_VERSION).toBe("0.4.5");
     err.mockRestore();
+  });
+
+  it("generates an installation key once and preserves it across upgrades", async () => {
+    expect((await composeUp({ version: "1.2.3" })).ok).toBe(true);
+    const key = writtenEnv().BETTER_AUTH_SECRET;
+    expect(key).toMatch(/^[a-f0-9]{64}$/);
+    expect((await composeUp({ version: "1.2.4" })).ok).toBe(true);
+    expect(writtenEnv().BETTER_AUTH_SECRET).toBe(key);
   });
 
   it("pins --image-version into the written .env on a fresh install", async () => {
@@ -1745,6 +1842,21 @@ describe("composeUp — the host channel is provisioned out loud (#509)", () => 
     expect(writtenEnv().OPENSHIP_HOST_SSH_HOST).toBe("host.docker.internal");
   });
 
+  it.each(["openship-sudo=ok", ""])("does not report a local sudo failure as an SSH refusal (marker: %s)", async (marker) => {
+    vi.mocked(os.userInfo).mockReturnValueOnce({
+      uid: 1000, gid: 1000, username: "ops", homedir: "/home/ops", shell: "/bin/sh",
+    });
+    seedHostKey();
+    h.localSudoStatus = 1;
+    h.channelAuth = () => ({ status: 0, stdout: marker, stderr: "" });
+
+    await composeUp({});
+
+    expect(writtenEnv().OPENSHIP_HOST_SSH_USER).toBe("ops");
+    expect(warned.join("\n")).not.toContain("was refused over that session");
+    expect(warned.join("\n").includes("Could not verify sudo")).toBe(!marker);
+  });
+
   it("warns about root ops when the dialed session's own sudo is refused", async () => {
     // The measurement `hasPasswordlessSudo()` cannot make: a cached sudo ticket in the
     // operator's terminal answered yes for a box with no NOPASSWD rule, so this warning was
@@ -1753,10 +1865,13 @@ describe("composeUp — the host channel is provisioned out loud (#509)", () => 
     seedHostKey();
     h.channelAuth = () => ({ status: 0, stdout: "openship-sudo=refused\n", stderr: "" });
 
-    await composeUp({});
+    // Select a non-root session explicitly: the test runner may itself be root,
+    // whose SSH login already has privilege and needs no sudo warning.
+    await composeUp({ hostSshUser: "ops" });
 
     // A working channel, so it IS written — just one with no route to root.
     expect(writtenEnv().OPENSHIP_HOST_SSH_HOST).toBe("host.docker.internal");
+    expect(writtenEnv().OPENSHIP_HOST_SSH_USER).toBe("ops");
     expect(warned.join("\n")).toContain("no route to it");
   });
 

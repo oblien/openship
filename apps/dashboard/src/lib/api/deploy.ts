@@ -1,5 +1,5 @@
 import { api, type RequestOptions } from "./client";
-import type { DeploymentPage, ListDeploymentsInput } from "@repo/contracts";
+import type { DeploymentHostingDomain, ComposeChanges, DeploymentPage, ListDeploymentsInput } from "@repo/contracts";
 import { endpoints } from "./endpoints";
 import type {
   StackId,
@@ -60,7 +60,8 @@ export interface RestorePlanUI {
 
 export type PrepareProjectSource = { projectId?: string; includeEnv?: boolean; rootDirectory?: string } & (
   | {
-      source?: "github";
+      source?: "git" | "github";
+      provider?: string;
       serverId?: string;
       owner: string;
       repo: string;
@@ -90,6 +91,8 @@ export interface PrepareComposeService {
   dockerfile?: string;
   buildArgs?: Record<string, string | null>;
   ports: string[];
+  /** Container ports from the compose file's `expose:` — not published to the host. */
+  expose?: string[];
   dependsOn: string[];
   environment: Record<string, string>;
   /** Parser-owned expressions; preview values are not a replacement for their source. */
@@ -97,6 +100,7 @@ export interface PrepareComposeService {
   environmentMeta?: Record<string, ComposeEnvironmentMeta>;
   volumes: string[];
   command?: string;
+  commandArgv?: string[] | null;
   restart?: string;
   advanced?: ComposeAdvanced;
   exposed?: boolean;
@@ -116,6 +120,7 @@ export interface PrepareAppConfig {
   packageManager: string;
   buildCommand: string;
   installCommand: string;
+  runtimeInstallCommand?: string;
   startCommand: string;
   buildImage: string;
   runtimeVersion?: string | null;
@@ -124,11 +129,14 @@ export interface PrepareAppConfig {
   rootDirectory: string;
   productionPaths: string[];
   port: number;
+  hasServer?: boolean;
+  hasBuild?: boolean;
+}
+
+export interface PrepareSingleAppCandidate extends PrepareAppConfig {
   hasServer: boolean;
   hasBuild: boolean;
 }
-
-export type PrepareSingleAppCandidate = PrepareAppConfig;
 
 /** One deployable sub-app discovered inside a monorepo. */
 export interface PrepareMonorepoApp {
@@ -150,6 +158,7 @@ export interface PrepareMonorepoApp {
   packageManager: string;
   buildCommand: string;
   installCommand: string;
+  runtimeInstallCommand?: string;
   startCommand: string;
   buildImage: string;
   outputDirectory: string;
@@ -168,7 +177,17 @@ export interface PrepareMonorepoWorkspace {
   prepareCommand: string;
 }
 
+/** One Compose key the scan found that OpenShip does not apply to the service. */
+export interface PrepareComposeUnsupportedField {
+  service: string;
+  /** The key as the Compose file spells it (`cap_add`, `working_dir`). */
+  field: string;
+  /** Operator-facing explanation written by the API parser. */
+  reason: string;
+}
+
 export interface PrepareProjectResponse extends PrepareAppConfig {
+  workerPlan?: import("@repo/contracts").WorkerPlan;
   repository: {
     name: string;
     full_name: string;
@@ -186,7 +205,7 @@ export interface PrepareProjectResponse extends PrepareAppConfig {
    *  declared). Absent when the root was detected normally. */
   composePath?: string;
   composeRevision?: string;
-  composeChanges?: { added: string[]; changed: string[]; removed: string[] };
+  composeChanges?: ComposeChanges;
   services?: PrepareComposeService[];
   monorepoApps?: PrepareMonorepoApp[];
   monorepoWorkspace?: PrepareMonorepoWorkspace;
@@ -238,6 +257,12 @@ export interface PrepareProjectResponse extends PrepareAppConfig {
    * controller change because /deployments/prepare spreads ProjectInfo raw.
    */
   configDiagnostics?: { errors: string[]; warnings: string[]; wholeFile?: true };
+  /**
+   * Compose keys the file declares that OpenShip does not apply. Advisory: the
+   * services still deploy without them. Keys that would change what deploys
+   * refuse the scan instead and never arrive here.
+   */
+  unsupportedCompose?: PrepareComposeUnsupportedField[];
   error?: string;
   current_status?: string;
   exists?: boolean;
@@ -307,7 +332,7 @@ export const deployApi = {
    *  rollback artifact has been pruned). Omitting it (or passing false)
    *  rebuilds against the latest commit on the branch — the default
    *  "redeploy" semantic. */
-  redeploy: (id: string, opts?: { useExistingCommit?: boolean }) =>
+  redeploy: (id: string, opts?: { useExistingCommit?: boolean; composeRevision?: string }) =>
     api.post<any>(`deployments/${id}/redeploy`, opts ?? {}),
 
   /**
@@ -331,6 +356,7 @@ export const deployApi = {
      *  pull, no rebuild. Recreates env-changed services from their existing
      *  images. */
     refresh?: boolean;
+    composeRevision?: string;
   }) =>
     // Longer timeout than the 15s default: the trigger does synchronous git/DNS
     // pre-work (and proxies to the SaaS for cloud projects) before returning the
@@ -344,12 +370,19 @@ export const deployApi = {
   /** Create deployment + build session for an existing project */
   buildAccess: (payload: {
     projectId: string;
+    workerChange?: Pick<
+      import("@repo/core").WorkerChange,
+      "previous" | "next" | "activeId" | "secretActions"
+    >;
+    hostingDomains?: DeploymentHostingDomain[];
+    routingDns?: Array<{ hostname: string; credentialId: string; replacement?: string }>;
     composeRevision?: string;
     branch?: string;
     environment?: string;
     envVars?: Record<string, string>;
     /** Masked root .env rows explicitly selected for trusted server-side import. */
     sourceEnvKeys?: string[];
+    envPhases?: import("@repo/core").EnvPhases;
     publicEndpoints?: Array<{
       port?: string;
       targetPath?: string;
@@ -358,7 +391,7 @@ export const deployApi = {
       domainType: "free" | "custom";
     }>;
     buildStrategy?: "server" | "local";
-    deployTarget?: "local" | "server" | "cloud" | "cluster";
+    deployTarget?: import("@repo/core").DeployTarget;
     serverId?: string;
     /** Folder-upload deploy: adopt the uploaded source (workspace / staging dir). */
     uploadSessionId?: string;
@@ -376,6 +409,7 @@ export const deployApi = {
       environment?: Record<string, string>;
       volumes?: string[];
       command?: string;
+      commandArgv?: string[];
       restart?: string;
       exposed?: boolean;
       exposedPort?: string;
@@ -399,7 +433,7 @@ export const deployApi = {
   buildStart: (deployment_id: string) => api.post<any>(endpoints.deploy.buildStart(deployment_id)),
 
   /** Re-deploy an existing deployment */
-  buildRedeploy: (deployment_id: string, options?: { reuseBuild?: boolean }) =>
+  buildRedeploy: (deployment_id: string, options?: { reuseBuild?: boolean; composeRevision?: string }) =>
     api.post<any>(endpoints.deploy.buildRedeploy(deployment_id), options),
 
   /** Check SSL certificate status for a domain */

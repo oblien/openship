@@ -1,0 +1,36 @@
+---
+title: "لماذا يفشل COPY في مستودع يضم عدة تطبيقات؟"
+description: "اختر سياق البناء المناسب للوصول إلى الملفات المشتركة."
+date: "2026-12-16"
+category: "Docker"
+imageAlt: "يفشل النسخ من مجلد التطبيق وينجح من جذر المستودع"
+author: "OpenShip Team"
+---
+
+المسار الأخير يحدّد سياق البناء، بينما يحدّد `-f` مكان Dockerfile. يبدأ مسار النسخ من جذر السياق.
+
+## جرّب المثال
+
+شغّل المثال في جلسة جديدة. النقطة الأخيرة تتيح نسخ الملف من مجلد الحزم، فتظهر `shared-ok`.
+
+```sh
+work=$(mktemp -d)
+cd "$work" || exit 1
+mkdir -p apps/api packages
+echo shared-ok > packages/message.txt
+cat > apps/api/Dockerfile <<'EOF'
+FROM alpine:3.21
+COPY packages/message.txt /message.txt
+CMD ["cat", "/message.txt"]
+EOF
+image=$(docker build -q -f apps/api/Dockerfile .) &&
+  docker run --rm "$image"
+```
+
+## ما الذي يجب فحصه؟
+
+استبدل النقطة بـ `apps/api` في أمر البناء وسيفشل النسخ. راجع ملف `.dockerignore` في جذر السياق واستبعد الأسرار قبل بناء المشروع الفعلي.
+
+[دليل OpenShip](/docs/guides/compose-multi-service)
+
+للمراجعة · [Docker build context](https://docs.docker.com/build/concepts/context/)

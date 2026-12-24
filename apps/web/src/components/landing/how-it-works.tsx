@@ -1,68 +1,91 @@
-/**
- * How it works - the deploy mechanism as a five-step flow.
- *
- * This is the differentiator the feature grids only imply: builds run on YOUR
- * machine, ship to YOUR servers over SSH with no agent installed, start as
- * immutable containers, swap with zero downtime, and are drivable from
- * anywhere (CLI / dashboard / desktop / AI agent over MCP).
- */
+import { Fragment } from "react";
+import Image from "next/image";
+import { Icon } from "@repo/ui/icons";
+import { DEPLOYMENT_DESTINATIONS, providerPath } from "@/lib/cloud-providers";
+import { DeploymentDiagram } from "./deployment-diagram";
+import { FeatureIllustration } from "@repo/ui/illustrations";
+import { getCopy } from "@/i18n/copy-server";
+import { Link } from "@/i18n/Link";
 
-const STEPS = [
-  {
-    n: "01",
-    title: "Connect",
-    body: "Link a Git repo and pick a target — Openship Cloud or your own server over SSH. Nothing is installed on your box: no agent, no daemon, no dashboard.",
-  },
-  {
-    n: "02",
-    title: "Build",
-    body: "On every push the image builds on your machine (or in the cloud), runs your tests, and is tagged as an immutable, versioned artifact. Your production servers stay focused on serving.",
-  },
-  {
-    n: "03",
-    title: "Ship",
-    body: "The built image streams to the target over SSH and starts as a fresh container on an isolated private network — no exposed ports, no hand-written Docker or Compose.",
-  },
-  {
-    n: "04",
-    title: "Route",
-    body: "Your domains are wired through OpenResty with automatic Let's Encrypt SSL, then traffic swaps to the new container with zero downtime. The previous version stays ready for rollback.",
-  },
-  {
-    n: "05",
-    title: "Operate",
-    body: "Stream logs, watch metrics, and roll back to any previous version in one click — from the CLI, the web dashboard, the desktop app, or an AI agent over MCP.",
-  },
-];
+export async function HowItWorks() {
+  const copy = await getCopy();
 
-export function HowItWorks() {
   return (
-    <section id="how-it-works" className="hiw-section">
-      <div className="hiw-container">
-        <header className="hiw-head">
-          <p className="hiw-eyebrow">How it works</p>
-          <h2 className="hiw-title">
-            From git push to live,<br />on your infrastructure.
+    <section id="how-it-works" className="cloud-section" aria-labelledby="cloud-title">
+      <div className="site-container">
+        <header className="spotlight-intro">
+          <h2 id="cloud-title" className="spotlight-title">
+            {copy("All your clouds.")} <em>{copy("One way to deploy.")}</em>
           </h2>
-          <p className="hiw-sub">
-            No agent on your servers, no black box. Here&rsquo;s the exact path your
-            code takes — and why your production machines never build.
+          <p>
+            {copy(
+              "Run your apps, APIs and background jobs on a VPS or across multiple clouds. Deploy from Git or a Docker image and track every release in OpenShip.",
+            )}
           </p>
         </header>
 
-        <ol className="hiw-flow">
-          {STEPS.map((s) => (
-            <li key={s.n} className="hiw-step">
-              <div className="hiw-step-rail">
-                <span className="hiw-step-n">{s.n}</span>
-              </div>
-              <div className="hiw-step-body">
-                <h3 className="hiw-step-title">{s.title}</h3>
-                <p className="hiw-step-desc">{s.body}</p>
-              </div>
-            </li>
-          ))}
-        </ol>
+        <fieldset>
+          <legend className="sr-only">{copy("Cloud providers")}</legend>
+          <div className="cloud-picker">
+            {DEPLOYMENT_DESTINATIONS.map((destination) => {
+              const { id, shortName, logo } = destination;
+              const name = copy(destination.name);
+              return (
+                <Fragment key={id}>
+                  <label className="cloud-choice" data-provider={id}>
+                    <input
+                      className="sr-only"
+                      type="radio"
+                      name="cloud-provider"
+                      value={id}
+                      defaultChecked={id === "servers"}
+                      aria-controls={`cloud-${id}`}
+                    />
+                    <Image src={logo} alt="" width={40} height={40} unoptimized />
+                    <span className="cloud-name">{name}</span>
+                    <span className="cloud-name-short">{id === "gcp" ? "GCP" : shortName}</span>
+                  </label>
+                  <article
+                    id={`cloud-${id}`}
+                    className="cloud-example"
+                    data-provider={id}
+                    aria-label={name}
+                  >
+                    <div className="cloud-copy">
+                      <h3>{copy(destination.title)}</h3>
+                      <p>{copy(destination.description)}</p>
+                      <p>{copy(destination.options)}</p>
+                      <Link
+                        href={providerPath(id)}
+                        className="th-btn rounded-full px-6 py-3 text-[14px]"
+                      >
+                        {id === "servers"
+                          ? copy("Manage your own servers")
+                          : copy("Explore {provider}", { provider: shortName })}{" "}
+                        <Icon name="arrow-right" size={16} aria-hidden="true" />
+                      </Link>
+                    </div>
+                    <DeploymentDiagram
+                      runtime={destination.runtime}
+                      resources={destination.resources}
+                    />
+                  </article>
+                </Fragment>
+              );
+            })}
+          </div>
+        </fieldset>
+
+        <Link href="/docs/api/migration#link-a-deployment-in-place" className="cloud-import">
+          <FeatureIllustration name="migration-import" className="cloud-import-art" />
+          <div>
+            <h3>{copy("Already running on AWS or Cloudflare?")}</h3>
+            <p>{copy("Import an existing app without redeploying it or changing DNS.")}</p>
+          </div>
+          <span>
+            {copy("Explore imports")} <Icon name="arrow-right" size={16} aria-hidden="true" />
+          </span>
+        </Link>
       </div>
     </section>
   );

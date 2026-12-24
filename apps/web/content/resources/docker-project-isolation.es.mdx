@@ -1,0 +1,22 @@
+---
+title: "Qué aísla OpenShip en un despliegue con Docker"
+description: "Publica una tienda y mantén la base de datos y la caché dentro de la red del proyecto."
+date: "2026-12-17"
+category: "Security"
+imageAlt: "Una web pública conectada a PostgreSQL y Redis por una red privada"
+author: "OpenShip Team"
+---
+
+Tu cliente necesita entrar en la tienda. Es la aplicación la que necesita consultar PostgreSQL.
+
+## Dirige el dominio a la web
+
+Asigna el dominio a `web`. Desde ese servicio usa `db:5432` y `cache:6379`. En el contenedor web, `localhost` apunta al propio contenedor. Cada proyecto de servicios Docker tiene su red y puede reutilizar esos nombres.
+
+## Revisa las rutas de acceso
+
+Un archivo Compose de desarrollo puede conservar `5432:5432`. [Docker puede publicar ese puerto en todas las interfaces del servidor](https://docs.docker.com/engine/network/port-publishing/). Elimina las asignaciones innecesarias, comprueba el cortafuegos y conserva la autenticación de la base de datos.
+
+OpenShip limita los volúmenes gestionados al proyecto. Montar el mismo directorio del servidor puede compartir archivos entre proyectos. Los contenedores comparten el núcleo del sistema, así que separa las cargas que necesiten equipos independientes.
+
+[Guía de aislamiento](/docs/security/isolation) · [Permisos del espacio de trabajo](/docs/security/permissions)

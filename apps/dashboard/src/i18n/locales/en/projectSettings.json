@@ -1,4 +1,52 @@
 {
+  "hostingDomains": {
+    "validationCname": "Add this DNS-only CNAME to verify {hostname} for HTTPS. Keep it for certificate renewal.",
+    "verification": {
+      "certificate": "Verifying HTTPS certificate",
+      "edge": "Activating hostname on CloudFront",
+      "dns": "Connecting DNS",
+      "failed": "Domain setup needs attention"
+    },
+    "title": "Custom domains",
+    "assignedAddress": "AWS assigns your *.cloudfront.net address on your first deployment.",
+    "optionalHostname": "Domain name (optional)",
+    "invalidHostname": "Enter a hostname such as app.example.com.",
+    "deployCertificate": "OpenShip looks for an issued certificate in AWS us-east-1. After deployment, finish DNS setup in Domains & Routes.",
+    "certificate": "Choose a certificate by ARN",
+    "autoCertificate": "OpenShip finds an issued AWS certificate that covers this hostname.",
+    "certificateHelp": "Use an issued certificate in US East (N. Virginia) that covers the new hostname and every existing alias on this distribution.",
+    "certificates": "Open AWS Certificate Manager",
+    "distribution": "Open provider console",
+    "updating": "The hosting provider is deploying the domain configuration.",
+    "dns": "DNS settings",
+    "manual": "Add this record at your DNS provider. For a zone apex, use an alias or flattened CNAME.",
+    "missing": "The connected zone has no matching record.",
+    "configured": "The connected zone points to this distribution.",
+    "conflict": "Existing DNS records need review at your DNS provider.",
+    "create": "Create DNS record",
+    "proxy": "Proxy traffic through {provider}",
+    "manageDns": "Manage DNS in {provider}",
+    "rules": "Manage rules in {provider}",
+    "refresh": "Refresh",
+    "error": "Could not complete the hosting provider request."
+  },
+  "externalSecrets": {
+    "link": "Link external secret",
+    "hint": "OpenShip reads this value at deployment. Rotate it in the secret store and redeploy to apply it.",
+    "store": "Secret store",
+    "variable": "Environment variable",
+    "path": "Secret path",
+    "field": "Secret field or name",
+    "replace": "This link will replace the saved value.",
+    "noStore": "No secret store has access to this project environment.",
+    "connections": "Manage connections",
+    "unlink": "Unlink",
+    "failed": "Could not update the secret link.",
+    "project": "Project",
+    "environment": "Environment",
+    "addAccess": "Add access",
+    "removeAccess": "Remove access"
+  },
   "settingSection": {
     "edit": "Edit",
     "save": "Save",
@@ -14,6 +62,7 @@
     "latest": "Latest version",
     "repository": "Repository",
     "notChecked": "Not checked yet",
+    "unverified": "Could not verify image update status",
     "upToDate": "Up to date",
     "updateAvailable": "Update available",
     "checkForUpdates": "Check for updates",
@@ -23,7 +72,7 @@
     "updating": "Updating…",
     "updateFailed": "Update failed",
     "toastTitle": "Source",
-    "cliManaged": "This is the Openship control plane — it updates itself. Run \"openship update\" on the host to upgrade it; there's nothing to change here."
+    "cliManaged": "This is the OpenShip control plane — it updates itself. Run \"openship update\" on the host to upgrade it; there's nothing to change here."
   },
   "releaseImageSource": {
     "validationInvalid": "Invalid release image source.",
@@ -118,7 +167,7 @@
     "installing": "Installing…",
     "advanced": "Advanced deployment options",
     "nameLabel": "Name",
-    "nameHint": "How this app appears in Openship.",
+    "nameHint": "How this app appears in OpenShip.",
     "domainTitle": "Where should it live?",
     "domainFree": "Free subdomain",
     "domainFreeHint": "A free subdomain on {domain}",
@@ -182,8 +231,8 @@
     "routePortLabel": "Port only (no domain)",
     "routePortDesc": "Reachable at the host address and port — no domain or Cloud needed.",
     "routeFreeLabel": "Free subdomain",
-    "routeFreeDesc": "A free subdomain on {domain}, routed by Openship Cloud.",
-    "routeFreeNeedsCloud": "Connect Openship Cloud to use a free subdomain.",
+    "routeFreeDesc": "A free subdomain on {domain}, routed by OpenShip Cloud.",
+    "routeFreeNeedsCloud": "Connect OpenShip Cloud to use a free subdomain.",
     "routeCustomLabel": "Your own domain",
     "routeCustomDesc": "Point a domain you own at this app.",
     "routeDomainLabel": "Domain",
@@ -278,7 +327,7 @@
     },
     "statusActive": "Active",
     "statusDisabled": "Disabled",
-    "hostedCloud": "Openship Cloud",
+    "hostedCloud": "OpenShip Cloud",
     "hostedServer": "Server",
     "hostedLocal": "Local",
     "projectStatus": {
@@ -299,7 +348,7 @@
       "currentServer": "Current server",
       "migrate": "Migrate",
       "noOtherServers": "Add a second server to move this project to one.",
-      "cloudLater": "Server to server. Moving to or from Openship Cloud isn't supported yet.",
+      "cloudLater": "Docker workloads on connected or managed servers. Worker roles and cluster workloads require their own deployment flow.",
       "startFailed": "Couldn't start the migration",
       "confirmTitle": "Move {project} to {server}",
       "confirmSubtitle": "Nothing changes until you start the move.",
@@ -312,11 +361,11 @@
       "intentMove": "Move",
       "intentCopy": "Duplicate",
       "intentMoveHint": "The project moves. Its containers and volumes are removed from the old server once you confirm.",
-      "intentCopyHint": "The original keeps running. A second project is created on the new server with a copy of the data.",
+      "intentCopyHint": "A second project is created with independent data and settings. Copies do not share traffic or stay in sync.",
       "confirmTitleCopy": "Duplicate {project} onto {server}",
       "confirmStartCopy": "Start duplicate",
-      "downtimeNoteCopy": "The project is briefly offline while its data is copied — the volumes have to be still to copy cleanly. It starts again on the old server as soon as the copy finishes.",
-      "copyNoDomainsNote": "The copy starts with no domains — the originals stay with the project that's serving them.",
+      "downtimeNoteCopy": "Selected services pause while their data is copied, then restart before the copy deploys. Copies without stored data keep the original running.",
+      "copyNoDomainsNote": "The copy starts without domains. Review its connection settings before adding a domain.",
       "fromLabel": "From",
       "toLabel": "To",
       "modeLabel": "Mode",
@@ -325,7 +374,15 @@
       "scopeHintAll": "Every service, with its data.",
       "scopeHintSome": "{count} service(s) — the rest stay only on the original.",
       "sourceServices": "{count} service(s)",
-      "runningStatus": "In progress — {status}"
+      "runningStatus": "In progress — {status}",
+      "copyName": "Copy name",
+      "retry": "Retry",
+      "loadingServices": "Loading services…",
+      "servicesFailed": "Could not load services.",
+      "singleApplication": "The whole application will be copied.",
+      "dependenciesRequired": "Include these dependencies in the copy: {services}.",
+      "selectService": "Select at least one existing service to duplicate.",
+      "sameServerHint": "Named volumes are copied separately and host ports are reassigned. Host-mounted paths require a different server."
     },
     "cache": {
       "title": "Docker Build Cache",
@@ -347,7 +404,7 @@
       "anotherServer": "Another server",
       "targetLocal": "Local Machine",
       "targetServer": "Self-Hosted Server",
-      "targetCloud": "Openship Cloud"
+      "targetCloud": "OpenShip Cloud"
     },
     "danger": {
       "title": "Danger Zone",
@@ -529,9 +586,12 @@
       "composeOther": "{count} compose services",
       "both": "{subApps} and {composeServices}"
     },
+    "composeConfiguration": {
+      "description": "Edit the Compose file and project build settings. Changes take effect on the next deployment."
+    },
     "runtime": {
       "title": "Runtime configuration",
-      "description": "Read-only. Edit through the deploy wizard so each change ships as a new version.",
+      "description": "Save configuration here. Changes take effect on the next deployment.",
       "framework": "Framework",
       "packageManager": "Package manager",
       "runtimeIsolation": "Runtime isolation",
@@ -547,7 +607,11 @@
       "modeSandboxed": "Sandboxed (container)",
       "modeDirect": "Direct (host process)",
       "modeDefault": "Default (resolved at deploy)",
-      "modeStatic": "None — served as static files"
+      "modeStatic": "None — served as static files",
+      "saved": "Configuration saved. Deploy to apply your changes.",
+      "saveFailed": "Could not save configuration. Your changes are still here.",
+      "projectSettingsHint": "Shared environment and resource limits are managed in project Settings.",
+      "invalidPort": "Enter a port between 1 and 65535."
     },
     "storage": {
       "title": "Persistent storage",
@@ -587,8 +651,9 @@
       "appliesOnDeploy": "Applied on the next deploy."
     },
     "env": {
-      "title": "Project environment (build + shared runtime)",
-      "description": "Used for image builds and shared runtime input. Compose values and service runtime overrides take precedence at runtime. Secrets stay masked.",
+      "title": "Project environment",
+      "sharedTitle": "Shared project environment",
+      "description": "Shared defaults for image builds and runtime. Service values take precedence. Secrets stay masked.",
       "edit": "Edit"
     }
   },
@@ -632,21 +697,28 @@
     "linkedManaged": "via {app}",
     "linkedTitle": "Linked integration",
     "linkedBody": "This value comes from the {app} connection. Manage it from that app — changes made here won't stick.",
-    "unlink": "Remove connection"
+    "unlink": "Remove connection",
+    "reload": "Reload saved values",
+    "buildHint": "Rebuild and redeploy to apply values used during the build.",
+    "runtimeHint": "Apply uses saved runtime values and restarts without rebuilding. Rebuild to apply build-time values.",
+    "sharedHint": "These variables are shared with this project’s services. Applying may restart affected services.",
+    "firstDeployHint": "Saved variables will be used on the first deployment.",
+    "applyProject": "Apply to project",
+    "updateStarted": "Environment update started. Follow its progress in Deployments."
   },
   "gitInfo": {
     "autoDeploy": "Auto-deploy"
   },
   "git": {
     "connectFirst": {
-      "title": "Connect GitHub first",
-      "description": "Link your GitHub account to connect a repository to this project.",
+      "title": "Connect {provider} first",
+      "description": "Link your {provider} account to connect a repository to this project.",
       "connecting": "Connecting…",
-      "connect": "Connect GitHub"
+      "connect": "Connect {provider}"
     },
     "link": {
       "title": "Link a Repository",
-      "description": "Connect a GitHub repository to enable webhook-triggered deployments.",
+      "description": "Connect a {provider} repository to enable webhook-triggered deployments.",
       "select": "Select Repository"
     },
     "picker": {
@@ -656,13 +728,13 @@
     },
     "appBanner": {
       "title": "GitHub App not installed",
-      "description": "Install the Openship GitHub App on your account or organization to enable auto-deploy and webhook-triggered deployments for cloud projects.",
+      "description": "Install the OpenShip GitHub App on your account or organization to enable auto-deploy and webhook-triggered deployments for cloud projects.",
       "install": "Install GitHub App"
     },
     "webhookBanner": {
       "summary": "Public endpoint required",
       "title": "Enable auto-deploy",
-      "description": "Auto-deploy needs a direct webhook endpoint. Expose this Openship API on a public URL or configure a verified webhook domain for direct delivery."
+      "description": "Auto-deploy needs a direct webhook endpoint. Expose this OpenShip API on a public URL or configure a verified webhook domain for direct delivery."
     },
     "source": {
       "title": "Source Repository",
@@ -703,7 +775,7 @@
       "active": "Active",
       "inactive": "Inactive",
       "descDirect": "Events deliver directly via {domain}",
-      "descActive": "Repository events are reaching Openship",
+      "descActive": "Repository events are reaching OpenShip",
       "descInactive": "Webhook has not been configured or is not responding"
     },
     "rollbackStrategy": {
@@ -908,15 +980,18 @@
     "cancel": "Cancel",
     "confirmDeleteEnvWipe": "Delete environment + wipe data",
     "confirmDeleteEnv": "Delete environment",
-    "recordOnlyLabel": "Remove from Openship only",
-    "recordOnlyDesc": "Keeps the app and its data running on your server — only the Openship record is removed. You can re-import it later.",
+    "recordOnlyLabel": "Remove from OpenShip only",
+    "recordOnlyDesc": "Keeps the app and its data running on your server — only the OpenShip record is removed. You can re-import it later.",
     "recordOnlyReversible": "Reversible — the app stays on your server.",
-    "recordOnlyNote": "Nothing on the server is touched — the app keeps running with its data. Only Openship's record is removed, and it can be re-imported later.",
+    "recordOnlyNote": "Nothing on the server is touched — the app keeps running with its data. Only OpenShip's record is removed, and it can be re-imported later.",
     "confirmRecordOnly": "Remove record",
     "linkedTitleOne": "{count} project is connected to this app",
     "linkedTitleOther": "{count} projects are connected to this app",
     "linkedNote": "They keep running with their data untouched — they only lose this connection. Redeploy them to pick that up.",
-    "linkedNoteRecordOnly": "They keep running, but the link goes with the record — re-importing this app later won't restore it."
+    "linkedNoteRecordOnly": "They keep running, but the link goes with the record — re-importing this app later won't restore it.",
+    "dnsLabel": "Also delete DNS records",
+    "dnsOn": "Openship-created DNS records for these domains are removed from your connected DNS provider. Your own records are never touched.",
+    "dnsOff": "Off: DNS records stay in your provider's zone and keep pointing at the old target."
   },
   "routing": {
     "title": "Routing",
@@ -998,7 +1073,14 @@
       "includeWwwDesc": "Also generate records for www.{domain}",
       "includeWwwFallback": "yourdomain.com",
       "externalIngress": "External ingress & TLS",
-      "externalIngressDesc": "TLS terminates at your reverse proxy (Cloudflare Tunnel, Nginx Proxy Manager, or a load balancer). The domain need not point at this server, and Openship won't issue a certificate.",
+      "operatorOrigin": "Manage the origin route myself",
+      "operatorOriginHint": "OpenShip will leave the existing proxy configuration untouched. You maintain the route to your service.",
+      "operatorOriginSaved": "You now manage the origin route for {hostname}.",
+      "openshipOriginSaved": "OpenShip will manage this route. Use Retry routing to apply it now.",
+      "operatorRoutes": "Origin routes managed by you",
+      "openshipRoutes": "Other origin routes are managed by OpenShip.",
+      "openshipRoute": "Origin route managed by OpenShip",
+      "externalIngressDesc": "TLS terminates at your reverse proxy (Cloudflare Tunnel, Nginx Proxy Manager, or a load balancer). The domain need not point at this server, and OpenShip won't issue a certificate.",
       "dnsChallenge": "Use DNS-01 challenge",
       "dnsChallengeDesc": "Verify through a DNS provider or a temporary TXT record. Useful when port 80 is unavailable.",
       "dnsChallengeWildcardDesc": "Required for wildcard HTTPS. Use a connected DNS provider, or add a temporary TXT record during HTTPS setup.",
@@ -1140,6 +1222,7 @@
       "enterSubdomain": "Enter a subdomain."
     },
     "edge": {
+      "staleUpstream": "Edge routing needs an update",
       "setUp": "Set up edge",
       "ready": "Edge ready",
       "checking": "Checking edge…",
@@ -1164,8 +1247,8 @@
         "deployment": "This route is waiting for a deployment. Deploy the project to apply it.",
         "disabled": "This project or service is disabled. Enable it before checking the route.",
         "removing": "This domain is being removed. No verification is scheduled.",
-        "manual_certificate": "This domain uses an uploaded certificate. Upload a valid replacement, then recheck it. Openship does not renew it automatically.",
-        "managed_certificate": "TLS is managed by your external proxy or Openship Cloud. Check that provider’s configuration.",
+        "manual_certificate": "This domain uses an uploaded certificate. Upload a valid replacement, then recheck it. OpenShip does not renew it automatically.",
+        "managed_certificate": "TLS is managed by your external proxy or OpenShip Cloud. Check that provider’s configuration.",
         "route_missing": "This configured route has not been applied. Retry routing to apply it. No automatic routing retry is scheduled.",
         "manual_dns": "This certificate uses manual TXT verification. Open HTTPS setup to confirm a new TXT record, or choose a connected DNS provider for automatic renewal.",
         "managed_owner": "This hostname and its certificate are managed by the owning service. Check that service’s domain settings."
@@ -1177,8 +1260,8 @@
       "notice": "Wildcard HTTPS requires DNS verification. After saving, connect a DNS provider or add the TXT record from HTTPS setup.",
       "automatic": "Automatic provider",
       "manual": "Manual TXT",
-      "automaticHint": "Connect Cloudflare in Settings → DNS to create certificate challenges and renew HTTPS automatically.",
-      "manualHint": "Add a temporary TXT record at your DNS provider. Each renewal needs a new TXT record; Openship will show when renewal is due.",
+      "automaticHint": "Connect a DNS provider in Settings → Credentials to create certificate challenges and renew HTTPS automatically.",
+      "manualHint": "Add a temporary TXT record at your DNS provider. Each renewal needs a new TXT record; OpenShip will show when renewal is due.",
       "routing": "1. Point the domain at this server",
       "certificate": "2. Enable HTTPS",
       "startAutomatic": "Enable HTTPS automatically",
@@ -1262,6 +1345,9 @@
     "pinned": "Images are pinned by digest. Edit the configured reference to update them."
   },
   "securityAdvisories": {
+    "applyPatch": "Apply security patch",
+    "runtimePatchDescription": "{runtime} {current} → {target}. Saves the runtime and build images for future deployments.",
+    "bunRuntimePatchDescription": "The selected Bun version also applies to dependency installation, overriding repository version pins.",
     "checksEnabled": "Check security advisories",
     "checksDescription": "When off, pauses runtime and host inspections, new advisory alerts and security patch actions for this workspace. Existing evidence and project refresh consent are retained.",
     "checksDisabled": "Security advisory checks are disabled for this workspace.",
@@ -1276,7 +1362,7 @@
     "bannerSettings": "Security banner settings",
     "hideBanners": "Hide security banners",
     "showBanners": "Show security banners",
-    "bannerDescription": "Show app and server security notices at the top of the dashboard in this browser and workspace. Advisory checks and notification channels are controlled separately.",
+    "bannerDescription": "Show app and server security notices in Monitoring in this browser and workspace. Advisory checks and notification channels are controlled separately.",
     "manualReviewRequired": "Review required",
     "manualReviewDescription": "Read the guidance to decide whether this advisory applies. Make changes only when its conditions are present.",
     "manualReviewUnverified": "Applicability is unverified. Configuration or application checks are needed to confirm whether this app is affected.",
@@ -1322,6 +1408,7 @@
     "scanTask": "Advisory inspection task",
     "scanHint": "Runs on the saved schedule. Observations expire and failed checks retry with backoff.",
     "schedulerPaused": "Scheduled inspections are paused.",
+    "noInspectionRequired": "Current advisories do not require a host inspection.",
     "checkPending": "An inspection is pending. Cached evidence may be out of date.",
     "verified": "Version check passed",
     "needsReview": "Needs review",
@@ -1333,7 +1420,7 @@
     "reviewResources": "Review affected resources ({count})",
     "openRuns": "Open server runs",
     "lastRun": "Last scan",
-    "appOpen": "Runs while Openship is open.",
+    "appOpen": "Runs while OpenShip is open.",
     "scanStates": {
       "pending": "Pending",
       "running": "Running",
@@ -1344,6 +1431,89 @@
     "reviewReboot": "Review reboot",
     "applyReboot": "Schedule reboot",
     "rebooting": "Reboot scheduled; awaiting kernel verification",
-    "rebootInterruption": "This reboots the server in one minute and interrupts all its workloads. Openship will verify the running kernel when the host reconnects."
+    "rebootInterruption": "This reboots the server in one minute and interrupts all its workloads. OpenShip will verify the running kernel when the host reconnects."
+  },
+  "sourceImageUpdate": {
+    "github_access_required": "Give this repository Contents and Pull requests read/write access in your GitHub connection. An owner may need to approve updated App permissions.",
+    "workspace_access_required": "Ask your workspace owner for write access to this project and source file.",
+    "repository_read_only": "This repository is archived or disabled. Update it in GitHub before creating a PR.",
+    "manageConnection": "Manage GitHub connection",
+    "checkAccess": "Check access again",
+    "finishPr": "Finish PR in GitHub",
+    "open": "Propose image update",
+    "title": "Update image in source",
+    "hint": "Dockerfile and Compose images belong in your repository. Review a source change and create a draft pull request.",
+    "noRepository": "This project needs a connected GitHub repository and deployment branch. Edit the image in its source, then deploy the updated version.",
+    "file": "Source file",
+    "format": "File format",
+    "browse": "Browse repository",
+    "load": "Read images",
+    "reference": "Image reference",
+    "image": "Replacement image",
+    "preview": "Review change",
+    "diff": "Source diff",
+    "review": "Review compatibility and CI before merging. This updates one reference; other stages and dependencies may need separate changes. Nothing deploys from this action.",
+    "createPr": "Create draft PR",
+    "viewPr": "Open pull request",
+    "created": "Merge the reviewed PR, then deploy its commit using your normal deployment flow. Recheck the deployed runtime to verify any advisory is resolved.",
+    "manual": "No editable literal image was found. Open the source file to update variables, inherited images or custom build logic.",
+    "working": "Working…",
+    "failed": "Could not prepare the source update."
+  },
+  "responseRoutes": {
+    "empty": "No virtual routes yet",
+    "title": "Virtual routes",
+    "description": "Return content directly from the edge at a path on this domain.",
+    "add": "Add route",
+    "edit": "Edit route",
+    "staticResponse": "Static response",
+    "loading": "Loading routes",
+    "loadFailed": "Could not load virtual routes.",
+    "retry": "Retry",
+    "saveFailed": "Could not save the route.",
+    "duplicateHeader": "Each response header name must be unique.",
+    "enabled": "Enabled",
+    "disabled": "Disabled",
+    "enable": "Enable",
+    "disable": "Disable",
+    "remove": "Remove",
+    "removeHint": "Remove this response? Requests will use the remaining domain routes.",
+    "cancel": "Cancel",
+    "close": "Close",
+    "path": "Path",
+    "match": "Match",
+    "exact": "Exact path",
+    "prefix": "Path prefix",
+    "exactHint": "Matches only this path. Query parameters are ignored.",
+    "prefixHint": "Matches this path and its children. The most specific path wins.",
+    "status": "Status code",
+    "contentType": "Content type",
+    "plainText": "Plain text",
+    "custom": "Custom",
+    "customContentType": "Custom content type",
+    "body": "Response body",
+    "bodyPlaceholder": "Enter the content to return…",
+    "bodyHint": "Literal content, up to 64 KiB.",
+    "headers": "Response headers",
+    "addHeader": "Add header",
+    "headerName": "Header name",
+    "headerValue": "Header value",
+    "removeHeader": "Remove header",
+    "methods": "Request methods",
+    "methodsHint": "Comma-separated methods. Leave empty for all methods. GET includes HEAD.",
+    "preview": "Response preview",
+    "applyHint": "Applies without redeploying the app.",
+    "save": "Save response",
+    "saved": "Saved and applied to the edge.",
+    "pending": "Saved. Edge application is pending. Update or reconnect the edge, then retry routing.",
+    "bytes": "bytes",
+    "emptyBodyHint": "This status requires an empty response body.",
+    "headersHint": "Add cache, CORS, or other response headers."
+  },
+  "icon": {
+    "change": "Change icon",
+    "label": "Project icon URL",
+    "hint": "Use an HTTP or HTTPS image URL. Clear it to use the default icon.",
+    "reset": "Use default icon"
   }
 }

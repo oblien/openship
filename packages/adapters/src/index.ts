@@ -46,6 +46,7 @@ export type {
 // The one clone-command assembler (token / relay / ssh / ambient) + its shell
 // quoting, shared with the API so a probe and the clone it predicts can't drift.
 export { projectBuildKitWorker, removeProjectBuildKitWorker } from "./runtime/docker-buildkit-worker";
+export { recordComponentImage, collectComponentImages } from "./system/component-image-retention";
 export { setDefaultBuildKitImage, resolveBuildKitImage } from "./runtime/docker-buildkit-image";
 export {
   sq,
@@ -87,6 +88,7 @@ export {
   DockerRuntime,
   buildNetworkAliases,
   ownsBuiltImage,
+  isPinnedImageDigest,
   toStopConfig,
   type BuildCachePruneOptions,
   type BuildCachePruneResult,
@@ -129,7 +131,7 @@ export {
   waitForCloudDockerWorkspace,
   waitForCloudWorkspaceStopped,
 } from "./runtime/cloud/workspace-ready";
-export { cloudDockerProjectPaths } from "./runtime/cloud/docker-paths";
+export { cloudDockerProjectPaths, isCloudProjectMountSource } from "./runtime/cloud/docker-paths";
 export { ensureCloudProjectVolume } from "./runtime/cloud/docker-volume";
 export { updateCloudWorkspaceResources } from "./runtime/cloud/workspace-resources";
 export { CloudWorkspaceExecutor } from "./runtime/cloud/workspace-executor";
@@ -147,6 +149,7 @@ export {
   type PromptPayload,
   type PromptUserFn,
   runDeployPipeline,
+  DeployCancelledError,
 } from "./runtime/deploy-pipeline";
 export {
   type RoutedDomainInput,
@@ -170,6 +173,7 @@ export {
   type AlternativeHostPort,
   type SuggestAlternativeHostPort,
   probeListeningPort,
+  probeListeningPortOwners,
   isDockerHostPortAvailable,
   ensurePortAvailable,
 } from "./runtime/port-conflict";
@@ -216,6 +220,7 @@ export {
 } from "./infra/vercel-routing";
 export { compileRoutingToOblien, type OblienRoutingContext } from "./runtime/oblien-routing";
 export { CloudInfraProvider } from "./infra/cloud";
+export { CloudPageOwnershipError, createCloudPagePublisher } from "./infra/cloud-page";
 export { NoopInfraProvider } from "./infra/noop";
 export {
   ACME_HTTP01_PORT,
@@ -360,7 +365,7 @@ export {
   foreignProxyOnEdge,
   ensureEdge,
 } from "./system/proxy";
-export { unreachableStaticRoots } from "./system/proxy/import";
+export { scanRunningOpenshipEdge, unreachableStaticRoots } from "./system/proxy/import";
 export type { UnreachableStaticRoot } from "./system/proxy/import";
 // The reverse-proxy READ api: sites, by-port index, per-host vhost + cert.
 export {
@@ -603,8 +608,12 @@ export {
 } from "./platform";
 
 // ─── Oblien SDK (re-export for single source of truth) ───────────────────────
+export { withOblienThrottleRetry } from "./oblien-throttle";
+export { Runtime as OblienRuntime } from "oblien";
 export { Oblien, OblienError, cloudWorkspaceCreationFailure } from "./oblien";
+export { oblienApiBaseUrl, oblienApiUrl, toOblienVmLimits, toOblienVmCapacity, toOblienVmPolicy, toOblienVmOffer, cloudBillingContract } from "./oblien-contract";
 export type {
+  NamespaceResourceLimits,
   NamespaceUsageUnits,
   NamespaceUsageUnitBucket,
   NamespaceUsageUnitsParams,
@@ -647,6 +656,7 @@ export {
 } from "./runtime/cloud/server-connection";
 
 export { resolveSshAuthSock } from "./system/ssh-support";
+export { readLocalGlabToken } from "./system/local-gitlab";
 export { probeLocalGitHubToken } from "./system/local-github";
 export {
   ActionsWorker,
@@ -663,3 +673,5 @@ export { inspectDockerSwarm } from "./runtime/swarm/inspect";
 export { SwarmRuntime } from "./runtime/swarm/runtime";
 export { assertSwarmServiceConfig } from "./runtime/swarm/spec";
 export { prepareRemoteSource } from "./runtime/remote-source";
+
+export { withDeploymentProgress } from "./runtime/deployment-progress";

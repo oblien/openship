@@ -1,10 +1,15 @@
 "use client";
 
+import { hasOrganizationRole } from "@repo/core";
+
+import { cloudflareDiscoveryOnly } from "@repo/core";
+import { FormSkeleton } from "@/components/ui/Skeleton";
 import { useEffect, useId, useRef, useState } from "react";
-import type { CredentialProvider } from "@repo/core";
+import type { CredentialProvider, RoutingDnsProvider } from "@repo/core";
 import { Icon } from "@repo/ui/icons";
 import { CredentialForm } from "@/components/credentials/CredentialForm";
-import { useI18n } from "@/components/i18n-provider";
+import { accountOption } from "@/components/credentials/AccountIdentity";
+import { interpolate, useI18n } from "@/components/i18n-provider";
 import { Button } from "@/components/ui/button";
 import { CustomSelect } from "@/components/ui/CustomSelect";
 import { useDialogFocus } from "@/hooks/useDialogFocus";
@@ -19,13 +24,27 @@ import { authClient } from "@/lib/auth-client";
 export function DnsProviderConnectModal({
   hostname,
   reconnect = false,
+  rejectedCredentialId,
+  rejectedProvider,
+  tokenProvider,
+  initialName,
+  cloudflareAccountId,
+  discoveryOnly = false,
   onClose,
   onConnected,
 }: {
   hostname?: string;
   reconnect?: boolean;
+  /** The credential the failed lookup named, when the API reported one. */
+  rejectedCredentialId?: string;
+  /** The provider of that credential, when the API reported one. */
+  rejectedProvider?: string;
+  tokenProvider?: RoutingDnsProvider;
+  initialName?: string;
+  cloudflareAccountId?: string;
+  discoveryOnly?: boolean;
   onClose: () => void;
-  onConnected: () => void;
+  onConnected: (credential: Credential) => void;
 }) {
   const { t } = useI18n();
   const copy = t.autoDns.connection;
@@ -55,7 +74,7 @@ export function DnsProviderConnectModal({
       try {
         const role = await authClient.organization.getActiveMemberRole();
         if (role.error) throw new Error(role.error.message || copy.loadFailed);
-        if (!["owner", "admin"].includes(role.data?.role ?? "")) {
+        if (!hasOrganizationRole(role.data, "admin")) {
           if (!cancelled) setErrorDenied(true);
           return;
         }
@@ -67,24 +86,54 @@ export function DnsProviderConnectModal({
         if (cancelled) return;
         const available = catalog.data.filter(
           (provider) =>
-            provider.capability === "dns" && dns.data.some((entry) => entry.name === provider.id),
+            provider.capability === "dns" &&
+            (!tokenProvider || provider.id === tokenProvider) &&
+            dns.data.some((entry) => entry.name === provider.id),
         );
         setProviders(available);
         setDescriptors(dns.data);
-        setCredentials(held.data);
-        setProviderId(available[0]?.id ?? "");
-        const sameProvider = held.data.filter((entry) => entry.provider === available[0]?.id);
+        const dnsAccounts = held.data.filter(
+          (row) =>
+            row.provider !== "cloudflare" ||
+            row.publicFields.authorization !== "oauth" ||
+            !row.publicFields.workerAccess,
+        );
+        const writable = dnsAccounts.filter(
+          (row) => discoveryOnly || row.publicFields.authorization !== "oauth" || !cloudflareDiscoveryOnly(row.provider, row.publicFields),
+        );
+        setCredentials(dnsAccounts);
+        // A reconnect opens on the credential the failed lookup named. Only when the
+        // API did not name one do we guess: the first invalid DNS credential, then
+        // whichever provider happens to be listed first.
+        const isAvailable = (id?: string) =>
+          !!id && available.some((provider) => provider.id === id);
+        const named = reconnect
+          ? writable.find(
+              (entry) => entry.id === rejectedCredentialId && isAvailable(entry.provider),
+            )
+          : undefined;
+        const guessed = writable.find(
+          (entry) => entry.status === "invalid" && isAvailable(entry.provider),
+        );
+        const initial =
+          tokenProvider ??
+          (reconnect
+            ? (named?.provider ??
+              (isAvailable(rejectedProvider) ? rejectedProvider : undefined) ??
+              guessed?.provider)
+            : undefined) ??
+          available[0]?.id ??
+          "";
+        setProviderId(initial);
+        const sameProvider = writable.filter((entry) => entry.provider === initial);
         const invalid = sameProvider.filter((entry) => entry.status === "invalid");
         // Never silently replace an unrelated account's working token.
-        setCredentialId(
-          reconnect
-            ? invalid.length === 1
-              ? invalid[0].id
-              : sameProvider.length === 1
-                ? sameProvider[0].id
-                : ""
-            : "",
-        );
+        let replacement = named;
+        if (reconnect && !tokenProvider && !rejectedCredentialId && !replacement) {
+          if (invalid.length === 1) replacement = invalid[0];
+          else if (sameProvider.length === 1) replacement = sameProvider[0];
+        }
+        setCredentialId(replacement?.id ?? "");
       } catch (err) {
         if (!cancelled) {
           if (err instanceof ApiError && err.status === 403) setErrorDenied(true);
@@ -97,12 +146,27 @@ export function DnsProviderConnectModal({
     return () => {
       cancelled = true;
     };
-  }, [revision, reconnect, copy.loadFailed]);
+  }, [
+    revision,
+    reconnect,
+    rejectedCredentialId,
+    rejectedProvider,
+    tokenProvider,
+    discoveryOnly,
+    copy.loadFailed,
+  ]);
 
   const provider = providers.find((entry) => entry.id === providerId);
   const descriptor = descriptors.find((entry) => entry.name === providerId);
   const held = credentials.filter((entry) => entry.provider === providerId);
-  const existing = held.find((entry) => entry.id === credentialId);
+  const eligible = discoveryOnly
+    ? held
+    : held.filter((row) => row.publicFields.authorization !== "oauth" || !cloudflareDiscoveryOnly(row.provider, row.publicFields));
+  const selected = eligible.find((entry) => entry.id === credentialId);
+  // Linked credentials can only be renamed in the edit form. A rejected OAuth grant
+  // needs a fresh authorization, whose returned credential becomes the caller's selection.
+  const existing =
+    reconnect && selected?.publicFields.authorization === "oauth" ? undefined : selected;
 
   return (
     <div
@@ -117,7 +181,11 @@ export function DnsProviderConnectModal({
       <div className="flex items-start justify-between gap-4">
         <div>
           <h2 id={titleId} className="text-lg font-semibold text-foreground">
-            {reconnect ? t.autoDns.reconnect : t.autoDns.connect}
+            {reconnect
+              ? t.autoDns.reconnect
+              : tokenProvider && provider
+                ? interpolate(copy.connectProvider, { provider: provider.label })
+                : t.autoDns.connect}
           </h2>
           <p className="mt-1 text-sm text-muted-foreground">{copy.description}</p>
         </div>
@@ -135,10 +203,7 @@ export function DnsProviderConnectModal({
       </div>
 
       {loading ? (
-        <div role="status" className="flex items-center gap-2 py-6 text-sm text-muted-foreground">
-          <Icon name="spinner" className="size-4 animate-spin" />
-          {t.settings.common.loading}
-        </div>
+        <FormSkeleton label={t.settings.common.loading} />
       ) : denied ? (
         <p role="alert" className="rounded-xl bg-muted/50 p-4 text-sm text-muted-foreground">
           {copy.adminRequired}
@@ -160,8 +225,8 @@ export function DnsProviderConnectModal({
         <p className="text-sm text-muted-foreground">{t.settings.credentials.noProviders}</p>
       ) : (
         <>
-          <div className="space-y-3 rounded-xl bg-card p-4">
-            {providers.length > 1 ? (
+          {!tokenProvider &&
+            (providers.length > 1 ? (
               <CustomSelect
                 aria-label={copy.provider}
                 variant="filled"
@@ -176,20 +241,8 @@ export function DnsProviderConnectModal({
               />
             ) : (
               <p className="text-sm font-medium text-foreground">{provider.label}</p>
-            )}
-            {descriptor?.tokenUrl && (
-              <a
-                href={descriptor.tokenUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 rounded-md text-sm font-medium text-primary hover:underline focus-visible:outline-primary"
-              >
-                {copy.createToken}
-                <Icon name="arrow-up-right" className="size-3.5" />
-              </a>
-            )}
-          </div>
-          {held.length > 0 && (
+            ))}
+          {!tokenProvider && eligible.length > 0 && (
             <CustomSelect
               aria-label={copy.connection}
               variant="filled"
@@ -198,7 +251,7 @@ export function DnsProviderConnectModal({
               value={credentialId}
               options={[
                 { value: "", label: copy.newConnection },
-                ...held.map((entry) => ({ value: entry.id, label: entry.name })),
+                ...eligible.map(accountOption),
               ]}
               onChange={setCredentialId}
             />
@@ -207,8 +260,13 @@ export function DnsProviderConnectModal({
             key={`${providerId}:${credentialId}`}
             provider={provider}
             existing={existing}
-            initialName={hostname ? `${provider.label} · ${hostname}` : provider.label}
-            onCancel={close}
+            cloudflareService={provider.id === "cloudflare" ? "dns" : undefined}
+            entry={tokenProvider ? { method: "token" } : undefined}
+            discoveryOnly={discoveryOnly && provider.id === "cloudflare"}
+            cloudflareAccountId={cloudflareAccountId}
+            tokenCreationUrl={descriptor?.tokenUrl}
+            initialName={initialName}
+            onCancel={onClose}
             onSaved={onConnected}
             onBusyChange={(value) => {
               busy.current = value;

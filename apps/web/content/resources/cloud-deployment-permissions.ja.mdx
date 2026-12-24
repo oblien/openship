@@ -1,0 +1,22 @@
+---
+title: "デプロイに必要なクラウド権限はどこまで？"
+description: "SSH で足りる場合と、新しいリソースを作成する場合の権限を整理します。"
+date: "2026-12-17"
+category: "Security"
+imageAlt: "AWS、Google Cloud、Azure、Cloudflare につながるデプロイ用の鍵"
+author: "OpenShip Team"
+---
+
+Docker 導入済みの Linux サーバーでは[直接 SSH 接続](/docs/guides/custom-servers)で足りる場合があります。Docker の管理者はホストに広範な変更を加えられるため、認証情報を慎重に扱いましょう。
+
+## リソースを作成する前に
+
+生成されたコマンドを実行する前に[クラウドの接続設定](/docs/guides/cloud-account-destinations)を確認します。初期状態で管理者権限が選択されている場合があります。
+
+AWS では管理者権限を外し、必要なサービスとロールの共有先を確認します。Google Cloud では専用プロジェクトの Compute Admin、Azure では専用リソースグループの Contributor を検討します。Cloudflare では一覧取得を読み取り権限から始め、必要に応じて Workers の公開や DNS の変更権限を追加します。
+
+## 切り戻しまで試す
+
+検証環境で二つのバージョンを順に公開し、最初の状態に戻します。失敗したら対象の操作とリソースを特定してから権限を見直します。
+
+[AWS の最小権限](https://docs.aws.amazon.com/IAM/latest/UserGuide/best-practices.html) · [Cloudflare トークンの範囲](https://developers.cloudflare.com/fundamentals/api/get-started/create-token/)

@@ -1,5 +1,8 @@
+import { oblienRetryAfter, withOblienThrottleRetry } from "./oblien-throttle";
 import { workspaceMetricsStream } from "./oblien-metrics";
-import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
+import { oblienApiBaseUrl, oblienApiUrl } from "./oblien-contract";
+import { diagnosticTraceparent, reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
+import { withDiagnosticSpan } from "@repo/core/diagnostics/node";
 import {
   Oblien as OblienSdk, OblienError, AuthenticationError, ConflictError,
   NotFoundError, PaymentRequiredError, RateLimitError, ValidationError,
@@ -35,13 +38,13 @@ const resourceUnits = {
   cpus: "vCPU",
   memory_mb: "MB",
   disk_size_mb: "MB",
-  workspaces: "workspaces",
+  vms: "VMs",
 } as const;
 const resourceLabels = {
   cpus: "CPU",
   memory_mb: "RAM",
   disk_size_mb: "Disk",
-  workspaces: "Workspaces",
+  vms: "VMs",
 } as const;
 type CapacityViolation = {
   resource: keyof typeof resourceUnits;
@@ -90,7 +93,7 @@ function namespaceCapacityDetails(raw: unknown) {
 }
 
 function workspaceIdFromDetails(details: unknown): string | undefined {
-  const id = (details as { workspace_id?: unknown } | null)?.workspace_id;
+  const id = (details as { vm_id?: unknown } | null)?.vm_id;
   return typeof id === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(id) ? id : undefined;
 }
 
@@ -114,6 +117,14 @@ export function cloudWorkspaceCreationFailure(error: unknown): {
   };
 }
 
+// Only the provider's canonical UTC window boundary can trigger a Mail policy refresh.
+function mailQuotaReset(details: unknown) {
+  const value = (details as { resetAt?: unknown } | null)?.resetAt;
+  if (typeof value !== "string" || value.length !== 24) return;
+  const time = Date.parse(value);
+  return Number.isFinite(time) && new Date(time).toISOString() === value ? value : undefined;
+}
+
 function providerError(status: number, body: unknown, retryAfter: string | null = null): OblienError {
   const input = body as {
     code?: unknown;
@@ -131,15 +142,17 @@ function providerError(status: number, body: unknown, retryAfter: string | null 
       ? namespaceCapacityDetails(input?.details)
       : undefined;
   const workspaceId = workspaceIdFromDetails(input?.details);
-  // Retry-After permits seconds or an HTTP date. Only carry a bounded numeric
-  // value across our public error boundary; never reflect an arbitrary header.
-  const delay = retryAfter === null ? NaN : /^\d+$/.test(retryAfter)
-    ? Number(retryAfter)
-    : /^[A-Za-z]{3}, /.test(retryAfter) ? Math.ceil((Date.parse(retryAfter) - Date.now()) / 1000) : NaN;
-  const retryAfterSeconds = Number.isSafeInteger(delay) && delay >= 0 && delay <= 86400 ? delay : undefined;
-  const details = capacity || workspaceId || retryAfterSeconds !== undefined ? {
+  // Mail capacity errors can carry seconds in the body instead of an HTTP header.
+  const delay = status === 429 && (code === "mail_throttled" || code === "mail_marketing_queue_full")
+    ? (input?.details as { retryAfter?: unknown } | undefined)?.retryAfter
+    : undefined;
+  const retryAfterSeconds = oblienRetryAfter(retryAfter) ??
+    (typeof delay === "number" && Number.isInteger(delay) && delay > 0 && delay <= 86_400 ? delay : undefined);
+  const resetAt = status === 429 && code === "mail_quota_exhausted" ? mailQuotaReset(input?.details) : undefined;
+  const details = capacity || workspaceId || resetAt || retryAfterSeconds !== undefined ? {
     ...capacity,
-    ...(workspaceId ? { workspace_id: workspaceId } : {}),
+    ...(resetAt ? { resetAt } : {}),
+    ...(workspaceId ? { vm_id: workspaceId } : {}),
     ...(retryAfterSeconds !== undefined ? { retryAfterSeconds } : {}),
   } : undefined;
   const requestId =
@@ -152,7 +165,7 @@ function providerError(status: number, body: unknown, retryAfter: string | null 
       const scope =
         value.enforcementScope === "namespace_allocated_pool"
           ? "namespace total"
-          : value.resource === "workspaces"
+          : value.resource === "vms"
             ? "namespace workspace count"
             : "per workspace";
       return (
@@ -218,11 +231,7 @@ export class Oblien extends OblienSdk {
       invalidate?(rejectedToken: string): Promise<void>;
     };
   }) {
-    const base = new URL(options.baseUrl ?? "https://api.oblien.com");
-    if (base.username || base.password || base.search || base.hash ||
-        (base.protocol !== "https:" && !(base.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(base.hostname)))) {
-      throw new Error("Oblien API URL must use HTTPS (HTTP is allowed for localhost tests)");
-    }
+    const base = oblienApiBaseUrl(options.baseUrl);
     super(options);
     const original = new Headers();
     if ("token" in options) { if (options.token) original.set("Authorization", `Bearer ${options.token}`); }
@@ -261,43 +270,52 @@ export class Oblien extends OblienSdk {
       const renewal = ensureAuth();
       if (renewal) await renewal;
       subscriptionSignal.throwIfAborted();
-      const url = new URL(`/workspace/${encodeURIComponent(workspaceId)}/stats/stream`, base);
+      const url = oblienApiUrl(base, `/vms/${encodeURIComponent(workspaceId)}/stats/stream`);
       const headers = new Headers(auth);
       headers.set("Accept", "text/event-stream");
       const response = await fetch(url, { headers, redirect: "error", signal: subscriptionSignal });
       if (response.status === 401) await invalidateRejectedToken(headers.get("Authorization"));
       return response;
     }, signal);
-    this._http.request = async <T>(request: RequestOptions): Promise<T> => {
-      request.signal?.throwIfAborted();
-      const url = new URL(request.path, base);
+    this._http.request = async <T>(request: RequestOptions): Promise<T> => withDiagnosticSpan({ kind: "operation", component: "oblien", operation: "oblien.request", method: request.method }, async () => {
+      const { method, path, signal: callerSignal } = request;
+      callerSignal?.throwIfAborted();
+      const url = oblienApiUrl(base, path);
       if (url.origin !== base.origin || url.username || url.password) throw new Error("Oblien request escaped its API origin");
       const renewal = ensureAuth();
       if (renewal) await renewal;
-      request.signal?.throwIfAborted();
+      callerSignal?.throwIfAborted();
       for (const [key, value] of Object.entries(request.query ?? {})) if (value !== undefined) url.searchParams.set(key, String(value));
       const headers = new Headers(request.headers);
+      const parent = diagnosticTraceparent();
+      if (parent) headers.set("traceparent", parent);
       for (const key of ["Authorization", "X-Client-ID", "X-Client-Secret"]) headers.delete(key);
       headers.set("Accept", "application/json");
       headers.set("Content-Type", "application/json");
       for (const [key, value] of auth) headers.set(key, value);
-      const waitingCreate = request.method === "POST" && /^\/workspace\/?$/.test(url.pathname) &&
+      const waitingCreate = method === "POST" && /^\/vms\/?$/.test(path) &&
         (request.body as { wait_ready?: boolean } | undefined)?.wait_ready !== false;
       let response: Response;
       let body: unknown;
       try {
-        const timeout = AbortSignal.timeout(waitingCreate ? 600_000 : 60_000);
-        response = await fetch(url, { method: request.method, headers,
-          ...(request.body === undefined ? {} : { body: JSON.stringify(request.body) }),
-          redirect: "error", signal: request.signal ? AbortSignal.any([request.signal, timeout]) : timeout,
-        });
-        body = response.status === 204 ? { success: true } : await response.json().catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "adapters/oblien"); return null; });
+        const init = { method, headers, redirect: "error" as const,
+          ...(request.body === undefined ? {} : { body: JSON.stringify(request.body) }) };
+        const timeoutMs = waitingCreate ? 600_000 : 60_000;
+        const operation = { method, path, headers, signal: callerSignal };
+        ({ response, body } = await withOblienThrottleRetry(operation, timeoutMs, async (signal) => {
+          const response = await fetch(url, { ...init, signal });
+          const body = response.status === 204 ? { success: true } : await response.json().catch((error) => {
+            observeCaughtError(error, "adapters/oblien");
+            return null;
+          });
+          return { response, body };
+        }));
       } catch (diagnosticFailure) {
         observeCaughtError(diagnosticFailure, "adapters/oblien");
-        request.signal?.throwIfAborted();
+        callerSignal?.throwIfAborted();
         throw new OblienError("Oblien is temporarily unreachable. Retry the operation.", 503, "OBLIEN_UNAVAILABLE");
       }
-      request.signal?.throwIfAborted();
+      callerSignal?.throwIfAborted();
       if (!response.ok) {
         if (response.status === 401) await invalidateRejectedToken(headers.get("Authorization"));
         throw providerError(response.status, body, response.headers.get("Retry-After"));
@@ -319,19 +337,16 @@ export class Oblien extends OblienSdk {
         );
       }
       return body as T;
-    };
-    // SDK 2.5 types get() as WorkloadInfo but leaves the HTTP envelope intact,
-    // unlike create() and list(). Normalize at the provider boundary so process
-    // control and server-resize recovery read the same saved workload record.
-    const getWorkload = this.workspaces.workloads.get.bind(this.workspaces.workloads);
-    this.workspaces.workloads.get = async (workspaceId, workloadId) => {
-      const response = await getWorkload(workspaceId, workloadId);
-      const workload = response.workload ?? response;
+    }, { kind: "client" });
+    // Validate the native record before process control and resize recovery.
+    const getWorkload = this.vms.workloads.get.bind(this.vms.workloads);
+    this.vms.workloads.get = async (workspaceId, workloadId) => {
+      const workload = await getWorkload(workspaceId, workloadId);
       if (!workload || typeof workload !== "object" || Array.isArray(workload) ||
           !("id" in workload) || typeof workload.id !== "string") {
         throw new OblienError("Oblien returned an invalid application process record", 502, "OBLIEN_WORKLOAD_INVALID");
       }
-      return workload as typeof response;
+      return workload;
     };
   }
 }

@@ -10,9 +10,12 @@ import {
   assertComposeReviewed,
   composeSourceRevision,
   composeSourceChanges,
+  resolveComposeReviewedRevision,
 } from "@repo/platform/engine/modules/deployments/compose-review";
 import { seedOrg, seedProject, seedDeployment, seedServiceDeployment } from "../../helpers/seed";
 import { parseComposeFile } from "@repo/platform/engine/lib/compose-parser";
+import { publicScanService } from "@repo/platform/engine/lib/secret-env";
+import { ensureProject } from "@repo/platform/engine/modules/projects/project-crud.service";
 
 const dirs: string[] = [];
 afterEach(async () => {
@@ -20,6 +23,69 @@ afterEach(async () => {
 });
 
 describe("Compose source review and synchronization", () => {
+  it("keeps a wizard preview separate from the repository baseline across saves and deploys", async () => {
+    const org = await seedOrg();
+    const project = await seedProject(org.organizationId, {
+      framework: "docker-compose", gitOwner: "example", gitRepo: "app", gitProvider: "github",
+    });
+    const yaml = [
+      "services:",
+      "  site:",
+      "    image: nginx:1",
+      "    environment:",
+      "      DISPLAY_NAME: '${DISPLAY_NAME:-My site}'",
+      "    healthcheck:",
+      "      test: ['CMD', 'true']",
+      "      interval: 10s",
+    ].join("\n");
+    const source = parseComposeFile(yaml).services;
+    const draft = source.map(service => publicScanService(service, true));
+    expect(draft[0]?.environment).toEqual({ DISPLAY_NAME: "My site" });
+    expect(draft[0]?.advanced?.environmentTemplateKeys).toBeUndefined();
+    const save = () => ensureProject({
+      projectId: project.id, name: project.name, projectType: "services", services: draft,
+    }, org.organizationId);
+    await save();
+    const initial = await repos.service.listByProject(project.id);
+    expect(() => assertComposeReviewed(project.id, initial, source)).not.toThrow();
+    await repos.service.reconcileFromCompose(project.id, source);
+    const first = await repos.service.listByProject(project.id);
+    expect(first[0]?.importedSpec).toEqual(toComposeSpec(source[0]!));
+    await save();
+    const saved = await repos.service.listByProject(project.id);
+    expect(saved[0]?.importedSpec).toEqual(first[0]?.importedSpec);
+    await repos.service.reconcileFromCompose(project.id, source);
+    expect((await repos.service.listByProject(project.id))[0]?.environment).toEqual({
+      DISPLAY_NAME: "${DISPLAY_NAME:-My site}",
+    });
+    const resolved = parseComposeFile(yaml, { env: { DISPLAY_NAME: "Different" } }).services;
+    expect(() => assertComposeReviewed(project.id, saved, resolved)).not.toThrow();
+    const changed = parseComposeFile(yaml.replace("My site", "New default")).services;
+    expect(() => assertComposeReviewed(project.id, saved, changed)).toThrowError(
+      expect.objectContaining({ code: "COMPOSE_REVIEW_REQUIRED" }),
+    );
+  });
+
+  it("upgrades a stored scan preview once without masking real template or literal changes", async () => {
+    const org = await seedOrg();
+    const project = await seedProject(org.organizationId, { framework: "docker-compose" });
+    const yaml = 'services:\n  site:\n    image: nginx:1\n    environment:\n      TITLE: "${TITLE:-Demo}"';
+    const source = parseComposeFile(yaml).services;
+    const legacy = await repos.service.syncFromCompose(project.id, source.map(service => publicScanService(service, true)), {
+      composeAuthoritative: true,
+    });
+    expect(composeSourceChanges(legacy, source).changed).toEqual([]);
+    expect(composeSourceChanges(legacy, parseComposeFile(yaml.replace("Demo", "Other")).services).changed).toEqual(["site"]);
+    await repos.service.reconcileFromCompose(project.id, source);
+    const upgraded = await repos.service.listByProject(project.id);
+    expect(upgraded[0]?.environment).toEqual({ TITLE: "${TITLE:-Demo}" });
+    expect(upgraded[0]?.importedSpec?.advanced?.environmentTemplateKeys).toEqual(["TITLE"]);
+    expect(composeSourceChanges(upgraded, parseComposeFile(yaml.replace("TITLE:-", "NAME:-")).services).changed).toEqual(["site"]);
+    const literal = parseComposeFile(yaml.replace("${TITLE:-Demo}", "Demo")).services;
+    const previous = { ...legacy[0]!, importedSpec: toComposeSpec(literal[0]!) };
+    expect(composeSourceChanges([previous], source).changed).toEqual(["site"]);
+  });
+
   it("compares authored commands across unresolved values and one-time provenance migration", async () => {
     const org = await seedOrg();
     const project = await seedProject(org.organizationId, { framework: "docker-compose" });
@@ -33,6 +99,31 @@ describe("Compose source review and synchronization", () => {
     expect(composeSourceChanges([legacy], resolved).changed).toEqual([]);
     const edited = parseComposeFile(source.replace("[echo,", "[printf,")).services;
     expect(composeSourceChanges(saved, edited).changed).toEqual(["api"]);
+  });
+  it("accepting compose changes reviews the exact scanned source", async () => {
+    const org = await seedOrg();
+    const project = await seedProject(org.organizationId, { framework: "docker-compose" });
+    const source = "services:\n  api:\n    image: busybox\n";
+    const initial = parseComposeFile(source).services;
+    const saved = await repos.service.syncFromCompose(project.id, initial, {
+      composeAuthoritative: true,
+    });
+    const edited = parseComposeFile(source.replace("busybox", "busybox:1.36")).services;
+    // Without acceptance the same edit is still gated.
+    expect(() => assertComposeReviewed(project.id, saved, edited)).toThrowError(
+      expect.objectContaining({ code: "COMPOSE_REVIEW_REQUIRED" }),
+    );
+    // Accepting derives the revision from the scanned source, so the gate passes
+    // for exactly what is being deployed — and for nothing else.
+    const accepted = resolveComposeReviewedRevision(project.id, edited, {
+      acceptComposeChanges: true,
+    });
+    expect(accepted).toBe(composeSourceRevision(project.id, edited));
+    expect(() => assertComposeReviewed(project.id, saved, edited, accepted)).not.toThrow();
+    // A stale passed revision still does not clear the gate when acceptance is off.
+    expect(() =>
+      assertComposeReviewed(project.id, saved, edited, composeSourceRevision(project.id, initial)),
+    ).toThrowError(expect.objectContaining({ code: "COMPOSE_REVIEW_REQUIRED" }));
   });
   it("changing a command variable does not invent a Compose source edit", () => {
     const source = 'services:\n  redis:\n    image: redis:7\n    command: [redis-server, --requirepass, "${REDIS_PASSWORD}"]\n';

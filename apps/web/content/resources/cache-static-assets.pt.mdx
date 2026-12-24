@@ -1,0 +1,31 @@
+---
+title: "Por que o navegador carrega JavaScript antigo após a implantação"
+description: "Verifique o HTML e os arquivos separadamente."
+date: "2026-12-16"
+category: "Cloud"
+imageAlt: "Revalidação de HTML e JavaScript imutável no curl"
+author: "OpenShip Team"
+---
+
+O HTML pode apontar para o arquivo anterior. Se ele sumiu, a página pode ficar em branco.
+
+## Faça o teste
+
+Peça a revalidação do HTML. Dê aos scripts nomes que mudem com o conteúdo.
+
+```text
+/index.html
+Cache-Control: no-cache
+ETag: "release-42"
+
+/assets/app.91a2f7.js
+Cache-Control: public, max-age=31536000, immutable
+```
+
+## O que verificar
+
+Carregue duas vezes com cache e compare as URLs na aba Rede. Publique os arquivos antes do HTML. Mantenha versões antigas para abas abertas.
+
+[Guia da OpenShip](/docs/guides/the-edge)
+
+Referência · [HTTP caching](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Caching)

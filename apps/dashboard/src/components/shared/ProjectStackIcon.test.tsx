@@ -14,11 +14,19 @@ vi.mock("@/app/(dashboard)/deployments/components/CommitDetailsModal", () => ({
 }));
 
 describe("project and deployment icon identity", () => {
+  it("uses decorative SVG artwork at the requested size without a tinted tile", () => {
+    const html = renderToStaticMarkup(<ProjectStackIcon className="size-4" />);
+    expect(html).toMatch(/^<svg\b/);
+    expect(html).toContain('class="size-4"');
+    expect(html).toContain('aria-hidden="true"');
+    expect(html).toContain('fill="currentColor"');
+    expect(html).not.toContain("background");
+  });
   it.each([undefined, null, "", "unknown", "unsupported-stack", "constructor", "__proto__"])(
     "does not label %s as HTML5",
     (framework) => {
       const html = renderToStaticMarkup(<ProjectStackIcon framework={framework} />);
-      expect(html).toContain('data-icon="window"');
+      expect(html).toContain('data-illustration="project-app"');
       expect(html).not.toContain("html5");
       expect(getFrameworkConfig(framework ?? "").id).toBe("unknown");
     },
@@ -30,7 +38,7 @@ describe("project and deployment icon identity", () => {
       const html = renderToStaticMarkup(
         <ProjectStackIcon framework={framework} serviceDeploymentMode="services" />,
       );
-      expect(html).toContain('data-icon="layers"');
+      expect(html).toContain('data-illustration="project-services"');
       expect(html).not.toContain("html5");
     },
   );
@@ -42,7 +50,7 @@ describe("project and deployment icon identity", () => {
         <ProjectStackIcon framework={framework} serviceDeploymentMode="services" />,
       );
       expect(html).toContain(`alt="${getFrameworkConfig(framework).name}"`);
-      expect(html).not.toContain('data-icon="layers"');
+      expect(html).not.toContain('data-illustration="project-');
     },
   );
 
@@ -63,17 +71,17 @@ describe("project and deployment icon identity", () => {
         <DeploymentCard deployment={deployment()} />
       </I18nProvider>,
     );
-    expect(html).toContain('data-icon="layers"');
+    expect(html).toContain('data-illustration="project-services"');
     expect(html).not.toContain("html5");
   });
 
-  it("keeps favicons ahead of the service-group fallback", () => {
+  it("keeps project icons ahead of the service-group fallback", () => {
     const html = renderToStaticMarkup(
       <I18nProvider>
-        <DeploymentCard deployment={deployment({ favicon: "/site.ico" })} />
+        <DeploymentCard deployment={deployment({ iconUrl: "/site.ico" })} />
       </I18nProvider>,
     );
     expect(html).toContain('src="/site.ico"');
-    expect(html).not.toContain('data-icon="layers"');
+    expect(html).not.toContain('data-illustration="project-');
   });
 });

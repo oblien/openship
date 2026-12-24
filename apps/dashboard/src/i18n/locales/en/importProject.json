@@ -39,6 +39,8 @@
     "portHint": "The port your container exposes (from EXPOSE or CMD)"
   },
   "buildSettings": {
+    "runtimeInstallCommandLabel": "Runtime install command",
+    "runtimeInstallCommandDesc": "Install system tools in the final image before the application files are copied. Runs at build time.",
     "installCommandLabel": "Install Command",
     "installCommandDesc": "Command to install dependencies",
     "buildCommandLabel": "Build Command",
@@ -61,7 +63,7 @@
       "title": "Health checks",
       "subtitle": "Off — the deploy finishes as soon as your app is running",
       "subtitleOn": "On — the deploy waits for your app before going live",
-      "description": "Openship doesn't wait for your app after it starts, so a slow boot never delays or fails a deploy. Once it's live, the port is checked anyway and reported without blocking anything. Turn these on only if you want the deploy itself to refuse to go green.",
+      "description": "OpenShip doesn't wait for your app after it starts, so a slow boot never delays or fails a deploy. Once it's live, the port is checked anyway and reported without blocking anything. Turn these on only if you want the deploy itself to refuse to go green.",
       "probeLabel": "Wait for the app to answer",
       "probeDesc": "After the container starts, dial the app's port and wait for it to accept a connection.",
       "pathLabel": "HTTP path",
@@ -77,7 +79,7 @@
     },
     "runtimeVersionLabel": "Runtime version",
     "runtimeVersionDefault": "Default",
-    "runtimeVersionDesc": "Uses matching build and runtime images for the selected version. Requires an Openship-generated Docker build.",
+    "runtimeVersionDesc": "Uses matching build and runtime images for the selected version. Requires an OpenShip-generated Docker build.",
     "buildImageLabel": "Build Image",
     "buildImageDesc": "Builder container image for cloud or server builds. Override it when the detected base image is wrong.",
     "productionPathsLabel": "Production Paths",
@@ -153,9 +155,18 @@
     "valuePlaceholder": "value",
     "dropHere": "Drop .env file here",
     "noneTitle": "No environment variables",
+    "phase": {
+      "label": "Available during",
+      "both": "Build & runtime",
+      "build": "Build only",
+      "runtime": "Runtime only"
+    },
     "emptyHintEditing": "Paste a .env block anywhere in this box, or drop a .env file here.",
     "emptyHintReadonly": "Click \"Edit\" to manage environment variables",
-    "pasteHint": "Paste a full .env block anywhere inside this box.",
+    "noImportChanges": "These variables are already in this scope.",
+    "invalidFile": "Couldn’t import this file. Choose a .env file with KEY=value entries.",
+    "scopeConflict": "{key} already belongs to {scope}. Move it from that tab to change its scope.",
+    "pasteHint": "Or paste KEY=value lines here.",
     "addVariable": "Add Variable",
     "delete": "Delete",
     "resolution": {
@@ -169,8 +180,8 @@
       "title": "Environment Variables",
       "added": "{count} added",
       "updated": "{count} updated",
-      "pastedOne": "Pasted {count} variable{detail}",
-      "pastedOther": "Pasted {count} variables{detail}",
+      "pastedOne": "Imported {count} variable{detail}",
+      "pastedOther": "Imported {count} variables{detail}",
       "portSet": "Runtime port set to {port} from PORT",
       "clipboardUnavailable": "Clipboard access is not available here. Click inside the environment box and paste with Cmd/Ctrl+V.",
       "clipboardEmpty": "Clipboard is empty",
@@ -181,12 +192,27 @@
       "show": "Show values",
       "hide": "Hide values",
       "error": "Couldn’t reveal values"
+    },
+    "textEditor": {
+      "rows": "Edit as rows",
+      "edit": "Edit as text",
+      "title": "Edit .env",
+      "hint": "Use KEY=value entries, comments and quoted multiline values. Removing an entry removes that variable.",
+      "apply": "Apply changes",
+      "savedValues": "Saved values stay masked. Leave •••••••• unchanged to keep a value, or replace it with a new value. Managed variables must stay unchanged.",
+      "invalidRows": "Fix empty, invalid or duplicate variable names in the row editor first.",
+      "invalid": "Keep saved-value placeholders on their original keys and leave managed variables unchanged.",
+      "invalidLine": "Invalid .env syntax on line {line}. Use unique KEY=value entries and close all quotes.",
+      "stale": "Variables changed while this editor was open. Close and reopen it before applying."
     }
   },
   "composeServices": {
     "domain": {
       "internalService": "Internal service",
       "noPublicPorts": "No public ports detected",
+      "exposedPortsNotPublished": "Container port(s) {ports} are not published to the host.",
+      "publishPortHint": "Publish one of them (for example 127.0.0.1:{port}:{port}) to give this service a public domain.",
+      "tcpPortRequiredHint": "To use a public web domain, add a TCP port in the service's port settings.",
       "publicDomain": "Public domain",
       "internetEnabled": "Internet traffic enabled",
       "privateByDefault": "Private by default",
@@ -231,7 +257,7 @@
       "statefulWarnBold": "not carried across rebuilds",
       "statefulWarnPart2": ". Back up and restore data explicitly before replacing the workspace.",
       "volumeHint": "Named volume or host path → container path.",
-      "volumeCloudNote": "Persistent volume mounts are not supported on Openship Cloud. Choose a server for workloads that require volumes.",
+      "volumeCloudNote": "Persistent volume mounts are not supported on OpenShip Cloud. Choose a server for workloads that require volumes.",
       "sourcePlaceholder": "Source",
       "containerPathPlaceholder": "Container path",
       "readOnlyMount": "Read-only mount",
@@ -356,7 +382,7 @@
     }
   },
   "deploymentProcessing": {
-    "targetOpenshipCloud": "Openship Cloud",
+    "targetOpenshipCloud": "OpenShip Cloud",
     "targetServerNamed": "Server · {name}",
     "targetServer": "Server",
     "targetLocal": "Local machine",
@@ -368,9 +394,9 @@
       "port": "Port",
       "process": "Process",
       "unitDescription": "Unit Description",
-      "openshipDeployment": "Openship Deployment",
+      "openshipDeployment": "OpenShip Deployment",
       "sites": {
-        "lead": "{count} site(s) are currently served by the existing proxy. Migrating imports them into Openship before it takes over ports 80/443:",
+        "lead": "{count} site(s) are currently served by the existing proxy. Migrating imports them into OpenShip before it takes over ports 80/443:",
         "tlsBadge": "TLS",
         "staticLabel": "static:",
         "warningsTitle": "Couldn't be migrated automatically — re-add these manually:"
@@ -419,13 +445,30 @@
       "cancelled": "Cancelled",
       "failed": "Failed",
       "readyWarnings": "Ready with warnings",
+      "verifying": "Verifying",
+      "liveVerifying": "Live · Verifying",
       "ready": "Ready",
       "building": "Building"
     },
     "detailsTitle": "Deployment Details",
+    "viewResources": "View resources",
+    "awsResources": "AWS resources",
     "detailStatus": "Status",
     "detailInstance": "Instance",
     "detailBuild": "Build",
+    "totalTime": "Total time",
+    "phaseTimes": "Phase timings",
+    "installPhase": "Dependency install",
+    "commandPhase": "Project build",
+    "publishPhase": "Publishing",
+    "builderSetupPhase": "Builder setup",
+    "queuePhase": "Build queue",
+    "workerPhase": "Worker startup",
+    "uploadPhase": "Artifact upload",
+    "checkoutPhase": "Source checkout",
+    "certificatePhase": "HTTPS certificate",
+    "releaseStorePhase": "CloudFront release store",
+    "edgePhase": "Edge rollout (within publishing)",
     "detailBuildTime": "Build time",
     "detailFramework": "Framework",
     "detailBranch": "Branch",
@@ -518,9 +561,13 @@
     "title": "Some repository deployment settings were not applied",
     "description": "Review the skipped settings below before deploying.",
     "titleWholeFile": "This repo's openship.json was ignored",
-    "descriptionWholeFile": "None of it was applied. The deploy will still run, using the settings Openship detected.",
+    "descriptionWholeFile": "None of it was applied. The deploy will still run, using the settings OpenShip detected.",
     "refused": "Refused",
     "unrecognized": "Not recognized",
     "hint": "Check the named configuration files and update any unsupported settings before your next deploy."
+  },
+  "composeUnsupported": {
+    "title": "Some Compose options will not be applied",
+    "description": "These services still deploy, without the options listed below. Check that your app does not depend on them."
   }
 }

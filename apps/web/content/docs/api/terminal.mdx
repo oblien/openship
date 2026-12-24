@@ -5,11 +5,13 @@ description: Issue access tickets and open a terminal on connected or managed Cl
 
 import { TypeTable } from 'fumadocs-ui/components/type-table';
 
-The Terminal API opens a live shell (a PTY) on a connected server or a managed Cloud server and streams it to the browser
-over a WebSocket — the dashboard's server **Terminal** tab, backed by `xterm.js`. Because a browser can't set
-an `Authorization` header on a `WebSocket()`, auth is split into two steps: a normal HTTP call mints a
-short-lived, single-use **ticket**, and the WebSocket upgrade presents that ticket inside its
-`Sec-WebSocket-Protocol` header.
+The Terminal API streams an interactive shell over a WebSocket. The **Terminal**
+tab on connected servers uses this API. A managed Cloud Space opens its plan
+view in the dashboard. For programmatic access, check the capabilities below.
+
+A browser cannot set an `Authorization` header on a WebSocket. A normal HTTP
+request mints a short-lived, single-use ticket. The WebSocket upgrade presents
+that ticket in the `Sec-WebSocket-Protocol` header.
 
 <Callout title="Server capabilities" type="info">
 Use the server's `capabilities.terminal` and `terminalSessionLimit` fields to determine availability and
@@ -50,9 +52,10 @@ The response carries the one-shot token and its lifetime:
 The token is consumed the first time it's presented on an upgrade — it cannot be replayed. Mint a fresh
 ticket per connection attempt.
 
-<Callout title="No CLI equivalent yet" type="info">
-`openship server ssh <serverId>` is stubbed as "coming soon" — the CLI doesn't bundle a WebSocket client, so
-there's no terminal command today. Use the dashboard, or drive the WebSocket directly as shown below.
+<Callout title="CLI equivalent" type="info">
+Use `openship server terminal SERVER_ID` for an interactive shell through the selected controller.
+For scripts, `openship server exec SERVER_ID "COMMAND"` runs a command and preserves its exit status.
+The SDK and CLI examples below use the same server access and permissions as the dashboard.
 </Callout>
 
 ## Open the WebSocket

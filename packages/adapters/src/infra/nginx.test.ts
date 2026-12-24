@@ -18,7 +18,7 @@ import {
   type ProxyDirectiveSpec,
   type ProxySettings,
 } from "@repo/core";
-import { scanOpenshipEdge } from "../system/proxy/import/nginx";
+import { scanOpenshipEdge, scanRunningOpenshipEdge } from "../system/proxy/import/nginx";
 import { makeTestCert, makeTestRenewalConf } from "../system/proxy/test-certs";
 import { compileVercelRouting } from "./vercel-routing";
 import {
@@ -95,6 +95,7 @@ function makeExecutor(
   calls: string[],
   removed: string[] = [],
   writes: Array<{ path: string; content: string; mode?: number }> = [],
+  mkdirs: Array<{ path: string; mode?: number }> = [],
 ): RootChecked {
   let masterGenerationCaptured = false;
   const exec = async (command: string): Promise<string> => {
@@ -273,7 +274,9 @@ function makeExecutor(
       (opts.certDomains ?? []).some(
         (d) => p === `/etc/letsencrypt/live/${d}` || p.startsWith(`/etc/letsencrypt/live/${d}/`),
       ),
-    mkdir: async () => {},
+    mkdir: async (p: string, mode?: { mode?: number }) => {
+      mkdirs.push({ path: p, mode: mode?.mode });
+    },
     rm: async (p: string) => {
       removed.push(p);
       files.delete(p);
@@ -286,10 +289,11 @@ function setup(opts: FakeOpts = {}) {
   const calls: string[] = [];
   const removed: string[] = [];
   const writes: Array<{ path: string; content: string; mode?: number }> = [];
+  const mkdirs: Array<{ path: string; mode?: number }> = [];
   const nginx = new NginxProvider({
     ...opts.provider,
     paths: opts.paths ?? PATHS,
-    executor: makeExecutor(files, opts, calls, removed, writes),
+    executor: makeExecutor(files, opts, calls, removed, writes, mkdirs),
   });
   return {
     nginx,
@@ -297,6 +301,7 @@ function setup(opts: FakeOpts = {}) {
     calls,
     removed,
     writes,
+    mkdirs,
     conf: (slug: string) => files.get(`${SITES}/${slug}.conf`),
   };
 }
@@ -413,10 +418,26 @@ describe("NginxProvider real-ip for a Cloud-fronted free host", () => {
     // Server scope, not location scope: realip has to run for the rules guard, the
     // logger and `location /` alike.
     expect(c.indexOf("real_ip_header")).toBeLessThan(c.indexOf("location / {"));
-    // Vhost-anchored rather than peer-anchored: the Cloud edge's egress address is not
-    // knowable from this box, and a peer list that misses it ignores the header silently.
-    // Bounded by the server_name — see cloudEdgeRealIpConf.
-    expect(c).toContain("set_real_ip_from 0.0.0.0/0;");
+    expect(c).toContain("set_real_ip_from unix:;");
+    expect(c).not.toContain("set_real_ip_from 0.0.0.0/0;");
+    expect(c).not.toContain("set_real_ip_from ::/0;");
+  });
+
+  test.each([true, false])("revokes origin-local Cloud trust on the next routing apply (container=%s)", async (containerEdge) => {
+    const { nginx, conf, files } = setup({ provider: { containerEdge } });
+    const source = `${SITES}/_openship-cloud-proxies.txt`;
+    const policy = `${SITES}/_openship-cloud-real-ip.inc`;
+    files.set(source, "198.51.100.12 0.0.0.0/0 ::/0");
+    await nginx.registerRoute(FREE);
+    expect(files.get(policy)).toBe("set_real_ip_from 198.51.100.12;\n");
+    const original = conf("myapp-opsh-io");
+    expect(original).toContain("include sites-enabled/[_]openship-cloud-real-ip.inc;");
+    expect(original).not.toContain("198.51.100.12");
+
+    files.delete(source);
+    await nginx.registerRoute(PROXY);
+    expect(files.get(policy)).toBe("");
+    expect(conf("myapp-opsh-io")).toBe(original);
   });
 
   test("a custom domain does NOT get the blanket trust", async () => {
@@ -524,6 +545,23 @@ describe("NginxProvider.reapplyStoredRoutes", () => {
     expect(result.failed).toEqual([]);
     expect(readVhostGeneration(conf("myapp-opsh-io")!)).toBe(VHOST_GENERATION);
     expect(conf("myapp-opsh-io")).toContain("proxy_pass_header X-Accel-Buffering;");
+  });
+
+  test("replaces the generation-6 free-domain trust policy and preserves its upstream", async () => {
+    const { nginx, files, conf } = setup();
+    await nginx.registerRoute(FREE_ROUTE);
+    const path = `${SITES}/myapp-opsh-io.conf`;
+    files.set(path, conf("myapp-opsh-io")!
+      .replace(/^# openship-vhost-gen: \d+$/m, "# openship-vhost-gen: 6")
+      .replace(/    set_real_ip_from unix:;\n    include [^;]+;/, "    set_real_ip_from 0.0.0.0/0;\n    set_real_ip_from ::/0;"));
+    expect(files.get(path)).toContain("set_real_ip_from ::/0;");
+
+    expect((await nginx.reapplyStoredRoutes()).repaired).toEqual([FREE_ROUTE.domain]);
+    const updated = conf("myapp-opsh-io")!;
+    expect(updated).toContain("set_real_ip_from unix:;");
+    expect(updated).not.toMatch(/set_real_ip_from [^;]+\/0;/);
+    expect(updated).toContain(`proxy_pass ${FREE_ROUTE.targetUrl}`);
+    expect((await nginx.reapplyStoredRoutes()).repaired).toEqual([]);
   });
 
   test.each([undefined, false])("repairs generation-3 static routes without changing saved policy: %s", async (spaFallback) => {
@@ -677,7 +715,7 @@ describe("NginxProvider.serveEdgeChallenge", () => {
     expect(c).not.toContain("default_server");
   });
 
-  test("is idempotent — a second identical call neither rewrites nor reloads", async () => {
+  test("refreshes challenge tokens and reconfirms the vhost on a second call", async () => {
     const { nginx, calls, files } = setup();
     await nginx.serveEdgeChallenge({ host: "203.0.113.10", tokens: ["tok-abcdef123456"] });
     const reloadsAfterFirst = calls.filter(
@@ -693,7 +731,7 @@ describe("NginxProvider.serveEdgeChallenge", () => {
     const reloadsAfterSecond = calls.filter(
       (c) => c.includes("reload") || c.includes("openresty"),
     ).length;
-    expect(reloadsAfterSecond).toBe(reloadsAfterFirst);
+    expect(reloadsAfterSecond).toBe(reloadsAfterFirst * 2);
   });
 
   test("defers to an existing vhost that already claims the host", async () => {
@@ -926,7 +964,8 @@ describe("NginxProvider config generation", () => {
     await nginx.registerRoute(PROXY);
     const c = conf("app-example-com")!;
     expect(c).toContain("return 301 https://$server_name$request_uri;");
-    expect(c).toContain("listen 443 ssl;");
+    expect(c).toContain("listen 80;\n    include openship-ipv6/http.[i]nc;");
+    expect(c).toContain("listen 443 ssl;\n    include openship-ipv6/https.[i]nc;");
     expect(c).toContain("ssl_certificate /etc/letsencrypt/live/app.example.com/fullchain.pem;");
     expect(c).toContain("ssl_certificate_key /etc/letsencrypt/live/app.example.com/privkey.pem;");
     expect(c).toContain("proxy_pass http://127.0.0.1:3009;");
@@ -1021,6 +1060,7 @@ describe("NginxProvider config generation", () => {
     );
     expect(certbot).toBeDefined();
     expect(certbot).toContain("--standalone");
+    expect(certbot).toContain("'--http-01-address' '127.0.0.1'");
     expect(certbot).toContain("--http-01-port");
     expect(certbot).toContain(String(ACME_HTTP01_PORT));
     expect(certbot).toContain("--cert-name");
@@ -1052,7 +1092,7 @@ describe("NginxProvider config generation", () => {
   });
 
   test("generated DNS hooks are written on the executor target and removed", async () => {
-    const { nginx, calls, writes, removed } = setup();
+    const { nginx, calls, writes, removed, mkdirs } = setup();
     await nginx.registerRoute(PROXY);
     await expect(
       nginx.provisionCert("app.example.com", {
@@ -1067,6 +1107,11 @@ describe("NginxProvider config generation", () => {
     expect(authWrite?.path).toMatch(/^\/etc\/letsencrypt\/\.openship-dns-/);
     expect(authWrite?.content).toContain("echo auth");
     expect(cleanupWrite?.content).toContain("echo cleanup");
+    expect(authWrite?.mode).toBe(0o700);
+    expect(cleanupWrite?.mode).toBe(0o700);
+    const hookDir = authWrite!.path.replace(/\/auth\.sh\.tmp-.+$/, "");
+    expect(mkdirs).toContainEqual({ path: hookDir, mode: 0o700 });
+    expect(calls.some((call) => call.startsWith("chmod ") && call.includes(hookDir))).toBe(false);
     const certbot = calls.find((call) => call.includes("certonly"));
     const authPath = authWrite!.path.replace(/\.tmp-.+$/, "");
     expect(certbot).toContain(authPath);
@@ -1138,7 +1183,7 @@ describe("NginxProvider config generation", () => {
 
   test("EAB HMAC is passed through an ephemeral 0600 config and never argv or errors", async () => {
     const hmac = "c3VwZXItc2VjcmV0LWhtYWM";
-    const { nginx, calls, writes, removed } = setup({
+    const { nginx, calls, writes, removed, mkdirs } = setup({
       provider: { acmeEabKid: "kid-123", acmeEabHmacKey: hmac },
       certbotFailure: `CA rejected EAB key ${hmac}`,
     });
@@ -1166,35 +1211,23 @@ describe("NginxProvider config generation", () => {
     // removes the whole directory as a unit.
     const secretDir = configPath!.replace(/\/eab\.ini$/, "");
     expect(secretDir).toContain(".openship-eab-");
-    const dirChmodIdx = calls.findIndex(
-      (c) => c.startsWith("chmod ") && c.includes("'700'") && c.includes(secretDir),
-    );
-    const publishIdx = calls.findIndex((c) => c.startsWith("mv ") && c.includes(`'${configPath}'`));
-    expect(dirChmodIdx).toBeGreaterThanOrEqual(0);
+    expect(mkdirs).toContainEqual({ path: secretDir, mode: 0o700 });
+    expect(calls.some(call => call.startsWith("chmod ") && call.includes(secretDir))).toBe(false);
     expect(secretWrite?.mode).toBe(0o600);
-    expect(publishIdx).toBeGreaterThan(dirChmodIdx);
     expect(removed).toContain(secretDir);
   });
 
-  // The other end of that cleanup. `provisionCert` can only remove a directory whose
-  // path was RETURNED to it, so anything that throws while building the material has to
-  // clean up itself — and the directory exists from the mkdir onward, not just from the
-  // write. A refused `chmod` (read-only mount; or a container edge running the command
-  // inside while the mkdir landed on the host) left one `.openship-eab-*` behind in
-  // certbot's config dir on every attempt.
-  test("a refused chmod leaves no EAB directory behind", async () => {
-    const { nginx, calls, removed, writes } = setup({
+  test("a failed EAB file write cleans up the private scratch directory", async () => {
+    const { nginx, calls, mkdirs, removed, writes } = setup({
       failChmod: true,
       provider: { acmeEabKid: "kid-123", acmeEabHmacKey: "c3VwZXItc2VjcmV0LWhtYWM" },
     });
     await expect(nginx.provisionCert("app.example.com")).rejects.toThrow(/chmod/);
-    const dirChmod = calls.find((c) => c.startsWith("chmod ") && c.includes("'700'"));
-    const secretDir = dirChmod?.match(/'(\/[^']*\.openship-eab-[^']*)'/)?.[1];
-    expect(secretDir).toBeDefined();
-    expect(removed).toContain(secretDir);
-    // It failed BEFORE the secret bytes were staged, and certbot never ran.
+    const dir = mkdirs.find(({ path }) => path.includes(".openship-eab-"));
+    expect(dir?.mode).toBe(0o700);
+    expect(removed).toContain(dir?.path);
     expect(writes.some((w) => w.path.includes(".openship-eab-"))).toBe(false);
-    expect(calls.some((c) => c.startsWith("certbot "))).toBe(false);
+    expect(calls.some((c) => c.includes("certonly"))).toBe(false);
   });
 
   test("rejects incomplete or malformed EAB configuration before issuance", () => {
@@ -1630,9 +1663,9 @@ describe("NginxProvider config generation", () => {
 });
 
 describe("renderProxyOptions (curated reverse-proxy directives)", () => {
-  test("empty / undefined → no directives", () => {
-    expect(renderProxyOptions(undefined)).toBe("");
-    expect(renderProxyOptions({})).toBe("");
+  test("empty / undefined → bounded header defaults", () => {
+    expect(renderProxyOptions(undefined)).toContain("proxy_buffer_size 32k;");
+    expect(renderProxyOptions({})).toBe(renderProxyOptions(undefined));
   });
 
   test("renders each valid directive", () => {
@@ -1666,12 +1699,33 @@ describe("renderProxyOptions (curated reverse-proxy directives)", () => {
       proxyReadTimeout: "60x",
       proxySendTimeout: "0s",
     } as never);
-    expect(out).toBe("");
+    expect(out).toBe(renderProxyOptions(undefined));
     expect(out).not.toContain("add_header");
   });
 });
 
 describe("registerRoute renders proxy directives at server scope", () => {
+  test("accepts bounded large session headers without changing response streaming", async () => {
+    const { nginx, conf } = setup({ certDomains: ["app.example.com"] });
+    await nginx.registerRoute({ ...PROXY, proxy: { proxyBuffering: false } });
+    for (const block of serverBlocks(conf("app-example-com")!)) {
+      expect(block).toContain("large_client_header_buffers 4 32k;");
+      expect(block).toContain("proxy_buffer_size 32k;");
+      expect(block).toContain("proxy_buffers 8 32k;");
+      expect(block).toContain("proxy_busy_buffers_size 64k;");
+      expect(block).toContain("proxy_buffering off;");
+      expect(block.match(/proxy_buffer_size /g)).toHaveLength(1);
+    }
+  });
+  test("preserves an explicitly configured response-buffer tuple", async () => {
+    const { nginx, conf } = setup({ certDomains: ["app.example.com"] });
+    await nginx.registerRoute({ ...PROXY, proxy: { proxyBufferSize: "16k", largeClientHeaderBuffers: "4 16k" } });
+    const output = conf("app-example-com")!;
+    expect(output).toContain("proxy_buffer_size 16k;");
+    expect(output).toContain("large_client_header_buffers 4 16k;");
+    expect(output).not.toContain("proxy_buffers ");
+    expect(output).not.toContain("proxy_busy_buffers_size ");
+  });
   test("route.proxy → directive present in the generated vhost", async () => {
     const { nginx, conf } = setup({ certDomains: ["app.example.com"] });
     await nginx.registerRoute({ ...PROXY, proxy: { clientMaxBodySize: "50m" } });
@@ -1904,6 +1958,18 @@ describe("render → parse round-trip (the renderer and the read-back agree)", (
     return result.sites.find((s) => s.serverNames.includes("app.example.com"))!;
   }
 
+  test.each([false, true])("reads the workload upstream alongside managed challenge and webhook locations (TLS: %s)", async (tls) => {
+    const { nginx, conf } = setup({ certDomains: tls ? [PROXY.domain] : [] });
+    const targetUrl = "http://172.19.0.8:8080";
+    await nginx.registerRoute({ ...PROXY, tls, targetUrl, webhookProxy: "http://127.0.0.1:4000" });
+    const config = conf("app-example-com")!;
+    expect(config).toContain("location ^~ /.well-known/acme-challenge/");
+    expect(config).toContain("location ^~ /_openship/hooks/");
+    const exec = async () => config;
+    const { sites } = await scanRunningOpenshipEdge({ exec }, "openship-edge");
+    expect(sites).toMatchObject([{ serverNames: [PROXY.domain], target: { kind: "proxy", url: targetUrl } }]);
+  });
+
   test("every value we wrote comes back out of the generated config", async () => {
     // This is the test that keeps drift detection honest: the UI compares a live
     // parse against `expectedProxyState`, so any field the parser can't read back
@@ -1916,13 +1982,13 @@ describe("render → parse round-trip (the renderer and the read-back agree)", (
     expect(site.proxy).toEqual(expectedProxyState(FULL_PROXY, { tls: true }));
   });
 
-  test("an unset directive comes back absent, not defaulted", async () => {
+  test("shared defaults read back without false drift", async () => {
     const { nginx, conf } = setup({ certDomains: ["app.example.com"] });
     await nginx.registerRoute({ ...PROXY, proxy: { clientMaxBodySize: "50m" } });
 
     const site = await scanBack(conf("app-example-com")!);
-    expect(site.proxy).toEqual({ clientMaxBodySize: "50m" });
-    expect(site.proxyRaw).toEqual({ clientMaxBodySize: "50m" });
+    expect(site.proxy).toEqual(expectedProxyState({ clientMaxBodySize: "50m" }, { tls: true }));
+    expect(site.proxyRaw).toEqual(site.proxy);
   });
 
   test("gzip's companion defaults read back as expected, not as drift", async () => {
@@ -1933,7 +1999,6 @@ describe("render → parse round-trip (the renderer and the read-back agree)", (
     await nginx.registerRoute({ ...PROXY, proxy: { gzip: true } });
 
     const site = await scanBack(conf("app-example-com")!);
-    expect(site.proxy).toEqual({ gzip: true, gzipMinLength: 1024 });
     expect(site.proxy).toEqual(expectedProxyState({ gzip: true }, { tls: true }));
   });
 
@@ -2337,25 +2402,19 @@ describe("a container edge refuses certificate publication across different name
     expect(files.get(`${OFF_MOUNT_CERT_DIR}/app.example.com/fullchain.pem`)).toBeUndefined();
   });
 
-  test("the EAB ini refuses too, and leaves no directory or secret behind", async () => {
-    const hmac = "c3VwZXItc2VjcmV0LWhtYWM";
-    const { nginx, calls, removed, writes } = setup({
+  test.each(["dns", "eab"] as const)("refuses off-mount %s material before creating the directory", async (kind) => {
+    const { nginx, calls, mkdirs, writes } = setup({
       provider: {
-        containerEdge: true,
-        certDir: OFF_MOUNT_CERT_DIR,
-        acmeEabKid: "kid-123",
-        acmeEabHmacKey: hmac,
+        containerEdge: true, certDir: OFF_MOUNT_CERT_DIR,
+        ...(kind === "eab" && { acmeEabKid: "kid-123", acmeEabHmacKey: "ZmFrZQ" }),
       },
     });
-
-    await expect(nginx.provisionCert("app.example.com")).rejects.toThrow(
-      /Refusing to write .*\.openship-eab-.* with mode 0700/,
-    );
-    // The 0700 parent is refused first, so the HMAC never reaches disk and certbot
-    // never runs — and the mkdir'd directory is still cleaned up.
-    expect(writes.some((w) => w.content.includes(hmac))).toBe(false);
-    expect(calls.some((c) => c.startsWith("certbot ") || c.startsWith("env "))).toBe(false);
-    expect(removed.some((p) => p.includes(".openship-eab-"))).toBe(true);
+    await expect(nginx.provisionCert("app.example.com", kind === "dns"
+      ? { challenge: "dns-01", dnsAuthHookScript: "#!/bin/sh\nexit 0" } : undefined))
+      .rejects.toThrow(`Refusing to stage ACME ${kind} files`);
+    expect(mkdirs.some(({ path }) => path.includes(".openship-"))).toBe(false);
+    expect(writes.some(({ path }) => path.includes(`.openship-${kind}-`))).toBe(false);
+    expect(calls.some(call => call.includes("certonly"))).toBe(false);
   });
 
   test("the mounted key is private from creation", async () => {
@@ -3781,7 +3840,9 @@ describe("isAcmePortBindFailure", () => {
  */
 describe("operator-trusted proxies on a container edge", () => {
   const INCLUDE = `${SITES}/_openship-real-ip.conf`;
+  const POLICY = `${SITES}/_openship-real-ip.inc`;
   afterEach(() => {
+    delete process.env.OPENSHIP_EDGE_REAL_IP_HEADER;
     delete process.env.OPENSHIP_EDGE_TRUSTED_PROXIES;
   });
 
@@ -3805,6 +3866,26 @@ describe("operator-trusted proxies on a container edge", () => {
     delete process.env.OPENSHIP_EDGE_TRUSTED_PROXIES;
     await nginx.registerRoute({ ...PROXY, domain: "other.example.com" });
     expect(files.get(INCLUDE)).not.toContain("set_real_ip_from");
+    expect(files.get(POLICY)).toContain("real_ip_header CF-Connecting-IP;");
+  });
+
+  test("restores the proxy list and header when changing the header and trust list fails validation", async () => {
+    const opts: FakeOpts = { provider: { containerEdge: true } };
+    const { nginx, files } = setup(opts);
+    await nginx.registerRoute(PROXY);
+    const previous = [files.get(INCLUDE), files.get(POLICY)];
+
+    process.env.OPENSHIP_EDGE_REAL_IP_HEADER = "X-Forwarded-For";
+    process.env.OPENSHIP_EDGE_TRUSTED_PROXIES = "192.0.2.1";
+    opts.failReload = true;
+    await expect(nginx.registerRoute({ ...PROXY, domain: "other.example.com" })).rejects.toThrow();
+    expect([files.get(INCLUDE), files.get(POLICY)]).toEqual(previous);
+
+    opts.failReload = false;
+    await nginx.registerRoute(PROXY);
+    expect(files.get(INCLUDE)).not.toContain("set_real_ip_from");
+    expect(files.get(POLICY)).toContain("real_ip_header X-Forwarded-For;");
+    expect(files.get(POLICY)).toContain("set_real_ip_from 192.0.2.1;");
   });
 
   test("are left to the bare edge's own include there", async () => {

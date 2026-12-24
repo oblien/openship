@@ -3,10 +3,10 @@ import type { BuildConfig } from "../../types";
 import { normalizeDockerRootDirectory } from "../docker-paths";
 import {
   builderSourceDir,
-  buildEnvPrefix,
   workspacePrepareRunLine,
   installBuildRunLine,
   runtimeCopyDirectives,
+  runtimeInstallLines,
 } from "./shared";
 
 /** Builder-only. `ruby:*-slim` installs gcc/make to compile Ruby and then
@@ -57,7 +57,6 @@ export function generateRubyDockerfile(config: BuildConfig): string {
   const sourceDir = builderSourceDir(
     normalizeDockerRootDirectory(config.rootDirectory, config.localPath),
   );
-  const envPrefix = buildEnvPrefix(config.envVars);
   const workspacePrepare = config.workspacePrepareCommand?.trim();
 
   // Deployment mode makes the lockfile authoritative instead of silently
@@ -76,12 +75,12 @@ export function generateRubyDockerfile(config: BuildConfig): string {
   ];
 
   if (workspacePrepare) {
-    lines.push(workspacePrepareRunLine(config, envPrefix, workspacePrepare));
+    lines.push(workspacePrepareRunLine(config, workspacePrepare));
   }
 
   lines.push(`WORKDIR ${sourceDir}`);
 
-  const stepsLine = installBuildRunLine(config, envPrefix);
+  const stepsLine = installBuildRunLine(config);
   if (stepsLine) {
     lines.push(stepsLine);
   }
@@ -96,6 +95,7 @@ export function generateRubyDockerfile(config: BuildConfig): string {
     `ENV RAILS_ENV=production RACK_ENV=production RAILS_LOG_TO_STDOUT=1 RAILS_SERVE_STATIC_FILES=1`,
     rubyPackagesRunLine("runtime"),
     ...runtimeCompatibilityLines(config),
+    ...runtimeInstallLines(config),
     `COPY --from=builder /usr/local/bundle /usr/local/bundle`,
     ...runtimeCopyDirectives(config, sourceDir),
     `WORKDIR /app`,

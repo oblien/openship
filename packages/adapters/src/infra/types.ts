@@ -22,6 +22,8 @@ import type { RouteProtection } from "./route-protection";
 export type ProjectRouteCleanupResult = "removed" | "absent" | "foreign";
 
 export interface RoutingProvider {
+  setRouteEdgePages?(domain: string, pages: import("@repo/core").CompiledEdgePages | null): Promise<boolean>;
+  getRouteEdgePages?(domain: string): Promise<import("@repo/core").CompiledEdgePages | null | undefined>;
   /** Full loopback upstream inventory from this edge's own connection.
    * Unreadable or ambiguous configuration must reject, never return an empty set. */
   listLoopbackUpstreamPortsStrict?(opts?: { refresh?: boolean }): Promise<Set<number>>;
@@ -119,6 +121,7 @@ export interface ProvisionCertOptions {
   dnsCleanupHook?: string;
   /** Hook bodies that the provider must materialize beside Certbot on its target. */
   dnsAuthHookScript?: string;
+  issueDnsCertificate?: (provider: DnsCertificateProvider) => Promise<ManualCert>;
   dnsCleanupHookScript?: string;
 }
 

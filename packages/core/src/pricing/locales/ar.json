@@ -1,4 +1,36 @@
 {
+  "mailProducts": {
+    "mailboxes": {
+      "name": "صناديق بريد مشتركة",
+      "description": "صناديق بريد لفريقك تستضيفها OpenShip."
+    },
+    "dedicated": {
+      "name": "خادم بريد مخصص",
+      "description": "آلة افتراضية خاصة جديدة لصناديق بريدك، مع خدمة إرسال مُدارة."
+    },
+    "sending": {
+      "name": "واجهة إرسال البريد",
+      "description": "أرسل رسائل المعاملات من تطبيقك باستخدام نطاق موثّق."
+    }
+  },
+  "mailPlans": {
+    "solo": {
+      "name": "فردي",
+      "tagline": "للمشاريع الشخصية."
+    },
+    "team": {
+      "name": "فريق",
+      "tagline": "للفرق الصغيرة."
+    },
+    "business": {
+      "name": "أعمال",
+      "tagline": "للفرق التي تدير عدة علامات تجارية."
+    },
+    "scale": {
+      "name": "توسّع",
+      "tagline": "للمنصات التي تقدم خدمات لعملائها."
+    }
+  },
   "plans": {
     "free": {
       "name": "مجاني",
@@ -27,7 +59,7 @@
   },
   "features": {
     "everythingIn": "كل ما في خطة «{inherited}»، بالإضافة إلى:",
-    "staticOnly": "المواقع الثابتة فقط — SSG وSPA وHTML عادي",
+    "staticOnly": "نشر {maxProjects} مشروع ثابت من مجلد جاهز",
     "anyWorkload": "شغّل أي شيء — حاويات وCompose وعمليات خلفية وPostgres وRedis",
     "runningServices": "{runningServices} تطبيق أو قاعدة بيانات أو عملية خلفية قيد التشغيل",
     "buildMinutes": "{buildMinutes} دقيقة بناء شهريًا",

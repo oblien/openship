@@ -1,0 +1,27 @@
+---
+title: "لماذا تتصل معاينة Next.js بالإنتاج بعد مغادرة Vercel؟"
+description: "قد يحتفظ المتصفح بعنوان API الذي استُخدم وقت البناء."
+date: "2026-12-16"
+category: "Migrations"
+imageAlt: "محرر المتغيرات مع نطاق البناء والتشغيل"
+author: "OpenShip Team"
+---
+
+يُضمّن Next.js قيمة `NEXT_PUBLIC_API_URL` عند الإشارة إليها مباشرة في شيفرة المتصفح.
+
+## جرّب المثال
+
+ابنِ التطبيق بعنوان ثم شغّله بعنوان آخر. افحص وجهة طلب قراءة في المتصفح.
+
+```sh
+NEXT_PUBLIC_API_URL=https://api.example.com npm run build
+NEXT_PUBLIC_API_URL=https://preview-api.example.com npm run start
+```
+
+## ما الذي يجب فحصه؟
+
+يبقى العنوان الأول. أعد البناء بقيمة المعاينة وافحص طلبًا جديدًا. لا تضع أسرارًا في المتغيرات العامة.
+
+[دليل OpenShip](/docs/cloud/vercel-postgres)
+
+للمراجعة · [Vercel · Environments](https://vercel.com/docs/environment-variables) · [Next.js · Environment variables](https://nextjs.org/docs/app/guides/environment-variables)

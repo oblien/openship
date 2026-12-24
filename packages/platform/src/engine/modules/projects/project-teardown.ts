@@ -1,3 +1,5 @@
+import { diagnostics } from "@repo/core/diagnostics";
+import { managedDestination } from "@repo/core";
 /**
  * Atomic project teardown.
  *
@@ -36,17 +38,21 @@ import { repos, type Project } from "@repo/db";
 import { AppError, safeErrorMessage } from "@repo/core";
 import {
   collectProjectManifest,
+  projectCustomHostnames,
   disposeManifestRuntimes,
   executeCleanup,
 } from "./project-cleanup.service";
 import { removeProjectFromServerManifests } from "../../lib/openship-manifest-sync";
-import { cancelBuildSession } from "../deployments/build.service";
+import { findActiveDeployment } from "../../lib/active-deployment";
+import { cancelBuildSession, type DeploymentConfigSnapshot } from "../deployments/build.service";
 import { restoreOrchestrator } from "../backups/restore.orchestrator";
-import { deleteWebhook as deleteGitHubWebhook } from "../github/github.service";
+import { projectRepositoryRef, repositoryWebhooks } from "../git/provider";
 import type { ExecutionContext as RequestContext } from "@repo/platform";
 import { env } from "../../config/index";
 import { cleanupWebmailInstall } from "../mail/webmail/webmail-install.service";
 import { withProjectRuntimeLock } from "../../lib/project-runtime-lock";
+import { readActiveProjectWork } from "./project-active-work";
+import { releaseRecords } from "../dns/dns-credential.service";
 
 // ─── Public types ─────────────────────────────────────────────────────────────
 
@@ -175,6 +181,14 @@ export interface TeardownOptions {
    * are ALWAYS orphaned (enforced delete) regardless of this flag.
    */
   forceOrphan?: boolean;
+  /**
+   * After the row drops, delete the DNS records Openship auto-created for the
+   * project's domains through a connected DNS provider (Cloudflare,
+   * DigitalOcean). Only records carrying the Openship ownership marker are
+   * touched. Ignored for record-only deletes: the workload keeps serving, so its
+   * records must keep resolving. Defaults to false for internal callers.
+   */
+  deleteDnsRecords?: boolean;
 }
 
 // ─── Constants ────────────────────────────────────────────────────────────────
@@ -188,12 +202,7 @@ const QUIESCE_POLL_MS = 250;
 export async function getActiveProjectState(projectId: string): Promise<PreflightActiveState> {
   // Every query is exact and fail-closed. An unreadable work table is NOT proof
   // of quiescence; letting an error propagate retains the row via `finally`.
-  const [activeDeployments, runs, restores, migration] = await Promise.all([
-    repos.deployment.listInFlightByProject(projectId),
-    repos.backupRun.listInFlightByProject(projectId),
-    repos.backupRestore.listInFlightByProject(projectId),
-    repos.dockerMigrationRun.findActiveForProject(projectId),
-  ]);
+  const { activeDeployments, runs, restores, migration } = await readActiveProjectWork(projectId);
 
   const parts: string[] = [];
   if (activeDeployments.length > 0) {
@@ -235,6 +244,10 @@ async function teardownProjectLocked(
   // refuse BEFORE claiming the lock so we never mangle its row. (The controller
   // guards this too; this is defense-in-depth for any other caller.)
   const preload = await repos.project.findById(projectId);
+  if (preload?.organizationId === ctx.organizationId && preload.providerImport)
+    throw new AppError("Unlink this project from its provider overview.", 409, "PROJECT_LINKED");
+  if (opts.recordOnly && preload?.organizationId === ctx.organizationId && (preload.awsRelease || preload.cloudflareRelease))
+    throw new AppError("Choose full deletion to remove the hosted resources owned by this project.", 409, "MANAGED_RELEASE_DELETE_MODE");
   if (
     preload?.organizationId === ctx.organizationId &&
     (await repos.clusterDatabase.list(ctx.organizationId, projectId)).length
@@ -370,6 +383,32 @@ async function teardownProjectLocked(
       recordOnly = !server.workspaceId;
     }
 
+    // Refuse known event conflicts while the deletion claim is still reversible.
+    // No cancellations, webhook removal or persistent deletion fence yet.
+    const release = project.cloudflareRelease;
+    // A serving release can point at the new destination while the old
+    // consumers are still attached. Keep the repair receipt until verified.
+    if (release && project.activeDeploymentId) {
+      const active = await findActiveDeployment(project);
+      const snapshot = active?.meta as DeploymentConfigSnapshot | undefined;
+      if (
+        snapshot?.workerChange?.previous.events?.config.queues?.consumers?.length &&
+        snapshot.cloudflareProgress?.stage === "incomplete"
+      )
+        throw new AppError(
+          "Redeploy to complete Worker setup before removing the project.",
+          409,
+          "WORKER_EVENT_CONFLICT",
+        );
+    }
+    if (release && !release.linkedWorker) {
+      const { resolveCloudAccount } = await import("../credentials/cloud-account");
+      const { capabilities } = await resolveCloudAccount(ctx.organizationId, release.credentialId);
+      if (capabilities.provider !== "cloudflare")
+        throw new AppError("The Cloudflare connection is unavailable.", 409);
+      await capabilities.checkReleaseRemoval(project.id, release.events);
+    }
+
     // ── Step 1: Cancel in-flight work (force=true or forceOrphan). ───────
     // Cancellation only requests/records the stop here. Runtime cleanup happens
     // after confirmed worker quiescence below; record-only then skips that later
@@ -457,7 +496,7 @@ async function teardownProjectLocked(
       // Best-effort: drop this project from each server's .openship manifest so a
       // later recover-from-server scan doesn't re-list it. Desktop-only inside;
       // never gates the delete (reconcile's running-container check is the guard).
-      await removeProjectFromServerManifests(project).catch((diagnosticFailure) => {
+      if (!project.awsRelease && !project.cloudflareRelease) await removeProjectFromServerManifests(project).catch((diagnosticFailure) => {
         observeCaughtError(diagnosticFailure, "platform/engine/modules/projects/project-teardown");
       });
 
@@ -536,7 +575,19 @@ async function teardownProjectLocked(
 
     // ── Step 5: Drop the DB row. FK CASCADE on project.id sweeps
     //   deployment, service, env_var, domain, backup_policy.
+    // Read the hostnames BEFORE the row drop: the FK CASCADE sweeps the domain
+    // rows with it. The records themselves are released only AFTER the row is
+    // gone, so a kept project never loses DNS that still routes to it.
+    const dnsHostnames =
+      opts.deleteDnsRecords && !recordOnly ? await readDnsHostnames(projectId, push) : [];
     rowDeleted = await stepDeleteRow(projectId, project.groupId, push);
+    if (rowDeleted) {
+      if (recordOnly) {
+        push({ step: "dns_records", status: "skipped", details: "record-only: kept" });
+      } else if (opts.deleteDnsRecords) {
+        await stepReleaseDnsRecords(ctx.organizationId, dnsHostnames, push);
+      }
+    }
 
     return finalize(steps, rowDeleted, undefined, { orphaned, unlinked: unlink.unlinked });
   } catch (error) {
@@ -557,7 +608,7 @@ async function teardownProjectLocked(
           .filter((step) => step.status === "failed")
           .map((step) => step.error || step.details || step.step)
           .join("; ") ||
-        (preload?.lifecycleOperation?.status === "failed"
+        (preload?.lifecycleOperation?.kind === "delete" && preload.lifecycleOperation.status === "failed"
           ? preload.lifecycleOperation.error
           : undefined) ||
         "Cleanup was interrupted. Retry deletion to finish removing this project.";
@@ -837,7 +888,13 @@ async function stepDeleteWebhook(
     return;
   }
   try {
-    await deleteGitHubWebhook(ctx, project.gitOwner, project.gitRepo, project.webhookId);
+    const ref = projectRepositoryRef(project);
+    const linked = await repos.project.findByGitRepo(ref);
+    if (linked.some((other) => other.id !== project.id && other.webhookId === project.webhookId)) {
+      push({ step: "github_webhook", status: "skipped", details: "hook shared with another project" });
+      return;
+    }
+    await repositoryWebhooks(ctx, ref).delete(String(project.webhookId));
     push({ step: "github_webhook", status: "ok", details: `hook ${project.webhookId}` });
   } catch (err) {
     observeCaughtError(err, "platform/engine/modules/projects/project-teardown");
@@ -853,7 +910,8 @@ async function stepDeleteWebhook(
     // credential to do it anyway is the escalation GHSA-hp2g-hw7g-f3vm reported.
     // Not touching their repo is the correct outcome, so report it as a skip with
     // the reason rather than failing the teardown into a 207.
-    if ((err as { code?: unknown } | null)?.code === "GITHUB_ACCESS_DENIED") {
+    const code = (err as { code?: unknown } | null)?.code;
+    if (code === "GITHUB_ACCESS_DENIED" || code === "GIT_ACCESS_DENIED") {
       push({
         step: "github_webhook",
         status: "skipped",
@@ -903,6 +961,46 @@ async function stepRuntimeCleanup(
   forceOrphan: boolean,
   push: (s: TeardownStep) => void,
 ): Promise<RuntimeCleanupOutcome> {
+  if (project.staticPublisherKey) {
+    // Only the project owns this Page. The workspace has no runtime to destroy.
+    const { removeStaticPage } = await import("../cloud/static-publisher");
+    await removeStaticPage(project);
+    push({ step: "runtime_cleanup", status: "ok", details: "Removed the uploaded Page." });
+    return { orphans: [], forceOrphanEligible: false };
+  }
+  const destination = managedDestination(project);
+  if (destination) {
+    if (destination.provider === "cloudflare" && destination.linkedWorker) {
+      // An imported script and all of its routes and triggers outlive the
+      // project. Never fall through to the managed Worker DELETE path.
+      push({
+        step: "runtime_cleanup",
+        status: "ok",
+        details: "Preserved the linked Worker and its resources in Cloudflare.",
+      });
+      return { orphans: [], forceOrphanEligible: false };
+    }
+    try {
+      const { resolveCloudAccount } = await import("../credentials/cloud-account");
+      const { credentialId, region, kind } = destination;
+      const { capabilities } = await resolveCloudAccount(project.organizationId, credentialId, region);
+      if (capabilities.provider !== destination.provider || !capabilities.removeRelease) throw new Error("Hosting connection is unavailable.");
+      const onProgress = async (message:string) => {
+        if (!(await repos.project.beginDeletionCleanup(project.id, message)))
+          throw new Error("Project cleanup is no longer claimed.");
+      };
+      if (capabilities.provider === "cloudflare")
+        await capabilities.removeRelease(project.id, project.cloudflareRelease?.events);
+      else if (kind === "compose")
+        await capabilities.removeRelease(project.id, kind, onProgress, wipeVolumes);
+      else await capabilities.removeRelease(project.id, kind, onProgress);
+      push({ step: "runtime_cleanup", status: "ok", details: "Removed the managed application and its provider resources." });
+    } catch (error) {
+      diagnostics.warn("project-teardown", "The provider did not confirm removal of the managed application.");
+      push({ step: "runtime_cleanup", status: "failed", error: safeErrorMessage(error) });
+    }
+    return { orphans: [], forceOrphanEligible: false };
+  }
   const orphans: OrphanCandidate[] = [];
   const orphanKeys = new Set<string>();
   const addOrphan = (candidate: OrphanCandidate) => {
@@ -1284,6 +1382,62 @@ async function stepWebmailTeardown(
     observeCaughtError(err, "platform/engine/modules/projects/project-teardown");
     push({ step: "webmail", status: "failed", error: safeErrorMessage(err) });
   }
+}
+
+async function readDnsHostnames(
+  projectId: string,
+  push: (s: TeardownStep) => void,
+): Promise<string[] | null> {
+  try {
+    return await projectCustomHostnames(projectId);
+  } catch (err) {
+    observeCaughtError(err, "platform/engine/modules/projects/project-teardown");
+    push({ step: "dns_records", status: "failed", error: safeErrorMessage(err) });
+    return null;
+  }
+}
+
+/**
+ * Best-effort: take back the DNS records Openship wrote for the project's
+ * domains. Same contract as single-domain removal — `releaseRecords` deletes
+ * only records carrying our ownership marker, so an apex domain's MX/SPF/CAA
+ * records stay untouched. Never gates the delete (the row is already gone);
+ * a failure is reported so the operator can clean up the zone by hand.
+ */
+async function stepReleaseDnsRecords(
+  organizationId: string,
+  hostnames: string[] | null,
+  push: (s: TeardownStep) => void,
+): Promise<void> {
+  if (hostnames === null) return; // read failure already reported
+  if (hostnames.length === 0) {
+    push({ step: "dns_records", status: "skipped", details: "no domains" });
+    return;
+  }
+  let deleted = 0;
+  const failures: string[] = [];
+  for (const hostname of hostnames) {
+    const released = await releaseRecords(organizationId, hostname, null).catch((err: unknown) => {
+      observeCaughtError(err, "platform/engine/modules/projects/project-teardown");
+      return { deleted: 0, reason: safeErrorMessage(err) };
+    });
+    deleted += released.deleted;
+    if (released.reason) failures.push(`${hostname}: ${released.reason}`);
+  }
+  if (failures.length > 0) {
+    push({
+      step: "dns_records",
+      status: "failed",
+      details: `${deleted} record(s) deleted`,
+      error: `Could not clean up DNS records for ${failures.join("; ")}`,
+    });
+    return;
+  }
+  push(
+    deleted > 0
+      ? { step: "dns_records", status: "ok", details: `${deleted} record(s) deleted` }
+      : { step: "dns_records", status: "skipped", details: "no Openship-managed records found" },
+  );
 }
 
 async function stepDeleteRow(

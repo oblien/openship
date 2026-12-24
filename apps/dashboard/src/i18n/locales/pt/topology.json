@@ -1,0 +1,24 @@
+{
+  "resourcePicker": {
+    "service": "Serviço",
+    "serviceDescription": "Implante um aplicativo, worker ou serviço no servidor deste projeto.",
+    "database": "Banco de dados",
+    "databaseDescription": "PostgreSQL ou Redis em um cluster, com replicação e backups.",
+    "sharedFiles": "Arquivos compartilhados",
+    "sharedFilesDescription": "Uma pasta compartilhada para cada instância do aplicativo.",
+    "addResource": "Adicionar recurso",
+    "closeAddResource": "Fechar adição de recurso",
+    "chooseResource": "Escolha o que adicionar a este projeto."
+  },
+  "placement": {
+    "loadingMigration": "Carregando migração…",
+    "duplicateService": "Duplicar {name}",
+    "duplicateEnvironment": "Duplicar ambiente",
+    "moveEnvironment": "Mover ambiente",
+    "production": "Produção"
+  },
+  "scalingSetup": {
+    "unavailable": "O dimensionamento não está disponível nesta instância.",
+    "readinessChanged": "A prontidão do dimensionamento mudou. Atualize a configuração antes de continuar."
+  }
+}

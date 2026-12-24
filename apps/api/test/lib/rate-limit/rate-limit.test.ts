@@ -129,6 +129,8 @@ describe("rateLimit() fail-open on store error", () => {
     // Policy "default-anon" has limit=300.
     expect(res.remaining).toBe(300);
     expect(res.resetMs).toBe(60_000);
+    const publish = await rl({ policy: "static-publish", subjectId: "test-org" });
+    expect(publish.allowed).toBe(false);
 
     await shutdown();
   });

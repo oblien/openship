@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { posix } from "node:path";
-import { AppError, isHostPathSource } from "@repo/core";
+import { AppError, formatVolumeMount, isHostPathSource, parseVolumeMount } from "@repo/core";
 import { cloudDockerProjectPaths, ensureScopedVolumeName, scopedVolumeName } from "@repo/adapters";
 import { repos } from "@repo/db";
 import { isMovableBind } from "./migration-preflight";
@@ -18,6 +18,46 @@ export function migrationTargetPath(projectId: string, source: string, managed: 
 
 export function migrationTargetVolume(slug: string, source: string, managed: boolean, action?: "override" | "clone" | "keep") {
   return managed ? ensureScopedVolumeName(slug, source) : action === "clone" ? scopedVolumeName(slug, source) : source;
+}
+
+export interface CloneVolumeMountWrite {
+  id: string;
+  name: string;
+  volumes: string[];
+  mappings: { from: string; to: string }[];
+}
+
+/** One mount list per service, covering every volume chosen for clone.
+ * Read-only flags stay on the mount. Kept, overwritten, and unrelated mounts stay
+ * as stored. The caller persists each returned service once. */
+export function clonedVolumeMountWrites(
+  services: readonly { id: string; name: string; volumes?: readonly string[] | null }[],
+  slug: string,
+  conflictResolution?: Readonly<Record<string, "override" | "clone" | "keep">>,
+): CloneVolumeMountWrite[] {
+  const cloneNames = new Set(
+    Object.entries(conflictResolution ?? {}).filter(([, action]) => action === "clone").map(([name]) => name),
+  );
+  if (cloneNames.size === 0) return [];
+  const writes: CloneVolumeMountWrite[] = [];
+  for (const service of services) {
+    const mappings: { from: string; to: string }[] = [];
+    const seen = new Set<string>();
+    let changed = false;
+    const volumes = (service.volumes ?? []).map((spec) => {
+      const mount = parseVolumeMount(spec);
+      if (!mount.source || isHostPathSource(mount.source) || !cloneNames.has(mount.source)) return spec;
+      const to = scopedVolumeName(slug, mount.source);
+      changed = true;
+      if (!seen.has(mount.source)) {
+        seen.add(mount.source);
+        mappings.push({ from: mount.source, to });
+      }
+      return formatVolumeMount({ ...mount, source: to });
+    });
+    if (changed) writes.push({ id: service.id, name: service.name, volumes, mappings });
+  }
+  return writes;
 }
 
 /** Persist the same mount names the transfer writes before a managed deploy

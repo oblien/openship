@@ -66,6 +66,39 @@ async function fixture() {
   const ctx = buildBackgroundContext({ userId: owner.userId, organizationId: owner.orgId });
   return { owner, project, service, deployment, ctx };
 }
+/** A release on the bare runtime, which cannot run an isolated probe. */
+async function bareFixture(
+  settings: { workloadType: "static" | "web"; hasServer: boolean },
+  containerId: string,
+) {
+  const owner = await seedOwner();
+  const group = await repos.projectGroup.create({
+    organizationId: owner.orgId,
+    name: "Bare",
+    slug: owner.userId,
+  });
+  const project = await repos.project.create({
+    organizationId: owner.orgId,
+    groupId: group.id,
+    name: "Bare",
+    slug: owner.userId,
+    runtimeMode: "bare",
+    ...settings,
+  });
+  const deployment = await repos.deployment.create({
+    organizationId: owner.orgId,
+    projectId: project.id,
+    branch: "main",
+    status: "ready",
+    containerId,
+    meta: { runtimeMode: "bare", staticServeOutputDir: "" },
+  });
+  await repos.project.update(project.id, { activeDeploymentId: deployment.id });
+  h.isolated = false;
+  const ctx = buildBackgroundContext({ userId: owner.userId, organizationId: owner.orgId });
+  return { owner, project, deployment, ctx };
+}
+const RELEASE_ROOT = "/var/lib/openship/releases/site";
 describe("scoped runtime inventory", () => {
   it("coalesces concurrent reads, caches observations and rejects foreign workspaces", async () => {
     const f = await fixture(),
@@ -133,6 +166,78 @@ describe("scoped runtime inventory", () => {
     expect(result.unknownServices).toEqual([f.service.id]);
     expect(h.exec).not.toHaveBeenCalled();
     expect(h.dispose).toHaveBeenCalledTimes(1);
+  });
+  it("does not report a file-only static release as an unchecked runtime", async () => {
+    const f = await bareFixture({ workloadType: "static", hasServer: false }, RELEASE_ROOT);
+    const result = await projectSecurityInventory(f.ctx, f.project.id, advisories);
+    expect(result.deploymentId).toBe(f.deployment.id);
+    expect(result.runtimes).toEqual([]);
+    expect(result.unknownServices).toEqual([]);
+    expect(h.resolve).not.toHaveBeenCalled();
+    const row = await repos.securityAdvisory.project(f.project.id);
+    expect(row?.probeFailures).toBe(0);
+    expect(row!.nextInspectionAt!.getTime() - row!.checkedAt!.getTime()).toBeGreaterThanOrEqual(
+      6 * 3_600_000,
+    );
+  });
+  it("keeps a bare release unknown when it runs a server, a container or a service", async () => {
+    const server = await bareFixture({ workloadType: "web", hasServer: true }, RELEASE_ROOT);
+    expect(
+      (await projectSecurityInventory(server.ctx, server.project.id, advisories)).unknownServices,
+    ).toEqual([null]);
+    const container = await bareFixture({ workloadType: "static", hasServer: false }, "a1b2c3d4");
+    expect(
+      (await projectSecurityInventory(container.ctx, container.project.id, advisories))
+        .unknownServices,
+    ).toEqual([null]);
+    const withService = await bareFixture(
+      { workloadType: "static", hasServer: false },
+      RELEASE_ROOT,
+    );
+    const service = await repos.service.create({
+      projectId: withService.project.id,
+      name: "api",
+      image: "node:22",
+    });
+    expect(
+      (await projectSecurityInventory(withService.ctx, withService.project.id, advisories))
+        .unknownServices,
+    ).toEqual([service.id]);
+    expect(h.exec).not.toHaveBeenCalled();
+  });
+  it("does not report a successful check without applicable runtimes as a probe failure", async () => {
+    const f = await fixture();
+    h.exec.mockResolvedValue("\nOPENSHIP_NO_APPLICABLE_RUNTIME\n");
+    const result = await projectSecurityInventory(f.ctx, f.project.id, advisories);
+    expect(result.runtimes).toEqual([]);
+    expect(result.unknownServices).toEqual([]);
+    const row = await repos.securityAdvisory.project(f.project.id);
+    expect(row?.probeFailures).toBe(0);
+    expect(row!.nextInspectionAt!.getTime() - row!.checkedAt!.getTime()).toBeGreaterThanOrEqual(
+      6 * 3_600_000,
+    );
+    await projectSecurityInventory(f.ctx, f.project.id, advisories);
+    expect(h.exec).toHaveBeenCalledTimes(1);
+  });
+  it.each([
+    "",
+    "OPENSHIP_RUNTIME_php\nerror loading shared libraries\n",
+    "error\nOPENSHIP_NO_APPLICABLE_RUNTIME\n",
+  ])("keeps missing or failed probe output unknown: %j", async (output) => {
+    const f = await fixture();
+    h.exec.mockResolvedValue(output);
+    const result = await projectSecurityInventory(f.ctx, f.project.id, advisories);
+    expect(result.unknownServices).toEqual([f.service.id]);
+    expect((await repos.securityAdvisory.project(f.project.id))?.probeFailures).toBe(1);
+  });
+  it("does not clear an earlier runtime warning merely because its binary is now absent", async () => {
+    const f = await fixture();
+    const before = await projectSecurityInventory(f.ctx, f.project.id, advisories);
+    h.exec.mockResolvedValue("\nOPENSHIP_NO_APPLICABLE_RUNTIME\n");
+    const after = await projectSecurityInventory(f.ctx, f.project.id, advisories, true);
+    expect(after.runtimes).toEqual(before.runtimes);
+    expect(after.checkedAt).toBe(before.checkedAt);
+    expect(after.unknownServices).toEqual([f.service.id]);
   });
   it("preserves previously observed runtime warnings during temporary probe failures", async () => {
     const f = await fixture();

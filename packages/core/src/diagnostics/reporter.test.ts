@@ -54,7 +54,7 @@ describe("structured error reporting", () => {
   it("recognizes long and regex-shaped secrets across bounded windows", () => {
     const secret = "private-value-".repeat(1600);
     expect(redactDiagnosticText(`${secret}${secret}: not found`, 100, [secret]))
-      .toBe("[REDACTED][REDACTED]: not found");
+      .toBe("[REDACTED]: not found");
     const metacharacters = "+*.[\\$";
     expect(redactDiagnosticText(`exec ${metacharacters} failed`, 100, [metacharacters]))
       .toBe("exec [REDACTED] failed");
@@ -612,6 +612,8 @@ describe("diagnostic privacy", () => {
     "ghp_12345678901234567890",
     "sk_12345678901234567890",
     "oblien_12345678901234567890",
+    "opsh_send_12345678901234567890",
+    "omk_12345678901234567890",
     "-----BEGIN OPENSSH PRIVATE KEY-----\nprivate\n-----END OPENSSH PRIVATE KEY-----",
     "-----BEGIN PRIVATE KEY-----\nprivate",
     "/accept-invite/private",

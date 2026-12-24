@@ -66,6 +66,7 @@ import {
   isPayloadKind,
   restoreAppliesAfterBounce,
   restoreClearsTarget,
+  normalizeBackupPath,
   restoreFailureLeavesTargetIntact,
   restoreNeedsLiveContainer,
   safeErrorMessage,
@@ -78,8 +79,9 @@ import { notification } from "../../lib/notification-dispatcher";
 import { boundedStorableText } from "../deployments/build-log-sanitize";
 import { deferBackgroundWork } from "../../lib/background-work";
 import { assertNativeJobs } from "../../native/execution-policy";
-import { withBackupRunLock } from "./backup-lock";
+import { withBackupRunLock, withMailBackupLock } from "./backup-lock";
 import { withProjectRuntimeLock } from "../../lib/project-runtime-lock";
+import type { prepareMailRestore } from "../mail/backup-lifecycle";
 
 const TRUNCATE_ERROR = 4096;
 
@@ -376,8 +378,7 @@ export class RestoreOrchestrator {
     // longer proves the target project is still available. Claim the destructive
     // phase through the same project-row lock as deletion before scheduling work.
     // Admission also excludes another applying restore on that project/mail target.
-    const sourceRun = await repos.backupRun.findById(restore.runId);
-    if (!sourceRun) throw new Error("Source backup run disappeared");
+    const sourceRun = await this.sourceForRestore(restore);
     const projectId = sourceRun.sourceKind === "mail_server" ? null : restore.projectId;
     if (sourceRun.sourceKind !== "mail_server" && !projectId) {
       throw new Error("Cannot apply restore: target project no longer exists");
@@ -577,6 +578,12 @@ export class RestoreOrchestrator {
     }
   }
 
+  private async sourceForRestore(restore: BackupRestore): Promise<BackupRun> {
+    const run = await repos.backupRun.findById(restore.runId);
+    assertResourceInOrg(run, "Backup run", restore.organizationId, restore.runId);
+    return run;
+  }
+
   private async runPrepare(restoreId: string): Promise<void> {
     try {
       const restore = await repos.backupRestore.findById(restoreId);
@@ -584,8 +591,7 @@ export class RestoreOrchestrator {
 
       await this.transition(restoreId, "preparing");
 
-      const sourceRun = await repos.backupRun.findById(restore.runId);
-      if (!sourceRun) throw new Error("Source backup run disappeared");
+      const sourceRun = await this.sourceForRestore(restore);
 
       const destinationRow = await repos.backupDestination.findById(restore.destinationId);
       if (!destinationRow) throw new Error("Destination disappeared");
@@ -599,12 +605,14 @@ export class RestoreOrchestrator {
       // openship-restore-<id> plus a Cloud workspace path; it's a follow-up.
       const artifacts = recordedArtifacts(sourceRun);
 
+      const config = await this.restorePolicyConfig(sourceRun);
+      const replacePaths = this.replacementPaths(config, artifacts);
       const manifest = await this.checkManifest(destination, sourceRun, artifacts);
       const target = await this.preflightTarget(restore, sourceRun, destinationRow, artifacts);
       const verification = await this.verifyArtifacts(
         destination,
         artifacts,
-        await this.shouldVerifyOnPrepare(sourceRun),
+        config?.verifyOnPrepare !== false,
         restoreId,
       );
 
@@ -616,7 +624,10 @@ export class RestoreOrchestrator {
 
       await this.transition(restoreId, "prepared", {
         bytesRestored: verification.totalBytes,
-        meta: { ...manifest, ...verification.meta, ...target.meta },
+        meta: {
+          ...manifest, ...verification.meta, ...target.meta,
+          ...(replacePaths.length ? { replacePaths } : {}),
+        },
       });
     } catch (err) {
       if (err instanceof RestoreCancelled) {
@@ -714,7 +725,7 @@ export class RestoreOrchestrator {
         );
       }
       const unresolved = volumeArtifacts.filter(
-        (a) => !matchBackupSource(restorable, a.metadata.volumeId as string),
+        (a) => !matchBackupSource(restorable, a.metadata.volumeId as string, a.metadata),
       );
       if (unresolved.length > 0) {
         throw new Error(
@@ -751,44 +762,32 @@ export class RestoreOrchestrator {
     }
   }
 
-  /**
-   * Policy-level opt-out of prepare-time verification.
-   *
-   * Deliberately policy-level and not per-request: a per-request "skip
-   * verification" checkbox is the one an operator clicks past at 3am on the
-   * restore that matters. Default ON, and a run whose policy is gone still
-   * verifies — absence of a policy is not consent to skip the check.
-   */
-  /**
-   * Does this artifact's target get EMPTIED before the write, or written over?
-   *
-   * Was the literal `clearTarget: true` at the apply call site, for every kind. With
-   * only volumes and logical dumps in the table that was the volume default spelled in
-   * the wrong place; it became a defect the moment a kind existed whose default is the
-   * opposite. A `path` artifact restored under it emptied a folder the operator never
-   * asked to replace — and for the paths `validateClearPath` refuses outright
-   * (`/etc/nginx`, the ordinary case for a config tree) the producer threw instead,
-   * turning a perfectly good capture into one that could never be restored.
-   *
-   * Per ARTIFACT, not per restore: one run can hold a volume artifact and a path
-   * artifact, and they do not want the same answer.
-   *
-   * Policy-level like `shouldVerifyOnPrepare`, and for the same reason — a per-request
-   * "wipe the target" checkbox is one an operator clicks past at 3am. A run whose policy
-   * is gone falls back to the KIND's default, never to clearing.
-   */
-  private async shouldClearTarget(run: BackupRun, kind: PayloadKind): Promise<boolean> {
-    if (!run.policyId) return clearsTarget(kind, null);
-    const policy = await repos.backupPolicy.findById(run.policyId).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/backups/restore.orchestrator"); return undefined; });
-    return clearsTarget(kind, (policy?.payloadConfig ?? null) as Record<string, unknown> | null);
+  /** Read one policy snapshot per phase. Only the source's own policy can
+   * authorize clearing a directory or skipping prepare-time verification.
+   * A deleted policy grants neither. Project-wide policies cover child runs. */
+  private async restorePolicyConfig(run: BackupRun) {
+    if (!run.policyId) return null;
+    const policy = await repos.backupPolicy.findById(run.policyId);
+    if (!policy) return null;
+    const sameSource = run.sourceKind === "mail_server"
+      ? run.mailServerId && policy.mailServerId === run.mailServerId
+      : run.projectId && policy.projectId === run.projectId && (!policy.serviceId || policy.serviceId === run.serviceId);
+    if (!sameSource) throw new Error("The backup policy does not match this backup source.");
+    return policy.payloadConfig;
   }
 
-  private async shouldVerifyOnPrepare(run: BackupRun): Promise<boolean> {
-    if (!run.policyId) return true;
-    const policy = await repos.backupPolicy.findById(run.policyId).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/backups/restore.orchestrator"); return undefined; });
-    const configured = (policy?.payloadConfig as Record<string, unknown> | null | undefined)
-      ?.verifyOnPrepare;
-    return configured === false ? false : true;
+  /** A policy edit may have replaced the entire list of folders since capture.
+   * Only its current, explicit selections can opt an archived path into clearing. */
+  private replacementPaths(config: Record<string, unknown> | null, artifacts: RecordedArtifact[]): string[] {
+    if (!config || !clearsTarget("path", config) || !Array.isArray(config.paths)) return [];
+    const selected = new Set(
+      config.paths.filter((p): p is string => typeof p === "string").map(normalizeBackupPath),
+    );
+    return artifacts.flatMap(({ payloadKind, metadata }) => {
+      if (payloadKind !== "path" || typeof metadata.path !== "string") return [];
+      const path = normalizeBackupPath(metadata.path);
+      return selected.has(path) ? [path] : [];
+    });
   }
 
   /**
@@ -976,7 +975,12 @@ export class RestoreOrchestrator {
     const restore = await repos.backupRestore.findById(restoreId);
     const target = restore?.forkServiceId ? await repos.service.findById(restore.forkServiceId) : null;
     const projectId = target?.projectId ?? restore?.projectId;
-    return projectId ? withProjectRuntimeLock(projectId, () => this.runApplyLocked(restoreId)) : this.runApplyLocked(restoreId);
+    if (projectId) return withProjectRuntimeLock(projectId, () => this.runApplyLocked(restoreId));
+    const run = restore ? await repos.backupRun.findById(restore.runId) : null;
+    const mailServerId = restore?.mode === "to_fork" ? restore.forkMailServerId : run?.mailServerId;
+    return mailServerId
+      ? withMailBackupLock(mailServerId, () => this.runApplyLocked(restoreId))
+      : this.runApplyLocked(restoreId);
   }
 
   private async runApplyLocked(restoreId: string): Promise<void> {
@@ -988,6 +992,7 @@ export class RestoreOrchestrator {
     this.inFlight.set(restoreId, controller);
     // Released alongside the in-flight handle at the bottom — see resolveTarget.
     let targetRuntime: RuntimeAdapter | null = null;
+    let mailRestore: Awaited<ReturnType<typeof prepareMailRestore>> | null = null;
     // The two facts the terminal row reports, hoisted to the function because the outer
     // catch is what writes them and they are decided deep inside the apply.
     //
@@ -1017,8 +1022,22 @@ export class RestoreOrchestrator {
       // not resolve a target, stop a service, or write bytes.
       if (!restore || restore.status !== "applying") return;
 
-      const sourceRun = await repos.backupRun.findById(restore.runId);
-      if (!sourceRun) throw new Error("Source backup run disappeared");
+      const sourceRun = await this.sourceForRestore(restore);
+
+      // Confirm the full plan before stopping anything. A legacy prepared row
+      // has no recorded permission to clear folders. Never reread policy mid-write.
+      const artifacts = recordedArtifacts(sourceRun);
+      const replacePaths = artifacts.some(a => a.payloadKind === "path")
+        ? this.replacementPaths(await this.restorePolicyConfig(sourceRun), artifacts)
+        : [];
+      const preparedPaths = this.metaValue(restore, "replacePaths") ?? [];
+      if (
+        !Array.isArray(preparedPaths) ||
+        preparedPaths.length !== replacePaths.length ||
+        replacePaths.some((path, index) => path !== preparedPaths[index])
+      ) {
+        throw new Error("Folder replacement settings changed. Prepare the restore again before applying it.");
+      }
 
       const destinationRow = await repos.backupDestination.findById(restore.destinationId);
       if (!destinationRow) throw new Error("Destination disappeared");
@@ -1054,8 +1073,19 @@ export class RestoreOrchestrator {
       //
       // A volume restore is the opposite: it wants the writer stopped, and it does not need
       // the container at all because the volume is mounted into a separate helper.
-      const artifactKinds = recordedArtifacts(sourceRun).map((a) => a.payloadKind);
+      const artifactKinds = artifacts.map((a) => a.payloadKind);
       this.assertOfflineVolumeRestore(executor, artifactKinds.includes("volume"));
+      // Mounts may have changed while waiting for confirmation. Check the
+      // whole set before stopping the service or overwriting the first volume.
+      if (artifactKinds.includes("volume")) {
+        const sources = (await executor.listSources(serviceHandle)).filter(s => s.type !== "tmpfs");
+        for (const { payloadKind, metadata } of artifacts) {
+          if (payloadKind !== "volume") continue;
+          if (typeof metadata.volumeId !== "string" || !matchBackupSource(sources, metadata.volumeId, metadata)) {
+            throw new Error("A backed-up volume is missing or ambiguous. Check the service mounts and prepare again.");
+          }
+        }
+      }
       const restoresThroughContainer = artifactKinds.some(needsLiveContainer);
       const wasRunning = await executor.isRunning(serviceHandle);
       // Seeded from the service's actual state, so a restore into something that was
@@ -1067,9 +1097,23 @@ export class RestoreOrchestrator {
         await executor.stopService(serviceHandle);
         serviceDown = true;
       }
+      if (sourceRun.sourceKind === "mail_server") {
+        const { prepareMailRestore, readMailBackupMetadata } = await import("../mail/backup-lifecycle");
+        const metadata = readMailBackupMetadata(recordedArtifacts(sourceRun)[0]?.metadata ?? {});
+        if (metadata) {
+          const serverId = restore.mode === "to_fork" ? restore.forkMailServerId : sourceRun.mailServerId;
+          if (!serverId) throw new Error("Mail restore has no target server");
+          mailRestore = await prepareMailRestore(runtime, serverId, restoreId, metadata);
+          serviceDown = mailRestore.stopped;
+        }
+      }
 
       // Checkpoint 2 — stopped, still nothing written.
       await this.throwIfCancelRequested(restoreId, null, async () => {
+        if (mailRestore) {
+          await mailRestore.resume();
+          serviceDown = false;
+        }
         if (stoppedByUs) {
           await executor
             .startService(serviceHandle)
@@ -1110,8 +1154,6 @@ export class RestoreOrchestrator {
       // kind means, rather than inferred here from control flow.
       let wroteInto: string | null = null;
       try {
-        const artifacts = recordedArtifacts(sourceRun);
-
         let bytesRestored = 0;
         for (const [index, recorded] of artifacts.entries()) {
           // Checkpoint 3 — between producers. Honored, and it carries whatever
@@ -1121,21 +1163,34 @@ export class RestoreOrchestrator {
 
           const producer = resolveProducer(recorded.payloadKind);
           const expected = normalizeDigest(recorded.sha256);
-          // Backstop, and it's free: these bytes are flowing to the target
-          // anyway, so hashing them costs nothing and catches bit-rot between
-          // prepare and apply. Unlike prepare's check this one lands AFTER the
-          // target was cleared, so a mismatch here is reported as partial data
-          // rather than as "not safe to restore".
+          // Reuse the download hash for both staged and streaming restores.
+          // The object may have changed since prepare.
           const hasher = new HashingPassthrough();
           let download: Promise<void> | undefined;
           const targetLabel = this.artifactTargetLabel(recorded, serviceHandle);
+          const beginWrite = async () => {
+            await this.markDestructive(restoreId, targetLabel);
+            wroteInto = targetLabel;
+            if (!failureLeavesTargetIntact(recorded.payloadKind)) unfinishedTarget = targetLabel;
+          };
+          const beforeReplace = async () => {
+            if (!download || !hasher.readableEnded) throw new Error("The staged restore did not consume the full archive.");
+            await download;
+            const { sha256, bytesWritten } = hasher.summary();
+            if (bytesWritten !== recorded.sizeBytes) throw new Error(`Artifact ${recorded.key} size mismatch during restore.`);
+            if (recorded.sha256 && sha256 !== expected) throw new Error(`Artifact ${recorded.key} checksum mismatch during restore.`);
+            await this.throwIfCancelRequested(restoreId, wroteInto);
+            await beginWrite();
+          };
           try {
             await producer.restore(
               serviceHandle,
               executor,
               {
                 key: recorded.key,
-                metadata: recorded.metadata,
+                metadata: mailRestore
+                  ? { ...recorded.metadata, restoreCommand: mailRestore.restoreCommand }
+                  : recorded.metadata,
                 payloadKind: recorded.payloadKind,
                 sha256: recorded.sha256 ?? "",
                 sizeBytes: recorded.sizeBytes,
@@ -1152,16 +1207,16 @@ export class RestoreOrchestrator {
                   void download.catch((diagnosticFailure) => {
                     observeCaughtError(diagnosticFailure, "platform/engine/modules/backups/restore.orchestrator");
                   });
-                  await this.markDestructive(restoreId, targetLabel);
-                  wroteInto = targetLabel;
-                  // Mark before handing bytes to the producer: a volume helper
-                  // may clear its target before it reads the first byte.
-                  if (!failureLeavesTargetIntact(recorded.payloadKind)) unfinishedTarget = targetLabel;
+                  // A streaming helper may clear its target before reading the first byte.
+                  if (!producer.stagesRestore) await beginWrite();
                   return hasher;
                 },
               },
               {
-                clearTarget: await this.shouldClearTarget(sourceRun, recorded.payloadKind),
+                beforeReplace: producer.stagesRestore ? beforeReplace : undefined,
+                clearTarget: recorded.payloadKind === "path"
+                  ? typeof recorded.metadata.path === "string" && replacePaths.includes(normalizeBackupPath(recorded.metadata.path))
+                  : clearsTarget(recorded.payloadKind, null),
                 signal: this.signalFor(restoreId),
               },
             );
@@ -1185,7 +1240,7 @@ export class RestoreOrchestrator {
           }
           // Null when the producer didn't drain the stream (a pg_restore that
           // stops early, say) — unverifiable, not a mismatch.
-          const actual = digestIfComplete(hasher);
+          const actual = producer.stagesRestore ? null : digestIfComplete(hasher);
           if (expected && actual && actual !== expected) {
             throw new PartialWriteError(
               `Artifact ${recorded.key} was corrupt in transit during apply: expected ` +
@@ -1207,6 +1262,10 @@ export class RestoreOrchestrator {
         // telling the operator their data is partial and to re-run the restore. The one
         // exception raises its own `PartialWriteError` with its own precise wording: a
         // failed bounce means the bytes are down but the server has not loaded them.
+        if (mailRestore) {
+          await mailRestore.finalize();
+          serviceDown = false;
+        }
         unfinishedTarget = null;
 
         // Checkpoint 4 DECLINES: every byte is written and the only thing left is
@@ -1306,6 +1365,17 @@ export class RestoreOrchestrator {
         throw innerErr;
       }
     } catch (err) {
+      // Mail's writer pause is independent of the synthetic host service. A
+      // download/probe failure before the first write must undo that pause too.
+      if (mailRestore) serviceDown = mailRestore.stopped;
+      if (mailRestore && unfinishedTarget === null && !(err instanceof PartialWriteError)) {
+        try {
+          await mailRestore.resume();
+          serviceDown = false;
+        } catch (recoveryError) {
+          observeCaughtError(recoveryError, "platform/engine/modules/backups/restore.orchestrator");
+        }
+      }
       // Two INDEPENDENT facts, stamped independently — see the declarations at the top
       // of this method. `partialWrite` is about the data, `serviceLeftStopped` about the
       // container, and a restore can be any combination of the two: a cancelled volume
@@ -1352,7 +1422,13 @@ export class RestoreOrchestrator {
       });
     } finally {
       this.inFlight.delete(restoreId);
-      disposeRuntime(targetRuntime);
+      try {
+        await mailRestore?.cleanup();
+      } catch (cleanupError) {
+        observeCaughtError(cleanupError, "platform/engine/modules/backups/restore.orchestrator");
+      } finally {
+        disposeRuntime(targetRuntime);
+      }
     }
   }
 
@@ -1531,6 +1607,9 @@ export class RestoreOrchestrator {
       if (!targetMailServerId) {
         throw new Error("Mail restore has no target mail server");
       }
+      const { assertMailRestoreTarget, readMailBackupMetadata } = await import("../mail/backup-lifecycle");
+      const metadata = readMailBackupMetadata(recordedArtifacts(sourceRun)[0]?.metadata ?? {});
+      if (metadata) await assertMailRestoreTarget(targetMailServerId, metadata);
       const built = await this.buildMailTarget(targetMailServerId, destinationRow.organizationId);
       return { executor: built.executor, serviceHandle: built.handle, runtime: built.runtime };
     }

@@ -1,0 +1,26 @@
+---
+title: "Docker-Rollback nach einem Tag-Wechsel"
+description: "So hältst du das genaue Abbild einer Version fest."
+date: "2026-12-16"
+category: "Engineering"
+imageAlt: "Docker zeigt Architektur und Digest des Node-Images"
+author: "OpenShip Team"
+---
+
+Ein Rollback gelingt, wenn das alte Image noch verfügbar ist und zu den Daten passt. Ein Tag kann inzwischen auf ein anderes Image zeigen.
+
+## Ausprobieren
+
+Probiere den Befehl mit einem lokal vorhandenen Node-Image. Verwende für die Anwendung die beim Deployment erfasste Image-ID.
+
+```sh
+docker image inspect --format '{{.Os}}/{{.Architecture}} {{json .RepoDigests}}' node:22-alpine
+```
+
+## Worauf es ankommt
+
+Speichere die vollständige Referenz mit Architektur und Konfigurationsversion. Fehlt bei einem lokalen Build der Registry-Digest, sichere ein Build-Abbild. Teste die alte Version mit aktuellen Daten.
+
+[OpenShip-Anleitung](/docs/guides/rollback-redeploy)
+
+Quelle · [Docker image digests](https://docs.docker.com/dhi/core-concepts/digests/)

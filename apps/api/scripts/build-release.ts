@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 /**
  * Build a single, self-contained `apps/api/release-dist/` that ships
- * both the Openship API (raw TS, bun runs it directly) and the
+ * both the Openship API (TypeScript via Node and tsx) and the
  * dashboard (pre-built Next standalone). Ready to run with:
  *
  *     cd apps/api/release-dist
@@ -13,7 +13,7 @@
  * The source release can run on an operator's server. Pre-building it locally
  * means the target does NOT need a
  * monorepo, turbo, the workspace catalog, or any build toolchain — it
- * just needs bun + a lockfile-locked install. The webmail dist
+ * needs Node.js, Bun and the locked dependencies. The webmail dist
  * (`apps/email/scripts/build-release.ts`) follows the same pattern;
  * this is its sibling for the core platform.
  *
@@ -27,9 +27,9 @@
  *     README.md           ← run instructions for the operator
  *     api/
  *       package.json      ← workspace-free, file: refs to /packages/*
- *       src/              ← TS source (bun runs it directly)
+ *       src/              ← TS source (loaded by tsx)
  *       scripts/import-instance.ts ← headless sealed import
- *       scripts/affiliate.ts + affiliate-accounts.ts ← trusted Cloud payout administration
+ *       scripts/referral.ts + referral-accounts.ts ← trusted Cloud payout administration
  *     dashboard/
  *       server.js         ← Next standalone entry
  *       .next/            ← standalone build output (already minified)
@@ -43,8 +43,7 @@
  *
  * Workspace packages are copied verbatim and referenced via `file:`
  * paths in api/package.json. They are not on npm — shipping the
- * source is the only option. Bun runs TS directly so no build step is
- * needed for them.
+ * source is the only option. The API runs with the same Node and tsx loader as the Docker image.
  *
  * The script intentionally does NOT ship node_modules — the target's
  * `bun install --production --frozen-lockfile` reproduces the exact
@@ -177,8 +176,7 @@ function rewriteDeps(
 /**
  * Synthesize the API's release package.json. Same name + version, same
  * runtime deps, but workspace-coupling stripped and devDependencies
- * gone. The `start` script points at src/index.ts because bun runs TS
- * directly — no transpile step needed.
+ * gone. The start script uses the same loader as the supervisor.
  */
 async function buildApiPackageJson(): Promise<Record<string, unknown>> {
   const source = await readJson(join(API_DIR, "package.json"));
@@ -188,8 +186,8 @@ async function buildApiPackageJson(): Promise<Record<string, unknown>> {
     private: true,
     type: "module",
     scripts: {
-      start: "bun run src/index.ts",
-      affiliate: "bun scripts/affiliate.ts",
+      start: "node --import tsx src/index.ts",
+      referral: "bun scripts/referral.ts",
     },
     // relPrefix ".." — api/ is one level deep, /packages is its sibling
     dependencies: rewriteDeps(source, ".."),
@@ -302,8 +300,8 @@ export async function writeReleaseRootPackage(dist: string, version: string): Pr
 export async function copyReleaseTransferScripts(dist: string): Promise<void> {
   for (const [source, target] of [
     [join(API_DIR, "scripts/import-instance.ts"), join(dist, "api/scripts/import-instance.ts")],
-    [join(API_DIR, "scripts/affiliate.ts"), join(dist, "api/scripts/affiliate.ts")],
-    [join(API_DIR, "scripts/affiliate-accounts.ts"), join(dist, "api/scripts/affiliate-accounts.ts")],
+    [join(API_DIR, "scripts/referral.ts"), join(dist, "api/scripts/referral.ts")],
+    [join(API_DIR, "scripts/referral-accounts.ts"), join(dist, "api/scripts/referral-accounts.ts")],
     [join(PACKAGES_DIR, "db/scripts/dump.ts"), join(dist, "packages/db/scripts/dump.ts")],
     [join(PACKAGES_DIR, "db/scripts/restore.ts"), join(dist, "packages/db/scripts/restore.ts")],
   ] as const) {
@@ -319,7 +317,7 @@ export const START_TS = `#!/usr/bin/env bun
  * with the first non-zero child exit code.
  *
  * The two children are deliberately split:
- *   - api/ runs from raw TS via bun (no build step shipped).
+ *   - api/ runs from TypeScript via Node and tsx.
  *   - dashboard/ runs the Next standalone bundle (already built).
  *
  * Both inherit the parent's env. Set API_PORT / DASHBOARD_PORT to
@@ -370,9 +368,8 @@ function shutdown(code: number): void {
 process.on("SIGTERM", () => shutdown(0));
 process.on("SIGINT", () => shutdown(0));
 
-// API: raw TS run by bun, from the api/ subdir (its package.json + the
-// hoisted node_modules resolve from there).
-start("api", "bun", ["run", "src/index.ts"], join(ROOT, "api"), {
+// Use Node for the SSH client. Bun supervises both processes.
+start("api", "node", ["--import", "tsx", "src/index.ts"], join(ROOT, "api"), {
   PORT: apiPort,
   // Dashboard talks to the API over loopback in this layout.
   API_INTERNAL_URL: \`http://127.0.0.1:\${apiPort}\`,
@@ -399,6 +396,7 @@ start(
 const README = (version: string) => `# Openship release dist (v${version})
 
 Self-contained release of the Openship platform (API + dashboard).
+Use Node.js 24.7 or newer for hybrid ML-KEM SSH key exchange.
 Extract on a target server for a fresh install. After starting it, use
 Settings → Data Transfer to import an existing installation.
 

@@ -6,11 +6,13 @@ import { I18nProvider } from "@/components/i18n-provider";
 import { ModalProvider } from "@/context/ModalContext";
 import { baseDictionary } from "@/i18n";
 import type { Service, ServiceContainer } from "@/lib/api/services";
+import { projectsApi } from "@/lib/api/projects";
 import { ServicesTab } from "./ServicesTab";
 
 const mocks = vi.hoisted(() => ({
   containers: vi.fn(),
   refresh: vi.fn(),
+  loadRuntimeRoles: vi.fn(),
   push: vi.fn(),
   toast: vi.fn(),
   terminalMount: vi.fn(),
@@ -24,7 +26,10 @@ const mocks = vi.hoisted(() => ({
       slug: "stack",
       projectType: "services",
       activeDeploymentId: "deployment-a",
+      awsRelease: undefined as import("@repo/core").AwsReleaseDestination | undefined,
       deployTarget: "server",
+      framework: "nextjs",
+      runtimeMode: "bare",
     },
     servicesData: { services: [] as Service[], isLoading: false, error: null },
   },
@@ -53,6 +58,9 @@ vi.mock("@/components/terminal/ServiceTerminal", () => ({
   },
 }));
 vi.mock("./services/AddServiceModal", () => ({ AddServiceModal: () => null }));
+vi.mock("./services/ProjectApplicationPanel", () => ({ ProjectApplicationPanel: () => <div>Application environment</div> }));
+vi.mock("@/components/services/RuntimeRoles", () => ({ RuntimeRolesCard: () => null }));
+vi.mock("@/lib/api/project-runtime", () => ({ loadRuntimeRoles: mocks.loadRuntimeRoles }));
 vi.mock("./services/LinkedAppsCard", () => ({ LinkedAppsCard: () => null }));
 vi.mock("./services/ServiceSettingsForm", () => ({ ServiceSettingsForm: () => null }));
 vi.mock("./UseInProjectModal", () => ({ UseInProjectModal: () => null }));
@@ -139,8 +147,11 @@ beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   mocks.context.id = "project-a";
   mocks.context.slug = ["services"];
+  mocks.context.projectData.framework = "nextjs";
+  mocks.context.projectData.awsRelease = undefined;
   mocks.context.servicesData.services = [service];
   mocks.refresh.mockResolvedValue(undefined);
+  mocks.loadRuntimeRoles.mockResolvedValue({ data: { deploymentId: "deployment-a", roles: [], error: null } });
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -152,9 +163,9 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 
-async function render(view: "list" | "detail" = "list", tab = "overview") {
+async function render(view: "list" | "detail" | "application" = "list", tab = "overview") {
   mocks.context.slug =
-    view === "list" ? ["services"] : ["services", mocks.context.servicesData.services[0]!.id, tab];
+    view === "list" ? ["services"] : view === "application" ? ["services", "application", tab === "overview" ? "env" : tab] : ["services", mocks.context.servicesData.services[0]!.id, tab];
   await act(async () =>
     root.render(
       <I18nProvider>
@@ -167,7 +178,7 @@ async function render(view: "list" | "detail" = "list", tab = "overview") {
 }
 function button(label: string) {
   return [...host.querySelectorAll("button")].find(
-    (element) => element.textContent?.trim() === label,
+    (element) => (element.getAttribute("aria-label") ?? element.textContent?.trim()) === label,
   );
 }
 async function click(label: string) {
@@ -177,6 +188,95 @@ async function click(label: string) {
 }
 
 describe("service runtime status", () => {
+  it("opens managed service details, inspects the selected AWS resource and keeps Docker actions out", async () => {
+    mocks.context.projectData.awsRelease = {
+      kind: "compose", region: "us-east-1", credentialId: "aws",
+      compose: { confirmed: true, services: { api: { target: "fargate" }, db: { target: "postgres" } } },
+    };
+    const db = { ...service, id: "db-1", name: "db" };
+    mocks.context.servicesData.services = [service, db];
+    const inspect = vi.spyOn(projectsApi, "deliveryTopology").mockResolvedValue({
+      nodes: [
+        { id: "service:db", name: "db", service: "rds", state: "configured", column: 4, description: "postgres.internal" },
+        { id: "service:api", name: "api", service: "ecs", state: "configured", column: 3, description: "Fargate · 1/1 running" },
+      ], routes: [], warnings: [],
+    });
+    await render();
+    expect(host.querySelector('[aria-label="Inspect api"]')?.getAttribute("href")).toBe("/projects/project-a/services/service-a");
+    await render("detail");
+    for (const tab of ["env", "logs", "domains"])
+      expect(host.querySelector(`a[href$="/service-a/${tab}"]`)).not.toBeNull();
+    expect(inspect).not.toHaveBeenCalled();
+    await click("Inspect live");
+    expect(inspect).toHaveBeenCalledWith("project-a");
+    expect(host.textContent).toContain("1/1 running");
+    expect(host.textContent).not.toContain("postgres.internal");
+    await render("detail", "domains");
+    expect(host.querySelector('a[href*="domains?edit=routing"]')?.getAttribute("href")).toContain("service=api");
+    mocks.context.servicesData.services = [db, service];
+    await render("detail", "logs");
+    expect(host.querySelector('a[href$="/logs"], a[href$="/env"], a[href$="/domains"]')).toBeNull();
+    await click("Inspect live");
+    expect(host.textContent).toContain("postgres.internal");
+    expect(mocks.containers).not.toHaveBeenCalled();
+    expect(mocks.terminalMount).not.toHaveBeenCalled();
+  });
+
+  it("keeps the app environment shortcut usable when runtime status cannot be read", async () => {
+    mocks.context.servicesData.services = [];
+    mocks.containers.mockRejectedValueOnce(new Error("Runtime unavailable"));
+    await render();
+    expect(host.querySelector('a[href="/projects/project-a/services/application"]')).not.toBeNull();
+    await render("application");
+    expect(host.textContent).toContain("Application environment");
+  });
+
+  it("opens the app editor without waiting for container inspection", async () => {
+    mocks.context.servicesData.services = [];
+    mocks.containers.mockReturnValueOnce(deferred().promise);
+    await render("application");
+    expect(host.textContent).toContain("Application environment");
+  });
+
+  it.each(["docker-compose", "monorepo"])("does not create a duplicate application for %s", async framework => {
+    mocks.context.projectData.framework = framework === "monorepo" ? "node" : framework;
+    mocks.context.servicesData.services = [{ ...service, kind: framework === "monorepo" ? "monorepo" : "compose" }];
+    mocks.containers.mockResolvedValueOnce(response("running"));
+    await render("application");
+    expect(host.textContent).not.toContain("Application environment");
+    expect(host.querySelector('a[href="/projects/project-a/services/application"]')).toBeNull();
+  });
+
+  it("keeps one primary entry and its URL when a database materializes an app row", async () => {
+    mocks.context.servicesData.services = [];
+    mocks.containers.mockResolvedValue({success:true,containers:[]});
+    await render();
+    expect(host.querySelectorAll('ul > li')).toHaveLength(1);
+    const href = host.querySelector('ul a')!.getAttribute('href');
+    expect(href).toBe('/projects/project-a/services/application');
+    mocks.context.servicesData.services = [
+      {...service,id:'materialized',name:'Stack',kind:'monorepo',sortOrder:-1,applicationMode:'project'}, service,
+    ];
+    await render();
+    expect(host.querySelectorAll('ul > li')).toHaveLength(2);
+    expect(host.querySelectorAll(`a[href="${href}"]`)).toHaveLength(1);
+    expect(host.querySelector('a[href="/projects/project-a/services/materialized"]')).toBeNull();
+    await render('application');
+    expect(host.textContent).toContain('Application environment');
+    mocks.context.servicesData.services = [mocks.context.servicesData.services[0]];
+    await render();
+    expect(host.querySelectorAll('ul > li')).toHaveLength(1);
+    expect(host.querySelector(`a[href="${href}"]`)).not.toBeNull();
+  });
+
+  it("opens existing service overrides at the stable application address", async () => {
+    mocks.context.servicesData.services = [{...service,kind:'monorepo',applicationMode:'service'}];
+    mocks.containers.mockResolvedValue(response('running'));
+    await render('application', 'settings');
+    expect(host.textContent).not.toContain('Application environment');
+    expect(host.querySelector('a[href="/projects/project-a/services/application/env"]')).not.toBeNull();
+  });
+
   it("checks the list initially and preserves a confirmed status during refresh", async () => {
     const first = deferred();
     mocks.containers.mockReturnValueOnce(first.promise);
@@ -191,6 +291,7 @@ describe("service runtime status", () => {
     const next = deferred();
     mocks.containers.mockReturnValueOnce(next.promise);
     await click(labels.refresh);
+    expect(mocks.loadRuntimeRoles).toHaveBeenCalledTimes(2);
     expect(host.textContent).toContain("Running");
     expect(host.textContent).not.toContain(checking);
     await act(async () => next.resolve(response("stopped")));

@@ -14,19 +14,32 @@ payment settlement, resource admission, metering and paid coverage.
 | Pro | $47 | $468 | $39 | 4 | 16 GiB | 250 GiB | 1 |
 | Scale | $119 | $1,188 | $99 | 8 | 32 GiB | 600 GiB | 1 |
 
-Annual is charged in full upfront. The dashboard displays the monthly equivalent
-and full annual charge together; the selected interval is sent through checkout.
-Manage remains monthly, separately from Cloud compute. Annual purchases require
+Annual is charged in full upfront. The dashboard and website display the full annual
+price per year with the free-month savings below; the selected interval is sent through checkout.
+Annual purchases for both Compute and Manage require
 Oblien's `resellerSubscriptionIntervals` capability to include `yearly`.
 
 New compute subscriptions start at Hobby. Existing subscriptions, including $5 Hobby and v12 monthly offers, keep
 their saved price and capacity through renewal; catalog changes do not migrate
-them. Openship Manage offers Basic at $5/month with email support and Priority at
-$20/month with priority support. Both include two customer-owned servers, with
-additional servers at $3/month each and no included Cloud compute. Paid Cloud
-includes Basic; Priority retains its $15 support fee. New Manage v2 contracts bind
-the support plan, fee and server allowance together. Saved v1 contracts remain
-Basic at their original price. A support selection never proves paid entitlement.
+them.
+
+OpenShip Manage Basic covers three customer-owned servers with email support for
+$5/month or $50/year. Priority covers five with priority support for $10/month or
+$100/year. Each extra server costs $3/month or $30/year. Manage prices use the
+catalog's `annual.monthsFree` discount. New Compute subscriptions exclude Manage.
+Existing subscriptions with Basic keep their allowance and Priority discount
+through renewals and in-place changes. Manage does not include compute.
+
+New Compute subscriptions also exclude Mail. The saved `openship_compute_mail`
+term is independent of Manage. Subscriptions sold with Mail retain it through
+renewals and in-place changes, including older contracts without this field.
+Only eligible subscriptions count toward the organization's single shared
+allowance in `mail.legacyCompute`. Standalone Mail plans keep their own limits.
+
+Manage contracts bind the plan, price and allowance together. Annual contracts
+(v3) store the full prepaid amount for each component. Existing monthly contracts
+(v1 and v2) keep their saved price and allowance. Plan and server changes keep the
+subscription's billing interval. A support selection never proves paid entitlement.
 
 Each subscription covers its server's CPU, RAM and storage for the full paid
 period, without a second compute-credit allowance. CPU is shared vCPU, not a
@@ -43,29 +56,6 @@ it from CPU counts or rewrite saved compute tariffs. Public app routes and
 backups are separate. Expired disks are retained for at least 30 days with no automatic deletion;
 retained storage remains billable until deletion. The UI discloses provider
 retention terms and amounts due instead of treating them as compute credits.
-
-## PAYG resource tiers
-
-`pricing.json#payg` owns the PAYG resource tiers and suggested credit packages.
-The API publishes this catalog as `GET /api/billing/plans` → `payg`; the dashboard
-must not derive customer tiers from the reseller owner's Oblien account plan.
-
-| Tier | Credit purchases to unlock | Pool vCPU | Pool RAM | Pool disk | Servers |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| 1 | $5 | 2 | 8 GiB | 64 GiB | 2 |
-| 2 | $20 | 4 | 16 GiB | 128 GiB | 4 |
-| 3 | $50 | 8 | 32 GiB | 256 GiB | 8 |
-
-These are Openship pool allowances shared across servers, not monthly prices or
-provider account upgrades. Unlocking is based on cumulative verified credit
-purchases, not the declining spendable balance. One server may use the whole
-pool within effective provider limits. Adding servers does not multiply it.
-Usage rates and credit conversion remain provider-owned.
-
-The current PAYG surface previews this catalog and validates proposed allocations.
-It does not grant access, change namespaces or activate checkout. Persisted
-customer funding and runtime entitlement must be integrated before selling PAYG;
-the preview's package selection is never payment evidence.
 
 ## Provider checkout and authority
 
@@ -144,10 +134,8 @@ They retain the existing allowance, signed webhook and renewal code. Internally,
 New monthly servers cannot be fabricated with the operator's complimentary-credit
 grant command. Previously saved grants can still be inspected, reused and revoked.
 
-PAYG displays the published active-vCPU-hour, reserved-GiB-hour, retained-GiB-month
-and managed-proxy rates. Customer PAYG checkout remains unavailable: the deployed
-capacity confirmation spends the reseller wallet, not a customer-specific funded
-balance. No purchase button is enabled for that flow.
+New Cloud space purchases use monthly or yearly plans, including Custom
+resources. There is no prepaid compute offering or pricing estimator.
 
 See [the Cloud release gate](../../../../docs/openship-cloud-launch.md) for payment,
 renewal, isolation and deployment acceptance requirements.

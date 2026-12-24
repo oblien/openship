@@ -1,0 +1,24 @@
+{
+  "resourcePicker": {
+    "service": "Hizmet",
+    "serviceDescription": "Bu projenin sunucusuna uygulama, işleyici veya hizmet dağıtın.",
+    "database": "Veritabanı",
+    "databaseDescription": "Bir kümede PostgreSQL veya Redis; çoğaltma ve yedeklerle birlikte.",
+    "sharedFiles": "Paylaşılan dosyalar",
+    "sharedFilesDescription": "Her uygulama örneği için paylaşılan bir klasör.",
+    "addResource": "Kaynak ekle",
+    "closeAddResource": "Kaynak eklemeyi kapat",
+    "chooseResource": "Bu projeye ne ekleyeceğinizi seçin."
+  },
+  "placement": {
+    "loadingMigration": "Taşıma yükleniyor…",
+    "duplicateService": "{name} öğesini çoğalt",
+    "duplicateEnvironment": "Ortamı çoğalt",
+    "moveEnvironment": "Ortamı taşı",
+    "production": "Üretim"
+  },
+  "scalingSetup": {
+    "unavailable": "Bu örnekte ölçeklendirme kullanılamıyor.",
+    "readinessChanged": "Ölçeklendirme hazırlığı değişti. Devam etmeden önce kurulumu yenileyin."
+  }
+}

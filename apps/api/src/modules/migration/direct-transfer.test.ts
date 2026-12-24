@@ -42,6 +42,7 @@ describe("rsyncCommand resume flags", () => {
     const cmd = rsyncCommand("ssh -i k", peer, "/a", "/b", true, false);
     expect(cmd).toContain("--partial");
     expect(cmd).toContain("--partial-dir=.openship-partial");
+    expect(cmd).toContain("--no-human-readable");
   });
 });
 
@@ -71,17 +72,51 @@ describe("runRsync retry / bail", () => {
   });
 });
 
+describe("runRsync streamed progress", () => {
+  test.each([
+    {
+      name: "coalesced carriage-return updates",
+      chunks: ["\r          0   0%  0.00kB/s\r        512 100%  1.00kB/s\r"],
+      expected: [0, 512],
+    },
+    {
+      name: "coalesced byte-suffixed updates from newer rsync",
+      chunks: ["\r              0B   0%       0B/s\r             47B 100%   47000B/s\n"],
+      expected: [0, 47],
+    },
+    {
+      name: "fragmented counters and an unterminated final update",
+      chunks: ["      1,", "234  50%  1.00kB/s\r      2,", "468 100%  1.00kB/s"],
+      expected: [1234, 2468],
+    },
+  ])("reports $name without mixing stderr into stdout", async ({ chunks, expected }) => {
+    const progress: number[] = [];
+    const streamExec: CommandExecutor["streamExec"] = async (_command, onLog) => {
+      for (const message of chunks) {
+        onLog({ timestamp: new Date().toISOString(), level: "info", message });
+        onLog({ timestamp: new Date().toISOString(), level: "warn", message: "rsync diagnostic\n" });
+      }
+      return { code: 0, output: chunks.join("") };
+    };
+    await runRsync({ streamExec } as CommandExecutor, "rsync ...", bytes => progress.push(bytes));
+    expect(progress).toEqual(expected);
+  });
+});
+
 // ── Pure helpers ──────────────────────────────────────────────────────────────
 
 describe("parseRsyncProgress", () => {
   test("extracts cumulative bytes from an --info=progress2 line", () => {
     expect(parseRsyncProgress("      1,234,567  12%  1.23MB/s    0:00:05")).toBe(1234567);
     expect(parseRsyncProgress("  512  100%  0.50MB/s    0:00:00 (xfr#1, to-chk=0/1)")).toBe(512);
+    expect(parseRsyncProgress("  1,234,567B  100%  1234567B/s  0:00:00")).toBe(1234567);
   });
   test("returns null for non-progress lines", () => {
     expect(parseRsyncProgress("sending incremental file list")).toBeNull();
     expect(parseRsyncProgress("./")).toBeNull();
     expect(parseRsyncProgress("")).toBeNull();
+    expect(parseRsyncProgress("  1.23KB 100%  1234B/s  0:00:00")).toBeNull();
+    expect(parseRsyncProgress("  47KB 100%  47000B/s  0:00:00")).toBeNull();
   });
 });
 
@@ -106,6 +141,32 @@ describe("rsyncCommand", () => {
     expect(push).toMatch(/'\/local'\/\s+'root@10\.0\.0\.2:\/remote'\//);
     const pull = rsyncCommand(ssh, peer, "/local", "/remote", false, false);
     expect(pull).toMatch(/'root@10\.0\.0\.2:\/remote'\/\s+'\/local'\//);
+  });
+
+  test.each([
+    { direction: "push", push: true, kind: "directory" },
+    { direction: "pull", push: false, kind: "directory" },
+    { direction: "push", push: true, kind: "file" },
+    { direction: "pull", push: false, kind: "file" },
+  ] as const)("$direction compares file contents for a $kind", ({ push, kind }) => {
+    const dir = kind === "directory";
+    const cmd = rsyncCommand(ssh, peer, "/src/data", "/dst/data", push, false, dir);
+    expect(cmd).toContain("--checksum");
+    expect(cmd.includes("--delete-delay")).toBe(dir);
+    if (dir) {
+      expect(cmd).toContain("'/src/data'/");
+      expect(cmd).toContain(":/dst/data'/");
+    } else {
+      expect(cmd).not.toContain("--delete");
+      expect(cmd).toContain("'/src/data'");
+      expect(cmd).not.toContain("'/src/data'/");
+      expect(cmd).not.toContain("'/dst/data'/");
+    }
+    if (push) {
+      expect(cmd).toMatch(/'\/src\/data'\/?\s+'root@10\.0\.0\.2:\/dst\/data'\/?$/);
+    } else {
+      expect(cmd).toMatch(/'root@10\.0\.0\.2:\/dst\/data'\/?\s+'\/src\/data'\/?$/);
+    }
   });
 });
 
@@ -242,6 +303,68 @@ describe("establishDirectLink", () => {
     expect(sourceExec.calls.some(command => command.includes("authorized_keys"))).toBe(true);
     await link?.cleanup();
   });
+
+  test.each(["push", "pull"] as const)(
+    "%s volume, directory, and file transfers compare content",
+    async (direction) => {
+      const commands: string[] = [];
+      const transferHandlers: Handler[] = [
+        { match: /docker volume inspect 'srcvol'/, reply: "/var/lib/docker/volumes/srcvol/_data" },
+        { match: /docker volume inspect 'dstvol'/, reply: "/var/lib/docker/volumes/dstvol/_data" },
+        { match: /\[ -d '\/src\/dir' \]/, reply: "dir" },
+        { match: /\[ -d '\/src\/file' \]/, reply: "file" },
+      ];
+      const sourceExec = fakeExec([
+        ...bootstrapOk,
+        ...transferHandlers,
+        { match: /OPENSHIP_LINK_OK/, reply: direction === "push" ? "OPENSHIP_LINK_OK" : "" },
+      ]);
+      const targetExec = fakeExec([
+        ...bootstrapOk,
+        ...transferHandlers,
+        { match: /OPENSHIP_LINK_OK/, reply: "OPENSHIP_LINK_OK" },
+      ]);
+      for (const executor of [sourceExec, targetExec]) {
+        executor.streamExec = async (command: string) => {
+          commands.push(command);
+          return { code: 0, output: "" };
+        };
+      }
+      const link = await establishDirectLink({
+        sourceExec,
+        targetExec,
+        sourceConn: conn("10.0.0.1"),
+        targetConn: conn("10.0.0.2"),
+        runId: "checksum",
+        log: () => {},
+      });
+      try {
+        expect(link?.direction).toBe(direction);
+        await link!.transferVolume("srcvol", undefined, "dstvol");
+        await link!.transferBind("/src/dir");
+        await link!.transferPath("/src/file", "/dst/file");
+        expect(commands).toHaveLength(3);
+        const peerHost = direction === "push" ? "10.0.0.2" : "10.0.0.1";
+        for (const command of commands) {
+          expect(command).toContain("--checksum");
+          expect(command).toContain(`@${peerHost}:`);
+        }
+        const [volume, directory, file] = commands;
+        expect(volume).toContain("/var/lib/docker/volumes/srcvol/_data'/");
+        expect(volume).toContain("/var/lib/docker/volumes/dstvol/_data'/");
+        expect(volume).toContain("--delete-delay");
+        expect(directory).toContain("'/src/dir'/");
+        expect(directory).toContain("--delete-delay");
+        expect(file).toContain("/src/file'");
+        expect(file).toContain("/dst/file'");
+        expect(file).not.toContain("--delete");
+        expect(file).not.toMatch(/\/src\/file'\//);
+        expect(file).not.toMatch(/\/dst\/file'\//);
+      } finally {
+        await link?.cleanup();
+      }
+    },
+  );
 
   test("neither direction connects → null", async () => {
     const unreachable = () =>

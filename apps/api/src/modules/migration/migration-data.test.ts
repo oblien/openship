@@ -172,6 +172,54 @@ describe("shared migration data planning", () => {
       { source: "/srv/b", dest: "/copy/subdir" }] })).rejects.toThrow(/Overlapping destinations/);
   });
 
+  it.each(["/var/lib/docker/", "/etc/hosts/", "/srv/app.sock/"])(
+    "applies the same bind policy to a directory spelling of %s",
+    async dest => {
+      await expect(plan({ managedTarget: false, customPaths: [
+        { source: "/srv/a", dest },
+      ] })).rejects.toThrow(/absolute application data path/);
+    },
+  );
+
+  it.each([
+    ["/out/", "/out/sub"],
+    ["/out/sub", "/out/"],
+  ])("rejects nested destinations %s and %s", async (first, second) => {
+    await expect(plan({ managedTarget: false, customPaths: [
+      { source: "/srv/a", dest: first }, { source: "/srv/b", dest: second },
+    ] })).rejects.toThrow(/Overlapping destinations/);
+  });
+
+  it.each([
+    ["/out", "/out/"],
+    ["/out/", "/out"],
+  ])("treats %s and %s as one destination", async (first, second) => {
+    await expect(plan({ managedTarget: false, customPaths: [
+      { source: "/srv/a", dest: first }, { source: "/srv/b", dest: second },
+    ] })).rejects.toThrow(/different transfers/);
+  });
+
+  it("keeps sibling destinations and the path the transfer will write", async () => {
+    const dests = async (customPaths: Array<{ source: string; dest: string }>) =>
+      (await plan({ managedTarget: false, customPaths })).items
+        .filter(item => item.kind === "path").map(item => item.dest);
+    expect(await dests([
+      { source: "/srv/a", dest: "/out/a/" }, { source: "/srv/b", dest: "/out/b" },
+    ])).toEqual(["/out/a/", "/out/b"]);
+    expect(await dests([
+      { source: "/srv/b", dest: "/out/b" }, { source: "/srv/a", dest: "/out/a/" },
+    ])).toEqual(["/out/b", "/out/a/"]);
+    expect(await dests([
+      { source: "/srv/a", dest: "/out/sub/" }, { source: "/srv/b", dest: "/out/sub2" },
+    ])).toEqual(["/out/sub/", "/out/sub2"]);
+    expect(await dests([
+      { source: "/srv/a", dest: "/out/data/" }, { source: "/srv/a", dest: "/out/data" },
+    ])).toEqual(["/out/data/"]);
+    expect(await dests([
+      { source: "/srv/a", dest: "/out/data" }, { source: "/srv/a", dest: "/out/data/" },
+    ])).toEqual(["/out/data"]);
+  });
+
   it("uses the original container's resolved volume for same-server copy", async () => {
     a.mounts.set("original", [sourceVolume("actual-anonymous-volume")]);
     const result = await plan({ sameServer: true, managedTarget: false, targetRuntime: a as unknown as DockerRuntime,

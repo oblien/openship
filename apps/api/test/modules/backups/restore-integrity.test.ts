@@ -82,7 +82,7 @@ vi.mock("@repo/db", () => ({
     },
     backupPolicy: {
       findById: async (id: string) =>
-        id === h.policyId ? { id, payloadConfig: h.policyConfig } : undefined,
+        id === h.policyId ? { id, projectId: "prj_1", payloadConfig: h.policyConfig } : undefined,
     },
     backupDestination: {
       findById: async () => ({ id: "dst_1", organizationId: "org_1", name: "local" }),

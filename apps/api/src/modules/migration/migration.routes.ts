@@ -6,7 +6,7 @@
  */
 
 import { Hono } from "hono";
-import { MigrationRequestSchemas } from "@repo/contracts";
+import { MigrationRequestSchemas, PlatformMigrationScopedSchemas, ProviderImportSchemas } from "@repo/contracts";
 import { secureRouter } from "../../lib/secure-router";
 import * as migration from "./migration.controller";
 
@@ -15,6 +15,100 @@ const r = secureRouter(new Hono(), {
   basePath: "/api/migration",
   ids: { server: "serverId" },
 });
+
+r.post("/providers/discover", {
+  tag: "settings:admin", collection: true,
+  body: ProviderImportSchemas.discoverProvider.input,
+  mcp: { description: "Discover applications on a workspace connection. Request a plan, then read each signed page with limited parallelism. No resources are changed." },
+}, migration.discoverProvider);
+r.post("/providers/inventory", {
+  tag: "settings:admin", collection: true,
+  body: ProviderImportSchemas.providerInventory.input,
+  mcp: { description: "List external deployments available through an active workspace connection." },
+}, migration.providerInventory);
+r.post("/providers/review", {
+  tag: "settings:admin", collection: true,
+  body: ProviderImportSchemas.reviewProvider.input,
+  mcp: { description: "Inspect a deployment. For ECS, discover services first, then review the selected ecs.services and ecs.resources to obtain a proof. Returns variable names only." },
+}, migration.reviewProvider);
+r.post("/providers/import", {
+  tag: "settings:admin", collection: true,
+  body: ProviderImportSchemas.importProvider.input,
+  mcp: { description: "Link a reviewed deployment without provider changes. For selected ECS services, asDraft creates a separate private Compose draft without deploying." },
+}, migration.importProvider);
+r.post("/providers/controls", {
+  tag: "settings:admin", collection: true,
+  body: ProviderImportSchemas.providerControls.input,
+  mcp: { description: "Review available changes to a linked deployment. For ECS select one imported service by name. Returns allowed targets, revisions and a short-lived proof." },
+}, migration.providerControls);
+r.post("/providers/change", {
+  tag: "settings:admin", collection: true,
+  body: ProviderImportSchemas.changeProvider.input,
+  mcp: { description: "Submit one live provider change after explicit user confirmation of its target and impact. Use the proof and an allowed action from providerControls. Refresh to verify before retrying." },
+}, migration.changeProvider);
+r.post("/providers/refresh", {
+  tag: "settings:admin", collection: true,
+  body: ProviderImportSchemas.refreshProvider.input,
+  mcp: { description: "Sync the metadata of a linked deployment from its original provider account." },
+}, migration.refreshProvider);
+r.post("/providers/unlink", {
+  tag: "settings:admin", collection: true,
+  body: ProviderImportSchemas.unlinkProvider.input,
+  mcp: { description: "Remove the OpenShip link after confirmation. The external deployment stays in place." },
+}, migration.unlinkProvider);
+
+r.get(
+  "/platforms/projects",
+  {
+    tag: "settings:admin",
+    collection: true,
+    query: PlatformMigrationScopedSchemas.platformProjects.input,
+    mcp: {
+      description:
+        "List projects accessible to a saved Railway or Vercel connection in this workspace.",
+    },
+  },
+  migration.platformProjects,
+);
+r.post(
+  "/platforms/discover",
+  {
+    tag: "settings:admin",
+    collection: true,
+    body: PlatformMigrationScopedSchemas.discoverPlatform.input,
+    mcp: {
+      description:
+        "Discover a platform environment for migration. Returns configuration names and data requirements, never secret values; does not change source workloads.",
+    },
+  },
+  migration.discoverPlatform,
+);
+r.post(
+  "/platforms/review",
+  {
+    tag: "settings:admin",
+    collection: true,
+    body: PlatformMigrationScopedSchemas.reviewPlatform.input,
+    mcp: {
+      description:
+        "Review selected provider services, destination and data choices. Supply missing environment values here. Does not create projects or deploy.",
+    },
+  },
+  migration.reviewPlatform,
+);
+r.post(
+  "/platforms/import",
+  {
+    tag: "server:write",
+    collection: true,
+    body: PlatformMigrationScopedSchemas.importPlatform.input,
+    mcp: {
+      description:
+        "Import a reviewed platform plan through the shared migration pipeline. Explicitly confirm source writes/workers are paused when required; source resources are never deleted. Poll the returned migration ID.",
+    },
+  },
+  migration.importPlatform,
+);
 
 r.get("/sources", { tag: "server:read", collection: true, mcp: { description: "List reusable migration-only SSH sources in the active organization. These connections cannot host Openship deployments or run general server commands." } }, migration.listSources);
 r.post("/sources/test", { tag: "server:write", collection: true, body: MigrationRequestSchemas.source, mcp: { description: "Verify a public SSH migration source using a password or uploaded private key. Returns its host fingerprint; does not save credentials or modify workloads." } }, migration.testSource);

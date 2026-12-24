@@ -20,7 +20,11 @@ import {
 import type { ApplySecurityInput, ProjectSecurityResult } from "@repo/contracts";
 import { repos, db, tryAcquireAdvisoryLock } from "@repo/db";
 import type { ExecutionContext } from "../../../context";
-import { assertNotControlPlane, assertResourceInOrg } from "../../lib/resource-access";
+import {
+  assertNotControlPlane,
+  assertResourceInOrg,
+  isControlPlaneProject,
+} from "../../lib/resource-access";
 import { withProjectStateLock } from "../../lib/project-runtime-lock";
 import { authorization } from "../../lib/authorization";
 import { buildBackgroundContext } from "../../lib/background-context";
@@ -38,6 +42,7 @@ import { buildProjectSecurityResult, RUNTIME_UPGRADE_REQUIRED_MESSAGE } from "./
 import { approveSecurityUpdate } from "./security-refresh-guard";
 import { annotateSecurityRefreshState } from "./security-refresh-state";
 import { annotateSecurityRefreshAvailability } from "./security-refresh-availability";
+import type { SecurityRuntimePatch } from "./security-runtime-patch";
 
 const key = (...parts: (string | number | null)[]) =>
   createHash("sha256").update(JSON.stringify(parts)).digest("hex");
@@ -118,7 +123,9 @@ export async function projectSecurityStatus(
       (await repos.service.listByProject(projectId)).map((service) => [service.id, service.name]),
     ),
   );
-  await annotateSecurityRefreshAvailability(ctx, result, inventory.images, refresh);
+  await annotateSecurityRefreshAvailability(
+    ctx, result, inventory, upstream.security?.advisories ?? [], refresh,
+  );
   await annotateSecurityRefreshState(result);
   return result;
 }
@@ -233,15 +240,23 @@ export async function applySecurityAdvisory(
       );
     if (matches.some((item) => item.runtimeUpgradeRequired))
       throw new ValidationError(RUNTIME_UPGRADE_REQUIRED_MESSAGE);
+    let runtimePatch: SecurityRuntimePatch | undefined;
     if (!automatic) {
       const eligibility = buildProjectSecurityResult(projectId, inventory, feed, false, new Map());
-      await annotateSecurityRefreshAvailability(ctx, eligibility, inventory.images, true);
+      await annotateSecurityRefreshAvailability(
+        ctx, eligibility, inventory, feed.security!.advisories, true,
+      );
       const finding = eligibility.findings.find(
         (f) => f.id === input.advisoryId && f.serviceId === (input.serviceId ?? null),
       );
       if (!finding?.canRefresh)
         throw new ValidationError(
           finding?.refreshBlockedReason ?? "This advisory cannot be refreshed. Check it again.",
+        );
+      runtimePatch = finding.runtimePatch;
+      if (input.runtimePatchId !== runtimePatch?.reviewId)
+        throw new ValidationError(
+          "The runtime patch has changed. Check the advisory and review the patched version before applying it.",
         );
       await annotateSecurityRefreshState(eligibility);
       if (finding.refresh && finding.refresh.status !== "failed")
@@ -279,10 +294,18 @@ export async function applySecurityAdvisory(
     )
       return null;
     try {
+      if (runtimePatch) {
+        // Persist the reviewed selection so webhooks and ordinary redeploys do
+        // not return to the vulnerable version. A failed build keeps this choice.
+        await repos.project.update(projectId, {
+          buildImage: runtimePatch.buildImage,
+          runtimeImage: runtimePatch.runtimeImage,
+        });
+      }
       const result = await updateProjectRuntime(
         ctx,
         projectId,
-        input.serviceId ? { serviceIds: [input.serviceId] } : {},
+        { ...(input.serviceId && { serviceIds: [input.serviceId] }), ...(input.composeRevision && { composeRevision: input.composeRevision }) },
         verified && match.serviceId
           ? await approveSecurityUpdate(project, {
               deploymentId: verified.deploymentId,
@@ -306,6 +329,7 @@ export async function applySecurityAdvisory(
           operation: "securityRefresh",
           advisoryId: input.advisoryId,
           automatic,
+          ...(runtimePatch && { runtimePatch }),
           deploymentId: result.deployment_id,
         },
       });
@@ -396,7 +420,10 @@ async function scanSecurityAdvisoriesWork(
       await mark(project.organizationId);
       const status = await projectSecurityStatus(ctx, project.id, feed);
       if (!(await repos.securityAdvisory.checksEnabled(project.organizationId))) continue;
-      if (status.unknownServices.length) organizations.set(project.organizationId, true);
+      // The overview never lists the control plane, so its unchecked services
+      // must not leave the workspace scan partial with no project to explain it.
+      if (status.unknownServices.length && !isControlPlaneProject(project))
+        organizations.set(project.organizationId, true);
       for (const finding of status.findings) {
         const save = await notification.prepare({
           organizationId: project.organizationId,

@@ -1,5 +1,5 @@
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
-import { redactUrlCredentials } from "@repo/core";
+import { assertLocalHostExecutionAllowed, redactUrlCredentials } from "@repo/core";
 import { spawn } from "node:child_process";
 import { access, lstat, mkdtemp, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
@@ -417,6 +417,7 @@ async function cloneGitSource(
   const { cloneUrl, env: gitEnv, credArgs } = assembleGitClone({
     repoUrl: config.repoUrl,
     gitToken: config.gitToken,
+    gitTokenIdentity: config.gitTokenIdentity,
     gitTokenRepositories: config.gitTokenRepositories,
     ssh: sshMaterial,
   });
@@ -547,6 +548,7 @@ export async function prepareSourceTree(
   config: BuildConfig,
   opts?: { onLog?: LogCallback; perServiceBuildContexts?: boolean },
 ): Promise<SourceTree> {
+  assertLocalHostExecutionAllowed();
   const contextDir = await mkdtemp(join(tmpdir(), "openship-docker-context-"));
 
   try {
@@ -735,15 +737,15 @@ export async function resolveServiceDockerfile(
   }
 
   const dockerfileName = repositoryDockerfileName ?? generatedName;
-  // Generated recipes declare cache mounts only on a confirmed BuildKit path.
-  // Reading a repository Dockerfile still detects its own syntax. A read
+  // Generated recipes require secret mounts independently of the cache setting.
+  // Repository Dockerfiles retain their own syntax-based builder selection. A read
   // failure here must not fail the build — the builder choice is an optimization,
   // and the build itself is about to read the same file.
   const requiresBuildKit = hasRepositoryDockerfile
     ? await readFile(join(buildContextDir, ...dockerfileName.split("/")), "utf-8")
         .then(dockerfileNeedsBuildKit)
         .catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "adapters/runtime/docker-build-context"); return false; })
-    : config.buildCache === true;
+    : true;
   const ignoreContextPath =
     opts?.dockerignorePruned === false
       ? await loadContextIgnore(buildContextDir, contextKeepPaths(dockerfileName))

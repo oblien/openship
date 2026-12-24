@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Icon, type IconName } from "@repo/ui/icons";
+import { FeatureIllustration } from "@repo/ui/illustrations";
 import { useProjectSettings } from "@/context/ProjectSettingsContext";
 import { useI18n, interpolate } from "@/components/i18n-provider";
 import {
@@ -16,11 +17,10 @@ import { Button } from "@/components/ui/button";
 import DropdownMenu, { type MenuAction } from "@/components/ui/DropdownMenu";
 import { CreateDestinationModal } from "@/components/backup/CreateDestinationModal";
 import { PolicyEditor } from "@/components/backup/PolicyEditor";
-import { BackupIllustration } from "@/components/backup/BackupIllustration";
 import { BackupRunCard } from "@/components/backup/BackupRunCard";
 import { BackupStatusChip } from "@/components/backup/BackupStatusChip";
 import { RestoreWizard } from "@/components/backup/RestoreWizard";
-import { EDITABLE_KINDS, KIND_ICONS, kindLabel, DestinationVerificationBadge } from "@/components/backup/destinationDisplay";
+import { EDITABLE_KINDS, DestinationIcon, kindLabel, DestinationVerificationBadge } from "@/components/backup/destinationDisplay";
 import { partsFromCron } from "@/lib/backup-schedule";
 import { formatBytes } from "@/lib/formatBytes";
 import { isBackupRunning, latestBackupRun, mergeBackupRuns } from "@/lib/backup-run-state";
@@ -390,7 +390,10 @@ export function BackupSettings(): React.JSX.Element {
                 <SectionHeading title={b.recent.title} description={b.recent.description} />
                 {recentRuns.length === 0 ? (
                   <div className="flex flex-1 flex-col items-center justify-center px-5 py-8 text-center">
-                    <BackupIllustration />
+                    <FeatureIllustration
+                      name="backups-restore"
+                      className="illustration-color mb-4 h-auto w-20"
+                    />
                     <p className="text-sm font-medium text-foreground">{b.recent.empty}</p>
                     <p className="mt-1 max-w-sm text-xs leading-relaxed text-muted-foreground">
                       {b.recent.emptyHint}
@@ -658,7 +661,7 @@ export function BackupSettings(): React.JSX.Element {
                       <li key={destination.id} className="px-5 py-4">
                         <div className="flex items-start gap-2.5">
                           <div className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted/50 text-muted-foreground">
-                            <Icon name={KIND_ICONS[destination.kind]} className="size-4" />
+                            <DestinationIcon destination={destination} className={destination.managed ? "size-8 rounded-lg" : "size-4"} />
                           </div>
                           <div className="min-w-0 flex-1">
                             {editable ? (
@@ -677,7 +680,7 @@ export function BackupSettings(): React.JSX.Element {
                               </p>
                             )}
                             <p className="mt-0.5 text-xs text-muted-foreground">
-                              {kindLabel(destination.kind, m)}
+                              {kindLabel(destination, m)}
                             </p>
                           </div>
                           <DropdownMenu
@@ -757,6 +760,7 @@ export function BackupSettings(): React.JSX.Element {
         <CreateDestinationModal
           isOpen
           destination={destinationEditor.destination}
+          destinations={destinations}
           onClose={() => setDestinationEditor(null)}
           onSaved={(destination) => {
             saveDestination(destination);

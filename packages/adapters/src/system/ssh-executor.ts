@@ -6,8 +6,19 @@ import { tmpdir } from "node:os";
 import { join, posix } from "node:path";
 
 import { prepareSourceTarArgs } from "../archive";
-import type { CommandExecutor, LogEntry, ShellOptions, ShellSession, SshConfig } from "../types";
-import { logEntry, sq } from "./local-shell";
+import type {
+  CommandExecutor,
+  FileStat,
+  LogEntry,
+  ShellOptions,
+  ShellSession,
+  SshConfig,
+} from "../types";
+import { fileStatOf } from "./file-stat";
+
+/** SSH_FX_NO_SUCH_FILE (draft-ietf-secsh-filexfer). */
+const SFTP_NO_SUCH_FILE = 2;
+import { logEntry, mkdirCommand, sq } from "./local-shell";
 import {
   canUseRemoteRsync,
   extractRemoteArchive,
@@ -864,6 +875,21 @@ export class SshExecutor implements CommandExecutor {
     });
   }
 
+  async lstat(path: string): Promise<FileStat | null> {
+    return this.withChannelRetry(async () => {
+      const sftp = await this.sftp();
+      const client = this.client;
+      if (!client) throw new SshDisconnectedError("SSH connection lost before SFTP lstat");
+      return this.runSftpRequest<FileStat | null>(client, sftp, `SFTP lstat ${path}`, (done) => {
+        sftp.lstat(path, (err, attrs) => {
+          // Only "no such file" is an answer; a refusal is unknown, not absent.
+          if (err) done((err as { code?: number }).code === SFTP_NO_SUCH_FILE ? null : err, null);
+          else done(null, fileStatOf(attrs));
+        });
+      });
+    });
+  }
+
   async exists(path: string): Promise<boolean> {
     return this.withChannelRetry(async () => {
       const sftp = await this.sftp();
@@ -879,8 +905,8 @@ export class SshExecutor implements CommandExecutor {
     });
   }
 
-  async mkdir(path: string): Promise<void> {
-    await this.exec(`mkdir -p ${sq(path)}`);
+  async mkdir(path: string, opts?: { mode?: number }): Promise<void> {
+    await this.exec(mkdirCommand(path, opts?.mode));
   }
 
   async rm(path: string): Promise<void> {

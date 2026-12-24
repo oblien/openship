@@ -65,33 +65,36 @@ describe("getNavSections (the platform rail)", () => {
       "issues",
       "assistant",
     ]);
-    expect(keysOf(find(s, "infrastructure"))).toEqual(["servers", "emails", "jobs", "actions", "backups"]);
-    expect(keysOf(find(s, "settings"))).toEqual(["settings", "audit"]);
+    expect(keysOf(find(s, "infrastructure"))).toEqual(["providers", "servers", "emails", "jobs", "actions", "backups"]);
+    expect(keysOf(find(s, "settings"))).toEqual(["settings", "billing", "audit"]);
+    expect(find(s, "settings")?.items.find(item => item.key === "billing")?.href).toBe("/billing/providers");
   });
 
-  it("includes Billing before Cloud infrastructure and links the generic email client", () => {
+  it("links Emails once directly below Apps in Cloud and includes Billing before infrastructure", () => {
     const s = getNavSections(true, false);
-    expect(keysOf(find(s, "main"))).toContain("assistant");
+    expect(keysOf(find(s, "main"))).toEqual(["home", "projects", "apps", "emails", "issues", "assistant"]);
+    expect(s.flatMap(section => section.items).filter(item => item.href === "/emails")).toHaveLength(1);
     expect(sectionsOf(s)).toEqual(["main", "settings", "infrastructure", "help"]);
     expect(find(s, "infrastructure")?.items.find((item) => item.key === "actions")).toMatchObject({
       href: "/actions",
     });
     expect(s.at(-1)?.items.at(-1)).toMatchObject({ key: "support", href: "/support" });
-    expect(keysOf(find(s, "settings"))).toEqual(["settings", "billing", "affiliates", "audit"]);
-    expect(find(s, "settings")?.items.find((item) => item.key === "affiliates")).toMatchObject({ href: "/affiliates" });
-    expect(keysOf(find(s, "infrastructure"))).toEqual(["resources", "servers", "emails", "jobs", "actions", "backups"]);
-    expect(find(s, "infrastructure")?.items[0]).toMatchObject({ href: "/resources" });
+    expect(keysOf(find(s, "settings"))).toEqual(["settings", "billing", "referrals", "audit"]);
+    expect(find(s, "settings")?.items.find((item) => item.key === "referrals")).toMatchObject({ href: "/referrals" });
+    expect(keysOf(find(s, "infrastructure"))).toEqual(["providers", "servers", "jobs", "actions", "backups"]);
+    expect(find(s, "settings")?.items.find(item => item.key === "billing")).toMatchObject({ href: "/billing", alsoAt: ["/resources"] });
   });
 
   it("keeps Infrastructure before Settings on a cloud-linked self-hosted box", () => {
     const s = getNavSections(true, true);
     expect(sectionsOf(s)).toEqual(["main", "infrastructure", "settings", "help"]);
     const keys = s.flatMap((x) => keysOf(x));
+    expect(keysOf(find(s, "infrastructure"))).not.toContain("resources");
     expect(s.at(-1)?.items.at(-1)).toMatchObject({ key: "support", href: "/support" });
     for (const host of ["servers", "emails", "jobs", "actions", "backups"]) {
       expect(keys.indexOf(host), host).toBeLessThan(keys.indexOf("billing"));
     }
-    expect(keysOf(find(s, "settings"))).toEqual(["settings", "billing", "affiliates", "audit"]);
+    expect(keysOf(find(s, "settings"))).toEqual(["settings", "billing", "referrals", "audit"]);
   });
 
   it("keeps /emails in the platform rail", () => {
@@ -101,7 +104,7 @@ describe("getNavSections (the platform rail)", () => {
   });
 });
 
-describe("getMailNavSections (the Openship Mail rail)", () => {
+describe("getMailNavSections (the OpenShip Mail rail)", () => {
   it("ends with Support when connected to Cloud, including during mail setup", () => {
     for (const loaded of [false, true]) {
       const connected = mailAt({ supportAvailable: true, loaded });
@@ -420,4 +423,14 @@ describe("every rail label resolves in the English dictionary", () => {
     expect(nav["new-project"]).toEqual(expect.any(String));
     expect(nav.addMailbox).toEqual(expect.any(String));
   });
+});
+
+it("keeps Cloud space details under the single Plans & billing entry", () => {
+  const items = getNavSections(true, false).flatMap(section => section.items);
+  expect(items.filter(item => item.key === "billing")).toHaveLength(1);
+  expect(items.some(item => item.key === "resources")).toBe(false);
+  const billing = items.find(item => item.key === "billing")!;
+  for (const path of ["/billing", "/billing/plans", "/resources", "/resources/space-one"])
+    expect(isNavItemActive(billing, path, null)).toBe(true);
+  expect(isNavItemActive(billing, "/resources-legacy", null)).toBe(false);
 });

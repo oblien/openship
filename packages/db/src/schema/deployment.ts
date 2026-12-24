@@ -136,6 +136,7 @@ export const deployment = pgTable(
     meta: jsonb("meta"),
     /** JSON: encrypted environment variables snapshot for this deployment */
     envVars: jsonb("env_vars"),
+    externalSecretPins: jsonb("external_secret_pins").$type<import("@repo/core").ExternalSecretPin[]>(),
     /** Error message if failed */
     errorMessage: text("error_message"),
     /**
@@ -236,6 +237,7 @@ export const deployment = pgTable(
       .where(sql`status IN ('queued', 'building', 'deploying')`),
     // Org scoping for the build-minute sum (which joins build_session → deployment
     // and filters here) and for org-wide deployment listings. See migration 0107.
+    index("deployment_registry_digest").on(sql`split_part(${t.imageRef}, '@', 2)`).where(sql`strpos(${t.imageRef}, '@') > 0`),
     index("idx_deployment_org").on(t.organizationId),
     index("idx_deployment_role_handover_pending")
       .on(t.projectId)
@@ -244,6 +246,13 @@ export const deployment = pgTable(
       ),
   ],
 );
+
+/** One-time backlog of expired releases from before registry images were collected. */
+export const deploymentRegistryCleanup = pgTable("deployment_registry_cleanup", {
+  deploymentId: text("deployment_id").primaryKey().references(() => deployment.id, { onDelete: "cascade" }),
+  projectId: text("project_id").notNull().references(() => project.id, { onDelete: "cascade" }),
+  nextCheck: timestamp("next_check").notNull().defaultNow(),
+}, t => [index("deployment_registry_cleanup_due").on(t.projectId, t.nextCheck)]);
 
 // ─── Build sessions ──────────────────────────────────────────────────────────
 
@@ -270,6 +279,9 @@ export const buildSession = pgTable(
     /** Build duration in milliseconds */
     durationMs: integer("duration_ms"),
 
+    /** True only when kickoff holds the cross-process execution fence through
+     * completion. Legacy workers remain untracked during rolling upgrades. */
+    executionFenced: boolean("execution_fenced").notNull().default(false),
     startedAt: timestamp("started_at"),
     finishedAt: timestamp("finished_at"),
     createdAt: timestamp("created_at").notNull().defaultNow(),
@@ -278,6 +290,9 @@ export const buildSession = pgTable(
     // The build-minute allowance windows on started_at and joins to deployment by
     // organization; the plan gate runs that query on every deploy, so both sides of
     // the join need covering (see migration 0107).
+    index("idx_build_session_recoverable_execution")
+      .on(t.id)
+      .where(sql`${t.executionFenced} AND ${t.startedAt} IS NOT NULL AND ${t.finishedAt} IS NULL`),
     index("idx_build_session_started_at").on(t.startedAt),
     index("idx_build_session_live_project_deployment")
       .on(t.projectId, t.deploymentId)

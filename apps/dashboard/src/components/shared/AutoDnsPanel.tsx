@@ -17,6 +17,7 @@ import { Icon as UiIcon } from "@repo/ui/icons";
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { getCredentialProvider } from "@repo/core";
 
 import { useI18n, interpolate } from "@/components/i18n-provider";
 import { Button } from "@/components/ui/button";
@@ -44,7 +45,7 @@ export interface UseAutoDns {
  */
 export function useAutoDns(
   planFn: () => Promise<DnsPlanResult>,
-  applyFn: (() => Promise<DnsProvisionResult>) | undefined,
+  applyFn: ((plan: DnsPlanResult) => Promise<DnsProvisionResult>) | undefined,
   reloadKey?: string,
   refreshKey?: number,
 ): UseAutoDns {
@@ -110,17 +111,20 @@ export function useAutoDns(
     const activeScope = scope.current;
     setApplying(true);
     setApplyError(null);
-    applyFn()
+    applyFn(plan)
       .then((r) => {
         if (scope.current !== activeScope) return;
         setResult(r);
         // Re-plan so the rows show the post-apply truth (in-sync, or the
         // conflict that survived) without a manual refresh.
-        setNonce((n) => n + 1);
+        // Keep the provider's failure visible until the operator checks again.
+        if (!plan.planId || r.provisioned) setNonce((n) => n + 1);
       })
       .catch((err) => {
-        if (scope.current === activeScope)
+        if (scope.current === activeScope) {
           setApplyError(getApiErrorMessage(err, t.autoDns.applyFailed));
+          if (plan.planId) setNonce((n) => n + 1);
+        }
       })
       .finally(() => {
         if (scope.current !== activeScope) return;
@@ -160,9 +164,12 @@ function outcomeBadgeClass(outcome: "applied" | "skipped" | "failed"): string {
   }
 }
 
+/** The catalogue's brand label ("DigitalOcean"), so an id is never title-cased by guess. */
 function displayProvider(provider?: string): string {
   if (!provider) return "";
-  return provider.charAt(0).toUpperCase() + provider.slice(1);
+  return (
+    getCredentialProvider(provider)?.label ?? provider.charAt(0).toUpperCase() + provider.slice(1)
+  );
 }
 
 export interface AutoDnsViewProps {
@@ -174,7 +181,8 @@ export interface AutoDnsViewProps {
   applyError: string | null;
   onApply: () => void;
   onReload: () => void;
-  onConnect: () => void;
+  onConnect?: () => void;
+  selectedConnection?: boolean;
   /** New domains can connect a provider, but records are applied once saved. */
   canConfigure?: boolean;
 }
@@ -189,12 +197,13 @@ export function AutoDnsView({
   onApply,
   onReload,
   onConnect,
+  selectedConnection,
   canConfigure = true,
 }: AutoDnsViewProps) {
   const { t } = useI18n();
   const c = t.autoDns;
 
-  const shell = "rounded-xl bg-card p-4";
+  const shell = "min-w-0 rounded-2xl bg-card p-4";
 
   if (loading && !plan) {
     return (
@@ -218,6 +227,15 @@ export function AutoDnsView({
   }
 
   if (!plan) return null;
+
+  if (plan.status === "none" && selectedConnection) {
+    return (
+      <div className={`${shell} flex flex-wrap items-center justify-between gap-3`}>
+        <p role="status" className="text-sm text-muted-foreground">{c.zonePicker.noMatches} {c.noProviderDesc}</p>
+        <RetryButton onClick={onReload} label={c.checkAgain} />
+      </div>
+    );
+  }
 
   if (plan.status === "none") {
     return (
@@ -255,9 +273,9 @@ export function AutoDnsView({
           variant="secondary"
           className="mt-3"
           disabled={loading}
-          onClick={onConnect}
+          onClick={onConnect ?? onReload}
         >
-          {c.reconnect}
+          {onConnect ? c.reconnect : c.checkAgain}
         </Button>
       </div>
     );
@@ -281,10 +299,10 @@ export function AutoDnsView({
   const canApply = canConfigure && writable.length > 0 && !applying && !loading;
 
   return (
-    <div className={shell} aria-busy={loading || applying}>
+    <div className="@container/plan min-w-0" aria-busy={loading || applying}>
       <div className="flex items-center gap-2">
-        <UiIcon name="shield-check" className="size-4 text-success" />
-        <p className="text-sm font-medium text-foreground">
+        <UiIcon name="shield-check" className="size-4 shrink-0 text-success" />
+        <p className="min-w-0 break-words text-sm font-medium text-foreground">
           {interpolate(c.managedBy, {
             provider: displayProvider(plan.provider),
             zone: plan.zoneName || "",
@@ -292,18 +310,24 @@ export function AutoDnsView({
         </p>
       </div>
 
+      {!selectedConnection && plan.credentialName && (
+        <p className="mt-1 text-xs text-muted-foreground">
+          {t.autoDns.connection.connection} · {plan.credentialName}
+        </p>
+      )}
+
       {!canConfigure && <p className="mt-2 text-xs text-muted-foreground">{c.preDeployHint}</p>}
 
       {/* Before apply: the plan. After apply: the outcome log. */}
       {result ? (
-        <ul className="mt-3 space-y-1.5">
+        <ul className="mt-3 grid min-w-0 grid-cols-1 gap-3 @min-[42rem]/plan:grid-cols-2 [&>li:only-child]:col-span-full">
           {result.records.map((r, i) => (
             <li
               key={`${r.type}-${r.name}-${i}`}
-              className="flex items-center justify-between gap-3 rounded-lg bg-muted/40 px-3 py-2"
+              className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-2xl bg-card p-4"
             >
               <div className="min-w-0">
-                <p className="truncate font-mono text-xs text-foreground">{r.name}</p>
+                <p dir="ltr" className="min-w-0 break-all font-mono text-[13px] leading-relaxed text-foreground">{r.name}</p>
                 {r.error && <p className="mt-0.5 text-xs text-danger break-words">{r.error}</p>}
               </div>
               <span className="flex items-center gap-2 shrink-0">
@@ -322,22 +346,25 @@ export function AutoDnsView({
           ))}
         </ul>
       ) : (
-        <ul className="mt-3 space-y-1.5">
+        <ul className="mt-3 grid min-w-0 grid-cols-1 gap-3 @min-[42rem]/plan:grid-cols-2 [&>li:only-child]:col-span-full">
           {records.map((r, i) => (
-            <li key={`${r.type}-${r.name}-${i}`} className="rounded-lg bg-muted/40 px-3 py-2">
-              <div className="flex items-center justify-between gap-3">
-                <p className="truncate font-mono text-xs text-foreground">{r.name}</p>
-                <span className="flex items-center gap-2 shrink-0">
-                  <span className="font-mono text-xs uppercase text-muted-foreground">
-                    {r.type}
-                  </span>
+            <li key={`${r.type}-${r.name}-${i}`} className="min-w-0 rounded-2xl bg-card p-4">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <span className="flex items-center gap-2">
+                  <span className="rounded-md bg-muted px-2 py-1 font-mono text-xs font-medium uppercase">{r.type}</span>
+                  {r.priority !== undefined && (
+                    <span className="text-xs text-muted-foreground">
+                      {interpolate(t.widgets.shared.dnsRecords.priority, { n: String(r.priority) })}
+                    </span>
+                  )}
+                </span>
                   <span
                     className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ${actionBadgeClass(r.action)}`}
                   >
                     {actionLabel(r.action, c)}
                   </span>
-                </span>
               </div>
+              <p dir="ltr" className="break-all font-mono text-[13px] leading-relaxed">{r.name}</p>
               {WRITABLE.includes(r.action) && (
                 <dl className="mt-2 space-y-1 text-xs">
                   {r.current !== undefined && (
@@ -381,7 +408,7 @@ export function AutoDnsView({
             <UiIcon name="check-circle" className="size-3.5" />
             {c.allInPlace}
           </span>
-        ) : canConfigure && writable.length > 0 ? (
+        ) : canConfigure && writable.length > 0 && !(result && plan.planId) ? (
           <Button type="button" onClick={onApply} disabled={!canApply}>
             {applying ? (
               <UiIcon name="spinner" className="size-3.5 animate-spin" />
@@ -461,12 +488,13 @@ function RetryButton({ onClick, label }: { onClick: () => void; label: string })
 
 export interface AutoDnsPanelProps {
   plan: () => Promise<DnsPlanResult>;
-  apply?: () => Promise<DnsProvisionResult>;
+  apply?: (plan: DnsPlanResult) => Promise<DnsProvisionResult>;
   /** Re-plan when this changes (e.g. the selected mail domain). */
   reloadKey?: string;
   /** Refresh the plan without resetting an in-flight write for this domain. */
   refreshKey?: number;
   hostname?: string;
+  connection?: { reconnect?: () => void };
   onConnected?: () => void;
   onApplyingChange?: (hostname: string, applying: boolean) => void;
 }
@@ -477,6 +505,7 @@ export function AutoDnsPanel({
   reloadKey,
   refreshKey,
   hostname,
+  connection,
   onConnected,
   onApplyingChange,
 }: AutoDnsPanelProps) {
@@ -499,6 +528,8 @@ export function AutoDnsPanel({
         <DnsProviderConnectModal
           hostname={hostname}
           reconnect={s.plan?.status === "unauthorized"}
+          rejectedCredentialId={s.plan?.status === "unauthorized" ? s.plan.credentialId : undefined}
+          rejectedProvider={s.plan?.status === "unauthorized" ? s.plan.provider : undefined}
           onClose={() => hideModal(id)}
           onConnected={() => {
             hideModal(id);
@@ -519,7 +550,8 @@ export function AutoDnsPanel({
       applyError={s.applyError}
       onApply={s.apply}
       onReload={s.reload}
-      onConnect={connect}
+      selectedConnection={!!connection}
+      onConnect={connection ? connection.reconnect : connect}
       canConfigure={!!apply}
     />
   );

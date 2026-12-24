@@ -96,8 +96,10 @@ export class FreeSubdomainLimitError extends PlanUpgradeRequiredError {
   }
 }
 
+type PlanSnapshot = { tier: PlanTierId; limits: PlanLimits; resourceLimits: OblienLimits };
+
 /** The org's current tier. Unknown/missing → the catalog's most restrictive. */
-async function planFor(organizationId: string, workspaceId?: CloudWorkspaceScope): Promise<{ tier: PlanTierId; limits: PlanLimits; resourceLimits: OblienLimits }> {
+async function planFor(organizationId: string, workspaceId?: CloudWorkspaceScope): Promise<PlanSnapshot> {
   const org = await repos.organization.findById(organizationId);
   const owner = env.CLOUD_MODE ? await cloudBillingOwner(organizationId, workspaceId) : null;
   if (owner?.namespace) {
@@ -115,7 +117,8 @@ export async function currentPlanTier(organizationId: string, workspaceId?: Clou
   return (await planFor(organizationId, workspaceId)).tier;
 }
 
-/** Existing paid snapshots without a build cap retain their saved terms. */
+/** Concurrent project build jobs per workspace, not individual Compose images.
+ * Existing paid snapshots without a build cap retain their saved terms. */
 export async function planBuildConcurrency(organizationId: string, workspaceId: string): Promise<number | null> {
   if (!env.CLOUD_MODE) return null;
   return (await planFor(organizationId, workspaceId)).limits.concurrentBuilds ?? null;
@@ -172,8 +175,14 @@ export async function assertPlanAllowsDeployShape(
 ): Promise<void> {
   if (!env.CLOUD_MODE || await isCustomerServer(organizationId, shape.serverId)) return;
 
-  const { tier, limits } = await planFor(organizationId, workspaceId);
+  return assertDeployShapeForPlan(await planFor(organizationId, workspaceId), shape);
+}
 
+/** Also used when a locked Cloud operation already loaded the verified plan. */
+export async function assertDeployShapeForPlan(
+  { tier, limits }: { tier: PlanTierId; limits: PlanLimits },
+  shape: DeployShape,
+) {
   if (!limits.services) {
     const runsServices =
       (shape.targetServiceIds?.length ?? 0) > 0 || (await shape.usesServicePipeline?.()) === true;
@@ -400,18 +409,35 @@ export async function assertCloudRuntimeLimits(organizationId: string,
 
 /* ─── Projects ───────────────────────────────────────────────────────────── */
 
-/**
- * The tier's project ceiling, or null when the plan doesn't cap them.
- *
- * Openship owns this outright — Oblien has no project concept. Returned rather
- * than asserted because the existing `assertProjectQuota` already counts project
- * groups and raises its own error; it just had no idea a plan existed (every
- * cloud org, free or enterprise, got the same `CLOUD_MAX_PROJECTS_PER_USER` of 2,
- * so a $99 customer was capped at two projects).
- */
-export async function planProjectLimit(organizationId: string, workspaceId?: CloudWorkspaceScope): Promise<number | null> {
-  if (!env.CLOUD_MODE) return null;
-  return (await planFor(organizationId, workspaceId)).limits.maxProjects;
+export type ProjectPlacement = "compute" | "static-upload";
+
+/** Evaluate hosting and project capacity against the same plan snapshot.
+ * Call under the organization project-creation lock before reserving a group. */
+export async function assertCloudProjectQuota(
+  organizationId: string,
+  workspaceId: CloudWorkspaceScope,
+  placement: ProjectPlacement,
+  snapshot?: PlanSnapshot,
+): Promise<void> {
+  if (!env.CLOUD_MODE) return;
+  const { tier, limits, resourceLimits } = snapshot ?? await planFor(organizationId, workspaceId);
+  // A prebuilt upload uses Pages directly. Only a compute placement needs
+  // the plan to allow a tenant VM, even when a project slot is available.
+  if (placement === "compute" && resourceLimits.max_workspaces === 0) {
+    throw new PlanUpgradeRequiredError(
+      "Choose a Cloud compute plan for projects that need a build or a server.",
+      "project-limit", tier, workspaceId,
+    );
+  }
+  const cap = limits.maxProjects;
+  if (cap === null) return;
+  const used = await repos.project.countGroupsForOrganization(organizationId, workspaceId);
+  if (used >= cap) {
+    throw new PlanUpgradeRequiredError(
+      `Your plan includes ${cap} ${cap === 1 ? "project" : "projects"} and you're using ${used}. Upgrade to add more.`,
+      "project-limit", tier, workspaceId,
+    );
+  }
 }
 
 /* ─── Application service allowance ─────────────────────────────────────── */
@@ -671,6 +697,7 @@ export async function assertFreeSubdomainQuota(
   organizationId: string,
   candidateHostnames: readonly (string | null | undefined)[],
   workspaceId?: CloudWorkspaceScope,
+  snapshot?: Pick<PlanSnapshot, "tier" | "limits">,
 ): Promise<void> {
   if (!env.CLOUD_MODE) return;
 
@@ -679,7 +706,7 @@ export async function assertFreeSubdomainQuota(
     .map((h) => h.trim().toLowerCase());
   if (candidates.length === 0) return;
 
-  const { tier, limits } = await planFor(organizationId, workspaceId);
+  const { tier, limits } = snapshot ?? await planFor(organizationId, workspaceId);
   const limit = limits.freeSubdomains;
   if (limit === null) return;
 

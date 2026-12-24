@@ -15,7 +15,7 @@ import {
   deleteFolderSession,
   getFolderSession,
 } from "@repo/platform/engine/modules/projects/folder/session-store";
-import type { FolderSessionResult } from "@repo/contracts";
+import type { FolderSessionResult, StagedSource } from "@repo/contracts";
 import { repos } from "@repo/db";
 import { env } from "@repo/platform/engine/config/env";
 
@@ -44,6 +44,7 @@ beforeAll(async () => {
   const payload = randomBytes(12 * 1024 * 1024);
   digest = sha256(payload);
   await writeFile(join(source, "payload.bin"), payload);
+  await writeFile(join(source, "index.html"), "<h1>Folder preview</h1>");
   const packed = await archiveSourceDirectory(source, { temporaryRoot: join(root, "archives") });
   try {
     archive = await readFile(packed.path);
@@ -80,11 +81,11 @@ afterAll(async () => {
   if (root) await rm(root, { recursive: true, force: true });
 });
 
-async function open() {
+async function open(name?: string) {
   const response = await fetch(`${origin}/api/projects/folder/session`, {
     method: "POST",
     headers: { ...owner.auth, "Content-Type": "application/json" },
-    body: JSON.stringify(env.CLOUD_MODE ? { serverId: managedServerId } : {}),
+    body: JSON.stringify({ ...(env.CLOUD_MODE ? { serverId: managedServerId } : {}), ...(name ? { name } : {}) }),
   });
   expect(response.status).toBe(200);
   const target = (await response.json()) as FolderSessionResult;
@@ -95,7 +96,7 @@ async function open() {
   return target;
 }
 
-function upload(target: FolderSessionResult, bytes = archive, chunked = false) {
+function upload(target: FolderSessionResult, bytes = archive, chunked = false, account = owner) {
   const body = chunked
     ? Readable.toWeb(
         Readable.from(
@@ -108,15 +109,136 @@ function upload(target: FolderSessionResult, bytes = archive, chunked = false) {
     : new Blob([new Uint8Array(bytes)]);
   return fetch(target.upload.absoluteUrl, {
     method: "POST",
-    headers: { ...owner.auth, ...target.upload.headers },
+    headers: { ...account.auth, ...target.upload.headers },
     body,
     duplex: "half",
     signal: AbortSignal.timeout(15_000),
   } as RequestInit);
 }
 
+it("opens a local upload session with omitted options and rejects malformed options", async () => {
+  env.CLOUD_MODE = false;
+  for (const body of [undefined, "", "{invalid"]) {
+    const response = await fetch(`${origin}/api/projects/folder/session`, {
+      method: "POST", headers: { ...owner.auth, "Content-Type": "application/json" },
+      ...(body === undefined ? {} : { body }),
+    });
+    const result = await response.json() as FolderSessionResult;
+    if (result.sessionId) sessions.push(result.sessionId);
+    expect(response.status).toBe(body ? 400 : 200);
+    if (!body) expect(result.sessionId).toBeTruthy();
+  }
+});
+
+it("lets a new Cloud account upload and detect a folder before choosing a plan", async () => {
+  env.CLOUD_MODE = true;
+  const account = await seedOwner();
+  const headers = { ...account.auth, "Content-Type": "application/json" };
+  const opened = await fetch(`${origin}/api/projects/folder/session`, {
+    method: "POST", headers, body: JSON.stringify({ name: "preview" }),
+  });
+  expect(opened.status, await opened.clone().text()).toBe(200);
+  const target = await opened.json() as FolderSessionResult;
+  sessions.push(target.sessionId);
+  const uploaded = await upload(target, archive, false, account);
+  expect(uploaded.status, await uploaded.clone().text()).toBe(200);
+  const scan = await fetch(`${origin}/api/projects/folder/scan/${target.sessionId}`, {
+    method: "POST", headers, body: JSON.stringify({ includeEnv: true }),
+  });
+  expect(scan.status, await scan.clone().text()).toBe(200);
+  expect(await scan.json()).toMatchObject({
+    name: "preview", stack: "static", serverId: target.serverId, workspaceId: target.workspaceId,
+  });
+  const spaces = await repos.cloudWorkspace.listByOrganization(account.orgId);
+  expect(spaces).toMatchObject([{ id: target.workspaceId, planTierId: "free", operation: null }]);
+});
+
 describe.each([false, true])("authenticated folder upload over HTTP (Cloud: %s)", (cloudMode) => {
   beforeEach(() => { env.CLOUD_MODE = cloudMode; });
+  it.each([undefined, "my-folder-app"])("uses a client name or stable fallback instead of the staging path: %s", async (name) => {
+    const target = await open(name);
+    const uploaded = await upload(target);
+    expect(uploaded.status).toBe(200);
+    const response = await fetch(`${origin}/api/projects/folder/scan/${target.sessionId}`, {
+      method: "POST", headers: { ...owner.auth, "Content-Type": "application/json" }, body: "",
+    });
+    expect(response.status, await response.clone().text()).toBe(200);
+    expect(await response.json()).toMatchObject({ name: name ?? "app" });
+  });
+
+  it("scans staged source files without applying the free publisher's file policy", async () => {
+    const response = await fetch(`${origin}/api/projects/folder/files`, {
+      method: "POST",
+      headers: { ...owner.auth, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        ...(cloudMode ? { serverId: managedServerId } : {}),
+        name: "generated-site",
+        files: {
+          "index.html": "<h1>مرحبا</h1>", "assets/style.css": "body { margin: 0 }",
+          "assets/labels.json": "{}", "notes.txt": "for the build",
+        },
+      }),
+    });
+    expect(response.status, await response.clone().text()).toBe(200);
+    const target = await response.json() as StagedSource;
+    sessions.push(target.sessionId);
+    const session = getFolderSession(target.sessionId)!;
+    expect(session.uploaded).toBe(true);
+    expect(session.serverId).toBe(cloudMode ? managedServerId : undefined);
+    expect(await readFile(join(session.stagingDir!, "index.html"), "utf8")).toBe("<h1>مرحبا</h1>");
+    expect(await readFile(join(session.stagingDir!, "assets/style.css"), "utf8")).toBe("body { margin: 0 }");
+    expect(await readFile(join(session.stagingDir!, "assets/labels.json"), "utf8")).toBe("{}");
+    expect(await readFile(join(session.stagingDir!, "notes.txt"), "utf8")).toBe("for the build");
+    const scan = await fetch(`${origin}/api/projects/folder/scan/${target.sessionId}`, {
+      method: "POST", headers: { ...owner.auth, "Content-Type": "application/json" }, body: "{}",
+    });
+    expect(scan.status, await scan.clone().text()).toBe(200);
+    expect(await scan.json()).toMatchObject({ name: "generated-site", stack: "static" });
+    expect(await readdir(scratch)).toEqual([basename(session.stagingDir!)]);
+  });
+
+  it.each([
+    { files: {} },
+    { files: { "../escape": "secret" } },
+    { files: { "/absolute": "secret" } },
+    { files: { "a\\b": "secret" } },
+    { files: { "index.html": 42 } },
+    { files: { "index.html": "site" }, localPath: "/etc" },
+  ])("rejects malformed or unsafe JSON source without leaving staging files: %j", async (input) => {
+    const response = await fetch(`${origin}/api/projects/folder/files`, {
+      method: "POST", headers: { ...owner.auth, "Content-Type": "application/json" },
+      body: JSON.stringify({ ...(cloudMode ? { serverId: managedServerId } : {}), ...input }),
+    });
+    expect(response.status, await response.clone().text()).toBe(400);
+    expect(await readdir(scratch)).toEqual([]);
+  });
+
+  it("rejects JSON source above its body limit before creating a session", async () => {
+    const response = await fetch(`${origin}/api/projects/folder/files`, {
+      method: "POST", headers: { ...owner.auth, "Content-Type": "application/json" },
+      body: JSON.stringify({ files: { "index.html": "x".repeat(4_000_000) } }),
+    });
+    expect(response.status).toBe(413);
+    expect(await response.json()).toMatchObject({ code: "PAYLOAD_TOO_LARGE" });
+    expect(await readdir(scratch)).toEqual([]);
+  });
+
+  it("returns the safe Compose refusal through the actual folder scan route", async () => {
+    const source = await mkdtemp(join(root, "host-network-"));
+    await writeFile(join(source, "compose.yaml"), "services:\n  web:\n    image: nginx:alpine\n    network_mode: host\n");
+    const packed = await archiveSourceDirectory(source, { temporaryRoot: join(root, "archives") });
+    try {
+      const target = await open();
+      expect((await upload(target, await readFile(packed.path))).status).toBe(200);
+      const response = await fetch(`${origin}/api/projects/folder/scan/${target.sessionId}`, {
+        method: "POST", headers: { ...owner.auth, "Content-Type": "application/json" }, body: "{}",
+      });
+      expect(response.status).toBe(400);
+      expect(await response.json()).toMatchObject({
+        code: "COMPOSE_CONFIGURATION_INVALID", error: expect.stringContaining("network_mode"),
+      });
+    } finally { await packed.dispose(); }
+  });
   it.each([false, true])("preserves every byte above 10 MiB (chunked: %s)", async (chunked) => {
     const target = await open();
     const response = await upload(target, archive, chunked);
@@ -133,7 +255,8 @@ describe.each([false, true])("authenticated folder upload over HTTP (Cloud: %s)"
   it("rejects a truncated gzip, cleans temporary files, and allows a complete retry", async () => {
     const target = await open();
     const response = await upload(target, archive.subarray(0, 10 * 1024 * 1024));
-    expect(response.status, await response.text()).toBe(400);
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ error: expect.stringMatching(/incomplete|truncated/i) });
     const session = getFolderSession(target.sessionId)!;
     expect(session.uploaded).toBe(false);
     expect(session.uploading).toBe(false);

@@ -222,6 +222,7 @@ export function createRemoteServerOperations(http: HttpClient): ServerOperations
       },
     }),
     ...createRemoteResourceOperations(http, ServerResourceSchemas, {
+      getFirewall: { method: "GET", path: id => path(id) + "/firewall", envelope: "data" },
       security: { method: "GET", path: id => path(id) + "/security", envelope: "data" },
       checkSecurity: { method: "POST", path: id => path(id) + "/security/check", envelope: "data" },
       planSecurityPatch: { method: "POST", path: id => path(id) + "/security/plan", envelope: "data" },
@@ -322,6 +323,8 @@ export function createRemoteServerOperations(http: HttpClient): ServerOperations
         path: (id, input) =>
           path(id) + `/modules/${encodeURIComponent((input as { module: string }).module)}/apply`,
       },
+      getEdgePages: { method: "GET", path: (id) => path(id) + "/edge-pages" },
+      updateEdgePages: { method: "PUT", path: (id) => path(id) + "/edge-pages" },
       getRateLimit: { method: "GET", path: (id) => path(id) + "/rate-limit" },
       updateRateLimit: { method: "PATCH", path: (id) => path(id) + "/rate-limit" },
       check: {

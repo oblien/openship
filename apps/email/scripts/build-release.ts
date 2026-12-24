@@ -108,7 +108,7 @@ const CLIENT_BUILD_EXCLUDE = new Set(['wrangler.json']);
  *
  *   localhost:<port> / 127.0.0.1:<port> / 0.0.0.0:<port>
  *     An origin baked in from a dev env. Port-qualified DELIBERATELY:
- *     react-router (URL parse base), posthog, linkify and punycode each
+ *     react-router (URL parse base), linkify and punycode each
  *     ship a bare portless "localhost" of their own and none is a bug, so
  *     matching plain `localhost` would only teach us to ignore this check.
  *
@@ -345,6 +345,17 @@ async function main() {
     await mkdir(target, { recursive: true });
     await cp(join(SERVER_DIR, 'src'), join(target, 'src'), { recursive: true });
     await cp(join(SERVER_DIR, 'tsconfig.json'), join(target, 'tsconfig.json'));
+    // Keep workspace dependencies out of the runtime install and include only
+    // the provider adapters and pinned HTTP client used by Webmail.
+    const modulePath = 'src/lib/notification-channels.ts';
+    const bundle = await Bun.build({
+      entrypoints: [join(SERVER_DIR, modulePath)],
+      target: 'bun',
+    });
+    if (!bundle.success || bundle.outputs.length !== 1) {
+      throw new AggregateError(bundle.logs, 'Could not bundle notification channels');
+    }
+    await Bun.write(join(target, modulePath), bundle.outputs[0]!);
   });
 
   // 5. Synthesize the server's release package.json (no workspace refs,

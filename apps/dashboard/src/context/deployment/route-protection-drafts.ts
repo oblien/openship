@@ -1,3 +1,4 @@
+import { projectDomainCapabilities } from "@repo/core";
 import type { DeploymentConfig, PublicEndpoint } from "./types";
 import { projectsApi } from "@/lib/api";
 
@@ -27,13 +28,17 @@ export async function persistRouteProtectionDrafts(projectId: string, config: De
         "The protected hostname changed. Open its lock settings and save the password again.",
       );
     const prior = changes.get(draft.hostname);
-    if (prior && prior.password !== draft.password)
+    const options = (value: typeof draft) => JSON.stringify([
+      value.options?.mode ?? "page", value.options?.username ?? "visitor",
+      value.options?.sessionSeconds ?? 86400, value.options?.loginHtml ?? "",
+    ]);
+    if (prior && (prior.password !== draft.password || options(prior) !== options(draft)))
       throw new Error(
-        "This hostname has different staged passwords. Keep one password for the hostname.",
+        "This hostname has different staged password settings. Keep one configuration for the hostname.",
       );
     changes.set(draft.hostname, draft);
   }
-  if (changes.size && (config.deployTarget === "cloud" || config.deployTarget === "cluster"))
+  if (changes.size && !projectDomainCapabilities(config).selfHostedEdge)
     throw new Error("Password protection requires a self-hosted HTTPS edge.");
   for (const change of changes.values()) await projectsApi.changeRouteProtection(projectId, change);
   return new Set(changes.values());

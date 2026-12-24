@@ -1,0 +1,70 @@
+---
+title: Test a PostgreSQL backup by restoring it to a fresh database
+description: Rehearse a PostgreSQL restore with a disposable dataset, verify rows, constraints and writes, then record what recovery actually takes.
+---
+
+The most useful test of a backup is to restore it somewhere isolated and use the result. A readable archive can still be missing a required role, extension or table. Check at least one real application workflow before counting the backup as recoverable.
+
+This exercise uses a PostgreSQL **custom-format logical dump**. OpenShip volume archives and Railway directory copies have a different format. Use the [OpenShip restore workflow](/docs/guides/backups-restore) for those, then run the same application checks on an isolated copy.
+
+## Make a disposable source
+
+Use a fresh local PostgreSQL instance with the matching command-line tools. Run each block in the same Bash session. The commands require an account that can create databases. Verify the server address before proceeding. Use only the sample data here.
+
+```bash
+set -eu
+umask 077
+psql -X -d postgres -c '\conninfo'
+```
+
+Stop if the connection points at a shared or production instance. The next block creates two new databases and a private directory for the archive. If a name already exists, stop and choose another. Do not restore over it.
+
+```bash
+workdir="$(mktemp -d)"
+createdb drill_source
+createdb drill_restore
+psql -X -v ON_ERROR_STOP=1 -d drill_source <<'SQL'
+CREATE TABLE orders (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  total_cents integer NOT NULL CHECK (total_cents > 0)
+);
+INSERT INTO orders(total_cents) VALUES (1500), (2700);
+SQL
+pg_dump --format=custom --file="$workdir/orders.dump" drill_source
+pg_restore --list "$workdir/orders.dump" > "$workdir/contents.txt"
+```
+
+## Restore and check the data
+
+Only restore a trusted archive. A [PostgreSQL dump](https://www.postgresql.org/docs/current/app-pgdump.html) can contain executable SQL. This exercise uses the current account and deliberately omits original ownership and grants. A production recovery needs its own role and permission checks.
+
+```bash
+time pg_restore --single-transaction --no-owner --no-privileges \
+  --dbname=drill_restore "$workdir/orders.dump"
+psql -X -v ON_ERROR_STOP=1 -d drill_restore <<'SQL'
+SELECT count(*) AS orders, sum(total_cents) AS cents FROM orders;
+BEGIN;
+INSERT INTO orders(total_cents) VALUES (300) RETURNING id;
+ROLLBACK;
+SELECT count(*) AS orders_after_test FROM orders;
+SQL
+```
+
+Expect **2 orders**, **4,200 cents**, a new ID of **3** on the first run and **2 orders** after rollback. Sequences can advance even when a transaction rolls back. Verify the constraint separately. This last command should fail with a check constraint violation.
+
+```bash
+if psql -X -v ON_ERROR_STOP=1 -d drill_restore -c 'INSERT INTO orders(total_cents) VALUES (-1)'; then
+  echo 'Unexpected success. Check the restored constraint.'
+fi
+```
+
+Read the error. A connection failure would also make the command fail. The [single-transaction restore](https://www.postgresql.org/docs/current/app-pgrestore.html) is convenient for a small drill. Large databases may need a different restore strategy.
+
+## Turn the drill into a recovery plan
+
+- **Recovery point.** Record when the backup was captured and the last known transaction it contains. Compare that with the maximum loss your team can accept.
+- **Recovery time.** Start the clock when someone begins retrieving the backup. Include provisioning, download, restore, permissions, app startup, validation and traffic changes. The command timing covers only one part.
+- **Application check.** In an isolated environment, sign in with the application's restricted role, read a known record and test a write. Disable outbound emails, payments and background jobs first. Verify files referenced by the database separately.
+- **Cleanup.** Dispose of the isolated instance and its private archive once checks finish. Apply your retention and access rules when running a drill with real data.
+
+Keep the latest successful drill time beside your [production checklist](/docs/guides/production-readiness). If recovery misses the target, address the slowest step before scheduling a [database cutover](/docs/cloud/dns-cutover).

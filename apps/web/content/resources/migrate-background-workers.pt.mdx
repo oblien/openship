@@ -1,0 +1,26 @@
+---
+title: "Como migrar uma fila sem enviar recibos em duplicidade"
+description: "Teste a troca com três pedidos em estados diferentes."
+date: "2026-12-16"
+category: "Migrations"
+imageAlt: "Aplicativo e PostgreSQL no mesmo projeto"
+author: "OpenShip Team"
+---
+
+Uma fila vazia pode esconder um envio em andamento. Anote o número do pedido e o identificador de entrega.
+
+## Faça o teste
+
+Deixe uma tarefa pendente, outra em execução e agende uma nova tentativa. Confira também webhooks e tarefas agendadas.
+
+```text
+order-41   ready       → worker B   → receipt-41
+order-42   worker A    → finish     → receipt-42
+order-43   retry 14:05 → worker B   → receipt-43
+```
+
+## O que verificar
+
+Com uma fila persistente compartilhada, interrompa a retirada de novos itens na origem. Aguarde os envios ativos e inicie um único processo no destino. Confira os três recibos no histórico de entregas.
+
+[Guia da OpenShip](/docs/guides/server-to-server-migration)

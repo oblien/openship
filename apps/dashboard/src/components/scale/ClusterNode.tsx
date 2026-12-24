@@ -1,6 +1,7 @@
 "use client";
 
 import { Icon as UiIcon } from "@repo/ui/icons";
+import { useI18n, interpolate } from "@/components/i18n-provider";
 
 import { memo } from "react";
 import { Handle, Position, type Node, type NodeProps } from "@xyflow/react";
@@ -23,6 +24,7 @@ export const ClusterNode = memo(function ClusterNode({
   selected,
   isConnectable,
 }: NodeProps<ClusterFlowNode>) {
+  const { t } = useI18n();
   const primary = member.role === "primary";
   return (
     <div
@@ -42,7 +44,7 @@ export const ClusterNode = memo(function ClusterNode({
             {member.name}
           </p>
           <p className="mt-0.5 text-xs text-muted-foreground">
-            {primary ? "Primary · Read / write" : "Replica · Read only"}
+            {primary ? t.scale.primaryReadWrite : t.scale.replicaReadOnly}
           </p>
         </div>
       </div>
@@ -50,22 +52,36 @@ export const ClusterNode = memo(function ClusterNode({
         <UiIcon name="git-branch" className="size-3 shrink-0" />
         {slots ? (
           <span className="tabular-nums">
-            Slots {slots.start}–{slots.end}
+            {interpolate(t.scale.slotsRange, {
+              start: String(slots.start),
+              end: String(slots.end),
+            })}
           </span>
         ) : (
           <span>
             {primary
-              ? "Replication source"
+              ? t.scale.replicationSource
               : connected
-                ? "Streaming replication"
-                : "No replication source"}
+                ? t.scale.streamingReplication
+                : t.scale.noReplicationSource}
           </span>
         )}
       </div>
       <div className="mt-3 flex items-center gap-1.5 border-t border-border/50 pt-3 text-xs text-muted-foreground/70">
         <UiIcon name="map-pin" className="size-3" />
-        <span>{REGIONS.find((region) => region.id === member.region)?.short}</span>
-        {!primary && !connected && <span className="ms-auto text-warning">Unconnected</span>}
+        <span>
+          {
+            {
+              "us-east-1": t.scale.usEast,
+              "us-west-2": t.scale.usWest,
+              "eu-west-1": t.scale.euWest,
+              "ap-southeast-1": t.scale.asiaPacific,
+            }[member.region as "us-east-1" | "us-west-2" | "eu-west-1" | "ap-southeast-1"]
+          }
+        </span>
+        {!primary && !connected && (
+          <span className="ms-auto text-warning">{t.scale.unconnected}</span>
+        )}
       </div>
       {(primary || kind === "postgres") && (
         <Handle type="source" position={Position.Right} id="out" isConnectable={isConnectable} />

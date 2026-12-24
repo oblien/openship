@@ -11,7 +11,8 @@ The shared singleton starts disabled. The SaaS API enables it from `CLOUD_MODE` 
 instance configuration bootstrap, then installs its database destination. The SaaS dashboard enables
 browser collection only when the API serving it positively reports Cloud mode. Unknown mode fails
 closed. Signing into Cloud, changing organizations, or connecting Desktop to a remote instance does
-not enable collection on a local installation. There is no diagnostics vendor SDK or extra Redis queue.
+not enable collection on a local installation. The base reporter needs no exporter SDK or extra Redis queue;
+the optional Cloud observer uses the BytesMap server SDK.
 
 Disabled `reportError()` and `reportCaughtError()` calls do not inspect the error, enqueue events or
 invoke a configured destination. Explicit `diagnostics.warn()` / `diagnostics.error()` calls and fatal
@@ -24,6 +25,14 @@ logs. OpenResty, Docker, SSH, database engines and the separately deployed webma
 their own internal logs; errors that reach an Openship control-plane adapter are observed here.
 
 ## Cloud database destination
+
+OpenShip Cloud can export selected backend error metadata, correlated traces
+and operational facts to BytesMap. Full snapshots and browser reports stay in
+OpenShip. See
+[BytesMap Cloud observability](bytesmap-cloud-observability.md) for the explicit
+Cloud gate, dataset/dashboard setup, sampling and bounded delivery. This observer
+runs once per eligible observation independently of database sink retries
+and local fallback.
 
 [`apps/api/src/lib/cloud-error-destination.ts`](../apps/api/src/lib/cloud-error-destination.ts) owns
 both table creation and the single batched insert. SaaS startup creates `cloud_error_event` in the
@@ -236,7 +245,8 @@ try {
 
 An exporter must honor its abort signal and avoid synchronous blocking work. Exporter credentials belong
 in operator configuration, never event context. Install an exporter in each owning process; workers and
-browsers do not share memory. No new environment variable currently enables a remote exporter.
+browsers do not share memory. The Cloud API gates the optional
+BytesMap integration on its own runtime target and explicit configuration.
 
 Use `withErrorContext()` at new request/operation boundaries, `observeBackground()` for fresh jobs,
 `reportCaughtError()` for recovered exceptions, and `observedAllSettled()` when intentionally collecting

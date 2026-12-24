@@ -22,6 +22,12 @@ import { describe, expect, it, vi } from "vitest";
 import { RedisRdbProducer } from "./redis";
 import type { ArtifactRef, BackupExecutor, ServiceHandle } from "../types";
 
+const unsupportedLocations: Record<string, string>[] = [
+  { RDB_DIR: "/other" },
+  { RDB_FILE: "live.rdb" },
+  { CONFIG_DENIED: "yes" },
+];
+
 const service = {
   id: "svc_1",
   projectId: "prj_1",
@@ -76,6 +82,9 @@ async function runScript(
       // the timestamp is the regression this stub exists to catch.
       '[ -n "$WARN" ] && echo "Warning: Using a password with \'-a\' may not be safe." >&2',
       'case "$*" in',
+      '  *"CONFIG GET dir"*) [ -z "$CONFIG_DENIED" ] || { echo NOPERM; exit 1; }; printf "dir\\n%s\\n" "${RDB_DIR:-/data}" ;;',
+      '  *"CONFIG GET dbfilename"*) printf "dbfilename\\n%s\\n" "${RDB_FILE:-dump.rdb}" ;;',
+      '  *"CONFIG GET save"*) printf "save\\n900 1\\n" ;;',
       "  *LASTSAVE*)",
       '    [ -n "$AUTH_FAIL" ] && { echo "NOAUTH Authentication required."; exit 1; }',
       '    if [ -f "$STATE/bgsave" ]; then echo "$AFTER"; else echo "$BEFORE"; fi ;;',
@@ -190,7 +199,7 @@ describe("RDB restore verifies persistence before writing", () => {
   function restoreWith(...responses: ReturnType<typeof probe>[]) {
     const open = vi.fn(async () => Readable.from(["snapshot"]));
     const artifact = { metadata: { compression: "none" }, open } as unknown as ArtifactRef;
-    const execStream = vi.fn(async () => responses.shift()!);
+    const execStream = vi.fn(async (_service: unknown, _cmd: string[]) => responses.shift()!);
     const pipeIntoCommand = vi.fn(async (_s, _cmd, body) => {
       const chunks: Buffer[] = [];
       for await (const chunk of body) chunks.push(Buffer.from(chunk));
@@ -263,10 +272,25 @@ describe("RDB restore verifies persistence before writing", () => {
     },
   );
 
+  it.each(unsupportedLocations)(
+    "refuses a different or unreadable snapshot location before changing save settings (%j)",
+    async env => {
+      const restore = restoreWith(probe("appendonly\nno\n"), probe("OK\n"));
+      restore.execStream.mockImplementationOnce(async () => probe("appendonly\nno\n"));
+      restore.execStream.mockImplementationOnce(async (_service, cmd) => {
+        const reply = await runScript(cmd[2], env);
+        return probe(reply.stdout, reply.code);
+      });
+      await expect(restore.run()).rejects.toThrow(/dump.rdb/);
+      expect(restore.execStream).toHaveBeenCalledTimes(2);
+      expect(restore.open).not.toHaveBeenCalled();
+    },
+  );
+
   it("writes the snapshot only after both persistence checks succeed", async () => {
-    const restore = restoreWith(probe("appendonly\r\nno\r\n"), probe("save\r\n3600 1\r\n"), probe("OK\n"));
+    const restore = restoreWith(probe("appendonly\r\nno\r\n"), probe("save\r\n3600 1\r\n"), probe("OK\n"), probe("OK\n"));
     await restore.run();
-    expect(restore.execStream).toHaveBeenCalledTimes(3);
+    expect(restore.execStream).toHaveBeenCalledTimes(4);
     expect(restore.open).toHaveBeenCalledTimes(1);
     expect(restore.pipeIntoCommand).toHaveBeenCalledTimes(1);
   });
@@ -282,7 +306,7 @@ describe("RDB restore verifies persistence before writing", () => {
   );
 
   it("accepts an empty automatic snapshot schedule", async () => {
-    const restore = restoreWith(probe("appendonly\nno\n"), probe("save\n\n"), probe("OK\n"));
+    const restore = restoreWith(probe("appendonly\nno\n"), probe("save\n\n"), probe("OK\n"), probe("OK\n"));
     await restore.run();
     expect(restore.pipeIntoCommand).toHaveBeenCalledOnce();
   });
@@ -296,11 +320,30 @@ describe("RDB restore verifies persistence before writing", () => {
     expect(restore.pipeIntoCommand).not.toHaveBeenCalled();
   });
 
-  it("keeps snapshots disabled after a possible partial write until the service restarts", async () => {
-    const restore = restoreWith(probe("appendonly\nno\n"), probe("save\n3600 1\n"), probe("OK\n"));
-    restore.pipeIntoCommand.mockRejectedValueOnce(new Error("write interrupted"));
-    await expect(restore.run()).rejects.toThrow("write interrupted");
-    expect(restore.execStream).toHaveBeenCalledTimes(3);
+  it.each(["transport", "exit", "publish"])(
+    "restores the previous save schedule when staging fails before replacement (%s)",
+    async failure => {
+      const restore = restoreWith(
+        probe("appendonly\nno\n"), probe("save\n900 1\n"), probe("OK\n"),
+        ...(failure === "publish" ? [probe("FAILED\n")] : []),
+        probe("OK\n"), probe("OK\n"),
+      );
+      if (failure === "transport") restore.pipeIntoCommand.mockRejectedValueOnce(new Error("write interrupted"));
+      if (failure === "exit") restore.pipeIntoCommand.mockResolvedValueOnce({ code: 1, stderr: "disk full" });
+      await expect(restore.run()).rejects.toThrow(/write interrupted|disk full|replace/);
+      const commands = JSON.stringify(restore.execStream.mock.calls);
+      expect(commands).toContain("CONFIG SET save '900 1'");
+      expect(commands).toContain("rm -f");
+      if (failure !== "publish") expect(commands).not.toContain("mv ");
+    },
+  );
+
+  it("keeps snapshots disabled if the rename succeeded but its reply may have been lost", async () => {
+    const restore = restoreWith(
+      probe("appendonly\nno\n"), probe("save\n900 1\n"), probe("OK\n"), probe("", 1),
+    );
+    await expect(restore.run()).rejects.toThrow(/confirm/);
+    expect(JSON.stringify(restore.execStream.mock.calls)).not.toContain("CONFIG SET save '900 1'");
   });
 
   it.each(["artifact-open", "save-reply", "save-transport"])(
@@ -336,6 +379,13 @@ describe("RDB restore verifies persistence before writing", () => {
 });
 
 describe("redis capture proves BGSAVE actually ran", () => {
+  it.each(unsupportedLocations)("never streams the default dump when the snapshot path is unconfirmed (%j)", async env => {
+    const result = await runScript(await dumpScript(), env);
+    expect(result.code).not.toBe(0);
+    expect(result.stdout).toBe("");
+    expect(result.stderr).toContain("/data/dump.rdb");
+  });
+
   it("captures when LASTSAVE advances", async () => {
     const res = await runScript(await dumpScript(), {});
     expect(res.code).toBe(0);

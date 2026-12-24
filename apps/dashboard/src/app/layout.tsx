@@ -2,14 +2,15 @@ import type { Metadata } from "next";
 import { APPEARANCE_DEFAULTS, runtimeTarget } from "@repo/core";
 import { CLOUD_ICON_BASE_URL, IconProvider, LOCAL_ICON_BASE_URL } from "@repo/ui/icons";
 import { cookies, headers } from "next/headers";
+import "@mindwire-ai/client/ui.css";
 import "./globals.css";
+import "@/styles/assistant-client.css";
 import { ThemeProvider, ThemeScript } from "@/components/theme-provider";
 import { ToastProvider } from "@/components/toast";
 import { I18nProvider } from "@/components/i18n-provider";
 import { brandNameFor } from "@/lib/product-view";
 import { resolveRequestProductView } from "@/lib/server/product-view";
 import { AuthProvider } from "@/context/AuthContext";
-import { CloudAnalytics } from "@/components/cloud-analytics";
 import { getDeploymentInfoOrNull } from "@/lib/server/session";
 import { NetworkErrorHandler } from "@/components/network-error-handler";
 import { ModalProvider } from "@/context/ModalContext";
@@ -162,12 +163,6 @@ export default async function RootLayout({ children }: { children: React.ReactNo
         >
           <AuthProvider>
             <ThemeProvider initialTheme={initialTheme}>
-              {!localApiOrigin &&
-              deploymentInfo?.selfHosted === false &&
-              deploymentInfo.deployMode !== "desktop" &&
-              deploymentInfo.cloudAnalytics ? (
-                <CloudAnalytics config={deploymentInfo.cloudAnalytics} />
-              ) : null}
               <I18nProvider
                 initialLocale={locale}
                 initialDictionary={initialDictionary}

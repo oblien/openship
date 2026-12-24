@@ -1,0 +1,31 @@
+---
+title: "لماذا يعمل النطاق الرئيسي ويفشل www؟"
+description: "افحص الشهادة والوجهة النهائية للاسمين."
+date: "2026-12-16"
+category: "Migrations"
+imageAlt: "النطاق الرئيسي ومنفذ الوجهة وحالة الشهادة"
+author: "OpenShip Team"
+---
+
+يجب أن يتمكّن المتصفح من الاتصال بعنوان www قبل أن يتبع التحويل. قد يتوقف بسبب DNS أو الشهادة.
+
+## جرّب المثال
+
+استبدل المثال بصفحة عامة من موقعك. يعرض الطلب الأول الترويسات ويتبع الثاني حتى خمس تحويلات.
+
+```sh
+for host in example.com www.example.com; do
+  url="https://$host/docs/start?ref=check"
+  curl -sS -o /dev/null -D - "$url"
+  curl -sSL --max-redirs 5 -o /dev/null \
+    -w '%{http_code} %{num_redirects} %{url_effective}\n' "$url"
+done
+```
+
+## ما الذي يجب فحصه؟
+
+راجع سجلات الاسم عند فشل الحل والشهادة عند خطأ TLS. تحقّق من بقاء المسار ومعامل البحث ومن عدم التحويل المتكرر بين الاسمين.
+
+[دليل OpenShip](/docs/cloud/dns-cutover)
+
+للمراجعة · [curl](https://curl.se/docs/manpage.html#--location)

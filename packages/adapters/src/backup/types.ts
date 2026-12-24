@@ -21,6 +21,18 @@ import type { Readable } from "node:stream";
  *  into the DB. Everything an executor or producer might need about
  *  the service is on this handle. */
 export interface ServiceHandle {
+  /** Optional external PostgreSQL source reached from this execution container.
+   * Credentials stay in memory; dumps never record this connection in metadata. */
+  postgresConnection?: {
+    host: string;
+    hostAddress: string;
+    port: number;
+    user: string;
+    password: string;
+    database: string;
+    sslMode: "require" | "verify-ca" | "verify-full";
+    channelBinding?: "disable" | "prefer" | "require";
+  };
   /** Stable source id: a service, standalone project, or mail server. */
   id: string;
   projectId: string;
@@ -117,9 +129,9 @@ export interface ExecuteCommandOpts {
 }
 
 export interface StreamPathOpts {
+  /** Physical store selected before the executor refreshes its mount list. */
+  expectedSource?: Pick<BackupSource, "source" | "type">;
   compression?: PayloadCompression;
-  /** A migration may intentionally copy an empty source; backups stay strict. */
-  allowEmpty?: boolean;
   /** Glob-ish patterns to exclude (passed to tar `--exclude`). */
   exclude?: string[];
   /**
@@ -143,7 +155,7 @@ export interface StreamPathOpts {
    * directory copied that way can be unrecoverable. Quiescing uses Docker's native cgroup
    * freezer (`docker pause`) on the TARGET container — the tar helper is a separate
    * container on the same volume and is not frozen, so the copy proceeds against a
-   * filesystem nobody is writing to.
+   * filesystem where this container is no longer writing. Other writers must pause separately.
    *
    * What it buys and what it does NOT:
    *  - removes concurrent writes for the duration of the copy;
@@ -158,6 +170,8 @@ export interface StreamPathOpts {
 }
 
 export interface ReceiveStreamOpts {
+  /** Recheck capture identity against the mounts visible at write time. */
+  recordedVolume?: Record<string, unknown>;
   compression?: PayloadCompression;
   /** Incoming archive contains one file at the canonical `file` entry. */
   sourceIsFile?: boolean;
@@ -202,6 +216,10 @@ export interface BackupExecutor {
 
   /** Discover what's backupable inside a service. */
   listSources(service: ServiceHandle): Promise<BackupSource[]>;
+
+  /** Pause the service for the entire volume selection. Only a successful
+   *  acquisition returns a release function, owned by the producer. */
+  pauseForBackup?(service: ServiceHandle): Promise<() => Promise<void>>;
 
   /** Run a shell command inside the service. The stdout stream is
    *  returned immediately; `awaitExit` resolves with the exit code +
@@ -343,7 +361,7 @@ export interface ProducerOpts {
   restoreCommand?: string;
   /** custom_command: filename portion of the destination key. */
   artifactName?: string;
-  /** Freeze the service while a volume is copied — see `StreamPathOpts.quiesce`.
+  /** Freeze the service once across every selected volume.
    *  Forwarded straight through from the policy's `payloadConfig`. */
   quiesce?: boolean;
   /**
@@ -387,11 +405,12 @@ export interface ProducerOpts {
  * belongs with `OpenshipReadiness`, not a field that quietly implies one exists.
  */
 export interface RestoreOpts {
+  /** Staged producers call this after consuming the archive, before publishing it. */
+  beforeReplace?: () => Promise<void>;
   /** Pass clearTarget through. */
   clearTarget?: boolean;
-  /** Forwarded to the executor so a cancel doesn't have to wait out the
-   *  whole extract. Producers that restore through `pipeIntoCommand` ignore
-   *  it — those writes are transactional at the engine, not the volume. */
+  /** Abort in-flight restore work. The payload's failure semantics determine
+   *  whether an interrupted write rolls back or leaves partial data. */
   signal?: AbortSignal;
 }
 
@@ -421,8 +440,8 @@ export interface ArtifactRef {
   sha256: string;
   sizeBytes: number;
   /** Lazily-resolved stream from the destination. Finish validation
-   *  before opening, and open before clearing or writing target data: the
-   *  orchestrator records that writes may begin when it hands out this stream. */
+   *  before opening. Streaming restores mark the target at risk here.
+   *  Staged restores defer that mark until beforeReplace. */
   open: () => Promise<Readable>;
 }
 
@@ -430,6 +449,15 @@ export interface ArtifactRef {
  *  `service.image` or selected explicitly in the policy. */
 export interface BackupProducer {
   readonly kind: PayloadKind;
+  /** The producer writes to a temporary file until beforeReplace authorizes publication. */
+  readonly stagesRestore?: boolean;
+
+  /** Read-only native readiness gate for database exports and restore targets. */
+  waitUntilReady?(
+    service: ServiceHandle,
+    executor: BackupExecutor,
+    signal?: AbortSignal,
+  ): Promise<void>;
 
   /** True if this producer is the appropriate default for this
    *  service. Implementations regex `service.image`. Multiple
@@ -475,6 +503,19 @@ export type DestinationKind =
   | "local"
   | "http_upload";
 
+/** Managed object storage control plane. Only setup may create a bucket. */
+export interface ManagedBackupStorage {
+  readonly region: string;
+  readonly endpoint: string | null;
+  provision(bucket: string): Promise<void>;
+  credentials(bucket: string): Promise<{
+    accessKeyId: string;
+    secretAccessKey: string;
+    sessionToken: string;
+    expiration?: Date;
+  }>;
+}
+
 /** Validated row shape passed to a DestinationFactory. The destination
  *  module decrypts its own secrets at construction time and discards
  *  the plaintext immediately. */
@@ -500,8 +541,9 @@ export interface BackupDestinationRow {
    *  apps/api layer hydrates SSH creds from that server BEFORE handing
    *  the row to resolveDestination — the adapter never queries the DB. */
   serverId?: string | null;
-  /** Encrypted credential ciphertexts. Adapter calls decryptSecretField
-   *  on construction; nothing else touches these. */
+  /** Server-only, refreshable bucket credentials for a linked cloud account. */
+  s3Credentials?: () => ReturnType<ManagedBackupStorage["credentials"]>;
+  /** Manual credential ciphertexts are decrypted by the destination adapter. */
   accessKeyIdEnc: string | null;
   secretAccessKeyEnc: string | null;
   sftpPasswordEnc: string | null;
@@ -559,6 +601,8 @@ export interface BackupDestination {
   preflight(): Promise<{ ok: true } | { ok: false; reason: string }>;
 
   put(key: string, body: Readable, opts: PutOpts): Promise<PutResult>;
+  /** Reuse transport for a series of awaited puts within one upload. */
+  withUploadSession?<T>(work: (put: BackupDestination["put"]) => Promise<T>): Promise<T>;
   /** Ranges require the rangedGet capability; offsets are inclusive. */
   get(key: string, options?: { range?: { start: number; end: number } }): Promise<Readable>;
   head(key: string): Promise<HeadInfo | null>;

@@ -6,11 +6,12 @@
  */
 
 import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
+import { managedReleaseUrls } from "../../lib/managed-release-urls";
 import { findProjectDeployment } from "../../lib/active-deployment";
 import { withProjectRuntimeLock } from "../../lib/project-runtime-lock";
 import { existsSync, readFileSync } from "node:fs";
 import { repos, type Deployment } from "@repo/db";
-import { NotFoundError, ForbiddenError, deploymentBelongsToProject, type DeploymentHistoryQuery } from "@repo/core";
+import { envForPhase, type EnvPhases, NotFoundError, ForbiddenError, deploymentBelongsToProject, type DeploymentHistoryQuery } from "@repo/core";
 import type { LogEntry } from "@repo/adapters";
 import type { ExecutionContext as RequestContext } from "@repo/platform";
 import {
@@ -20,7 +21,7 @@ import {
 } from "../../lib/deployment-runtime";
 import { assertNotControlPlane, assertNotControlPlaneById, assertResourceInOrg } from "../../lib/resource-access";
 import { collectDeploymentManifest, executeCleanup } from "../projects/project-cleanup.service";
-import { assertGitHubRepoAccess } from "../github/github-access";
+import { assertProjectRepositoryAccess } from "../git/provider";
 import { maskDeploymentEnv } from "../../lib/secret-env";
 import {
   rollback,
@@ -46,10 +47,12 @@ import * as sessionManager from "./session-manager";
  * these over calling `maskDeploymentEnv` ad-hoc at each controller return so a new
  * endpoint has one obvious thing to call instead of a per-site decision to forget.
  */
-export const presentDeployment = <T extends { meta?: unknown } | null | undefined>(dep: T): T =>
-  maskDeploymentEnv(dep);
+export function presentDeployment<T extends { meta?: unknown; url?: string | null; status?: string | null } | null | undefined>(dep: T): T {
+  const urls = dep?.status === "ready" && managedReleaseUrls(dep);
+  return maskDeploymentEnv(urls && dep ? { ...dep, url: urls.primaryUrl } : dep);
+}
 export const presentDeployments = <T extends { meta?: unknown }>(deps: T[]): T[] =>
-  deps.map((d) => maskDeploymentEnv(d));
+  deps.map(d => presentDeployment(d));
 
 /**
  * GitHub access gate for a deployment-scoped action (rollback, reject).
@@ -65,10 +68,7 @@ export async function assertGitHubAccessForDeployment(
   const dep = await getDeployment(deploymentId, organizationId);
   const project = await repos.project.findById(dep.projectId);
   if (!project) return;
-  await assertGitHubRepoAccess(ctx, {
-    owner: project.gitOwner,
-    repo: project.gitRepo,
-  });
+  await assertProjectRepositoryAccess(ctx, project);
 }
 
 export async function listDeployments(
@@ -89,9 +89,7 @@ export async function listDeployments(
         ...d,
         isActive: d.id === activeId,
         projectName: project.name,
-        // Project favicon → the dashboard uses it as the row's logo instead
-        // of the framework/Docker glyph.
-        favicon: project.favicon ?? null,
+        iconUrl: project.iconUrl ?? null,
       })),
     };
   }
@@ -110,8 +108,7 @@ export async function listDeployments(
       ...d,
       projectName: proj?.name ?? "Unknown",
       isActive: proj?.activeDeploymentId === d.id,
-      // Project favicon → dashboard row logo (see listByProject above).
-      favicon: proj?.favicon ?? null,
+      iconUrl: proj?.iconUrl ?? null,
     };
   });
 
@@ -191,11 +188,11 @@ async function deleteDeploymentLocked(deploymentId: string, organizationId: stri
 // the policy + the runtime primitive calls; this service just adds the
 // per-org ownership check via getDeployment.
 
-export async function rollbackDeployment(deploymentId: string, organizationId: string) {
+export async function rollbackDeployment(ctx: RequestContext, deploymentId: string) {
   // Existence + org-scope check (throws if deployment isn't in this org).
-  const dep = await getDeployment(deploymentId, organizationId);
+  const dep = await getDeployment(deploymentId, ctx.organizationId);
   await assertNotControlPlaneById(dep.projectId);
-  await rollback(deploymentId);
+  await rollback(ctx, deploymentId);
   // Return the post-rollback deployment row (now with any updated container id).
   return (await repos.deployment.findById(dep.id)) ?? dep;
 }
@@ -248,6 +245,7 @@ async function describeRestoreConsequences(
       composeServices?: Array<{ name?: string }>;
       serviceDeploymentMode?: "services" | "single";
       targetServiceIds?: string[];
+      envPhases?: EnvPhases;
     };
     const liveServiceRows = await repos.service.listByProject(project.id);
 
@@ -272,11 +270,11 @@ async function describeRestoreConsequences(
           ? "replace"
           : "overlay";
 
-    const frozen = decryptEnvMap((target.envVars ?? {}) as Record<string, string>);
+    const frozen = decryptEnvMap(envForPhase((target.envVars ?? {}) as Record<string, string>, snapshot.envPhases, "runtime"));
     const liveRows = await repos.project.listEnvVars(project.id, target.environment);
     const liveProject = decryptEnvMap(
       Object.fromEntries(
-        liveRows.filter((r) => r.serviceId === null).map((r) => [r.key, r.value] as const),
+        liveRows.filter((r) => r.serviceId === null && r.phase !== "build").map((r) => [r.key, r.value] as const),
       ),
     );
     const rowsByService = new Map<string, Record<string, string>>();
@@ -334,8 +332,8 @@ export async function setDeploymentPin(
   return (await repos.deployment.findById(dep.id)) ?? dep;
 }
 
-export async function rejectDeployment(deploymentId: string, organizationId: string) {
-  const dep = await getDeployment(deploymentId, organizationId);
+export async function rejectDeployment(ctx: RequestContext, deploymentId: string) {
+  const dep = await getDeployment(deploymentId, ctx.organizationId);
 
   // Reject targets a FINISHED deploy: a fully-ready one, or a partial-failure
   // compose deploy (the case that surfaces the "N of M services failed —
@@ -371,7 +369,7 @@ export async function rejectDeployment(deploymentId: string, organizationId: str
   // Restore the deployment this one replaced (if any) as the active/finalized
   // one — same as before.
   if (previousDeploymentId && previousDeploymentId !== deploymentId) {
-    await rollbackDeployment(previousDeploymentId, organizationId);
+    await rollbackDeployment(ctx, previousDeploymentId);
   }
 
   // Tear down THIS deployment's runtime resources (containers/routes). We
@@ -502,6 +500,26 @@ function readInstanceLog(tail?: number): LogEntry[] {
   });
 }
 
+/** Tail by rendered lines. The CLI terminates each entry unless it already ends in LF. */
+function tailStoredLogSnapshot(logs: LogEntry[], tail?: number): LogEntry[] {
+  if (tail === undefined || !Number.isInteger(tail) || tail <= 0) return logs;
+
+  let remaining = tail;
+  for (let i = logs.length - 1; i >= 0; i--) {
+    const entry = logs[i]!;
+    const message = entry.message ?? "";
+    // Ignore one final terminator. Preserve blank lines, CRLF and entry metadata.
+    const end = message.endsWith("\n") ? message.length - 1 : message.length;
+    for (let j = end - 1; j >= 0; j--) {
+      if (message[j] === "\n" && --remaining === 0) {
+        return [{ ...entry, message: message.slice(j + 1) }, ...logs.slice(i + 1)];
+      }
+    }
+    if (--remaining === 0) return logs.slice(i);
+  }
+  return logs;
+}
+
 export async function getDeploymentLogs(
   deploymentId: string,
   organizationId: string,
@@ -519,7 +537,8 @@ export async function getDeploymentLogs(
   // would always miss here (returning [] then falling back to container logs).
   const buildSessions = await repos.deployment.findBuildSessionByDeploymentId(deploymentId);
   if (buildSessions?.logs) {
-    return buildSessions.logs as LogEntry[];
+    const logs = buildSessions.logs as LogEntry[];
+    return Array.isArray(logs) ? tailStoredLogSnapshot(logs, tail) : logs;
   }
 
   if (dep.containerId) {

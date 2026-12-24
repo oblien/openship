@@ -28,7 +28,55 @@ const certificate = {
   health: null,
 };
 
+it("submits mail to the OpenShip endpoint with a bearer key and no workspace configuration", async () => {
+  const input = { from: "hello@team.test", fromName: "Team Support", to: ["reader@example.test"], subject: "Welcome", text: "Hi", idempotencyKey: "welcome-01",
+    inReplyTo: "<original@team.test>", references: ["<original@team.test>"],
+    attachments: [{ filename: "welcome.txt", contentType: "text/plain", content: "SGk=" }] };
+  const receipt = { id: "m_1", state: "queued", reason: null };
+  const client = new OpenshipClient({
+    baseUrl: "https://controller.example.test",
+    token: "opsh_pat_fixture",
+    fetch: async (url, options) => {
+      expect(url).toBe("https://controller.example.test/api/mail/send");
+      expect(options?.method).toBe("POST");
+      expect(new Headers(options?.headers).get("authorization")).toBe("Bearer opsh_pat_fixture");
+      expect(JSON.parse(String(options?.body))).toEqual(input);
+      return Response.json(receipt, { status: 202 });
+    },
+  });
+  expect(await client.mail.send(input)).toEqual(receipt);
+});
+
+it("preserves list settings and private metadata through the same mail SDK operation", async () => {
+  const input = {
+    from: "release@team.test", to: ["reader@example.test"], subject: "Release notes", text: "Release 7",
+    category: "marketing" as const, listId: "news.team.test",
+    unsubscribeUrl: "https://team.test/unsubscribe?t=signed%2Btoken", metadata: { campaign: "release-7" },
+    idempotencyKey: "release-7-reader-1",
+  };
+  const receipt = { id: "m_2", state: "queued", reason: null, category: "marketing", metadata: input.metadata };
+  const { ship, calls } = fixture(() => Response.json(receipt, { status: 202 }));
+  await expect(ship.mail.send(input)).resolves.toEqual(receipt);
+  expect(calls).toHaveLength(1);
+  expect(JSON.parse(String(calls[0].request.body))).toEqual(input);
+});
+
 describe("mail administration uses the existing authenticated controller", () => {
+  it("previews a selected mail DNS connection and submits only its reviewed plan", async () => {
+    const { ship, calls } = fixture(url => Response.json({ data: url.pathname.endsWith("/plan")
+      ? { status: "matched", credentialId: "cred_team", planId: "plan_team", records: [] }
+      : { provisioned: true, records: [] },
+    }));
+    const plan = await ship.mail.planDomainDns("srv_mail", "team.test", { credentialId: "cred_team" });
+    await ship.mail.applyDomainDns("srv_mail", "team.test", { planId: plan.planId! });
+    expect(calls[0].url.searchParams.get("credentialId")).toBe("cred_team");
+    expect(calls[0].request.method).toBe("GET");
+    expect(calls[1].request.method).toBe("POST");
+    expect(JSON.parse(String(calls[1].request.body))).toEqual({ planId: "plan_team" });
+    await ship.mail.planDomainDns("srv_mail", "team.test");
+    expect(calls[2].url.search).toBe("");
+  });
+
   it("uses shared Fail2ban contracts and rejects option injection before any HTTP request", async () => {
     const f = fixture((url) => Response.json(url.pathname.endsWith("status") ? { jails: [], details: {}, checkedAt: "2026-11-06T08:00:00Z", canManage: true } : { success: true, output: "1" }));
     await f.ship.mail.fail2banStatus("srv/one", { jail: "postfix" });

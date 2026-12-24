@@ -1,89 +1,67 @@
-import Link from "next/link";
-import { ArrowRight, Boxes } from "lucide-react";
+import { Icon } from "@repo/ui/icons";
+import { getCopy } from "@/i18n/copy-server";
+import { Link } from "@/i18n/Link";
 import { getMarketplaceApps } from "@/lib/app-catalog";
 import { APP_CATEGORY_LABELS } from "@/lib/app-marketplace";
-import { MarketplaceLogo } from "@/components/apps/marketplace-logo";
+import { AppShelf } from "./app-shelf";
 
-const FEATURED_IDS = [
-  "supabase",
+const featuredIds = [
+  "wordpress",
+  "mongodb",
   "n8n",
-  "ghost",
-  "postgresql",
+  "supabase",
+  "convex",
+  "grafana",
   "nextcloud",
-  "gitea",
-  "umami",
+  "ghost",
+  "posthog",
+  "immich",
+  "appwrite",
+  "ollama",
+  "jellyfin",
   "minio",
-  "nocodb",
 ];
-const CATEGORIES = ["backend", "database", "cms", "automation", "analytics", "other"] as const;
 
 export async function AppsShowcase() {
+  const copy = await getCopy();
   const apps = await getMarketplaceApps();
-  const available = apps.filter((app) => app.available);
-  const featured = FEATURED_IDS.flatMap((id) => {
-    const app = available.find((entry) => entry.id === id);
-    return app ? [app] : [];
+  const featured = featuredIds.flatMap((id) => {
+    const app = apps.find((entry) => entry.id === id && entry.available);
+    if (!app) return [];
+    return [
+      {
+        id,
+        name: app.name,
+        logo: app.logo,
+        category: copy(APP_CATEGORY_LABELS[app.category]),
+        description: copy(app.description),
+      },
+    ];
   });
 
   return (
-    <section id="apps" className="ha-section" aria-labelledby="home-apps-title">
-      <div className="ha-container">
-        <div className="ha-intro">
-          <p className="ha-eyebrow">
-            <Boxes className="size-4" aria-hidden="true" /> The app catalog
-          </p>
-          <h2 id="home-apps-title" className="ha-title">
-            Your next app.
-            <br />
-            <span>Already assembled.</span>
-          </h2>
-          <p className="ha-description">
-            A backend for your next project. A database for your data. The tools your team uses
-            every day. Explore ready-to-deploy apps, then choose where they live.
-          </p>
-          <Link href="/apps" className="th-btn group ha-cta">
-            Browse all apps{" "}
-            <ArrowRight
-              className="size-4 transition-transform group-hover:translate-x-1"
-              aria-hidden="true"
-            />
-          </Link>
-          <p className="ha-note">
-            {available.length} available templates · Cloud and connected servers
-          </p>
-          <div className="ha-categories" aria-label="Browse app categories">
-            {CATEGORIES.filter((category) =>
-              available.some((app) => app.category === category),
-            ).map((category) => (
-              <Link key={category} href={`/apps?category=${category}`}>
-                {APP_CATEGORY_LABELS[category]}
-              </Link>
-            ))}
-          </div>
-        </div>
+    <section id="apps" className="site-container ha-section" aria-labelledby="home-apps-title">
+      <header className="spotlight-intro">
+        <h2 id="home-apps-title" className="spotlight-title">
+          {copy("Pick an app.")} <em>{copy("Skip the setup.")}</em>
+        </h2>
+        <p>
+          {copy(
+            "Choose a template and a destination. OpenShip connects the services and sets up storage for you.",
+          )}
+        </p>
+      </header>
 
-        <div className="ha-grid">
-          {featured.map((app) => (
-            <Link key={app.id} href={`/apps/${app.id}`} className="ha-card">
-              <div className="ha-card-top">
-                <MarketplaceLogo
-                  id={app.id}
-                  logo={app.logo}
-                  name={app.name}
-                  src={`/app-logos/${app.id}.svg`}
-                />
-                <ArrowRight className="ha-card-arrow size-4" aria-hidden="true" />
-              </div>
-              <h3>{app.name}</h3>
-              <p>{app.description}</p>
-              <span className="ha-card-category">{APP_CATEGORY_LABELS[app.category]}</span>
-            </Link>
-          ))}
-          <Link href="/apps" className="ha-catalog-link">
-            Find your next app in the catalog <ArrowRight className="size-4" aria-hidden="true" />
-          </Link>
-        </div>
-      </div>
+      {featured.length > 0 && (
+        <fieldset className="ha-stage">
+          <legend className="sr-only">{copy("The app catalog")}</legend>
+          <AppShelf apps={featured} />
+        </fieldset>
+      )}
+      <Link href="/apps" className="ha-all">
+        {copy("Browse all {count} apps", { count: apps.length })}{" "}
+        <Icon name="arrow-right" size={17} aria-hidden="true" />
+      </Link>
     </section>
   );
 }

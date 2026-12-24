@@ -9,10 +9,20 @@ const h = vi.hoisted(() => ({
   file: vi.fn(),
   trigger: vi.fn(),
   rerun: vi.fn(),
+  enqueue: vi.fn(),
+  sync: vi.fn(),
+  run: vi.fn(),
 }));
 vi.mock("@repo/db", () => ({
+  githubActionRunId: (org: string, id: string, attempt: number) => `${org}-${id}-${attempt}`,
   repos: {
-    actions: { matchingWorkflows: h.workflows, workflowError: h.error },
+    actions: {
+      matchingWorkflows: h.workflows,
+      workflowError: h.error,
+      enqueueDelivery: h.enqueue,
+      requestGitHubSync: h.sync,
+      run: h.run,
+    },
     gitInstallation: { findByOrgAndOwner: h.installation },
   },
 }));
@@ -25,7 +35,8 @@ vi.mock("./action.service", () => ({
   triggerActionWorkflow: h.trigger,
   rerunActionWorkflow: h.rerun,
 }));
-import { dispatchActionWebhook } from "./triggers";
+import { dispatchActionWebhook, enqueueActionWebhook } from "./triggers";
+import { GitHubApiError } from "../github/github.error";
 
 const base = "a".repeat(40),
   head = "b".repeat(40),
@@ -73,6 +84,7 @@ beforeEach(() => {
       owner: "acme",
       repo: "app",
       path: ".github/workflows/ci.yml",
+      source: null,
       authority: {},
       allowForks: true,
     },
@@ -88,6 +100,99 @@ beforeEach(() => {
 });
 const dispatch = (value = event()) =>
   dispatchActionWebhook("pull_request", value, "delivery", target);
+
+it.each(["push", "pull_request"])(
+  "ignores a workflow absent at the %s revision",
+  async (eventName) => {
+    h.file.mockRejectedValueOnce(new GitHubApiError(404, "Not Found", new Headers()));
+    const revision = eventName === "push" ? head : base;
+    h.fetch.mockImplementationOnce(async ({ url }) => {
+      if (url === `https://api.github.com/repos/acme/app/commits/${revision}`)
+        return { sha: revision };
+      throw new Error(`Unexpected GitHub request: ${url}`);
+    });
+    await dispatchActionWebhook(
+      eventName,
+      eventName === "push" ? { ...event(), ref: "refs/heads/other", after: head } : event(),
+      "delivery",
+      target,
+    );
+    expect(h.trigger).not.toHaveBeenCalled();
+    expect(h.error).toHaveBeenCalledExactlyOnceWith("org", "workflow", null);
+  },
+);
+
+it.each([403, 429, 500])("retains workflow source failures from GitHub (%s)", async (status) => {
+  const error = new GitHubApiError(status, "Unavailable", new Headers());
+  h.file.mockRejectedValueOnce(error);
+  await expect(dispatch()).rejects.toThrow(error);
+  expect(h.trigger).not.toHaveBeenCalled();
+  expect(h.error).toHaveBeenCalledWith("org", "workflow", error.message);
+});
+
+it("retains a missing revision or inaccessible repository as a workflow error", async () => {
+  const error = new GitHubApiError(404, "Not Found", new Headers());
+  h.file.mockRejectedValueOnce(error);
+  h.fetch.mockRejectedValueOnce(error);
+  await expect(dispatch()).rejects.toThrow(error);
+  expect(h.trigger).not.toHaveBeenCalled();
+  expect(h.error).toHaveBeenCalledWith("org", "workflow", error.message);
+});
+
+it("uses the pushed workflow's branch rules rather than the saved definition", async () => {
+  const workflows = await h.workflows();
+  workflows[0].definition = { triggers: { push: { branches: ["main"] } } };
+  h.file.mockResolvedValueOnce({
+    content: source.replace(
+      "pull_request:\n    types: [opened, reopened, synchronize, closed]",
+      "push:\n    branches: [deploy/**]",
+    ),
+  });
+  await dispatchActionWebhook(
+    "push",
+    { ...event(), ref: "refs/heads/deploy/topic", after: head },
+    "delivery",
+    target,
+  );
+  expect(h.trigger).toHaveBeenCalledOnce();
+  expect(h.trigger.mock.calls[0]![2]).toMatchObject({
+    revision: head,
+    ref: "refs/heads/deploy/topic",
+  });
+});
+
+it("routes GitHub-owned events to the exact workflow without storing webhook payloads", async () => {
+  h.workflows.mockResolvedValueOnce([
+    { ...target, id: "first", controller: "github", githubWorkflowId: "123" },
+    { ...target, id: "second", controller: "github", githubWorkflowId: "456" },
+    { ...target, id: "native", controller: "openship" },
+  ]);
+  await enqueueActionWebhook(
+    "workflow_run",
+    { installation: { id: 99 }, repository: { full_name: "acme/app" }, workflow_run: { workflow_id: 123 } },
+    "delivery",
+  );
+  expect(h.sync).toHaveBeenCalledExactlyOnceWith("org", "first");
+  expect(h.enqueue).not.toHaveBeenCalled();
+});
+
+it("refreshes only the workflow owning a queued OpenShip job, including reruns", async () => {
+  h.workflows.mockResolvedValue([
+    { ...target, id: "first", controller: "github" },
+    { ...target, id: "second", controller: "github" },
+  ]);
+  h.run.mockImplementation(async (_org, id) => id === "org-42-1" ? { workflowId: "second" } : null);
+  const queued = (labels: string[], run = 42) => enqueueActionWebhook("workflow_job", {
+    installation: { id: 99 }, repository: { full_name: "acme/app" }, action: "queued",
+    workflow_job: { run_id: run, run_attempt: 2, labels },
+  }, "delivery");
+  await queued(["ubuntu-latest"]);
+  await queued(["self-hosted", "openship"], 43);
+  expect(h.sync).not.toHaveBeenCalled();
+  await queued(["self-hosted", "openship"]);
+  expect(h.sync).toHaveBeenCalledExactlyOnceWith("org", "second");
+  expect(h.enqueue).not.toHaveBeenCalled();
+});
 
 describe("independent pull request webhook revisions", () => {
   it.each(["opened", "reopened", "synchronize"])(

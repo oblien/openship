@@ -5,8 +5,8 @@
  * For services without a specialized DB producer, this is what runs. Crash-consistent
  * by default — the service keeps running during the copy, so the bytes are whatever the
  * filesystem looked like across the walk, not at one instant. Pass `quiesce` to freeze
- * the container for the duration and get a point-in-time archive instead; the artifact
- * records which one it is under `metadata.consistency`.
+ * the service container once across all selected volumes. Each artifact
+ * records the capture mode under `metadata.consistency`.
  *
  * Restore = receiveStream into the same volume id. Producer-side
  * decisions: clear the target before extracting (assumes the user
@@ -16,7 +16,7 @@
 
 import type { Readable } from "node:stream";
 import { recordedCodec } from "../common/dump-pipeline";
-import { matchBackupSource } from "../common/source-match";
+import { matchPolicySource } from "../common/source-match";
 import { sourceArchiveName } from "../common/source-names";
 import { yieldArtifact } from "../common/artifact-stream";
 import { registerProducer } from "../registry";
@@ -67,7 +67,7 @@ class VolumeCopyProducerImpl implements BackupProducer {
     }
 
     const requested = opts.sourceIds?.length ? opts.sourceIds.map(id => {
-      const source = matchBackupSource(sources, id);
+      const source = matchPolicySource(sources, id);
       if (!source || source.type === "tmpfs") {
         throw new Error(`Selected backup source "${id}" is missing, ambiguous, or temporary on service "${service.name}". No partial snapshot was captured.`);
       }
@@ -90,39 +90,49 @@ class VolumeCopyProducerImpl implements BackupProducer {
       );
     }
 
-    for (const source of selected) {
-      // zstd unless told otherwise: best ratio, and what every existing artifact used. The
-      // knob matters because zstd is apk-installed into the helper at runtime, so the
-      // default needs egress — see ProducerOpts.compression.
-      const compression = opts.compression ?? "zstd";
-      const { stdout, awaitExit } = await executor.streamPath(service, source.id, {
-        compression,
-        exclude: opts.exclude,
-        quiesce: opts.quiesce,
-      });
-
-      yield* yieldArtifact({
-        name: `volume-${sourceArchiveName(source.source)}.tar${
-          compression === "zstd" ? ".zst" : compression === "gzip" ? ".gz" : ""
-        }`,
-        stream: stdout as unknown as Readable,
-        payloadKind: "volume",
-        sizeHint: source.sizeHint,
-        metadata: {
-          volumeId: source.id,
-          volumeSource: source.source,
-          volumeTarget: source.target,
-          volumeType: source.type,
+    const compression = opts.compression ?? "zstd";
+    let resume: (() => Promise<void>) | undefined;
+    if (opts.quiesce) {
+      if (!executor.pauseForBackup) {
+        throw new Error("Quiesced volume backups require a Docker runtime that can pause the service.");
+      }
+      resume = await executor.pauseForBackup(service);
+    }
+    try {
+      for (const source of selected) {
+        const { stdout, awaitExit } = await executor.streamPath(service, source.id, {
           compression,
-          // Recorded so the artifact says what it IS, rather than leaving an operator to
-          // assume. `crash` means the service kept writing while tar walked the tree —
-          // usable for most payloads, and the reason a database deserves a logical dump
-          // instead. `quiesced` means the container was frozen for the copy.
-          consistency: opts.quiesce ? "quiesced" : "crash",
-        },
-      }, awaitExit, exit =>
-        `tar exited ${exit.code} while backing up ${source.id}: ${exit.stderr.slice(0, 500)}`,
-      );
+          exclude: opts.exclude,
+          expectedSource: { source: source.source, type: source.type },
+        });
+
+        yield* yieldArtifact({
+          name: `volume-${sourceArchiveName(source.source)}.tar${
+            compression === "zstd" ? ".zst" : compression === "gzip" ? ".gz" : ""
+          }`,
+          stream: stdout as unknown as Readable,
+          payloadKind: "volume",
+          sizeHint: source.sizeHint,
+          metadata: {
+            volumeId: source.id,
+            volumeSource: source.source,
+            volumeTarget: source.target,
+            volumeType: source.type,
+            compression,
+            // Recorded so the artifact says what it IS, rather than leaving an operator to
+            // assume. `crash` means the service kept writing while tar walked the tree —
+            // usable for most payloads, and the reason a database deserves a logical dump
+            // instead. `quiesced` means the container was frozen for the copy.
+            consistency: resume ? "quiesced" : "crash",
+          },
+        }, awaitExit, exit =>
+          `tar exited ${exit.code} while backing up ${source.id}: ${exit.stderr.slice(0, 500)}`,
+        );
+      }
+    } finally {
+      // yieldArtifact drains or cancels the current helper before this runs,
+      // including when the destination fails and closes the iterator at yield.
+      await resume?.();
     }
   }
 
@@ -150,6 +160,7 @@ class VolumeCopyProducerImpl implements BackupProducer {
       // build a pipeline for. `recordedCodec` maps the unknown to `zstd` — the only
       // safe guess, and for the same documented reason.
       compression: recordedCodec(artifact.metadata.compression),
+      recordedVolume: artifact.metadata,
       clearTarget: opts.clearTarget ?? true,
       signal: opts.signal,
     });

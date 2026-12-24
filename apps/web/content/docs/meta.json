@@ -2,9 +2,9 @@
   "title": "Documentation",
   "pages": [
     "index",
-    "---Get started---",
     "getting-started",
     "---Build and operate---",
+    "cloud",
     "guides",
     "dashboard",
     "---Developers---",

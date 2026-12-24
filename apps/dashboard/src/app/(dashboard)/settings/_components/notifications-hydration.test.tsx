@@ -17,7 +17,7 @@ const mocks = vi.hoisted(() => {
     channels: vi.fn<() => Promise<unknown>>(() => pending),
     subscriptions: vi.fn<() => Promise<unknown>>(() => pending),
     defaults: vi.fn<() => Promise<unknown>>(() => pending),
-    fullOrganization: vi.fn<() => Promise<unknown>>(() => pending),
+    activeRole: vi.fn(() => ({ data: null as { role: string } | null, isPending: true })),
     getSession: vi.fn(),
     showToast: vi.fn(),
   };
@@ -44,7 +44,7 @@ vi.mock("next/navigation", () => ({
 
 vi.mock("@/lib/auth-client", () => ({
   authClient: {
-    organization: { getFullOrganization: mocks.fullOrganization },
+    useActiveMember: mocks.activeRole,
     getSession: mocks.getSession,
   },
   useSession: () => mocks.session,
@@ -106,7 +106,7 @@ beforeEach(() => {
   mocks.channels.mockImplementation(() => mocks.pending);
   mocks.subscriptions.mockImplementation(() => mocks.pending);
   mocks.defaults.mockImplementation(() => mocks.pending);
-  mocks.fullOrganization.mockImplementation(() => mocks.pending);
+  mocks.activeRole.mockReturnValue({ data: null, isPending: true });
   mocks.getSession.mockReset();
 });
 
@@ -118,7 +118,7 @@ afterEach(() => {
 });
 
 describe("notification settings hydration", () => {
-  it("keeps the server-seeded account header stable when the client session cache resolves first", async () => {
+  it("hydrates settings navigation without a duplicate account card when the client session resolves first", async () => {
     const element = view(
       <>
         <NotificationsTab />
@@ -127,7 +127,8 @@ describe("notification settings hydration", () => {
     );
 
     host.innerHTML = renderToString(element);
-    expect(host.textContent).toContain(steve.email);
+    expect(host.querySelector("nav")?.textContent).toContain("Notifications");
+    expect(host.textContent).not.toContain(steve.email);
 
     // Better Auth may finish its browser request after SSR but before this
     // settings chunk hydrates. Both renders must still use the same seeded user.
@@ -140,10 +141,11 @@ describe("notification settings hydration", () => {
     });
 
     expect(recoverableError).not.toHaveBeenCalled();
-    expect(host.textContent).toContain(steve.email);
+    expect(host.querySelector("nav")?.textContent).toContain("Notifications");
+    expect(host.textContent).not.toContain(steve.email);
   });
 
-  it("resolves notification admin controls from the seeded user without a second session request", async () => {
+  it("resolves notification admin controls from the active role without loading the team or another session", async () => {
     mocks.session.data = { user: steve };
     mocks.session.isPending = false;
     mocks.categories.mockResolvedValue({
@@ -161,9 +163,7 @@ describe("notification settings hydration", () => {
     mocks.channels.mockResolvedValue({ channels: [] });
     mocks.subscriptions.mockResolvedValue({ subscriptions: [] });
     mocks.defaults.mockResolvedValue({ defaults: [] });
-    mocks.fullOrganization.mockResolvedValue({
-      data: { id: "org-ven", members: [{ userId: steve.id, role: "admin" }] },
-    });
+    mocks.activeRole.mockReturnValue({ data: { role: "admin" }, isPending: false });
 
     await act(async () => {
       root = createRoot(host);
@@ -175,7 +175,7 @@ describe("notification settings hydration", () => {
     );
     expect(channelKinds).toBeDefined();
     expect(channelKinds?.disabled).toBe(false);
-    expect(mocks.fullOrganization).toHaveBeenCalledOnce();
+    expect(mocks.activeRole).toHaveBeenCalled();
     expect(mocks.getSession).not.toHaveBeenCalled();
   });
 });

@@ -1,0 +1,22 @@
+---
+title: "Examiner un correctif Ubuntu dans OpenShip"
+description: "Contrôlez les versions des paquets et vérifiez le noyau actif après le redémarrage."
+date: "2026-12-17"
+category: "Security"
+imageAlt: "Mise à jour des paquets et redémarrage distinct d’un serveur Ubuntu"
+author: "OpenShip Team"
+---
+
+Une application peut fonctionner alors qu’un paquet de son serveur fait l’objet d’un avis.
+
+## Vérifier le plan
+
+Depuis la rubrique Sécurité de la supervision, ouvrez l’historique des opérations du serveur. Un nouveau contrôle actualise les observations. L’examen du correctif affiche les versions APT proposées, dépendances comprises. Il faut un hôte Ubuntu compatible que vous administrez, Python 3, `python3-apt` et les droits nécessaires.
+
+Vérifiez la sauvegarde et prévoyez un créneau de maintenance. L’accord est lié à l’opérateur, au serveur, à l’avis et au plan exact. Il expire après dix minutes. Si le plan change, relisez-le.
+
+## Vérifier le noyau
+
+L’ancien noyau peut continuer à fonctionner après l’installation. Autorisez le redémarrage séparément. Au retour du serveur, vérifiez le noyau actif puis envoyez une requête réelle à l’application.
+
+[Maintenance des serveurs](https://github.com/oblien/openship/blob/main/docs/security-advisories.md#customer-operated-server-maintenance) · [Mises à jour automatiques Ubuntu](https://documentation.ubuntu.com/server/how-to/software/automatic-updates/)

@@ -1,0 +1,41 @@
+---
+title: "¿Qué pasa si una tarea de cinco minutos tarda siete?"
+description: "Evita ejecuciones simultáneas con un bloqueo de PostgreSQL."
+date: "2026-12-16"
+category: "Engineering"
+imageAlt: "Tarea para actualizar los totales cada cinco minutos"
+author: "OpenShip Team"
+---
+
+Puedes omitir una actualización de estadísticas. Si cada ejecución corresponde a una factura, usa una cola.
+
+## Haz la prueba
+
+Abre dos sesiones de la misma base de datos. Mantén abierta la transacción A mientras pruebas B.
+
+```sql
+-- A
+BEGIN;
+SELECT pg_try_advisory_xact_lock(8241, 1);
+
+-- B
+BEGIN;
+SELECT pg_try_advisory_xact_lock(8241, 1);
+ROLLBACK;
+
+-- A
+COMMIT;
+
+-- B
+BEGIN;
+SELECT pg_try_advisory_xact_lock(8241, 1);
+COMMIT;
+```
+
+## Qué comprobar
+
+B devuelve false. Cierra ambas transacciones y vuelve a probar. Ejecuta el trabajo en la conexión que obtuvo el bloqueo.
+
+[Guía de OpenShip](/docs/guides/jobs)
+
+Referencia · [PostgreSQL · Advisory locks](https://www.postgresql.org/docs/current/explicit-locking.html#ADVISORY-LOCKS)

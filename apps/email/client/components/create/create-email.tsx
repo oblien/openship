@@ -1,29 +1,27 @@
-import { useUndoSend, type EmailData, deserializeFiles } from '@/hooks/use-undo-send';
+import { undoStorageKey } from '@/lib/undo-storage';
+import { useUndoSend, type EmailData } from '@/hooks/use-undo-send';
 import { useActiveConnection } from '@/hooks/use-connections';
-import { Dialog, DialogClose } from '@/components/ui/dialog';
-import { useEmailAliases } from '@/hooks/use-email-aliases';
+import { Dialog } from '@/components/ui/dialog';
 import { cleanEmailAddresses } from '@/lib/email-utils';
 
-import { useTRPC } from '@/providers/query-provider';
-import { useMutation } from '@tanstack/react-query';
+import { useSendMail } from '@/hooks/use-send-mail';
 import { useSettings } from '@/hooks/use-settings';
 import { EmailComposer } from './email-composer';
 import { useSession } from '@/lib/auth-client';
-import { serializeFiles } from '@/lib/schemas';
+import { serializeFiles, deserializeFiles } from '@/lib/schemas';
 import { useDraft } from '@/hooks/use-drafts';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import type { Attachment } from '@/types';
 import { useQueryState } from 'nuqs';
-import { X } from '../icons/icons';
-import posthog from 'posthog-js';
+import { ComposerWindow } from './composer-layout';
 import { toast } from 'sonner';
-import './prosemirror.css';
 
 // Define the draft type to include CC and BCC fields
 type DraftType = {
   id: string;
   content?: string;
+  fromName?: string;
   subject?: string;
   to?: string[];
   cc?: string[];
@@ -48,7 +46,6 @@ export function CreateEmail({
 }) {
   const { data: session } = useSession();
 
-  const { data: aliases } = useEmailAliases();
   const [draftId, setDraftId] = useQueryState('draftId');
   const {
     data: draft,
@@ -57,8 +54,7 @@ export function CreateEmail({
   } = useDraft(draftId ?? propDraftId ?? null);
 
   const [, setIsDraftFailed] = useState(false);
-  const trpc = useTRPC();
-  const { mutateAsync: sendEmail } = useMutation(trpc.mail.send.mutationOptions());
+  const sendEmail = useSendMail();
   const [isComposeOpen, setIsComposeOpen] = useQueryState('isComposeOpen');
   const [, setThreadId] = useQueryState('threadId');
   const [, setActiveReplyId] = useQueryState('activeReplyId');
@@ -74,23 +70,16 @@ export function CreateEmail({
     }
   }, [draftError]);
 
-  const { data: activeAccount } = useActiveConnection();
-
-  const userEmail = activeAccount?.email || activeConnection?.email || session?.user?.email || '';
-  const userName = activeAccount?.name || activeConnection?.name || session?.user?.name || '';
-
   const handleSendEmail = async (data: {
+    fromName?: string;
     to: string[];
     cc?: string[];
     bcc?: string[];
     subject: string;
     message: string;
     attachments: File[];
-    fromEmail?: string;
     scheduleAt?: string;
   }) => {
-    const fromEmail = data.fromEmail || aliases?.[0]?.email || userEmail;
-
     const result = await sendEmail({
       to: data.to.map((email) => ({ email, name: email.split('@')[0] || email })),
       cc: data.cc?.map((email) => ({ email, name: email.split('@')[0] || email })),
@@ -98,7 +87,8 @@ export function CreateEmail({
       subject: data.subject,
       message: data.message,
       attachments: await serializeFiles(data.attachments),
-      fromEmail: userName.trim() ? `${userName.replace(/[<>]/g, '')} <${fromEmail}>` : fromEmail,
+      fromName: data.fromName,
+      fromEmail: activeConnection?.email ?? session?.user.email,
       draftId: draftId ?? undefined,
       scheduleAt: data.scheduleAt,
     });
@@ -106,25 +96,14 @@ export function CreateEmail({
     setDraftId(null);
     clearUndoData();
 
-    // Track different email sending scenarios
-    if (data.cc && data.cc.length > 0 && data.bcc && data.bcc.length > 0) {
-      posthog.capture('Create Email Sent with CC and BCC');
-    } else if (data.cc && data.cc.length > 0) {
-      posthog.capture('Create Email Sent with CC');
-    } else if (data.bcc && data.bcc.length > 0) {
-      posthog.capture('Create Email Sent with BCC');
-    } else {
-      posthog.capture('Create Email Sent');
-    }
-
-    handleUndoSend(result, settings, {
+    handleUndoSend(result, {
+      fromName: data.fromName,
       to: data.to,
       cc: data.cc,
       bcc: data.bcc,
       subject: data.subject,
       message: data.message,
       attachments: data.attachments,
-      fromEmail: data.fromEmail,
       scheduleAt: data.scheduleAt,
     });
   };
@@ -144,7 +123,8 @@ export function CreateEmail({
 
   const clearUndoData = () => {
     if (typeof window !== 'undefined') {
-      localStorage.removeItem('undoEmailData');
+      const key = undoStorageKey();
+      if (key) sessionStorage.removeItem(key);
     }
   };
 
@@ -152,7 +132,8 @@ export function CreateEmail({
     if (isComposeOpen !== 'true') return null;
     if (typeof window === 'undefined') return null;
     
-    const storedData = localStorage.getItem('undoEmailData');
+    const key = undoStorageKey();
+    const storedData = key ? sessionStorage.getItem(key) : null;
     if (!storedData) return null;
     
     try {
@@ -167,7 +148,7 @@ export function CreateEmail({
       console.error('Failed to parse undo email data:', error);
       return null;
     }
-  }, [isComposeOpen]);
+  }, [isComposeOpen, activeConnection?.id]);
 
   // Cast draft to our extended type that includes CC and BCC
   const typedDraft = draft as unknown as DraftType;
@@ -235,17 +216,7 @@ export function CreateEmail({
   return (
     <>
       <Dialog open={!!isComposeOpen} onOpenChange={handleDialogClose}>
-        <div className="flex min-h-screen flex-col items-center justify-center gap-1">
-          <div className="flex w-[750px] justify-start">
-            <DialogClose asChild className="flex">
-              <button className="dark:bg-panelDark flex items-center gap-1 rounded-lg bg-[#F0F0F0] px-2 py-1 hover:bg-gray-100 dark:hover:bg-[#404040] transition-colors cursor-pointer">
-                <X className="fill-muted-foreground mt-0.5 h-3.5 w-3.5 dark:fill-[#929292]" />
-                <span className="text-muted-foreground text-sm font-medium dark:text-white">
-                  esc
-                </span>
-              </button>
-            </DialogClose>
-          </div>
+        <ComposerWindow>
           {isDraftLoading && !ownsDraftRef.current ? (
             <div className="flex h-[600px] w-[750px] items-center justify-center rounded-2xl border">
               <div className="text-center">
@@ -258,6 +229,7 @@ export function CreateEmail({
               key={composerKey}
               className="mb-12 rounded-2xl border"
               onSendEmail={handleSendEmail}
+              initialFromName={undoEmailData?.fromName ?? typedDraft?.fromName}
               initialMessage={
                 undoEmailData?.message || 
                 typedDraft?.content || 
@@ -295,7 +267,7 @@ export function CreateEmail({
               settingsLoading={settingsLoading}
             />
           )}
-        </div>
+        </ComposerWindow>
       </Dialog>
     </>
   );

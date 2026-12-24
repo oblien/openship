@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import Link from "next/link";
+import { FormSkeleton, SkeletonList } from "@/components/ui/Skeleton";
 import { Icon, type IconName } from "@repo/ui/icons";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -28,7 +29,7 @@ export function instanceProgress(state: InstanceStatus): string {
   if (state.handoff.status === "complete") return "Connected to the active instance";
   if (state.role === "quiescing") return "Waiting for current operations to finish";
   if (state.handoff.provisioning && state.role === "active")
-    return "Preparing Openship on your server";
+    return "Preparing OpenShip on your server";
   return {
     offered: "Waiting for the other instance",
     frozen: "Transferring your instance",
@@ -111,7 +112,7 @@ export function InstanceProgress({
         {instanceProgress(state)}
       </div>
       <p className="text-xs leading-relaxed text-muted-foreground">
-        Your apps stay on their servers. Openship pauses new operations while control moves.
+        Your apps stay on their servers. OpenShip pauses new operations while control moves.
       </p>
       {(error || h?.error) && (
         <p role="alert" className="whitespace-pre-line text-sm text-destructive">
@@ -129,9 +130,9 @@ export function InstanceProgress({
             Cancel move
           </Button>
         )}
-        {h?.provisioning?.deploymentId && (
+        {state.role === "active" && h?.provisioning?.deploymentId && (
           <Button asChild size="sm" variant="ghost">
-            <Link href={`/deployments/${h.provisioning.deploymentId}`}>View deployment</Link>
+            <Link href={`/build/${h.provisioning.deploymentId}`}>View deployment</Link>
           </Button>
         )}
       </div>
@@ -214,7 +215,7 @@ export function InstanceLocation({
         )}
       </section>
     ) : error ? null : (
-      <div className="rounded-2xl bg-card p-5 text-sm text-muted-foreground">{copy.loading}</div>
+      <FormSkeleton label={copy.loading} className="rounded-2xl bg-card p-5" />
     );
   const remote = ["retired", "connected"].includes(state.role) && !!state.connection;
   const retiredServer = !state.desktop && state.role === "retired";
@@ -692,9 +693,7 @@ export function InstanceMoveDialog({
               </>
             )}
             {action === "return" && remoteHosts === null && !error && (
-              <p role="status" className="text-sm text-muted-foreground">
-                {copy.loading}
-              </p>
+              <SkeletonList label={copy.loading} count={2} />
             )}
             {(action === "move" ||
               action === "send" ||

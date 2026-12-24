@@ -26,6 +26,7 @@
 
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { Transform } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import type { BackupExecutor, ServiceHandle } from "./types";
 
 export type TransferMode = "auto" | "stream" | "direct" | "rsync";
@@ -161,28 +162,43 @@ export async function transferVolume(
 
   // stream: tar out of the source helper → into the target helper. Works within
   // one daemon or across two (src.exec / dst.exec may differ).
+  opts?.signal?.throwIfAborted();
   const read = await src.exec.streamPath(src.handle, src.sourceId, {
     compression: plan.compression,
-    allowEmpty: true,
   });
   // Observe source termination from the start, including a rejected target
   // setup. A broken destination must not leave the producer streaming forever.
   void read.awaitExit.catch((diagnosticFailure) => {
     observeCaughtError(diagnosticFailure, "adapters/backup/volume-transfer");
   });
-  let source = read.stdout;
-  if (opts?.onProgress) {
-    let moved = 0;
-    const counter = new Transform({
-      transform(chunk: Buffer, _enc, cb) {
-        moved += chunk.length;
-        opts.onProgress!(moved);
-        cb(null, chunk);
-      },
-    });
-    read.stdout.on("error", (err) => { observeCaughtError(err, "adapters/backup/volume-transfer"); return counter.destroy(err); });
-    source = read.stdout.pipe(counter);
-  }
+  let moved = 0;
+  const source = new Transform({
+    transform(chunk: Buffer, _enc, cb) {
+      moved += chunk.length;
+      opts?.onProgress?.(moved);
+      cb(null, chunk);
+    },
+    // Docker stages the upload through EOF before it can touch the target.
+    // Drain stdout first: the source process may be blocked writing its archive.
+    flush(cb) {
+      void read.awaitExit.then(
+        ({ code, stderr }) => {
+          if (code === 0) cb();
+          else cb(new Error(`Volume transfer failed (${src.sourceId}): ${stderr || `exit ${code}`}`));
+        },
+        (error: unknown) => {
+          // diagnostics-ignore: The flush callback propagates the rejected exit to the receiver and pipeline.
+          cb(error instanceof Error
+            ? error
+            : new Error(`Could not confirm source exit (${src.sourceId})`, { cause: error }));
+        },
+      );
+    },
+  });
+  const streamed = pipeline(read.stdout, source, { signal: opts?.signal });
+  void streamed.catch(() => {
+    // diagnostics-ignore: The receiver or the await below propagates failures during startup.
+  });
   try {
     const { bytesWritten } = await dst.exec.receiveStream(dst.handle, dst.sourceId, source, {
       compression: plan.compression,
@@ -190,8 +206,7 @@ export async function transferVolume(
       sourceIsFile: src.isFile,
       signal: opts?.signal,
     });
-    const exit = await read.awaitExit;
-    if (exit.code !== 0) throw new Error(`Volume transfer failed (${src.sourceId}): ${exit.stderr || `exit ${exit.code}`}`);
+    await streamed;
     return { bytesMoved: bytesWritten, strategy: "stream", compression: plan.compression };
   } finally {
     source.destroy();

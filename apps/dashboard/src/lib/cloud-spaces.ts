@@ -1,10 +1,11 @@
 import { PLAN_IDS, resolvePlan, toPricingLocale } from "@repo/core";
 
-/** Keep the execution identity in Cloud space links, not the subscription ID. */
-export function cloudSpaceHref(serverId: string, tab?: "activity") {
-  const query = new URLSearchParams({ pool: serverId });
-  if (tab) query.set("tab", tab);
-  return `/resources?${query}`;
+import { planResourceHref, type PlanDetailTab } from "./billing-links";
+
+export type CloudPlanTab = PlanDetailTab;
+
+export function cloudSpaceHref(serverId: string, tab?: CloudPlanTab, params?: URLSearchParams) {
+  return planResourceHref({ pool: serverId }, tab, params);
 }
 
 /** Use catalog names without silently calling an unknown offer Free. */

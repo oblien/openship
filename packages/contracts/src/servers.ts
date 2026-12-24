@@ -1,3 +1,5 @@
+import { providerBinding } from "./providers";
+import { EdgePagesSchema } from "./edge-pages";
 import { ServerSecuritySchemas } from "./server-security";
 import {
   NetworkCollectionSchemas,
@@ -52,6 +54,7 @@ export const ResourceUsageSampleSchema = Type.Pick(CloudWorkspaceUsageSchema, [
 ]);
 export type ResourceUsageSample = Static<typeof ResourceUsageSampleSchema>;
 
+import { SourceMachineSchema } from "./compute/schemas";
 const nullableString = Type.Union([Type.String(), Type.Null()]);
 export const ServerNetworkSettingsSchema = Type.Object({
   internetAccess: Type.Union([Type.Boolean(), Type.Null()]),
@@ -78,6 +81,7 @@ const connectionFields = {
     ]),
   ),
   sshPassword: Type.Optional(nullableString),
+  sshHostFingerprint: Type.Optional(Type.String({ pattern: "^SHA256:[A-Za-z0-9+/]{43}$" })),
   sshKeyPath: Type.Optional(nullableString),
   sshPrivateKey: Type.Optional(nullableString),
   sshKeyPassphrase: Type.Optional(nullableString),
@@ -85,17 +89,32 @@ const connectionFields = {
   sshTransport: Type.Optional(Type.Union([Type.Literal("direct"), Type.Literal("cloudflare")])),
   sshArgs: Type.Optional(nullableString),
 };
-export const CreateServerInputSchema = Type.Object(
+export const SshServerInputSchema = Type.Object(
   {
     ...connectionFields,
+    sourceMachine: Type.Optional(SourceMachineSchema),
     sshHost: Type.String({ minLength: 1 }),
   },
   { additionalProperties: false },
 );
+export const CreateServerInputSchema = Type.Union([SshServerInputSchema,
+  Type.Object({ oblienCredentialId: Type.String({ minLength: 1, maxLength: 128 }) }, { additionalProperties: false })]);
 /** Manual GPU mark: "yes"/"no" override the probe, `null` goes back to following it. */
 export const GpuOverrideSchema = Type.Union([Type.Literal("yes"), Type.Literal("no"), Type.Null()]);
+/** Bounds shared with the `servers_build_cache_budget_check` database constraint. */
+export const BUILD_CACHE_BUDGET_MIN_BYTES = 1024 ** 3;
+export const BUILD_CACHE_BUDGET_MAX_BYTES = 64 * 1024 ** 4;
+/** Managed build-cache budget in bytes; `null` returns to the automatic share of the disk. */
+export const BuildCacheBudgetSchema = Type.Union([
+  Type.Integer({ minimum: BUILD_CACHE_BUDGET_MIN_BYTES, maximum: BUILD_CACHE_BUDGET_MAX_BYTES }),
+  Type.Null(),
+]);
 export const UpdateServerInputSchema = Type.Object(
-  { ...connectionFields, gpuOverride: Type.Optional(GpuOverrideSchema) },
+  {
+    ...connectionFields,
+    gpuOverride: Type.Optional(GpuOverrideSchema),
+    buildCacheBudgetBytes: Type.Optional(BuildCacheBudgetSchema),
+  },
   { additionalProperties: false },
 );
 
@@ -116,6 +135,7 @@ export const ServerGpuSchema = Type.Object(
   { additionalProperties: false },
 );
 export type ServerGpu = Static<typeof ServerGpuSchema>;
+export type SshServerInput = Static<typeof SshServerInputSchema>;
 export type CreateServerInput = Static<typeof CreateServerInputSchema>;
 export type UpdateServerInput = Static<typeof UpdateServerInputSchema>;
 
@@ -129,7 +149,18 @@ export const HostChannelSchema = Type.Object(
   { additionalProperties: false },
 );
 
+const ingressGroup = Type.Object({
+  all: Type.Boolean(),
+  ranges: Type.Array(Type.Object({ start: Type.Integer({ minimum: 1, maximum: 65535 }), end: Type.Integer({ minimum: 1, maximum: 65535 }) })),
+});
 const serverFields = {
+  cloudResource: Type.Optional(Type.Object({
+    ...providerBinding,
+    // Only OpenShip-provisioned resources have a destructive provider lifecycle.
+    destinationId: Type.Optional(Type.String()),
+  })),
+  destination: Type.Optional(Type.Object({ provider: Type.String(), region: Type.String(), regionLabel: Type.String() })),
+  providerConsole: Type.Optional(Type.Object({ vmId: Type.String({ pattern: "^[A-Za-z0-9_-]{1,128}$" }) })),
   id: Type.String(),
   source: Type.Optional(Type.Union([Type.Literal("local"), Type.Literal("cloud")])),
   /** Canonical IDs for an explicitly linked destination, for UI selection only. */
@@ -151,11 +182,16 @@ const serverFields = {
   createdAt: Type.String(),
   country: nullableString,
   sshTransport: Type.Union([Type.Literal("direct"), Type.Literal("cloudflare")]),
-  connection: Type.Optional(Type.Union([Type.Literal("local"), Type.Literal("ssh"), Type.Literal("cloud")])),
+  connection: Type.Optional(Type.Union([Type.Literal("local"), Type.Literal("ssh"), Type.Literal("cloud"), Type.Literal("oblien")])),
   managed: Type.Optional(Type.Union([CloudWorkspaceSchema, Type.Null()])),
   terminalSessionLimit: Type.Optional(Type.Integer({ minimum: 0 })),
   /** Absent on managed (cloud) servers, which have no GPU model. */
   gpu: Type.Optional(ServerGpuSchema),
+  /**
+   * Configured managed build-cache budget; null = automatic. Absent on managed (cloud) servers,
+   * the local row and migration sources, which do not use managed build caches.
+   */
+  buildCacheBudgetBytes: Type.Optional(BuildCacheBudgetSchema),
   capabilities: Type.Optional(Type.Object({
     monitor: Type.Boolean(),
     terminal: Type.Boolean(),
@@ -163,6 +199,11 @@ const serverFields = {
     hostConfiguration: Type.Boolean(),
     ssh: Type.Boolean(),
     networkSettings: Type.Optional(Type.Boolean()),
+    /**
+     * The caller can change `buildCacheBudgetBytes`: a supported server, server admin and a
+     * writable credential.
+     */
+    buildCacheBudget: Type.Optional(Type.Boolean()),
   }, { additionalProperties: false })),
 };
 /** Explicitly excludes password, private-key material and passphrase, including ciphertext. */
@@ -510,11 +551,17 @@ export const ServerCollectionSchemas = {
   connectManaged: { action: "admin", input: Type.Object({ serverId: Type.String({ minLength: 1, maxLength: 128, pattern: "^[A-Za-z0-9_-]+$" }) }, { additionalProperties: false }), output: CloudWorkspaceSchema },
   testConnection: {
     action: "write",
-    input: CreateServerInputSchema,
+    input: SshServerInputSchema,
     output: ServerConnectionTestResultSchema,
   },
 } as const satisfies Record<string, ResourceOperationSchema>;
 export const ServerResourceSchemas = {
+  getFirewall: { action: "read", output: Type.Object({
+    revision: Type.Integer({ minimum: 0 }), edgeSeparated: Type.Boolean(),
+    private: ingressGroup, edge: ingressGroup, publicTcp: ingressGroup,
+  }) },
+  getEdgePages: { action: "read", output: Type.Object({ config: EdgePagesSchema }) },
+  updateEdgePages: { action: "admin", input: EdgePagesSchema, output: Type.Object({ config: EdgePagesSchema }) },
   ...ServerSecuritySchemas,
   ...ManagedServerResourceSchemas,
   usage: { action: "read", output: CloudWorkspaceUsageSchema },

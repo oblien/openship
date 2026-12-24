@@ -1,0 +1,31 @@
+---
+title: "Cómo mover tu web sin interrumpir el correo"
+description: "Sigue el destino de MX antes de cambiar la IP."
+date: "2026-12-16"
+category: "Guide"
+imageAlt: "Buzones de ejemplo en OpenShip Mail"
+author: "OpenShip Team"
+---
+
+Aunque el registro MX siga intacto, el servidor de correo puede acabar en otra dirección.
+
+## Haz la prueba
+
+Usa tu dominio, guarda las direcciones de cada servidor MX y exporta la zona DNS.
+
+```sh
+domain=example.com
+dig +short MX "$domain"
+dig +short A "$domain"
+dig +short AAAA "$domain"
+dig +short TXT "$domain"
+dig +short TXT "_dmarc.$domain"
+```
+
+## Qué comprobar
+
+Si el destino es el dominio raíz, consulta al proveedor de correo antes de cambiarlo. Conserva SPF, DKIM y DMARC. Envía un mensaje externo y responde.
+
+[Guía de OpenShip](/docs/guides/custom-domains)
+
+Referencia · [Cloudflare email records](https://developers.cloudflare.com/dns/manage-dns-records/how-to/email-records/)

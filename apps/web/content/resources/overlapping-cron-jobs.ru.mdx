@@ -1,0 +1,41 @@
+---
+title: "Что делать, если задание запускается каждые пять минут, а работает семь?"
+description: "Защита от параллельного запуска в PostgreSQL."
+date: "2026-12-16"
+category: "Engineering"
+imageAlt: "Задача обновления сумм заказов каждые пять минут"
+author: "OpenShip Team"
+---
+
+Пересчёт статистики можно пропустить. Для отдельных счетов нужна очередь.
+
+## Проверка
+
+Откройте две сессии одной базы. Запустите B, пока транзакция A открыта.
+
+```sql
+-- A
+BEGIN;
+SELECT pg_try_advisory_xact_lock(8241, 1);
+
+-- B
+BEGIN;
+SELECT pg_try_advisory_xact_lock(8241, 1);
+ROLLBACK;
+
+-- A
+COMMIT;
+
+-- B
+BEGIN;
+SELECT pg_try_advisory_xact_lock(8241, 1);
+COMMIT;
+```
+
+## Что проверить
+
+B вернёт false. Завершите обе транзакции и повторите опыт. Обновляйте данные в соединении, получившем блокировку.
+
+[Руководство OpenShip](/docs/guides/jobs)
+
+Источник · [PostgreSQL · Advisory locks](https://www.postgresql.org/docs/current/explicit-locking.html#ADVISORY-LOCKS)

@@ -39,6 +39,7 @@ curl -X POST "$OPENSHIP_URL/api/projects/proj_123/incoming-webhooks" \
 | `name` | Display name; defaults to `Webhook`. |
 | `authMode` | `token` (default), `hmac`, or `none`; `none` is not allowed for jobs. |
 | `actionConfig.serviceId` / `serviceIds` | Restrict a deploy action to services within this project. |
+| `actionConfig.acceptComposeChanges` | Accept the current Compose source as reviewed for this deploy. Without it, a changed Compose file blocks the deploy with `COMPOSE_REVIEW_REQUIRED` (HTTP 409), and the delivery record lists the added, changed, and removed services. |
 | `actionConfig.jobKey` | Required for a job action. |
 
 The returned hook includes its URL and, where authorized, a secret. Store that secret securely.
@@ -80,6 +81,10 @@ update external senders to use the new secret.
 `deliveries(projectId)` lists a project's events. `hookDeliveries(projectId, hookId)` selects one hook;
 `listDeliveries()` lists events visible across the selected organization. Pagination filters access
 before selecting the page.
+
+Failed deliveries record the underlying failure reason in the delivery feed. In the dashboard, recent deliveries appear on the project's **Webhooks** tab, where failed rows can be expanded to view the recorded error text (as well as any changed Compose services for refused deployments). Deliveries can also be inspected via the CLI (`openship webhook deliveries --project <id>`) or via `GET /api/projects/:id/webhook-deliveries`.
+
+When an incoming webhook dispatch fails inside the action, the HTTP response returns status `502` with a machine-readable error code in the response body (for example `{"error":"Action failed","code":"COMPOSE_REVIEW_REQUIRED"}`). Authentication and missing hook failures return an opaque `404 {"error":"Not found"}` so valid hook IDs cannot be probed.
 
 ## Dispatch a provider webhook
 

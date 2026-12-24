@@ -1,4 +1,4 @@
-import { AppError } from "@repo/core";
+import { AppError, cloudProjectActivityScope } from "@repo/core";
 import { diagnostics } from "@repo/core/diagnostics";
 import { repos, type Project, type Deployment } from "@repo/db";
 import type { PreDeployBackupPolicy } from "../backups/triggers/pre-deploy";
@@ -159,7 +159,7 @@ export async function admitCloudBuild(
               organizationId: dep.organizationId,
             }),
           undefined,
-          { scope: `project:${project.id}` },
+          { scope: cloudProjectActivityScope(project.id) },
         );
         sample = await sampleCloudWorkspaceResources(dep.organizationId, project.workspaceId!, sampleUsage);
       }
@@ -247,6 +247,15 @@ export async function drainCloudBuildQueue(workspaceId?: string) {
  * candidate must acquire its exact execution lock before any recovery occurs. */
 export async function recoverCloudBuildQueue() {
   if (!env.CLOUD_MODE) return { recovered: 0 };
+  const { recoverUnfinishedDeploymentExecutions } = await import("./deployment-recovery");
+  // An unreachable managed server must not hold up SSH-session recovery.
+  const [managed, other] = await Promise.all([
+    recoverManagedBuildActivities(), recoverUnfinishedDeploymentExecutions(),
+  ]);
+  return { recovered: managed.recovered + other };
+}
+
+async function recoverManagedBuildActivities() {
   const candidates = [];
   for (let offset = 0; ; offset += 200) {
     const page = await repos.cloudBuildActivity.listUnfinished({ limit: 200, offset });

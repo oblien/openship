@@ -78,14 +78,17 @@ export const serviceDependencies: ServiceDependencies = {
     list: (ctx, id) =>
       run(async () => visible(ctx, await service.listServices(ctx, id), (row) => row.id)),
     async create(ctx, id, input) {
-      await assertHostMountWriteAccess(ctx, input);
+      await assertHostMountWriteAccess(ctx, input, id);
       const result = await run(() => service.createService(ctx, id, input));
       record(ctx, result.id, "write", { operation: "create", projectId: id, name: result.name });
       return result;
     },
     async sync(ctx, id, input) {
-      await assertHostMountWriteAccess(ctx, input);
-      if (input.services.length === 0)
+      const [services, settings] = "services" in input
+        ? [input.services, undefined] as const
+        : [input.changed, input] as const;
+      await assertHostMountWriteAccess(ctx, { services }, id);
+      if (services.length === 0 && !settings?.removed.length)
         throw new OperationError(
           "Refusing to sync an empty compose service list",
           400,
@@ -98,13 +101,15 @@ export const serviceDependencies: ServiceDependencies = {
         service.syncComposeServices(
           ctx,
           id,
-          input.services as Parameters<typeof service.syncComposeServices>[2],
+          services,
+          settings,
         ),
       );
       record(ctx, "*", "write", {
         operation: "sync",
         projectId: id,
-        serviceNames: input.services.map((row) => row.name),
+        serviceNames: services.map((row) => row.name),
+        ...(settings?.removed.length ? { removedServiceIds: settings.removed } : {}),
       });
       return result;
     },
@@ -116,7 +121,7 @@ export const serviceDependencies: ServiceDependencies = {
   resources: {
     get: (ctx, projectId, id) => run(() => service.getService(ctx, projectId, id)),
     async update(ctx, projectId, id, input) {
-      await assertHostMountWriteAccess(ctx, input);
+      await assertHostMountWriteAccess(ctx, input, projectId);
       const result = await run(() => service.updateService(ctx, projectId, id, input));
       record(ctx, id, "write", { operation: "update", projectId, fields: Object.keys(input) });
       return result;

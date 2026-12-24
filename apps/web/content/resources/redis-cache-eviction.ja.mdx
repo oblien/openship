@@ -1,0 +1,27 @@
+---
+title: "Redis のキーが TTL より早く消える理由"
+description: "有効期限切れとメモリ不足による削除を区別します。"
+date: "2026-12-16"
+category: "Databases"
+imageAlt: "Redis で1,476件の削除と期限切れ0件を確認"
+author: "OpenShip Team"
+---
+
+Redis は空きメモリを確保するため期限前にキーを削除できます。再起動がないことを確認し、同じノードで1分間隔で比較します。
+
+## 試してみる
+
+上限 2 MB、`allkeys-lru` のテストで、削除は1,476件、期限切れは0件でした。
+
+```sh
+redis-cli INFO stats | grep -E '^(evicted_keys|expired_keys|keyspace_hits|keyspace_misses):'
+redis-cli INFO memory | grep -E '^(used_memory|maxmemory|maxmemory_policy):'
+```
+
+## 確認のポイント
+
+ヒット900件とミス100件ならヒット率は90%です。98%ならミスは20件です。失えないセッションやジョブは破棄できるキャッシュと分けます。
+
+[OpenShip ガイド](/docs/guides/logs-monitoring)
+
+参考 · [Redis eviction policies](https://redis.io/docs/latest/develop/reference/eviction/)

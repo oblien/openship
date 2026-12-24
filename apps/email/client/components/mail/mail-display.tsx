@@ -47,7 +47,8 @@ import { TextShimmer } from '../ui/text-shimmer';
 import { useThread } from '@/hooks/use-threads';
 import { BimiAvatar } from '../ui/bimi-avatar';
 import { RenderLabels } from './render-labels';
-import { cleanHtml } from '@/lib/email-utils';
+import { RecipientDetails } from './recipient-details';
+import { printMailMessages } from '@/lib/mail-print';
 import { downloadAttachment, openAttachment, openAttachmentViewer } from '@/lib/attachment-actions';
 import { MailContent } from './mail-content';
 import { m } from '@/paraglide/messages';
@@ -238,13 +239,6 @@ const MailDisplayLabels = ({ labels }: { labels: string[] }) => {
       })}
     </div>
   );
-};
-
-// Helper function to clean email display
-const cleanEmailDisplay = (email?: string) => {
-  if (!email) return '';
-  const match = email.match(/([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/);
-  return match ? match[1] : email;
 };
 
 // Helper function to clean name display
@@ -555,6 +549,8 @@ const MoreAboutQuery = ({
 
 const MailDisplay = ({ emailData, index, totalEmails, demo, threadAttachments }: Props) => {
   const [isCollapsed, setIsCollapsed] = useState<boolean>(false);
+  const blockTrpc = useTRPC();
+  const blockSender = useMutation(blockTrpc.blockedSenders.set.mutationOptions());
   const { data: threadData } = useThread(emailData.threadId ?? null);
   const { folder } = useParams<{ folder: string }>();
   const { data: loadedAttachments, refetch: fetchMessageAttachments } = useAttachments(
@@ -745,380 +741,9 @@ const MailDisplay = ({ emailData, index, totalEmails, demo, threadAttachments }:
     toast.success('Email copied to clipboard');
   }, []);
 
-  // email printing
   const printMail = () => {
     try {
-      // Create a hidden iframe for printing
-      const printFrame = document.createElement('iframe');
-      printFrame.style.position = 'absolute';
-      printFrame.style.top = '-9999px';
-      printFrame.style.left = '-9999px';
-      printFrame.style.width = '0px';
-      printFrame.style.height = '0px';
-      printFrame.style.border = 'none';
-
-      document.body.appendChild(printFrame);
-
-      // Generate clean, simple HTML content for printing
-      const printContent = `
-      <!DOCTYPE html>
-      <html>
-        <head>
-          <meta charset="utf-8">
-          <title>Print Email - ${emailData.subject || 'No Subject'}</title>
-          <style>
-            * {
-              margin: 0;
-              padding: 0;
-              box-sizing: border-box;
-            }
-
-            body {
-              font-family: 'Gellix', 'SF Arabic', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
-              line-height: 1.5;
-              color: #333;
-              background: white;
-              padding: 20px;
-              font-size: 12px;
-            }
-
-            .email-container {
-              max-width: 100%;
-              margin: 0 auto;
-              background: white;
-            }
-
-            .email-header {
-              margin-bottom: 25px;
-            }
-
-            .email-title {
-              font-size: 18px;
-              font-weight: bold;
-              color: #000;
-              margin-bottom: 15px;
-              word-wrap: break-word;
-            }
-
-            .email-meta {
-              margin-bottom: 20px;
-            }
-
-            .meta-row {
-              margin-bottom: 5px;
-              display: flex;
-              align-items: flex-start;
-            }
-
-            .meta-label {
-              font-weight: bold;
-              min-width: 60px;
-              color: #333;
-              margin-right: 10px;
-            }
-
-            .meta-value {
-              flex: 1;
-              word-wrap: break-word;
-              color: #333;
-            }
-
-            .separator {
-              width: 100%;
-              height: 1px;
-              background: #ddd;
-              margin: 20px 0;
-            }
-
-            .email-body {
-              margin: 20px 0;
-              background: white;
-            }
-
-            .email-content {
-              word-wrap: break-word;
-              overflow-wrap: break-word;
-              font-size: 12px;
-              line-height: 1.6;
-            }
-
-            .email-content img {
-              max-width: 100% !important;
-              height: auto !important;
-              display: block;
-              margin: 10px 0;
-            }
-
-            .email-content table {
-              width: 100%;
-              border-collapse: collapse;
-              margin: 10px 0;
-            }
-
-            .email-content td, .email-content th {
-              padding: 6px;
-              text-align: left;
-              font-size: 11px;
-            }
-
-            .email-content a {
-              color: #0066cc;
-              text-decoration: underline;
-            }
-
-            .attachments-section {
-              margin-top: 25px;
-              background: white;
-            }
-
-            .attachments-title {
-              font-size: 14px;
-              font-weight: bold;
-              color: #000;
-              margin-bottom: 10px;
-            }
-
-            .attachment-item {
-              margin-bottom: 5px;
-              font-size: 11px;
-              padding: 3px 0;
-            }
-
-            .attachment-name {
-              font-weight: 500;
-              color: #333;
-            }
-
-            .attachment-size {
-              color: #666;
-              font-size: 10px;
-            }
-
-            .labels-section {
-              margin: 10px 0;
-            }
-
-            .label-badge {
-              display: inline-block;
-              padding: 2px 6px;
-              background: #f5f5f5;
-              color: #333;
-              font-size: 10px;
-              margin-right: 5px;
-              margin-bottom: 3px;
-            }
-
-            @media print {
-              body {
-                margin: 0;
-                padding: 15px;
-                font-size: 11px;
-                -webkit-print-color-adjust: exact;
-                print-color-adjust: exact;
-              }
-
-              .email-container {
-                max-width: none;
-                width: 100%;
-              }
-
-
-              .separator {
-                background: #000 !important;
-              }
-
-              .email-content a {
-                color: #000 !important;
-              }
-
-              .label-badge {
-                background: #f0f0f0 !important;
-                border: 1px solid #ccc;
-              }
-
-              .no-print {
-                display: none !important;
-              }
-
-              /* Remove any default borders */
-              * {
-                border: none !important;
-                box-shadow: none !important;
-              }
-
-              /* Ensure clean page breaks */
-              .email-header {
-                page-break-after: avoid;
-              }
-
-              .attachments-section {
-                page-break-inside: avoid;
-              }
-            }
-
-            @page {
-              margin: 0.5in;
-              size: A4;
-            }
-          </style>
-        </head>
-        <body>
-          <div class="email-container">
-            <!-- Email Header -->
-            <div class="email-header">
-              <h1 class="email-title">${emailData.subject || 'No Subject'}</h1>
-
-              ${
-                emailData?.tags && emailData.tags.length > 0
-                  ? `
-                <div class="labels-section">
-                  ${emailData.tags
-                    .map((tag) => `<span class="label-badge">${tag.name}</span>`)
-                    .join('')}
-                </div>
-              `
-                  : ''
-              }
-
-              <div class="email-meta">
-                <div class="meta-row">
-                  <span class="meta-label">From:</span>
-                  <span class="meta-value">
-                    ${cleanNameDisplay(emailData.sender?.name)}
-                    ${emailData.sender?.email ? `&lt;${emailData.sender.email}&gt;` : ''}
-                  </span>
-                </div>
-
-                ${
-                  emailData.to && emailData.to.length > 0
-                    ? `
-                  <div class="meta-row">
-                    <span class="meta-label">To:</span>
-                    <span class="meta-value">
-                      ${emailData.to
-                        .map(
-                          (recipient) =>
-                            `${cleanNameDisplay(recipient.name)} &lt;${recipient.email}&gt;`,
-                        )
-                        .join(', ')}
-                    </span>
-                  </div>
-                `
-                    : ''
-                }
-
-                ${
-                  emailData.cc && emailData.cc.length > 0
-                    ? `
-                  <div class="meta-row">
-                    <span class="meta-label">CC:</span>
-                    <span class="meta-value">
-                      ${emailData.cc
-                        .map(
-                          (recipient) =>
-                            `${cleanNameDisplay(recipient.name)} &lt;${recipient.email}&gt;`,
-                        )
-                        .join(', ')}
-                    </span>
-                  </div>
-                `
-                    : ''
-                }
-
-                ${
-                  emailData.bcc && emailData.bcc.length > 0
-                    ? `
-                  <div class="meta-row">
-                    <span class="meta-label">BCC:</span>
-                    <span class="meta-value">
-                      ${emailData.bcc
-                        .map(
-                          (recipient) =>
-                            `${cleanNameDisplay(recipient.name)} &lt;${recipient.email}&gt;`,
-                        )
-                        .join(', ')}
-                    </span>
-                  </div>
-                `
-                    : ''
-                }
-
-                <div class="meta-row">
-                  <span class="meta-label">Date:</span>
-                  <span class="meta-value">${formatDate(emailData.receivedOn)}</span>
-                </div>
-              </div>
-            </div>
-
-            <div class="separator"></div>
-
-            <!-- Email Body -->
-            <div class="email-body">
-              <div class="email-content">
-                ${cleanHtml(emailData?.decodedBody || '')}
-              </div>
-            </div>
-
-            <!-- Attachments -->
-            ${
-              attachmentMetadata.length > 0
-                ? `
-              <div class="attachments-section">
-                <h2 class="attachments-title">Attachments (${attachmentMetadata.length})</h2>
-                ${attachmentMetadata
-                  .map(
-                    (attachment) => `
-                  <div class="attachment-item">
-                    <span class="attachment-name">${attachment.filename}</span>
-                    ${formatFileSize(attachment.size) ? ` - <span class="attachment-size">${formatFileSize(attachment.size)}</span>` : ''}
-                  </div>
-                `,
-                  )
-                  .join('')}
-              </div>
-            `
-                : ''
-            }
-          </div>
-        </body>
-      </html>
-    `;
-
-      if (printFrame.contentWindow) {
-        // Write content to the iframe
-        const iframeDoc = printFrame.contentDocument || printFrame.contentWindow.document;
-        iframeDoc.open();
-        iframeDoc.write(printContent);
-        iframeDoc.close();
-
-        // Wait for content to load, then print
-        printFrame.onload = function () {
-          setTimeout(() => {
-            try {
-              if (!printFrame.contentWindow) {
-                console.error('Failed to get iframe window');
-                return;
-              }
-              // Focus the iframe and print
-              printFrame.contentWindow.focus();
-              printFrame.contentWindow.print();
-
-              // Clean up - remove the iframe after a delay
-              setTimeout(() => {
-                if (printFrame && printFrame.parentNode) {
-                  document.body.removeChild(printFrame);
-                }
-              }, 1000);
-            } catch (error) {
-              console.error('Error during print:', error);
-              // Clean up on error
-              if (printFrame && printFrame.parentNode) {
-                document.body.removeChild(printFrame);
-              }
-            }
-          }, 500);
-        };
-      }
+      printMailMessages([{ ...emailData, attachments: attachmentMetadata }]);
     } catch (error) {
       console.error('Error printing email:', error);
       toast.error('Failed to print email. Please try again.');
@@ -1351,55 +976,27 @@ const MailDisplay = ({ emailData, index, totalEmails, demo, threadAttachments }:
                                     </span>
                                     {emailData?.sender?.name !== emailData?.sender?.email && (
                                       <span className="text-muted-foreground text-nowrap">
-                                        {cleanEmailDisplay(emailData?.sender?.email)}
+                                        {emailData?.sender?.email}
                                       </span>
                                     )}
                                   </div>
                                 </div>
-                                <div className="flex">
-                                  <span className="w-24 text-nowrap text-end text-gray-500">
-                                    {m['common.mailDisplay.to']()}:
-                                  </span>
-                                  <span className="text-muted-foreground ml-3 text-nowrap">
-                                    {emailData?.to
-                                      ?.map((t) => cleanEmailDisplay(t.email))
-                                      .join(', ')}
-                                  </span>
-                                </div>
-                                {emailData?.replyTo && emailData.replyTo.length > 0 && (
-                                  <div className="flex">
-                                    <span className="w-24 text-nowrap text-end text-gray-500">
-                                      {m['common.mailDisplay.replyTo']()}:
-                                    </span>
-                                    <span className="text-muted-foreground ml-3 text-nowrap">
-                                      {cleanEmailDisplay(emailData?.replyTo)}
-                                    </span>
-                                  </div>
-                                )}
-                                {emailData?.cc && emailData.cc.length > 0 && (
-                                  <div className="flex">
-                                    <span className="shrink-0text-nowrap w-24 text-end text-gray-500">
-                                      {m['common.mailDisplay.cc']()}:
-                                    </span>
-                                    <span className="text-muted-foreground ml-3 text-nowrap">
-                                      {emailData?.cc
-                                        ?.map((t) => cleanEmailDisplay(t.email))
-                                        .join(', ')}
-                                    </span>
-                                  </div>
-                                )}
-                                {emailData?.bcc && emailData.bcc.length > 0 && (
-                                  <div className="flex">
-                                    <span className="w-24 text-end text-gray-500">
-                                      {m['common.mailDisplay.bcc']()}:
-                                    </span>
-                                    <span className="text-muted-foreground ml-3 text-nowrap">
-                                      {emailData?.bcc
-                                        ?.map((t) => cleanEmailDisplay(t.email))
-                                        .join(', ')}
-                                    </span>
-                                  </div>
-                                )}
+                                <RecipientDetails
+                                  label={m['common.mailDisplay.to']()}
+                                  recipients={emailData?.to}
+                                />
+                                <RecipientDetails
+                                  label={m['common.mailDisplay.replyTo']()}
+                                  recipients={emailData?.replyTo}
+                                />
+                                <RecipientDetails
+                                  label={m['common.mailDisplay.cc']()}
+                                  recipients={emailData?.cc}
+                                />
+                                <RecipientDetails
+                                  label={m['common.mailDisplay.bcc']()}
+                                  recipients={emailData?.bcc}
+                                />
                                 <div className="flex">
                                   <span className="w-24 text-end text-gray-500">
                                     {m['common.mailDisplay.date']()}:
@@ -1416,7 +1013,7 @@ const MailDisplay = ({ emailData, index, totalEmails, demo, threadAttachments }:
                                     {m['common.mailDisplay.mailedBy']()}:
                                   </span>
                                   <span className="text-muted-foreground ml-3 text-nowrap">
-                                    {cleanEmailDisplay(emailData?.sender?.email)}
+                                    {emailData?.sender?.email}
                                   </span>
                                 </div>
                                 <div className="flex">
@@ -1424,7 +1021,7 @@ const MailDisplay = ({ emailData, index, totalEmails, demo, threadAttachments }:
                                     {m['common.mailDisplay.signedBy']()}:
                                   </span>
                                   <span className="text-muted-foreground ml-3 text-nowrap">
-                                    {cleanEmailDisplay(emailData?.sender?.email)}
+                                    {emailData?.sender?.email}
                                   </span>
                                 </div>
                                 {emailData.tls && (
@@ -1470,6 +1067,12 @@ const MailDisplay = ({ emailData, index, totalEmails, demo, threadAttachments }:
                               </button>
                             </DropdownMenuTrigger>
                             <DropdownMenuContent align="end" className="bg-white dark:bg-[#313131]">
+                              {!demo && emailData.sender?.email && <DropdownMenuItem disabled={blockSender.isPending}
+                                onClick={() => { void blockSender.mutateAsync({ email: emailData.sender.email, blocked: true })
+                                  .then(() => toast.success(m['pages.settings.privacy.blockedSenders.blocked']()))
+                                  .catch(() => toast.error(m['pages.settings.privacy.blockedSenders.failed']())); }}>
+                                {m['pages.settings.privacy.blockedSenders.block']()}
+                              </DropdownMenuItem>}
                               <DropdownMenuItem
                                 onClick={(e) => {
                                   e.preventDefault();
@@ -1520,8 +1123,7 @@ const MailDisplay = ({ emailData, index, totalEmails, demo, threadAttachments }:
                                 <>
                                   {visibleRecipients.map((recipient, index) => (
                                     <span key={recipient.email}>
-                                      {cleanNameDisplay(recipient.name) ||
-                                        cleanEmailDisplay(recipient.email)}
+                                      {cleanNameDisplay(recipient.name) || recipient.email}
                                       {index < visibleRecipients.length - 1 ? ', ' : ''}
                                     </span>
                                   ))}
@@ -1537,8 +1139,7 @@ const MailDisplay = ({ emailData, index, totalEmails, demo, threadAttachments }:
                               Bcc:{' '}
                               {emailData?.bcc?.map((recipient, index) => (
                                 <span key={recipient.email}>
-                                  {cleanNameDisplay(recipient.name) ||
-                                    cleanEmailDisplay(recipient.email)}
+                                  {cleanNameDisplay(recipient.name) || recipient.email}
                                   {index < (emailData?.bcc?.length || 0) - 1 ? ', ' : ''}
                                 </span>
                               ))}

@@ -1,11 +1,14 @@
 import type Dockerode from "dockerode";
 import { AppError } from "@repo/core";
 import { diagnostics } from "@repo/core/diagnostics";
-import type { CommandExecutor } from "../types";
+import type { ExecOnly } from "../types";
 import { projectBuildKitWorker } from "./docker-buildkit-worker";
 import { sq } from "./build-pipeline";
 
+/** Native Docker Engine `keep-storage` target. Managed caches use {@link buildCacheKeepBytes}. */
 export const DEFAULT_BUILD_CACHE_KEEP_BYTES = 5 * 1024 ** 3;
+/** Share of the Docker filesystem that managed project build caches may retain. */
+export const BUILD_CACHE_DISK_FRACTION = 0.2;
 /** Cleanup headroom target; does not raise build admission limits. */
 export const BUILD_STORAGE_GC_FREE_FRACTION = 0.2;
 const CACHE_LABEL = "openship.build-cache";
@@ -20,7 +23,7 @@ export interface BuildStorage {
 }
 
 const BUILD_STORAGE_READ =
-  '[ -d "$root" ] || exit 1; ' +
+  '[ -d "$root" ] || { printf "%s\\n" "Docker storage is not accessible at $root from the build-cache host. Check that the SSH host and Docker daemon share a filesystem." >&2; exit 1; }; ' +
   `df -Pk "$root" | awk 'NR==2{print "OPENSHIP_STORAGE",$2,$4}'; ` +
   `df -Pi "$root" 2>/dev/null | awk 'NR==2{print "OPENSHIP_INODES",$2,$4}'`;
 
@@ -31,6 +34,22 @@ export const DOCKER_BUILD_STORAGE_COMMAND =
 /** The caller resolved this path through its Docker client before elevation. */
 export function dockerBuildStorageCommand(root: string): string {
   return `root=${sq(root)}; ` + BUILD_STORAGE_READ;
+}
+
+export interface BuildCacheFilesystem extends ExecOnly {
+  readStorage(options?: { timeout?: number }): Promise<string>;
+  measureVolume(path: string, timeout: number): Promise<string>;
+  readMtime(path: string): Promise<string>;
+}
+
+/** Host-local cache I/O, used when the shell shares the daemon's filesystem. */
+export function buildCacheFilesystem(executor: ExecOnly): BuildCacheFilesystem {
+  return {
+    exec: (command, options) => executor.exec(command, options),
+    readStorage: (options) => executor.exec(DOCKER_BUILD_STORAGE_COMMAND, options),
+    measureVolume: (path, timeout) => executor.exec(`du -sk -- ${sq(path)}`, { timeout }),
+    readMtime: (path) => executor.exec(`if [ -f ${sq(path)} ]; then stat -c %Y ${sq(path)}; fi`),
+  };
 }
 
 export function parseBuildStorage(raw: string): BuildStorage {
@@ -72,9 +91,43 @@ export function buildStorageReserve(storage: BuildStorage): number {
   return Math.min(2 * 1024 ** 3, Math.ceil(storage.totalBytes / 10));
 }
 
-/** Automatic cache ceiling scales down on small Docker filesystems. */
-export function buildCacheKeepBytes(storage: BuildStorage): number {
+/**
+ * Managed-cache budget. Automatic (`configuredBytes` null/undefined): a share of the Docker
+ * filesystem, so it follows the disk in both directions. An operator's per-server budget replaces
+ * the share but never exceeds the filesystem minus the admission reserve. Under storage pressure
+ * {@link pressureAdjustedKeepBytes} shrinks either one.
+ */
+export function buildCacheKeepBytes(
+  storage: BuildStorage,
+  configuredBytes?: number | null,
+): number {
+  if (configuredBytes === null || configuredBytes === undefined)
+    return Math.floor(storage.totalBytes * BUILD_CACHE_DISK_FRACTION);
+  if (!Number.isSafeInteger(configuredBytes) || configuredBytes <= 0)
+    throw new RangeError("Invalid configured build-cache budget");
+  return Math.min(configuredBytes, Math.max(0, storage.totalBytes - buildStorageReserve(storage)));
+}
+
+function buildCacheRetentionFloor(storage: BuildStorage): number {
   return Math.min(DEFAULT_BUILD_CACHE_KEEP_BYTES, Math.floor(storage.totalBytes / 10));
+}
+
+/**
+ * Below the 20% free-space GC target, idle caches give space back before rollback artifacts and
+ * running apps do: the budget shrinks to what still fits above that target, but never below the
+ * previous `min(5 GiB, 10%)` ceiling: when the target cannot be met, idle caches keep no more than
+ * they did before. A worker's BuildKit `maxUsedSpace` is set when it starts; after that,
+ * BuildKit's own `minFreeSpace` bounds it.
+ */
+export function pressureAdjustedKeepBytes(
+  storage: BuildStorage,
+  idleCacheBytes: number,
+  budgetBytes: number,
+): number {
+  const freeTarget = Math.ceil(storage.totalBytes * BUILD_STORAGE_GC_FREE_FRACTION);
+  if (storage.freeBytes >= freeTarget) return budgetBytes;
+  const floor = buildCacheRetentionFloor(storage);
+  return Math.min(budgetBytes, Math.max(floor, idleCacheBytes + storage.freeBytes - freeTarget));
 }
 
 export function assertBuildStorage(storage: BuildStorage): void {
@@ -187,7 +240,7 @@ export function managedBuildCaches(raw: unknown): ManagedBuildCache[] {
  * No image, application volume, or another builder's state is a candidate. */
 export async function pruneManagedBuildCaches(
   docker: CacheDocker,
-  executor: CommandExecutor,
+  filesystem: BuildCacheFilesystem,
   options: {
     keepBytes?: number;
     /** Maintenance sweeps can spend longer measuring than build admission. */
@@ -196,15 +249,18 @@ export async function pruneManagedBuildCaches(
     now?: number;
     protectedProjectIds?: ReadonlySet<string>;
     protectAll?: boolean;
+    /** The server's configured budget; null/undefined = automatic. */
+    configuredBudgetBytes?: number | null;
   } = {},
 ): Promise<{ cachesDeleted: string[]; spaceReclaimed: number }> {
-  const requestedKeepBytes = options.keepBytes ?? DEFAULT_BUILD_CACHE_KEEP_BYTES;
+  // Omitted: retain up to the host's automatic budget, applied after the storage read below.
+  const requestedKeepBytes = options.keepBytes ?? Number.MAX_SAFE_INTEGER;
   if (!Number.isSafeInteger(requestedKeepBytes) || requestedKeepBytes < 0)
     throw new RangeError("Invalid build-cache budget");
   // When admission is already blocked on storage, deferring a slow idle cache
   // guarantees another failed deployment. Give that measurement the same bounded
   // budget as explicit cleanup; healthy hosts keep the short best-effort scan.
-  let storage = parseBuildStorage(await executor.exec(DOCKER_BUILD_STORAGE_COMMAND));
+  let storage = parseBuildStorage(await filesystem.readStorage());
   const storageBlocked =
     storage.freeBytes < buildStorageReserve(storage) || storage.freeInodes === 0;
   const measurementTimeoutMs =
@@ -234,9 +290,7 @@ export async function pruneManagedBuildCaches(
         throw new Error("Build-cache volume has no host storage path");
       let raw: string;
       try {
-        raw = await executor.exec(`du -sk -- ${sq(volume.Mountpoint)}`, {
-          timeout: measurementTimeoutMs,
-        });
+        raw = await filesystem.measureVolume(volume.Mountpoint, measurementTimeoutMs);
       } catch (error) {
         // Accounting is optional during automatic retention. A large idle cache
         // can take longer to walk than a command deadline; retain that volume
@@ -272,8 +326,15 @@ export async function pruneManagedBuildCaches(
     throw new AppError("The project's build cache is still in use", 409, "BUILD_CACHE_IN_USE");
   let total = caches.reduce((sum, cache) => sum + cache.bytes, 0);
   // Other, attached builders can consume storage during a long measurement.
-  storage = parseBuildStorage(await executor.exec(DOCKER_BUILD_STORAGE_COMMAND));
-  const keepBytes = Math.min(requestedKeepBytes, buildCacheKeepBytes(storage));
+  storage = parseBuildStorage(await filesystem.readStorage());
+  const keepBytes = Math.min(
+    requestedKeepBytes,
+    pressureAdjustedKeepBytes(
+      storage,
+      total,
+      buildCacheKeepBytes(storage, options.configuredBudgetBytes),
+    ),
+  );
   const idle = caches.filter(
     (cache) =>
       cache.references === 0 &&
@@ -282,9 +343,7 @@ export async function pruneManagedBuildCaches(
   );
   const ages = await Promise.all(
     idle.map(async (cache) => {
-      const raw = await executor.exec(
-        `if [ -f ${sq(stamp(cache.name))} ]; then stat -c %Y ${sq(stamp(cache.name))}; fi`,
-      );
+      const raw = await filesystem.readMtime(stamp(cache.name));
       const seconds = Number(raw.trim());
       return {
         ...cache,
@@ -329,15 +388,15 @@ export async function pruneManagedBuildCaches(
     total -= cache.bytes;
     result.cachesDeleted.push(cache.name);
     result.spaceReclaimed += cache.bytes;
-    await executor.exec(`rm -f -- ${sq(stamp(cache.name))}`);
-    storage = parseBuildStorage(await executor.exec(DOCKER_BUILD_STORAGE_COMMAND));
+    await filesystem.exec(`rm -f -- ${sq(stamp(cache.name))}`);
+    storage = parseBuildStorage(await filesystem.readStorage());
   }
   return result;
 }
 
 /** Touch only after worker attachment, under the bootstrap lock. */
 export async function touchProjectBuildCache(
-  executor: CommandExecutor,
+  executor: ExecOnly,
   projectId: string,
 ): Promise<void> {
   await executor.exec(
@@ -345,6 +404,13 @@ export async function touchProjectBuildCache(
   );
 }
 
-export function buildKitCacheConfig(storage: BuildStorage): string {
-  return `insecure-entitlements = []\n[worker.oci]\nnetworkMode = "bridge"\ngc = true\nreservedSpace = 0\nmaxUsedSpace = ${buildCacheKeepBytes(storage)}\nminFreeSpace = "${BUILD_STORAGE_GC_FREE_FRACTION * 100}%"\n`;
+export function buildKitCacheConfig(
+  storage: BuildStorage,
+  configuredBudgetBytes?: number | null,
+): string {
+  const budget = buildCacheKeepBytes(storage, configuredBudgetBytes);
+  // Match idle-cache retention: otherwise an unattainable free-space target
+  // evicts even freshly built layers and every redeploy becomes a cold build.
+  const reserved = Math.min(budget, buildCacheRetentionFloor(storage));
+  return `insecure-entitlements = []\n[worker.oci]\nnetworkMode = "bridge"\ngc = true\nreservedSpace = ${reserved}\nmaxUsedSpace = ${budget}\nminFreeSpace = "${BUILD_STORAGE_GC_FREE_FRACTION * 100}%"\n`;
 }

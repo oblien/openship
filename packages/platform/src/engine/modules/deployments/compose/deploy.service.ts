@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from "node:util";
+import { activeServiceSecrets, type RuntimeSecrets } from "../../external-secrets/runtime";
 import { serviceRuntimeCommand } from "../../services/service-runtime-command";
 /**
  * Compose deploy service - deploys multi-service projects.
@@ -14,7 +16,7 @@ import { registerProjectRoute, createProjectRouteRegistrar } from "@repo/platfor
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { findActiveDeployment, findProjectDeployment } from "@repo/platform/engine/lib/active-deployment";
 import { repos, type Deployment, type Domain, type Project, type Service } from "@repo/db";
-import { deploymentForcesImagePull, deploymentImagePullPolicy, isMutableImageRef } from "../image-pull-policy";
+import { deploymentForcesImagePull, isMutableImageRef } from "../image-pull-policy";
 import type { DeploymentConfigSnapshot } from "../build.service";
 import { assertSecurityUpdateEnvironment } from "../../updates/security-refresh-guard";
 import { assertDeployVolumePolicy } from "../host-mount-policy";
@@ -23,6 +25,9 @@ import { resolveInheritedResources, resolveRuntimeResources } from "../../../lib
 import { posix as pathPosix } from "node:path";
 import {
   SYSTEM,
+  mapConcurrent,
+  runDependencyTasks,
+  parseComposeDurationNs,
   resolveServiceHostnameLabel,
   normalizeServiceLabel,
   buildPublicUrlLookup,
@@ -50,6 +55,7 @@ import {
 import { getTemplateForOrg } from "../../apps/catalog-source";
 import { runAppPrepareCommand } from "./app-prepare";
 import { ServiceCutoverRecoveryError } from "./cutover-recovery";
+import { ComposeImagePreparation } from "./image-preparation";
 import { attachLinkedNetworks } from "../attach-linked-networks";
 import {
   auditStaticOutput,
@@ -71,6 +77,7 @@ import {
   rootOrDegrade,
   resolveEnvironment,
   runDeployPipeline,
+  withDeploymentProgress,
   sharedMountExecutor,
   type CommandExecutor,
   type ContainerInfo,
@@ -143,6 +150,7 @@ import {
 import { resolveReadinessGate, type ResolvedReadinessGate } from "../readiness-gate";
 import { assertExactServiceTargets } from "../exact-service-targets";
 import { probeDeployedReadiness } from "../readiness-probe";
+import { waitForDependencyCondition } from "../dependency-readiness";
 import { hostChannelDeployNotice, type PortCheckResult } from "../../../lib/deployment-runtime";
 import {
   buildProjectServiceUpstream,
@@ -156,7 +164,7 @@ import { compileProjectRoutingFields } from "../../../lib/project-routing-fields
 import { buildCompositeRegistration, buildDomainFanoutRegistrations, planCompositeRoute, resolveDomainFanoutRoutes } from "./composite-route";
 import { collectComposeRoutePortDemands } from "./route-port-demands";
 import { hasRestorableServicePorts } from "./cutover-route-identity";
-import { recoverServiceRouting } from "./recover-service-routing";
+import { restoreProjectRouting } from "./recover-service-routing";
 import { newerThanRestoredRelease, serviceKind } from "./project-services";
 import { replaysFrozenDeployment } from "../deployment-artifacts";
 import {
@@ -180,6 +188,8 @@ import {
   throwIfDeploymentCancelled,
 } from "../deployment-cancellation";
 import { liveMatchTiersForDeployment, resolveLiveServiceState } from "../../services/live-state";
+
+import { beginDeploymentVerification } from "../deployment-verification";
 
 const CARRIED_STATE_PREFLIGHT_TIMEOUT_MS = 15_000;
 
@@ -252,6 +262,8 @@ export interface ComposeDeployResult {
    *  optional — a routing failure never fails a compose deploy). Surfaced as the
    *  project "routing action required" signal. Empty/absent = all routes OK. */
   routeWarnings?: string[];
+  /** Hosts actually registered by this rollout, for deferred DNS cutover. */
+  routedHostnames?: string[];
   /**
    * Domains that ARE routed but hold no certificate — `registerRoute` succeeds
    * without one (the edge keeps a bootstrap self-signed cert on :443), so these
@@ -879,7 +891,9 @@ async function prepareServiceRoutes(opts: {
 }
 
 export interface ComposeDeployOptions {
+  runtimeSecrets?: RuntimeSecrets;
   builtImages?: Map<string, string>;
+  imagePreparation?: ComposeImagePreparation;
   /** Internal strict-refresh proof; image reuse does not need a build machine. */
   retainedImages?: Readonly<Record<string, string>>;
   /** Exact service/image pairs known to be present locally because this
@@ -1318,7 +1332,7 @@ async function deployComposeServicesCore(
 
   // Service-scoped rows are loaded separately below and must not leak into the
   // project layer or another service.
-  const projectEnvMap = await repos.project.getEnvMap(project.id, dep.environment, null);
+  const projectEnvMap = await repos.project.getEnvMap(project.id, dep.environment, null, "runtime");
   const decryptedProjectEnv = decryptEnvMap(projectEnvMap, (key) => {
     logger.log(`Warning: failed to decrypt project env var "${key}", skipping.\n`, "warn");
   });
@@ -1414,8 +1428,18 @@ async function deployComposeServicesCore(
         continue;
       }
       if ((match?.duplicates.length ?? 0) > 0) {
-        throw new Error(
-          `Deployment preflight found more than one container matching active service "${row.serviceName ?? row.serviceId}" (${[liveSummary.names[0] ?? liveSummary.id.slice(0, 12), ...match!.duplicates].join(", ")}), so no service activation was started. Remove or reconcile the duplicate container before redeploying.`,
+        const containerNames = [liveSummary.names[0] ?? liveSummary.id.slice(0, 12), ...match!.duplicates];
+        throw new DeployError(
+          `Deployment preflight found more than one container matching active service "${row.serviceName ?? row.serviceId}" (${containerNames.join(", ")}), so no service activation was started. Inspect the containers and their mounts on the target server. Keep the intended container and its data, remove only a confirmed unused duplicate, then redeploy. If ownership is unclear, contact support with deployment ${dep.id}.`,
+          "SERVICE_CONTAINER_CONFLICT",
+          {
+            projectId: project.id,
+            serviceId: row.serviceId,
+            serviceName: row.serviceName ?? row.serviceId,
+            containerNames,
+            serverId: opts?.serverId ?? null,
+            workspaceId: project.workspaceId ?? null,
+          },
         );
       }
 
@@ -1546,49 +1570,43 @@ async function deployComposeServicesCore(
         retained: !!retainRunning || reusingBuild || isPreparedLocalImage(service, image, opts?.preparedLocalImages),
         refresh: !outsideScope });
     }
-    const byRef = new Map<string, Awaited<ReturnType<DockerRuntime["prepareDeploymentImage"]>>>();
-    const startedAtByRef = new Map<string, Date>();
-    for (const { service, image, requestedRef, retained, refresh } of candidates.sort((a, b) => Number(b.retained) - Number(a.retained))) {
-      throwIfDeploymentCancelled(opts?.signal);
-      const key = `${retained ? "retained" : refresh ? "registry" : "existing"}\0${image}`;
-      const startedAt = startedAtByRef.get(key) ?? new Date();
-      startedAtByRef.set(key, startedAt);
-      imagePreparationStartedAt.set(service.id, startedAt);
-      let prepared = byRef.get(key);
-      try {
-        if (!prepared) {
-          logger.log(`Preparing image ${image} before service cutover...\n`);
-          const started = Date.now();
-          const heartbeat = setInterval(() => logger.log(`Still preparing ${image} (${Math.floor((Date.now() - started) / 1000)}s)...\n`), 15_000);
-          heartbeat.unref?.();
-          const policy = refresh ? deploymentImagePullPolicy(dep, opts?.forcePullImages, image)
-            : { force: false, refreshMutableTag: false };
-          try {
-            prepared = await runtime.prepareDeploymentImage(image, {
-              ...policy, requirePresent: retained, signal: opts?.signal, logger,
-            });
-            logger.log(`Image ${image} is ready (${Math.floor((Date.now() - started) / 1000)}s).\n`);
-          } finally {
-            clearInterval(heartbeat);
-          }
-          byRef.set(key, prepared);
-        }
-        throwIfDeploymentCancelled(opts?.signal);
-        preparedImages.set(service.id, { ...prepared, requestedRef });
-      } catch (error) {
-        // A preparation refusal aborts the cohort before activation. Start only
-        // this attempted service and freeze measured clocks before cleanup;
-        // preserve the original error and every runtime/outcome field.
-        const finishedAt = new Date();
-        try {
-          await repos.service.startServiceDeploymentTiming({
-            deploymentId: dep.id, serviceId: service.id, serviceName: service.name, startedAt,
+    const preparation = opts?.imagePreparation ?? new ComposeImagePreparation(
+      runtime, dep, logger, opts?.forcePullImages, opts?.signal,
+    );
+    // Freeze all retained artifacts before refreshing mutable tags. Within each
+    // phase distinct images can pull together; a shared ref has exactly one pull.
+    let preparationFailed = false;
+    try {
+      for (const retainedPhase of [true, false]) {
+        await mapConcurrent(candidates.filter(candidate => candidate.retained === retainedPhase), 4,
+          async ({ service, image, requestedRef, retained, refresh }) => {
+            throwIfDeploymentCancelled(opts?.signal);
+            const { promise, startedAt } = preparation.prepare(image, { retained, refresh });
+            imagePreparationStartedAt.set(service.id, startedAt);
+            try {
+              const prepared = await promise;
+              throwIfDeploymentCancelled(opts?.signal);
+              preparedImages.set(service.id, { ...prepared, requestedRef });
+            } catch (error) {
+              preparationFailed = true;
+              try {
+                await repos.service.startServiceDeploymentTiming({
+                  deploymentId: dep.id, serviceId: service.id, serviceName: service.name, startedAt,
+                });
+              } catch (diagnosticFailure) {
+                observeCaughtError(diagnosticFailure, "platform/engine/modules/deployments/compose/deploy.service");
+              }
+              throw error;
+            }
           });
-          await repos.service.finishStartedServiceDeploymentTimings(dep.id, finishedAt);
-        } catch (diagnosticFailure) {
-          observeCaughtError(diagnosticFailure, "platform/engine/modules/deployments/compose/deploy.service");
-        }
-        throw error;
+      }
+    } finally {
+      // The bounded pool drains all admitted work before freezing clocks. A
+      // sibling still preparing an image must not be marked finished early.
+      if (preparationFailed) {
+        await repos.service.finishStartedServiceDeploymentTimings(dep.id, new Date()).catch(error => {
+          observeCaughtError(error, "platform/engine/modules/deployments/compose/deploy.service");
+        });
       }
     }
     throwIfDeploymentCancelled(opts?.signal);
@@ -1663,6 +1681,9 @@ async function deployComposeServicesCore(
     // guards against from the other direction.
     if (replaysFrozenDeployment(dep)) return false;
     if (opts?.targetServiceIds && !opts.keepUnchanged) return false; // explicit refresh targets recreate
+    const previousPins = carryAnchorDep?.externalSecretPins?.filter(pin => pin.consumerId === svc.id) ?? [];
+    const nextPins = dep.externalSecretPins?.filter(pin => pin.consumerId === svc.id) ?? [];
+    if (!isDeepStrictEqual(previousPins, nextPins)) return false;
     if (!carryAnchor) return false; // never deployed → deploy it
     if (previousReplicas !== nextReplicas) return false; // Replica settings are project-level, not service edits.
     if (svc.build || !svc.image) return false; // must be image-only (external); buildables always rebuild
@@ -1805,6 +1826,8 @@ async function deployComposeServicesCore(
    *  reaped container, persisted env. See `ComposeDeployResult.summary.mutated`. */
   let mutated = false;
   let firstPublicUrl: string | undefined;
+  let firstPublicUrlOrder = Number.POSITIVE_INFINITY;
+  const serviceOrder = new Map(ordered.map((service, index) => [service.id, index]));
   const seenRouteDomains = new Set<string>();
   /**
    * Routes this pass really put on the edge, across all services. Read once at the
@@ -1820,7 +1843,10 @@ async function deployComposeServicesCore(
    * the per-domain failures the pipeline DOES report while its other routes land.
    */
   const registeredRoutes: PlannedRouteDomain[] = [];
+  const routedHostnames = new Set<string>();
+  const verificationUrls = new Set<string>();
   const unavailableServiceNames = new Set<string>();
+  const dependencyChecks = new Map<string, Promise<void>>();
   /**
    * serviceName → the container id currently backing it, for resolving a sibling's
    * `network_mode: service:<name>` / `pid: service:<name>`. Filled as each service
@@ -1885,10 +1911,17 @@ async function deployComposeServicesCore(
     const cached = resolvedEnvironmentByServiceId.get(service.id);
     if (cached) return cached;
 
+    // A non-strict partial deploy may have to revive a missing sibling. That
+    // container belongs to its carried release and must get that release's pins.
+    const revivingSibling = opts?.targetServiceIds && !opts.targetServiceIds.has(service.id);
+    const runtimeSecrets = revivingSibling ? await activeServiceSecrets(dep, service) : opts?.runtimeSecrets;
+    if (revivingSibling && runtimeSecrets) logger.protectSecrets(runtimeSecrets.values());
+
     const layered = await loadServiceDeployEnvironment({
       projectId: project.id,
       dep,
       service,
+      runtimeSecrets,
       projectEnv: decryptedProjectEnv,
       frozenEnv: depEnv,
       logger,
@@ -1915,7 +1948,7 @@ async function deployComposeServicesCore(
       );
     }
 
-    const { env: mergedEnv, unresolved: unresolvedEnvUrls } = resolveEnvPublicUrls(
+    const { env: templatedEnv, unresolved: unresolvedEnvUrls } = resolveEnvPublicUrls(
       layered.env,
       urlForPublicUrlToken,
     );
@@ -1930,6 +1963,7 @@ async function deployComposeServicesCore(
       );
     }
 
+    const mergedEnv = runtimeSecrets?.materialize(templatedEnv) ?? templatedEnv;
     assertSecurityUpdateEnvironment(project.id, securitySnapshot?.securityApproval, service, mergedEnv);
     const resolved = {
       mergedEnv,
@@ -2446,12 +2480,11 @@ async function deployComposeServicesCore(
     }
   };
 
-  try {
-    for (const svc of ordered) {
-      throwIfDeploymentCancelled(opts?.signal);
-      // Ownership guard - ensure this service actually belongs to the project
-      if (svc.projectId !== project.id) continue;
-
+  const wouldCarryByPolicy = (svc: Service) => Boolean(
+    (opts?.targetServiceIds && !opts.targetServiceIds.has(svc.id)) ||
+    isExternalUnchanged(svc) || isNewerThanRelease(svc),
+  );
+  const carryServiceIfUnchanged = async (svc: Service): Promise<boolean> => {
       // Leave a service running exactly as-is (carry its previous runtime row
       // forward under THIS deployment id) instead of recreating it, in three cases:
       //   1. Smart (partial) redeploy — it's not in the target subset.
@@ -2476,9 +2509,7 @@ async function deployComposeServicesCore(
       ).some((name) => recreatedServiceNames.has(name));
       const carried =
         !providerRecreated &&
-        ((opts?.targetServiceIds && !opts.targetServiceIds.has(svc.id)) ||
-          isExternalUnchanged(svc) ||
-          isNewerThanRelease(svc))
+        wouldCarryByPolicy(svc)
           ? previousByServiceId.get(svc.id)
           : undefined;
       if (providerRecreated) {
@@ -2603,7 +2634,7 @@ async function deployComposeServicesCore(
               serviceName: svc.name,
             },
           );
-          continue;
+          return true;
         }
         logger.log(
           `Service "${svc.name}" was expected running but its container is gone - redeploying it.\n`,
@@ -2649,8 +2680,39 @@ async function deployComposeServicesCore(
         logger.log(`Service "${svc.name}" unchanged - kept serving static files.\n`, "info", {
           serviceName: svc.name,
         });
-        continue;
+        return true;
       }
+
+    return false;
+  };
+
+  try {
+    // Complete no-op bookkeeping before any target mutates. A failed row write
+    // must leave the running cohort and all preallocated host ports untouched.
+    const carriedIds = new Set<string>();
+    const carriedNames = new Set<string>();
+    const carryAttempted = new Set<string>();
+    for (const svc of ordered) {
+      if (svc.projectId !== project.id || !wouldCarryByPolicy(svc)) continue;
+      if (composeNamespaceDependencies(svc.advanced as ComposeAdvanced | null)
+        .some(provider => !carriedNames.has(provider))) continue;
+      throwIfDeploymentCancelled(opts?.signal);
+      carryAttempted.add(svc.id);
+      if (await carryServiceIfUnchanged(svc)) {
+        carriedIds.add(svc.id);
+        carriedNames.add(svc.name);
+      }
+    }
+    await runDependencyTasks(ordered.filter(service => !carriedIds.has(service.id)), {
+      key: service => service.name,
+      dependencies: effectiveDependencies,
+      concurrency: 4,
+      run: async (svc, runtimeReady) => {
+      throwIfDeploymentCancelled(opts?.signal);
+      // Ownership guard - ensure this service actually belongs to the project
+      if (svc.projectId !== project.id) return;
+
+      if (!carryAttempted.has(svc.id) && await carryServiceIfUnchanged(svc)) return;
 
       // Strict per-service scope (decoupled single-service provision): never
       // deploy, fail, or mark unavailable a service we weren't asked to touch. A
@@ -2659,7 +2721,7 @@ async function deployComposeServicesCore(
       // is what keeps adding one app from re-deploying a freshly-added sibling
       // (→ UNIQUE(deploymentId,serviceId) violation) or bouncing an unrelated one.
       if (opts?.strictScope && opts.targetServiceIds && !opts.targetServiceIds.has(svc.id)) {
-        continue;
+        return;
       }
 
       // Prefer a freshly-built image; else the service's configured image
@@ -2722,7 +2784,7 @@ async function deployComposeServicesCore(
             );
           });
         skippedOutOfScope.push(svc.name);
-        continue;
+        return;
       }
 
       // Includes the namespace provider: a service whose netns/pidns host failed is
@@ -2730,8 +2792,37 @@ async function deployComposeServicesCore(
       const blockedDependencies = effectiveDependencies(svc).filter((dependency) =>
         unavailableServiceNames.has(dependency),
       );
-      if (blockedDependencies.length > 0) {
-        const message = `Skipped because required service${blockedDependencies.length === 1 ? "" : "s"} ${blockedDependencies.join(", ")} did not deploy.`;
+      let dependencyFailure: string | undefined;
+      if (blockedDependencies.length === 0) {
+        try {
+          for (const name of (svc.dependsOn as string[] | null) ?? []) {
+            const condition = (svc.advanced as ComposeAdvanced | null)?.dependsOnConditions?.[name];
+            if (!condition || condition === "service_started") continue;
+            const id = containerIdByServiceName.get(name);
+            if (!id) throw new Error(`Dependency "${name}" has no container for ${condition}.`);
+            const key = `${id}:${condition}`;
+            let check = dependencyChecks.get(key);
+            if (!check) {
+              const provider = ordered.find(service => service.name === name);
+              const health = (provider?.advanced as ComposeAdvanced | null)?.healthcheck;
+              const duration = (value: string | undefined, fallback: number) =>
+                (parseComposeDurationNs(value) ?? fallback * 1_000_000) / 1_000_000;
+              const healthWindow = duration(health?.startPeriod, 0) +
+                (health?.retries || 3) * (duration(health?.interval, 30_000) + duration(health?.timeout, 30_000));
+              check = waitForDependencyCondition({ runtime, containerId: id, serviceName: name,
+                condition, logger, signal: opts?.signal, timeoutMs: Math.max(120_000, healthWindow) });
+              dependencyChecks.set(key, check);
+            }
+            await check;
+          }
+        } catch (error) {
+          throwIfDeploymentCancelled(opts?.signal);
+          // diagnostics-ignore: this expected startup refusal is logged and persisted as a failed service below.
+          dependencyFailure = safeErrorMessage(error);
+        }
+      }
+      if (blockedDependencies.length > 0 || dependencyFailure) {
+        const message = dependencyFailure ?? `Skipped because required service${blockedDependencies.length === 1 ? "" : "s"} ${blockedDependencies.join(", ")} did not deploy.`;
         logger.log(`Service "${svc.name}" skipped: ${message}\n`, "warn", {
           serviceName: svc.name,
         });
@@ -2756,7 +2847,7 @@ async function deployComposeServicesCore(
         });
         unavailableServiceNames.add(svc.name);
         await releasePendingPreparedHostPorts(svc.id);
-        continue;
+        return;
       }
 
       // Image-only deployments start here. Built services retain the clock
@@ -2804,7 +2895,7 @@ async function deployComposeServicesCore(
         });
         unavailableServiceNames.add(svc.name);
         await releasePendingPreparedHostPorts(svc.id);
-        continue;
+        return;
       }
       const mergedEnv = resolvedEnvironment.mergedEnv;
 
@@ -2834,7 +2925,7 @@ async function deployComposeServicesCore(
         });
         unavailableServiceNames.add(svc.name);
         await releasePendingPreparedHostPorts(svc.id);
-        continue;
+        return;
       }
 
       // `image` was resolved before the scope gate above. Reaching here with none means this
@@ -2862,7 +2953,7 @@ async function deployComposeServicesCore(
         });
         unavailableServiceNames.add(svc.name);
         await releasePendingPreparedHostPorts(svc.id);
-        continue;
+        return;
       }
 
       // ── Static sub-app: files on the host, served by the edge ──────────────
@@ -2960,7 +3051,7 @@ async function deployComposeServicesCore(
             error: detail,
           });
           unavailableServiceNames.add(svc.name);
-          continue;
+          return;
         }
 
         logger.log(`Serving static files for "${svc.name}" from ${staticRoot}\n`, "info", {
@@ -2987,12 +3078,12 @@ async function deployComposeServicesCore(
             routeContext,
             logger,
           });
-          for (const route of staticRoutes) {
+          await mapConcurrent(staticRoutes, 4, async (route) => {
             const routeKey = route.hostname.toLowerCase();
-            if (seenRouteDomains.has(routeKey)) continue;
+            if (seenRouteDomains.has(routeKey)) return;
             seenRouteDomains.add(routeKey);
             try {
-              await registerProjectRoute(project, routeContext.routing, {
+              await withDeploymentProgress(logger, `route configuration for ${route.hostname}`, () => registerProjectRoute(project, routeContext.routing!, {
                 domain: route.hostname,
                 staticRoot,
                 tls: true,
@@ -3006,7 +3097,7 @@ async function deployComposeServicesCore(
                 // ever gets cleanUrls/trailingSlash, so without it the flags never applied.
                 ...routingFields,
                 ...(routeContext.proxy ? { proxy: routeContext.proxy } : {}),
-              });
+              }));
             } catch (err) {
               observeCaughtError(err, "platform/engine/modules/deployments/compose/deploy.service");
               composeRouteWarnings.push(
@@ -3014,11 +3105,12 @@ async function deployComposeServicesCore(
               );
               // No vhost → nothing for ACME to answer the challenge on. Attempting a
               // cert here would burn a guaranteed-failed Let's Encrypt attempt.
-              continue;
+              return;
             }
             // Past the register: this route really is on the edge, so the TLS audit
             // and the output audit may both ask about it.
             registeredRoutes.push(route);
+            routedHostnames.add(route.hostname);
             staticAuditRoutes.push({
               targetPath: route.targetPath ?? "/",
               hostname: route.hostname,
@@ -3040,7 +3132,7 @@ async function deployComposeServicesCore(
               logger.log(`Checking SSL for ${route.hostname}...\n`, "info", {
                 serviceName: svc.name,
               });
-              await routeContext.trackedSsl.provisionCert(route.hostname).catch((err) => {
+              await withDeploymentProgress(logger, `TLS verification or issuance for ${route.hostname}`, () => routeContext!.trackedSsl.provisionCert(route.hostname)).catch((err) => {
                 observeCaughtError(err, "platform/engine/modules/deployments/compose/deploy.service");
                 logger.log(
                   `SSL provisioning failed for ${route.hostname} (route is up on HTTP, retry from ` +
@@ -3050,7 +3142,7 @@ async function deployComposeServicesCore(
                 );
               });
             }
-          }
+          });
         }
 
         // UPSERT, not insert: scoped/reused deployment flows can already have a row
@@ -3103,7 +3195,7 @@ async function deployComposeServicesCore(
           serviceId: svc.id,
           status: "running",
         });
-        continue;
+        return;
       }
 
       logger.log(`Deploying service "${svc.name}" (${image})...\n`, "info", {
@@ -3173,7 +3265,7 @@ async function deployComposeServicesCore(
           error: message,
         });
         unavailableServiceNames.add(svc.name);
-        continue;
+        return;
       }
       // Its ports and domains are inert the moment it has no endpoint of its own —
       // whether because another container owns the interfaces or because there are
@@ -3354,11 +3446,13 @@ async function deployComposeServicesCore(
       }
 
       let deployedContainerId: string | undefined;
+      let runtimeStartedAtMs: number | undefined;
       let deployedContainerCleaned = false;
       // Kept outside the try so a connection loss after Docker returned can still
       // persist every binding reported before the transport disappeared.
       let serviceResult: MultiServiceDeployResult | undefined;
       let pipelineReachedReady = false;
+      let runtimeReadyReleased = false;
       try {
         // Ownership transfers from the outer exact-cohort cleanup to this
         // service only once its own failure handler is active.
@@ -3407,8 +3501,13 @@ async function deployComposeServicesCore(
           logger.log(`Keeping normal service replacement for "${svc.name}": overlap requires one independent target.\n`, "info");
         }
         const serviceLogger = createServicePipelineLogger(logger, svc.name, svc.id);
-        const routeDomains = toRoutedDomainInputs(proxyRoutes);
+        const routeDomains = toRoutedDomainInputs(proxyRoutes, domainByHostname);
         const deployEnv: DeployEnvironment = {
+          onRuntimeReady: (containerId) => {
+            containerIdByServiceName.set(svc.name, containerId);
+            runtimeReadyReleased = true;
+            runtimeReady();
+          },
           ...(runtime.prepareServiceWorkload ? {
             preflight: () => runtime.prepareServiceWorkload!(serviceRuntimeConfig),
           } : {}),
@@ -3434,6 +3533,7 @@ async function deployComposeServicesCore(
                 }),
             );
             deployedContainerId = result.containerId;
+            runtimeStartedAtMs = Date.now();
             serviceResult = result;
             if (plan) {
               const pending: PendingServiceCutover = {
@@ -3442,22 +3542,8 @@ async function deployComposeServicesCore(
                 recover: async () => {
                   if (pending.recovered !== undefined) return pending.recovered;
                   if (!pending.published) return (pending.recovered = true);
-                  const warnings: string[] = [];
-                  const restore = async () => {
-                    const [{ reapplyProjectLiveRoutes }, { applyProjectRouting }] = await Promise.all([
-                      import("../../domains/project-route.service"), import("../../domains/routing-apply.service"),
-                    ]);
-                    const options = { onWarning: (message: string) => warnings.push(message),
-                      managedEdgeSyncedByCaller: true };
-                    await recoverServiceRouting(
-                      () => reapplyProjectLiveRoutes(project, [], options),
-                      () => applyProjectRouting(project.id, options),
-                      opts?.executor,
-                    );
-                    if (warnings.length) throw new Error(warnings.join("; "));
-                  };
                   try {
-                    await restore();
+                    await restoreProjectRouting(project, opts?.executor, true);
                     pending.recovered = true;
                     pending.preserveCandidate = false;
                   } catch (error) {
@@ -3554,7 +3640,9 @@ async function deployComposeServicesCore(
             config: serviceDeployConfig,
             previousContainerId: previous?.containerId ?? undefined,
             domains: routeDomains,
-            routing: routeDomains.length ? createProjectRouteRegistrar(project, routeContext?.routing) : undefined,
+            routing: routeDomains.length
+              ? createProjectRouteRegistrar(project, routeContext?.routing, hostname => routedHostnames.add(hostname))
+              : undefined,
             ssl: routeDomains.length ? routeContext?.trackedSsl : undefined,
             routeOptions: routeDomains.length ? routeContext?.routeOptions : undefined,
             signal: opts?.signal,
@@ -3596,7 +3684,7 @@ async function deployComposeServicesCore(
           // the catch below marks it `indeterminate` so the deploy RECONCILES
           // instead of hard-failing and destroying a healthy container. Only a
           // genuine failure destroys the container here.
-          if (deployedContainerId && !isConnectionLoss(deployResult.error) && !cutover.pending?.preserveCandidate) {
+          if (deployedContainerId && !runtimeReadyReleased && !isConnectionLoss(deployResult.error) && !cutover.pending?.preserveCandidate) {
             try {
               await runtime.destroy(deployedContainerId);
               deployedContainerCleaned = true;
@@ -3680,7 +3768,7 @@ async function deployComposeServicesCore(
             serviceId: svc.id,
             serviceName: svc.name,
             containerId: result.containerId,
-            startedAtMs: Date.now(),
+            startedAtMs: runtimeStartedAtMs,
           });
           // Effective gate for THIS service: its own `advanced.readiness` when it
           // declares one, else the project's. Captured here because `svc.advanced` is
@@ -3689,7 +3777,7 @@ async function deployComposeServicesCore(
             svc.id,
             resolveReadinessGate(
               (svc.advanced as ComposeAdvanced | null)?.readiness ?? project.readiness,
-              { managedCloud: cloudHosted },
+              { runtime, cloudHosted },
             ),
           );
         }
@@ -3734,6 +3822,7 @@ async function deployComposeServicesCore(
         // free URL via Openship Cloud, so a failure here (403, slug taken,
         // unreachable) must not flip a healthy service to "failed".
         const managedRoutes = proxyRoutes.filter((r) => r.isCloud && r.managedSubdomain);
+        let managedEdgeReady = true;
         if (routeContext?.usesManagedRouting && managedRoutes.length > 0) {
           for (const managedRoute of managedRoutes) {
             logger.log(`Syncing managed edge proxy for ${managedRoute.hostname}...\n`, "info", {
@@ -3748,6 +3837,7 @@ async function deployComposeServicesCore(
                 },
               );
             } catch (edgeErr) {
+              managedEdgeReady = false;
               observeCaughtError(edgeErr, "platform/engine/modules/deployments/compose/deploy.service");
               const edgeMessage = edgeErr instanceof Error ? edgeErr.message : "Unknown error";
               logger.log(
@@ -3760,12 +3850,22 @@ async function deployComposeServicesCore(
           }
         }
 
+        if (!deployResult.routeWarnings?.length && managedEdgeReady) {
+          for (const route of proxyRoutes) {
+            // Composite/project routes are published later, after app setup.
+            if (!project.compositeRoutes?.some(composite => composite.hostname === route.hostname))
+              verificationUrls.add(`${route.tls ? "https" : "http"}://${route.hostname}`);
+          }
+        }
         const openableRoute = proxyRoutes.find((route) => !isWildcardHostname(route.hostname));
-        firstPublicUrl ??= openableRoute
+        const publicUrl = openableRoute
           ? `https://${openableRoute.hostname}`
-          : cloudHosted
-            ? resolveServicePublicUrl(project, svc)
-            : undefined;
+          : cloudHosted ? resolveServicePublicUrl(project, svc) : undefined;
+        const order = serviceOrder.get(svc.id)!;
+        if (publicUrl && order < firstPublicUrlOrder) {
+          firstPublicUrl = publicUrl;
+          firstPublicUrlOrder = order;
+        }
       } catch (err) {
         const message = err instanceof Error ? err.message : "Unknown error";
         if (cutover.pending && cutover.pending.containerId === deployedContainerId && cutover.pending.published) {
@@ -3822,9 +3922,11 @@ async function deployComposeServicesCore(
         // be running fine — and do NOT mark it failed. Record `indeterminate` so
         // the deploy resolves to `reconciling`; reconciliation reads the true
         // remote state and settles it to ready/failed later.
-        if (isConnectionLoss(err) && deployedContainerId && !deployedContainerCleaned) {
+        if ((isConnectionLoss(err) || runtimeReadyReleased) && deployedContainerId && !deployedContainerCleaned) {
           logger.log(
-            `Service "${svc.name}" — connection lost after container start; will verify on reconcile.\n`,
+            runtimeReadyReleased && !isConnectionLoss(err)
+              ? `Service "${svc.name}" — publication could not be confirmed; retaining its runtime for dependents and reconciliation: ${message}\n`
+              : `Service "${svc.name}" — connection lost after container start; will verify on reconcile.\n`,
             "warn",
             { serviceName: svc.name },
           );
@@ -3943,6 +4045,8 @@ async function deployComposeServicesCore(
         }
       }
     }
+    });
+    results.sort((a, b) => serviceOrder.get(a.serviceId)! - serviceOrder.get(b.serviceId)!);
   } finally {
     // Every exact-cohort plan must be consumed or released, including when an
     // unexpected throw escapes before the per-service activation catch (route
@@ -4000,14 +4104,17 @@ async function deployComposeServicesCore(
   // service inline as it was created would fail the deploy for a stack that
   // converges seconds later. Watching them together, after the stack is whole,
   // separates "bouncing hard" from "waited, then settled".
-  // Cloud startup verification is automatic for every started container.
-  // Optional service readiness overrides project readiness, but cannot turn a
-  // confirmed Cloud crash into a successful service. Check the complete stack
-  // together so services have a chance to settle after their peers start.
+  // Docker and Cloud automatically verify every started container.
+  // A confirmed startup crash fails the service. Once services are live,
+  // a lost inspection channel is reported without destroying a healthy stack.
   const watched = stabilityTargets.filter(
     (t) => t.serviceId && readinessByServiceId.get(t.serviceId)?.stabilization.enabled,
   );
   const stabilityWarnings: string[] = [];
+  if (!opts?.strictScope && successful > 0) {
+    logger.step("deploy", "completed", "Services started");
+    await beginDeploymentVerification(dep, logger, [...verificationUrls]);
+  }
 
   /**
    * Turn vetoing post-start findings into failures: rows + SSE through
@@ -4399,14 +4506,14 @@ async function deployComposeServicesCore(
       const projectLevelHostnames = projectLevelRoutes.map((r) => r.hostname);
       const pathOnlyHostnames = new Set((project.compositeRoutes ?? [])
         .filter(route => !route.rootServiceId).map(route => route.hostname.toLowerCase()));
-      for (const route of projectLevelRoutes) {
+      await mapConcurrent(projectLevelRoutes, 4, async (route) => {
         const routeKey = route.hostname.toLowerCase();
         // The topology below owns these domains. A project port default must
         // never create a temporary catch-all for a path-only hostname.
-        if (pathOnlyHostnames.has(routeKey)) continue;
+        if (pathOnlyHostnames.has(routeKey)) return;
         // A hostname a SERVICE already registered this pass is that service's, not the
         // project's — never overwrite the more specific answer with a broader one.
-        if (seenRouteDomains.has(routeKey) || route.targetPort === undefined) continue;
+        if (seenRouteDomains.has(routeKey) || route.targetPort === undefined) return;
         // Built from THIS deploy's results, not a fresh daemon read: the containers were
         // just created and their publishing is what is about to be persisted. The port's
         // owning service is picked by the resolver the live re-apply shares.
@@ -4421,7 +4528,7 @@ async function deployComposeServicesCore(
           // A SCOPED pass (per-service Start / add) holds results only for what it
           // touched, so it may never have seen the service that owns this hostname — it
           // is not the authority on that route and says nothing about it either way.
-          if (opts?.targetServiceIds || opts?.strictScope) continue;
+          if (opts?.targetServiceIds || opts?.strictScope) return;
           logger.log(
             `Domain ${route.hostname} not routed — no service offers port ${route.targetPort} ` +
               `(${describeCandidatePorts({ services: enabled, rowByService: projectUpstreamRows })}).\n`,
@@ -4430,7 +4537,7 @@ async function deployComposeServicesCore(
           composeRouteWarnings.push(
             `${route.hostname}: no service offers port ${route.targetPort}`,
           );
-          continue;
+          return;
         }
         // A canonical redirect (the `www` sibling "Include www" mints) is served INSTEAD
         // of the app. Omitting it is not "leaving it alone": `registerRoute` replaces the
@@ -4443,6 +4550,7 @@ async function deployComposeServicesCore(
             redirectStatus: route.redirectStatus,
           },
           projectLevelHostnames,
+          domainByHostname,
         );
         seenRouteDomains.add(routeKey);
         try {
@@ -4459,7 +4567,7 @@ async function deployComposeServicesCore(
               },
             ],
           });
-          await registerProjectRoute(project, routeContext.routing, {
+          await withDeploymentProgress(logger, `route configuration for ${route.hostname}`, () => registerProjectRoute(project, routeContext.routing!, {
             domain: route.hostname,
             targetUrl: resolved.url,
             tls: route.tls,
@@ -4470,7 +4578,7 @@ async function deployComposeServicesCore(
             ...routingFields,
             ...(redirectHost ? { redirectHost } : {}),
             ...(routeContext.proxy ? { proxy: routeContext.proxy } : {}),
-          });
+          }));
         } catch (err) {
           observeCaughtError(err, "platform/engine/modules/deployments/compose/deploy.service");
           composeRouteWarnings.push(
@@ -4478,13 +4586,14 @@ async function deployComposeServicesCore(
           );
           // No vhost → nothing for ACME to answer the challenge on, so a cert attempt
           // here would burn a guaranteed-failed Let's Encrypt issuance.
-          continue;
+          return;
         }
         logger.log(
           `Routed ${route.hostname} → service "${resolved.owner.serviceName}" at ${resolved.url} ` +
             `(port ${route.targetPort}, matched by ${resolved.owner.via}).\n`,
         );
         registeredRoutes.push(route);
+        routedHostnames.add(route.hostname);
         // A free *.opsh.io hostname resolves ONLY through Openship Cloud's edge, so the
         // local vhost above is half of it — the same pairing the per-service loop does
         // for its own free routes. Without this the project's free URL would have a
@@ -4505,7 +4614,7 @@ async function deployComposeServicesCore(
         // is what answers the challenge, so a failed cert is a follow-up the tracked
         // provider records as Action Required — never a failed deploy.
         if (route.provisionSsl) {
-          await routeContext.trackedSsl.provisionCert(route.hostname).catch((err) => {
+          await withDeploymentProgress(logger, `TLS verification or issuance for ${route.hostname}`, () => routeContext!.trackedSsl.provisionCert(route.hostname)).catch((err) => {
             observeCaughtError(err, "platform/engine/modules/deployments/compose/deploy.service");
             logger.log(
               `SSL provisioning failed for ${route.hostname} (route is up on HTTP, retry from ` +
@@ -4514,7 +4623,7 @@ async function deployComposeServicesCore(
             );
           });
         }
-      }
+      });
     } catch (err) {
       observeCaughtError(err, "platform/engine/modules/deployments/compose/deploy.service");
       // Staged replacement must preserve an incumbent that any failed route
@@ -4567,6 +4676,7 @@ async function deployComposeServicesCore(
       };
       const composite = buildCompositeRegistration({
         services: enabled,
+        domainByHostname: routeContext.domainByHostname,
         routingConfig: project.routingConfig,
         resolveTargetUrl,
         // A static frontend has no upstream — the composite serves it from disk and
@@ -4581,8 +4691,9 @@ async function deployComposeServicesCore(
                 project,
                 service: svc,
                 runtimeName: runtime.name,
-          certificateManagement: opts?.ssl?.certificateManagement,
+                certificateManagement: opts?.ssl?.certificateManagement,
                 usesManagedRouting: routeContext.usesManagedRouting,
+                domainByHostname: routeContext.domainByHostname,
               })[0] ?? null)
             : null;
           return domain
@@ -4590,7 +4701,9 @@ async function deployComposeServicesCore(
             : null;
         },
       });
-      if (cutover.pending && !composite && planCompositeRoute(enabled, { rewrites: project.routingConfig?.rewrites })) {
+      if (cutover.pending && !composite && planCompositeRoute(enabled, {
+        rewrites: project.routingConfig?.rewrites, domainByHostname: routeContext.domainByHostname,
+      })) {
         throw new Error("The existing single-domain topology could not resolve every upstream and hostname.");
       }
       const fanoutRegistrations = buildDomainFanoutRegistrations({
@@ -4636,6 +4749,7 @@ async function deployComposeServicesCore(
           ...(r.trailingSlash === undefined ? {} : { trailingSlash: r.trailingSlash }),
           ...(routeContext.proxy ? { proxy: routeContext.proxy } : {}),
         });
+        routedHostnames.add(r.hostname);
         logger.log(
           `Composed single domain ${r.hostname}: frontend at "/", backend proxied per vercel.json.\n`,
         );
@@ -4673,6 +4787,7 @@ async function deployComposeServicesCore(
           ...(proxyLocations.length ? { proxyLocations } : {}),
           ...(routeContext.proxy ? { proxy: routeContext.proxy } : {}),
         });
+        routedHostnames.add(reg.hostname);
         logger.log(
           `Composed path-routed domain ${reg.hostname}: ${reg.proxyLocations?.length ?? 0} extra path location(s).\n`,
         );
@@ -4939,6 +5054,9 @@ async function deployComposeServicesCore(
     primaryContainerId,
     warning,
     ...(composeRouteWarnings.length ? { routeWarnings: composeRouteWarnings } : {}),
+    ...(!composeRouteWarnings.length && !failed.length && {
+      routedHostnames: [...routedHostnames],
+    }),
     ...(tlsPendingDomains.length ? { tlsPendingDomains } : {}),
     // `skipNotice` before the generic: when a scoped deploy named no enabled service, every
     // service is out of scope and nothing failed — so "No services deployed successfully"

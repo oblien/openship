@@ -1,3 +1,4 @@
+import { EnvPhaseSchema } from "./environment-scope";
 import { Type, type Static } from "@sinclair/typebox";
 import { GitHubDeploymentChecksSchema } from "./deployment-checks";
 import {
@@ -19,6 +20,9 @@ import {
 } from "./deployment-resources";
 import { AppError } from "@repo/core";
 import { ProjectSchema } from "./projects";
+import { EnvRevealKeysSchema } from "./env-reveal";
+import { ExternalSecretSchemas, ExternalSecretRefSchema } from "./external-secrets";
+import { EnvironmentScopeSchema } from "./environment-scope";
 import type { ResourceOperationSchema, ResourceOperations } from "./resource-operations";
 import { ProjectIntegrationSchemas } from "./project-integrations";
 import {
@@ -52,6 +56,8 @@ export const ProjectEnvironmentSchema = Type.Object({
 });
 export type ProjectEnvironment = Static<typeof ProjectEnvironmentSchema>;
 export const EnvironmentVariableSchema = Type.Object({
+  phase: Type.Optional(EnvPhaseSchema),
+  externalSecret: Type.Optional(ExternalSecretRefSchema),
   id: Type.String({ minLength: 1 }),
   key: Type.String(),
   value: Type.String(),
@@ -105,6 +111,8 @@ export const ProjectDeletionPreviewSchema = Type.Object({
   deploymentVolumes: Type.Array(Type.String()),
   networks: Type.Array(Type.String()),
   totalVolumes: Type.Number(),
+  /** Older installations omit this list. Clients must then keep DNS untouched. */
+  customDomains: Type.Optional(Type.Array(Type.String())),
 });
 const message = Type.Object({ success: Type.Boolean(), message: Type.String() });
 
@@ -113,6 +121,8 @@ export const RemoveProjectSchema = Type.Object({
   forceOrphan: Type.Optional(Type.Boolean()),
   wipeVolumes: Type.Optional(Type.Boolean()),
   recordOnly: Type.Optional(Type.Boolean()),
+  /** Delete the Openship-managed DNS records of the project's custom domains. Opt-in. */
+  deleteDnsRecords: Type.Optional(Type.Boolean()),
 });
 export type RemoveProjectInput = Static<typeof RemoveProjectSchema>;
 export function normalizeProjectDeleteOptions(input: RemoveProjectInput) {
@@ -121,6 +131,7 @@ export function normalizeProjectDeleteOptions(input: RemoveProjectInput) {
     forceOrphan: !!input.forceOrphan,
     wipeVolumes: !!input.wipeVolumes,
     recordOnly: !!input.recordOnly,
+    deleteDnsRecords: !input.recordOnly && input.deleteDnsRecords === true,
   };
   if (options.recordOnly && (options.wipeVolumes || options.forceOrphan))
     throw new AppError(
@@ -206,6 +217,7 @@ export const ProjectDetailsSchema = Type.Object({
   project: Type.Intersect([
     ProjectSchema,
     Type.Object({
+      managedMailServiceId: Type.Optional(Type.String()),
       routingClaims: Type.Optional(Type.Array(ProjectRoutingClaimSchema)),
       routingRetry: Type.Optional(Type.Union([ProjectRoutingRetrySchema, Type.Null()])),
       serviceCount: Type.Integer({ minimum: 0 }),
@@ -225,6 +237,7 @@ export const ProjectDetailsSchema = Type.Object({
         outputDirectory: Type.String(),
         productionPaths: Type.String(),
         installCommand: Type.String(),
+        runtimeInstallCommand: Type.Optional(Type.String()),
         startCommand: Type.String(),
         productionPort: Type.String(),
         hasServer: Type.Boolean(),
@@ -304,6 +317,7 @@ export const ProjectDriftSchema = Type.Union([
   Type.Object({
     ...driftBase,
     mode: Type.Literal("image"),
+    unverified: Type.Optional(Type.Boolean()),
     services: Type.Array(
       Type.Object({
         serviceId: Type.String(),
@@ -312,12 +326,14 @@ export const ProjectDriftSchema = Type.Union([
         deployedDigest: nullableString,
         latestDigest: nullableString,
         behind: Type.Boolean(),
+        unknown: Type.Optional(Type.Boolean()),
       }),
     ),
   }),
 ]);
 
 export const ProjectControlSchemas = {
+  ...ExternalSecretSchemas,
   ...ProjectDatabaseSchemas,
   ...ProjectVolumeSchemas,
   ...AppProjectSchemas,
@@ -536,6 +552,20 @@ export const ProjectControlSchemas = {
       deleted: Type.Integer(),
       warnings: Type.Optional(Type.Array(Type.String())),
     }),
+  },
+  // GH-1836: project-level counterpart of the service env-reveal — real values
+  // for named keys in the shared (serviceId IS NULL) store only. Write action
+  // so the read-only masked list can never reach plaintext.
+  revealEnv: {
+    action: "write",
+    input: Type.Object(
+      {
+        keys: EnvRevealKeysSchema,
+        environment: Type.Optional(EnvironmentScopeSchema),
+      },
+      { additionalProperties: false },
+    ),
+    output: Type.Record(Type.String(), Type.String()),
   },
   getResources: { action: "read", output: ProjectResourcesSchema },
   migrateCommandEnvironment: {

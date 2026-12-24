@@ -1,20 +1,15 @@
-import {
-  HelpCircle,
-  LogOut,
-  MoonIcon,
-  Settings,
-  Plus,
-} from 'lucide-react';
+import { Check, LogOut, MoonIcon, Settings, Plus } from 'lucide-react';
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useActiveConnection, useConnections } from '@/hooks/use-connections';
-import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
+import { MailboxAvatar } from '@/components/ui/avatar';
 import { useMutation } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useLoading } from '../context/loading-context';
@@ -55,7 +50,7 @@ export function NavUser() {
     return `/settings/general?from=${encodeURIComponent(currentPath)}`;
   }, [pathname, category]);
 
-  const { data: activeAccount } = useActiveConnection();
+  const activeAccount = activeConnection;
 
   useEffect(() => setIsRendered(true), []);
 
@@ -102,6 +97,33 @@ export function NavUser() {
     return data.connections.filter((connection) => connection.id !== activeAccount?.id);
   }, [data, activeAccount]);
 
+  const visibleConnections = otherConnections.slice(0, 2);
+  const hiddenConnectionCount = otherConnections.length - visibleConnections.length;
+  const accountMenuItems = (
+    <div className="max-h-64 overflow-y-auto">
+      {data?.connections.map((connection) => (
+        <DropdownMenuItem
+          key={connection.id}
+          onSelect={handleAccountSwitch(connection.id)}
+          aria-current={connection.id === activeConnection?.id ? 'true' : undefined}
+          textValue={connection.email}
+          className="flex cursor-pointer items-center gap-3 py-2"
+        >
+          <MailboxAvatar className="size-7 rounded-lg" account={connection} />
+          <div className="min-w-0 flex-1">
+            {connection.name && connection.name !== connection.email && (
+              <p className="truncate text-xs">{connection.name}</p>
+            )}
+            <p className="break-all text-xs text-muted-foreground">{connection.email}</p>
+          </div>
+          {connection.id === activeConnection?.id && (
+            <Check className="size-4 shrink-0" aria-hidden="true" />
+          )}
+        </DropdownMenuItem>
+      ))}
+    </div>
+  );
+
   const handleThemeToggle = () => {
     setTheme(theme === 'dark' ? 'light' : 'dark');
   };
@@ -127,27 +149,16 @@ export function NavUser() {
                   className="flex cursor-pointer items-center"
                 >
                   <span className="relative">
-                    <Avatar className="relative left-0.5 size-7 rounded-[5px]">
-                      <AvatarImage
-                        className="rounded-[5px]"
-                        src={activeAccount?.picture || undefined}
-                        alt={activeAccount?.name || activeAccount?.email}
-                      />
-
-                      <AvatarFallback className="rounded-[5px] text-[10px]">
-                        {(activeAccount?.name || activeAccount?.email || '')
-                          .split(' ')
-                          .map((n: string) => n[0])
-                          .join('')
-                          .toUpperCase()
-                          .slice(0, 2)}
-                      </AvatarFallback>
-                    </Avatar>
+                    <MailboxAvatar
+                      className="relative left-0.5 size-7 rounded-[5px]"
+                      account={activeAccount}
+                      image={session.user.image}
+                    />
                   </span>
                 </button>
               </DropdownMenuTrigger>
               <DropdownMenuContent
-                className="w-(--radix-dropdown-menu-trigger-width) ml-3 min-w-56 bg-white font-medium dark:bg-[#131313]"
+                className="w-(--radix-dropdown-menu-trigger-width) ml-3 min-w-56 max-w-80 max-h-(--radix-dropdown-menu-content-available-height) overflow-y-auto bg-white font-medium dark:bg-[#131313]"
                 align="end"
                 side={'bottom'}
                 sideOffset={8}
@@ -155,26 +166,11 @@ export function NavUser() {
                 {session && activeAccount && (
                   <>
                     <div className="flex flex-col items-center p-3 text-center">
-                      <Avatar className="border-border/50 mb-2 size-14 rounded-xl border">
-                        <AvatarImage
-                          className="rounded-xl"
-                          src={
-                            (activeAccount.picture ?? undefined) ||
-                            (session.user.image ?? undefined)
-                          }
-                          alt={activeAccount.name || session.user.name || 'User'}
-                        />
-                        <AvatarFallback className="rounded-xl">
-                          <span>
-                            {(activeAccount.name || session.user.name || 'User')
-                              .split(' ')
-                              .map((n) => n[0])
-                              .join('')
-                              .toUpperCase()
-                              .slice(0, 2)}
-                          </span>
-                        </AvatarFallback>
-                      </Avatar>
+                      <MailboxAvatar
+                        className="border-border/50 mb-2 size-14 rounded-xl border"
+                        account={activeAccount}
+                        image={session.user.image}
+                      />
                       <div className="w-full">
                         <div className="flex items-center justify-center gap-0.5 text-sm font-medium">
                           {activeAccount.name || session.user.name || 'User'}
@@ -191,41 +187,7 @@ export function NavUser() {
                       {m['common.navUser.accounts']()}
                     </p>
 
-                    {data?.connections
-                      ?.filter((connection) => connection.id !== activeConnection?.id)
-                      .map((connection) => (
-                        <DropdownMenuItem
-                          key={connection.id}
-                          onClick={handleAccountSwitch(connection.id)}
-                          className="flex cursor-pointer items-center gap-3 py-1"
-                        >
-                          <Avatar className="size-7 rounded-lg">
-                            <AvatarImage
-                              className="rounded-lg"
-                              src={connection.picture || undefined}
-                              alt={connection.name || connection.email}
-                            />
-                            <AvatarFallback className="rounded-lg text-[10px]">
-                              {(connection.name || connection.email)
-                                .split(' ')
-                                .map((n) => n[0])
-                                .join('')
-                                .toUpperCase()
-                                .slice(0, 2)}
-                            </AvatarFallback>
-                          </Avatar>
-                          <div className="-space-y-0.5">
-                            <p className="text-[12px]">{connection.name || connection.email}</p>
-                            {connection.name && (
-                              <p className="text-muted-foreground text-[11px]">
-                                {connection.email.length > 25
-                                  ? `${connection.email.slice(0, 25)}...`
-                                  : connection.email}
-                              </p>
-                            )}
-                          </div>
-                        </DropdownMenuItem>
-                      ))}
+                    {accountMenuItems}
                     <AddConnectionDialog />
 
                     <DropdownMenuSeparator className="my-1" />
@@ -244,7 +206,7 @@ export function NavUser() {
                   <DropdownMenuSeparator className="mt-1" />
                   <DropdownMenuItem onSelect={() => handleThemeToggle()} className="cursor-pointer">
                     <div className="flex w-full items-center gap-2">
-                    {resolvedTheme === 'dark' ? (
+                      {resolvedTheme === 'dark' ? (
                         <MoonIcon className="size-4 opacity-60" />
                       ) : (
                         <SunIcon className="size-4 opacity-60" />
@@ -276,21 +238,11 @@ export function NavUser() {
                   }`}
                 >
                   <div className="relative">
-                    <Avatar className="size-7 rounded-[5px]">
-                      <AvatarImage
-                        className="rounded-[5px]"
-                        src={activeAccount.picture || undefined}
-                        alt={activeAccount.name || activeAccount.email}
-                      />
-                      <AvatarFallback className="rounded-[5px] text-[10px]">
-                        {(activeAccount.name || activeAccount.email)
-                          .split(' ')
-                          .map((n) => n[0])
-                          .join('')
-                          .toUpperCase()
-                          .slice(0, 2)}
-                      </AvatarFallback>
-                    </Avatar>
+                    <MailboxAvatar
+                      className="size-7 rounded-[5px]"
+                      account={activeAccount}
+                      image={session.user.image}
+                    />
                     {activeAccount.id === activeConnection?.id && data.connections.length > 1 && (
                       <CircleCheck className="fill-mainBlue absolute -bottom-2 -right-2 size-4 rounded-full bg-white dark:bg-[#141414]" />
                     )}
@@ -303,7 +255,7 @@ export function NavUser() {
                   </div>
                 </div>
               )}
-              {otherConnections.slice(0, 2).map((connection) => (
+              {visibleConnections.map((connection) => (
                 <Tooltip key={connection.id}>
                   <TooltipTrigger asChild>
                     <div
@@ -315,21 +267,7 @@ export function NavUser() {
                       }`}
                     >
                       <div className="relative">
-                        <Avatar className="size-7 rounded-[5px]">
-                          <AvatarImage
-                            className="rounded-[5px]"
-                            src={connection.picture || undefined}
-                            alt={connection.name || connection.email}
-                          />
-                          <AvatarFallback className="rounded-[5px] text-[10px]">
-                            {(connection.name || connection.email)
-                              .split(' ')
-                              .map((n) => n[0])
-                              .join('')
-                              .toUpperCase()
-                              .slice(0, 2)}
-                          </AvatarFallback>
-                        </Avatar>
+                        <MailboxAvatar className="size-7 rounded-[5px]" account={connection} />
                         {connection.id === activeConnection?.id && otherConnections.length > 1 && (
                           <CircleCheck className="fill-mainBlue absolute -bottom-2 -right-2 size-4 rounded-full bg-white dark:bg-black" />
                         )}
@@ -342,52 +280,25 @@ export function NavUser() {
                 </Tooltip>
               ))}
 
-              {otherConnections.length > 3 && (
+              {hiddenConnectionCount > 0 && (
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
-                    <button className="hover:bg-muted flex h-7 w-7 cursor-pointer items-center justify-center rounded-[5px]">
-                      <span className="text-[10px]">+{otherConnections.length - 3}</span>
+                    <button
+                      type="button"
+                      aria-label={m['common.navUser.accounts']()}
+                      className="hover:bg-muted flex h-7 w-7 cursor-pointer items-center justify-center rounded-[5px]"
+                    >
+                      <span className="text-[10px]">+{hiddenConnectionCount}</span>
                     </button>
                   </DropdownMenuTrigger>
                   <DropdownMenuContent
-                    className="ml-3 min-w-56 bg-white font-medium dark:bg-[#131313]"
+                    className="ml-3 min-w-56 max-w-80 max-h-(--radix-dropdown-menu-content-available-height) overflow-y-auto bg-white font-medium dark:bg-[#131313]"
                     align="end"
                     side={'bottom'}
                     sideOffset={8}
                   >
-                    {otherConnections.slice(3).map((connection) => (
-                      <DropdownMenuItem
-                        key={connection.id}
-                        onClick={handleAccountSwitch(connection.id)}
-                        className="flex cursor-pointer items-center gap-3 py-1"
-                      >
-                        <Avatar className="size-7 rounded-lg">
-                          <AvatarImage
-                            className="rounded-lg"
-                            src={connection.picture || undefined}
-                            alt={connection.name || connection.email}
-                          />
-                          <AvatarFallback className="rounded-lg text-[10px]">
-                            {(connection.name || connection.email)
-                              .split(' ')
-                              .map((n) => n[0])
-                              .join('')
-                              .toUpperCase()
-                              .slice(0, 2)}
-                          </AvatarFallback>
-                        </Avatar>
-                        <div className="-space-y-0.5">
-                          <p className="text-[12px]">{connection.name || connection.email}</p>
-                          {connection.name && (
-                            <p className="text-muted-foreground text-[11px]">
-                              {connection.email.length > 25
-                                ? `${connection.email.slice(0, 25)}...`
-                                : connection.email}
-                            </p>
-                          )}
-                        </div>
-                      </DropdownMenuItem>
-                    ))}
+                    <DropdownMenuLabel>{m['common.navUser.accounts']()}</DropdownMenuLabel>
+                    {accountMenuItems}
                   </DropdownMenuContent>
                 </DropdownMenu>
               )}
@@ -419,11 +330,14 @@ export function NavUser() {
                   </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent
-                  className="ml-3 min-w-56 bg-white font-medium dark:bg-[#131313]"
+                  className="ml-3 min-w-56 max-w-80 max-h-(--radix-dropdown-menu-content-available-height) overflow-y-auto bg-white font-medium dark:bg-[#131313]"
                   align="end"
                   side={'bottom'}
                   sideOffset={8}
                 >
+                  <DropdownMenuLabel>{m['common.navUser.accounts']()}</DropdownMenuLabel>
+                  {accountMenuItems}
+                  <DropdownMenuSeparator />
                   <DropdownMenuItem asChild>
                     <a href={getSettingsHref()} className="cursor-pointer">
                       <div className="flex items-center gap-2">

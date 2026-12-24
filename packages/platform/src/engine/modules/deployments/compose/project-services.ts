@@ -17,8 +17,31 @@ import { getProjectType, composeNamespaceDependencies, type ComposeAdvanced, typ
 import { hasSourceBuildRecipe, serviceKind, type DeployableService } from "../../../lib/deployable-service";
 import { resolveServicePublicEndpoints } from "../../../lib/public-endpoints";
 import { isMaterializedAppRow } from "../../services/materialized-app-row";
+import type { DeploymentConfigSnapshot } from "../build.service";
 import { replaysFrozenDeployment } from "../deployment-artifacts";
 export { serviceKind } from "../../../lib/deployable-service";
+
+/** Freeze an auto-discovered service shape into the release snapshot. This is
+ * what makes a composePath bootstrap visible in deployment metadata and keeps a
+ * later rollback self-contained. An explicit single-app choice never reaches
+ * this helper because resolveServicePipelineMode returns false for it. */
+export function freezeResolvedServicePipeline(
+  snapshot: DeploymentConfigSnapshot,
+  resolved: { useServicePipeline: boolean; servicePreflightServices: DeployableService[]; primaryApp?: { app: { name: string } } },
+): void {
+  snapshot.primaryAppServiceName = resolved.primaryApp?.app.name;
+  if (!resolved.useServicePipeline && !resolved.primaryApp) return;
+  snapshot.serviceDeploymentMode ??= "services";
+  if (!snapshot.composeServices?.length && resolved.servicePreflightServices.length > 0) {
+    snapshot.composeServices = resolved.servicePreflightServices;
+  }
+}
+
+/** A wizard draft can contain resolved previews and masked secrets. When the
+ * source is available, only its server-side scan owns the import baseline. */
+export function hasComposeFileSource(project: Pick<Project, "gitOwner" | "gitRepo" | "localPath">) {
+  return Boolean((project.gitOwner && project.gitRepo) || project.localPath?.trim());
+}
 
 export function isMultiServiceProject(
   project: Pick<Project, "framework"> & { composePath?: string | null },
@@ -88,7 +111,9 @@ export function projectServicesToDeployableServices(
       // release's healthcheck / readiness / generated files / resource caps /
       // east-west alias. Dropping it meant a rollback re-ran the release with
       // those stripped.
-      advanced: (s.advanced as ComposeAdvanced | null) ?? undefined,
+      advanced: s.build && serviceKind(s) === "compose"
+        ? { ...s.advanced, buildTarget: s.advanced?.buildTarget ?? null }
+        : (s.advanced as ComposeAdvanced | null) ?? undefined,
       exposed: s.exposed,
       exposedPort: s.exposedPort ?? undefined,
       domain: s.domain ?? undefined,
@@ -97,6 +122,7 @@ export function projectServicesToDeployableServices(
       publicEndpoints: (s.publicEndpoints as DeployableService["publicEndpoints"]) ?? undefined,
       rootDirectory: s.rootDirectory ?? undefined,
       installCommand: s.installCommand ?? undefined,
+      runtimeInstallCommand: s.runtimeInstallCommand ?? undefined,
       buildCommand: s.buildCommand ?? undefined,
       startCommand: s.startCommand ?? undefined,
       outputDirectory: s.outputDirectory ?? undefined,

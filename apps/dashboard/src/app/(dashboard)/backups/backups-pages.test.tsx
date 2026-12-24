@@ -3,7 +3,7 @@ import { errorReporter } from "@repo/core/diagnostics";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { I18nProvider } from "@/components/i18n-provider";
+import { I18nProvider, interpolate } from "@/components/i18n-provider";
 import { baseDictionary } from "@/i18n";
 import { ApiError, type BackupDestinationSummary } from "@/lib/api";
 import type { BackupDestinationRun } from "@repo/contracts";
@@ -18,11 +18,25 @@ const mocks = vi.hoisted(() => ({
   getRun: vi.fn(),
   toast: vi.fn(),
   params: vi.fn(),
+  search: vi.fn(),
+  replace: vi.fn(),
 }));
-vi.mock("next/navigation", () => ({ useParams: mocks.params }));
+vi.mock("next/navigation", () => ({
+  useParams: mocks.params,
+  useSearchParams: mocks.search,
+  useRouter: () => ({ replace: mocks.replace }),
+}));
 vi.mock("@/context/ToastContext", () => ({ useToast: () => ({ showToast: mocks.toast }) }));
 vi.mock("@/components/backup/CreateDestinationModal", () => ({
-  CreateDestinationModal: () => null,
+  CreateDestinationModal: ({ isOpen, initialManaged, onClose }: {
+    isOpen: boolean;
+    initialManaged?: BackupDestinationSummary["managed"];
+    onClose: () => void;
+  }) => isOpen ? (
+    <div role="dialog" aria-label="Add backup destination" data-account={initialManaged?.credentialId}>
+      <button onClick={onClose}>Dismiss</button>
+    </div>
+  ) : null,
 }));
 vi.mock("@/components/backup/BackupRunCard", () => ({
   BackupRunCard: ({ runId }: { runId: string }) => <div data-run={runId} />,
@@ -63,7 +77,7 @@ const row = (id: string, serviceName: string, bytes: number): BackupDestinationR
   destinationId: "storage",
   destinationName: "Production backups",
   projectId: "project",
-  projectName: "Openship",
+  projectName: "OpenShip",
   serviceId: serviceName,
   serviceName,
   mailServerId: null,
@@ -113,6 +127,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+  mocks.search.mockReturnValue(new URLSearchParams());
   id = "storage";
   mocks.params.mockImplementation(() => ({ id }));
   destination = {
@@ -221,6 +236,45 @@ it("does not turn a failed list request into an empty destination list and recov
   expect(host.querySelector('[role="alert"]')).toBeNull();
 });
 
+it("offers one first-destination action without empty history or zero totals", async () => {
+  mocks.list.mockResolvedValue({ data: [] });
+  records = [];
+  await render();
+  expect(host.textContent).toContain(m.emptyTitle);
+  expect(stat(m.summaryStored)).toBeUndefined();
+  expect(host.querySelector(`section[aria-label="${b.recent.title}"]`)).toBeNull();
+  expect(
+    [...host.querySelectorAll("button")].filter(
+      (item) => item.textContent?.trim() === m.addDestination,
+    ),
+  ).toHaveLength(1);
+  await click(m.addDestination);
+  expect(host.querySelector('[role="dialog"]')).not.toBeNull();
+});
+
+it("keeps retained backup history accessible when no destinations remain", async () => {
+  mocks.list.mockResolvedValue({ data: [] });
+  await render();
+  expect(host.textContent).toContain(m.emptyTitle);
+  expect(tableRows()).toHaveLength(2);
+  await click(b.recent.restore);
+  expect(mocks.getRun).toHaveBeenCalledOnce();
+});
+
+it("keeps history failures retryable beside first-destination setup", async () => {
+  mocks.list.mockResolvedValue({ data: [] });
+  mocks.history.mockRejectedValueOnce(
+    new ApiError(503, "Unavailable", { error: "History is unavailable" }),
+  );
+  records = [];
+  await render();
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain("History is unavailable");
+  await click(baseDictionary.chrome.apiDown.retry);
+  expect(host.querySelector('[role="alert"]')).toBeNull();
+  expect(host.querySelector(`section[aria-label="${b.recent.title}"]`)).toBeNull();
+  expect(host.textContent).toContain(m.emptyTitle);
+});
+
 it("reports failed detail refreshes without replacing existing data or claiming the destination disappeared", async () => {
   await render(true);
   mocks.usage.mockRejectedValueOnce(new ApiError(503, "Unavailable", { error: "Try again later" }));
@@ -310,4 +364,27 @@ it("never mistakes legacy attempt totals for saved backups", async () => {
   await render();
   expect(stat(m.summaryBackups)).toBe("—");
   expect(host.textContent).toContain(`8 ${m.statsRuns}`);
+});
+
+
+it("opens the requested managed connection and clears the handoff on dismissal", async () => {
+  mocks.search.mockReturnValue(new URLSearchParams("provider=cloudflare&credentialId=cf-prod&from=providers"));
+  await render();
+  expect(host.querySelector('[role="dialog"]')?.getAttribute("data-account")).toBe("cf-prod");
+  await click("Dismiss");
+  expect(mocks.replace).toHaveBeenCalledWith("/backups?from=providers", { scroll: false });
+});
+
+it("shows the backing service and retained bucket before removing a managed destination", async () => {
+  destination = {
+    ...destination,
+    kind: "s3_compatible",
+    bucket: "app-archives",
+    managed: { provider: "cloudflare", credentialId: "cf-prod" },
+  };
+  await render();
+  expect(host.textContent).toContain("Cloudflare R2");
+  await click(`${b.destinations.manage} · ${destination.name}`);
+  await click(m.deleteAction);
+  expect(document.body.textContent).toContain(interpolate(m.bucketRetained, { bucket: "app-archives" }));
 });

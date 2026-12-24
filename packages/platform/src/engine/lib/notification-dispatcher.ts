@@ -32,17 +32,18 @@
 import { reportCaughtError as observeCaughtError, diagnostics as errorDiagnostics } from "@repo/core/diagnostics";
 import { repos, createNotificationDeliveryRepo, type Database, type NotificationDelivery } from "@repo/db";
 import type { ChannelKind } from "@repo/db";
-import { categoryForEventType, findCategory } from "./notification-categories";
+import { applicationFailureSubscription, categoryForEventType, findCategory } from "./notification-categories";
 import { fireJobTriggers } from "../modules/jobs/job-events";
 import { captureAssistantAutomationEvent } from "../modules/assistant/automation-events";
 import { trackBackgroundWork } from "./background-work";
 import { canReceiveNotification } from "./notification-access";
-import { observeCloudNotification } from "../modules/cloud-analytics/lifecycle";
 
 export interface NotificationEmitInput {
   organizationId: string;
   /** Stable verified event identity for critical, transaction-bound delivery. */
   idempotencyKey?: string;
+  /** Collapse recurring access warnings in email only. */
+  emailIdempotencyKey?: string;
   /** The audit_event.event_type. Used for category mapping + the
    *  payload-snapshot subject line. */
   eventType: string;
@@ -60,6 +61,12 @@ export interface NotificationEmitInput {
 }
 
 type PendingDelivery = Omit<NotificationDelivery, "id" | "createdAt" | "nextAttemptAt" | "leaseUntil" | "sentAt" | "seenAt" | "lastError">;
+
+export async function enqueueNotification(data: PendingDelivery, emailIdempotencyKey?: string) {
+  if (data.channelKind === "email" && emailIdempotencyKey)
+    await repos.notificationDelivery.createOnce(emailIdempotencyKey, data);
+  else await repos.notificationDelivery.create(data);
+}
 
 async function dispatch(input: NotificationEmitInput, prepared?: PendingDelivery[]): Promise<void> {
   const category = categoryForEventType(input.eventType);
@@ -90,14 +97,17 @@ async function dispatch(input: NotificationEmitInput, prepared?: PendingDelivery
       category, channelId: channel.id, channelKind: channel.kind, status: "queued", attempts: 0, payload };
     if (prepared) prepared.push(data);
     else if (input.idempotencyKey) await source.notificationDelivery.createOnce(input.idempotencyKey, data);
-    else await source.notificationDelivery.create(data);
+    else await enqueueNotification(data, input.emailIdempotencyKey);
   };
   for (const channelId of new Set(input.destinations?.channelIds ?? [])) await tolerate(async () => {
     const channel = await source.notificationChannel.findById(channelId);
     if (channel?.enabled && channel.verified) await enqueue(channel.userId, channel);
   });
   if (input.destinations && !input.destinations.includeSubscriptions) return;
-  const subs = await read(source.notificationSubscription.listEnabledForDispatch(org, category), []);
+  const keys = category === "application.failure" && input.resourceType === "project" && input.resourceId
+    ? [category, applicationFailureSubscription(input.resourceId)]
+    : category;
+  const subs = await read(source.notificationSubscription.listEnabledForDispatch(org, keys), []);
   for (const sub of subs) await tolerate(async () => {
     const channel = await source.notificationChannel.findById(sub.channelId);
     if (channel?.enabled && channel.verified) await enqueue(sub.userId, channel);
@@ -118,7 +128,7 @@ async function dispatch(input: NotificationEmitInput, prepared?: PendingDelivery
       for (const channel of channels) if (!explicit.has(`${channel.userId}:${channel.id}`)) await tolerate(() => enqueue(channel.userId, channel));
       return;
     }
-    const touched = new Set(await read(source.notificationSubscription.listUserIdsWithSubscription(org, category), []));
+    const touched = new Set(await read(source.notificationSubscription.listUserIdsWithSubscription(org, keys), []));
     const members = await read(source.member.listByOrganization(org), []);
     const untouched = members.map(m => m.userId).filter(id => !touched.has(id));
     if (strict) for (const userId of untouched) {
@@ -132,13 +142,14 @@ async function dispatch(input: NotificationEmitInput, prepared?: PendingDelivery
 export const notification = {
   /** Resolve access/preferences outside the transaction; queue with its checkpoint.
    * Workers revalidate membership and destinations before every external send. */
-  async prepare(input: NotificationEmitInput & { idempotencyKey: string }): Promise<(database: Database) => Promise<void>> {
+  async prepare(input: NotificationEmitInput & { idempotencyKey: string }): Promise<((database: Database) => Promise<void>) & { count: number }> {
     const prepared: PendingDelivery[] = [];
     await dispatch(input, prepared);
-    return async database => {
+    const save = async (database: Database) => {
       const delivery = createNotificationDeliveryRepo(database);
       for (const data of prepared) await delivery.createOnce(input.idempotencyKey, data);
     };
+    return Object.assign(save, { count: prepared.length });
   },
   /**
    * Fire-and-forget. Resolves immediately; the dispatch + delivery
@@ -147,7 +158,6 @@ export const notification = {
    * enqueuing in the request path.
    */
   emit(input: NotificationEmitInput): void {
-    observeCloudNotification(input);
     // Custom jobs can also be TRIGGERED by an event (cheap no-op when unarmed).
     fireJobTriggers(input.eventType, input.organizationId);
     void trackBackgroundWork(captureAssistantAutomationEvent(input).catch(error => observeCaughtError(error, "platform/assistant/automation-event")));
@@ -165,7 +175,6 @@ export const notification = {
    * the notification is itself an incident).
    */
   async emitSync(input: NotificationEmitInput): Promise<void> {
-    observeCloudNotification(input);
     fireJobTriggers(input.eventType, input.organizationId);
     // Automation intake must not interrupt the original notification. The
     // scheduled worker reconciles persisted failures if this receipt cannot be saved.

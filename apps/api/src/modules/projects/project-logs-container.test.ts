@@ -1,3 +1,4 @@
+import type { LogEntry } from "@repo/adapters";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
@@ -19,11 +20,14 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const h = vi.hoisted(() => ({
   containerId: "cid-db" as string | null,
   activeDeploymentId: "dep_1" as string,
+  deploymentMeta: {} as Record<string, unknown>,
   deploymentOwner: { projectId: "proj_1", organizationId: "org_1" },
   services: [] as Array<{ id: string; name: string; enabled: boolean; exposed: boolean }>,
   serviceRows: [] as Array<{ id: string; serviceId: string; containerId: string | null }>,
   live: [] as Array<{ id: string; names: string[]; state: string; labels: Record<string, string> }>,
   logTargets: [] as string[],
+  logTail: undefined as number | undefined,
+  buildSession: null as { logs: LogEntry[] } | null,
   healed: [] as Array<{ rowId: string; containerId: string }>,
   listByProjectCalls: 0,
   listByDeploymentCalls: 0,
@@ -49,9 +53,9 @@ vi.mock("@repo/db", async (original) => ({
         containerId: h.containerId,
         status: "ready",
         roleContainers: h.roleContainers,
-        meta: { deployTarget: "server", serverId: "srv_1" },
+        meta: { deployTarget: "server", serverId: "srv_1", ...h.deploymentMeta },
       }),
-      findBuildSessionByDeploymentId: async () => null,
+      findBuildSessionByDeploymentId: async () => h.buildSession,
     },
     service: {
       listByProject: async () => {
@@ -78,7 +82,8 @@ vi.mock("@repo/platform/engine/lib/deployment-runtime", () => ({
     fn({
       supports: (cap: string) => cap === "hostContainerQuery",
       listAllContainers: async () => h.live,
-      getRuntimeLogs: async (id: string) => {
+      getRuntimeLogs: async (id: string, tail?: number) => {
+        h.logTail = tail;
         h.logTargets.push(id);
         return [];
       },
@@ -162,11 +167,14 @@ describe("project role logs (#1282)", () => {
 beforeEach(() => {
   h.containerId = "cid-db";
   h.activeDeploymentId = "dep_1";
+  h.deploymentMeta = {};
   h.deploymentOwner = { projectId: "proj_1", organizationId: "org_1" };
   h.services = [];
   h.serviceRows = [];
   h.live = [];
   h.logTargets = [];
+  h.logTail = undefined;
+  h.buildSession = null;
   h.healed = [];
   h.roleContainers = [];
   h.listByProjectCalls = 0;
@@ -176,7 +184,109 @@ beforeEach(() => {
   h.dispose.mockReset();
 });
 
+describe("deployment log snapshots", () => {
+  const entry = (message: string): LogEntry => ({
+    message,
+    timestamp: "2026-01-01T00:00:00Z",
+    level: "warn",
+    serviceName: "web",
+  });
+
+  it("returns the last requested lines in order and keeps full history when omitted", async () => {
+    const logs = ["one", "two", "three", "four", "five"].map(entry);
+    h.buildSession = { logs };
+    expect(await getDeploymentLogs("dep_1", "org_1", 2)).toEqual([entry("four"), entry("five")]);
+    expect(await getDeploymentLogs("dep_1", "org_1")).toHaveLength(5);
+    expect(h.logTargets).toEqual([]);
+  });
+
+  it("cuts only the first retained message and counts a final newline as a terminator", async () => {
+    h.buildSession = { logs: [entry("one\r\ntwo\r\nthree\r\n"), entry("four\n")] };
+    expect(await getDeploymentLogs("dep_1", "org_1", 3)).toEqual([
+      entry("two\r\nthree\r\n"),
+      entry("four\n"),
+    ]);
+    expect(await getDeploymentLogs("dep_1", "org_1", 10)).toEqual([
+      entry("one\r\ntwo\r\nthree\r\n"),
+      entry("four\n"),
+    ]);
+  });
+
+  it("counts blank lines and an unterminated final line", async () => {
+    h.buildSession = { logs: [entry("one\n\nthree"), entry("")] };
+    expect(await getDeploymentLogs("dep_1", "org_1", 3)).toEqual([entry("\nthree"), entry("")]);
+  });
+
+  it("keeps an empty stored snapshot without querying the container", async () => {
+    h.buildSession = { logs: [] };
+    expect(await getDeploymentLogs("dep_1", "org_1", 2)).toEqual([]);
+    expect(h.logTargets).toEqual([]);
+  });
+
+  it("uses the instance log for adopted deployments even with a saved session", async () => {
+    vi.stubEnv("OPENSHIP_INSTANCE_LOG", "");
+    try {
+      h.deploymentMeta = { adopt: true };
+      h.buildSession = { logs: [entry("unused")] };
+      expect(await getDeploymentLogs("dep_1", "org_1", 1)).toEqual([]);
+      expect(h.logTargets).toEqual([]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+});
+
 describe("project logs target the primary service, not the recorded database", () => {
+  it.each([
+    { deployTarget: "server", runtimeMode: "docker", framework: "docker", serviceDeploymentMode: "single" },
+    { deployTarget: "server", runtimeMode: "docker", framework: "docker" },
+    { deployTarget: "cloud", runtimeMode: "docker", framework: "docker" },
+    { deployTarget: "server", runtimeMode: "bare", framework: "nestjs" },
+  ])("keeps application logs after adding a companion service: %j", async (meta) => {
+    h.deploymentMeta = meta;
+    h.containerId = "cid-nestjs";
+    h.services = [{ id: "svc_redis", name: "redis", enabled: true, exposed: false }];
+    h.serviceRows = [{ id: "row_redis", serviceId: "svc_redis", containerId: "cid-redis" }];
+    h.live = [container("redis", "cid-redis")];
+
+    await getRuntimeLogs("proj_1", "org_1", 50);
+    const stream = await streamRuntimeLogs("proj_1", "org_1", () => {}, { tail: 5 });
+
+    expect(h.logTargets).toEqual(["cid-nestjs"]);
+    expect(h.stream).toHaveBeenCalledWith("cid-nestjs", expect.any(Function), { tail: 5 });
+    expect(h.healed).toEqual([]);
+    stream.cleanup();
+  });
+
+  it("keeps a historical application's logs after its project gains services", async () => {
+    h.containerId = "cid-old-app";
+    h.activeDeploymentId = "dep_new";
+    h.services = [{ id: "svc_redis", name: "redis", enabled: true, exposed: false }];
+    h.serviceRows = [{ id: "row_redis", serviceId: "svc_redis", containerId: "cid-redis" }];
+    h.live = [container("redis", "cid-new-redis")];
+
+    await getDeploymentLogs("dep_1", "org_1");
+
+    expect(h.logTargets).toEqual(["cid-old-app"]);
+    expect(h.healed).toEqual([]);
+  });
+
+  it.each([
+    { serviceDeploymentMode: "services" },
+    { composeDeployment: { totalServices: 1 } },
+  ])("resolves a service release when its primary container record is stale: %j", async (meta) => {
+    h.deploymentMeta = meta;
+    h.containerId = "cid-retired";
+    h.services = [{ id: "svc_app", name: "app", enabled: true, exposed: true }];
+    h.serviceRows = [{ id: "row_app", serviceId: "svc_app", containerId: "cid-old" }];
+    h.live = [container("app", "cid-new")];
+
+    await getRuntimeLogs("proj_1", "org_1");
+
+    expect(h.logTargets).toEqual(["cid-new"]);
+    expect(h.healed).toEqual([{ rowId: "row_app", containerId: "cid-new" }]);
+  });
+
   it.each([
     { projectId: "other-project", organizationId: "org_1" },
     { projectId: "proj_1", organizationId: "other-org" },
@@ -222,6 +332,7 @@ describe("project logs target the primary service, not the recorded database", (
   });
 
   it("heals a stale service row from the live host instead of handing docker a dead id", async () => {
+    h.containerId = "cid-old";
     h.services = [{ id: "svc_app", name: "app", enabled: true, exposed: true }];
     h.serviceRows = [{ id: "row_app", serviceId: "svc_app", containerId: "cid-old" }];
     h.live = [container("app", "cid-new")];
@@ -249,12 +360,14 @@ describe("project logs target the primary service, not the recorded database", (
     // runs NOW. For an older release that is the wrong container, and healing from
     // it would rewrite history from a GET — these endpoints take any deployment id.
     h.activeDeploymentId = "dep_7";
+    h.containerId = "cid-v3";
     h.services = [{ id: "svc_app", name: "app", enabled: true, exposed: true }];
     h.serviceRows = [{ id: "row_app", serviceId: "svc_app", containerId: "cid-v3" }];
     h.live = [container("app", "cid-v7")];
 
-    await getDeploymentLogs("dep_1", "org_1");
+    await getDeploymentLogs("dep_1", "org_1", 2);
 
+    expect(h.logTail).toBe(2);
     expect(h.logTargets).toEqual(["cid-v3"]);
     expect(h.healed).toEqual([]);
   });

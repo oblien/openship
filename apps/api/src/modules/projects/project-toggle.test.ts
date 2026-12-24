@@ -49,6 +49,8 @@ const h = vi.hoisted(() => ({
     targetPath: string | null;
   }>,
   updates: [] as Array<Record<string, unknown>>,
+  running: new Set<string>(),
+  unhealthy: new Set<string>(),
   stopped: [] as string[],
   started: [] as string[],
   removedRoutes: [] as string[],
@@ -56,6 +58,7 @@ const h = vi.hoisted(() => ({
   start: vi.fn(async (_id: string) => {}),
   removeRoute: vi.fn(async (_hostname: string) => {}),
   reapplyLiveRoutes: vi.fn(async () => {}),
+  findProject: vi.fn(),
   disposed: 0,
 }));
 
@@ -63,7 +66,7 @@ vi.mock("@repo/db", () => ({
   withAdvisoryLock: async (_key: string, fn: () => Promise<unknown>) => fn(),
   repos: {
     project: {
-      findById: async () => ({ ...h.project }),
+      findById: h.findProject,
       update: async (_id: string, patch: Record<string, unknown>) => {
         h.updates.push(patch);
         if ("disabledAt" in patch) h.project.disabledAt = patch.disabledAt as Date | null;
@@ -123,15 +126,22 @@ vi.mock("@repo/platform/engine/lib/deployment-runtime", async original => ({
     try {
       return await fn(
         {
+          supports: (cap: string) => cap === "containerInfo" || cap === "stabilityProbe",
+          getContainerInfo: async (id: string) => ({
+            status: !h.running.has(id) ? "stopped" : h.unhealthy.has(id) ? "failed" : "running",
+          }),
+          sampleStability: async (id: string) => ({ state: h.running.has(id) ? "running" : "exited" }),
           stop: async (id: string) => {
             h.stopped.push(id);
             if (id.includes("/")) throw dockerPathIdError();
             await h.stop(id);
+            h.running.delete(id);
           },
           start: async (id: string) => {
             h.started.push(id);
             if (id.includes("/")) throw dockerPathIdError();
             await h.start(id);
+            h.running.add(id);
           },
         },
         "srv_1",
@@ -217,6 +227,7 @@ const notModified = () =>
 
 describe("project pause / resume", () => {
   beforeEach(() => {
+    h.findProject.mockReset().mockImplementation(async () => ({ ...h.project }));
     h.project.disabledAt = null;
     h.project.appTemplateId = null;
     h.project.hasServer = true;
@@ -225,6 +236,8 @@ describe("project pause / resume", () => {
     h.serviceRows = [];
     h.domainRows = [];
     h.updates = [];
+    h.running.clear();
+    h.unhealthy.clear();
     h.stopped = [];
     h.started = [];
     h.removedRoutes = [];
@@ -285,6 +298,40 @@ describe("project pause / resume", () => {
     expect(h.project.disabledAt).toBeInstanceOf(Date);
   });
 
+  it("rejects recovery if the active deployment changes before the runtime lock is acquired", async () => {
+    h.findProject
+      .mockResolvedValueOnce({ ...h.project })
+      .mockResolvedValueOnce({ ...h.project })
+      .mockResolvedValue({ ...h.project, activeDeploymentId: "operator-deployment" });
+    const { disableProject } = await load();
+
+    await expect(disableProject("proj_1", "org_1", "dep_1")).rejects.toMatchObject({
+      code: "DEPLOYMENT_NOT_ACTIVE",
+      statusCode: 409,
+    });
+    expect(h.stopped).toEqual([]);
+    expect(h.updates).toEqual([]);
+  });
+
+  it("stops the expected deployment during recovery", async () => {
+    const { disableProject } = await load();
+    await expect(disableProject("proj_1", "org_1", "dep_1")).resolves.toMatchObject({
+      success: true,
+    });
+    expect(h.stopped).toEqual(["app-container"]);
+    expect(h.project.disabledAt).toBeInstanceOf(Date);
+  });
+
+  it("allows recovery when a failed deployment never became active", async () => {
+    h.findProject.mockResolvedValue({ ...h.project, activeDeploymentId: null });
+    const { disableProject } = await load();
+    await expect(disableProject("proj_1", "org_1", "failed-deployment")).resolves.toMatchObject({
+      success: true,
+    });
+    expect(h.stopped).toEqual([]);
+    expect(h.updates).toEqual([]);
+  });
+
   it("rolls the disabled mark back when the host refuses the stop", async () => {
     h.stop.mockRejectedValue(
       new Error(
@@ -326,6 +373,79 @@ describe("project pause / resume", () => {
 
     await expect(enableProject("proj_1", "org_1")).rejects.toThrow();
     expect(h.project.disabledAt).toBeInstanceOf(Date);
+  });
+
+  it("restores only the running services stopped before a failed pause", async () => {
+    h.serviceRows = ["web", "idle", "worker", "db"].map(containerId => ({ containerId }));
+    h.running = new Set(["web", "worker", "db"]);
+    h.unhealthy.add("worker");
+    h.stop.mockImplementation(async id => {
+      if (id === "db") throw new Error("stop refused");
+    });
+    const { disableProject } = await load();
+    await expect(disableProject("proj_1", "org_1")).rejects.toThrow("stop refused");
+    expect(h.started).toEqual(["worker", "web"]);
+    expect(h.running).toEqual(new Set(["web", "worker", "db"]));
+    expect(h.project.disabledAt).toBeNull();
+  });
+
+  it("undoes a failed resume without stopping a previously running service", async () => {
+    const paused = new Date();
+    h.project.disabledAt = paused;
+    h.serviceRows = ["web", "live", "worker"].map(containerId => ({ containerId }));
+    h.running.add("live");
+    h.start.mockImplementation(async id => {
+      if (id === "worker") throw new Error("worker missing");
+    });
+    const { enableProject } = await load();
+    await expect(enableProject("proj_1", "org_1")).rejects.toThrow("worker missing");
+    expect(h.running).toEqual(new Set(["live"]));
+    expect(h.project.disabledAt).toEqual(paused);
+  });
+
+  it("checks the failed target when its start took effect before the reply was lost", async () => {
+    h.project.disabledAt = new Date();
+    h.serviceRows = ["web", "worker"].map(containerId => ({ containerId }));
+    h.start.mockImplementation(async id => {
+      if (id === "worker") {
+        h.running.add(id);
+        throw new Error("connection lost");
+      }
+    });
+    const { enableProject } = await load();
+    await expect(enableProject("proj_1", "org_1")).rejects.toThrow("connection lost");
+    expect(h.stopped).toEqual(["worker", "web"]);
+    expect(h.running.size).toBe(0);
+  });
+
+  it("does not undo a start the daemon reported as already running", async () => {
+    h.project.disabledAt = new Date();
+    h.serviceRows = ["web", "worker"].map(containerId => ({ containerId }));
+    h.start.mockImplementation(async id => {
+      if (id === "web") {
+        h.running.add(id);
+        throw Object.assign(new Error("already running"), { statusCode: 304 });
+      }
+      throw new Error("start refused");
+    });
+    const { enableProject } = await load();
+    await expect(enableProject("proj_1", "org_1")).rejects.toThrow("start refused");
+    expect(h.stopped).toEqual([]);
+    expect(h.running).toEqual(new Set(["web"]));
+  });
+
+  it("reports incomplete recovery and still unwinds the other services", async () => {
+    h.project.disabledAt = new Date();
+    h.serviceRows = ["web", "worker", "db"].map(containerId => ({ containerId }));
+    h.start.mockImplementation(async id => {
+      if (id === "db") throw new Error("start refused");
+    });
+    h.stop.mockImplementation(async id => {
+      if (id === "worker") throw new Error("stop refused");
+    });
+    const { enableProject } = await load();
+    await expect(enableProject("proj_1", "org_1")).rejects.toThrow(/start refused.*worker/);
+    expect(h.running).toEqual(new Set(["worker"]));
   });
 
   it("pauses a static project by removing its edge routes, asking no container", async () => {

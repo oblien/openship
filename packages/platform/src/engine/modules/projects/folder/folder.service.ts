@@ -12,8 +12,7 @@ import type { ReadableStream as NodeWebReadableStream } from "node:stream/web";
 import { AppError } from "@repo/core";
 import { repos } from "@repo/db";
 import type { ExecutionContext } from "../../../../context";
-import { authorization } from "../../../lib/authorization";
-import { resolveCloudProjectServer, workspaceForServer } from "../../../lib/cloud-workspace-scope";
+import { resolveCloudProjectServer } from "../../../lib/cloud-workspace-scope";
 import { env } from "../../../config/env";
 import { resolveApiPublicUrl } from "../../../lib/public-url";
 import {
@@ -45,7 +44,7 @@ export interface CreateFolderSessionInput {
   userId: string;
   projectId?: string;
   serverId?: string;
-  /** Client-detected stack — picks the workspace image for the cloud path. */
+  /** Legacy client hints. The uploaded files determine the build settings. */
   stack?: string;
   packageManager?: string;
   name?: string;
@@ -95,6 +94,25 @@ export interface FolderSessionResult {
   upload: UploadTarget;
 }
 
+async function resolveFolderDestination(input: CreateFolderSessionInput, ctx?: ExecutionContext) {
+  let managedWorkspaceId: string | null = null;
+  let serverId = input.serverId;
+  if (env.CLOUD_MODE) {
+    const project = input.projectId ? await repos.project.findByIdInOrganization(input.projectId, input.orgId) : null;
+    if (input.projectId && !project) throw new AppError("Project not found", 404, "PROJECT_NOT_FOUND");
+    if (project && input.serverId && project.serverId !== input.serverId) throw new AppError("Upload target differs from this project's server", 409, "CLOUD_WORKSPACE_TARGET_CONFLICT");
+    if (!project || project.serverId) {
+      const selected = await resolveCloudProjectServer(input.orgId, project?.serverId ?? input.serverId, ctx, {
+        allowConnected: !!project,
+      });
+      serverId = selected.server.id;
+      managedWorkspaceId = selected.workspace?.id ?? null;
+    }
+  }
+
+  return { managedWorkspaceId, serverId };
+}
+
 /**
  * Open a private staging directory and single-use upload ticket. Cloud placement
  * is authorized through the same server resource used by deployments.
@@ -109,23 +127,7 @@ export async function createFolderSession(
   const id = newFolderSessionId();
   const expiresAt = now + SESSION_TTL_MS;
 
-  let managedWorkspaceId: string | null = null;
-  let serverId = input.serverId;
-  if (env.CLOUD_MODE) {
-    const project = input.projectId ? await repos.project.findByIdInOrganization(input.projectId, input.orgId) : null;
-    if (input.projectId && !project) throw new AppError("Project not found", 404, "PROJECT_NOT_FOUND");
-    if (project && input.serverId && project.serverId !== input.serverId) throw new AppError("Upload target differs from this project's server", 409, "CLOUD_WORKSPACE_TARGET_CONFLICT");
-    const selected = project
-      ? project.serverId ? await workspaceForServer(input.orgId, project.serverId) : { workspace: null, server: null }
-      : await resolveCloudProjectServer(input.orgId, input.serverId);
-    const owner = selected.workspace;
-    serverId = selected.server?.id;
-    if (owner) {
-      if (!ctx) throw new AppError("An authenticated workspace context is required", 403, "CLOUD_WORKSPACE_ACCESS_REQUIRED");
-      await authorization.authorize(ctx, { resourceType: "server", resourceId: selected.server!.id, action: "write" });
-      managedWorkspaceId = owner.id;
-    }
-  }
+  const { managedWorkspaceId, serverId } = await resolveFolderDestination(input, ctx);
 
   // Store only uploaded bytes on the control plane; builds run on the destination.
   const stagingRoot = process.env.OPENSHIP_NATIVE === "true" ? join(process.env.OPENSHIP_DATA_DIR!, "sources") : tmpdir();
@@ -257,5 +259,6 @@ async function scanSource(session: FolderSession, opts: ResolveOptions = {}) {
   const st = await stat(session.stagingDir).catch((diagnosticFailure) => { observeCaughtError(diagnosticFailure, "platform/engine/modules/projects/folder/folder.service"); return null; });
   if (!st?.isDirectory()) throw new Error("Uploaded source not found");
   const { resolveFromLocal } = await import("../../deployments/local-source");
-  return resolveFromLocal(session.stagingDir, opts);
+  // Staging paths are private implementation details, not project names.
+  return resolveFromLocal(session.stagingDir, opts, session.name?.trim() || "app");
 }

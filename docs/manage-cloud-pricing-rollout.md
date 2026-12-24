@@ -4,24 +4,27 @@ This implements the product split agreed in #1396. The shared pricing catalog is
 `packages/core/src/pricing/pricing.json`.
 
 - Self-hosted control planes remain free.
-- Manage Basic costs $5/month per organization (shown as a workspace) with email
-  support. Priority costs $20/month with priority support. Both include two
-  customer-owned servers; additional servers cost $3/month each, up to 100.
-- Paid Cloud includes Basic management and its two-server allowance once per
-  organization. Priority retains its $15 support fee. Cloud Spaces do not consume
-  connected-server slots.
+- Manage Basic costs $5/month per workspace for three customer-owned servers with
+  email support. Priority costs $10/month for five servers with priority support.
+  Additional servers cost $3/month each, up to 100. Annual Basic costs $50,
+  Priority costs $100 and each extra server costs $30 per year.
+- New Compute checkouts save `openship_manage_basic: separate`. Older paid
+  subscriptions without this field include Basic once per organization. Plan
+  changes carry the original terms forward. Only a qualifying subscription can
+  extend the three-server allowance and Priority discount. Cloud Spaces use
+  no connected-server slots.
 - New Cloud monthly offers are Hobby $12, Starter $24, Pro $47 and Scale $119.
   Annual charges are $120, $240, $468 and $1,188 upfront; Yearly is the default
   purchase view. Hobby includes email support. Saved prices, resources and
   renewals remain intact.
-- Dedicated physical hardware is quote-only. PAYG remains a separate preview.
+- Dedicated physical hardware is quote-only. New Cloud purchases use monthly or yearly plans.
 
 ## Release order
 
 1. Release the provider's generic `billingMode: service` subscription support.
-   The reseller catalog must advertise `reseller.serviceOffers: true`. Its paid
-   entitlement must report `serviceCovered` only for a verified settled cycle;
-   service subscriptions must grant zero compute quota and no VM capacity.
+   The reseller catalog must advertise `reseller.serviceOffers: true`. Check the
+   service entitlement fields in Oblien SDK 5.9.0 before deploying. Service
+   subscriptions grant zero compute quota and no VM capacity.
 2. Apply Openship migration `0199_management_billing.sql` using the normal
    migration runner, then release the API, dashboard and public website together.
    No new secret or environment variable is needed. Existing `BILLING_ENABLED`
@@ -45,7 +48,8 @@ New Manage v2 contracts bind the selected Basic/Priority plan and support fee to
 the same saved offer, receipt and paid period as the server allowance. Changing
 the selection does not grant support entitlement. Priority upgrades and downgrades
 use the shared provider preview/confirmation flow; the verified subscription
-controls the paid tier. Saved v1 contracts remain Basic at their original terms.
+controls the paid tier. Existing subscriptions keep their saved price and allowance
+until the customer confirms a change. Saved v1 contracts remain Basic.
 No new database migration or provider billing mode is needed for the support tiers.
 
 Checkout intent is persisted before the external request, with an immutable
@@ -54,16 +58,37 @@ expiration releases it. Inventory changes and allowance changes share the server
 inventory lock, so concurrent connections cannot oversubscribe the allowance.
 
 Signed billing events invalidate the shared database entitlement cache. The
-bounded background reconciliation also covers missed events. Access is refreshed
-at most once per minute, and the paid period is checked on every operation.
-Provider failures are not interpreted as a canceled subscription.
+bounded background reconciliation also covers missed events. Server actions
+check the access deadline on every read and refresh at that boundary even
+when the cached result is less than a minute old.
 
-When Cloud starts, the separate base Manage fee ends at renewal. Extra-server
+Manage and recurring Mail plans use `billing.entitlement(namespace)`. Oblien
+verifies payment and sets `serviceCovered`. The last settled period ends at
+`servicePaidThrough`. While collection is processing or retrying, a verified
+`renewalGrace` keeps the existing allowance until its exclusive deadline.
+The provider sets that deadline. An invoice can already show the next period.
+Plan changes wait for settlement. Mail keeps its UTC calendar usage window
+and grace alone cannot lift an existing sending hold.
+
+When qualifying Cloud coverage starts, the base Manage fee ends at renewal. Extra-server
 charges and paid Priority support keep their saved terms. When Cloud coverage ends, an already-paid
 allowance stays valid until its expiry; a discounted renewal is canceled rather
 than silently increasing the charge. The customer explicitly selects the full
 Manage plan after that period ends. This transition can require reconnecting
 management access; applications keep running throughout.
+
+## Annual Manage billing
+
+Monthly purchases continue to use v2 terms. New yearly purchases use v3 terms
+with the annual base, support and extra-server amounts saved in cents. The provider
+receives a yearly service subscription with zero compute credits. The public catalog
+only advertises the annual option when the provider supports yearly subscriptions.
+The provider also needs service offers enabled for checkout.
+
+Deploy API support before enabling purchases in clients. The interval stays fixed
+through allowance changes, tier changes and Cloud discounts. Older clients can
+omit the interval when editing an existing plan. Renewals use the saved contract.
+No database migration is required.
 
 ## Customer infrastructure
 

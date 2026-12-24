@@ -34,6 +34,7 @@ import { createServer } from "node:net";
 import { DockerRuntime, NoopInfraProvider, createHostExecutor } from "@repo/adapters";
 import { repos } from "@repo/db";
 import { encrypt } from "@repo/platform/engine/lib/encryption";
+import { buildBackgroundContext } from "@repo/platform/engine/lib/background-context";
 import { LOCAL_HOST_PORT_TARGET } from "@repo/platform/engine/lib/host-port-target";
 import { describeDockerE2E, requireDocker } from "../helpers/docker-e2e";
 import { seedOrg, seedProject, seedDeployment, setActive } from "../helpers/seed";
@@ -144,6 +145,7 @@ async function waitForRestore(
 
 describeDockerE2E("full rollback cycle through the real entry point", () => {
   let runtime: DockerRuntime;
+  let ctx: ReturnType<typeof buildBackgroundContext>;
   let project: { id: string; organizationId: string; slug: string | null };
   let ready = false;
   let hostPort = 0;
@@ -161,7 +163,8 @@ describeDockerE2E("full rollback cycle through the real entry point", () => {
       return;
     }
 
-    const org = await seedOrg();
+    const org = await seedOrg({ ownsHost: true });
+    ctx = buildBackgroundContext(org);
     // The pipeline pins ONE loopback port per project (project.host_port) and
     // reuses it across deploys — that stability is what lets the edge keep
     // pointing at the same upstream through a restore. Seed it, as a project that
@@ -376,7 +379,7 @@ describeDockerE2E("full rollback cycle through the real entry point", () => {
     const known = new Set([v1.id, v2.id]);
 
     // ── Act: the real entry point. Nothing else.
-    await rollbackMod.rollback(v1.id);
+    await rollbackMod.rollback(ctx, v1.id);
 
     // ── Assert: a new release came up from v1's retained image.
     const restore = await waitForRestore(project.id, known);
@@ -435,7 +438,7 @@ describeDockerE2E("full rollback cycle through the real entry point", () => {
     const known = new Set(rows.map((r) => r.id));
     const previousPort = (await repos.project.findById(project.id))!.hostPort;
 
-    await rollbackMod.rollback(v2.id);
+    await rollbackMod.rollback(ctx, v2.id);
 
     const restore = await waitForRestore(project.id, known);
     expect(restore.status, restore.errorMessage ?? "no error recorded").toBe("ready");
@@ -452,7 +455,7 @@ describeDockerE2E("full rollback cycle through the real entry point", () => {
   it("refuses to roll back to the release that is already live", async () => {
     expect(ready).toBe(true);
     const active = (await repos.project.findById(project.id))!.activeDeploymentId!;
-    await expect(rollbackMod.rollback(active)).rejects.toThrow(/already active/i);
+    await expect(rollbackMod.rollback(ctx, active)).rejects.toThrow(/already active/i);
   });
 
   it("plans a rebuild — not a failure — once the artifact is gone", async () => {

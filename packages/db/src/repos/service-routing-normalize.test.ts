@@ -10,6 +10,38 @@ import {
 import type { Database } from "../client";
 
 const testEncryption = createEncryption("repository-test-secret");
+
+describe("Compose dependency condition ownership", () => {
+  const stored = { advanced: { dependsOnConditions: { db: "service_healthy" as const } } };
+  it("keeps conditions when an older deployment snapshot omits them", () => {
+    expect(composeWritePatch({ name: "app", dependsOn: ["db"] }, stored).advanced.dependsOnConditions)
+      .toEqual(stored.advanced.dependsOnConditions);
+  });
+  it("removes an old health condition when the actual file returns to short syntax", () => {
+    expect(composeWritePatch({ name: "app", dependsOn: ["db"] }, stored, true).advanced.dependsOnConditions)
+      .toBeUndefined();
+  });
+});
+
+describe("Compose healthcheck ownership", () => {
+  const parsed = { name: "db" };
+  const advanced = { healthcheck: { test: "pg_isready" } };
+  const importedSpec = toComposeSpec({ ...parsed, advanced });
+
+  it("clears a previously imported check only on an authoritative re-sync", () => {
+    const stored = { advanced, importedSpec };
+    expect(composeWritePatch(parsed, stored, true).advanced.healthcheck).toBeUndefined();
+    expect(composeWritePatch(parsed, stored).advanced.healthcheck).toEqual(advanced.healthcheck);
+  });
+
+  it("preserves manual checks and edits to an imported check", () => {
+    const edited = { healthcheck: { test: "custom" } };
+    for (const stored of [{ advanced: edited }, { advanced: edited, importedSpec }]) {
+      expect(composeWritePatch(parsed, stored, true).advanced.healthcheck).toEqual(edited.healthcheck);
+    }
+  });
+});
+
 const configuration = createConfigurationSecrets(testEncryption);
 
 /** Record the resulting row, including columns a partial update preserves. */

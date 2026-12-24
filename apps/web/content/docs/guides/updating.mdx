@@ -5,13 +5,12 @@ description: Keep your Openship up to date — the one-click desktop updater, th
 
 import { Step, Steps } from 'fumadocs-ui/components/steps';
 
-New versions of Openship come out from time to time — bug fixes, new features, the occasional security
-patch. Updating is how you get them. Think of it like the update button on your phone: Openship checks
-whether there's a newer version, and if there is, it swaps the old one out for the new one.
+Update Desktop or a self-hosted installation to a published OpenShip release. Review the release notes,
+back up installation data and secrets, and verify service health afterward. Managed Cloud updates are
+operated by OpenShip.
 
-Openship gets these updates in one place only: the project's **public GitHub releases**. It **pulls** that
-information — it asks GitHub "is there anything newer?" Nothing is ever pushed to your install, and no
-Openship-run server can reach in and change your app. You stay in control of when (and whether) you update.
+Self-hosted update discovery reads the public GitHub releases. Installation happens through the update
+workflow you initiate or explicitly enable.
 
 <Callout title="Good to know">
 - **Automatic updates are off by default.** Openship tells you when an update exists; it doesn't install
@@ -91,43 +90,43 @@ changes.
 
 <Tab value="Self-hosted server (CLI)">
 
-A self-hosted server (installed with the CLI) updates from the terminal. The `openship update` command
-updates the CLI — which bundles the API server — to the latest release.
+<Callout type="warn" title="Open a separate SSH session before updating">
+Connect to the server from your own terminal or use your VPS provider’s console.
+OpenShip’s built-in terminal depends on the API that the update replaces.
+Older updaters can stop mid-update when that session closes. Use a separate
+terminal to follow progress, even when the installed updater supports recovery.
+</Callout>
 
-<Steps>
-
-<Step>
-
-### Run the update command
+Use the same Linux account and `OPENSHIP_HOME` you used for installation. Back up the
+database and installation settings first. On Docker Compose, plan for a short interruption
+while the API, dashboard and edge containers restart.
 
 ```bash
 openship update
 ```
 
-Openship checks GitHub, and if there's a newer version it updates itself in place. If you used the
-**install script** (the default), it re-downloads the checksum-verified release bundle and swaps it in —
-refreshing the Node runtime first if a release ever needs a newer one. If you installed the **npm package**
-instead, it reinstalls with your package manager (**bun** if you have it, otherwise **npm**). If you're
-already current, it just says so and stops.
+The CLI downloads and verifies the release bundle for a script installation, or updates
+the global package for an npm installation. On Compose, the CLI then pulls the images,
+recreates the control plane and waits for readiness. An open dashboard can temporarily
+show an API error during this step. On Linux, the replacement continues independently
+if your SSH session drops. Use `openship status` to check the running services.
 
-</Step>
+The updater saves a private recovery checkpoint before changing a running Compose stack.
+If a pull fails, it restores the configuration. If a replacement fails its readiness
+check, the updater tries to bring back the previous control-plane images from the local
+Docker cache and reports the update as failed. This does not undo database migrations,
+restore data volumes, or downgrade the CLI. Keep a separate backup.
 
-<Step>
+The update applies your
+[`docker-compose.override.yml`](/docs/guides/self-hosted-operations#customize-the-compose-stack).
+If it fails its readiness check, the rollback restores the previous API, dashboard and edge images
+but keeps the rest of the override, and the next `openship up` uses the override's images again.
+If a setting in the override causes the failure, the rollback fails too. Fix or remove that setting,
+then run `openship update --recover` as described under [Troubleshooting](#troubleshooting).
 
-### Restart the service on the new version
-
-Updating swaps out the files, but the server that's already running keeps running the old version until you
-restart it. Bring it up again:
-
-```bash
-openship up
-```
-
-This restarts the persistent service on the new release and fetches the matching dashboard automatically.
-
-</Step>
-
-</Steps>
+After a successful update, reload the original dashboard URL and open **Projects**.
+A successful Compose update needs no separate `openship up`. Running `openship update`
+again can recreate containers even when the CLI is current.
 
 <Callout title="Just want to know if there's an update?" type="info">
 Check without changing anything:
@@ -153,14 +152,40 @@ openship update --via npm    # or: --via bun
 
 ## About the always-on service
 
-If you started Openship with `openship up`, it runs as a **persistent service**: it starts again when the
-machine reboots and restarts itself if it ever crashes. That keeps your apps online.
-
-What it does **not** do is change versions on its own. It keeps running whatever version it started with, so
-after `openship update` you re-run `openship up` to restart it on the new release (and `openship stop` to
-take it down). See [Installation](/docs/getting-started/installation) for the full service commands.
+For a non-Compose installation, the CLI attempts to restart the installed system service.
+If the CLI asks you to start the server manually, run `openship up` with your original settings.
+See [Installation](/docs/getting-started/installation) for the service commands.
 
 ## Troubleshooting
+
+### The dashboard cannot reach the API or sign-in fails after an update
+
+If the command has finished, check the installation from the original Linux account.
+Use the published addresses and ports shown by `docker compose ps` if you changed the defaults.
+
+```bash
+openship --version
+df -h / "$(docker info --format '{{.DockerRootDir}}')"
+cd "${OPENSHIP_HOME:-$HOME/.openship}/compose" || exit
+docker compose ps -a
+curl -sS --max-time 5 -o /dev/null -w 'API %{http_code}\n' http://127.0.0.1:4000/api/health
+curl -sS --max-time 5 -o /dev/null -w 'Dashboard proxy %{http_code}\n' http://127.0.0.1:3001/api/proxy/api/health
+```
+
+- If the API fails, check free space and the status of the API, PostgreSQL and Redis.
+- If the API returns 200 and the proxy fails, check the dashboard logs and container version.
+- If both return 200, open `/api/proxy/api/health` on your usual dashboard URL.
+  If that fails, check the edge, reverse proxy or tunnel serving that URL.
+- If all three return 200, try a private browser window on the same URL. In Developer Tools,
+  open **Network** and check the status of `sign-in/email` and `get-session`.
+
+Review recent logs locally. Share only redacted error lines and status codes. Keep
+passwords, tokens, cookies, request bodies and `.env` private. Preserve the existing
+volumes and secrets while diagnosing the failure.
+
+```bash
+docker compose logs --since=30m --tail=80 api dashboard postgres redis edge
+```
 
 <Callout title="“Could not reach GitHub to check for updates”" type="warn">
 Openship pulls updates straight from GitHub, so the check needs internet access — and GitHub limits how
@@ -170,9 +195,20 @@ keeps failing, reinstall by hand with the same install method you used originall
 </Callout>
 
 <Callout title="The CLI update failed partway" type="error">
-`openship update` either re-downloads the verified release bundle (install-script installs) or reinstalls
-the global package with bun or npm. If that step errors, it prints the exact command to run by hand — copy
-it and run it yourself. Then restart with `openship up`.
+The CLI version can be ahead of the running containers. If your CLI lists
+`--recover` under `openship update --help`, run these commands from a separate
+SSH session using the original installation account.
+
+```bash
+openship update --recover
+openship status
+```
+
+Recovery works offline. It retries a saved rollback or repairs a duplicate left by an
+older Compose update when the replacement has never started and the original is still
+present. It refuses ambiguous duplicates. If recovery fails, keep the checkpoint and
+local images, check the service logs and resolve the reported error before retrying.
+Avoid deleting containers, volumes or the installation directory by hand.
 </Callout>
 
 <Callout title="The update stopped, naming POSTGRES_PASSWORD or BETTER_AUTH_SECRET" type="error">
@@ -184,8 +220,9 @@ as the user that owns the install, or restore the file (the previous one is kept
 </Callout>
 
 <Callout title="I updated but still see the old version" type="warn">
-The running server hasn't been restarted yet. On a self-hosted server, run `openship up` again to restart on
-the new version. On the desktop app, fully quit and reopen it if it didn't relaunch on its own.
+For Compose, compare the API, dashboard and edge image tags in `docker compose ps -a`
+with `openship --version`. If they differ, review the update output for a failed step.
+On Desktop, fully quit and reopen the app if it didn't relaunch on its own.
 </Callout>
 
 ## Related guides

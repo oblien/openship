@@ -1,0 +1,22 @@
+---
+title: "Welche Cloud-Rechte braucht ein Deployment?"
+description: "Wann SSH ausreicht und welche Zugriffe du vor dem Anlegen neuer Ressourcen prüfen solltest."
+date: "2026-12-17"
+category: "Security"
+imageAlt: "Ein Deployment-Schlüssel für AWS, Google Cloud, Azure und Cloudflare"
+author: "OpenShip Team"
+---
+
+Auf einer vorhandenen Linux-VM mit Docker reicht oft eine [direkte SSH-Verbindung](/docs/guides/custom-servers). Schütze dieses Konto, denn Docker erlaubt weitreichende Änderungen am Host.
+
+## Vor dem Anlegen neuer Ressourcen
+
+Prüfe die [Verbindungseinstellungen](/docs/guides/cloud-account-destinations) vor dem Ausführen des erzeugten Befehls. Umfangreiche Administratorrechte können vorausgewählt sein.
+
+Deaktiviere bei AWS den Administratorzugriff und wähle die nötigen Dienste. Prüfe, wer die Rolle ebenfalls nutzt. Erwäge bei Google Cloud Compute Admin in einem eigenen Projekt und bei Azure Contributor für eine eigene Ressourcengruppe. Beginne bei Cloudflare für eine Bestandsaufnahme mit Leserechten. Ergänze bei Bedarf die Veröffentlichung von Workers oder DNS-Änderungen.
+
+## Den Ablauf testen
+
+Spiele in der Testumgebung zwei Versionen ein und wechsle zur ersten zurück. Ermittle bei einem Fehler die betroffene Aktion und Ressource, bevor du Rechte erweiterst.
+
+[Minimale Rechte bei AWS](https://docs.aws.amazon.com/IAM/latest/UserGuide/best-practices.html) · [Cloudflare-Token eingrenzen](https://developers.cloudflare.com/fundamentals/api/get-started/create-token/)

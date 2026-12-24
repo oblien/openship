@@ -23,14 +23,14 @@
   },
   "serverCta": {
     "title": "自分のサーバーにデプロイ",
-    "description": "SSH でサーバーを接続し、Openship Cloud と並行して自分のインフラでプロジェクトを実行できます。",
+    "description": "SSH でサーバーを接続し、OpenShip Cloud と並行して自分のインフラでプロジェクトを実行できます。",
     "button": "サーバーを接続"
   },
   "filters": {
     "title": "ターゲットで絞り込む",
     "subtitle": "プロジェクトのデプロイ先",
     "allProjects": "すべてのプロジェクト",
-    "cloud": "Openship Cloud",
+    "cloud": "OpenShip Cloud",
     "local": "ローカル"
   },
   "card": {
@@ -45,6 +45,8 @@
     "appBadge": "アプリ"
   },
   "hosting": {
+    "aws": "AWS マネージド",
+    "cluster": "サーバークラスター",
     "cloud": "クラウド",
     "server": "サーバー",
     "local": "ローカル"
@@ -111,7 +113,7 @@
     "cleanupPending": "削除を開始しました。クリーンアップが完了するまで、プロジェクトは利用できません。",
     "alreadyDeleted": "プロジェクトはすでに削除されています",
     "forceModalTitle": "ソースから削除できませんでした",
-    "forceModalBody": "ランタイムに到達できなかった（または失敗が続いた）ため、このプロジェクトは削除処理されていません。それでも Openship から削除できます — レコードは今すぐ消え、残ったリソースはサーバーに到達できるようになり次第、自動的に回収されます。",
+    "forceModalBody": "ランタイムに到達できなかった（または失敗が続いた）ため、このプロジェクトは削除処理されていません。それでも OpenShip から削除できます — レコードは今すぐ消え、残ったリソースはサーバーに到達できるようになり次第、自動的に回収されます。",
     "forceModalConfirm": "ストレージから削除",
     "forceModalCancel": "キャンセル",
     "unlinked": "{projects} とのリンクを解除しました — 反映するには再デプロイしてください。",
@@ -202,13 +204,15 @@
     "subtextNoSource": "ソースを接続して最初のデプロイを設定します。"
   },
   "overview": {
-    "platformCloud": "Openship Cloud",
+    "platformCloud": "OpenShip Cloud",
     "platformServer": "セルフホスト（サーバー）",
     "platformLocal": "セルフホスト（ローカル）",
     "modeStatic": "静的サイト",
     "modeStandalone": "スタンドアロン",
     "modeServer": "サーバー",
     "modeWorker": "ワーカー",
+    "modeComposeOne": "Compose スタック · サービス {count} 件",
+    "modeComposeOther": "Compose スタック · サービス {count} 件",
     "infrastructure": "インフラ",
     "platform": "プラットフォーム",
     "mode": "モード",
@@ -232,12 +236,13 @@
   },
   "stats": {
     "serverRequests": "サーバーリクエスト",
-    "uniqueIPs": "ユニーク IP",
+    "providerRequests": "{provider} リクエスト",
+    "pageRequests": "ページリクエスト",
     "avgResponse": "平均レスポンス",
     "bandwidthOut": "送信帯域",
     "bandwidth": "帯域幅",
     "requestsSubtext": "合計 {total} 件、平均 {avg}/時",
-    "uniqueIPsSubtext": "全体の {pct}%",
+    "pageRequestsSubtext": "全体の {pct}%",
     "responseTime": "レスポンスタイム",
     "bandwidthInSubtext": "受信 {value}",
     "loading": "読み込み中...",
@@ -254,6 +259,7 @@
   },
   "monitoring": {
     "noDataTitle": "まだモニタリングデータがありません",
+    "trafficUnsupported": "このデプロイではトラフィック指標を利用できません。",
     "noDataDescription": "デプロイされたアプリがトラフィックを受信し始めると、ここにアナリティクスが表示されます。",
     "resourcesTitle": "リソース使用状況",
     "resourcesSubtitle": "ライブ、数秒ごとに更新",
@@ -270,6 +276,7 @@
     "reconnect": "再接続",
     "live": "ライブ",
     "offline": "切断",
+    "visits": "訪問数",
     "visitorsTitle": "国別の訪問者",
     "visitorsSubtitle": "{countries} か国から {total} リクエスト",
     "visitors": "訪問者",
@@ -352,7 +359,7 @@
     "failedCreateService": "サービスの作成に失敗しました",
     "requestFailed": "リクエストに失敗しました",
     "application": "アプリケーション",
-    "applicationHint": "このプロジェクトのデプロイを通じて管理されます。",
+    "applicationHint": "このアプリの環境変数とデプロイを管理します。",
     "companionsTitle": "別のアプリやサービスを追加"
   },
   "serviceStatus": {
@@ -413,15 +420,24 @@
     "fixStep2": "サービスポートのルートまたはカスタムドメインを追加します。",
     "fixStep3": "ドメインを検証してデプロイします。",
     "composeReview": {
-      "title": "Compose が変更されました",
+      "title": "Compose の変更を確認",
       "addedTitle": "新しいサービスの設定が必要です",
-      "description": "前回の設定以降に Compose ファイルが変更されました。再デプロイする前に、最新のサービスと設定を確認してください。",
+      "description": "Compose ファイルの変更を確認してください。今すぐ適用してデプロイするか、先にサービスを設定できます。",
       "configure": "設定する",
       "cancel": "キャンセル",
       "added": "追加",
       "changed": "変更",
       "removed": "削除",
-      "reviewHint": "Compose の変更を確認し、デプロイして適用してください。削除されたサービスはデプロイ時に停止しますが、永続データは保持されます。"
+      "reviewHint": "Compose の変更を確認し、デプロイして適用してください。削除されたサービスはデプロイ時に停止しますが、永続データは保持されます。",
+      "apply": "適用してデプロイ",
+      "applying": "デプロイを開始中…",
+      "before": "変更前",
+      "after": "変更後",
+      "secretsHidden": "環境変数の値は非表示です",
+      "preservationHint": "保存済みのカスタム設定は保持されます。削除されたサービスはデプロイ時に停止しますが、ボリュームは保持されます。",
+      "changedAgain": "Compose ファイルが再度変更されました。更新された差分を確認してからデプロイしてください。",
+      "applyFailed": "デプロイを開始できませんでした。エラーを確認するか、サービスを設定してください。",
+      "settingsChanged": "サービス設定が変更されました。"
     }
   },
   "connections": {
@@ -440,7 +456,7 @@
     "modePublic": "公開",
     "modePublicDesc": "公開された host:port を使用します。どこからでも動作しますが、データベースのポートを開放する必要があります。",
     "envKeyLabel": "環境変数",
-    "redeployHint": "対象がすでにデプロイ済みの場合、Openship はすぐに再デプロイを試みます。他の環境変数の変更は先に保存してください。",
+    "redeployHint": "対象がすでにデプロイ済みの場合、OpenShip はすぐに再デプロイを試みます。他の環境変数の変更は先に保存してください。",
     "cancel": "キャンセル",
     "connect": "接続",
     "connected": "接続を保存しました。対象のデプロイ状態を確認してください。",

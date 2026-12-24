@@ -1,0 +1,41 @@
+---
+title: How much RAM does a web app need in production?
+description: Estimate server memory from measured app, worker, database and build peaks. Compare a normal hour with a deployment using the calculator.
+---
+
+import { MemoryBudget } from '@/components/docs/memory-budget';
+
+Size a server for the busiest combination of processes that can run together. A web app that fits easily during normal traffic can run out of memory when a build runs beside it or two revisions overlap. Measure both events before choosing a [Cloud plan](/pricing) or a VPS.
+
+## Try a deployment memory budget
+
+Enter totals in MiB. Include all normal app replicas, workers, databases and caches in the first field. Reserve space for the operating system, other host services and variation in demand. Replace the example numbers below with measurements of your app.
+
+<MemoryBudget />
+
+The calculation adds **running services + reserve + the larger of build memory or extra rollout memory**. If builds can overlap rollout, switch to adding both. A build on another machine contributes zero here. You choose the reserve for this estimate.
+
+## How to collect the numbers
+
+1. Record a normal busy interval, then a build, then a rollout. Look at [service and host metrics](/docs/guides/logs-monitoring) together. A one-off reading between requests can miss the peak.
+2. On an authorized Docker host, sample the running containers. Use several observations over each phase. A short-lived builder may only appear in host metrics.
+3. For the build field, use the **additional** memory on that same host. Subtract the steady baseline if you measured total host usage. Include concurrent builds in that increment. Count extra copies of services only for the time both revisions are live.
+4. Compare with application and container limits too. A process can reach its own limit while the machine has free memory. The [Docker memory constraints guide](https://docs.docker.com/engine/containers/resource_constraints/) explains the difference.
+
+```sh
+docker stats --no-stream --format '{{.Name}}  {{.MemUsage}}'
+```
+
+## A worked example for a 4 GiB server
+
+Suppose the web process uses 640 MiB, workers 384 MiB, PostgreSQL 768 MiB and Redis 256 MiB at the same time. Together they use 2,048 MiB. Add a 768 MiB reserve. A local build needs an additional 1,536 MiB, while a second web process needs 640 MiB during a rolling release.
+
+- Separate phases peak at **4,352 MiB**. That exceeds 4 GiB by 256 MiB.
+- Overlapping both phases raises the estimate to **4,992 MiB**.
+- Moving the build off this machine on a [supported build path](/docs/architecture/runtime-model) brings the release estimate to **3,456 MiB**. The other machine still needs enough memory for the build.
+
+## What else constrains the plan?
+
+Check CPU while requests arrive, free storage during an image pull, retained backups, service limits and [database connections](/docs/cloud/postgres-connection-pools). Check those independently. A larger memory budget alone cannot fix a saturated connection pool or a disk full of old releases.
+
+Repeat the measurements under load in a staging environment before you reduce production capacity. If a container exits with code 137, inspect its termination reason and host events. A forced termination can have causes other than an out-of-memory kill.

@@ -115,6 +115,18 @@ export class PkCollisionError extends Error {
   }
 }
 
+/** The archive is valid, but the destination has not applied its schema upgrades. */
+export class RestoreSchemaError extends Error {
+  readonly code = "DESTINATION_SCHEMA_MISMATCH" as const;
+  constructor(cause: unknown) {
+    super(
+      "The destination database is missing required fields. Update and restart Openship to apply its database migrations, then retry the import.",
+      { cause },
+    );
+    this.name = "RestoreSchemaError";
+  }
+}
+
 /**
  * Extract the underlying Postgres driver error (with its `.code`) from a
  * thrown error. Drizzle wraps the driver error in a `DrizzleQueryError`, so
@@ -226,6 +238,7 @@ const TABLES: ReadonlyArray<TableSpec> = [
     ["action_budget", schema.actionBudget],
     ["action_credit_purchase", schema.actionCreditPurchase],
     ["management_billing", schema.managementBilling],
+    ["provider_billing_report", schema.providerBillingReport],
   ].map(([sqlName, table]) => ({
     sqlName: sqlName as string,
     table: table as PgTable,
@@ -713,6 +726,16 @@ const TABLES: ReadonlyArray<TableSpec> = [
   },
 
   // DNS
+  // Hosted DNS cleanup needs the owning project and its original credential.
+  {
+    sqlName: "hosted_dns_record",
+    table: schema.hostedDnsRecord,
+    scopes: [
+      { in: "instance", via: "all-rows" },
+      { in: "organization", via: "organizationId" },
+    ],
+    hasOrganizationId: true,
+  },
   // Carried by an org transfer so the receiving instance keeps writing that org's
   // domain records instead of silently reverting them to manual. Paired with its
   // ENCRYPTED_COLUMNS spec below: catalogued without one, the restore-side null
@@ -928,11 +951,16 @@ export const EXCLUDED_TABLES: Record<string, string> = {
   cloud_support_ticket:
     "Private Cloud support requests; never export one customer's correspondence to another installation",
   cloud_support_message: "Private Cloud support correspondence and mail delivery state",
+  cloud_support_block:
+    "Private Cloud operator abuse rules and sender/IP data; never transfer to another installation",
+  mail_tenant_access: "Worker mail credentials and tenant reservations belong to the issuing instance",
+  managed_mail_account: "Cloud mail sending and paid subscription ownership are instance-local",
+  managed_mail_pack: "Purchased sending allowances and payment receipts belong to the Cloud organization and plan that paid for them",
+  managed_mail_host: "Mail host identities belong to the provisioning control plane",
+  managed_mail_service: "Cloud mail engine assignments belong to the provisioning control plane",
+  managed_mail_sender: "Sender ownership belongs to the Cloud organization and mail plan that registered the domain",
+  managed_mail_submission: "Sending reservations and delivery receipts belong to the Cloud plan that incurred the usage",
   cloud_customer_email: "Private Cloud onboarding and invoice delivery state; never transfer or replay on another installation",
-  cloud_analytics_event:
-    "Cloud-only telemetry delivery and deduplication; never migrate into a local installation",
-  cloud_analytics_checkout: "Cloud-only analytics checkout correlation",
-  cloud_analytics_workspace: "Cloud-only analytics subscription snapshots",
   platform_instance:
     "the receiving installation retains its own identity and encryption-key binding",
   // Ephemeral / in-flight — re-created on demand, meaningless on another host.
@@ -969,6 +997,8 @@ export const EXCLUDED_TABLES: Record<string, string> = {
   // creates claims from its own resolved target and live edge state.
   host_port_claim:
     "physical-target port reservations; never export, clone, or transfer across instances",
+  deployment_registry_cleanup:
+    "pending removal of images on the source Docker host; never replay cleanup on a transfer destination",
 
   // Caches / host-derived — the host, not the DB, is the source of truth.
   advisory_feed: "public feed cache and polling leases; re-fetch and verify on the destination",
@@ -983,6 +1013,7 @@ export const EXCLUDED_TABLES: Record<string, string> = {
   // History that is observability only — no config, no pending work, and prunable.
   job_run: "append-only tick log; job DEFINITIONS travel, executions do not",
   webhook_delivery: "inbound delivery feed + GitHub dedup claims, pruned by age",
+  compute_destination: "provider provisioning ownership and paid operations belong to the originating controller",
   oblien_webhook_event: "upstream webhook dedup ledger, cloud-side",
 
   // Judgement call worth revisiting: this is a pending-work QUEUE, not history —
@@ -1547,6 +1578,11 @@ export function assertDumpSelfContained(dump: DatabaseDump): void {
     // A crafted dump pointing destinationId at a VICTIM's backup_destination
     // (→ credential adoption on restore) or runId at a foreign run is rejected.
     destinationId: "backup_destination",
+    managedCredentialId: "credential",
+    credentialId: "credential",
+    awsCredentialId: "credential",
+    cloudflareCredentialId: "credential",
+    importCredentialId: "credential",
     policyId: "backup_policy",
     runId: "backup_run",
     forkServiceId: "service",
@@ -1613,6 +1649,16 @@ export function assertDumpSelfContained(dump: DatabaseDump): void {
     if (!rows) continue;
     for (const r of rows) {
       const row = r as Record<string, unknown>;
+      // Postgres derives credential IDs from the project configuration. Check
+      // the source JSON even when the dump omits the generated columns.
+      if (sqlName === "project") {
+        for (const key of ["awsRelease", "cloudflareRelease", "providerImport"]) {
+          const config = row[key] as { credentialId?: unknown } | null;
+          if (config == null) continue;
+          if (typeof config.credentialId !== "string" || !dumpedIds.credential?.has(config.credentialId))
+            throw new Error(`restore rejected: project.${key} references a credential not present in the dump.`);
+        }
+      }
       for (const [col, parent] of Object.entries(FK_PARENT)) {
         const v = row[col];
         if (v == null) continue;
@@ -1763,6 +1809,11 @@ export async function restoreSubgraphInTransaction(
     }
   }
 
+  // Resolve legacy image inheritance once for large instance archives.
+  const legacyGroupIcons = new Map(
+    (dump.tables.project_app ?? []).map((group) => [group.id, group.favicon]),
+  );
+
   // Pre-compute the encrypted-column specs keyed by table so the insert
   // loop below can redact those fields without re-scanning ENCRYPTED_COLUMNS
   // per row. Redaction on restore is REQUIRED (not optional like the
@@ -1825,6 +1876,11 @@ export async function restoreSubgraphInTransaction(
     const prepared = rows.map((r) => {
       const { row: next, dropped } = filterRowToKnownColumns(r, knownCols);
       for (const d of dropped) droppedCols.add(d);
+      // Archives from before iconUrl used a discovered favicon. Honor an explicit
+      // iconUrl (including a cleared null) when the archive already has the field.
+      if (spec.sqlName === "project" && !Object.hasOwn(r, "iconUrl")) {
+        next.iconUrl = r.favicon ?? legacyGroupIcons.get(r.groupId) ?? null;
+      }
       // Older instance dumps predate per-factor confirmation. Preserve active
       // authenticators while keeping unfinished enrollments unconfirmed.
       if (spec.sqlName === "two_factor" && !Object.hasOwn(r, "verified")) {
@@ -1894,7 +1950,11 @@ export async function restoreSubgraphInTransaction(
           const set = Object.fromEntries(
             Object.entries(columns)
               .filter(
-                ([key]) => key !== "id" && !secretNames.has(key) && batch.some((row) => key in row),
+                // PostgreSQL derives generated columns from their source fields.
+                // Drizzle omits them on insert. The explicit conflict SET must too.
+                ([key, column]) =>
+                  key !== "id" && !column.generated && !secretNames.has(key) &&
+                  batch.some((row) => key in row),
               )
               .map(([key, column]) => [key, sql`excluded.${sql.identifier(column.name)}`]),
           );
@@ -1968,6 +2028,7 @@ export async function restoreSubgraphInTransaction(
       // target" from a real server fault. The code lives on the driver
       // error, which Drizzle wraps — resolve it through the cause chain.
       const pg = resolvePgError(err);
+      if (pg?.code === "42703") throw new RestoreSchemaError(err);
       if (pg?.code === "23505") {
         throw new PkCollisionError(spec.sqlName, pg);
       }

@@ -1,7 +1,9 @@
 import { errorReporter } from "@repo/core/diagnostics";
+import { BACKUP_CHUNK_BYTES } from "@repo/core";
 import { PassThrough, Readable, Writable } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BackupDestination, BackupDestinationRow } from "../types";
+import { uploadIncrementalArtifact } from "../common/incremental";
 
 const fake = vi.hoisted(() => ({
   mode: "success" as
@@ -135,6 +137,43 @@ afterEach(() => {
 });
 
 describe("SFTP destination control deadlines and temporary uploads", () => {
+  it("writes incremental blocks and their index in one connection", async () => {
+    const sftp = makeSftp();
+    const destination = resolveDestination(row);
+    const source = Readable.from([Buffer.alloc(BACKUP_CHUNK_BYTES), Buffer.from("tail")]);
+    const uploaded: string[] = [];
+    await uploadIncrementalArtifact(
+      destination,
+      { projectSlug: "app", serviceName: "data", runId: "run" },
+      { name: "snapshot.tar", payloadKind: "path", metadata: {}, stream: source },
+      [],
+      uploaded,
+    );
+    expect(uploaded).toHaveLength(3);
+    expect(fake.renamed.map(([, path]) => path)).toEqual(uploaded.map(key => "/backups/" + key));
+    expect(fake.clients).toHaveLength(1);
+    expect(fake.clients[0]?.ended).toBe(true);
+    expect(sftp.mkdir.mock.calls.filter(([path]) => path.endsWith("/blocks"))).toHaveLength(1);
+  });
+
+  it.each(["connection closed", "source cancelled"])("cleans up a batch interrupted by %s", async (reason) => {
+    const sftp = makeSftp();
+    const destination = resolveDestination(row);
+    const body = new PassThrough();
+    const pending = destination.withUploadSession!(async put => {
+      await put("blocks/complete", Readable.from(["complete"]), {});
+      await put("blocks/interrupted", body, {});
+    });
+    const failed = expect(pending).rejects.toThrow(reason);
+    await vi.waitFor(() => expect(sftp.createWriteStream).toHaveBeenCalledTimes(2));
+    if (reason === "connection closed") fake.clients[0]!.emit("close");
+    else body.destroy(new Error(reason));
+    await failed;
+    expect(fake.renamed.map(([, path]) => path)).toEqual(["/backups/blocks/complete"]);
+    expect(fake.unlinked).toEqual([expect.stringMatching(/\/interrupted\.uploading-/)]);
+    expect(fake.clients.every(client => client.ended)).toBe(true);
+  });
+
   it("can write to a destination rooted at the filesystem root", async () => {
     expect(await resolveDestination({ ...row, pathPrefix: "/" }).put("artifact", Readable.from(["payload"]), {}))
       .toEqual({ bytesWritten: 7 });

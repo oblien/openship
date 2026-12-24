@@ -1,4 +1,5 @@
 import { existsSync, readdirSync } from "node:fs";
+import { encrypt } from "@repo/platform/engine/lib/encryption";
 import { readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
@@ -12,9 +13,11 @@ import { describe, expect, it, vi } from "vitest";
 // status. Both are side effects the inline-build materialization contract does not
 // depend on — stub them so the test exercises ONLY the materialize/COPY path.
 // (Importing the real @repo/db would also risk the PGlite single-instance lock.)
-const { listByProjectMock } = vi.hoisted(() => ({ listByProjectMock: vi.fn() }));
+const { listByProjectMock, getEnvMapMock } = vi.hoisted(() => ({
+  listByProjectMock: vi.fn(), getEnvMapMock: vi.fn(async () => ({})),
+}));
 vi.mock("@repo/db", () => ({
-  repos: { service: { listByProject: listByProjectMock, startServiceDeploymentTiming: vi.fn(async () => {}) } },
+  repos: { project: { getEnvMap: getEnvMapMock }, service: { listByProject: listByProjectMock, startServiceDeploymentTiming: vi.fn(async () => {}) } },
 }));
 vi.mock("@repo/platform/engine/modules/deployments/session-manager", () => ({
   broadcastServiceStatus: vi.fn(),
@@ -132,6 +135,7 @@ async function run(
   imageRefFor?: (item: Captured) => string,
   composeInterpolationEnv: Record<string, string> = buildEnvVars,
   options: { cloud?: boolean; targetServiceIds?: Set<string>; refreshServiceIds?: Set<string>;
+    clone?: Pick<BuildConfig, "gitToken" | "gitTokenIdentity" | "gitTokenRepositories">;
     buildResources?: BuildConfig["resources"]; onBuildMeasured?: (durationMs: number) => void } = {},
 ) {
   listByProjectMock.mockResolvedValue(services);
@@ -176,6 +180,7 @@ async function run(
     composeInterpolationEnv,
     buildEnvVars,
     buildResources: options.buildResources ?? DEFAULT_RESOURCE_CONFIG,
+    ...options.clone,
     targetServiceIds: options.targetServiceIds,
     refreshServiceIds: options.refreshServiceIds,
     onBuildMeasured: options.onBuildMeasured,
@@ -237,6 +242,20 @@ describe("shared host build budget", () => {
 });
 
 describe("Cloud Docker uses the shared Compose source planner", () => {
+  it("keeps the authorized repository and account on shared and per-service clones", async () => {
+    const repoUrl = "https://git.example.com/team/private.git";
+    const clone = {
+      gitToken: "fixture-token",
+      gitTokenIdentity: { username: "deploy-bot", repoUrl },
+      gitTokenRepositories: ["private"],
+    };
+    const { captured, prepareSource } = await run(
+      [repoService()], undefined, { repoUrl }, {}, undefined, {}, { cloud: true, clone },
+    );
+    expect(prepareSource.mock.calls[0]![0]).toMatchObject({ repoUrl, ...clone });
+    expect(captured[0]!.config).toMatchObject({ repoUrl, ...clone });
+  });
+
   it("sends inline files into one shared workspace context without an API-host source path", async () => {
     const before = catalogTempRoots();
     const { captured, prepareSource } = await runCloud([
@@ -349,6 +368,35 @@ describe("prebuilt registry images (#878)", () => {
 });
 
 describe.each([false, true])("monorepo runtime selection (cloud=%s)", (cloud) => {
+  it("isolates each app’s frozen runtime install step from later edits, siblings and repository Dockerfiles", async () => {
+    const services = ["worker", "api"].map(name => ({
+      ...repoService({ id: name, name, kind: "monorepo", build: null, dockerfile: null, framework: "node", startCommand: "node server.js" }),
+      runtimeInstallCommand: "echo later",
+    }));
+    const defaults = { kind: "monorepo" as const, ports: [], volumes: [], dependsOn: [], environment: {} };
+    const { captured } = await run([...services, repoService()], undefined, {
+      runtimeInstallCommand: "echo primary",
+      composeServices: [
+        { ...defaults, name: "worker", runtimeInstallCommand: "echo frozen" },
+        { ...defaults, name: "api" },
+      ],
+    }, {}, undefined, {}, { cloud });
+    expect(Object.fromEntries(captured.map(item => [item.serviceName, item.config.runtimeInstallCommand]))).toEqual({
+      worker: "echo frozen", api: undefined, dinohash: undefined,
+    });
+  });
+
+  it.each([[".", "app-service"], ["frontend.v2", "app-frontend.v2"]])(
+    "generates a Docker image repository for the service %s",
+    async (name, slug) => {
+      const { captured } = await run([repoService({
+        name, kind: "monorepo", build: null, dockerfile: null, framework: "node",
+        buildCommand: "npm run build", startCommand: "node server.js",
+      })], undefined, undefined, {}, undefined, {}, { cloud });
+      expect(captured[0].config.slug).toBe(slug);
+    },
+  );
+
   it.each(["node", null])("builds a runnable Node image with framework %s", async (framework) => {
     const { captured } = await run([{
       ...repoService({
@@ -567,6 +615,19 @@ describe("buildComposeImages — inline catalog build materialization", () => {
  * These pin the producer side: which rows get a narrowed context, and which must not.
  */
 describe("buildComposeImages — declared build context", () => {
+  it("uses each service's encrypted saved environment for its own build", async () => {
+    getEnvMapMock.mockResolvedValueOnce({ API_SECRET: encrypt("api-only"), PORT: encrypt("3000") });
+    getEnvMapMock.mockResolvedValueOnce({ WORKER_SECRET: encrypt("worker-only"), PORT: encrypt("8000") });
+    const { captured } = await run([
+      repoService({ id: "api", name: "api", build: "." }),
+      repoService({ id: "worker", name: "worker", build: "." }),
+    ], undefined, undefined, { SHARED: "shared" });
+    expect(captured.map(({ config }) => config.envVars)).toEqual([
+      { SHARED: "shared", API_SECRET: "api-only", PORT: "3000" },
+      { SHARED: "shared", WORKER_SECRET: "worker-only", PORT: "8000" },
+    ]);
+  });
+
   it("#795 carries project env into the posted root-Dockerfile setup without duplicate service env", async () => {
     const projectEnv = {
       DATABASE_URI: "postgres://db/app",
@@ -790,6 +851,36 @@ describe("Compose image interpolation lifecycle (#809)", () => {
         {},
       ),
     ).toThrow(/missing variable: CHANNEL/);
+  });
+
+  it.each([
+    { strictServiceScope: true, targets: ["web", "api"], resolvesWorker: false },
+    { strictServiceScope: true, targets: ["web", "worker"], resolvesWorker: true },
+    { strictServiceScope: false, targets: ["web", "api"], resolvesWorker: true },
+    { strictServiceScope: true, targets: undefined, resolvesWorker: true },
+  ])("resolves external images with strict=$strictServiceScope and targets=$targets", async ({
+    strictServiceScope, targets, resolvesWorker,
+  }) => {
+    const { result } = await runCloud([
+      ...["web", "api"].map(name => ({
+        ...repoService({ id: name, name, build: null }), image: `ghcr.io/acme/${name}:latest`,
+      })),
+      {
+        ...repoService({ id: "worker", name: "worker", build: null }),
+        advanced: { imageTemplate: {
+          expression: "ghcr.io/acme/worker:${WORKER_VERSION:?set WORKER_VERSION}",
+          unresolvedVariables: ["WORKER_VERSION"],
+        } },
+      },
+    ], { strictServiceScope }, { targetServiceIds: targets && new Set(targets) });
+
+    if (resolvesWorker) {
+      expect(result.buildFailures.get("worker")).toMatch(/missing variable: WORKER_VERSION/);
+    } else {
+      expect(result.buildFailures.size).toBe(0);
+      expect([...result.imageRefs.keys()]).toEqual(["web", "api"]);
+      expect(result.externalCount).toBe(2);
+    }
   });
 
   it("records a missing image variable as a build failure without producing a pull ref", async () => {

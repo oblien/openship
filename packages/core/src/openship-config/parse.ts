@@ -25,6 +25,7 @@ import {
   OPENSHIP_RUNTIMES,
   OPENSHIP_WORKLOADS,
   type OpenshipConfig,
+  type OpenshipDisplay,
   type OpenshipDomain,
   type OpenshipEnv,
   type OpenshipReadiness,
@@ -35,7 +36,7 @@ import {
   type OpenshipService,
   type ParseResult,
 } from "./schema";
-import { normalizeRepoPattern } from "../source-access";
+import { normalizeRepoPath, normalizeRepoPattern } from "../source-access";
 import { validateImageReference } from "../project-source";
 import { isValidEnvKey, normalizeProjectRootDirectory } from "../utils";
 import { isRuntimeVersion, runtimeVersionError } from "../runtime-version";
@@ -45,6 +46,7 @@ import { resolveTierResources } from "../resources";
 
 const TOP_LEVEL_KEYS = new Set([
   "$schema",
+  "display",
   "framework",
   "packageManager",
   "rootDirectory",
@@ -75,6 +77,8 @@ const TOP_LEVEL_KEYS = new Set([
   "monorepo",
 ]);
 
+const DECIMAL_RE = /^[+-]?(?:\d+\.?\d*|\.\d+)$/;
+
 class Ctx {
   errors: string[] = [];
   warnings: string[] = [];
@@ -101,17 +105,26 @@ class Ctx {
     return v;
   }
   int(v: unknown, path: string, min: number, max: number): number | undefined {
+    return this.num(v, path, min, max, true);
+  }
+  num(v: unknown, path: string, min: number, max: number, integer = false): number | undefined {
     if (v === undefined) return undefined;
-    const n = typeof v === "string" ? Number(v) : v;
-    if (typeof n !== "number" || !Number.isFinite(n)) {
-      this.err(path, "must be a number");
+    const text = typeof v === "string" ? v.trim() : undefined;
+    const n = text !== undefined && DECIMAL_RE.test(text) ? Number(text) : v;
+    // A fractional string can round to a whole number during conversion.
+    if (
+      typeof n !== "number" ||
+      !Number.isFinite(n) ||
+      (integer && (!Number.isSafeInteger(n) || (text !== undefined && /\.\d*[1-9]/.test(text))))
+    ) {
+      this.err(path, integer ? "must be an integer" : "must be a number");
       return undefined;
     }
     if (n < min || n > max) {
       this.err(path, `must be between ${min} and ${max}`);
       return undefined;
     }
-    return n;
+    return n === 0 ? 0 : n;
   }
   strArray(v: unknown, path: string): string[] | undefined {
     if (v === undefined) return undefined;
@@ -306,7 +319,7 @@ function parseResources(
   // a large self-hosted box impossible to describe.
   const r: OpenshipResources = {
     tier: ctx.enumOf(v.tier, `${path}.tier`, OPENSHIP_RESOURCE_TIERS),
-    cpuCores: ctx.int(v.cpuCores, `${path}.cpuCores`, 0, 1024),
+    cpuCores: ctx.num(v.cpuCores, `${path}.cpuCores`, 0, 1024),
     memoryMb: ctx.int(v.memoryMb, `${path}.memoryMb`, 0, 4194304),
     diskMb: ctx.int(v.diskMb, `${path}.diskMb`, 0, 204800),
   };
@@ -374,10 +387,13 @@ function parseHealthcheck(ctx: Ctx, v: unknown, path: string): OpenshipHealthche
           : undefined;
   return {
     test,
-    interval: ctx.str(v.interval, `${path}.interval`),
-    timeout: ctx.str(v.timeout, `${path}.timeout`),
+    // Validated like stopGracePeriod: the runtime treats a duration it can't
+    // read as unset, so "30 seconds" would otherwise fall back to Docker's
+    // default without a word.
+    interval: parseDuration(ctx, v.interval, `${path}.interval`),
+    timeout: parseDuration(ctx, v.timeout, `${path}.timeout`),
     retries: ctx.int(v.retries, `${path}.retries`, 0, 100),
-    startPeriod: ctx.str(v.startPeriod, `${path}.startPeriod`),
+    startPeriod: parseDuration(ctx, v.startPeriod, `${path}.startPeriod`),
     disable: ctx.bool(v.disable, `${path}.disable`),
   };
 }
@@ -548,7 +564,7 @@ function parseRoles(ctx: Ctx, v: unknown, path: string): StackRole[] | undefined
       return;
     }
     const stopSignal = parseStopSignal(ctx, item.stopSignal, `${p}.stopSignal`);
-    const stopGracePeriod = parseStopGracePeriod(ctx, item.stopGracePeriod, `${p}.stopGracePeriod`);
+    const stopGracePeriod = parseDuration(ctx, item.stopGracePeriod, `${p}.stopGracePeriod`);
     // Preset gating only (see StackRole): a declared role always runs. Say so,
     // or a role copied from a preset silently loses the condition it relied on.
     const gateKeys = (["when", "unless"] as const).filter((key) => item[key] !== undefined);
@@ -592,8 +608,8 @@ function parseStopSignal(ctx: Ctx, v: unknown, path: string): string | undefined
 // The shared grammar in `../duration`, which the runtime and the compose parser
 // read too, so a value accepted here is one the runtime applies as written.
 
-function parseStopGracePeriod(ctx: Ctx, v: unknown, path: string): string | undefined {
-  const dur = ctx.str(v, path);
+function parseDuration(ctx: Ctx, v: unknown, path: string): string | undefined {
+  const dur = ctx.str(v, path)?.trim();
   if (dur === undefined) return undefined;
   if (!isComposeDuration(dur)) {
     ctx.err(path, 'must be a duration like "90s", "1m30s", "10m", or a bare number of seconds');
@@ -742,6 +758,37 @@ function parseAutoDeployPaths(ctx: Ctx, raw: unknown): OpenshipConfig["autoDeplo
   return result;
 }
 
+function parseDisplay(ctx: Ctx, raw: unknown): OpenshipDisplay | undefined {
+  if (raw === undefined) return undefined;
+  if (!ctx.isObj(raw)) {
+    ctx.err("display", "must be an object");
+    return undefined;
+  }
+  const display: OpenshipDisplay = {};
+  const name = ctx.str(raw.name, "display.name");
+  const controls = /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/;
+  if (name !== undefined) {
+    if (!name.trim() || name.length > 80 || controls.test(name))
+      ctx.err("display.name", "use 1–80 characters without control characters");
+    else display.name = name.trim();
+  }
+  const logo = ctx.str(raw.logo, "display.logo");
+  if (logo !== undefined) {
+    const path = normalizeRepoPath(logo);
+    if (
+      !path ||
+      logo.length > 512 ||
+      logo.startsWith("/") ||
+      /[:%?#]/.test(logo) ||
+      controls.test(logo) ||
+      !/\.(png|jpe?g|webp|svg)$/i.test(path)
+    ) {
+      ctx.err("display.logo", "use a repository-relative PNG, JPEG, WebP or SVG path");
+    } else display.logo = path;
+  }
+  return Object.keys(display).length ? display : undefined;
+}
+
 /** Parse + validate raw `openship.json` JSON (already `JSON.parse`d) into a config. */
 export function parseOpenshipConfig(raw: unknown): ParseResult {
   const ctx = new Ctx();
@@ -755,6 +802,7 @@ export function parseOpenshipConfig(raw: unknown): ParseResult {
 
   const resources = parseResources(ctx, raw.resources, "resources");
   const config: OpenshipConfig = {
+    display: parseDisplay(ctx, raw.display),
     framework: ctx.enumOf(raw.framework, "framework", STACK_IDS),
     packageManager: parsePackageManager(ctx, raw.packageManager, "packageManager"),
     rootDirectory: ctx.str(raw.rootDirectory, "rootDirectory"),

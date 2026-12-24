@@ -17,7 +17,7 @@ describe("project-scoped route cleanup", () => {
   it.each(["workspace-one", "another-workspace"])(
     "preserves a different project's Page on %s while explicit removal stays strict",
     async (workspaceId) => {
-      h.records.get("app")!.source_workspace_id = workspaceId;
+      h.records.get("app")!.source_vm_id = workspaceId;
       h.records.get("app")!.exported_path =
         `${cloudDockerProjectPaths("active-project").routes}/app`;
       const activePage = structuredClone(h.records.get("app"));
@@ -61,13 +61,13 @@ describe("project-scoped route cleanup", () => {
   });
 
   it.each([
-    { source_workspace_id: "another-workspace" },
+    { source_vm_id: "another-workspace" },
     { exported_path: undefined },
     { exported_path: "/unrecognised-owner/app" },
     { exported_path: `${cloudDockerProjectPaths("active-project").routes}/wrong-slug` },
     {
       exported_path: `${cloudDockerProjectPaths("active-project").routes}/app`,
-      source_workspace_id: null,
+      source_vm_id: null,
     },
   ])("blocks deletion when foreign ownership is unproven: %j", async (changes) => {
     Object.assign(h.records.get("app")!, changes);
@@ -84,6 +84,17 @@ describe("project-scoped route cleanup", () => {
     await expect(unscoped.removeProjectRoute("app.opsh.io")).rejects.toThrow(
       "owning managed server and project",
     );
+    expect(h.pages.delete).not.toHaveBeenCalled();
+  });
+
+  it("rechecks the Page before deletion if its hostname was rebound during the domain check", async () => {
+    const domain = "app.example.com";
+    h.records.get("app")!.custom_domain = domain;
+    h.pages.getDomain.mockImplementationOnce(async () => {
+      h.records.set("app", { ...h.records.get("app"), custom_domain: "replacement.example.com" });
+      return { domain: { domain } };
+    });
+    await expect(h.infra.removeRoute(domain)).rejects.toThrow("not owned");
     expect(h.pages.delete).not.toHaveBeenCalled();
   });
 

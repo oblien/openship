@@ -1,3 +1,4 @@
+import { assertClusterManagementAvailable } from "../../lib/cluster-access";
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { AppError, validateClusterStorage, type ClusterStorageStep } from "@repo/core";
 import { repos, type ClusterStorageRecord } from "@repo/db";
@@ -18,7 +19,6 @@ import {
   authorizeMember,
   onServer,
   record,
-  assertClusterManagementAvailable,
 } from "./server-cluster.operations";
 import {
   appendNetworkSetupLog,
@@ -206,7 +206,7 @@ async function queue(ctx: ExecutionContext, row: ClusterStorageRecord) {
 }
 export const clusterStorageCollection = {
   async getClusterStorage(ctx, input) {
-    assertClusterManagementAvailable();
+    await assertClusterManagementAvailable(ctx.organizationId);
     await authorization.authorize(ctx, {
       resourceType: "server",
       resourceId: "*",

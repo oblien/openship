@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import type { RemoveProjectInput } from "@repo/contracts";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -34,6 +35,7 @@ vi.mock("@/hooks/useProjectEndpoints", () => ({
 }));
 vi.mock("@/lib/sidebar-nav-counts", () => ({ invalidateSidebarNavCounts: h.sidebar }));
 vi.mock("next/navigation", () => ({
+  usePathname: () => null,
   useRouter: () => ({ replace: h.replace, push: vi.fn() }),
   useSearchParams: () => new URLSearchParams(),
 }));
@@ -57,7 +59,7 @@ vi.mock("./AdvancedSettings", () => ({
     <button onClick={() => void onDeleteProject()}>Delete project</button>
   ),
 }));
-vi.mock("./DomainSettings", () => ({ DomainSettings: () => null }));
+vi.mock("./DomainSettings", () => ({ DomainSettings: () => <section>App domain settings</section> }));
 vi.mock("./GitSettings", () => ({ GitSettings: () => null }));
 vi.mock("./IncomingWebhooks", () => ({ IncomingWebhooks: () => null }));
 vi.mock("./LogsSettings", () => ({ LogsSettings: () => null }));
@@ -70,8 +72,8 @@ vi.mock("./ServicesTab", () => ({ ServicesTab: () => null }));
 vi.mock("./ProjectSidebar", () => ({ ProjectSidebar: () => null, ProjectMobileTabs: () => null }));
 vi.mock("./ProjectTabSections", () => ({ ProjectTabSections: () => null }));
 vi.mock("./DraftProjectView", () => ({
-  DraftProjectView: ({ onDeleteProject }: { onDeleteProject(wipeVolumes: boolean, recordOnly: boolean): void }) => (
-    <button onClick={() => void onDeleteProject(true, false)}>Delete failed project and data</button>
+  DraftProjectView: ({ onDeleteProject }: { onDeleteProject(options: RemoveProjectInput): void }) => (
+    <button onClick={() => void onDeleteProject({ wipeVolumes: true, recordOnly: false, deleteDnsRecords: true })}>Delete failed project and data</button>
   ),
 }));
 vi.mock("@/components/topology/ProjectTopologyPage", () => ({ ProjectTopologyPage: () => null }));
@@ -115,11 +117,11 @@ function Probe() {
   return <ProjectSettingsContent />;
 }
 
-async function renderProject(id: string) {
-  window.history.replaceState(null, "", `/projects/${id}/advanced`);
+async function renderProject(id: string, tab = "advanced") {
+  window.history.replaceState(null, "", `/projects/${id}/${tab}`);
   await act(async () =>
     root.render(
-      <ProjectSettingsProvider id={id} slug={["advanced"]}>
+      <ProjectSettingsProvider id={id} slug={[tab]}>
         <Probe />
       </ProjectSettingsProvider>,
     ),
@@ -132,12 +134,7 @@ async function startDelete() {
   );
   expect(button).toBeDefined();
   await act(async () => button!.click());
-  expect(h.remove).toHaveBeenCalledWith("project-a", {
-    wipeVolumes: false,
-    recordOnly: false,
-    force: false,
-    forceOrphan: false,
-  });
+  expect(h.remove).toHaveBeenCalledWith("project-a", {});
 }
 
 beforeEach(() => {
@@ -172,7 +169,7 @@ const outcomes = [
 ];
 
 describe("project deletion completion", () => {
-  it("preserves a failed Cloud project's explicit volume cleanup choice at the API boundary", async () => {
+  it("forwards a failed Cloud project's explicit volume and DNS choices to the API", async () => {
     seed("failed-cloud");
     Object.assign(h.projects.get("failed-cloud")!.project, {
       activeDeploymentId: null,
@@ -188,8 +185,7 @@ describe("project deletion completion", () => {
     expect(h.remove).toHaveBeenCalledExactlyOnceWith("failed-cloud", {
       wipeVolumes: true,
       recordOnly: false,
-      force: false,
-      forceOrphan: false,
+      deleteDnsRecords: true,
     });
   });
 
@@ -368,6 +364,29 @@ it("keeps an unconfirmed deletion pending after connection loss and reconciles w
   expect(settings.projectData).toMatchObject({ deletedAt: null, deletionInProgress: true, lifecycleOperation: { kind: "delete", status: "failed", error: "cache in use" } });
 });
 
+it("follows AWS cleanup after the delete request times out and offers recovery if updates stop", async () => {
+  vi.useFakeTimers();
+  const running = (progress: string) => ({ project: {
+    id: "project-a", deletionInProgress: true,
+    lifecycleOperation: { kind: "delete", status: "running", progress, checkedAt: new Date().toISOString() },
+  } });
+  h.remove.mockRejectedValue(new ApiError(504, "Gateway timeout", {}));
+  h.info.mockResolvedValue(running("Removing CloudFront."));
+  await renderProject("project-a");
+  await startDelete();
+  expect(host.textContent).toContain("Removing CloudFront.");
+  expect(host.textContent).not.toContain(baseDictionary.projects.delete.retryCleanup);
+  expect(h.toast).not.toHaveBeenCalled();
+  h.info.mockResolvedValue(running("Removing Lambda."));
+  await act(async () => vi.advanceTimersByTimeAsync(3000));
+  expect(host.textContent).toContain("Removing Lambda.");
+  await act(async () => vi.advanceTimersByTimeAsync(120_000));
+  expect(host.textContent).toContain(baseDictionary.projects.delete.retryCleanup);
+  h.info.mockRejectedValue(new ApiError(404, "Not Found", {}));
+  await act(async () => vi.advanceTimersByTimeAsync(3000));
+  expect(h.replace).toHaveBeenCalledExactlyOnceWith("/");
+});
+
 it("recognizes a completed deletion when its response was lost", async () => {
   h.remove.mockRejectedValue(new ApiError(502, "Connection lost", {}));
   h.info.mockRejectedValue(new ApiError(404, "Not Found", {}));
@@ -375,4 +394,10 @@ it("recognizes a completed deletion when its response was lost", async () => {
   await startDelete();
   expect(h.replace).toHaveBeenCalledExactlyOnceWith("/");
   expect(h.sidebar).toHaveBeenCalledOnce();
+});
+
+it("opens Domains on an undeployed Webmail App", async () => {
+  Object.assign(h.projects.get("project-a")!.project, { activeDeploymentId: null, isApp: true, appTemplateId: "webmail" });
+  await renderProject("project-a", "domains");
+  expect(host.textContent).toContain("App domain settings");
 });

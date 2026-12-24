@@ -1,0 +1,32 @@
+---
+title: "Bir yapay zekâ ajanıyla Git’ten Next.js uygulaması dağıtın"
+description: "Claude Code, Codex veya Cursor’dan OpenShip’te bir test projesi kurmasını, bir ortam değişkeni ayarlamasını ve dağıtımı doğrulamasını isteyin."
+date: "2026-12-18"
+category: "Guide"
+imageAlt: "OpenShip’te test ortamındaki Next.js uygulamasının derleme ve başlatma komutları, portu ve günlük düzeyi"
+author: "OpenShip Team"
+---
+
+Ekibinizin `main` dalındaki bir değişikliği incelemek için çalışan bir bağlantıya ihtiyacı var. Üretimdeki uygulama da aynı depoyu kullanıyor. Ajanınıza ayrı bir test projesi verin ve sunucunun adını açıkça belirtin.
+
+## İlk dağıtımdan önce planı kontrol edin
+
+GitHub’ı OpenShip’e bağlayın ve [editörünüzde MCP bağlantısı kurun](/agents#mcp). Depoya ve test sunucusuna erişim verin. Ajanın projeyi oluşturmak veya yapılandırmak için projelere, sürümü yayımlamak için dağıtımlara yazma yetkisi gerekir.
+
+> `acme/storefront` deposunun `main` dalını incele. Staging sunucusunda `storefront-staging` projesini bul. Kullanılan çerçeveyi, derleme ve başlatma komutlarını ve portu göster. Henüz değişiklik yapma.
+
+Burada Next.js, `npm run build`, `npm start` ve `3000` portunu görmelisiniz. Tek depoda birden çok paket varsa komutların mağazayı içeren pakette çalıştığını doğrulayın.
+
+## Bir değişken ayarlayın ve dağıtın
+
+Bu mağaza `LOG_LEVEL` değişkenini okur ve `/health` yolundan yanıt verir. Bunları kendi uygulamanızın kullandığı değerlerle değiştirin.
+
+> `storefront-staging` projesini kullan, yoksa Staging üzerinde oluştur. İncelediğimiz ayarları uygula. Yalnızca `LOG_LEVEL=info` ayarla. `main` dalını dağıt ve dağıtım kimliğini, URL’yi ve sağlık kontrolünün sonucunu bildir. Üretime dokunma.
+
+OpenShip [değişkenleri tek tek güncelleyebilir](/docs/api/projects#environment-variables). Gizli değerleri doğrudan panelden girin. Maskelenmiş değerleri değiştirmeyin.
+
+## Çalışan sürümü doğrulayın
+
+URL’yi açıp dağıtılan commit’i kontrol edin. `/health` yolundan gelen `200` yanıtı önceki sürüme ait olabilir. Durum `action_required` ise yeniden denemeden önce hangi kararın beklendiğini sorun.
+
+Derleme başarısız olursa [ajandan düzeltme önermesini isteyin](/blog/ai-agent-deployment-failures).

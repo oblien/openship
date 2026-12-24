@@ -13,6 +13,12 @@ describe("Oblien callback configuration", () => {
       expect(() => oblienWebhookUrl(url, "https://api.openship.io")).toThrow("public HTTPS");
     }
   });
+  it("requests credit alerts without subscribing to every VM debit", () => {
+    expect(OBLIEN_WEBHOOK_EVENTS).not.toContain("credits.usage");
+    expect(OBLIEN_WEBHOOK_EVENTS).toEqual(expect.arrayContaining([
+      "credits.low", "credits.depleted", "namespace.quota.threshold",
+    ]));
+  });
   it("subscribes to payment, renewal, suspension and restoration events", () => {
     expect(OBLIEN_WEBHOOK_EVENTS).toEqual(expect.arrayContaining([
       "payment.succeeded", "subscription.renewed", "subscription.past_due", "subscription.canceled", "subscription.updated",

@@ -35,6 +35,16 @@ const deleteButton = () => {
   )!;
 };
 
+it("keeps deletion available and omits container lifecycle settings for AWS releases", () => {
+  h.project.deployTarget = "aws";
+  h.project.awsRelease = { kind: "node" };
+  const html = renderToStaticMarkup(<AdvancedSettings onDeleteProject={() => {}} />);
+  expect(html).toContain("Amazon Web Services");
+  expect(html).toContain(baseDictionary.projectSettings.advanced.projectStatus.title);
+  expect(html).not.toContain(baseDictionary.importProject.buildSettings.healthCheck.title);
+  expect(html).toContain("Delete Project");
+});
+
 it("shows loading and disables deletion while the project's deletion operation is running", () => {
   h.project.deletionInProgress = true;
   h.project.lifecycleOperation = { kind: "delete", status: "running" };

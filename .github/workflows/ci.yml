@@ -4,30 +4,24 @@ on:
   pull_request: {}
   push:
     branches: [main]
-    # NO `tags:` here, deliberately. Nothing in THIS file gates a release — the checks
-    # that BLOCK a publish (this same suite plus the real-daemon E2E matrix) live in
-    # release-gate.yml, which Release and Docker images each list in `needs:` because
-    # workflows are not ordered against one another.
-    #
-    # It used to run on tags too, "for the record". The record was three copies: the gate
-    # runs this suite once per calling workflow, so a tag push executed typecheck + tests
-    # THREE times and produced one extra full run whose result gated nothing and whose
-    # failure nobody could act on differently. A tag is not branch-protected, so no
-    # required check disappears with it.
+    # Docker images runs the release checks on tags. Release verifies that
+    # exact run before publishing the installers, GitHub release and npm.
   workflow_dispatch: {}
 
-# One in-flight run per ref. PR pushes cancel their predecessor — nobody reads
-# the result of a superseded commit — while main and tags run to completion so
-# their history stays complete.
+# A newer push includes the earlier changes. Leave manual runs independent.
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ci-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
 
 # Deliberately NO `paths:` filter. These jobs are required status checks, and a
 # path-filtered required check never reports on a PR it excluded — the PR is then
 # unmergeable forever with no visible reason.
 
 jobs:
+  website-image:
+    name: Website image
+    uses: ./.github/workflows/website-image.yml
+
   actions-runner:
     name: Actions execution
     permissions:
@@ -65,6 +59,9 @@ jobs:
       - name: Typecheck SDK
         run: bun run --cwd packages/sdk lint
 
+      - name: Typecheck apps/cli
+        run: bun run --cwd apps/cli lint
+
       - name: Typecheck shared packages
         run: |
           bun run --cwd packages/contracts lint
@@ -89,29 +86,37 @@ jobs:
             exit 1
           fi
 
+  api-tests:
+    name: API tests
+    uses: ./.github/workflows/api-tests.yml
+
   test_suites:
     name: Tests (${{ matrix.suite }})
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.runner || 'ubuntu-latest' }}
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
         include:
-          - suite: API 1/2
-            command: bun run --cwd apps/api test --shard=1/2
-          - suite: API 2/2
-            command: bun run --cwd apps/api test --shard=2/2
           - suite: Deployment automation
             command: >-
               RUN_DOCKER_E2E=1 bun run --cwd apps/api test:e2e
               test/e2e/deployment-automation.e2e.test.ts
               test/e2e/monorepo-runtime-images.e2e.test.ts
+              test/e2e/build-environment-secrets.e2e.test.ts
+              test/e2e/php-asset-workspace.e2e.test.ts
+              test/e2e/image-drift.e2e.test.ts
+              test/e2e/dockerfile-cache.e2e.test.ts
           - suite: Database
             command: bun run --cwd packages/db test
           - suite: Mail database actions
             command: >-
               RUN_DOCKER_E2E=1 bun run --cwd apps/api test:e2e
               test/e2e/mail-fail2ban-db.e2e.test.ts
+              test/e2e/mail-dovecot-security.e2e.test.ts
+              test/e2e/mail-alias-senders.e2e.test.ts
+              test/e2e/mail-state-upgrade.e2e.test.ts
+              test/e2e/mail-backup-roundtrip.e2e.test.ts
           # Separate API processes and databases exercise both move directions,
           # recovery, authentication and Desktop relays on every PR. No live
           # server, provider account or outbound email is used.
@@ -135,27 +140,53 @@ jobs:
               test/e2e/volume-restore-integrity.e2e.test.ts
               test/e2e/backup-project-app.e2e.test.ts
               test/e2e/docker-exec-watchdog.e2e.test.ts
-          # Inventory identity, atomic cutover and role handover use real Docker.
-          - suite: Compose cutover and rollback
+          # Project imports wait for each deployment's Docker startup watch.
+          # Run the storage matrix on its own daemon to keep both under budget.
+          - suite: Platform data imports
+            # MongoDB 8 rejects the Azure 7.0 kernel on newer Ubuntu runners.
+            # Keep its storage coverage on a compatible kernel until SERVER-131779 ships in 8.x.
+            # https://github.com/actions/runner-images/issues/15005
+            runner: ubuntu-22.04
+            command: >-
+              RUN_DOCKER_E2E=1 bun run --cwd apps/api test:e2e
+              test/e2e/platform-import-data.e2e.test.ts
+          - suite: Platform project imports
+            runner: ubuntu-22.04
+            command: >-
+              RUN_DOCKER_E2E=1 bun run --cwd apps/api test:e2e
+              test/e2e/platform-import-project.e2e.test.ts
+          # Separate independent daemons keep real-Docker coverage within the job
+          # budget. Tests remain serial inside each daemon to preserve isolation.
+          - suite: Compose builds and images
             command: >-
               RUN_DOCKER_E2E=1 bun run --cwd apps/api test:e2e
               test/e2e/deployment-artifact-retry.e2e.test.ts
               test/e2e/buildkit-session-health.e2e.test.ts
+              test/e2e/native-compose-build.e2e.test.ts
+              test/e2e/compose-build-target.e2e.test.ts
               test/e2e/compose-port-preflight-atomic.e2e.test.ts
-              test/e2e/rollback-compose-cycle.e2e.test.ts
-              test/e2e/runtime-roles.e2e.test.ts
-              test/e2e/primary-app-infrastructure.e2e.test.ts
               test/e2e/image-volume-persistence.e2e.test.ts
               test/e2e/image-gc-concurrent-build.e2e.test.ts
               test/e2e/image-refresh.e2e.test.ts
+              test/e2e/local-image-refresh.e2e.test.ts
+          - suite: Compose cutover and rollback
+            command: >-
+              RUN_DOCKER_E2E=1 bun run --cwd apps/api test:e2e
+              test/e2e/rollback-compose-cycle.e2e.test.ts
               test/e2e/service-swap.e2e.test.ts
               test/e2e/compose-overlap-cutover.e2e.test.ts
               test/e2e/compose-engine-overlap.e2e.test.ts
               test/e2e/compose-unchanged-services.e2e.test.ts
+          - suite: Compose runtime and storage
+            command: >-
+              RUN_DOCKER_E2E=1 bun run --cwd apps/api test:e2e
+              test/e2e/runtime-roles.e2e.test.ts
+              test/e2e/primary-app-infrastructure.e2e.test.ts
           - suite: Security advisories
             command: >-
               RUN_DOCKER_E2E=1 bun run --cwd apps/api test:e2e
               test/e2e/security-advisories.e2e.test.ts
+              test/e2e/runtime-source.e2e.test.ts
           # Run routing, certificate selection and the rule guard with real HTTP on
           # every PR. A missing daemon must fail, not silently skip this gate.
           - suite: Edge routing
@@ -165,6 +196,7 @@ jobs:
               test/e2e/static-fallback.e2e.test.ts
               test/e2e/route-protection.e2e.test.ts
               test/e2e/edge-not-found-page.e2e.test.ts
+              test/e2e/edge-upstream-down-page.e2e.test.ts
           - suite: Kubernetes manifests
             command: >-
               RUN_KUBERNETES_E2E=1 bun run --cwd packages/adapters test
@@ -176,18 +208,19 @@ jobs:
           # Both suites rebuild the same native bundle. Keep them sequential on
           # their own runner; the other packages do not share that filesystem.
           - suite: SDK and CLI
-            command: bunx turbo run test --filter=@repo/sdk --filter=@repo/cli --concurrency=1 --log-order=stream
-          # Exclusions keep new workspace test scripts included automatically.
-          # Keep filters on the workspace runner. Script tests run once below,
-          # independently of the root command's argument-forwarding behavior.
+            command: bun run test:sdk-cli
           - suite: Other packages
-            command: |
-              bunx turbo run test --filter=!@repo/api --filter=!@repo/db --filter=!@repo/sdk --filter=!@repo/cli --filter=!@repo/email --concurrency=1 --log-order=stream
-              bun run test:scripts
-              bun run --cwd packages/adapters test:bun
+            command: bun run test:workspace
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+
+      # Native engine fixtures run Node workers; keep their runtime explicit
+      # instead of inheriting whichever Node version the runner image adds.
+      - name: Setup native test runtime
+        uses: actions/setup-node@v6
+        with:
+          node-version-file: '.nvmrc'
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
@@ -214,6 +247,10 @@ jobs:
         working-directory: apps/email/client
         run: bun install --frozen-lockfile --ignore-scripts
 
+      - name: Verify scoped agents against the released Mindwire daemon
+        if: matrix.suite == 'Other packages'
+        uses: ./.github/actions/assistant-e2e
+
       # Run every workspace test, with the large API suite split across runners.
       # Direct Vitest runs and Turbo's stream mode expose progress immediately.
       # The complete API test/e2e/** suite also runs in release-gate.yml.
@@ -235,18 +272,20 @@ jobs:
   # matrix must fail this check; no individual shard can make the PR green.
   test:
     name: Test
-    needs: [test_suites, actions-runner]
+    needs: [api-tests, test_suites, actions-runner, website-image]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
       - name: Require every test suite to pass
         env:
+          API_RESULT: ${{ needs.api-tests.result }}
           TEST_SUITES_RESULT: ${{ needs.test_suites.result }}
           ACTIONS_RESULT: ${{ needs.actions-runner.result }}
+          WEBSITE_RESULT: ${{ needs.website-image.result }}
         run: |
-          if [ "$TEST_SUITES_RESULT" != "success" ] || [ "$ACTIONS_RESULT" != "success" ]; then
-            echo "::error::Test suites: $TEST_SUITES_RESULT; Actions execution: $ACTIONS_RESULT"
+          if [ "$API_RESULT" != "success" ] || [ "$TEST_SUITES_RESULT" != "success" ] || [ "$ACTIONS_RESULT" != "success" ] || [ "$WEBSITE_RESULT" != "success" ]; then
+            echo "::error::API: $API_RESULT; Test suites: $TEST_SUITES_RESULT; Actions execution: $ACTIONS_RESULT; Website image: $WEBSITE_RESULT"
             exit 1
           fi
 
@@ -358,3 +397,40 @@ jobs:
       - name: Run webmail client tests
         working-directory: apps/email/client
         run: bun test
+
+      # Unit tests do not exercise the Docker dependency layout or the release
+      # bundle's dev-origin scan. Build the same artifact that ships to users.
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build production webmail image
+        run: docker buildx build --load --file apps/email/Dockerfile.webmail --tag openship-webmail:ci .
+
+      - name: Verify production webmail startup
+        run: |
+          set -euo pipefail
+          container="webmail-readiness-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          trap 'docker logs "$container"; docker rm -fv "$container" >/dev/null' EXIT
+          docker run -d --name "$container" --network none \
+            -e SESSION_ENCRYPTION_KEY="$(openssl rand -hex 32)" \
+            -e BRANDING_ADMIN_TOKEN="$(openssl rand -hex 32)" \
+            openship-webmail:ci
+          for attempt in $(seq 1 30); do
+            if docker exec "$container" bun -e \
+              'fetch("http://127.0.0.1:4080/health").then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))'; then
+              docker exec "$container" bun -e '
+                const response = await fetch("http://127.0.0.1:4080/");
+                const html = await response.text();
+                if (!response.ok || !html.includes("/assets/")) process.exit(1);
+                for (const method of ["GET", "POST"]) {
+                  const result = await fetch("http://127.0.0.1:4080/api/newsletters/unsubscribe/invalid", { method });
+                  if (result.status !== 404 || result.headers.get("referrer-policy") !== "no-referrer" ||
+                      result.headers.get("cache-control") !== "no-store") throw new Error("Unsafe unsubscribe response");
+                }
+                console.log("Production webmail serves the client and protects unsubscribe URLs.");
+              '
+              exit 0
+            fi
+            sleep 1
+          done
+          exit 1

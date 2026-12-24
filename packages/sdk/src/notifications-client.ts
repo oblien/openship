@@ -18,6 +18,7 @@ export function createRemoteNotificationOperations(http: HttpClient): Notificati
     ...createRemoteResourceOperations(http, NotificationResourceSchemas, {
       updateChannel: { method: "PATCH", path: id => `/notifications/channels/${encodeURIComponent(id)}` },
       testChannel: { method: "POST", path: id => `/notifications/channels/${encodeURIComponent(id)}/test`, resultStatuses: [400] },
+      authorizeX: { method: "POST", path: id => `/notifications/channels/${encodeURIComponent(id)}/x/authorize` },
       removeChannel: { method: "DELETE", path: id => `/notifications/channels/${encodeURIComponent(id)}` },
       removeSubscription: { method: "DELETE", path: id => `/notifications/subscriptions/${encodeURIComponent(id)}` },
       markSeen: { method: "POST", path: id => `/notifications/deliveries/${encodeURIComponent(id)}/seen` },

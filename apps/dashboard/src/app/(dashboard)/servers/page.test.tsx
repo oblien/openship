@@ -22,9 +22,11 @@ type OverviewSnapshot = {
 
 const h = vi.hoisted(() => ({
   search: "",
+  management: vi.fn(),
   replace: vi.fn(),
   push: vi.fn(),
   servers: vi.fn(),
+  probe: vi.fn(),
   capabilities: vi.fn(),
   clusters: vi.fn(),
   discardPreparation: vi.fn(),
@@ -33,12 +35,14 @@ const h = vi.hoisted(() => ({
   overview: { networks: [], preparations: [], computeClusters: [] } as OverviewSnapshot,
   receive: null as ((snapshot: OverviewSnapshot) => void) | null,
 }));
+vi.mock("@/lib/auth-client", () => ({ useSession: () => ({ data: null }) }));
+vi.mock("@/lib/api/management", () => ({ managementApi: { get: h.management } }));
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ replace: h.replace, push: h.push }),
   useSearchParams: () => new URLSearchParams(h.search),
 }));
 vi.mock("@/lib/api", () => ({
-  systemApi: { listServers: h.servers },
+  systemApi: { listServers: h.servers, probeReachability: h.probe },
   getApiErrorMessage: (error: Error) => error.message,
 }));
 vi.mock("@/lib/api/private-networks", () => ({
@@ -65,7 +69,7 @@ vi.mock("@/hooks/useRunEvents", () => ({
 // Keep the actual page, platform context, tabs, and cluster overview. Managed
 // containers and their mutation modal are unrelated to navigation.
 vi.mock("@/hooks/useInfraFleet", () => ({
-  useInfraFleet: () => ({ summaries: new Map() }),
+  useInfraFleet: () => ({ summaries: new Map(), empty: true, counts: {attention: 0, updates: 0, healthy: 0} }),
 }));
 vi.mock("@/hooks/useSystemPrepareModal", () => ({
   useContainerApplyModal: () => vi.fn(),
@@ -89,6 +93,7 @@ beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   h.search = "";
   h.servers.mockResolvedValue([]);
+  h.probe.mockResolvedValue({ reachable: true });
   h.capabilities.mockResolvedValue(capabilities);
   h.clusters.mockResolvedValue([]);
   h.overview = { networks: [], preparations: [], computeClusters: [] };
@@ -136,6 +141,18 @@ async function click(label: string, scope: ParentNode = host) {
   await act(async () => button!.click());
 }
 
+it("opens standard Add Server from hosted Servers", async () => {
+  await render("cloud", false);
+  expect(h.management).not.toHaveBeenCalled();
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+  const primary = [...host.querySelectorAll("button")].filter(button => button.textContent?.trim() === baseDictionary.servers.list.addServer);
+  expect(primary).toHaveLength(1);
+  expect(primary[0].closest("section")?.querySelector('[data-illustration="server-management"]')).toBeTruthy();
+  await click(baseDictionary.servers.list.addServer);
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+  expect(h.push).toHaveBeenCalledExactlyOnceWith("/servers/new");
+});
+
 describe("server cluster navigation", () => {
   it("shows separate groups for networks at the same provider and updates them through the shared stream", async () => {
     const first = serverClusterFixture();
@@ -182,6 +199,14 @@ describe("server cluster navigation", () => {
     expect(h.clusters).not.toHaveBeenCalled();
     expect(h.reconnect).not.toHaveBeenCalled();
   });
+  it("shows the server inventory directly when it is the only view", async () => {
+    h.capabilities.mockResolvedValue({ available: false });
+    await render("cloud", false);
+    expect(host.querySelector('a[href="/servers?tab=cluster"]')).toBeNull();
+    expect(Array.from(host.querySelectorAll("button")).some(b => b.textContent?.trim() === baseDictionary.servers.tabsNav.servers)).toBe(false);
+    expect(host.textContent).toContain(baseDictionary.servers.list.emptyTitle);
+  });
+
   it.each(["desktop", "docker"])(
     "opens both infrastructure views from /servers on %s",
     async (mode) => {
@@ -246,14 +271,22 @@ describe("server cluster navigation", () => {
     expect(h.subscribe).not.toHaveBeenCalled();
   });
 
-  it.each([false, true])("keeps Cloud isolated even with selfHosted=%s", async (selfHosted) => {
+  it.each([false, true])("hides hosted cluster controls without eligible servers (selfHosted=%s)", async (selfHosted) => {
+    h.capabilities.mockResolvedValue({ ...capabilities, available: false, canManage: false });
     h.search = "tab=cluster";
     await render("cloud", selfHosted);
     expect(tab("cluster")).toBeNull();
     expect(tab("networking")).toBeNull();
-    expect(h.capabilities).not.toHaveBeenCalled();
+    expect(h.capabilities).toHaveBeenCalledOnce();
     expect(h.clusters).not.toHaveBeenCalled();
     expect(h.subscribe).not.toHaveBeenCalled();
+  });
+
+  it("opens hosted cluster tools when the workspace has eligible servers", async () => {
+    h.search = "tab=cluster";
+    await render("cloud", false);
+    expect(tab("cluster")).not.toBeNull();
+    expect(h.subscribe).toHaveBeenCalledExactlyOnceWith("system/networks/stream");
   });
 
   it("refreshes the shared overview from the header across both tabs", async () => {
@@ -371,4 +404,33 @@ describe("server cluster navigation", () => {
       expect(h.discardPreparation).not.toHaveBeenCalled();
     },
   );
+});
+
+it.each([true, false])("keeps Cloud spaces out of the connected-server inventory (selfHosted=%s)", async (selfHosted) => {
+  h.servers.mockResolvedValue([
+    { id: "space-destination", name: "Cloud plan capacity", managed: { id: "space-one" } },
+    { id: "customer-server", name: "Customer server", sshHost: "192.0.2.42", sshPort: 22, sshUser: "root" },
+  ]);
+  await render("docker", selfHosted);
+  expect(host.textContent).toContain("Customer server");
+  expect(host.textContent).not.toContain("Cloud plan capacity");
+  expect(h.probe).toHaveBeenCalledExactlyOnceWith("customer-server");
+});
+
+it("restores the existing servers when the user clears an empty search", async () => {
+  h.servers.mockResolvedValue(Array.from({ length: 7 }, (_, i) => ({
+    id: "server-" + i, name: "Server " + i, sshHost: "192.0.2." + (i + 1),
+  })));
+  await render("cloud", false);
+  const search = host.querySelector<HTMLInputElement>('input[type="text"]')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(search, "missing");
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  expect(host.textContent).toContain(baseDictionary.servers.list.infra.noMatches);
+  expect(host.textContent).not.toContain(baseDictionary.servers.list.emptyTitle);
+  await click(baseDictionary.support.clearFilters);
+  expect(search.value).toBe("");
+  expect(host.textContent).toContain("Server 0");
+  expect(h.servers).toHaveBeenCalledTimes(1);
 });

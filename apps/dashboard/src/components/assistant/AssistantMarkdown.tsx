@@ -1,33 +1,20 @@
 "use client";
 
-import { code } from "@streamdown/code";
+import { ChatMarkdown } from "@mindwire-ai/client";
 import { useContext, type ComponentProps } from "react";
 import {
   CodeBlock,
-  Streamdown,
   StreamdownContext,
   defaultComponents,
-  defaultRehypePlugins,
   useIsCodeFenceIncomplete,
   type Components,
   type ExtraProps,
-  type StreamdownProps,
 } from "streamdown";
 import { AssistantCopyButton } from "./AssistantCopyButton";
 import styles from "./assistant-markdown.module.css";
+import { useI18n } from "@/components/i18n-provider";
 
-// Keep Streamdown's sanitizer, but omit its raw-HTML parser and permissive URL defaults.
-const rehypePlugins: StreamdownProps["rehypePlugins"] = [defaultRehypePlugins.sanitize];
-const urlTransform: StreamdownProps["urlTransform"] = (url, key) => {
-  if (key !== "href") return undefined;
-  try {
-    const { protocol } = new URL(url, "https://openship.invalid");
-    return ["https:", "http:", "mailto:"].includes(protocol) ? url : undefined;
-  } catch {
-    return undefined;
-  }
-};
-const components: Components = {
+export const assistantMarkdownComponents: Components = {
   code: AssistantCode,
   a: ({ href, children }) =>
     href ? (
@@ -42,20 +29,18 @@ const components: Components = {
     ) : (
       <span>{children}</span>
     ),
-  img: ({ alt }) => <span className="text-muted-foreground">{alt || "Image"}</span>,
+  img: AssistantImage,
 };
-const plugins = { code };
-// Animate arriving words without queuing an artificial second stream behind the agent.
-const animation: StreamdownProps["animated"] = {
-  animation: "fadeIn",
-  duration: 160,
-  easing: "ease-out",
-  sep: "word",
-  stagger: 12,
-  maxBacklogMs: 180,
-};
-
+function AssistantImage({ alt }: ComponentProps<"img"> & ExtraProps) {
+  const { t } = useI18n();
+  return (
+    <span className="text-muted-foreground">
+      {typeof alt === "string" && alt ? alt : t.assistant.markdown.image}
+    </span>
+  );
+}
 function AssistantCode(props: ComponentProps<"code"> & ExtraProps) {
+  const { t } = useI18n();
   const { isAnimating } = useContext(StreamdownContext);
   const isIncomplete = useIsCodeFenceIncomplete();
   if (!("data-block" in props)) return <defaultComponents.code {...props} />;
@@ -64,12 +49,16 @@ function AssistantCode(props: ComponentProps<"code"> & ExtraProps) {
   // Streamdown owns parsing/highlighting. Reuse our clipboard fallback for HTTP self-hosted dashboards.
   return (
     <CodeBlock code={value} language={language} isIncomplete={isIncomplete} lineNumbers={false}>
-      <AssistantCopyButton value={value} label="Copy code" disabled={isAnimating} />
+      <AssistantCopyButton
+        value={value}
+        label={t.assistant.markdown.copyCode}
+        disabled={isAnimating}
+      />
     </CodeBlock>
   );
 }
 
-/** One renderer for replies and reasoning, including partially received Markdown. */
+/** Host controls, shared Markdown parsing and streaming. */
 export function AssistantMarkdown({
   children,
   streaming = false,
@@ -78,21 +67,11 @@ export function AssistantMarkdown({
   streaming?: boolean;
 }) {
   return (
-    <Streamdown
-      className={styles.markdown}
-      data-assistant-markdown=""
-      dir="auto"
-      plugins={plugins}
-      rehypePlugins={rehypePlugins}
-      urlTransform={urlTransform}
-      components={components}
-      controls={false}
-      skipHtml
+    <ChatMarkdown
+      text={children}
       isAnimating={streaming}
-      animated={animation}
-      tableMaxHeight={0}
-    >
-      {children}
-    </Streamdown>
+      components={assistantMarkdownComponents}
+      className={styles.markdown}
+    />
   );
 }

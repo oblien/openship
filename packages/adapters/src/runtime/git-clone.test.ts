@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -54,9 +54,9 @@ describe("injectGitToken", () => {
       `https://${legacy}:x-oauth-basic@github.com/owner/repo.git`,
     );
   });
-  it("keeps x-access-token on non-GitHub hosts (arbitrary username accepted)", () => {
+  it("uses GitLab’s OAuth HTTPS username for GitLab.com tokens", () => {
     expect(injectGitToken("https://gitlab.com/owner/repo.git", "glpat-1")).toBe(
-      "https://x-access-token:glpat-1@gitlab.com/owner/repo.git",
+      "https://oauth2:glpat-1@gitlab.com/owner/repo.git",
     );
   });
   it("keeps x-access-token on GitHub Enterprise (own domain, not github.com)", () => {
@@ -162,6 +162,38 @@ describe("assembleGitClone — token / public mode", () => {
   it("public repo (no token) clones the plain URL", () => {
     const pub = assembleGitClone({ repoUrl: "https://github.com/owner/repo.git" });
     expect(pub.cloneUrl).toBe("https://github.com/owner/repo.git");
+  });
+  it("stays on HTTPS when the user's git config rewrites https:// to ssh", () => {
+    // Token clones allow only HTTPS. A common global rule such as
+    // `url."git@github.com:".insteadOf https://github.com/` would turn the clone URL
+    // into ssh and fail with "transport 'ssh' not allowed". `ls-remote --get-url`
+    // applies the same rewrites as a clone, without touching the network.
+    const dir = mkdtempSync(join(tmpdir(), "openship-git-rewrite-"));
+    const globalConfig = join(dir, "gitconfig");
+    const rules = [
+      ["git@github.com:", "https://github.com/"], // host-wide
+      ["git@github.com:owner/", "https://github.com/owner/"], // namespace-wide
+      ["git@github.com:owner/repo", "https://github.com/owner/repo"], // this repo, without .git
+    ];
+    writeFileSync(
+      globalConfig,
+      rules.map(([to, from]) => `[url "${to}"]\n\tinsteadOf = ${from}\n`).join(""),
+    );
+    const env = {
+      ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_"))),
+      GIT_CONFIG_NOSYSTEM: "1",
+      GIT_CONFIG_GLOBAL: globalConfig,
+    };
+    try {
+      const resolved = execFileSync(
+        "sh",
+        ["-c", gitShellCommand(inv, `ls-remote --get-url ${sq(inv.cloneUrl)}`)],
+        { encoding: "utf8", cwd: dir, env },
+      ).trim();
+      expect(resolved).toBe("https://github.com/owner/repo.git");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 
@@ -357,6 +389,42 @@ function fillCredential(inv: GitCloneInvocation, protocol: string, host: string,
     },
   );
 }
+
+describe("repository-bound Gitea credentials", () => {
+  const repoUrl = "https://git.example.com/owner/repo.git";
+  const auth = {
+    repoUrl,
+    gitToken: "fixture-token",
+    gitTokenIdentity: { username: "deploy-bot", repoUrl },
+    gitTokenRepositories: ["repo"],
+  };
+
+  it("uses the connected account for the canonical repository only", () => {
+    const inv = assembleGitClone({ ...auth, repoUrl: repoUrl.slice(0, -4) });
+    expect(inv.cloneUrl).toBe(repoUrl);
+    expect(inv.credArgs).toContain("http.followRedirects=false");
+    expect(inv.credFlag).not.toContain(auth.gitToken);
+    const fill = (host: string, path: string) => fillCredential(inv, "https", host, path);
+    const result = fill("git.example.com", "owner/repo.git");
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain("username=deploy-bot");
+    expect(result.stdout).toContain("password=fixture-token");
+    expect(fill("git.example.com", "owner/other.git").status).not.toBe(0);
+    expect(fill("elsewhere.example.com", "owner/repo.git").status).not.toBe(0);
+  });
+
+  it.each([
+    { repoUrl: "https://elsewhere.example.com/owner/repo.git" },
+    { repoUrl: "https://git.example.com/other/repo.git" },
+    { repoUrl: "http://git.example.com/owner/repo.git" },
+    { gitTokenIdentity: { repoUrl, username: "bot\npassword=other" } },
+    { gitToken: "value\nusername=other" },
+    { gitTokenRepositories: ["repo", "other"] },
+    { gitTokenRepositories: undefined },
+  ])("rejects mismatched or malformed credentials %j", (override) => {
+    expect(() => assembleGitClone({ ...auth, ...override })).toThrow(/credential/);
+  });
+});
 
 describe("expanded App credential scope", () => {
   const token = "ghs_fixtureAppTokenNotReal0000001";

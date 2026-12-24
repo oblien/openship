@@ -87,7 +87,7 @@ const suggestions: Array<{ icon: IconName; title: string; prompt: string }> = [
 export function AssistantWorkspace() {
   const scope = useResourceScope();
   return (
-    <PageContainer fullScreen={false} className="flex h-full min-h-0 flex-col py-5">
+    <PageContainer fullScreen={false} className="flex h-full min-h-0 flex-col">
       <AssistantEntry key={scope} scope={scope} />
     </PageContainer>
   );
@@ -103,13 +103,23 @@ function AssistantEntry({ scope }: { scope: string }) {
   const [consenting, setConsenting] = useState(false);
   const [targetId, setTargetId] = useState("");
   const targets = status.data?.targets ?? [];
-  const chosenTarget = targets.find((t) => t.id === targetId) ?? targets[0];
+  const chosenTarget = targetId ? targets.find((target) => target.id === targetId) : targets[0];
+  const showHostPicker =
+    targets.length > 0 && (targets.length > 1 || chosenTarget?.kind !== "local");
   const action = useScopedMutation();
+  const canEnable =
+    !!chosenTarget &&
+    !status.loading &&
+    !status.error &&
+    status.data?.available !== false &&
+    !action.busy;
   const openPermissions = async () => {
+    if (!canEnable) return;
+    setTargetId(chosenTarget.id);
     setAuthorization(null);
     setConsenting(false);
     setPermissionsOpen(true);
-    const prepared = await action.execute(() => assistantApi.enable(chosenTarget?.id));
+    const prepared = await action.execute(() => assistantApi.enable(chosenTarget.id));
     if (prepared) setAuthorization(prepared);
   };
   const complete = async (redirectURI: string | null, accepted: boolean) => {
@@ -157,8 +167,13 @@ function AssistantEntry({ scope }: { scope: string }) {
     );
   return (
     <>
-      <header className="flex shrink-0 items-center justify-between gap-4">
-        <h1 className="text-2xl font-medium text-foreground">AI Agents</h1>
+      <header className="mb-6 flex shrink-0 items-start justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-medium tracking-[-0.2px] text-foreground">AI Agents</h1>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Deploy apps, investigate failures, and automate routine work.
+          </p>
+        </div>
       </header>
       <AssistantIntroduction>
         {investigation.status === "ready" && (
@@ -169,9 +184,9 @@ function AssistantEntry({ scope }: { scope: string }) {
             {t.dashboard.investigation.setup}
           </p>
         )}
-        {!status.loading && chosenTarget && chosenTarget.kind !== "local" && (
+        {!status.loading && showHostPicker && (
           <div className="mb-5 text-start">
-            {targets.length === 1 && chosenTarget.kind === "cloud" ? (
+            {targets.length === 1 && chosenTarget?.kind === "cloud" ? (
               <div className="flex items-center gap-3 rounded-xl bg-muted/60 px-4 py-3">
                 <Icon name="cloud" className="size-5 shrink-0 text-muted-foreground" />
                 <div className="min-w-0">
@@ -206,6 +221,11 @@ function AssistantEntry({ scope }: { scope: string }) {
             )}
           </div>
         )}
+        {!status.loading && !status.error && targetId && !chosenTarget && (
+          <p role="status" className="mb-3 text-sm text-muted-foreground">
+            The selected host is no longer available.
+          </p>
+        )}
         {!status.loading && !targets.length && !status.error ? (
           <div className="text-sm leading-6 text-muted-foreground">
             <p>
@@ -233,13 +253,7 @@ function AssistantEntry({ scope }: { scope: string }) {
             <Button
               size="lg"
               className="h-11 w-full gap-3 rounded-xl px-5"
-              disabled={
-                status.loading ||
-                action.busy ||
-                !!status.error ||
-                status.data?.available === false ||
-                !chosenTarget
-              }
+              disabled={!canEnable}
               onClick={() => void openPermissions()}
             >
               {status.loading ? "Loading…" : action.busy ? "Opening setup…" : "Enable Agents"}
@@ -289,7 +303,11 @@ function AssistantEntry({ scope }: { scope: string }) {
             <p role="alert" className="text-sm text-danger">
               {action.error}
             </p>
-            <Button variant="secondary" onClick={() => void openPermissions()}>
+            <Button
+              variant="secondary"
+              disabled={!canEnable}
+              onClick={() => void openPermissions()}
+            >
               Try again
             </Button>
           </div>

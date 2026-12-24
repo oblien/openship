@@ -154,6 +154,7 @@ export interface MailStepResult {
  * as `PlatformMailboxState.password`, and is NEVER returned to the client.
  */
 export interface OutboundRelay {
+  linkedInstallation?: string;
   enabled: boolean;
   /**
    * Provider id from the `@repo/core` RELAY_PROVIDERS registry (`custom` for
@@ -171,6 +172,8 @@ export interface OutboundRelay {
   username: string;
   /** Encrypted SASL password blob (lib/encryption). Never returned to the client. */
   passwordEncrypted: string;
+  /** Public provider key identifier used when rotating a managed relay. */
+  credentialId?: string;
   /**
    * Routing scope. `"all"` (or absent — back-compat) → a global Postfix
    * `relayhost`: every domain sends via the relay. `"selected"` → only
@@ -230,18 +233,20 @@ export interface PersistedDnsRecord {
 }
 
 /**
- * Set of records published per domain. The primary install records use
- * a superset of this (plus A/AAAA host records on the mail subdomain).
+ * Set of records published per domain. The primary install also includes
+ * A/AAAA host records on the mail subdomain.
  * Additional domains added through the admin panel only need MX/SPF/DMARC
  * - DKIM stays optional because we don't auto-provision a keypair for
  * every new domain; iRedMail's `amavisd genrsa` is a manual operator
  * action when the operator wants signed mail from that domain.
  */
 export interface DnsRecordSet {
+  a?: PersistedDnsRecord;
+  aaaa?: PersistedDnsRecord;
   mx: PersistedDnsRecord;
-  spf: PersistedDnsRecord;
+  spf?: PersistedDnsRecord;
   dkim?: PersistedDnsRecord;
-  dmarc: PersistedDnsRecord;
+  dmarc?: PersistedDnsRecord;
   /**
    * Extra records beyond the fixed set — the outbound-relay send-hop records
    * (SES DKIM CNAMEs + MAIL FROM) when this domain routes through the relay.
@@ -249,6 +254,13 @@ export interface DnsRecordSet {
    * `dnsRecords.extraRecords`.
    */
   extraRecords?: PersistedDnsRecord[];
+}
+
+/** Scans and provider previews must select the same records. Older installs
+ * can have incomplete record sets. Never fall back to the primary domain. */
+export function mailDnsRecords(state: MailServerState, domain: string): Partial<DnsRecordSet> | null {
+  if (domain === state.domain) return state.dnsRecords;
+  return state.additionalDomains?.[domain]?.records ?? null;
 }
 
 /**

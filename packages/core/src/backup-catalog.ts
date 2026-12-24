@@ -207,7 +207,7 @@ export interface BackupPayloadSpec {
    * engine or to the shape rather than to a flag we are not passing: `mysql` replaying
    * a dump commits each DDL statement as it goes (MySQL has no transactional DDL),
    * `mongorestore --drop` drops and reloads per collection, `volume` and `path` clear
-   * and then extract, `redis_rdb` truncates the snapshot file it is writing, and
+   * and then extract, `redis_rdb` can lose confirmation of a snapshot replacement, and
    * `custom_command` is whatever the operator's own command does.
    *
    * The restore orchestrator reads this to decide whether a failed apply may restart
@@ -352,7 +352,15 @@ export const BACKUP_PAYLOADS: Record<PayloadKind, BackupPayloadSpec> = {
     label: "PostgreSQL",
     method: "pg_dump",
     shape: "database",
-    images: { names: ["postgres", "postgis/postgis"] },
+    images: {
+      names: [
+        "postgres",
+        "postgis/postgis",
+        "railwayapp-templates/postgres-ssl",
+        "pgvector/pgvector",
+        "supabase/postgres",
+      ],
+    },
     restoreNeedsLiveContainer: true,
     restoreAppliesAfterBounce: false,
     restoreTimeoutMs: HOUR_MS,
@@ -398,9 +406,8 @@ export const BACKUP_PAYLOADS: Record<PayloadKind, BackupPayloadSpec> = {
     restoreAppliesAfterBounce: true,
     restoreTimeoutMs: 30 * 60 * 1000,
     restoreClearsTargetByDefault: false,
-    // The write is a stream into `dump.rdb`. A failure halfway leaves a TRUNCATED
-    // snapshot — which the running server has not read (see restoreAppliesAfterBounce)
-    // but the next start will, and refuse.
+    // Staging leaves the current snapshot alone. Once the rename begins, a lost
+    // connection can leave us unable to tell which snapshot the next start will load.
     restoreFailureLeavesTargetIntact: false,
     requiresRestoreCommand: false,
     operatorSelectable: true,
@@ -717,7 +724,7 @@ export function validatePolicyPayload(
     if (cfg[key] !== undefined && typeof cfg[key] !== "boolean") return `Backup option "${key}" must be true or false.`;
   }
   for (const key of ["sourceIds", "exclude"]) {
-    if (cfg[key] !== undefined && (!Array.isArray(cfg[key]) || !(cfg[key] as unknown[]).every(value => typeof value === "string" && value.trim()))) {
+    if (cfg[key] !== undefined && (!Array.isArray(cfg[key]) || !(cfg[key] as unknown[]).every((value ) => typeof value === "string" && value.trim()))) {
       return `Backup option "${key}" must be a list of non-empty strings.`;
     }
   }

@@ -86,7 +86,7 @@ r.patch(
     auditHandledByOperation: true,
     mcp: {
       description:
-        "Update this registered server’s name or SSH connection settings. Omitted fields are preserved. Check reachability after changing connection settings.",
+        "Update this registered server’s name, SSH connection settings or build-cache budget (buildCacheBudgetBytes, remote deployment servers only, server admin required; null returns to the automatic share of the disk). Omitted fields are preserved. Check reachability after changing connection settings.",
     },
   },
   serversCtrl.updateServer,
@@ -255,6 +255,11 @@ r.delete(
   serversCtrl.removeManagedServer,
 );
 
+r.get("/servers/:id/firewall", {
+  tag: "server:read",
+  authorizationHandledByOperation: true,
+  mcp: { description: "Read the connected VM's provider ingress port rules." },
+}, serversCtrl.getServerFirewall);
 r.get(
   "/servers/:id/network-settings",
   {

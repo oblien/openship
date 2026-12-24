@@ -9,6 +9,7 @@ import type { Service, ServiceInput } from "@/lib/api/services";
 import { DomainSettings } from "../DomainSettings";
 
 const mocks = vi.hoisted(() => ({
+  selfHosted: true,
   get: vi.fn(), update: vi.fn(), remove: vi.fn(), verify: vi.fn(), records: vi.fn(),
   refreshServices: vi.fn(), invalidate: vi.fn(), toast: vi.fn(), changed: vi.fn(),
   updateProject: vi.fn(), edge: vi.fn(), retry: vi.fn(), verifyModal: vi.fn(), cloud: vi.fn(),
@@ -16,23 +17,24 @@ const mocks = vi.hoisted(() => ({
 }));
 let context: ReturnType<typeof import("@/context/ProjectSettingsContext").useProjectSettings>;
 vi.mock("@/context/ProjectSettingsContext", () => ({ useProjectSettings: () => context }));
+vi.mock("@/lib/auth-client", () => ({ useSession: () => ({ data: null }) }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn(), push: vi.fn() }) }));
 vi.mock("@/context/ToastContext", () => ({ useToast: () => ({ showToast: mocks.toast }) }));
-vi.mock("@/context/PlatformContext", () => ({ usePlatform: () => ({ baseDomain: "opsh.test", selfHosted: true }) }));
+vi.mock("@/context/PlatformContext", () => ({ usePlatform: () => ({ baseDomain: "opsh.test", selfHosted: mocks.selfHosted }) }));
 vi.mock("@/context/CloudContext", () => ({ useCloud: () => ({ connected: true, requireCloud: mocks.cloud }), useDefaultDomainType: () => "custom" }));
 vi.mock("@/hooks/useSystemPrepareModal", () => ({ useEdgeModal: () => mocks.edge, useVerifyModal: () => mocks.verifyModal, useRoutingRetryModal: () => mocks.retry }));
 vi.mock("@/hooks/useProjectEndpoints", () => ({ invalidateProjectCaches: mocks.invalidate }));
 vi.mock("@/hooks/useLocalhostForward", () => ({ useLocalhostForward: () => ({ canForward: false }) }));
 vi.mock("../RoutingUnsyncedCallout", () => ({ RoutingUnsyncedCallout: () => null }));
-vi.mock("../RoutingConfigCard", () => ({ RoutingConfigCard: () => null }));
-vi.mock("../RouteRules", () => ({ RouteRules: () => null }));
+vi.mock("../RoutingConfigCard", () => ({ RoutingConfigCard: () => <section aria-label="Project routing policy" /> }));
+vi.mock("../RouteRules", () => ({ RouteRules: () => <section aria-label="Project route rules" /> }));
 vi.mock("@/components/ingress/DomainIngressSettings", () => ({ DomainIngressMenu: () => null, IngressDestinationNotice: () => null }));
 vi.mock("@/lib/api", async (original) => {
   const actual = await original<typeof import("@/lib/api")>();
   return {
     ...actual,
     servicesApi: { ...actual.servicesApi, get: mocks.get, update: mocks.update },
-    projectsApi: { ...actual.projectsApi, update: mocks.updateProject, connectDomain: mocks.connect, getEdgeStatus: async () => ({ ready: true }), listRouteProtection: async () => ({ data: [] }) },
+    projectsApi: { ...actual.projectsApi, update: mocks.updateProject, connectDomain: mocks.connect, getEdgeStatus: async () => ({ ready: true }), listRouteProtection: async () => ({ data: [] }), listRouteRules: async () => ({ rules: [] }) },
     deployApi: { ...actual.deployApi, checkPorts: async () => ({ data: [] }), checkOutput: async () => ({ data: [] }) },
     domainsApi: { ...actual.domainsApi, remove: mocks.remove, verify: mocks.verify, records: mocks.records,
       list: mocks.listDomains, dnsChallenge: mocks.dnsChallenge, startDnsChallenge: mocks.startDnsChallenge, dnsPlan: mocks.dnsPlan,
@@ -58,6 +60,7 @@ let root: Root;
 
 beforeEach(() => {
   vi.resetAllMocks();
+  mocks.selfHosted = true;
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const rows = [
     { id: "dom-app", hostname: primary.customDomain, serviceId: service.id, port: 3000 },
@@ -100,9 +103,9 @@ afterEach(async () => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
-async function render(scope: { serviceId: string; port?: number; add?: boolean } | null = { serviceId: service.id }) {
+async function render(scope: { serviceId: string; port?: number; add?: boolean } | null = { serviceId: service.id }, applicationScope = false) {
   await act(async () => root.render(<I18nProvider><ModalProvider>
-    <DomainSettings serviceScope={scope ?? undefined} onRoutesChanged={mocks.changed} />
+    <DomainSettings applicationScope={applicationScope} serviceScope={scope ?? undefined} onRoutesChanged={mocks.changed} />
   </ModalProvider></I18nProvider>));
 }
 function button(label: string) {
@@ -111,8 +114,16 @@ function button(label: string) {
   return match!;
 }
 async function click(label: string) { await act(async () => button(label).click()); }
+async function selectManualDns() {
+  await act(async () => host.querySelector<HTMLInputElement>('input[type="radio"][value="manual"]')!.click());
+}
+function field(label: string) {
+  const linked = [...host.querySelectorAll("label")].find(item => item.textContent?.trim() === label)?.htmlFor;
+  return [...host.querySelectorAll("input")].find(item =>
+    (linked && item.id === linked) || item.getAttribute("aria-label") === label || item.placeholder === label);
+}
 async function input(label: string, value: string) {
-  const element = [...host.querySelectorAll("input")].find((item) => item.getAttribute("aria-label") === label || item.placeholder === label)!;
+  const element = field(label)!;
   expect(element, `input ${label}`).toBeDefined();
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(element, value);
@@ -148,6 +159,7 @@ describe("service domain controls", () => {
       context.projectData.deployTarget = target;
       await render({ serviceId: service.id, port: 3000, add: true });
       await click(domains.addRoute.custom);
+      await selectManualDns();
       await input(domains.add.domainName, "www.example.com");
       expect(host.querySelector('input[aria-label="Exposed port"]')).toBeNull();
       expect(host.textContent).toContain("3000");
@@ -181,6 +193,7 @@ describe("service domain controls", () => {
     ];
     await render({ serviceId: service.id, port: 3000, add: true });
     await click(domains.addRoute.custom);
+    await selectManualDns();
     await input(domains.add.domainName, "first.example.com");
     await submitAdd();
     expect(mocks.update.mock.calls[0][2].publicEndpoints).toEqual([
@@ -258,6 +271,7 @@ describe("service domain controls", () => {
     context.projectData.activeDeploymentId = null;
     await render({ serviceId: service.id, port: 3000, add: true });
     await click(domains.addRoute.custom);
+    await selectManualDns();
     await input(domains.add.domainName, "later.example.com");
     await submitAdd();
     expect(mocks.update).toHaveBeenCalledOnce();
@@ -281,6 +295,7 @@ describe("service domain controls", () => {
   it("rejects an existing service hostname without saving or retrying HTTPS", async () => {
     await render({ serviceId: service.id, port: 3000, add: true });
     await click(domains.addRoute.custom);
+    await selectManualDns();
     await input(domains.add.domainName, primary.customDomain);
     await submitAdd();
     expect(mocks.update).not.toHaveBeenCalled();
@@ -296,6 +311,7 @@ describe("service domain controls", () => {
     mocks.listDomains.mockResolvedValue({ data: [...context.domainsData.domains, wildcard] });
     await render({ serviceId: service.id, port: 3000, add: true });
     await click(domains.addRoute.custom);
+    await selectManualDns();
     await input(domains.add.domainName, wildcard.hostname);
     await submitAdd();
     expect(mocks.update.mock.calls[0][2].publicEndpoints).toEqual([primary, secondary, { ...primary, customDomain: wildcard.hostname }]);
@@ -337,10 +353,11 @@ describe("service domain controls", () => {
     mocks.update.mockRejectedValue(new Error("Domain is already in use"));
     await render({ serviceId: service.id, port: 9000, add: true });
     await click(domains.addRoute.custom);
+    await selectManualDns();
     await input(domains.add.domainName, "new.example.com");
     await submitAdd();
     expect(host.querySelector("form")).not.toBeNull();
-    expect(host.querySelector<HTMLInputElement>(`input[aria-label="${domains.add.domainName}"]`)?.value).toBe("new.example.com");
+    expect(field(domains.add.domainName)?.value).toBe("new.example.com");
     expect(mocks.toast).toHaveBeenCalledWith("Domain is already in use", "error");
     expect(mocks.changed).not.toHaveBeenCalled();
     expect(mocks.edge).not.toHaveBeenCalled();
@@ -399,6 +416,32 @@ describe("service domain controls", () => {
     expect(mocks.updateProject).not.toHaveBeenCalled();
   });
 
+  it.each(["page", "sidebar"] as const)("prefills the first domain's service and container port from the %s action", async (entry) => {
+    const webmail = { ...service, name: "webmail", ports: [], exposed: false, exposedPort: "4080",
+      domain: null, customDomain: null, publicEndpoints: [] };
+    Object.assign(context.projectData, { activeDeploymentId: null, serviceCount: 1, publicEndpoints: [], domains: [] });
+    context.domainsData.domains = [];
+    context.servicesData = { ...context.servicesData, isLoading: true, services: [] };
+    if (entry === "sidebar") context.pendingDomainAction = "add";
+    await render(null);
+    context.servicesData = { ...context.servicesData, isLoading: false, services: [webmail] };
+    await render(null);
+    if (entry === "page") await click(domains.actions.addDomain);
+    expect(button(copy.service).textContent).toContain("webmail");
+    const port = () => host.querySelector<HTMLInputElement>('input[aria-label="Exposed port"]')?.value;
+    expect(port()).toBe("4080");
+    await click(domains.addRoute.custom);
+    await selectManualDns();
+    await input(domains.add.domainName, "mail.example.com");
+    await render(null);
+    expect(port()).toBe("4080");
+    await submitAdd();
+    expect(mocks.update).toHaveBeenCalledExactlyOnceWith("project-stack", webmail.id, expect.objectContaining({
+      publicEndpoints: [{ port: 4080, domainType: "custom", customDomain: "mail.example.com" }],
+    }));
+    expect(mocks.connect).not.toHaveBeenCalled();
+  });
+
   it("keeps the project Routes page complete and requires a service for ambiguous ports", async () => {
     await render(null);
     expect(host.textContent).toContain("app.example.com");
@@ -406,6 +449,7 @@ describe("service domain controls", () => {
     expect(host.textContent).toContain("other.example.com");
     await click(domains.actions.addDomain);
     await click(domains.addRoute.custom);
+    await selectManualDns();
     await input(domains.add.domainName, "another.example.com");
     await input(baseDictionary.widgets.routing.settingsCard.exposedPort, "3000");
     await submitAdd();
@@ -427,6 +471,26 @@ describe("service domain controls", () => {
     expect(mocks.update.mock.calls[0].slice(0, 2)).toEqual(["project-stack", service.id]);
     expect(mocks.update.mock.calls[0][2].publicEndpoints).toEqual([primary, secondary, { ...primary, customDomain: "another.example.com" }]);
     expect(mocks.updateProject).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { exposedPort: "4080", ports: ["3000:8080", "53/udp"], expected: "4080" },
+    { exposedPort: null, ports: ["127.0.0.1:4080:8080", "53/udp"], expected: "8080" },
+    { exposedPort: null, ports: ["3000", "8080"], expected: "" },
+    { exposedPort: null, ports: ["53/udp"], expected: "" },
+  ])("uses the service's container port and keeps manual edits for $ports ($exposedPort)", async ({ exposedPort, ports, expected }) => {
+    context.servicesData.services = [{ ...service, ports, exposedPort, exposed: false,
+      publicEndpoints: [], domain: null, customDomain: null }];
+    await render(null);
+    await click(domains.actions.addDomain);
+    const label = baseDictionary.widgets.routing.settingsCard.exposedPort;
+    const port = () => host.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)?.value;
+    expect(port()).toBe(expected);
+    await input(label, "5050");
+    await render(null);
+    expect(port()).toBe("5050");
+    await input(label, "");
+    expect(port()).toBe("");
   });
 
   it("verifies a Cloud-owned domain through Oblien even on a self-hosted dashboard", async () => {
@@ -456,6 +520,7 @@ it.each(["cloud", "server"] as const)("adds apex and www together on %s through 
   context.projectData.deployTarget = target;
   await render({ serviceId: service.id, port: 3000, add: true });
   await click(domains.addRoute.custom);
+  await selectManualDns();
   await input(domains.add.domainName, "example.com");
   await click(domains.add.includeWww);
   expect(host.textContent).toContain("www.example.com → example.com");
@@ -482,4 +547,182 @@ it("edits an existing service domain into a redirect without changing its siblin
   expect(mocks.update.mock.calls[0][2].publicEndpoints).toEqual([
     primary, { ...secondary, redirectTo: primary.customDomain, redirectStatus: 301 },
   ]);
+});
+
+describe("www on saved routes", () => {
+  const apex = { ...primary, customDomain: "example.com" };
+  const www = { ...apex, customDomain: "www.example.com", redirectTo: "example.com", redirectStatus: 301 };
+
+  function savedRoutes(routes: NonNullable<Service["publicEndpoints"]>, target: "cloud" | "server" = "cloud") {
+    mocks.selfHosted = target !== "cloud";
+    context.projectData.deployTarget = target;
+    context.servicesData.services = [{ ...service, publicEndpoints: routes, customDomain: routes[0].customDomain ?? null }, other];
+    const rows = routes.map((route, i) => ({
+      id: `dom-saved-${i}`, hostname: route.customDomain ?? "", domain: route.customDomain ?? "", domainType: "custom" as const, serviceId: service.id,
+      port: route.port, redirectTo: route.redirectTo, redirectStatus: route.redirectStatus,
+      verified: true, status: "active", sslStatus: "active", isPrimary: i === 0,
+    }));
+    context.domainsData.domains = rows;
+    context.projectData.domains = rows;
+  }
+
+  async function edit(hostname = apex.customDomain) {
+    await click(`${copy.manage} ${hostname}`);
+    await click(domains.menu.editRoute);
+  }
+
+  it.each(["cloud", "server"] as const)("adds www to a running %s service in one routing update and starts HTTPS verification", async target => {
+    savedRoutes([apex, secondary], target);
+    await render();
+    await edit();
+    await click(domains.add.includeWww);
+    expect(mocks.update).not.toHaveBeenCalled();
+    await click(domains.editRoute.save);
+    expect(mocks.update).toHaveBeenCalledExactlyOnceWith("project-stack", service.id, expect.objectContaining({
+      publicEndpoints: [{ ...apex, redirectTo: "" }, www, secondary], exposed: true, exposedPort: "3000", customDomain: apex.customDomain,
+    }));
+    expect(context.servicesData.services.find(item => item.id === other.id)).toEqual(other);
+    expect(mocks.retry).toHaveBeenCalledOnce();
+    expect(mocks.updateProject).not.toHaveBeenCalled();
+  });
+
+  it.each(["cloud", "server"] as const)("removes only the www alias from a running %s service", async target => {
+    savedRoutes([apex, www, secondary], target);
+    await render();
+    await edit();
+    expect(button(domains.add.includeWww).getAttribute("aria-checked")).toBe("true");
+    await click(domains.add.includeWww);
+    await click(domains.editRoute.save);
+    expect(mocks.update.mock.calls[0][2]).toMatchObject({ publicEndpoints: [{ ...apex, redirectTo: "" }, secondary], customDomain: apex.customDomain });
+    expect(mocks.remove).not.toHaveBeenCalled();
+    expect(mocks.retry).not.toHaveBeenCalled();
+  });
+
+  it("changes the canonical hostname and preserves unrelated ports in one save", async () => {
+    savedRoutes([apex, www, secondary]);
+    await render();
+    await edit();
+    await click(baseDictionary.widgets.routing.publicEndpoints.domainBehavior);
+    const option = [...document.querySelectorAll<HTMLButtonElement>('[role="option"]')]
+      .find(item => item.textContent?.includes("www.example.com as primary"));
+    expect(option).toBeDefined();
+    await act(async () => option!.click());
+    await click(domains.editRoute.save);
+    expect(mocks.update.mock.calls[0][2]).toMatchObject({
+      publicEndpoints: [
+        { ...apex, customDomain: "www.example.com", redirectTo: "" },
+        { ...apex, redirectTo: "www.example.com", redirectStatus: 301 }, secondary,
+      ], customDomain: "www.example.com", exposedPort: "3000",
+    });
+  });
+
+  it.each(["app.example.com", "*.example.com"])("does not offer www for %s", async hostname => {
+    savedRoutes([{ ...apex, customDomain: hostname }]);
+    await render();
+    await edit(hostname);
+    expect(host.querySelector(`[aria-label="${domains.add.includeWww}"]`)).toBeNull();
+  });
+
+  it("keeps fresh changes to an unrelated hostname when saving www", async () => {
+    savedRoutes([apex, secondary]);
+    await render();
+    await edit();
+    const latest = { ...secondary, port: 9100 };
+    context.servicesData.services[0].publicEndpoints = [apex, latest];
+    await click(domains.add.includeWww);
+    await click(domains.editRoute.save);
+    expect(mocks.update.mock.calls[0][2].publicEndpoints).toEqual([{ ...apex, redirectTo: "" }, www, latest]);
+  });
+
+  it("loads legacy domain-row redirects and explicitly clears them when serving both hosts", async () => {
+    savedRoutes([apex, { ...apex, customDomain: www.customDomain }, secondary]);
+    Object.assign(context.domainsData.domains[1], { redirectTo: apex.customDomain, redirectStatus: 308 });
+    await render();
+    await edit();
+    const routing = baseDictionary.widgets.routing.publicEndpoints;
+    expect(button(routing.domainBehavior).textContent).toContain("example.com as primary");
+    expect(button(domains.editRoute.save).disabled).toBe(true);
+    await click(routing.domainBehavior);
+    const option = [...document.querySelectorAll<HTMLButtonElement>('[role="option"]')]
+      .find(item => item.textContent?.includes(routing.serveBoth));
+    expect(option).toBeDefined();
+    await act(async () => option!.click());
+    await click(domains.editRoute.save);
+    expect(mocks.update.mock.calls[0][2].publicEndpoints).toEqual([
+      { ...apex, redirectTo: "" },
+      { ...apex, customDomain: www.customDomain, redirectTo: "" },
+      secondary,
+    ]);
+  });
+
+  it.each(["changed", "claimed"])("refuses a stale save if the edited pair was %s while the editor was open", async change => {
+    savedRoutes([apex, secondary]);
+    await render();
+    await edit();
+    context.servicesData.services[0].publicEndpoints = change === "changed"
+      ? [{ ...apex, port: 4040 }, secondary]
+      : [apex, secondary, { ...apex, customDomain: "www.example.com", port: 8080 }];
+    await click(domains.add.includeWww);
+    await click(domains.editRoute.save);
+    expect(mocks.update).not.toHaveBeenCalled();
+    expect(mocks.retry).not.toHaveBeenCalled();
+    expect(mocks.toast.mock.calls.at(-1)?.[1]).toBe("error");
+    expect(button(domains.add.includeWww).getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("keeps the draft after the backend rejects a domain conflict", async () => {
+    savedRoutes([apex, secondary]);
+    mocks.update.mockRejectedValueOnce(new Error("Hostname is already in use"));
+    await render();
+    await edit();
+    await click(domains.add.includeWww);
+    await click(domains.editRoute.save);
+    expect(mocks.retry).not.toHaveBeenCalled();
+    expect(mocks.toast.mock.calls.at(-1)?.[1]).toBe("error");
+    expect(button(domains.add.includeWww).getAttribute("aria-checked")).toBe("true");
+    expect(context.servicesData.services[0].publicEndpoints).toEqual([apex, secondary]);
+  });
+
+  it.each(["cloud", "server"] as const)("adds www to saved %s project routes through the existing project update", async target => {
+    savedRoutes([apex], target);
+    context.projectData.framework = "nextjs";
+    context.projectData.serviceCount = 0;
+    context.projectData.publicEndpoints = [apex];
+    context.servicesData.services = [];
+    context.domainsData.domains = context.domainsData.domains.map(row => ({ ...row, serviceId: undefined }));
+    await render(null, true);
+    await click(`${copy.manage} ${apex.customDomain}`);
+    await click(domains.menu.editRoute);
+    await click(domains.add.includeWww);
+    expect(mocks.updateProject).not.toHaveBeenCalled();
+    await click(domains.edit.save);
+    expect(mocks.updateProject).toHaveBeenCalledExactlyOnceWith("project-stack", expect.objectContaining({ publicEndpoints: [apex, www] }));
+    expect(mocks.update).not.toHaveBeenCalled();
+    expect(mocks.retry).toHaveBeenCalledOnce();
+  });
+});
+
+
+describe("application domain ownership", () => {
+  it.each([false, true])("keeps project routing policy outside the app with backing service=%s", async (backing) => {
+    context.projectData.framework = "nextjs";
+    context.projectData.deployTarget = "server";
+    context.projectData.publicEndpoints = [primary];
+    context.servicesData.services = backing ? [service, other] : [other];
+    if (!backing) context.domainsData.domains = context.domainsData.domains.map(row => row.serviceId === service.id ? { ...row, serviceId: undefined } : row);
+    await render(backing ? { serviceId: service.id } : null, true);
+    expect(host.textContent).toContain("app.example.com");
+    expect(host.textContent).not.toContain("other.example.com");
+    expect(host.querySelector('[aria-label="Project routing policy"]')).toBeNull();
+    expect(host.querySelector('[aria-label="Project route rules"]')).toBeNull();
+  });
+
+  it("keeps project Domains focused on hostnames with routing and access in their own tabs", async () => {
+    context.projectData.deployTarget = "server";
+    await render(null);
+    expect(host.querySelector('[aria-label="Project routing policy"]')).toBeNull();
+    expect(host.querySelector('[aria-label="Project route rules"]')).toBeNull();
+    expect(host.textContent).toContain("other.example.com");
+    expect(host.textContent).toContain("app.example.com");
+  });
 });

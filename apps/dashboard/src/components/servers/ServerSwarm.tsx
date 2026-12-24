@@ -8,7 +8,7 @@ import { Icon } from "@repo/ui/icons";
 import { reportCaughtError } from "@repo/core/diagnostics";
 import { Button } from "@/components/ui/button";
 import { useCloudResourceKey } from "@/context/CloudResourceContext";
-import { usePlatform } from "@/context/PlatformContext";
+import { useClusterAccess } from "@/hooks/use-cluster-access";
 import { systemApi } from "@/lib/api/system";
 
 type Inspection = Awaited<ReturnType<typeof systemApi.inspectSwarm>>;
@@ -21,8 +21,8 @@ export function ServerSwarm({
   connected?: boolean;
 }) {
   const scope = useCloudResourceKey();
-  const { selfHosted, deployMode } = usePlatform();
-  if (!selfHosted && deployMode !== "desktop") return null;
+  const { eligible } = useClusterAccess(serverId);
+  if (!eligible) return null;
   return <SwarmCard key={`${scope}:${serverId}`} serverId={serverId} connected={connected} />;
 }
 
@@ -117,7 +117,7 @@ function SwarmCard({ serverId, connected }: { serverId: string; connected: boole
         <>
           <p className="text-sm text-muted-foreground">
             {value.nodeCount ?? "Unknown"} nodes · {value.managerCount ?? "Unknown"} managers.
-            Deploy new projects through Openship. Existing stacks stay under their current
+            Deploy new projects through OpenShip. Existing stacks stay under their current
             management.
           </p>
           {!connected && (

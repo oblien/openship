@@ -1,9 +1,9 @@
+import { ProviderBillingPaths, type ProviderBillingReport } from "@repo/contracts";
 import { api } from "./client";
 import { endpoints } from "./endpoints";
 import type { PlanTierId, CreditPackDefinition, CustomServerResources } from "@repo/core";
 import type { ApiPlan } from "@/components/billing/PricingCards";
 import type { BillingSubscription, BillingResources, BillingCheckoutStatus, BillingCreditAlerts, BillingCustomQuote, BillingState as BillingStateContract, BillingOperations, BillingPlanChange, BillingPlanChangeQuote } from "@repo/contracts";
-import { trackCloudEvent } from "../cloud-analytics";
 import type { BillingPendingCheckouts, BillingCheckoutActionInput, BillingCheckoutActionResult } from "@repo/contracts";
 import type { ActionBudget, ActionCreditPurchase } from "@repo/contracts";
 export type { BillingResources, BillingCreditAlerts } from "@repo/contracts";
@@ -41,7 +41,7 @@ export interface BillingState {
   plan?: ApiPlan | null;
   subscription?: BillingSubscription | null;
   complimentary?: BillingStateContract["complimentary"];
-  capabilities?: { portal: boolean; cancellation: boolean; resumption?: boolean; subscriptionChange: boolean };
+  capabilities?: { namespaceDashboard?: boolean; portal: boolean; cancellation: boolean; resumption?: boolean; subscriptionChange: boolean };
   /** Included milli-credits: zero without a plan; null for unknown or custom allowances. */
   monthlyCreditLimit: number | null;
   /** Display-only: out of credits (Oblien is the real enforcer). */
@@ -178,7 +178,15 @@ interface Envelope<T> {
 /*  Client                                                            */
 /* ------------------------------------------------------------------ */
 
+type NamespaceLink = { workspaces: Array<{ id: string; name: string }> } | { url: string; workspaceId: string; organizationId: string };
+
 export const billingApi = {
+  listProviderBilling: (month: string) => api.get<{ data: ProviderBillingReport[] }>(
+    "billing" + ProviderBillingPaths.listProviderBilling + "?" + new URLSearchParams({ month, scopes: "all" })),
+  importProviderBilling: (credentialId: string, month: string) => api.post<{ data: ProviderBillingReport }>(
+    "billing" + ProviderBillingPaths.importProviderBilling, { credentialId, month }),
+  namespaceLink: async (input: { workspaceId?: string }): Promise<NamespaceLink> =>
+    (await api.post<Envelope<NamespaceLink>>(endpoints.billing.namespaceLink, input)).data,
   getActionsBudget: async (): Promise<ActionBudget> =>
     (await api.get<Envelope<ActionBudget>>(endpoints.billing.actions)).data,
   getActionsPurchase: async (purchaseId: string): Promise<ActionCreditPurchase> =>
@@ -257,7 +265,6 @@ export const billingApi = {
     interval: SubscriptionInterval,
     workspaceId?: string,
   ): Promise<{ checkoutUrl: string }> => {
-    trackCloudEvent({ event: "cloud_checkout_clicked", properties: { kind: "subscription", surface: "billing" } });
     const res = await api.post<Envelope<{ checkoutUrl: string }>>(
       endpoints.billing.subscription,
       { planTierId, interval, workspaceId, idempotencyKey: crypto.randomUUID() },
@@ -269,7 +276,6 @@ export const billingApi = {
    * Start an Oblien-hosted top-up. Oblien applies credits after payment.
    */
   createTopupCheckout: async (packId: string, workspaceId?: string): Promise<{ checkoutUrl: string }> => {
-    trackCloudEvent({ event: "cloud_checkout_clicked", properties: { kind: "topup", surface: "billing" } });
     const res = await api.post<Envelope<{ checkoutUrl: string }>>(
       endpoints.billing.topup,
       { packId, workspaceId, idempotencyKey: crypto.randomUUID() },

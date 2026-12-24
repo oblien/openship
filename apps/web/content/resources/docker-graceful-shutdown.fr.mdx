@@ -1,0 +1,42 @@
+---
+title: "Docker arrête-t-il votre tâche trop tôt ?"
+description: "Testez le délai avec un conteneur Node.js temporaire."
+date: "2026-12-16"
+category: "Docker"
+imageAlt: "Arrêt complet avec code 0 et interruption avec code 137"
+author: "OpenShip Team"
+---
+
+Le processus peut recevoir le signal puis perdre sa dernière écriture si Docker force l’arrêt à la fin du délai.
+
+## Faire le test
+
+Le nettoyage prend 1,2 seconde. Attendez `ready` avant de lancer l’arrêt.
+
+```sh
+(
+cid=$(docker run -d node:22-alpine node -e '
+  const tick = setInterval(() => {}, 1000)
+  process.once("SIGTERM", () => {
+    console.log("draining")
+    clearInterval(tick)
+    setTimeout(() => console.log("finished"), 1200)
+  })
+  console.log("ready")
+') || exit 1
+sleep 1
+docker logs "$cid" | grep ready || exit 1
+docker stop -t 5 "$cid"
+docker logs "$cid"
+docker inspect -f '{{.State.ExitCode}}' "$cid"
+docker rm "$cid"
+)
+```
+
+## Points à vérifier
+
+Avec cinq secondes, nous avons vu `finished` et le code 0. Avec `-t 1`, le message manque et le code passe à 137. Vérifiez les journaux car ce code a plusieurs causes possibles.
+
+[Guide OpenShip](/docs/guides/compose-multi-service)
+
+Référence · [Docker stop](https://docs.docker.com/reference/cli/docker/container/stop/) · [Compose stop_grace_period](https://docs.docker.com/reference/compose-file/services/#stop_grace_period)

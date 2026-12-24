@@ -41,7 +41,7 @@ export function generateDockerfile(config: BuildConfig): string {
   const workdir = root ? `/workspace/${root}` : "/workspace";
   const preflight = `test -d ${shellQuote(workdir)} || { echo 'Configured root directory does not exist in this revision.' >&2; exit 1; }; cd ${shellQuote(workdir)} && ${buildEnvironmentPreflight(config.envVars)}`;
   const recipe = recipes[getDockerBuildRecipe(config.stack, config.isStatic)](config)
-    .replace("COPY . /workspace", `COPY . /workspace\nRUN ${preflight}`);
+    .replace(/^COPY \. \/workspace$/m, () => `COPY . /workspace\nRUN ${preflight}`);
   if (!config.buildCache) return recipe;
   const cacheTargets = [...new Set([...recipe.matchAll(/--mount=type=cache,[^\s]*target=([^,\s]+)/g)].map(match => match[1]))];
   // Automatic platform args need declaring in each stage for mount ID expansion.

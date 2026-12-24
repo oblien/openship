@@ -23,7 +23,7 @@ import {
   resolveRedirectStatus,
 } from "@repo/core";
 import type { Database } from "../client";
-import { domain, orphanedResource, project, service, ingressConnection, ingressHostname } from "../schema";
+import { domain, hostedDnsRecord, orphanedResource, project, service, ingressConnection, ingressHostname } from "../schema";
 import { assertProjectConfigurationWritable, withProjectConfigurationWrite } from "./project-work-admission";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
@@ -218,16 +218,26 @@ export function createDomainRepo(db: Database) {
           )).limit(1);
         connection = binding?.connection;
         if (connection) {
+          if (row.operatorManagedOrigin)
+            throw new ConflictError("Disable automatic Cloudflare Tunnel connections on this server before managing your own origin.");
           if (row.hostname.startsWith("*."))
             throw new ConflictError("Use an exact hostname with the managed Cloudflare Tunnel, or disable the server's automatic domain connection first.");
           row.externalIngress = true;
         }
       }
       await tx.insert(domain).values(row);
-      if (connection) await tx.insert(ingressHostname).values({
-        id: generateId("igh"), connectionId: connection.id, domainId: row.id,
-        hostname: row.hostname, accessPolicyId: connection.defaultAccessPolicyId,
-      });
+      if (connection) {
+        const [hostname] = await tx.insert(ingressHostname).values({
+          id: generateId("igh"), connectionId: connection.id, domainId: row.id,
+          hostname: row.hostname, accessPolicyId: connection.defaultAccessPolicyId,
+        }).onConflictDoNothing({
+          target: [ingressHostname.connectionId, ingressHostname.hostname],
+        }).returning();
+        if (!hostname)
+          throw new ConflictError(
+            "This hostname still has a Cloudflare Tunnel binding. Retry the tunnel from Servers and wait for cleanup before adding the domain again.",
+          );
+      }
       // A force-deleted project's route orphan owns the hostname until its
       // physical vhost and managed registration are actually reclaimed. Check
       // AFTER the unique domain insert: if this insert waited for the old
@@ -283,6 +293,33 @@ export function createDomainRepo(db: Database) {
   }
 
   const repository = {
+    async saveHostedDnsRecord(record: typeof hostedDnsRecord.$inferInsert) {
+      await db.insert(hostedDnsRecord).values(record).onConflictDoUpdate({
+        target: [hostedDnsRecord.organizationId, hostedDnsRecord.projectId, hostedDnsRecord.hostname, hostedDnsRecord.credentialId, hostedDnsRecord.zoneId],
+        set: { target: record.target, recordId: record.recordId, zoneName: record.zoneName, provider: record.provider },
+      });
+    },
+
+    async listHostedDnsRecords(organizationId: string, projectId: string) {
+      return db.select().from(hostedDnsRecord).where(and(
+        eq(hostedDnsRecord.organizationId, organizationId), eq(hostedDnsRecord.projectId, projectId),
+      ));
+    },
+
+    async forgetHostedDnsRecord(org: string, projectId: string, target: string, hostname: string) {
+      await db.delete(hostedDnsRecord).where(and(
+        eq(hostedDnsRecord.organizationId, org), eq(hostedDnsRecord.projectId, projectId),
+        eq(hostedDnsRecord.target, target), eq(hostedDnsRecord.hostname, hostname),
+      ));
+    },
+
+    async usesHostedDnsCredential(organizationId: string, credentialId: string) {
+      const [use] = await db.select({ id: hostedDnsRecord.projectId }).from(hostedDnsRecord).where(and(
+        eq(hostedDnsRecord.organizationId, organizationId), eq(hostedDnsRecord.credentialId, credentialId),
+      )).limit(1);
+      return !!use;
+    },
+
     async findById(id: string) {
       return db.query.domain.findFirst({
         where: eq(domain.id, id),
@@ -307,6 +344,13 @@ export function createDomainRepo(db: Database) {
     async listAllHostnames(): Promise<string[]> {
       const rows = await db.query.domain.findMany({ columns: { hostname: true } });
       return rows.map((r) => r.hostname);
+    },
+
+    async hasOperatorManagedOrigin(projectId: string): Promise<boolean> {
+      return !!(await db.query.domain.findFirst({
+        columns: { id: true },
+        where: and(eq(domain.projectId, projectId), eq(domain.operatorManagedOrigin, true)),
+      }));
     },
 
     /**

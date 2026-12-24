@@ -1,10 +1,12 @@
 "use client";
 
+import { isStaticService, resolveSubAppRecipe, supportsRuntimeInstallCommand } from "@repo/core";
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { Icon as UiIcon, type IconName } from "@repo/ui/icons";
 
 import { CommandEnvironmentNotice } from "@/components/import-project/CommandEnvironmentNotice";
 import { BuildCacheMigration } from "@/components/project-settings/DeploymentAutomation";
+import { RuntimeSourceUpdate } from "@/components/updates/RuntimeSourceUpdate";
 import React, { useEffect, useState } from "react";
 import { useOptionalProjectSettings } from "@/context/ProjectSettingsContext";
 import { Checkbox } from "@/components/ui/Checkbox";
@@ -104,6 +106,7 @@ export function ServiceSettingsForm({ service, siblingServiceNames = [], onSubmi
   const [packageManager, setPackageManager] = useState("");
   const [buildImage, setBuildImage] = useState("");
   const [installCommand, setInstallCommand] = useState("");
+  const [runtimeInstallCommand, setRuntimeInstallCommand] = useState("");
   const [buildCommand, setBuildCommand] = useState("");
   const [startCommand, setStartCommand] = useState("");
   const [outputDirectory, setOutputDirectory] = useState("");
@@ -139,6 +142,7 @@ export function ServiceSettingsForm({ service, siblingServiceNames = [], onSubmi
     setPackageManager(service.packageManager ?? "");
     setBuildImage(service.buildImage ?? "");
     setInstallCommand(service.installCommand ?? "");
+    setRuntimeInstallCommand(service.runtimeInstallCommand ?? "");
     setBuildCommand(service.buildCommand ?? "");
     setStartCommand(service.startCommand ?? "");
     setOutputDirectory(service.outputDirectory ?? "");
@@ -150,6 +154,18 @@ export function ServiceSettingsForm({ service, siblingServiceNames = [], onSubmi
   // as the old textarea) so text typed without pressing Enter is still saved.
   const portList = [...portsTags, ...splitList(portsDraft)];
   const volumeList = [...volumesTags, ...splitList(volumesDraft)];
+
+  const project = projectContext?.projectData;
+  const recipe = resolveSubAppRecipe({
+    kind: service.kind,
+    framework: framework.trim() || service.framework,
+    startCommand: startCommand.trim() || service.startCommand,
+  }, { framework: project?.framework, startCommand: project?.options?.startCommand });
+  const canInstallRuntimeTools = isMonorepo && supportsRuntimeInstallCommand({
+    framework: recipe.framework,
+    runtimeMode: project?.runtimeMode,
+    workloadType: isStaticService(recipe) ? "static" : "web",
+  });
 
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -237,6 +253,7 @@ export function ServiceSettingsForm({ service, siblingServiceNames = [], onSubmi
           packageManager: packageManager.trim() || undefined,
           buildImage: buildImage.trim() || undefined,
           installCommand: installCommand.trim() || undefined,
+          ...(canInstallRuntimeTools && { runtimeInstallCommand: runtimeInstallCommand.trim() }),
           buildCommand: buildCommand.trim() || undefined,
           startCommand: startCommand.trim() || undefined,
           outputDirectory: outputDirectory.trim() || undefined,
@@ -320,6 +337,10 @@ export function ServiceSettingsForm({ service, siblingServiceNames = [], onSubmi
         title={f.sections.source}
         description={isMonorepo ? f.sections.sourceMonorepoHint : f.sections.sourceHint}
       >
+        {enableAutomationActions && projectContext?.projectData?.gitOwner && <div className="mb-4 space-y-2">
+          <p className="text-sm text-muted-foreground">{t.projectSettings.sourceImageUpdate.hint}</p>
+          <RuntimeSourceUpdate projectId={projectContext.id} serviceId={service.id} />
+        </div>}
         {isMonorepo ? (
           <>
             <Field label={f.rootDirectory}>
@@ -364,6 +385,16 @@ export function ServiceSettingsForm({ service, siblingServiceNames = [], onSubmi
                 className={`${INPUT} font-mono`}
               />
             </Field>
+            {canInstallRuntimeTools && (
+              <Field label={t.importProject.buildSettings.runtimeInstallCommandLabel}>
+                <input
+                  value={runtimeInstallCommand}
+                  onChange={(event) => setRuntimeInstallCommand(event.target.value)}
+                  maxLength={1000}
+                  className={`${INPUT} font-mono`}
+                />
+              </Field>
+            )}
             <Field label={f.buildCommand}>
               <input
                 value={buildCommand}

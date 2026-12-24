@@ -1,0 +1,42 @@
+---
+title: "Docker がワーカーを早く止めすぎていないか調べる"
+description: "一時的な Node.js コンテナで停止猶予を比較します。"
+date: "2026-12-16"
+category: "Docker"
+imageAlt: "正常終了のコード0と中断時の137"
+author: "OpenShip Team"
+---
+
+停止シグナルを受けても、猶予が切れると強制終了されて最後の書き込みが失われます。
+
+## 試してみる
+
+終了処理は1.2秒です。`ready` が出てから停止します。
+
+```sh
+(
+cid=$(docker run -d node:22-alpine node -e '
+  const tick = setInterval(() => {}, 1000)
+  process.once("SIGTERM", () => {
+    console.log("draining")
+    clearInterval(tick)
+    setTimeout(() => console.log("finished"), 1200)
+  })
+  console.log("ready")
+') || exit 1
+sleep 1
+docker logs "$cid" | grep ready || exit 1
+docker stop -t 5 "$cid"
+docker logs "$cid"
+docker inspect -f '{{.State.ExitCode}}' "$cid"
+docker rm "$cid"
+)
+```
+
+## 確認のポイント
+
+5秒では `finished` と終了コード0を確認できました。`-t 1` にすると完了表示がなく、137 でした。このコードには別の原因もあるのでログと照合します。
+
+[OpenShip ガイド](/docs/guides/compose-multi-service)
+
+参考 · [Docker stop](https://docs.docker.com/reference/cli/docker/container/stop/) · [Compose stop_grace_period](https://docs.docker.com/reference/compose-file/services/#stop_grace_period)

@@ -1,19 +1,20 @@
 "use client";
+import { useI18n, interpolate } from "@/components/i18n-provider";
 import { useState } from "react";
 import { CHAT_COMMANDS, chatCommandUsage, type ChatCommand } from "@repo/contracts";
 import { Icon } from "@repo/ui/icons";
 import { Button } from "@/components/ui/button";
 import { Tabs } from "@/components/ui/Tabs";
-import { chatAppGuide } from "./chat-app-guides";
-
-const groups = [
-  { key: "assistant", label: "Assistant" },
-  { key: "projects", label: "Projects & logs" },
-  { key: "deployments", label: "Deployments" },
-  { key: "account", label: "Account & help" },
-] satisfies { key: ChatCommand["group"]; label: string }[];
+import { chatAppGuide, COMMAND_DESCRIPTION_KEYS } from "./chat-app-guides";
 
 export function ChatCommandReference() {
+  const { t } = useI18n();
+  const groups = [
+    { key: "assistant", label: t.chatApps.assistant },
+    { key: "projects", label: t.chatApps.projectsLogs },
+    { key: "deployments", label: t.chatApps.deployments },
+    { key: "account", label: t.chatApps.accountHelp },
+  ] satisfies { key: ChatCommand["group"]; label: string }[];
   const [group, setGroup] = useState<ChatCommand["group"]>("projects");
   const [copied, setCopied] = useState<string | null>(null);
   const [copyError, setCopyError] = useState(false);
@@ -31,7 +32,7 @@ export function ChatCommandReference() {
     <section className="space-y-4" aria-labelledby="chat-command-reference">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h3 id="chat-command-reference" className="text-sm font-medium text-foreground">
-          Command reference
+          {t.chatApps.commandReference}
         </h3>
         <a
           href={`${chatAppGuide()}#commands`}
@@ -39,7 +40,8 @@ export function ChatCommandReference() {
           rel="noreferrer"
           className="inline-flex items-center gap-1.5 rounded-md text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
         >
-          Full guide <Icon name="arrow-up-right" className="size-3.5" />
+          {t.chatApps.fullGuide}
+          <Icon name="arrow-up-right" className="size-3.5" />
         </a>
       </div>
       <Tabs
@@ -48,7 +50,7 @@ export function ChatCommandReference() {
         onChange={setGroup}
         size="sm"
         idPrefix="chat-commands"
-        ariaLabel="Command categories"
+        ariaLabel={t.chatApps.commandCategories}
       />
       {groups.map(({ key }) => (
         <div
@@ -72,13 +74,13 @@ export function ChatCommandReference() {
                     </code>
                   </dt>
                   <dd className="col-start-1 text-xs leading-relaxed text-muted-foreground lg:col-start-2 lg:row-start-1">
-                    {command.description}
+                    {t.chatApps[COMMAND_DESCRIPTION_KEYS[command.verb]]}
                   </dd>
                   <dd className="col-start-2 row-start-1 row-end-3 lg:col-start-3 lg:row-end-2">
                     <Button
                       variant="ghost"
                       size="icon"
-                      aria-label={`Copy ${usage}`}
+                      aria-label={interpolate(t.chatApps.copyNamed, { name: usage })}
                       onClick={() => void copy(usage)}
                     >
                       <Icon name={copied === usage ? "check" : "copy"} className="size-3.5" />
@@ -92,26 +94,26 @@ export function ChatCommandReference() {
       ))}
       {copyError && (
         <p role="alert" className="text-xs text-muted-foreground">
-          Copy is unavailable in this browser. Select the command text to copy it.
+          {t.chatApps.copyIsUnavailableInThisBrowserSelectTheCommandTextToCopyIt}
         </p>
       )}
       <p role="status" className="sr-only">
-        {copied ? `Copied ${copied}` : ""}
+        {copied ? interpolate(t.chatApps.copiedNamed, { name: copied }) : ""}
       </p>
       <p className="text-xs leading-relaxed text-muted-foreground">
-        Replace{" "}
+        {t.chatApps.replaceBeforeCode}{" "}
         <code dir="ltr" className="text-foreground">
           &lt;project-id&gt;
         </code>{" "}
-        with an ID from{" "}
+        {t.chatApps.withAnIdFrom}{" "}
         <code dir="ltr" className="text-foreground">
           /openship projects
         </code>
-        . Use the exact verification or confirmation command you receive.
+        {t.chatApps.useExactVerificationCommand}
       </p>
       <details className="group rounded-2xl bg-card px-5 py-4">
         <summary className="flex cursor-pointer list-none items-center justify-between gap-3 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 [&::-webkit-details-marker]:hidden">
-          Example: redeploy a project
+          {t.chatApps.exampleRedeployAProject}
           <Icon
             name="chevron-down"
             className="size-4 text-muted-foreground transition-transform group-open:rotate-180"
@@ -119,31 +121,33 @@ export function ChatCommandReference() {
         </summary>
         <ol className="mt-4 space-y-3 text-xs leading-relaxed text-muted-foreground">
           <li>
-            1. Send{" "}
+            {t.chatApps.stepOneSend}{" "}
             <code dir="ltr" className="text-foreground">
               /openship projects
             </code>{" "}
-            and copy your project’s ID.
+            {t.chatApps.copyYourProjectId}
           </li>
           <li>
-            2. Send{" "}
+            {t.chatApps.stepTwoSend}{" "}
             <code dir="ltr" className="text-foreground">
               /openship redeploy &lt;project-id&gt;
             </code>{" "}
-            with that ID. Review the action in the reply.
+            {t.chatApps.reviewActionInReply}
           </li>
           <li>
-            3. Send the returned{" "}
+            {t.chatApps.stepThreeSendReturned}{" "}
             <code dir="ltr" className="text-foreground">
               /openship confirm &lt;code&gt;
             </code>{" "}
-            command within five minutes. The deployment then follows the normal pipeline.
+            {t.chatApps.confirmWithinFiveMinutes}
           </li>
         </ol>
       </details>
       <p className="text-xs leading-relaxed text-muted-foreground">
-        Each person uses their own approved access. Redeploys and restarts need confirmation. No AI
-        is required.
+        {
+          t.chatApps
+            .eachPersonUsesTheirOwnApprovedAccessRedeploysAndRestartsNeedConfirmationNoAIIsRe
+        }
       </p>
     </section>
   );

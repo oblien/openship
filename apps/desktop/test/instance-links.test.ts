@@ -75,6 +75,19 @@ describe("OS link entry points", () => {
     expect(event.preventDefault).toHaveBeenCalledOnce();
     expect(f.receive).toHaveBeenLastCalledWith(link);
   });
+  it("focuses the existing checkout window without accepting redirects or opening a connection", () => {
+    const { app, receive, activate } = fixture();
+    receive.mockClear();
+    const event = { preventDefault: vi.fn() };
+    app.emit("open-url", event, "openship://checkout-return");
+    expect(activate).toHaveBeenCalledOnce();
+    expect(receive).not.toHaveBeenCalled();
+    app.emit("second-instance", {}, ["openship", "openship://checkout-return/"]);
+    expect(activate).toHaveBeenCalledTimes(2);
+    expect(receive).not.toHaveBeenCalled();
+    app.emit("open-url", event, "openship://checkout-return?target=https://example.test");
+    expect(activate).toHaveBeenCalledTimes(2);
+  });
   it("exits the second process before starting another controller", () => {
     const f = fixture(false);
     expect(f.owner).toBe(false);

@@ -109,6 +109,18 @@ describe("runtime role configuration admission", () => {
       (await repos.deployment.listInFlightByProject(f.project.id)).map((row) => row.id),
     ).toEqual([dep.id]);
   });
+  it("rejects a saved host source before writing roles or queueing a deployment", async () => {
+    const f = await fixture();
+    await repos.deployment.updateStatus(f.active.id, "ready", {
+      meta: { ...(f.active.meta as Record<string, unknown>), localPath: "/srv/app" },
+    });
+    await expect(configureRuntimeRoles(f.ctx, f.project.id, f.input)).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    });
+    expect((await repos.project.findById(f.project.id))?.roles).toEqual(f.project.roles);
+    expect(await repos.deployment.listInFlightByProject(f.project.id)).toEqual([]);
+    expect(h.start).not.toHaveBeenCalled();
+  });
   it("keeps a reviewed role edit valid when background cleanup refreshes capacity", async () => {
     const f = await fixture();
     const { refreshRollbackCapacity } =

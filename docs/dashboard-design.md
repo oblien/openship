@@ -3,7 +3,27 @@
 Use this guide for dashboard UI work. The dashboard uses layered surfaces, compact controls,
 and a consistent type hierarchy across light, dim, and dark themes.
 
+Use a skeleton shaped like the destination for every dashboard flow that is waiting on data or navigation.
+Keep known content and controls in place during refresh. Reserve loading labels for assistive
+technology, use the shared motion-safe skeleton blocks, and show errors and empty states after the read settles.
+Keep action labels stable during submission and show actual background job progress once available.
+
 ## Surfaces and controls
+
+Personal avatar URLs live in Settings → General → Profile, with a compact 36px preview
+and Change action at rest. Project icon URLs open from **Project Info → ⋮ → Change icon**
+in a compact dialog. Both use one shared URL editor with guidance, reset, Save and Cancel.
+Save and Cancel return to the entry point; cancellation discards the draft and restores
+keyboard focus. Each project has one `iconUrl`; project, app, connection
+and deployment lists use the same renderer. Clearing the URL restores the catalog
+logo or framework/service icon. Image URLs are displayed directly by the browser
+with no referrer; the control plane does not fetch them or discover favicons.
+
+The dashboard home uses the same Activity card for Cloud, self-hosted, and desktop,
+including accounts with no projects. Keep the project and deployment counts and the
+shared system-status row in the right column; attention cards retain their existing
+priority. Plan selection belongs in the project/deployment flow and Plans & billing,
+not a separate home-page offer or billing fetch.
 
 Assistant settings belong in **Settings → Assistant**; event-driven flows and run
 history open from **Automations** in the AI Agents right column.
@@ -69,9 +89,32 @@ Tool activity stays compact, with accurate pending/error states and private deta
 Use semantic classes from [theme.css](../apps/dashboard/src/styles/theme.css). The nested-card
 rules in [globals.css](../apps/dashboard/src/app/globals.css) supply the theme-specific layering.
 Keep palette definitions there instead of introducing page-specific colors.
-Empty-state illustrations follow Projects and Backups: neutral layered cards,
-thin theme-token borders, muted placeholders and dashed connectors. Keep any
-color accent small; avoid large status-colored surfaces or decorative glows.
+Feature and empty-state artwork follows the approved [product illustration
+style](illustrations.md): flat rounded shapes, neutral foreground layers,
+clear negative space and small warm accents. Reuse `FeatureIllustration` from
+`@repo/ui/illustrations` for approved compact artwork. The linked guide owns
+its geometry, theme variables, sizing and HTML review catalog; the surrounding
+page continues to use this guide's surfaces and typography. In the dashboard,
+`theme.css` binds the artwork's foreground and accent to the active appearance
+tokens, including personal themes and appearance previews. Billing, onboarding and empty-state artwork use
+`illustration-color`: light-mode shapes use softened neutral title ink, with the
+appearance accent only in small details. Never tint the main silhouette with the
+accent color. The home welcome uses
+`illustration-soft` to keep its light-mode gray layers. Other artwork retains its
+original palette; dim and dark keep their existing treatment. Adjust these shared
+palettes rather than adding opacity to whole illustrations or page-specific colors.
+Use 56–64 px artwork
+beside plan names and 80 px for onboarding and empty states, without an extra icon
+tile. Use the shared calendar for Jobs, snapshots for Backups, server racks for Servers and Clusters,
+the connected shield for Private networks, and `deploy-anywhere` for the disconnected
+Openship Cloud card. Projects, deployments, Actions, monitoring,
+and repository/folder import use the same compact artwork and palette. Keep metrics,
+progress rings, navigation, controls and provider logos as utility icons or their original
+artwork. Monitoring uses the chart for an empty incident
+feed, the calendar for empty history, and a utility search icon for filtered results.
+Empty lists do not imply a health verdict; avoid success badges or checkmarks. Keep status colors
+in semantic status components and avoid large colored illustration surfaces,
+perspective, material shading or decorative glows.
 
 | Element           | Treatment                                                                                         |
 | ----------------- | ------------------------------------------------------------------------------------------------- |
@@ -81,6 +124,17 @@ color accent small; avoid large status-colored surfaces or decorative glows.
 | Text input        | Shared `Input` with `variant="filled"`; recessed `bg-background`                                  |
 | Form dropdown     | Shared `CustomSelect` with `variant="filled"` and `triggerClassName="bg-muted/60 hover:bg-muted"` |
 | Supporting text   | `text-muted-foreground`                                                                           |
+| Disclosure        | `DisclosureSummary` inside native `<details>`, shared chevron and visible keyboard focus             |
+
+Use [HintPopover](../apps/dashboard/src/components/ui/HintPopover.tsx) for short explanations
+on labels and service counts. Hover or focus the label to preview, then press to keep it open.
+Keep the hint button separate from the card link and use plain text for read-only details.
+Wrap related hints in `HintGroup` to show one at a time.
+
+Use `DisclosureSummary` for new expandable guidance and technical details. Its chevron
+comes from the icon catalog, follows only its own parent’s open state, and respects
+reduced motion. Native `<details>` keeps keyboard interaction and initial/controlled
+open state. Avoid browser marker triangles and extra button wrappers inside the summary.
 
 Nested `bg-card` surfaces adapt through the shared CSS: light uses a subtle gray fill, while
 dim and dark lift the inner surface. Form dropdowns use a lighter surface than text inputs;
@@ -93,12 +147,23 @@ managed image defaults from the stack's runtime policy; show incompatible custom
 Blank resets an image override. Unsupported destinations explain which source or server owns the
 runtime, and saved overrides remain visible so users can clear them. Static Docker builds show
 only the build image. Do not repeat these fields under Advanced. The saved project Configuration
-card shows the selected runtime version.
+form reuses these same fields inline, with a separate save action.
+Apps & Services lists the primary app from the start. Adding infrastructure keeps
+its identity, route and detail tabs. App Settings owns build and runtime configuration;
+project Settings always owns shared environment, resource limits and build-cache policy.
+Workload Environment edits inline through the shared environment panel. For a single app,
+Project Settings links to its Environment tab, like the app Settings shortcut. Projects with
+companion services open the shared-variable editor; service overrides retain their source review. Saving never
+deploys implicitly. App and service Domains show their own routes; routing policy and
+route rules stay in project Domains. Keep these owners stable as services are added.
 Build-location choices and summaries describe execution, independently of source cloning.
 Keep local building in the destination's advanced controls only when the runtime supports it.
 Remote Docker, static sandbox, service, managed Cloud and cluster builds name their build
 destination; a stale local-build preference must not advertise work on Desktop. Preserve the
 separate clone-location choice and existing source behavior when hiding unavailable builds.
+After routing is published, show **Live · Verifying** with Open site and Open project
+available while final startup checks continue. Without a published destination, show
+**Verifying**. Reserve Ready for the settled outcome; keep Stop available during verification.
 Image updates belong in the existing project and service Redeploy dropdown. Reuse the same
 **Refresh images & redeploy** and **Check image updates** actions for every stack, including
 prebuilt image services. Refresh preserves configured versions and digest pins. Image drift uses
@@ -106,8 +171,24 @@ the existing compact recommendation notice and direct redeploy action; unknown b
 reported current. Record image identities in deployment metadata without executing interpreter
 probes. Cache clearing only clears cache; it never schedules a future runtime update. Restart and
 environment refresh do not imply an image update or automatic security coverage.
-Security advisories reuse those deployment actions and the existing root UpdateCenter
-banner. **Review affected apps** opens a shared dialog; do not repeat notices in
+Repository-owned image changes use the shared **Propose image update** editor in saved
+project/service settings and security review. For repository-backed Compose projects, open it
+from the Project Info options menu; do not place a standalone button between settings cards.
+Start from the saved project source and reuse the repository file browser when choosing
+another file. Keep the next action in the dialog footer and focus the diff when it opens.
+Show the branch,
+exact source commit and a diff before **Create draft PR**; edits invalidate that review. The editor
+changes one literal Dockerfile `FROM` or Compose `image` reference, preserving the source formatting.
+Variables, inherited images and custom Dockerfile syntax link to the source for manual editing.
+Creating a PR never changes the running deployment or clears an advisory. Reset private source and
+pending reviews when the account, workspace or project changes.
+Check source publication access when the editor opens. Show workspace grant failures separately
+from GitHub connection failures. Link the latter to the existing Git settings in a new tab to
+preserve the draft, with **Check access again** on return. Keep publication disabled while access
+is missing. If GitHub refuses the PR after creating the branch, link to the existing branch instead
+of submitting the same publication again.
+Runtime security advisories appear in **Monitoring → Open**. The red Monitoring navigation
+count includes actionable issues and each affected app or server once, including in the collapsed sidebar. **Review affected apps** opens a shared dialog; do not repeat notices in
 project Deployments or service panels. Group evidence and actions by affected app
 inside the dialog. The compact banner names only the apps and services affected by its
 advisory, with observed runtime versions. Confirmed findings display the signed
@@ -115,7 +196,12 @@ severity; a High finding must not be labeled Critical. Low-priority manual revie
 with only possible applicability use an informational **Review required** notice,
 with applicability explicitly unverified. Preserve the signed severity in the
 underlying finding; do not treat the runtime version as proof of application behavior
-or let a review outrank a confirmed vulnerability. High and Critical advisories
+or let a review outrank a confirmed vulnerability. Generated single-app Node and Bun
+runtime fixes show **Apply security patch**, the current and target versions and
+the proposed images. Explain that the saved choice also applies to future deploys;
+for Bun, explain that it overrides repository toolchain version pins. Submit the
+review identity with the action so changed settings require another review. Keep
+ordinary image refresh labeled separately. High and Critical advisories
 retain their warning priority even if they need manual review. Monitoring → Security retains
 active findings independently of banner dismissal and reuses the same review component
 and cached overview.
@@ -123,12 +209,14 @@ The banner settings menu can hide runtime security banners, including critical o
 for the current browser/account/workspace. Settings → Notifications restores them.
 Keep this visibility choice separate from security checks, notification delivery and
 per-project automatic-refresh consent. Operator maintenance notices stay independent.
+Monitoring shows verified workload-security notices in all deployment modes. Desktop and
+self-hosted instances show installation updates and operator announcements in the dashboard header.
 When the signed advisory has no patched release in the observed runtime's major,
 show the required version-change guidance and open the existing saved deployment
 configuration. Do not offer another image refresh as a fix or silently upgrade a major.
 Keep detailed guidance and automatic-update settings in disclosures; show unknown/stale
 coverage and inspection time without claiming a complete vulnerability scan.
-Reading the root banner aggregates current observations without container exec;
+Reading the Monitoring notice aggregates current observations without container exec;
 new/changed rules are inspected by the bounded background job.
 Automatic security refresh is an explicit, off-by-default project switch with
 its limited scope explained beside it. Keep per-channel security alert controls
@@ -371,12 +459,49 @@ use their installed tools and physical CPU.
 
 ## Layout and density
 
+The Library's **Import existing project** flow has a direct route at
+`/library/migrate`. Use `?from=railway`, `?from=vercel`, or `?from=server` to
+select a source; unknown hints open the source chooser. Public migration actions
+use the same route and preserve it through sign-in. The shared Library layout
+keeps the existing wizard mounted when browsing its other tabs. Opening a link
+only selects the source; connection, destination, review and import confirmation
+remain in the existing flow.
+
+Settings uses one navigation card without a separate account/Settings identity card.
+Settings → Git and New Project → Repositories share the Git provider switch. The compact connection card uses a single row of flexible tabs with marks beside their labels. On narrow cards, keep the labels and hide the marks. Show Connected with the shared `ServiceStatusIndicator` ring and muted text. Group Gitea and workspace-owned GitHub Apps under Self-hosted and offer a folder import for other Git servers. Repository-specific pickers use the actual provider name. Use the unboxed `terminal-prompt` glyph for CLI sign-in. The repository
+picker opens settings for its selected provider. Connections groups registry, DNS and migration
+providers. Legacy Credentials and DNS URLs still open Connections, and GitLab bookmarks open Git.
+In Git settings, place the provider switch above the account list and Add connection in the
+list header when multiple saved credentials are supported. Keep the verification result beside
+the account name and show errors inline. Keep the title and description of clone credentials
+and self-hosted GitHub Apps visible when their editors are collapsed or expanded.
+Only offer methods available on this instance.
+Show provider logos, a short description and Add in compact rows, with the shared
+credential editor expanding inline. Omit repeated "none added" messages and outlined
+cards around each provider. Saved accounts retain their status and management actions.
+Connections uses the standard `SettingsSection` key icon tile to match other Settings headers;
+provider rows keep their original logos and controls.
+The account’s More menu holds verification, editing and disconnection. Confirm disconnection
+in a named dialog and show any provider dependency error there. Use the same service icon
+for a permission, its provider sidebar entry and its linked resources. These icons share
+the orange tile used in Build Preferences. Keep Account permissions collapsed on the
+provider overview and expand it when the account is opened for management in Settings. Keep the recorded
+access beside each permission on wide screens and beneath its label on narrow screens.
+
+Backups with no destinations uses one illustrated setup prompt and Add Destination
+action. Omit the zero-value summary and a confirmed-empty history panel. Continue
+loading history through the existing reader: retained runs and read errors stay
+visible even after the last destination is removed. Configured destinations keep
+their storage summary, history, verification and restore actions.
+
 Project navigation groups metrics, runtime/request logs and available Health views
 under **Monitoring & Logs**. Runtime-health attention on project cards opens the existing
 Health view and clears from the same incident state when a workload recovers;
 a successful deployment remains a successful deployment. Reuse the shared project section tabs above the content
 on desktop and mobile. Keep existing section URLs so saved links and log shortcuts
 open the same view, and show Health only where the project already supports it.
+Read the selected project tab and nested service from the current URL. Project
+refreshes must preserve the current view. Desktop and mobile use the same links.
 
 GitHub deployment reporting uses the same compact settings card in Project → Source
 and the shared deploy wizard. Lead with one enabled toggle and a short description;
@@ -414,11 +539,107 @@ cancellations and unfinished attempts from success rate; count queued attempts a
 Each project retains its own history.
 Old `/deployments` links redirect to Monitoring while preserving filters.
 
-When redeploy detects changed Compose source, show a review modal with the added,
-changed, and removed service names. Configure opens the existing deployment
-wizard with the fresh source and saved settings/destination; cancel performs no
-synchronization. Show the change summary in the wizard and validate its source
-revision before deploying. Retire removed services through normal deployment
+On the draft project page, show status next to the project name. Keep the saved source,
+destination, Edit settings and Review & deploy together. Open the saved wizard directly
+for both actions. Show actual deployment attempts and the shared AWS service summary
+when available. Avoid empty history and links to live settings before the first deploy.
+
+Deployment setup opens in Step by step view. Keep the destination picker, configuration,
+routing, environment, and final review in one draft. Show service-owned fields with
+their service. The right column starts with a full-width view switcher. Center each
+option in its half of the card. Place the step list in a separate card below.
+Put navigation buttons directly beneath the step list, followed by supporting
+details such as the repository and branch on Configuration. Destination shows Next.
+Size each row for a label and one summary line. Vertically center the visible
+text beside its step icon. Connect adjacent icons with a thin vertical line that
+stops 4 px short of each circle.
+Completed steps show a checkmark, with a stronger line up to the current step.
+On narrow screens the column sits below the editor.
+Full form exposes the same controls and submit action.
+Editing saved settings or reviewing a changed Compose file opens on Configuration.
+During the initial scan, keep the same view switcher usable and carry the selection
+into the loaded draft. Match the opening step and its navigation in Step by step.
+In Full form, show the stacked fields, source card, action and summary placeholders.
+Keep the source loading status accessible without adding a banner above the columns.
+
+Compose Configuration uses a summary card followed by one card per service for
+both server and managed deployments. Keep the image, ports and visibility with
+the service name. Lead with what a choice does and show the AWS product in
+secondary text. Group related explanations with `HintGroup` and `HintPopover`.
+Show recommendations only inside the run mode and service type menus, using the
+draft defaults. Hide recommendations for locked placements. Keep data migration
+warnings visible when connection details are collapsed.
+
+Start Compose Routing with a heading and a short explanation of public and private
+access above the service cards. Compose Routing and multi-domain editors use the
+compact version of the shared DNS provider picker. Keep full provider cards for a
+single standalone route. AWS Compose drafts keep the account and region they were
+saved with. Keep public HTTPS switches, ports, paths and health checks editable for
+existing always-running services. Group jobs, schedules and data services in one
+internal list. For a deployed stack, open the inline editor in Domains & Routes
+from both the sidebar and the service inspector. Reuse the wizard's port, path
+and health check fields. Let people move a route with the Destination selector.
+Distinguish saved routes from live traffic, show progress on the card and ask for
+confirmation before creating the first public address or withdrawing the last.
+Use the same hosted domain picker for the wizard and live projects. Keep
+certificate selection inside manual DNS setup. Keep the current production
+address while verification runs. A shared custom domain can become primary.
+Use the same domain cards and route menu for server and hosted projects.
+Show the mapped service, status and HTTPS state. Keep background verification
+progress and retry on the affected card. Open its timestamped events in the shared
+log viewer. Keep provider diagnostics and database parameters out of card labels.
+For CloudFront, Remove route blocks direct visits to the included address once
+a shared custom primary is ready. Allow queuing removal during managed verification.
+Keep the DNS target in the custom domain’s records and offer Restore default address
+above the list. Service ports and paths stay in the route editor.
+
+One project load balancer serves all public apps behind CloudFront. Explain that
+shared cost on first publication. Follow routing progress across tabs until the
+project reports its live address or an error. Undeployed drafts open the wizard's
+Routing step.
+
+Open managed services from the resource list using the shared workload header.
+Offer on-demand inspection through Topology. Show logs and environment controls
+for tasks, and a routing tab for always-running services. Keep Rollback history
+collapsed in Settings until requested.
+
+Environment shows the shared editor first, then one card per service with its icon,
+variable count and missing values. Only the editor reveals values. Use `EnvironmentEditorModal`
+for shared, service and migration variables. Keep the same width for empty and
+populated editors, up to 760 px within the viewport gutters. In project settings,
+put shared and per-service scopes in the modal header. Keep save actions visible
+at the bottom and protect unsaved edits when switching scopes or closing.
+
+Compose source review groups edits by service. Show changed settings individually.
+For environment variables and build arguments, show the key and change status once
+with a lock. Keep values hidden. Show the volume notice only for removed services.
+
+For server Compose deployments, place the Deploy Checklist in the main column
+below the Review summary or at the end of Full form. Use two columns for the
+checks when space allows and list public domains below them.
+
+Beside the deployment logs, keep AWS Compose details to the destination, region,
+builder, timings and one View resources row. Show the service count and up to
+three distinct product logos. Open the same resource list used in Review in a
+scrollable dialog with service sizing, storage, routes and published links.
+
+In AWS Compose Review, keep List and Topology in the resources header. The preview
+uses the same delivery graph and canvas as the project, with planned resources,
+read-only relationships and no saved layout. Keep the monthly estimate in its own
+card. Offer the EC2 comparison beside the total before the itemized charges for new
+stacks. Distinguish the managed stack from a single example server and show what
+each estimate includes. Place the account approval directly below Deploy or
+Save changes in the sidebar in both views. Keep build and registry details
+in the Build machine hint.
+
+When redeploy detects changed Compose source, use the shared wide review modal
+with a scrollable field diff grouped by added, changed, and removed services. Keep
+the actions visible below the diff. Apply & deploy retries the original operation
+against the exact reviewed source revision; a newer revision requires fresh review.
+Mask secret values on the server and preserve saved overrides through the existing
+Compose reconciliation. Configure remains an alternative that opens the existing
+wizard with fresh source and saved settings/destination; cancel performs no
+synchronization. Older APIs without a review token retain Configure. Retire removed services through normal deployment
 cleanup while preserving their persistent data and deployment history.
 Deploy asks for DNS setup only for newly selected custom hostnames or a changed
 destination. Existing hostnames on the same deployed destination continue directly;
@@ -433,6 +654,8 @@ Instance relocation has one entry in **Settings → Instance → Instance locati
 the control plane, connecting a Desktop, and backup/archive recovery distinct. Reuse the
 shared server selector and option cards for API-only versus API + dashboard. Show progress
 and recovery in the same card; do not add another direct-transfer or Team migration wizard.
+During server preparation, View deployment opens the saved build view. Hide that action
+while the source is fenced for transfer, when ordinary deployment reads are unavailable.
 Keep **Connect to an existing instance** and **Move to a server** visible on Desktop.
 A connected Desktop shows **Reconnect** and **Move back to Desktop**. An active server
 shows **Connect a Desktop**, **Move to another server**, and **Move to Desktop**.
@@ -501,17 +724,65 @@ check retryable before starting the move.
 - Connected and managed destinations use the same searchable server rows; managed rows show
   project count and purchased capacity in place of an SSH address. Keep the add-server action
   inside the multi-server menu and beside the single-server summary.
-- Add Server keeps the connected/managed choice stacked in the right sidebar above setup
-  guidance. On narrow screens, place that same choice before the form and guidance after it.
-  Reuse the shared acquisition picker in both setup modes and dialogs.
-  Selecting Get a managed server on `/servers/new` opens Billing's explicit new-server
-  purchase. Keep inline destination dialogs in place so they preserve the deployment form.
-  Cloud Add server opens plan selection first. Reuse the same plan and Custom purchase
-  component in Billing, managed server setup and destination dialogs. Create the server
-  with its default name only after a plan is chosen, then use the shared scoped checkout.
-- Destination settings use the normal page layout: server selection first, then visible
-  runtime, resource and rollback sections, with a 340px preview/Continue sidebar. Keep the
-  same layout in Cloud and self-hosted mode; do not hide it in an Advanced accordion.
+- **Plans & billing** is one sidebar entry for Cloud spaces and server-management
+  subscriptions. Bare `/billing` shows one card per owned Cloud space, a purchased
+  Manage subscription card, and an **Add plan** card. Show each product's actual capacity
+  or saved server allowance; do not invent current prices for an older contract. Clicking
+  a card opens that space or subscription's existing details. Existing resources URLs
+  remain under the same active navigation entry. Servers remains the separate inventory
+  of customer infrastructure; deployment APIs and quota enforcement stay shared.
+  Pair each plan card's leading icon with its title in the same header row; keep status
+  at the opposite edge instead of reserving a separate icon row.
+  A purchased Manage plan opens its own named detail page, with covered external servers
+  in a card grid and its saved price, allowance, payment and cancellation controls beside
+  them. Exclude local hosts, Cloud allocations, OAuth-connected Oblien VMs and migration sources from that grid, using
+  the shared destination inventory. An empty server list stays on the plan page. Add server
+  opens the normal connection form while an allowance slot is available; at the limit it
+  opens a quantity-only dialog showing additional slots, the verified total for the saved billing interval and
+  amount due before checkout. Change plan compares the saved plan with proposed upgrades
+  or downgrades. Both use the existing locked quote/confirmation path; never calculate
+  prorated charges in the browser. Reuse the management quote,
+  confirmation, pending-payment and cancellation flow; browsing never starts a purchase.
+  During a Manage trial, keep the expiry date and **Choose a plan** on the subscription
+  card. In the final week, the billing overview can offer a dismissible reminder when
+  there are no pending payments. Keep it out of checkout and server setup. Before a
+  customer pays, explain that confirmed payment immediately replaces the trial.
+  Keep a plain Support link with the shared help icon in Billing, Plans and each plan's
+  header. It opens the normal Support page without a filled button or separate card.
+- When no purchased plans are known and both inventory reads succeeded, replace bare
+  `/billing` with the organization-scoped `/billing/plans` purchase route. Keep the loading
+  skeleton during that handoff; plan selection lives only on the plans route. Failed or
+  pending reads must never be treated as an empty account or trigger that redirect.
+  Legacy Cloud subscriptions can include Basic without a separate purchase.
+  Unscoped `/billing/plans` always starts a new purchase with no Cloud space switcher.
+  Omit a Back to billing button from new purchases; an empty overview redirects here.
+  Explicit workspace URLs retain scoped upgrades, recovery and checkout verification.
+- Add Server opens directly on the SSH form. The right column starts with a four-column grid of
+  labeled provider logos above **Add Cloud space**. Each VM provider opens the same
+  **Add Server** layout, with **Create a VM** and **Connect existing**. Respect a
+  link’s explicit choice. Changing tabs never starts provisioning.
+  For Oblien, open sizing and checkout on the provider only after **Continue to Oblien**.
+  Show previously authorized VMs in Connect existing. After authorization, retry a failed
+  attachment with the same VM grant. An AWS, Azure or Google Cloud account opens on its Linux VM cards, or on Create a VM when its first inventory page is empty and has no continuation. Keep account switching and adding another connection in the card header. Choosing a VM prefills the ordinary SSH form. AWS, Azure and Google Cloud share the VM wizard. Use the server setup right column for its stepper, current selections, and navigation. On narrow screens, put those controls after the active form. Show regional hourly and 30-day compute prices in the size catalog and on the selected size. Use the same 720-hour month in review. New VM disks start at 50 GiB. Review includes the disk and address in its monthly estimate. Resources shows the selected machine size, CPU, and memory in one field. Open the field to compare the regional catalog in a dialog, filter by workload, or enter a custom SKU. Apply the selection before returning to review. Keep disk capacity beside its unit. Show provider catalog errors with a retry action and keep custom size entry available. Cloudflare opens
+  its Workers setup. DigitalOcean, Hetzner Cloud,
+  and OVHcloud reuse the SSH form with the provider’s connection guide.
+  Back from a provider shortcut returns to Add Server. On narrow screens and in the connection dialog,
+  render the SSH form first. The same form stays mounted while providers load or the user
+  switches between buying a VM and authorizing an existing one. In the hosted purchase dialog, mark Oblien as recommended
+  when available for purchase. Place the provider’s dashboard mark immediately before its name, keep its
+  description to one line and show the selected provider’s regions.
+  Reuse Billing's preset and Custom plans, creating a workspace only after a
+  plan is chosen. Disable acquisition switching while checkout is being prepared.
+- Integrations owns each cloud account’s permissions. New Azure and Google Cloud connections default to subscription Owner and project Owner respectively. The access switch changes the Cloud Shell command. Verification checks the selected grant before saving. New AWS connections show a separate, enabled **AWS administrator access** switch. It controls the AWS-managed AdministratorAccess policy on the workspace role. Existing accounts retain their recorded selection. Show the selected OpenShip services separately. Their switches control feature use, including billing imports, even when the provider role has wider permissions. Link a blocked VM request to the selected connection in a new tab so the user can verify access and resume the same request. The saved permissions disclosure shows the recorded grants. Show role instructions during setup, when editing the role permissions, or when the user follows a permission repair link. A successful recheck returns to the saved account. Check AWS placement access in the account’s default EC2 region and use that region to start server setup.
+- Cloud provider pages use one header row. Account and resource details link back to
+  their parent in that row. Directory cards count distinct supported services and list
+  them on hover or keyboard focus. Account lists show the connection name and the
+  provider email when available. New cloud connections start with an empty name.
+  The selected account opens on its identity, verification status, configured permissions and linked resources. Integrations owns credentials and permission changes. Show service-specific actions beside their services in the right column. Keep an empty account inventory compact and distinguish an empty list from a connection without inventory support.
+- Destination settings start with the project name and server selection, followed by runtime and resource
+  controls, with a 340px navigation sidebar. Use the shared checkbox to
+  save a default destination. Configuration holds rollback and backups in one
+  initially collapsed disclosure in both the guided flow and the full form.
 - Machine power defaults to the full available server capacity. Project settings and
   deployment setup share the resource editor and tier labels. Optional limits apply to
   containers; the managed server's purchased allocation stays separate. Catalog
@@ -539,6 +810,24 @@ check retryable before starting the move.
   and explicit source/user choices; Compose and image workloads keep their Docker runtime.
 - Base grids on the available container width so expanded navigation does not squeeze fields.
   Routing cards use two columns when their controls fit comfortably and one column otherwise.
+  For AWS deployments, show the included CloudFront address, DNS providers, and manual DNS
+  in one radio group. Selecting a DNS provider checks workspace connections inline. The Connect button starts provider
+  authorization. Use API token opens the shared token form. Both return to the selected account’s domains.
+  Cloudflare browser connections default to browsing resources when Worker OAuth is enabled.
+  Keep deployment and DNS consent separate. Its token form offers DNS and Workers separately.
+  Show discovered resource counts on the selected account, with an unavailable state for each denied category.
+  If DNS is disabled on a saved token, offer to enable it in place. Keep a zone read refusal
+  scoped to the selected domain. A manual token permission denial links to its Cloudflare
+  policy settings. Check again retries the same connection and zone after a policy edit.
+  Keep browser-authorized connections on the shared authorization flow. Place the connection
+  and domain selectors in two equal columns with aligned labels. Stack them in narrow cards.
+  When the account is fixed, let the domain selector use the entire row. Use the shared filled
+  selectors and keep domain search available for longer lists. A click closes the list and keeps
+  the chosen domain in the field during DNS checks.
+  Check access to the selected zone before offering the root domain or a subdomain. Show access recovery
+  beside the selected zone and retain it through reconnection. Review existing records for the exact
+  hostname before offering replacement. Use the shared add-domain list for port routes and CloudFront
+  aliases. Keep each route’s DNS connection and replacement approval with that hostname.
 - Keep section spacing consistent (`gap-6` between main columns, `space-y-4` for sidebar items).
   Match action sizes within the same flow. The install action is 44px tall; shared buttons retain
   their established sizes (the default `Button` is 40px).
@@ -568,7 +857,8 @@ check retryable before starting the move.
 - The Cloud sidebar orders its sections as Main, Settings, then Infrastructure.
   Self-hosted instances keep Infrastructure before Settings, including when connected to Cloud.
   Actions follows Jobs under Infrastructure in every platform mode.
-  Backups belongs under Infrastructure beside Servers/Resources, Emails and Jobs, in every platform mode.
+  Cloud shows Emails directly below Apps in Main. Self-hosted instances keep Emails under Infrastructure.
+  Backups belongs under Infrastructure beside Servers and Jobs.
   Missing-edge warnings use the API's routing requirement, independently of the total project count.
   Private workloads and workers keep the optional install action without an outage/attention indicator.
   Cloud and Cloud-connected installations add Support as the final entry, under Help.
@@ -586,12 +876,23 @@ check retryable before starting the move.
   without a second heading or introductory description.
   Keep secondary descriptions quiet, and stack history rows on phones while retaining dates,
   sizes, payloads and restore/detail actions. Destination detail pages retain their sidebar summary.
-- Keep project grid cards within their original compact footprint. Put identity and domain
-  beside the shared More dropdown, followed by a quiet status, destination and timestamp row.
-  Keep service, deployment and log shortcuts left-aligned at the bottom as content-width
-  `bg-muted` controls, which lift in dim/dark themes rather than using the recessed input background.
-  Live sits at the bottom-right with the existing `ServiceStatusIndicator` hollow ring and muted text, without a filled pill; keep attention states
-  prominent and preserve their action links. Give More menu items their shared icons.
+- Keep project grid cards compact. Put status beside the shared More dropdown and
+  show the domain below the project name. When a repository has no domain, show its branch.
+  Use the shared `ServiceStatusIndicator` hollow ring and muted text for Live. Keep attention
+  states prominent and preserve their action links. Give More menu items their shared icons.
+  Put the destination in the footer below an inset divider, opposite the update label
+  and age. Grid, list and filters share the same destination labels and provider logos.
+  Keep the server name for a provider-backed VM and use the generic server icon when
+  the provider is unknown.
+  Preserve uploaded icons, catalog logos and recognized framework marks. Use the
+  shared `ProjectIllustration` SVGs for the remaining projects across grid, list,
+  home and deployment history. Stacked panels represent services and a single
+  code window represents an app. Keep the original neutral tile and let the
+  illustration inherit the theme's foreground color.
+  Below the project name and domain, group Services, Deployments and Logs as text links.
+  Show counts and versions inline. Keep shortcut labels visible at all card widths.
+  Drafts link to their saved setup and topology. Show deployment history and logs once
+  there is a deployment.
   Show Services only when the persisted count is positive; never invent a count.
   Keep Projects loading inside the same search/view layout, with skeletons matching the
   selected grid or list view and the grid’s actual column widths and card spacing. Reserve
@@ -604,8 +905,15 @@ check retryable before starting the move.
   app illustration and a link to the full catalog alongside it. The illustration's icons
   link to available catalog apps; keep their targets stable and do not repeat them in a
   second suggestion list. Its empty state shows connected app logos and popular install shortcuts.
+  Center popular shortcuts in a wider group with equal-height cards, including Explore all apps.
+  Use three columns in wide page containers, two at medium widths and one on mobile.
   Keep Home's project list and the sidebar counts separate too.
-- Cloud's New Project choices are Apps, GitHub, Git URL and Import existing project.
+- Cloud's New Project choices are Apps, Repositories, Git URL and Import existing project.
+  The Connection sidebar shows registered providers as labeled logo buttons beside one another,
+  with a settings shortcut for the selected provider. Lead the connection row with the account
+  avatar and handle, place the sign-in method underneath, and show a checked Connected label
+  when the connection is confirmed.
+  On narrow screens, show the connection above the repository list and counts below it.
   Folder import and the Browse Templates shortcut are available only on self-hosted instances.
   If a self-hosted repository scan requires an explicit GitHub server identity, reuse the
   shared server picker and retry the same source with that server. Do not auto-select or
@@ -619,22 +927,26 @@ check retryable before starting the move.
   Expired compute coverage never presents an unlimited benefit as active access.
 - Plan comparisons lead with CPU, memory, storage and the offer’s support level. Show
   finite project, service and build-concurrency allowances when the offer defines them.
-  Omit per-service ceilings and repeated unlimited rows. Preserve saved plan terms. Keep build
-  time separate from runtime capacity; show minutes only when the offer defines a time
+  Omit per-service ceilings and repeated unlimited rows. Show included Mail only in the
+  account views for subscriptions that retain it. Keep build time separate from
+  runtime capacity. Show minutes only when the offer defines a time
   allowance. Summarize monthly coverage and shared capacity in the common checklist
   below the comparison, alongside shared capabilities. Keep additional transfer, backup
   and storage terms in a compact disclosure. Follow this with the catalog's Enterprise
   contact card; do not repeat these details inside every plan or in a separate text card.
-- Billing uses one navigation for overview, usage, plans and payments. Plan selection
-  offers Cloud plans, Prepaid PAYG and Manage your server, in that order. Manage opens
-  the shared management subscription view; do not repeat it as a compute-plan card or
-  a separate Cloud/Manage product switch. Its coverage and allowance belong to the
-  workspace, independently of the selected Cloud server. Load it only when selected.
-  Preserve Cloud form state when switching views. Hide Cloud capacity controls while
-  Manage is open and disable switching while checkout is in progress. Deployment and
-  server-acquisition dialogs retain their compute-only choices. The direct Manage URL
-  remains available for payment returns and reuses the same view.
-- The referral program is labeled **Referral** in the sidebar and page heading, with
+- Each selected subscription keeps the existing overview, usage, plan changes and payment
+  tabs. Plan selection offers Cloud plans and Manage your server. Manage reuses the existing
+  account-scoped purchase and recovery component; load it only when selected and preserve
+  Cloud form state. Disable switching while checkout is in progress. Deployment and
+  acquisition dialogs use the same preset and Custom resource controls without a
+  single-item product tab. The Manage URL remains available for payment returns.
+- The referral program uses `/referrals` on the dashboard and website, with the account
+  API under `/api/referral-program` and SDK operations in `referralProgram`. Redirect
+  retired page URLs and retain authenticated SDK/API aliases for existing clients.
+  Provider participant hashes, issued codes and financial payload fields remain stable.
+  New checkout requests use `referralCode`; normalize the legacy field before creating
+  financial records and reject conflicting aliases.
+  The program is labeled **Referral** in the sidebar and page heading, with
   the shared `gift` icon in the sidebar. It uses full-width tabs for links,
   customers and payout history. Keep the
   four earnings cards above the tabs. Place program terms and first-use guidance in
@@ -656,7 +968,7 @@ check retryable before starting the move.
   name, commission terms and optional expiration in a compact side card on wide screens.
   Distinguish all eligible plans (including
   future plans) from explicit checked combinations. Annual earnings use the full annual
-  payment. Separate the customer's billing cadence and charge from the affiliate's
+  payment. Separate the customer's billing cadence and charge from the referral's
   commission per confirmed payment. Explain that earnings start with the first payment,
   without waiting for the billing period to end. Renewal copy follows the program's
   reward window: a 12-month window covers the first annual payment, not next year's
@@ -673,152 +985,109 @@ check retryable before starting the move.
 - Cloud plan purchases place the compact Monthly / Yearly control before Plans / Custom
   in the same purchase header. Use the existing secondary fill for the selected interval;
   do not add a decorative ring or another label row.
-  Default new purchases to Yearly, while preserving a saved
-  subscription or an explicit monthly purchase intent. Show it only when the provider enables annual purchases.
-  Yearly cards display a monthly equivalent with the full annual charge directly below;
-  checkout charges that full year. Custom uses the same interval and resets its quote
-  on interval changes. Existing subscriptions keep their saved interval; Manage remains
-  monthly. Disable interval changes during checkout and never reuse a quote from another
-  interval. Do not add another product navigation or price calculator.
+  Default new purchases to Monthly, while preserving a saved
+  subscription or an explicit purchase intent. Show it only when the provider enables annual purchases.
+  Yearly cards display the full annual price per year, with the catalog's free-month savings below;
+  checkout charges that full year. Custom totals, breakdowns and extra-resource rates use the
+  same selected period. Custom resets its quote
+  on interval changes. Existing subscriptions keep their saved interval. Manage offers
+  yearly billing when the catalog includes annual rates. Disable interval changes during
+  checkout and never reuse a quote from another interval. Do not add another product
+  navigation or price calculator.
   Keep referral entry in a quiet footer below the plans, using a small label,
   the shared filled input and a secondary Apply button. Do not place a native
   disclosure above the purchase header; keep applied terms and errors in that footer.
-- Manage uses standalone Basic and Priority pricing cards matching Cloud's card spacing,
-  icons and typography. Keep the native radio selection, with a neutral filled action
-  and checkmark inside each card; reserve the primary fill for checkout. Do not wrap the
-  comparison in another large card. Place the introduction above the comparison grid so
-  the right card starts level with the plan cards. Keep shared benefits, server count,
-  monthly total and the full-width checkout button together in that right card, stacking
+- Compute and Mail use the same plan cards. Align the illustration, description, price,
+  action and limits across each row. Use the catalog to determine the popular plan,
+  resource limits, available billing periods and support level. Use the shared currency
+  formatter for Manage, Compute, custom quotes and Mail. Keep legacy allowances on the
+  subscription that purchased them.
+- The Manage page and the purchase tab each own their heading and introduction. Show the
+  picker's introduction only in the Add server dialog. Place the Manage interval beside
+  the product tabs below Support, in the same position as the Mail switch. On the standalone
+  Manage page, keep it beside the heading. Give Basic and Priority their own cards with the
+  server and health check illustrations. Keep native radio selection and the neutral
+  filled action with a checkmark. Reserve the primary fill for checkout.
+  Align both cards with the summary. Group the shared benefits by deployment, monitoring
+  and backups. Put the server count, total and full-width checkout button in the summary, stacking
   it below the plans on narrow containers. Keep the total and checkout action in a sticky
   footer while the details scroll. On mobile, pin that one footer above the safe area and
-  reserve room below the content; short desktop windows use the stacked comparison so the
+  reserve room below the content. Short desktop windows use the stacked comparison so the
   footer remains visible. Keep checkout validation and pending-payment restrictions intact.
   Explain app deployments and image updates,
   health checks and alerts, resource
   monitoring, domains/HTTPS, scheduled backups and API access. Do not replace these benefits
   with a self-hosting pitch or promise unattended OS/app patching. Basic includes email
-  support and Priority includes priority support. Both use the same server allowance,
-  checkout recovery and paid subscription verification. Keep the selection distinct from
-  the verified paid support level. Paid Cloud includes Basic; Priority retains its support
-  fee. Use existing theme fills, selected checkmarks and controls, with no new product switch.
-  Show the infrastructure summary once an allowance is active; an unpaid first visit does
-  not need an empty server-usage card. Adapt comparison columns to the available container.
+  support and Priority includes priority support. Basic covers three servers
+  and Priority covers five. Both use the same checkout recovery and paid subscription
+  verification. Keep the selection distinct from the verified paid support level.
+  Only show a Basic discount when the account has verified legacy coverage. Use existing theme fills, selected checkmarks and controls, with no new product switch.
+  Place the Compute link and the dedicated server quote together in a full-width card
+  below the comparison. Omit it inside forms and subscription change dialogs.
+  Show the infrastructure summary once an allowance is active. Omit the empty server usage
+  card on the first visit. Adapt comparison columns to the available container.
+- Return Cloud, Manage and Mail subscribers to the purchased service in the original
+  workspace. When checkout starts inside a form, open a separate tab and leave the
+  form in place. Desktop offers a fixed link back to the app. Keep credentials and
+  form data out of return links. Refresh the signed-in workspace on return and wait
+  for its confirmed subscription before continuing.
 - Add Server reuses Billing's Manage purchase component inline when a Cloud workspace has
   no active allowance or all its slots are used. Share pricing, payment recovery and
   subscription changes; do not send users elsewhere just to start checkout. Keep the
   server form gated on the verified allowance, and reset the purchase state on account,
   organization or instance changes. Self-hosted connection forms stay unchanged.
-- Cloud billing keeps its header and tabs mounted when switching servers. List managed
-  servers in the right sidebar on usage and history tabs, reusing the shared destination rows.
-  One server is a summary; several servers switch billing directly from the visible list.
-  Keep one Add resources action at the right of the page header; the sidebar
-  selects the server being inspected. Plans keeps the shared Cloud space picker beside
-  Add resources in that header, with the normal destination summary and searchable menu.
-  Billing tabs occupy their own full-width row underneath, with an uninterrupted divider.
-  Keep adjacent links at the shared tab height so the divider meets the active underline on a single row.
-  With one Cloud space, show its summary without a redundant menu. With one or two preset choices, show the saved subscription and capacity in
-  the standard 340px right column when the container has room; stack it first on smaller
-  screens. Keep a single priced offer at a maximum of 26rem, shrinking to the available
-  width on small screens. Complimentary-plan support guidance belongs inside the saved-plan
-  summary; dialogs without that summary retain their inline guidance. Wider comparisons and
-  Custom keep the compact summary below the tabs. Use the
-  picker's displayed choices for this layout too; an inactive subscription uses a short
-  inline notice. New purchases use the plan introduction
-  as the page title and description. Keep Plans / Custom in the purchase header and
-  Back to billing in the same header, using matching 40px controls. Purchasing does not require a server-name field.
-  An existing server without a plan keeps the server selector, including when every
-  server is unpaid. Only an explicit new-server purchase replaces it with Back to billing.
-  Do not repeat the introduction below the page heading. Default to relevant upgrades; offer
-  Other plans deliberately for lower-cost changes and Custom when no larger preset fits.
-  Do not call today's catalog terms the current plan if they differ from the saved purchase,
-  or offer a preset that would shrink an existing disk. New-server purchases have their own
-  explicit entry and never inherit the selected server's billing scope.
-  A preset chosen on the public Pricing page continues to Cloud checkout after
-  sign-in without a second plan-selection click. Validate it against the live
-  catalog and bind the retry identity to the authenticated organization. Reloads
-  reuse the same server and payment; generic Get server links remain browse-only.
-  Unscoped billing opens an existing subscription directly; never
-  auto-switch a checkout return or an explicitly selected server. New customers see
-  Cloud plans and Pay as you go with a direct Payments & invoices link in the existing
-  tab row, so unfinished purchases remain recoverable before the first subscription.
-  Reuse the same purchase controls in server setup and destination dialogs. Switching
-  these views keeps resource inputs and never starts a purchase. The page's purchase
-  tabs sit directly above the plan cards. Standalone setup and destination dialogs reuse
-  the same Plans / Custom control beside their tabs, without a separate page header. Until a usage
-  offer is supported, show its unavailable state without invented rates or a checkout action.
-  Keep normal billing navigation for existing subscriptions, allocated servers and credit history, including stopped or
-  canceled servers. Show current plan, renewal date or inactive subscription state for
-  existing servers; never replace those with a first-purchase promotion.
-  In-app credit alerts
-  link directly to the scoped billing tab; only a genuine organization change needs
-  authorization and a context reload.
-  Payments and invoices share one tab and the existing scoped Stripe portal. Show Top-ups
-  only when the billing API enables them for the selected server; the purchase-view choice
-  must never override paid terms or provider entitlement.
-  Keep Pending payments inside Payments & invoices, including for unpaid servers, with
-  a yellow pending count on that tab. Share one scoped read with the recovery list, refresh
-  on return from hosted checkout, and remove counts only after confirmed cancellation.
-  Removing the selected unused server clears its billing URL selection and returns to
-  the new-server Plans view. A billing URL for a removed or deleting workspace recovers
-  there without checkout or automatic-purchase parameters, preserving only its organization
-  scope. Do not reselect a draft while its removal finishes.
-  Cloud lists unfinished payments across the organization's servers. Connected installations
-  use the same Cloud inventory, filtered to a selected server when requested, without
-  creating local execution links. Preserve local aliases for explicitly linked servers
-  and clear payment state when the connected Cloud account changes. Reuse the same compact recovery list in
-  Payments and in the unfinished-checkout dialog. Show saved offer terms and the server
-  name, with Resume and provider-supported cancellation. Never present a pending or
-  unknown cancellation as complete. After confirmed cancellation, offer another plan
-  and reuse the existing delete confirmation for an unused, unpaid server.
-  Distinguish failed cancellation checks (Refresh) from payments without provider-supported
-  cancellation (complete the payment or wait for expiry). Show the support link once;
-  neither condition may clear a payable checkout or allow a competing subscription.
+- Keep Servers and its connection form available to members with server access. On hosted
+  Add server, show the shared Manage dialog if external SSH slots are full or inactive.
+  Offer a path to server options from the dialog. Every OAuth-connected Oblien VM includes
+  management. Show the same dialog on an SSH plan refusal and preserve the entered values
+  when the dialog closes. Reset form and purchase state when switching accounts or organizations.
+- Plans & billing is the account hub: one card per purchased compute plan, one for a
+  purchased Manage subscription, plus Add plan. A saved unfinished checkout also appears
+  as a pending plan card; merge its warning into an existing plan's card instead of
+  duplicating that plan. Show the saved offer and amount, and open its Payments & invoices
+  tab. Only redirect a confirmed-empty account to new plans after inventory, management
+  and pending-payment reads succeed. Errors are retryable and never mean empty.
+- Each compute plan owns Overview, Usage, Payments & invoices and Activity. Overview
+  shows a compact assigned-project list, plan allowances and coverage. Usage owns live
+  resource measurements, billing-period compute/edge totals, the usage guide and scoped history.
+  Keep the compact saved-plan summary and
+  Change plan modal beside the selected tab. Payments & invoices owns that plan's portal,
+  pending checkouts and renewal controls; do not repeat them as a sidebar card. Manage
+  follows the same Overview / Payments & invoices structure for its external servers.
+- Existing /billing/overview, /billing/usage, /billing/payment and invoice bookmarks
+  redirect into the explicitly selected plan. Unscoped history links return to the plan
+  hub without guessing a subscription. Preserve checkout reconciliation parameters and
+  authorize organization changes before reading any plan. Legacy metered top-up receipts
+  remain verifiable within their plan; monthly plans expose no top-up purchasing.
+- New plan browsing has only Cloud and Manage purchase choices, with no payment/history
+  tab or selected-space switcher. A preset chosen on public Pricing continues through
+  sign-in without a second selection. Bind retries to the authenticated organization;
+  opening or configuring plans never starts a purchase. Existing-plan changes use the
+  saved terms and actual allocated disk, rather than treating today's catalog as the
+  current contract. Unavailable billing models stay hidden.
+- Use one scoped pending-payment read for the plan's navigation count, attention notice
+  and recovery list. Keep a red payment-attention notice on the plan, including its
+  payment tab, until payment or cancellation is confirmed. A pending or unknown
+  cancellation cannot clear the warning or permit a competing subscription. A failed
+  payment read stays retryable. Never expose another plan's payments through a scoped view.
+  Resume uses the saved original checkout and price. After confirmed cancellation or
+  expiry, reuse the existing plan selection and unused-resource delete confirmation.
+  Show Refresh for failed cancellation checks, and provider guidance for unsupported
+  cancellation; neither may mark a payable checkout as complete.
+- Connected installations use the same authorized inventory and existing local aliases
+  for explicitly linked Cloud servers. Clear payment state on account, organization or
+  connection changes, without creating another execution link during billing navigation.
 - Monthly Cloud spaces show purchased resources, paid-through coverage and measured CPU time;
   they have no compute-credit donut, exhaustion alert or credit top-up action. Keep optional
   managed proxy transfer and retained-storage charges distinct from compute coverage, with
-  details in a compact disclosure. Put Monthly coverage after the main billing overview and
-  usage guide, so plan capacity and usage lead the page. Existing metered subscriptions retain their credit view.
-  Prepaid PAYG shows package amounts beside their credit value, using the provider's
-  conversion and published resource rates. Keep the Openship resource tiers inside the
-  resource card, using compact shared tabs above its inputs. Present the selected tier's
-  CPU, RAM, disk and server-count limits as plain capacity values in a compact summary
-  that wraps on smaller screens. These limits stay fixed while configuring a server.
-  Keep the cumulative credit-purchase threshold by the tabs
-  and the selected package's qualifying tier in the credit card. These are pool ceilings,
-  not monthly subscriptions or a copy of the reseller owner's Oblien plan. Spending
-  credits never lowers a tier. Keep credit-package and resource-tier selections separate;
-  changing either must preserve resource inputs. An oversized configuration should show
-  which limits are exceeded and offer the smallest available tier that fits, without
-  silently resizing the user's servers. The catalog and unlock display remain a preview
-  until verified customer funding and runtime entitlement are connected.
-  Reuse the monthly resource editor for the interactive estimate, with two resource
-  controls per row when they fit. Configure one server; show its hourly price at full
-  CPU usage and state that basis beside the estimate. PAYG prices come
-  directly from usage rates and do not depend on
-  monthly-plan quotes or ceilings. Keep the pricing preview until customer-funded
-  purchases are supported. A shared balance is funding,
-  not a multiplied resource pool; estimates for several hosts must spend that balance
-  once. Use three columns when space permits: the resource editor, readable credit
-  package rows in the middle, and the 340px estimate card on the right, aligned at the top.
-  Keep the CPU-hour explanation and rate details with the estimate. Give packages
-  280–320px and let the resource editor use the remaining space. Stack the
-  packages below resources at intermediate widths, then stack all sections on mobile.
-  Monthly and PAYG share the catalog's Enterprise contact card at the end of the picker.
-  Keep one compact purchase bar visible at the bottom while configuring resources;
-  use a translucent popover surface with backdrop blur while keeping its text readable.
-  Lead with estimated dollars per hour and the matching credits per hour, with
-  the per-server scope and full-CPU basis beside them. Keep the CPU, RAM and storage
-  hourly breakdown visible. Do not turn a full-month projection into a purchase
-  requirement or suggest a larger deposit to cover it. Balance duration belongs in
-  an optional disclosure and follows prepaid funds divided by resource usage cost;
-  reserved RAM and storage stay included at full and idle CPU. A monthly spending
-  ceiling requires an enforceable provider quote, not a UI-derived promise.
-  Show CPU-hours as allocated vCPUs multiplied by average activity and elapsed time;
-  label time online as elapsed time. Show resource-hours and their costs under a clear
-  per-elapsed-hour heading for the configured server. Distinguish active CPU from
-  reserved RAM and retained storage. Keep checkout unavailable until customer-funded purchases are
-  supported. Do not expose reseller wallet balances or call hypothetical comparisons
-  recorded savings.
+  details in a compact disclosure. Put Monthly coverage after plan allowances in Overview;
+  keep the usage guide with the measurements in Usage. Existing metered subscriptions
+  retain their credit view.
+  A saved monthly plan never falls back to compute credits when live coverage is unavailable.
+  Hide top-up navigation and purchasing for monthly plans, including stale capability responses;
+  preserve receipt verification for previously completed purchases.
+  Offer only monthly and yearly plans for new Cloud spaces; do not display prepaid
+  compute tiers, credit-package estimators or unavailable purchase previews.
 - Cloud deployment plan dialogs show recovery guidance once above the picker;
   do not repeat the restriction message in a separate callout.
 - Custom resources sit beside the preset plan choice. Keep CPU, RAM and disk controls
@@ -832,6 +1101,14 @@ check retryable before starting the move.
   cancellation actions in the selected server's billing card, preserve retry
   identity after uncertain responses, and never replace the page with a loader.
 - Checkout returns verify payment, paid coverage and managed-server readiness separately.
+  Open the hosted URL only after checkout is ready; never reserve an empty browser tab.
+  Keep a full-width primary checkout action visible if the browser refuses the popup,
+  and preserve the project draft. Lock repeat submissions after a successful handoff.
+  Reopening Add Cloud space recovers an unfinished subscription before creating another
+  space; manual retries retain a customer-scoped creation key across modal dismissal.
+  Plans & billing shows a warning count for pending Cloud plans and Manage payment.
+  Reuse the organization-wide payment read in the hub and refresh warnings after mutations
+  and on return from checkout. Hide zero counts and reset private state on scope changes.
   Show the subscription welcome only when setup is complete. Keep preparation and failure
   notices compact and above the billing columns, with a recheck action and a link to the existing server Activity tab
   for logs and retry. A paid setup failure must never direct the customer to pay again.
@@ -847,11 +1124,13 @@ check retryable before starting the move.
 - Plan cards respond to their container: one column on phones, two at intermediate widths,
   and four when readable. Offer links to each plan above a stacked comparison; never rely
   on hidden horizontal overflow to reveal additional plans.
+- Add Cloud space uses the shared frosted modal with the server connection action
+  in its header. Wrap the billing and configuration controls on narrow screens.
 - Deployment plan dialogs use compact title and action rows. Keep explanations in the
   scrollable content so the plans receive most of the available viewport height, including
   on short screens. Keep actions side by side on phones, allowing long labels to wrap.
 - On `/billing/plans`, collapse the desktop sidebar automatically for comparisons with
-  three or more visible plans and the PAYG configurator. One or two upgrade choices,
+  three or more visible plans. One or two upgrade choices,
   Custom, and loading or error states keep the normal sidebar preference. Use the picker's
   displayed choices; navigation must not fetch or filter plans again. Keep manual toggles
   across filter and purchase-view changes. The Scale canvas still opens collapsed; restore
@@ -867,17 +1146,27 @@ plan changes, provisioning, edits or deletion. Reconnect refreshes the same link
 create another server. A missing control route on an older Cloud API shows **Control unavailable**
 with upgrade guidance; structured resource and permission 404s retain their original meaning.
 
-Cloud navigation and the page heading use **Cloud spaces**. Each independently purchased allocation
-is presented as a **Cloud space**: show measured CPU, memory and storage usage
-and assigned projects in Overview, with lifecycle progress in Activity. Put the compact Cloud space
-dropdown in the 340px right column above plan capacity. The picker shows the selected name,
-plan and project count, with a compact status ring at the right of the selected row instead
-of a separate badge below. Keep a readable status label for assistive technology and hover.
-Use the shared cloud icon for managed destinations and Cloud spaces navigation. Activity
-explains setup, capacity changes and recovery, with Cloud space wording in its progress logs.
-Other choices appear only when opened. On narrow screens,
-place the picker before usage and keep plan capacity below the main content. Spaces are deployment destinations using existing purchased workspace identities,
-not organization workspaces or combined capacity. Keep resource and billing actions on the existing billing flow.
+The **Plans & billing** account entry owns each purchased compute plan's named page.
+Use the plan's offer name as the heading, rather than its underlying server name or a
+“server” suffix. Keep navigation identities unchanged. Omit the extra back-to-billing
+link from both Cloud and Manage detail pages; use the browser and existing sidebar navigation.
+Keep usage, assigned projects, Activity and subscription management in their respective tabs.
+The 340px sidebar
+uses one compact plan card: icon, offer name and status share a header row; price and billing
+cadence share a line; renewal and allocated capacity follow. Keep Change plan below the summary
+and payment controls in the plan’s Payments & invoices tab. Hide the inline Cancel
+subscription action for compute plans; cancellation belongs in that plan’s billing portal. Do not add another
+Manage plan or Manage subscription detour, or repeat the selected plan in a separate picker.
+Change plan opens the existing scoped quote/confirmation flow in a dialog on this page.
+Size the dialog from the picker's rendered choices: narrow for one, two columns for two,
+and wider for larger comparisons; Custom keeps the form's normal width. Do not refetch the
+catalog or recompute eligible offers just to size the dialog. Assigned projects use compact
+responsive rows, with at most four shown in Overview. When there are more, **Show all**
+opens a searchable, scrolling dialog of projects from the same authorized snapshot. Reuse
+one row component and existing project links; opening the dialog must not scan again or
+fetch unrelated projects. Preserve keyboard focus and close it on a workspace/tab change.
+Keep storage-estimation details in a disclosure.
+Independent allocations retain their existing execution identities and shared deployment flow.
 
 Cloud spaces uses the read-only provider metrics stream through Openship's authenticated monitor
 endpoint. Title the card Resource usage, and show Live only after a valid sample; pause hidden pages and cancel subscriptions when
@@ -888,11 +1177,12 @@ by measurement time from recent live readings and the host snapshot; a partial f
 erase measured storage. Keep each memory/storage group together, show the measurement time when a row uses an
 older sample, and leave unknown values and chart gaps unknown rather than substituting capacity or zero.
 Project storage inventory uses the existing snapshot request and is not scanned on every live tick.
-Cloud spaces and Billing reuse the shared destination picker rows, project counts and catalog plan names.
-Keep instant resource readings and project storage on Cloud spaces. Billing retains subscription,
-payment, billing-period usage and entitlement counters, with selected-space links instead of another
-host-usage snapshot. Show actual allocated capacity on Cloud spaces; pending plan changes remain
-in Billing's existing confirmation and resize flow.
+Plan cards and deployment destinations reuse the shared inventory, project counts and catalog names.
+A plan’s Usage tab combines the existing live measurements with billing-period counters and
+history; each keeps its own units and source. Overview must not subscribe to live metrics or
+fetch compute totals. Switching to Usage reuses the existing snapshot, and leaving it stops
+the live stream. Show the allocated capacity beside the saved subscription, and reuse the
+existing quote, confirmation and resize flow for pending plan changes.
 Unfinished Cloud setup shows a calm Cloud space notice and does not subscribe to live metrics.
 
 Managed resources do not expose host terminals, SSH, provider networking, Runtime API credentials,
@@ -929,6 +1219,32 @@ is an explicit refresh, not an automatic SSH request when the page opens. Show
 proxy overrides only for targets that apply them, preserving stored values when
 editing other routing rules.
 
+Literal edge responses live behind a compact **Virtual routes** navigation row in each
+domain card. Show the route count and a directional chevron; keep route descriptions and
+lists inside the domain's dialog. The dialog has a fixed header with the hostname and
+Add route action, plus a scrollable list. Editing a route replaces that list in the same
+dialog; Back, Cancel, and successful saves return to the list. Single apps, Compose
+services, and project domains use the same `DomainResponseRoutes` list and editor;
+do not add a second Settings form or a page for each path. The shared editor handles path,
+exact/prefix matching, HTTP status, content type, content, headers, and optional methods.
+Keep its header and Save/Cancel footer fixed while the form body scrolls. On wide screens,
+place response content beside the headers/methods sidebar; stack these on mobile. Use visible
+filled field surfaces within the modal, label the custom content type, and switch the body
+editor between content and an escaped response preview in one compact toolbar.
+Default to exact GET/HEAD matching. Preview content as escaped text, never executable HTML.
+Keep existing drafts on failed saves and distinguish a failed list read from an empty list.
+Show **Saved and applied** only after edge acknowledgement; otherwise show saved/pending and
+point to the domain's existing routing retry. Saves do not trigger an app deployment.
+
+Virtual routes use the existing domain-scoped route-rule API and storage, but stay out of
+the access-policy editor. They run after access policies, rate limits, and password checks.
+The longest matching path wins, with exact before prefix at the same path; prefixes match
+path boundaries. Query strings are ignored. Response content is literal UTF-8 text up to
+64 KiB. Reserved platform and ACME paths are excluded. Offer the editor for domains served
+by the OpenShip edge; Cloud, cluster, external-ingress, and redirect-only domains do not
+support it. Older edges retain their access policies and report responses as pending until
+their scripts are updated and the edge is reloaded.
+
 Project and service route saves share the same inline preparation and HTTPS progress viewer.
 The first exposed route retains proxy takeover consent and completes domain checks after edge
 setup. New custom hostnames on an existing edge use the existing project routing/HTTPS check;
@@ -946,6 +1262,11 @@ copy and a read-only status retry where available. Keep last-known details, labe
 unknown, and reserve repair/setup prompts for confirmed states. The root layout owns the browser/API
 connection notice. Monitoring groups explicit network failures across affected servers and keeps
 raw diagnostics in a closed Technical details disclosure.
+Full-page resource failures use the shared `ErrorState`: compact approved artwork,
+a readable explanation, and recovery actions directly on the page. Keep raw errors
+and possible causes in a closed disclosure and documentation as a quiet text link;
+avoid separate error and help cards. Project read failures retry in place, with the
+same state visible and the retry disabled while the request is pending.
 The global notice is compact and has no drop shadow. Brief transport interruptions
 that recover within 1.5 seconds do not flash it; a slow individual request is not
 evidence that the API is disconnected. Its retry reads API liveness only, never
@@ -977,6 +1298,71 @@ Migration retries reuse the shared destination picker after a fresh scan, even w
 from an existing run. Keep loading, fetch errors and empty inventory distinct, and preserve
 the selected destination's validation and transfer review before enabling Migrate.
 
+Use equal-width source cards in **Import an existing project**. Let the container fit one,
+two or three columns. Cloudflare, AWS, Railway and Vercel share a saved connection picker.
+Place **Add connection** in the menu, or in a compact empty state when no accounts exist.
+Open the provider in **Settings → Connections** for credentials and return to the original
+import source after saving. Check the returned connection ID against the active workspace
+and provider before loading projects.
+
+For account discovery, show suggested applications first and keep the full inventory one
+tab away. Only deployments can be primary. Label infrastructure as supporting resources.
+If exactly one app uses a resource, let its row lead to that app for review. Explain detected
+and inferred links. Adding a reference alone never draws a traffic edge. Show selected resources in the topology preview.
+Group partial checks by scope with a retry action and use the shared disclosure control.
+
+For Cloudflare and AWS, filter deployments by account, type and applicable region.
+Open an existing link in the regular project shell. Reuse Overview, Apps & Services,
+Topology, Domains & Routes, Deployments and Settings, including mobile navigation.
+Show only supported tabs and controls. Older infrastructure-only imports offer a fresh
+application import from Overview and safe removal from Settings. Explain that refresh
+reads provider metadata and unlink removes the local project only. Offer **Manage deployment** for supported resources. Load live
+actions for one target, show the current setting and impact, and require explicit confirmation.
+Keep provider changes separate from creating a new Compose draft.
+
+For shared ECS clusters, start with an empty selection. Keep service search, bulk selection and
+resource assignments together. Let users adjust detected matches and inspect the selection with
+the shared topology viewer. Use the same service details in review and on a linked project.
+Offer **Convert to Compose** separately. Show the proposed task sizes, price estimate and settings
+to review before opening the private draft in the normal configuration wizard. Never imply that
+creating the draft moves traffic or copies a database.
+
+Railway and Vercel imports share the Connect, Select services and Review & import steps. Show
+one destination project when the source services share a compatible Git checkout. Environments
+with multiple repositories, branches or revisions create a project per service, connected privately
+on the same destination server. Show each destination name in review and the project count in its
+summary. Name the import once in the destination sidebar; service cards edit service names.
+Progress links once per destination project.
+Review and saved progress share a Domains & DNS guide, using the provider's recorded domain
+ownership per service. Imported custom domains are saved through the normal migration routing
+path, initially unverified. Distinguish domains that need DNS changes from provider URLs that
+need new addresses. Link once per imported project to the existing Domains & Routes flow for
+destination records and verification; do not duplicate DNS editors or imply cutover is automatic.
+Show provider marks through `AppLogo` and service marks through `ServiceIcon`. Reuse the Connections
+form for authorization and tokens, with an explicit access test and retry. The provider import
+heading and Change source action belong in one compact `bg-card p-5` sidebar
+throughout setup and review. Use the standard 340px right column across these steps, with
+the provider mark beside the title. Keep setup brief: the token action stays visible, while
+connection access, data-transfer guidance and secondary links sit under Import details.
+Keep the current step's primary action in this sidebar too. Test access, choose services,
+check the import, then start it. The connection form in Settings owns submission and validation.
+API token inputs show the
+entered text with autocomplete, capitalization and correction disabled; they retain secret
+storage and never prefill saved token values. Keep service cards
+compact; expand configuration for missing secrets and review blockers. Within configuration,
+show environment fields directly under a heading; do not nest another disclosure or change
+their visibility when a missing value is supplied. The final review lists
+what will be copied, kept external or started empty, and collects any required source-pause
+acknowledgments. Changing the source, destination or selections invalidates that review.
+Use the shared destination picker and durable migration progress; never add a preview-only
+import path or claim that metadata access verifies a data transfer.
+The shared destination picker stays a dropdown even with one available server or plan.
+Keep Add server in its menu so selection and acquisition use the same control across
+deployment, migration and setup forms. Explicit read-only bindings remain summaries.
+Stopping an import is a durable request. Keep Stopping visible across refreshes until the
+worker finishes transfer cancellation and recovery. Retain saved projects and copied data;
+never show completion merely because the cancellation request was accepted.
+
 Catalog brand artwork is bundled in both dashboard and website public assets and mapped in
 the shared `AppLogo` renderer. Preserve upstream attribution and keep setup behavior in
 catalog definitions, rather than adding app-specific dashboard branches.
@@ -997,6 +1383,18 @@ UIs and APIs start with domain routing; raw database ports start internal unless
 explicitly says otherwise. Honor `defaultMode` and `allowedModes`, and preserve saved choices.
 Cloud availability selects free versus custom domains; it does not decide whether a UI is routed.
 
+Public deploy links open the configuration form first. Its destination settings are editable
+before Deploy. On a first source deployment, Deploy opens the shared server picker when
+multiple destinations are available, a hosted user is deploying to a connected SSH server,
+or an own-server link still needs an explicit choice. Prefer a connected server over an
+unpaid Cloud space when selecting a default.
+The dialog shows the project and branch and requires a ready selection to deploy. Catalog
+forms keep the same picker inline. Offer Add Server when no servers are connected.
+Keep loading and failed reads distinct from an empty list. Saved project destinations stay fixed.
+Hosted SSH setup opens without a billing read. Testing or saving an SSH connection checks
+the current allowance on the API. Keep entered credentials when closing the Manage dialog
+and clear them when the workspace or account changes.
+
 ## Checking a change
 
 Inspect light, dim, and dark themes; narrow and wide containers; and expanded and collapsed
@@ -1012,11 +1410,87 @@ disable mutations until current status is available. Ban actions select an expli
 jail; review the exact IP and jail before applying either action. Use server-reported
 management capability and the existing mail API; Cloud mail does not mount this panel.
 
-Cloud's Emails entry connects an existing IMAP/SMTP backend through the standard
-webmail app installer. Keep its client card beside a compact Managed email / Coming
-soon notice. Cloud mail entry points must not mount local server setup, registry or
-administration requests. Desktop and self-hosted instances retain the normal mail
-console and setup flow. Navigation remains Emails across these modes.
+Cloud Emails opens a single mail plan directly. Workspaces with multiple mail plans first see a card for each plan. Each card opens its own mail service or setup, and a back link returns to the cards. Hosted mailbox subscriptions open on the Overview tab of the shared mail admin panel.
+Before a worker is assigned, Overview shows plan limits, sending usage, mailbox hosting status and sender domains.
+The first sender domain can be connected directly from Overview. Submitting
+the domain opens its DNS ownership records. Sending shows one domain at a time. Use the same compact domain picker as DNS, including active mailbox domains that still need sending setup. Keep the selection in the URL and clear it when switching plans. The verification status, cap, test action, SMTP settings, API keys and examples follow that selection. Usage and plan-wide SMTP relay credentials stay available across domains.
+Overview links each sender to the Sending tab. Before mailbox hosting is active, the Domains tab uses the same domain inventory as self-hosted Mail, with ownership status and monthly sending usage. Each domain opens its own DNS review. Verification updates the records in place. On mailbox plans, Sending follows the selected mailbox domain and links to that review. Customers can choose another sender explicitly. **Review DNS records** stays available in each domain’s row menu. Fetch DNS details only on that explicit view.
+A ready sending domain offers **Send test email** alongside its DNS review link. Place **API keys** below the sender details. Its table shows the key prefix, creation date and last use, with revocation in the row menu. Beside it, under workspace usage, **Send from your app** provides the copyable endpoint, a domain-specific cURL example and links to the OpenShip SDK and API reference. Show the masked, copyable OpenShip key once. After dismissal, display only the stored prefix. Mark previously issued Oblien keys so their owners can revoke them after migration.
+The test uses the selected plan’s sending allowance and shows the provider receipt with a delivery status refresh.
+Before a mailbox host is assigned, the Mailboxes tab shows a webmail preview that opens at full size.
+Customers with mailbox coverage can activate an available shared or reserved host here.
+After activation, keep the preview until the first mailbox domain is added. **Add domain** opens the
+same setup within the Domains tab from Overview, Mailboxes and Sending. The tab header, dashboard buttons, domain guide and DNS records panel use the same components as the rest of Mail. Place the DNS guide beside the domain fields on desktop and stack it below on phones. Collect the domain first. Default to sending and receiving when both are available. Keep the receive-only option, description and quota under **Advanced**. **Review DNS records** uses the selected sender’s tenant-specific ownership proof for both receiving and sending. Receive-only setup has its own service proof. Request the sender identity when the customer reviews sending setup. The provider can issue signing and bounce records after sender ownership is verified. Present the receiving MX as a separate cutover after mailbox creation. Back preserves the draft. When adding inboxes to an existing sender, open verification directly.
+Show the selected mailbox plan’s storage limit beside its quota fields. A domain default applies to new mailboxes, which share the tenant’s storage allowance.
+After ownership verification, open the saved domain’s DNS tab. Reuse the self-hosted Mail **Records for publishing** panel for setup and saved domains. Each card shows the DNS type, any priority or verification feedback, and copyable Name and Value fields. A successful copy highlights the field while the records are open. **Copy all** in the panel header includes MX priorities. Show signing and bounce records as the provider issues them. For new sender registrations OpenShip requests `openship-bounce.<sending-domain>` as the return path. Publish the provider’s MX and SPF records at this subdomain. The receiving MX stays on the mailbox domain. Reopening a previously registered sender reuses its existing identity and credentials. One verification action refreshes the domain’s checks. Show pending DNS as a muted line with a clock and the last check time. Use a compact inline alert when the verification request fails.
+For receive-only domains, offer sending setup beside the saved hostname. Sending-only plans retain the sender form.
+On an empty Domains tab, place a short DNS guide beside the setup action, stacking it below on narrow screens. Describe the records relevant to that mail service and show their actual values during setup.
+Mail and deployment screens share the DNS provider connection, change preview and apply controls. Keep the domain, ownership status and verification action in one responsive header. Use compact provider controls during hosted setup, with manual setup selected by default. Review sending and receiving records together for the selected domain. Sending-only domains include signing and return-path records only. During inbox setup, show the incoming MX with a reminder to create a mailbox first. Include it in the provider preview once the mailbox exists. Apply only the reviewed changes. When all checks pass, replace the provider controls with a compact, copyable record table. Recheck MX and any dedicated mail hostname alongside the sender checks.
+If capacity is unavailable, show the hosting status with **Check availability** and a link to Sending.
+Keep the same availability and activation actions compact in Overview. Sending-only subscribers
+land on Sending. Their Mailboxes tab shows a webmail preview and a link to mailbox pricing.
+Paid Email API customers can review a change to a shared mailbox plan on their existing subscription.
+Customers with mailbox coverage enter setup, and existing mail services open their dashboard. For first-time users, show the webmail
+preview with a link to the Email plans tab in regular Billing and a Connect your mail server
+action. Existing OpenShip installations open their own authenticated Emails dashboard. Existing
+IMAP providers connect through the webmail app. Pricing and checkout belong in Billing, and
+the public Pricing page includes mail alongside compute and management. Billing lists active
+and pending email plans in its normal plan inventory. Mailboxes include the Email API.
+The hosted dashboard has Overview, Mailboxes, Domains and Sending tabs. Each
+domain links to its DNS records and mailbox list. The overview shows plan usage and
+the number of messages in the IMAP Inbox across the service, per domain and per mailbox.
+Use one Mailbox activity header above the two-column mailbox grid. Show the Inbox total for the current
+selection beside the heading. For multiple domains, put the domain switch in its own compact card above the protocol settings in the right column.
+On narrow hosted dashboards it sits directly above the mailbox activity. Its options include domain counts and it scopes
+the grid from the same Inbox snapshot. Each live address opens its domain’s mailbox list. Hosted mailbox cards
+show accepted and pending recipients against the sender’s monthly cap or the selected plan allowance.
+The Sending tab uses the same control for each sender domain. Billing admins can set a cap, block sending
+with a zero cap, or clear the cap to inherit the allowance. Other readers see usage. Hosted dashboards link to the
+published webmail address in the header. Once the workspace has an active mailbox, its IMAP and SMTP hostname
+and ports appear in the **Protocol settings** card beside mailbox activity. The card opens expanded. Show the copyable hostname once, with a Manage sending link on the right that opens the SMTP section. Pair incoming and outgoing settings in two columns.
+Sending has a collapsed **SMTP** section. Expand it to select a mailbox, copy its connection settings and manage device passwords when available.
+Load additional mailbox cards on demand.
+Hosted and self-hosted Mail use the same New mailbox dialog. Give the address and password a full row each. Place name and quota side by side when space permits and stack them on phones.
+In the Mailboxes table, use a labeled Manage menu for password changes, mailbox settings and deletion.
+The password dialog identifies the mailbox beside its avatar. Place Generate beside the label, with reveal and copy controls inside the full-width field. Delete opens a confirmation with the mailbox address.
+Show an unavailable count as a dash.
+Mail and project overviews share the same status card label and value typography. Mail quota rings round
+percentages down to whole numbers and show positive usage below one percent as `<1%`. The sending ring shows accepted
+recipients divided by the selected plan’s period allowance. Remaining capacity accounts for pending
+reservations. The overview puts accepted, pending and remaining counts behind the help icon
+beside Monthly sending. The Sending tab shows those details inline.
+Keep **Extra recipients** and the plan upgrade action compact beside the sending allowance.
+Each opens the mail pricing dialog. Show one-time pack prices and expiry before checkout.
+Use a single row of pricing cards on wide screens and wrap the cards as space narrows.
+
+In self-hosted Mail Server Setup, default to **OpenShip managed sending**. **Continue** opens the
+Sending API tier cards in the mail pricing dialog. Keep the form open during checkout and offer
+existing sending plans before asking for payment. Select the new plan once the linked workspace
+confirms the matching Sending API subscription. Below the pricing cards, explain who manages
+sending IP reputation and when the installer creates a domain-specific key. Keep domain setup
+and installation user-initiated. Show the reverse DNS prompt only for direct delivery.
+Use filled inputs without borders and a compact server summary with the next action on the right.
+Stack the summary below the form on narrow screens. Show provider credentials only for **Custom SMTP**.
+Keep **Direct delivery** available without linking a Cloud account.
+
+Use the shared pricing card skeleton while the Mail catalog loads in Billing and mail setup.
+Keep existing offers visible during a refresh. Use a compact switch for Shared mailboxes, Sending API and Dedicated mail server in Billing.
+Place it at the end of the product tabs below Support. On narrow screens, move the switch
+below the tabs and let the labels wrap. Keep the same order as public pricing. Use the selected product’s sending allowance and rate. Show mailbox and
+storage limits for inbox products. Dedicated mailbox capacity depends on the VM.
+Keep the pricing catalog focused on product selection and tier cards. Show the current tier on its card and keep dashboard and billing management actions in the plan detail view.
+Dedicated checkout reviews one monthly total, itemizing the new VM, usable mailbox storage and
+sending allowance. Each dedicated purchase opens an independent service in the same Emails panel.
+Dedicated Webmail gets a managed App address. Once the project exists, **Manage webmail address**
+opens its standard Domains tab, where customers can connect a custom hostname and verify DNS.
+Opening a dedicated plan stays in Emails. Its Overview, Mailboxes, Domains and Sending tabs use the same components as shared mail, including during provisioning. **Manage mail app** opens the linked project for deployment and webmail configuration.
+During installation the App overview shows separate statuses for the Webmail deployment and the mail
+engine. Link to the App’s deployments and offer mailbox sign-in once the complete service is ready.
+For an existing paid subscription, **Change plan** in Emails and Billing opens the plan cards
+for that subscription. Use the shared billing review to show changed allowances, the prorated
+amount due and the next invoice before confirmation. A larger dedicated disk stays on the
+existing VM and its restart appears in the review. Pending changes can be reopened from the
+same subscription to complete payment or cancel a scheduled change.
 
 When a mail registration has lost its webmail link, the Deploy webmail screen
 shows existing catalog apps that already use that mail hostname on the mail
@@ -1094,16 +1568,65 @@ available when the primary app is represented by a service row. The existing rol
 reads support from the API; do not add a duplicate primary application card. Service-only
 changes retain the web process and roles, while the toolbar wraps on narrow screens.
 
+Apps & Services uses one list from the first app onward. Primary applications use
+`WorkloadListItem` and `WorkloadDetailHeader`, the same row, header, switcher and tab
+layout as services. Keep the common tabs in the order Overview, Environment, Logs;
+show additional runtime capabilities before Settings. Adding infrastructure adds
+rows without relocating the application. `/services/application` is its stable
+address, including after its backing service row is created or the last companion
+is removed. The API's `applicationMode` resolves configuration ownership: project
+controls for an inherited primary app, service controls when existing overrides or
+a different deployment pipeline require them. Never discard service overrides to
+make the screen look uniform, and never send a synthetic app ID to service APIs.
+
+Reuse `EnvironmentPanel` and `EnvironmentVariables` in app details, services and
+shared project Settings. Keep primary app runtime configuration in its Settings
+tab; project Settings links there and owns shared inputs and project-wide limits.
+For a single app, the Settings environment shortcut opens its Environment tab.
+With companions, explicitly label project-wide inputs “Shared project environment”.
+Keep Save separate from Apply & restart and Rebuild & redeploy. Project apply stays
+available after reopening, uses the existing deployment engine, and links to its
+actual progress without claiming the running values are synchronized. Static and
+single-app Cloud destinations offer rebuilding. Service environments retain their
+live comparison, source review and focused apply operation. Protect integration
+values, preserve untouched secrets and drafts across local tabs, and retain import,
+text editing and download in the shared editor.
+
 Webhook delivery rows show a short, localized explanation below the repository when change analysis records a decision. Reuse the existing feed; keep unknown reason codes out of user-facing text.
+
+## Resource topology
+
+Use the shared topology canvas for projects, import and AWS review. Let service
+names wrap and measure the rendered cards before choosing a horizontal or vertical
+layout. Reserve space for route and binding labels. Keep repeated relationship
+details available on selection. Use a grid for unconnected resources.
+
+Open large diagrams at a readable zoom near the public entry point. Fit shows the
+entire graph. Arrange clears manual positions and recalculates the layout. Store
+manual positions only for saved projects. Workflow steps and expanded replicas
+keep their explicit coordinates.
 
 ## Topology scaling
 
-Node Overview offers a compact Scale action that opens the existing inspector.
-Keep replica controls directly accessible. For ordinary Docker services, lead with
-the existing Clone action and identify it as an independent copy, not synchronized
-replication. CPU, memory, swap and moving the environment belong in a collapsed
+The inspector's tab bar is the single Scale entry; do not repeat it as an Overview
+button. Show status once beside the resource name. Put lifecycle and deployment
+actions first in Overview; keep IDs, ports and addresses in a collapsed Runtime
+details section at the bottom. Use quiet filled action buttons, not a bordered
+card for a single status word.
+Keep replica controls directly accessible. Label environment-wide instance counts
+explicitly when opened from a service. Explain the fixed count, replacement of failed
+instances, and the limits of placing every instance on one server. For ordinary
+Docker services, identify Duplicate as a separate project with independent data,
+not synchronized replication. CPU, memory, swap and moving the environment belong in a collapsed
 Advanced section. Use short scope hints and the shared swap switch; retain resource
 validation, pending-change review and destination capability checks.
+Duplicate opens a readable 1040px dialog: service selection on the left, destination
+and copy name on the right, one action after both. Stack these on narrow screens.
+Allow the source server for copies and clear it when switching to Move. Do not
+enable submission until services have loaded; retain empty selections and provide
+retry on load failure. Explain the data-copy pause, independent storage, missing
+dependencies and absence of domains before confirmation. Progress and recovery stay
+in the shared migration session.
 Application replica changes show the observed and requested counts in a review
 before calling the existing configuration release API. Preserve stale-release
 preconditions and action locks. Unsupported Kubernetes Compose workloads, storage,
@@ -1154,6 +1677,20 @@ secret values out of the review. Save shared and local edits together, reject st
 reviews, and link to each affected service's existing environment apply/redeploy flow.
 Explain that these settings live in Openship and do not edit repository files.
 
+Show **Build & runtime**, **Build only**, and **Runtime only** as persistent tabs in editors that
+support phase selection. Selecting a tab opens its rows or text draft. New environments start
+on **Build & runtime**.
+
+Environment toolbars keep **Add variable** beside Paste/Upload .env, and insert its row at the
+top so long lists do not require scrolling to add a value. **Edit as text** switches the body of the
+same card to a .env textarea for the active scope. **Edit as rows** switches it back. After an edit,
+**Apply changes** validates the
+complete draft before updating the host's existing rows; Cancel discards it. Normal Save and
+deployment actions remain responsible for persistence and runtime changes. Preserve saved-value
+masks, secret classification, source identities and managed-row restrictions. Never fetch saved
+secret plaintext merely to open text editing. Quotes and multiline values use the shared .env
+parser and serializer; reject invalid syntax and duplicate keys instead of dropping lines.
+
 ### Adding project services
 
 - The topology resource chooser has a compact header with Close and a padded, scrollable body. Fit the chooser to its options within the canvas height; keep resource forms in the full-height inspector.
@@ -1161,10 +1698,13 @@ Explain that these settings live in Openship and do not edit repository files.
 - Repository builds use the current project's repository and branch. Browse folders and files through the shared repository path browser; manual paths remain available if browsing fails. Show build context and Dockerfile paths relative to the repository root, with inline validation and a save-then-deploy hint.
 - Reuse the existing service create fields and deployment action. Do not label every self-hosted destination “Local Docker” or add a second build pipeline for this form.
 
-Compose service routes reuse `PublicEndpointsCard` and `WwwDomainControls` for the
-wizard and Add domain form. Edit route reuses `RoutingSettingsCard` for the
-canonical target/status. Saving a service route continues through the shared
-DNS, verification, SSL and route-apply flow; a redirect hides its unused port.
+Project and Compose service routes reuse `PublicEndpointsCard` and `WwwDomainControls`
+in deployment, Add domain and saved-route editing. Offer www for each root domain,
+including multi-part suffixes, and omit it for subdomains and wildcards. Edit a
+service hostname and its www pair together; preserve other services, ports and domains.
+Keep changes as a draft until Save, then use the existing routing update and HTTPS
+verification flow without rebuilding the application. A new www hostname keeps its
+own DNS and SSL status; pending DNS must not make the existing domain look broken.
 
 ## Assistant workspace and consent
 
@@ -1233,20 +1773,31 @@ Collapse preserves unsent choices and text. Multiple requests
 share this panel, with separate drafts and retry identities; both live and message-mode
 questions use the existing response path. Show submission failures inside the panel and
 remove resolved questions when the conversation refreshes.
-Before the assistant is enabled, introduce **AI Agents** with a compact 30–36px
-heading, a short description and native provider marks. Group the host picker,
-single **Enable AI Agents** action and brief access guidance in one setup card.
-Pair it with a contained interactive preview of **Deploy**, **Investigate** and **Automate**;
-keep its example tabs, conversation and outcome on one surface. Avoid oversized
-marketing headlines and full-height vertical centering. Switch to two columns based
-on the available content width, so the same layout works beside the dashboard sidebar.
-Each explicitly labelled example shows a short request, three connected actions and an
-outcome. Reuse the character avatars and existing theme surfaces; keep accents to the
-avatars, native provider marks and a small outcome icon. No oversized illustration,
-feature-card grid, repeated onboarding steps or inactive automation toolbar.
+Before the assistant is enabled, use the normal `PageContainer` width and padding,
+a 24px page heading with subtitle, and 24px spacing below the header. Do not add
+another width cap or independent scrolling region inside the page. Match Projects
+and Servers with a 340px action sidebar, a 24px column gap and the 60rem container
+breakpoint. The left column has a standard centered empty-state card: 80px `ai-mcp`
+artwork, a 20px heading and a short description. Keep the **Deploy**, **Investigate**
+and **Automate** examples in a soft section below it. The right column has one
+**Build with your agent** card using standard `p-5` padding and a 16px heading, with
+native provider marks, a short explanation, the host picker, **Enable Agents** and
+brief access guidance. Codex and Claude Code use the native connection flow; Grok
+uses a custom API. Put the Antigravity and external-client **Settings → MCP** link
+below the setup card, as unboxed supporting text within the same sidebar.
+These marks do not advertise additional native runtimes. Reuse the shared icon
+renderer, with locally bundled Grok and Antigravity assets. Use shared
+`Tabs` for their local selection and keyboard behavior. Each example pairs compact
+`illustration-color` artwork and a short request with three connected actions and an
+outcome. Reuse `push-to-deploy`, `logs-monitoring` and `jobs-triggers`; keep outcome
+icons neutral so the examples do not resemble live health status. Avoid oversized
+marketing headlines, simulated chat bubbles and full-height vertical centering.
+Switch the introduction and example content to columns based on their own available
+width, so the layout also works beside the dashboard sidebar. No feature-card grid,
+repeated onboarding steps or inactive automation toolbar.
 Switching examples is local presentation only; it must not enable anything, start a
 conversation or execute a task. Tabs support arrow keys, Home and End, with visible focus.
-On small screens show the headline, setup action and native provider marks before the
+On small screens show the headline, native provider marks and setup action before the
 preview. Keep the host picker beside setup; if no eligible host exists, link to server
 setup. Mention the online host requirement in the automation example. Preserve the
 shared permission review, grant submission and native connection flow. Preparing access
@@ -1309,6 +1860,10 @@ Use one heading and one connection surface. Show each provider's name and mark o
 in the compact selector; do not repeat them as a second header inside its form.
 Keep connection status in the selector and host information in the footer.
 Use the shared connection forms in settings and agent-editor dialogs as well.
+Custom API setup reuses the native agent's setup control and installation polling.
+An absent agent is a setup state, not an outdated runtime. Preserve connection inputs
+while setup runs, and offer an update hint only after an available agent reports
+that custom API support is missing.
 Preserve unfinished sign-in forms when switching providers or returning to chat;
 hidden content must not capture keyboard focus. Identify the connection host.
 Using a different connection from an existing conversation opens a fresh chat;
@@ -1489,3 +2044,34 @@ Chat replies follow the authenticated user’s dashboard language. Persist that 
 without overwriting other settings. Account-link instructions and the URL are separate messages.
 Telegram uses a compact welcome menu, project/action buttons and a distinct confirmation;
 keep the text commands available for other providers. Buttons preserve the normal consent path.
+
+## Routing and visitor pages
+
+Domains & Routes uses the shared project section tabs: Domains, Routing, Access,
+Pages & maintenance, and Proxy. Keep rewrites and URL behavior in Routing; network
+rules and hostname sign-in controls belong in Access. Server-wide defaults live in
+Servers → Edge pages and use the same HTML library/editor as project overrides.
+
+Use semantic status colors for protection: a colored lock means confirmed active,
+warning means pending, and a failed read stays unknown. A saved hostname’s lock links
+to Access with that hostname selected in the URL. Keep sign-in method and password
+controls inline; custom HTML sits beside them when there is enough width. The deployment
+wizard uses the same editor in a wider dialog so it retains its unfinished deployment.
+Destructive removal requires confirmation. Put scope details in a disclosure rather
+than a large footer.
+
+Proxy groups stack vertically, with two columns of fields within each group when the
+container is wide enough. Technical directive names use the shared disclosure control.
+Virtual routes uses the `edge-routing` illustration with `illustration-color` for its
+empty state and a single Add route action, moving that action into the header once
+routes exist.
+
+HTML editors share upload, source and sandboxed preview controls. A file is authored
+once and assigned to maintenance, error statuses or the server’s default address page.
+Show inheritance explicitly when a hostname uses project defaults. Preserve drafts
+on failure and distinguish saved intent from confirmed edge application. A failed
+initial read must not open an editable empty configuration.
+Edge pages loading uses section-shaped skeletons for the scope, maintenance control,
+HTML library and error assignments, with neutral foreground placeholders visible in
+every theme and motion-safe animation. Keep loaded settings visible but disabled
+while reloading; initial read failures use `ConnectionNotice` with Retry.
