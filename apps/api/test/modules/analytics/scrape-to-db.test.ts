@@ -230,6 +230,45 @@ describe("retained minute history", () => {
   });
 });
 
+describe("previous UTC day", () => {
+  it("retries missing closeouts, persists final totals and never drains the same minutes twice", async () => {
+    const { postMgmtJson } = await import("@repo/platform/engine/lib/edge-management");
+    const { cacheStore } = await import("@repo/platform/engine/lib/cache-store/index");
+    const marks = new Map<string, number>();
+    const cache = await cacheStore<number>("analytics-scrape");
+    vi.mocked(cache.get).mockImplementation(async key => marks.get(key));
+    vi.mocked(cache.set).mockImplementation(async (key, value) => {
+      if (key.startsWith("finalized:")) marks.set(key, value);
+    });
+    const server = "s1", domain = "shop.example.com";
+    const previousWindows: number[][] = [];
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2027-01-01T00:13:00Z"));
+    const store = vi.mocked(cacheStore).mockResolvedValue(cache);
+    const collect = vi.mocked(postMgmtJson).mockImplementation(async (_server, _path, body) => {
+      const { day, domains: [{ from, to }] } = body as { day: string; domains: { from: number; to: number }[] };
+      if (day === "20261231") {
+        previousWindows.push([from, to]);
+        if (previousWindows.length === 1) return null;
+        return { domains: { [domain]: { rollup: { ...COLLECTED.domains[domain].rollup, day } } } };
+      }
+      return { domains: { [domain]: { rollup: { day, visitors: 1 } } } };
+    });
+    try {
+      for (let i = 0; i < 3; i++) await scrapeServer(server);
+      expect(previousWindows).toHaveLength(2);
+      for (const [from, to] of previousWindows) expect(from).toBeGreaterThan(to);
+      expect(h.geoUpserts.filter(row => row.day === "20261231")).toEqual([
+        { ...COLLECTED.domains[domain].rollup, serverId: server, domain, day: "20261231" },
+      ]);
+      expect(h.geoUpserts.filter(row => row.day === "20270101")).toHaveLength(3);
+    } finally {
+      clock.mockRestore();
+      collect.mockImplementation(async () => h.collected);
+      store.mockReset();
+    }
+  });
+});
+
 describe("paths and visitors", () => {
   it("persists normalized paths and the distinct-visitor count", async () => {
     const row = await scrapeAndGetRollup();

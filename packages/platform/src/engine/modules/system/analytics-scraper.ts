@@ -41,7 +41,7 @@
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import { repos } from "@repo/db";
 import { env } from "@repo/platform/engine/config/index";
-import { cacheStore } from "@repo/platform/engine/lib/cache-store/index";
+import { cacheStore, type CacheStore } from "@repo/platform/engine/lib/cache-store/index";
 import { systemDebug, formatDuration } from "@repo/platform/engine/lib/system-debug";
 import { fetchMgmt, postMgmtJson, probeMgmt } from "@repo/platform/engine/lib/edge-management";
 import { safeErrorMessage } from "@repo/core";
@@ -75,11 +75,45 @@ interface CollectDomain {
   };
 }
 
+type CollectResponse = { domains?: Record<string, CollectDomain> };
+
+function utcDay(ms: number) {
+  return new Date(ms).toISOString().slice(0, 10).replace(/-/g, "");
+}
+
+async function persistRollup(
+  serverId: string, domain: string, day: string, rollup: CollectDomain["rollup"],
+) {
+  // The daily rollup is NOT a flush: the edge holds running totals for the day
+  // (48h TTL), so each scrape re-reads the full day and the upsert overwrites.
+  // Deleting would lose the totals for every later scrape of the same day.
+  if (!rollup) return 0;
+  const countries = rollup.countries ?? {};
+  const paths = rollup.paths ?? {};
+  const statuses = rollup.statuses ?? {};
+  const visitors = typeof rollup.visitors === "number" ? rollup.visitors : 0;
+  // Write when ANY dimension has data. Gating on countries alone (as this did)
+  // meant a box with geo unavailable — every containerized edge, until the DB got
+  // baked into the image — persisted nothing at all, discarding the visitor, path
+  // and status counts it did have.
+  const hasData =
+    Object.keys(countries).length > 0 ||
+    Object.keys(paths).length > 0 ||
+    Object.keys(statuses).length > 0 ||
+    visitors > 0;
+  if (hasData) {
+    await repos.analytics.upsertGeo([
+      { serverId, domain, day: rollup.day ?? day, countries, visitors, paths, statuses },
+    ]);
+    return 1;
+  }
+  return 0;
+}
+
 /**
  * Collect one server's analytics into Postgres.
  *
- * ONE round trip and ONE shared-dict scan for the whole box, via
- * `POST /analytics/collect`.
+ * One batched minute drain per server, plus a read-only daily closeout.
  *
  * It used to loop the single-domain endpoints — a flush plus a rollup read per
  * domain — which cost 2N+1 unbounded `get_keys` scans of a 256 MB zone and 2N+1
@@ -87,7 +121,7 @@ interface CollectDomain {
  * dict lock against every nginx worker while it does, so on a 50-domain box that
  * was 101 full scans, on a schedule, to collect what a single pass already had.
  */
-async function scrapeServer(serverId: string): Promise<void> {
+async function scrapeServer(serverId: string, store: CacheStore<number>): Promise<void> {
   const startedAt = Date.now();
   debug(`scrape:start server=${serverId}`);
 
@@ -115,16 +149,16 @@ async function scrapeServer(serverId: string): Promise<void> {
   //    that the edge capped before reaching any live counters, stalling forever.
   //    Already-drained counters return nothing, so this also repairs retained gaps
   //    without recounting them. Keep the current, still-accumulating minute live.
-  const now = Math.floor(Date.now() / 60_000);
+  const now = Math.floor(startedAt / 60_000);
   const requested = domains.map(({ domain }) => ({ domain, from: now - 1440, to: now - 1 }));
 
   // 4. One call: flushes every domain's minute buckets (read + delete, atomic per
   //    key) and reads every domain's daily rollup, off a single dict scan.
-  const today = new Date().toISOString().slice(0, 10).replace(/-/g, ""); // YYYYMMDD
-  const collected = await postMgmtJson(serverId, "/analytics/collect", {
+  const today = utcDay(startedAt);
+  const collected = await postMgmtJson<CollectResponse>(serverId, "/analytics/collect", {
     day: today,
     domains: requested,
-  }) as { domains?: Record<string, CollectDomain> } | null;
+  });
 
   const byDomain = collected?.domains;
   if (!byDomain) {
@@ -157,29 +191,33 @@ async function scrapeServer(serverId: string): Promise<void> {
       bucketRows += buckets.length;
     }
 
-    // The daily rollup is NOT a flush: the edge holds running totals for the day
-    // (48h TTL), so each scrape re-reads the full day and the upsert overwrites.
-    // Deleting would lose the totals for every later scrape of the same day.
-    const rollup = result.rollup;
-    if (!rollup) continue;
-    const countries = rollup.countries ?? {};
-    const paths = rollup.paths ?? {};
-    const statuses = rollup.statuses ?? {};
-    const visitors = typeof rollup.visitors === "number" ? rollup.visitors : 0;
-    // Write when ANY dimension has data. Gating on countries alone (as this did)
-    // meant a box with geo unavailable — every containerized edge, until the DB got
-    // baked into the image — persisted nothing at all, discarding the visitor, path
-    // and status counts it did have.
-    const hasData =
-      Object.keys(countries).length > 0 ||
-      Object.keys(paths).length > 0 ||
-      Object.keys(statuses).length > 0 ||
-      visitors > 0;
-    if (hasData) {
-      await repos.analytics.upsertGeo([
-        { serverId, domain, day: rollup.day ?? today, countries, visitors, paths, statuses },
-      ]);
-      rollupRows += 1;
+    rollupRows += await persistRollup(serverId, domain, today, result.rollup);
+  }
+
+  // The last scheduled run can be minutes before midnight. Finalize the
+  // previous UTC day once per server, while all its 48-hour counters survive.
+  // Reuse the existing batch endpoint with an empty inclusive minute window.
+  // This works on deployed edges and cannot drain the active minute.
+  if (requested.some(({ domain }) => byDomain[domain]?.rollup?.day === today)) {
+    const previous = utcDay(startedAt - 86_400_000);
+    const key = "finalized:" + serverId + ":" + previous;
+    if (!(await store.get(key))) {
+      const closed = await postMgmtJson<CollectResponse>(serverId, "/analytics/collect", {
+        day: previous,
+        domains: requested.map(({ domain }) => ({ domain, from: now, to: now - 1 })),
+      });
+      // Retry incomplete reads on the next scrape. Never replace a populated
+      // day with an empty response following an edge restart.
+      let complete = true;
+      for (const { domain } of requested) {
+        const rollup = closed?.domains?.[domain]?.rollup;
+        if (rollup?.day !== previous) {
+          complete = false;
+          continue;
+        }
+        rollupRows += await persistRollup(serverId, domain, previous, rollup);
+      }
+      if (complete) await store.set(key, startedAt, 86_400);
     }
   }
 
@@ -238,7 +276,7 @@ export function scrapeServerIfStale(serverId: string): Promise<void> {
       // Presence of the key = scraped within the window → throttled, skip.
       if (await store.get(key)) return;
       try {
-        await scrapeServer(serverId);
+        await scrapeServer(serverId, store);
       } catch (err) {
         observeCaughtError(err, "platform/engine/modules/system/analytics-scraper");
         debug(`scrape-on-demand:error server=${serverId} ${safeErrorMessage(err)}`);
