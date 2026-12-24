@@ -15,6 +15,49 @@ const managerInfo = {
   },
 };
 
+describe("Docker migration image admission", () => {
+  const source = { containerId: "c".repeat(64), deploymentId: "active" };
+  const image = "registry.example.test/team/app@sha256:" + "a".repeat(64);
+  const labels = { "openship.project": "app", "openship.deployment": source.deploymentId };
+  const container = {
+    Id: source.containerId, State: { Running: true }, Config: { Labels: labels },
+    Image: "reviewed-image", Mounts: [],
+  };
+  function fixture(patch: object = {}, volumes?: Record<string, object>) {
+    const docker = {
+      modem: { dial: (_request: unknown, done: (err: null, data: object) => void) => done(null, managerInfo) },
+      getContainer: () => ({ inspect: async () => ({ ...container, ...patch }) }),
+      getImage: () => ({ inspect: async () => ({ Id: container.Image, Config: { Volumes: volumes } }) }),
+    };
+    const publishImage = vi.fn();
+    const runtime = new SwarmRuntime({
+      projectId: "app", runtimeId: "installation", clusterUid: "cluster", managerNodeId: "manager",
+      config: { replicas: 2 }, resolveRegistryAuth: async () => undefined,
+      builder: async () => ({ docker, publishImage }) as unknown as DockerRuntime,
+    });
+    return { runtime, publishImage };
+  }
+  it("reuses an immutable prebuilt image without pushing a copy", async () => {
+    const { runtime, publishImage } = fixture();
+    expect(await runtime.migrateDockerImage(source, image, "session", new BuildLogger(() => {}))).toBe(image);
+    expect(publishImage).not.toHaveBeenCalled();
+  });
+  it.each([
+    { State: { Running: false } }, { Id: "wrong-container" }, { Image: "someone-else" },
+    { Mounts: [{ Type: "bind" }] }, { Mounts: [{ Type: "volume" }] },
+    { Config: { Labels: { ...labels, "openship.project": "other" } } },
+    { Config: { Labels: { ...labels, "openship.deployment": "old" } } },
+  ])("rejects unexpected live Docker state before publication: %j", async patch => {
+    const { runtime, publishImage } = fixture(patch);
+    await expect(runtime.migrateDockerImage(source, image, "session", new BuildLogger(() => {}))).rejects.toThrow();
+    expect(publishImage).not.toHaveBeenCalled();
+  });
+  it("checks image-declared volumes even without a recorded mount", async () => {
+    const { runtime } = fixture({}, { "/data": {} });
+    await expect(runtime.inspectDockerSource(source, image)).rejects.toMatchObject({ code: "CLUSTER_MIGRATION_STORAGE" });
+  });
+});
+
 describe("Swarm overlay network allocation", () => {
   it.each([true, false])(
     "requires encryption after allocation (encrypted: %s)",
