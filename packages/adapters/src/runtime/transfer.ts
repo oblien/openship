@@ -3,18 +3,11 @@ import { execFile } from "node:child_process";
 import type { VMHandle } from "oblien";
 
 import { TRANSFER_EXCLUDES, safeErrorMessage } from "@repo/core";
-import { getTarCreateEnv, prepareSourceTarArgs } from "../archive";
+import { getTarCreateEnv, prepareSourceTarArgs, type TarTransferOptions } from "../archive";
 import type { CommandExecutor } from "../types";
 import { BuildLogger, sq } from "./build-pipeline";
 
-export interface DirectoryTransferOptions {
-  excludes?: string[];
-  /** When set, only these paths are transferred (overrides excludes). */
-  includes?: string[];
-  /** Paths added on top of the git-truth list to ship gitignored build output
-   *  (e.g. `.next`). See `TarTransferOptions.alsoInclude`. */
-  alsoInclude?: string[];
-}
+export type DirectoryTransferOptions = TarTransferOptions;
 
 export type LocalDirectoryTarget =
   | {
@@ -38,11 +31,7 @@ export async function transferLocalDirectory(
 ): Promise<void> {
   if (target.kind === "executor") {
     logger.log(`Transferring ${localPath} → ${target.path}...\n`);
-    await target.executor.transferIn(localPath, target.path, logger.callback, {
-      excludes: options?.excludes,
-      includes: options?.includes,
-      alsoInclude: options?.alsoInclude,
-    });
+    await target.executor.transferIn(localPath, target.path, logger.callback, options);
 
     // Validate transfer: verify the target directory is non-empty
     await verifyExecutorTransfer(target.executor, target.path, logger);
@@ -105,9 +94,8 @@ async function createTarball(
   options?: DirectoryTransferOptions,
 ): Promise<Buffer> {
   const { args, cleanup } = await prepareSourceTarArgs(localPath, {
+    ...options,
     excludes: options?.excludes ?? [...TRANSFER_EXCLUDES],
-    includes: options?.includes,
-    alsoInclude: options?.alsoInclude,
   });
 
   try {

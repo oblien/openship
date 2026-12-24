@@ -17,6 +17,9 @@ const ROOT_ONLY_EXCLUDES = new Set<string>(PACKAGE_ROOT_ONLY_EXCLUDES);
 const NOOP_CLEANUP = async () => {};
 
 export interface TarTransferOptions {
+  /** Only the authorized original host checkout may supply Git configuration.
+   * A staging directory, archive or derived copy never inherits this privilege. */
+  trustedGitRoot?: string;
   excludes?: string[];
   includes?: string[];
   /**
@@ -113,7 +116,7 @@ async function existingRelativePaths(root: string, paths?: string[]): Promise<st
  * Precedence:
  *   1. Explicit `includes` (compiled stacks ship only their built output dirs,
  *      which are themselves gitignored) → pack exactly those, never the git list.
- *   2. Git work tree → pack the git-truth file list via `--files-from` (no
+ *   2. Trusted local Git work tree → pack the git-truth file list via `--files-from` (no
  *      `--exclude` globbing, so `[id]` / `(group)` route dirs and tracked
  *      `build/` folders all survive regardless of tar flavour).
  *   3. No git → name-based `--exclude` fallback (best-effort anchoring).
@@ -122,7 +125,7 @@ export async function prepareSourceTarArgs(
   localPath: string,
   options?: TarTransferOptions,
 ): Promise<{ args: string[]; cleanup: () => Promise<void> }> {
-  if (options?.includes?.length) {
+  if (options?.trustedGitRoot !== localPath || options.includes?.length) {
     return { args: getTarCreateArgs(localPath, options), cleanup: NOOP_CLEANUP };
   }
 
@@ -157,7 +160,8 @@ export function getTarCreateArgs(localPath: string, options?: TarTransferOptions
     return args;
   }
 
-  for (const exclude of options?.excludes ?? []) {
+  // Do not propagate repository metadata from old staging directories either.
+  for (const exclude of new Set([".git", ...(options?.excludes ?? [])])) {
     // Ambiguous output names (build/dist/data) also occur as real source
     // folders. Anchor them to the archive root (`./name`) so nested source
     // isn't deleted. NOTE: GNU tar honours this anchor; bsdtar does not — which

@@ -392,7 +392,9 @@ export class CloudDockerRuntime extends DockerRuntime {
         if (await prepareRemoteSource(this.connection, config, source, logger)) {
           // The source capability supplies already-authorized uploaded bytes.
         } else if (config.localPath) {
-          await this.executor.transferIn(config.localPath, source, logger.callback);
+          await this.executor.transferIn(config.localPath, source, logger.callback, {
+            trustedGitRoot: config.trustedGitRoot,
+          });
         } else if (config.repoUrl) {
           await super.cloneSourceOnRemote(config, source, logger);
         }

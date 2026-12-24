@@ -23,7 +23,7 @@ const cleanups: string[] = [];
 
 /** Pack `repo` with the given options and return the archive's entry paths. */
 async function listArchive(opts?: Parameters<typeof prepareSourceTarArgs>[1]): Promise<string[]> {
-  const { args, cleanup } = await prepareSourceTarArgs(repo, opts);
+  const { args, cleanup } = await prepareSourceTarArgs(repo, { trustedGitRoot: repo, ...opts });
   try {
     const { stdout } = await exec("tar", args, {
       encoding: "buffer",
@@ -73,6 +73,18 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await Promise.all(cleanups.map((d) => rm(d, { recursive: true, force: true }).catch(() => {})));
+});
+
+it("packs staged and derived directories without selecting the Git file list", async () => {
+  // Even a real worktree is untrusted by default. Copying the original tree
+  // to a build context must not carry its Git trust to the new directory.
+  for (const trustedGitRoot of [undefined, join(repo, "other")]) {
+    const { args, cleanup } = await prepareSourceTarArgs(repo, { trustedGitRoot });
+    try {
+      expect(args).not.toContain("-T");
+      expect(args).toContain("--exclude=.git");
+    } finally { await cleanup(); }
+  }
 });
 
 describe("prepareSourceTarArgs alsoInclude (git-truth branch)", () => {

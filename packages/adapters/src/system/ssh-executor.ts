@@ -5,7 +5,7 @@ import { mkdtemp, rm as fsRm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, posix } from "node:path";
 
-import { prepareSourceTarArgs } from "../archive";
+import { prepareSourceTarArgs, type TarTransferOptions } from "../archive";
 import type {
   CommandExecutor,
   FileStat,
@@ -1193,7 +1193,7 @@ export class SshExecutor implements CommandExecutor {
     localPath: string,
     remotePath: string,
     onLog?: (log: LogEntry) => void,
-    options?: { excludes?: string[]; includes?: string[]; alsoInclude?: string[] },
+    options?: TarTransferOptions,
   ): Promise<void> {
     // Pack the tree into ONE archive, upload that single file, verify + extract.
     // Transport: rsync (fast + resumable) when the toolchain allows; otherwise
@@ -1201,9 +1201,8 @@ export class SshExecutor implements CommandExecutor {
     const deps = { config: this.config, hasRemoteCommand: (c: string) => this.hasRemoteCommand(c) };
     const excludes = options?.excludes ?? [...TRANSFER_EXCLUDES];
     const { args: tarArgs, cleanup: cleanupTarList } = await prepareSourceTarArgs(localPath, {
+      ...options,
       excludes,
-      includes: options?.includes,
-      alsoInclude: options?.alsoInclude,
     });
     const tmpLocalDir = await mkdtemp(join(tmpdir(), "openship-xfer-"));
     const localArchive = join(tmpLocalDir, "context.tar.gz");

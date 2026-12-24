@@ -11,6 +11,12 @@ import { ValidationError, type CodeSource } from "@repo/contracts";
 export const SOURCE_EXCLUSIONS = new Set(["node_modules", ".git", ".DS_Store"]);
 export { MAX_SOURCE_BYTES, MAX_SOURCE_ENTRIES };
 
+/** Reject repository directories and worktree pointer files at any depth. */
+export function assertNoGitMetadata(path: string): void {
+  if (path.split("/").some(part => /^\.git[ .]*$/i.test(part)))
+    throw new ValidationError("Remove Git repository metadata before uploading source.");
+}
+
 export function assertSourcePathContained(root: string, path: string): void {
   const target = relative(root, path);
   if (target === ".." || target.startsWith("../") || target.startsWith("..\\") || isAbsolute(target))
@@ -47,6 +53,7 @@ export function sourceFileEntries(source: CodeSource): Array<[string, string | U
   const entries = Object.entries(source.files).map(([path, data]): [string, string | Uint8Array] => {
     if (!path || path.includes("\\") || path.includes("\0") || isAbsolute(path) || /^[a-z]:/i.test(path) || path.split("/").some(p => !p || p === "." || p === ".."))
       throw new ValidationError("Generated file paths must be relative and cannot traverse directories");
+    assertNoGitMetadata(path);
     if (typeof data !== "string" && !(data instanceof Uint8Array)) throw new ValidationError("Generated file contents must be strings or Uint8Array values");
     total += typeof data === "string" ? Buffer.byteLength(data) : data.byteLength;
     if (total > MAX_SOURCE_BYTES) throw new ValidationError("Source exceeds the 300MB limit");

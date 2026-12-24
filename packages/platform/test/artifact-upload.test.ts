@@ -4,6 +4,8 @@ import { dirname, join } from "node:path";
 import { zipSync, strToU8, type Zippable } from "fflate";
 import { extract } from "tar";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { extractArtifactZip } from "../src/source-archive";
+import { sourceFileEntries } from "../src/source-files";
 import { preparePublish } from "../src/artifacts/prepare";
 import { admitPublish, publishOwners, reclaimPublishes, retainPublish, verifyPublish } from "../src/publish-store";
 
@@ -229,6 +231,15 @@ it("selects an inspected entry in one upload, binds it once and hides internal m
     deleteFolderSession(session.id);
   }
 }, 30000);
+
+it("keeps Git metadata out of artifact ZIPs and generated source", async () => {
+  const files = { "nested/.git": strToU8("metadata") };
+  const archive = join(dir, "payload.zip");
+  await writeFile(archive, zipSync(files));
+  await expect(extractArtifactZip(archive, join(dir, "context"))).rejects.toThrow(/Git/);
+  expect(() => sourceFileEntries({ type: "files", files })).toThrow(/Git/);
+  expect(sourceFileEntries({ type: "files", files: { ".gitignore": "ignored" } })).toHaveLength(1);
+});
 
 it("only recognizes the original project's retained context outside native source roots", async () => {
   vi.stubEnv("INTERNAL_TOKEN", crypto.randomUUID());
