@@ -338,7 +338,7 @@
       "duplicate": "复制",
       "intentMove": "迁移",
       "intentCopy": "复制",
-      "intentMoveHint": "项目整体迁移。确认后，其容器和数据卷将从旧服务器上移除。",
+      "intentMoveHint": "迁移完成后，你可以保留已停止的原容器，也可以将其删除。原数据卷会保留在原服务器上。",
       "intentCopyHint": "创建独立项目，拥有自己的设置和数据。",
       "duplicateServices": "复制服务",
       "reviewCopy": "检查副本",

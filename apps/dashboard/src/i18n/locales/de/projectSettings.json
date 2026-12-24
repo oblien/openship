@@ -338,7 +338,7 @@
       "duplicate": "Duplizieren",
       "intentMove": "Verschieben",
       "intentCopy": "Duplizieren",
-      "intentMoveHint": "Das Projekt zieht um. Container und Volumes werden nach deiner Bestätigung vom alten Server entfernt.",
+      "intentMoveHint": "Nach dem Umzug kannst du die ursprünglichen Container gestoppt lassen oder entfernen. Die Volumes bleiben auf dem bisherigen Server.",
       "intentCopyHint": "Erstellt ein separates Projekt mit eigenen Einstellungen und Daten.",
       "duplicateServices": "Dienste duplizieren",
       "reviewCopy": "Kopie prüfen",

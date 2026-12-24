@@ -360,7 +360,7 @@
       "duplicate": "Çoğalt",
       "intentMove": "Taşı",
       "intentCopy": "Çoğalt",
-      "intentMoveHint": "Proje taşınır. Onayladığınızda konteynerleri ve volume'ları eski sunucudan silinir.",
+      "intentMoveHint": "Taşıma sonrasında eski konteynerleri durdurulmuş halde tutabilir veya silebilirsiniz. Veri birimleri eski sunucuda kalır.",
       "intentCopyHint": "Kendi ayarları ve verileri olan ayrı bir proje oluşturur.",
       "duplicateServices": "Hizmetleri çoğalt",
       "reviewCopy": "Kopyayı incele",

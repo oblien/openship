@@ -338,7 +338,7 @@
       "duplicate": "Dupliquer",
       "intentMove": "Déplacer",
       "intentCopy": "Dupliquer",
-      "intentMoveHint": "Le projet déménage. Ses conteneurs et volumes sont supprimés de l'ancien serveur après votre confirmation.",
+      "intentMoveHint": "Après la migration, vous pouvez laisser les conteneurs d’origine à l’arrêt ou les supprimer. Les volumes restent sur le serveur d’origine.",
       "intentCopyHint": "Crée un projet indépendant avec ses propres réglages et données.",
       "duplicateServices": "Dupliquer les services",
       "reviewCopy": "Vérifier la copie",

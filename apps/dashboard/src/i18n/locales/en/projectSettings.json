@@ -360,7 +360,7 @@
       "duplicate": "Duplicate",
       "intentMove": "Move",
       "intentCopy": "Duplicate",
-      "intentMoveHint": "The project moves. Its containers and volumes are removed from the old server once you confirm.",
+      "intentMoveHint": "After the move, you choose whether to keep the original containers stopped or remove them. The original volumes stay on the old server.",
       "intentCopyHint": "Creates a separate project with its own settings and data.",
       "duplicateServices": "Duplicate services",
       "reviewCopy": "Review copy",

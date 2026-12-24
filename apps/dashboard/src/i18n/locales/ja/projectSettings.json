@@ -338,7 +338,7 @@
       "duplicate": "複製",
       "intentMove": "移動",
       "intentCopy": "複製",
-      "intentMoveHint": "プロジェクトそのものが移動します。確認後、旧サーバーからコンテナとボリュームが削除されます。",
+      "intentMoveHint": "移行後、元のコンテナを停止したまま残すか、削除するかを選択できます。元のボリュームは移行元のサーバーに残ります。",
       "intentCopyHint": "独自の設定とデータを持つ別のプロジェクトを作成します。",
       "duplicateServices": "サービスを複製",
       "reviewCopy": "コピー内容を確認",
