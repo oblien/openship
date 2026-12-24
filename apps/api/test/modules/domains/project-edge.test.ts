@@ -177,7 +177,7 @@ describe("pending domains recover after edge setup without a restart", () => {
     expect(io.events).toContain("service paths");
   });
 
-  it("repairs proven restart drift under the project lock without SSL or provisioning", async () => {
+  async function restartFixture() {
     await repos.project.update(projectId, { routeStrategy: "container-ip", port: 80 });
     const target = await resolveProjectServer(projectId, ctx.organizationId);
     if ("error" in target) throw new Error(target.error);
@@ -188,6 +188,11 @@ describe("pending domains recover after edge setup without a restart", () => {
     });
     const run = (org = ctx.organizationId, server = serverId, release = deployment.id, active = true) =>
       repairRestartedUpstreams(org, server, new Map([[projectId, release]]), () => active);
+    return { project: target.project, run };
+  }
+
+  it("repairs proven restart drift under the project lock without SSL or provisioning", async () => {
+    const { run } = await restartFixture();
     await run("unrelated");
     await run(undefined, "wrong-server");
     await run(undefined, undefined, "stale-release");
@@ -201,6 +206,14 @@ describe("pending domains recover after edge setup without a restart", () => {
     io.runtime.getContainerInfo.mockResolvedValue({ status: "running", ip: "172.19.0.5" });
     await run();
     expect(io.events).toEqual(["project routes", "service paths"]);
+  });
+
+  it("leaves restart repair to an in-flight rollout even if a newer history row is terminal", async () => {
+    const { project, run } = await restartFixture();
+    io.runtime.getContainerInfo.mockResolvedValue({ status: "running", ip: "172.19.0.5" });
+    await seedDeployment(project, { status: "deploying", createdAt: new Date(0) });
+    await run();
+    expect(io.events).toEqual([]);
   });
 
   it("checks direct service routes and resolves a project domain by its published port", async () => {

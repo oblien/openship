@@ -39,7 +39,6 @@ import { withServerExecution } from "../../lib/server-execution";
 import { canRouteSelfApp } from "../../lib/self-app-routing";
 import { findLocalServer } from "../../lib/startup/self-server";
 import { resolveProjectLiveDeployTarget } from "../projects/project-deploy-target";
-import { deploymentIsInFlight } from "../projects/deployment-flags";
 import { restoreProjectRouting } from "../deployments/compose/recover-service-routing";
 import { applyProjectRouting } from "./routing-apply.service";
 import { reapplyProjectLiveRoutes } from "./project-route.service";
@@ -208,10 +207,12 @@ export async function repairRestartedUpstreams(
             if (!edge) throw new Error("The serving OpenShip edge is unavailable");
             return scanRunningOpenshipEdge(executor, edge);
           }));
-        if (stale.length && !deploymentIsInFlight(await repos.deployment.findLatestByProject(projectId)) && active()) {
-          // The managed hostname mapping did not change, only the local upstream.
-          await restoreProjectRouting(project, null, true);
-        }
+        if (!stale.length || !active()) return;
+        // A newer terminal row can hide an older rollout or a cancelled worker
+        // that is still releasing resources. Use the project lifecycle barrier.
+        const inFlight = await repos.deployment.listInFlightByProject(projectId);
+        if (inFlight.length || !active()) return;
+        await restoreProjectRouting(project, null, true);
       });
     } catch (error) {
       observeCaughtError(error, "platform/engine/modules/domains/project-edge.service");
