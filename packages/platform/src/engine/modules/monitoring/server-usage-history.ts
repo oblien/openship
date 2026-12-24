@@ -12,7 +12,7 @@
  */
 
 import { repos, RESOURCE_BUCKET_MINUTES, type ServerUsageRow } from "@repo/db";
-import { NotFoundError } from "@repo/core";
+import { isGrantRestricted, NotFoundError } from "@repo/core";
 import type { ServerUsageHistory } from "@repo/contracts";
 import type { ExecutionContext } from "../../../context";
 import { readableServerProjects } from "../../lib/authorized-projects";
@@ -41,6 +41,8 @@ export async function getServerUsageHistory(
   if (!window) return { granularityMinutes: RESOURCE_BUCKET_MINUTES, projects: [], buckets: [] };
   const { fromMinute, toMinute, width } = window;
   const projects = await readableServerProjects(ctx, serverId);
+  // Host processes cannot be attributed to a granted project. Match live Activity.
+  const includeProcesses = !isGrantRestricted(ctx);
   const range = { serverId, fromMinute, toMinute: window.throughMinute };
   const [hostRows, projectRows] = await Promise.all([
     repos.serverUsage.querySamples(range),
@@ -129,7 +131,7 @@ export async function getServerUsageHistory(
       otherCpuPercent: round(Math.max(0, cpuPercent - shares.reduce((sum, p) => sum + p.cpuPercent, 0))),
       otherMemoryMb: round(Math.max(0, memoryUsedMb - shares.reduce((sum, p) => sum + p.memoryMb, 0))),
       processMinute: busiest.minute,
-      processes: hostProcessShares(busiest.topProcesses, busiest.cpuCores),
+      processes: includeProcesses ? hostProcessShares(busiest.topProcesses, busiest.cpuCores) : [],
     });
   }
 

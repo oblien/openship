@@ -6,10 +6,11 @@ import { isInfrastructureServer } from "@repo/platform/engine/modules/system/ser
 import { seedDeployment, seedOrg, seedProject, setActive } from "../../helpers/seed";
 
 let ctx: ExecutionContext;
+let ownerCtx: ExecutionContext;
 const BASE = 1_000_000;
 const iso = (minute: number) => new Date(minute * 60_000).toISOString();
 const range = { from: iso(BASE), to: iso(BASE + 15) };
-const read = (minutes = 15) => getServerUsageHistory(ctx, "s1", { ...range, to: iso(BASE + minutes) });
+const read = (minutes = 15, caller = ctx) => getServerUsageHistory(caller, "s1", { ...range, to: iso(BASE + minutes) });
 const host = (minute: number, over: Partial<NewServerUsage> = {}): NewServerUsage => ({
   serverId: "s1", minute, cpuPercent: 50, cpuCores: 4, load1: 1, memoryUsedMb: 4000, memoryTotalMb: 8000,
   diskUsedMb: 100, diskTotalMb: 1000, ...over,
@@ -20,6 +21,7 @@ const app = (minute: number, projectId: string, cpuPercent: number, memoryMb: nu
 // Exercise the migrated tables, deployment bindings and real grant resolver.
 beforeAll(async () => {
   const { organizationId, userId: owner } = await seedOrg();
+  ownerCtx = { organizationId, userId: owner, role: "owner", scopeMode: "fixed" } as ExecutionContext;
   const { userId } = await seedOrg();
   await db.insert(schema.member).values({ id: "reader", userId, organizationId, role: "restricted" });
   ctx = { organizationId, userId, role: "restricted", scopeMode: "fixed" } as ExecutionContext;
@@ -67,7 +69,7 @@ describe("getServerUsageHistory", () => {
       host(BASE, { cpuPercent: 70, topProcesses: [{ pid: 7, name: "node", cpuPercent: 200, memoryMb: 300 }] }),
       host(BASE + 5, { cpuCores: 8 }),
     ]);
-    const { buckets } = await read(1440);
+    const { buckets } = await read(1440, ownerCtx);
     expect(buckets[0]?.processes[0]?.cpuPercent).toBe(50);
   });
 
@@ -138,10 +140,11 @@ describe("getServerUsageHistory", () => {
     expect(buckets.map((b) => b.hasData)).toEqual([true, false, false, true]);
   });
 
-  it("shows processes as a share of the server", async () => {
+  it("keeps per-process shares for owners and omits host processes for restricted readers", async () => {
     await db.insert(schema.serverUsage).values([host(BASE, { topProcesses: [{ pid: 7, name: "node", cpuPercent: 200, memoryMb: 300 }] })]);
-    const { buckets } = await read();
+    const { buckets } = await read(15, ownerCtx);
     expect(buckets[0]!.processes).toEqual([{ pid: 7, name: "node", cpuPercent: 50, memoryMb: 300 }]);
+    expect((await read()).buckets[0]).toMatchObject({ cpuPercent: 50, processes: [] });
   });
 
   it("leaves per-core figures out when the host did not report its cores", async () => {

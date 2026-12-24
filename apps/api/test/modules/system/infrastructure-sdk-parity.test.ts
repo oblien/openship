@@ -7,6 +7,7 @@ import { Hono } from "hono";
 import { db, schema, repos, RESOURCE_BUCKET_MINUTES } from "@repo/db";
 import { createShip } from "@repo/sdk/native";
 import { OpenshipClient } from "@repo/sdk/client";
+import { mintPatToken } from "@repo/platform/engine/lib/pat";
 import { getPlatformKernel } from "@repo/platform/engine/lib/platform";
 import { sshManager } from "@repo/platform/engine/lib/ssh-manager";
 import { serverResourceRoutes } from "../../../src/modules/system/server-resource.routes";
@@ -48,6 +49,19 @@ async function clients(owner: SeededOwner) {
     fetch: ((url, init) => app.request(url as string, init)) as typeof fetch,
   });
   return { native: native.servers, remote: remote.servers, projects: remote.projects };
+}
+async function restrictedClients(owner: SeededOwner, grants: ["server" | "project", string][]) {
+  const reader = await seedOwner({ bound: false });
+  await db.insert(schema.member).values({
+    id: crypto.randomUUID(), organizationId: owner.orgId, userId: reader.userId, role: "restricted",
+  });
+  for (const [resourceType, resourceId] of grants) {
+    await repos.resourceGrant.upsert({
+      organizationId: owner.orgId, userId: reader.userId, resourceType, resourceId,
+      permissions: ["read"], grantedByUserId: owner.userId,
+    });
+  }
+  return clients({ ...reader, orgId: owner.orgId });
 }
 const nativeInput = (serverIds: string[], cidr = "10.20.0.0/24") => ({
   requestId: crypto.randomUUID(),
@@ -133,21 +147,14 @@ describe("independent infrastructure through native SDK and HTTP", () => {
       await expect(client.usageConsumers(serverId, { resource: "compute" })).rejects.toMatchObject({ code: "NOT_FOUND" });
     }
     await expect(remote.usageConsumers(serverId, { resource: "other" as never })).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
-    const reader = await seedOwner({ bound: false });
-    await db.insert(schema.member).values({
-      id: crypto.randomUUID(), organizationId: owner.orgId, userId: reader.userId, role: "restricted",
-    });
-    for (const [resourceType, resourceId] of [["server", serverId], ["project", project.id]] as const) {
-      await repos.resourceGrant.upsert({
-        organizationId: owner.orgId, userId: reader.userId, resourceType, resourceId,
-        permissions: ["read"], grantedByUserId: owner.userId,
-      });
-    }
-    const scoped = await clients({ ...reader, orgId: owner.orgId });
+    const scoped = await restrictedClients(owner, [["server", serverId], ["project", project.id]]);
     const restricted = await scoped.native.usageConsumers(serverId, { resource: "compute" });
     expect(restricted.projects).toMatchObject([{ id: project.id, canStop: false, canDelete: false }]);
     expect(restricted.processes).toEqual([]);
     expect(restricted.host).toBeUndefined();
+    const review = { expectedDeploymentId: release.id };
+    await expect(scoped.projects.disable(project.id, review)).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(scoped.projects.remove(project.id, review)).rejects.toMatchObject({ code: "NOT_FOUND" });
     expect((await scoped.native.usageConsumers(serverId, { resource: "disk" })).storage).toBeUndefined();
     for (const client of [scoped.native, scoped.remote]) {
       const abort = new AbortController();
@@ -234,11 +241,31 @@ describe("independent infrastructure through native SDK and HTTP", () => {
     const hostWork = vi.spyOn(sshManager, "withExecutor").mockRejectedValue(new Error("Unexpected host work"));
     const minute = 30_000_000;
     const range = { from: new Date(minute * 60_000).toISOString(), to: new Date((minute + 5) * 60_000).toISOString() };
-    await repos.serverUsage.insertSample({ serverId, minute, cpuPercent: 35, cpuCores: 2 });
+    await repos.serverUsage.insertSample({
+      serverId, minute, cpuPercent: 35, cpuCores: 2,
+      topProcesses: [{ name: "private-worker", pid: 45, cpuPercent: 30, memoryMb: 128 }],
+    });
 
     const history = await native.usageHistory(serverId, range);
-    expect(history.buckets).toMatchObject([{ minute, cpuPercent: 35 }, { hasData: false }]);
+    expect(history.buckets).toMatchObject([
+      { minute, cpuPercent: 35, processes: [{ name: "private-worker", pid: 45, cpuPercent: 15 }] },
+      { hasData: false },
+    ]);
     expect(await remote.usageHistory(serverId, range)).toEqual(history);
+    const scoped = await restrictedClients(owner, [["server", serverId]]);
+    // A server-scoped token issued by the owner must not inherit owner visibility.
+    const pat = mintPatToken();
+    const token = await repos.personalAccessToken.createWithGrants({
+      userId: owner.userId, organizationId: owner.orgId, name: "Server charts",
+      tokenPrefix: pat.tokenPrefix, tokenHash: pat.tokenHash, scoped: true, readOnly: true, expiresAt: null,
+    }, [{ resourceType: "server", resourceId: serverId, permissions: ["read"] }]);
+    const { remote: tokenClient } = await clients({ ...owner, token: pat.token });
+    for (const client of [scoped.native, scoped.remote, tokenClient]) {
+      const reading = await client.usageHistory(serverId, range);
+      expect(reading.buckets[0]).toMatchObject({ minute, cpuPercent: 35, processes: [] });
+    }
+    await repos.patGrant.deleteByToken(token.id);
+    await expect(tokenClient.usageHistory(serverId, range)).rejects.toMatchObject({ code: "NOT_FOUND" });
     for (const client of [native, remote])
       await expect(client.usageHistory(serverId, { from: "bad-date" })).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
     for (const client of [other.native, other.remote])
