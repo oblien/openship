@@ -18,7 +18,7 @@ import { ManagedServerStatus } from "@/components/servers/managed/ManagedServerS
 import { useServerDestinations } from "@/hooks/useServerDestinations";
 import { cloudSpacePlanLabel } from "@/lib/cloud-spaces";
 import { mailDashboardHref, planResourceHref, newServerBillingHref, scopedBillingHref } from "@/lib/billing-links";
-import { hasCheckoutStatus, subscriptionNeedsPayment } from "@/lib/billing-presentation";
+import { hasCheckoutStatus, managementNeedsPayment, subscriptionNeedsPayment } from "@/lib/billing-presentation";
 import { BillingHeader } from "@/app/(dashboard)/billing/_components/BillingHeader";
 import { UnavailablePanel } from "@/app/(dashboard)/billing/_components/BillingUnavailable";
 import { useManagementPlan } from "./useManagementPlan";
@@ -144,11 +144,7 @@ export function BillingPlanCards({
   const { t, locale } = useI18n();
   const subscription = management?.subscription;
   const trial = management?.trial;
-  const managementPending = Boolean(
-    management?.pendingCheckout ||
-    management?.change?.paymentUrl ||
-    subscriptionNeedsPayment(subscription?.status),
-  );
+  const managementPending = managementNeedsPayment(management);
   const chooseManage = trial && !managementPending && management?.purchasesAvailable;
   const plansHref = newServerBillingHref(organizationId);
   const pendingMailPurchase = mail?.pendingPlan && !mail.plan && !mail.service;

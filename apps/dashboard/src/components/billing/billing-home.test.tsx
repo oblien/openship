@@ -145,6 +145,7 @@ it("shows one card per Cloud space, a saved Manage subscription and an Add plan 
 it("distinguishes delayed processing from a retry without reporting a second payment due", async () => {
   const period = { paidThrough: "2026-11-01T00:00:00Z", deadline: "2026-11-03T00:00:00Z" };
   const manage = paidManagement();
+  manage.subscription!.status = "past_due";
   manage.subscription!.renewalGrace = { phase: "processing", ...period };
   h.management.mockResolvedValue(manage);
   h.mail.mockResolvedValue({
@@ -153,9 +154,26 @@ it("distinguishes delayed processing from a retry without reporting a second pay
   });
   await render();
   const copy = baseDictionary.billing.serviceRenewal;
-  expect(host.querySelector('a[href^="/billing/manage"]')?.textContent).toContain(copy.processing);
+  const card = host.querySelector('a[href^="/billing/manage"]');
+  expect(card?.getAttribute("href")).toBe("/billing/manage?organizationId=org-a");
+  expect(card?.textContent).toContain(copy.processing);
+  expect(card?.textContent).not.toContain(baseDictionary.billing.hub.reviewPayment);
   expect(host.querySelector('a[href^="/resources?product=email"]')?.textContent).toContain(copy.retrying);
   expect(host.textContent).not.toContain(baseDictionary.billing.hub.paymentRequired);
+});
+
+it("links to payment review when Manage is retrying even if the subscription still says active", async () => {
+  const manage = paidManagement();
+  manage.subscription!.renewalGrace = {
+    phase: "retrying", paidThrough: "2026-11-01T00:00:00Z", deadline: "2026-11-03T00:00:00Z",
+  };
+  h.management.mockResolvedValue(manage);
+  await render();
+  const card = host.querySelector('a[href^="/billing/manage"]');
+  expect(card?.getAttribute("href")).toBe("/billing/manage?tab=payment&organizationId=org-a");
+  expect(card?.textContent).toContain(baseDictionary.billing.serviceRenewal.retrying);
+  expect(card?.textContent).toContain(baseDictionary.billing.hub.reviewPayment);
+  expect(card?.textContent).not.toContain(baseDictionary.billing.hub.paymentRequired);
 });
 
 const trialManagement = (days: number): ManagementState => ({

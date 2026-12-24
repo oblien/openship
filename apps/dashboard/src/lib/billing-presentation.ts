@@ -1,4 +1,4 @@
-import type { BillingPendingCheckout } from "@repo/contracts";
+import type { BillingPendingCheckout, ManagementState } from "@repo/contracts";
 import type { BillingState } from "./api/billing";
 
 /** Keep unreadable receipts in recovery without presenting a charge. */
@@ -9,6 +9,16 @@ export function hasCheckoutStatus(item: BillingPendingCheckout): boolean {
 /** Provider subscription states that require payment recovery, including renewals. */
 export function subscriptionNeedsPayment(status?: string | null): boolean {
   return status === "past_due" || status === "unpaid" || status === "incomplete";
+}
+
+/** The renewal phase can change before the subscription status catches up. */
+export function managementNeedsPayment(
+  state?: Pick<ManagementState, "pendingCheckout" | "change" | "subscription"> | null,
+): boolean {
+  if (state?.pendingCheckout || state?.change?.paymentUrl) return true;
+  const subscription = state?.subscription;
+  if (subscription?.renewalGrace) return subscription.renewalGrace.phase === "retrying";
+  return subscriptionNeedsPayment(subscription?.status);
 }
 
 /** Complimentary grants provide a plan without a paid provider subscription. */
