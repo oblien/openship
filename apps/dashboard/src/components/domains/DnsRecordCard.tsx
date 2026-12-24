@@ -4,7 +4,8 @@ import type { DomainDnsRecord } from "@/lib/api/domains";
 
 import { Icon as UiIcon } from "@repo/ui/icons";
 
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
+import { copyText } from "@/lib/clipboard";
 import { useI18n, interpolate } from "@/components/i18n-provider";
 
 /**
@@ -31,20 +32,53 @@ export default function DnsRecordCard({
   const { t } = useI18n();
   const d = t.deploy.dns;
   const r = d.record;
-  const [copied, setCopied] = useState<string | null>(null);
+  const [copied, setCopied] = useState<{ field: string; text: string } | null>(null);
+  const [copyError, setCopyError] = useState(false);
+  const [copying, setCopying] = useState(false);
+  const activeCopy = useRef<symbol | null>(null);
+  const resetTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(
+    () => () => {
+      activeCopy.current = null;
+      clearTimeout(resetTimer.current);
+    },
+    [],
+  );
 
-  const copy = (text: string, field: string) => {
-    if (!text) return;
-    if (onCopy) void onCopy(text);
-    else void navigator.clipboard?.writeText(text);
-    setCopied(field);
-    setTimeout(() => setCopied((c) => (c === field ? null : c)), 1600);
+  const copy = async (text: string, field: string) => {
+    if (!text || activeCopy.current) return;
+    const attempt = Symbol();
+    activeCopy.current = attempt;
+    clearTimeout(resetTimer.current);
+    setCopied(null);
+    setCopyError(false);
+    setCopying(true);
+    try {
+      if (onCopy) await onCopy(text);
+      else await copyText(text);
+      if (activeCopy.current !== attempt) return;
+      setCopied({ field, text });
+      resetTimer.current = setTimeout(() => setCopied(null), 1600);
+    } catch {
+      // diagnostics-ignore: Clipboard denial is communicated by the inline status.
+      if (activeCopy.current === attempt) setCopyError(true);
+    } finally {
+      if (activeCopy.current === attempt) {
+        activeCopy.current = null;
+        setCopying(false);
+      }
+    }
   };
+  const isCopied = (field: string, text: string) => copied?.field === field && copied.text === text;
 
   const hostname = record.name || record.host;
   const isApex = record.host === "@";
   /** The FQDN fallback, only when it actually says something the host doesn't. */
   const fqdn = record.name && record.name !== record.host ? record.name : null;
+  const hasCopied =
+    isCopied("host", record.host) ||
+    isCopied("value", record.value) ||
+    (!!fqdn && isCopied("fqdn", fqdn));
   // A www→apex alias (`www.example.com` CNAME → `example.com`) vs a CNAME that
   // points at the edge: only the alias' target is a suffix of its own name.
   const isAliasCname =
@@ -79,7 +113,8 @@ export default function DnsRecordCard({
         <FieldRow
           label={r.fieldName}
           value={record.host}
-          copied={copied === "host"}
+          copied={isCopied("host", record.host)}
+          copying={copying}
           onCopy={() => copy(record.host, "host")}
           secondary={
             isApex ? (
@@ -90,11 +125,12 @@ export default function DnsRecordCard({
                 <button
                   type="button"
                   onClick={() => copy(fqdn, "fqdn")}
+                  disabled={copying}
                   className="inline-flex items-center gap-1 rounded px-1 py-0.5 font-mono text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground"
                   title={r.copy}
                 >
                   {fqdn}
-                  {copied === "fqdn" ? (
+                  {isCopied("fqdn", fqdn) ? (
                     <UiIcon name="check" className="size-3 text-success" />
                   ) : (
                     <UiIcon name="copy" className="size-3" />
@@ -109,11 +145,20 @@ export default function DnsRecordCard({
           value={record.value}
           placeholder={record.type === "A" ? d.serverIpPlaceholder : undefined}
           wrap={record.type === "TXT"}
-          copied={copied === "value"}
+          copied={isCopied("value", record.value)}
+          copying={copying}
           onCopy={() => copy(record.value, "value")}
         />
         {record.type !== "ALIAS" && <FieldRow label={r.fieldTtl} value={r.ttlValue} muted />}
       </div>
+
+      <p role="status" className={copyError ? "px-4 pb-3 text-xs text-danger" : "sr-only"}>
+        {copyError
+          ? t.projectSettings.advanced.projectMenu.copyFailed
+          : hasCopied
+            ? t.settings.common.copied
+            : ""}
+      </p>
 
       {isAddress ? (
         <p className="border-t border-border/40 px-4 py-2.5 text-xs leading-relaxed text-muted-foreground/80">
@@ -130,6 +175,7 @@ function FieldRow({
   placeholder,
   secondary,
   copied,
+  copying,
   onCopy,
   wrap,
   muted,
@@ -139,6 +185,7 @@ function FieldRow({
   placeholder?: string;
   secondary?: React.ReactNode;
   copied?: boolean;
+  copying?: boolean;
   onCopy?: () => void;
   /** Long values (TXT tokens) wrap instead of truncating. */
   wrap?: boolean;
@@ -170,6 +217,7 @@ function FieldRow({
             <button
               type="button"
               onClick={onCopy}
+              disabled={copying}
               className="-me-1 shrink-0 rounded-md p-1 text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground"
               title={t.deploy.dns.record.copy}
             >
