@@ -19,8 +19,8 @@
 --   g:{domain}:{YYYYMMDD}:v         distinct visitors           (TTL 48h)
 --   g:{domain}:{YYYYMMDD}:p:{path}  path hit count              (TTL 48h)
 --   g:{domain}:{YYYYMMDD}:s:{code}  status-code count           (TTL 48h)
---   g:{domain}:{YYYYMMDD}:w:{route} slow requests, by "METHOD /path"  (TTL 48h)
---   g:{domain}:{YYYYMMDD}:wm:{route} slowest of them, in ms     (TTL 48h)
+--   g:{domain}:{YYYYMMDD}:{project}:w:{route} slow requests, by "METHOD /path"  (TTL 48h)
+--   g:{domain}:{YYYYMMDD}:{project}:wm:{route} slowest of them, in ms     (TTL 48h)
 --
 -- Shared dict key schema (visitors zone):
 --   vsalt:{YYYYMMDD}                per-day hash salt           (TTL 48h)
@@ -188,9 +188,10 @@ end
 --
 -- The write only happens on a member's FIRST sighting, so steady state costs nothing: the
 -- millionth request from Germany today takes the plain `incr` path and touches no index.
-local function index_add(counter_key, slot_prefix, member, ttl)
+local function index_add(counter_key, slot_prefix, member, ttl, cap)
     local n = analytics:incr(counter_key, 1, 0, ttl)
-    if n then analytics:set(slot_prefix .. n, member, ttl) end
+    if not n or (cap and n > cap) then return false end
+    return analytics:set(slot_prefix .. n, member, ttl)
 end
 
 --- Add 1 to a counter, creating it (with TTL) and indexing it on first sighting.
@@ -200,14 +201,17 @@ end
 -- rather than passed to `incr`: shdict rejects `init_ttl` without `init`, and that raises a
 -- Lua error which aborts the whole log handler (it has silently zeroed every counter below
 -- it before).
-local function bump_indexed(key, ttl, counter_key, slot_prefix, member)
-    if analytics:incr(key, 1) then return end
-    if analytics:safe_add(key, 1, ttl) then
-        index_add(counter_key, slot_prefix, member, ttl)
-    else
+local function bump_indexed(key, ttl, counter_key, slot_prefix, member, cap)
+    if analytics:incr(key, 1) then return true end
+    if not analytics:safe_add(key, 1, ttl) then
         -- Another worker created it between our probe and our add; our +1 still counts.
-        analytics:incr(key, 1)
+        return analytics:incr(key, 1)
     end
+    if index_add(counter_key, slot_prefix, member, ttl, cap) then return true end
+    -- Concurrent workers can each pass the initial capacity check. Only
+    -- members that claimed an index slot may retain a counter.
+    analytics:delete(key)
+    return false
 end
 
 local RING   = 1000
@@ -370,13 +374,14 @@ end)
 -- the API re-pushes, which is the safe direction: no data beats data nobody asked to pay
 -- for. The DB is the source of truth and re-pushes on every route apply.
 local collect_paths = rules_dict and rules_dict:get("cfg:" .. host .. ":paths")
+local norm
 
 pcall(function()
 if collect_paths and not is_static_asset(uri) then
     -- Hoisted: normalize_path is the single most expensive call in this handler (~1.4 us
     -- of string work), so it runs exactly once even though both the counter key and the
     -- index slot need its result.
-    local norm = normalize_path(uri)
+    norm = normalize_path(uri)
     local path_key = gpfx .. "p:" .. norm
     -- incr-then-add: the hot path is ONE hash hit on an existing key. `incr` with
     -- no init returns nil for an absent key, which doubles as the existence probe,
@@ -401,7 +406,8 @@ pcall(function()
     bump_indexed(gpfx .. "s:" .. status, D48H, gpfx .. "sn", gpfx .. "si:", status)
 end)
 
--- 3e. Slow routes. A fast request pays one comparison, so unlike paths this needs no opt-in.
+-- 3e. Slow routes share the path switch and normalization. Scoping the keys
+-- by project prevents a reassigned hostname from inheriting another app's data.
 --
 -- `rt` alone cannot tell slow from open: it includes the life of an event stream or a
 -- websocket and the client's own transfer time. The time until the upstream sent its
@@ -416,20 +422,18 @@ local function upstream_wait()
     return wait
 end
 
-if rt >= SLOW_SECONDS then
+if rt >= SLOW_SECONDS and type(collect_paths) == "string" then
     pcall(function()
         local wait = upstream_wait()
         if wait < SLOW_SECONDS then return end
-        local route = method .. " " .. normalize_path(uri)
-        if not analytics:get(gpfx .. "w:" .. route)
-            and (analytics:get(gpfx .. "wn") or 0) >= SLOW_ROUTE_CAP then
-            route = "other"
-        end
-        bump_indexed(gpfx .. "w:" .. route, D48H, gpfx .. "wn", gpfx .. "wi:", route)
-        local ms = math.floor(wait * 1000)
-        if ms > (analytics:get(gpfx .. "wm:" .. route) or 0) then
-            analytics:set(gpfx .. "wm:" .. route, ms, D48H)
-        end
+        local prefix = gpfx .. collect_paths .. ":"
+        local route = method .. " " .. (norm or normalize_path(uri))
+        local key = prefix .. "w:" .. route
+        if not analytics:get(key) and (analytics:get(prefix .. "wn") or 0) >= SLOW_ROUTE_CAP then return end
+        if not bump_indexed(key, D48H, prefix .. "wn", prefix .. "wi:", route, SLOW_ROUTE_CAP) then return end
+        local ms = math.floor(wait * 1000 + 0.5)
+        local max_key = prefix .. "wm:" .. route
+        if ms > (analytics:get(max_key) or 0) then analytics:set(max_key, ms, D48H) end
     end)
 end
 

@@ -78,6 +78,14 @@ describeDockerE2E("site_logger.lua, real OpenResty", () => {
   let site = "";
   let mgmt = "";
 
+  async function configure(projectId?: string) {
+    const res = await fetch(`${mgmt}/analytics/config`, {
+      method: "POST",
+      body: JSON.stringify({ hosts: [{ host: "127.0.0.1", paths: Boolean(projectId), projectId }] }),
+    });
+    expect(res.ok).toBe(true);
+  }
+
   beforeAll(async () => {
     await requireDocker();
     runtime = await DockerRuntime.create({ transport: "socket" });
@@ -114,10 +122,7 @@ describeDockerE2E("site_logger.lua, real OpenResty", () => {
       timeout: 15_000,
       interval: 200,
     });
-    await fetch(`${mgmt}/analytics/config`, {
-      method: "POST",
-      body: JSON.stringify({ hosts: [{ host: "127.0.0.1", paths: true }] }),
-    });
+    await configure("prj_first");
   }, 300_000);
 
   afterAll(async () => {
@@ -188,10 +193,10 @@ describeDockerE2E("site_logger.lua, real OpenResty", () => {
 
     const day = new Date().toISOString().slice(0, 10).replace(/-/g, "");
     const minute = Math.floor(Date.now() / 60_000);
-    type Rollup = { slow_routes: Record<string, { count: number; max_ms: number }> };
+    type Rollup = { slow_routes?: { project_id: string; routes: Record<string, { count: number; max_ms: number }> } };
     const read = async () => {
       const res = await fetch(`${mgmt}/analytics/geo?domain=127.0.0.1&day=${day}`);
-      return ((await res.json()) as Rollup).slow_routes;
+      return ((await res.json()) as Rollup).slow_routes?.routes ?? {};
     };
     // The log phase runs after the client has its answer.
     await expect
@@ -215,6 +220,16 @@ describeDockerE2E("site_logger.lua, real OpenResty", () => {
         domains: [{ domain: "127.0.0.1", from: minute - 1, to: minute }],
       }),
     }).then((res) => res.json() as Promise<{ domains: Record<string, { rollup: Rollup }> }>);
-    expect(collected.domains["127.0.0.1"]!.rollup.slow_routes).toEqual(routes);
+    expect(collected.domains["127.0.0.1"]!.rollup.slow_routes).toEqual({ project_id: "prj_first", routes });
+    try {
+      await configure();
+      await get("/slow/disabled");
+      expect(await read()).toEqual({});
+      await configure("prj_second");
+      expect(await read()).toEqual({});
+    } finally {
+      await configure("prj_first");
+    }
+    expect(await read()).toEqual(routes);
   });
 });
