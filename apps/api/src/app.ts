@@ -16,6 +16,7 @@ import { authRouteLimiter, floodGuard } from "./middleware/rate-limiter";
 import { clientIpMiddleware } from "./middleware/client-ip";
 import { betterAuthShield } from "./middleware/better-auth-shield";
 import { bootstrapMcpSession } from "./middleware/mcp-session";
+import { localHostGuard } from "./middleware/zero-auth-guard";
 import { originGuard } from "./middleware/origin-guard";
 import { migrationGuard } from "./middleware/migration-guard";
 import {
@@ -138,6 +139,7 @@ const serveProtectedResourceMetadata = async (req: Request) => {
 
 /* ---------- Global middleware ---------- */
 app.use("*", observeRequestErrors);
+app.use("*", localHostGuard);
 app.use(
   "*",
   cors({

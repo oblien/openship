@@ -28,6 +28,17 @@ afterEach(async () => {
   upstreamFetch.mockReset();
 });
 
+it("checks Desktop hosts before rewriting to the local API", async () => {
+  vi.stubEnv("DEPLOY_MODE", "desktop");
+  const read = (host: string) => GET(new NextRequest("http://localhost/api/proxy/api/projects", {
+    headers: { host, "x-forwarded-host": "localhost" },
+  }), { params: Promise.resolve({ path: ["api", "projects"] }) });
+  expect((await read("app.example.org")).status).toBe(403);
+  expect(upstreamFetch).not.toHaveBeenCalled();
+  expect((await read("localhost:33001")).status).toBe(401);
+  expect(upstreamFetch).toHaveBeenCalledTimes(1);
+});
+
 const uploadPath = "api/projects/folder/upload/abcdefghijklmnopqrstuv_-";
 
 it("streams folder uploads larger than the middleware default without changing their bytes", async () => {
