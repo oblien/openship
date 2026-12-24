@@ -174,6 +174,13 @@ export async function resolveRestorePlan(targetDeploymentId: string): Promise<{
     throw new AppError("Project not found", 404, "PROJECT_NOT_FOUND");
   }
 
+  const targetMeta = target.meta as DeploymentConfigSnapshot | null;
+  if (project.clusterId && targetMeta?.clusterId !== project.clusterId)
+    throw new AppError(
+      "Choose a release deployed on the current cluster. Older server releases require a separate migration.",
+      409,
+      "CLUSTER_TARGET_CONFLICT",
+    );
   const serviceImages = await resolveEffectiveServiceImages(target);
 
   // Ask the host which of the candidate artifacts are actually still there, so a

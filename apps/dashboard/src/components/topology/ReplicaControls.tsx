@@ -14,7 +14,13 @@ import { useI18n } from "@/components/i18n-provider";
 import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/ui/Modal";
 
-export type ReplicaReview = { from: number; to: number; deploymentId: string; updatedAt: string };
+export type ReplicaReview = {
+  from: number;
+  to: number;
+  deploymentId: string;
+  updatedAt: string;
+  migration?: { clusterId: string; imageRepository?: string };
+};
 
 export function ReplicaCountInput({
   value,
@@ -98,6 +104,7 @@ export function ReplicaScaleReview({
 }) {
   const { t } = useI18n();
   const text = t.projects.quickScale;
+  const title = review.migration ? "Move this app to Docker Swarm?" : text.review;
   return (
     <Modal
       isOpen
@@ -109,8 +116,8 @@ export function ReplicaScaleReview({
       showCloseButton={false}
       closable={!busy}
     >
-      <div role="dialog" aria-modal="true" aria-label={text.review} className="space-y-5 p-6">
-        <h2 className="text-lg font-medium">{text.review}</h2>
+      <div role="dialog" aria-modal="true" aria-label={title} className="space-y-5 p-6">
+        <h2 className="text-lg font-medium">{title}</h2>
         <div className="rounded-xl bg-muted/40 p-4 text-sm">
           <p className="font-medium">{name}</p>
           <p className="mt-2">
@@ -120,9 +127,26 @@ export function ReplicaScaleReview({
             {destination} · {text.currentRelease}
           </p>
         </div>
-        <p className="text-sm text-muted-foreground">
-          {review.to > review.from ? text.appScaleUp : text.appScaleDown}
-        </p>
+        {review.migration ? (
+          <div className="space-y-2 text-sm text-muted-foreground">
+            <p>
+              OpenShip starts the current image on Swarm, checks the new instances and switches
+              your domains. The original container is removed after the switch. Your project and
+              deployment history stay together.
+            </p>
+            {review.migration.imageRepository && (
+              <p className="break-words">Image repository: {review.migration.imageRepository}</p>
+            )}
+            <p className="font-medium text-foreground">
+              Traffic may be interrupted. Local files are not copied. You can only roll back to
+              releases deployed on this cluster.
+            </p>
+          </div>
+        ) : (
+          <p className="text-sm text-muted-foreground">
+            {review.to > review.from ? text.appScaleUp : text.appScaleDown}
+          </p>
+        )}
         <ReplicaLimits
           resources={resources}
           count={review.to}
@@ -139,7 +163,7 @@ export function ReplicaScaleReview({
           </Button>
           <Button disabled={disabled || stale} onClick={onApply}>
             {busy && <Icon name="spinner" className="size-4 animate-spin" />}
-            {text.apply}
+            {review.migration ? "Move to Swarm" : text.apply}
           </Button>
         </div>
       </div>
