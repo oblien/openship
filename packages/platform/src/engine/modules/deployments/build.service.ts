@@ -722,6 +722,7 @@ export async function applyReleaseSourceToSnapshot(
 
   const result = await resolveReleaseDist({
     name: project.slug || project.id,
+    projectId: project.id,
     version: release.version,
     source,
   });

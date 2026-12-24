@@ -1,3 +1,4 @@
+import { isProjectReleasePath } from "./release-cache";
 import { isPublishContext } from "../../publish-store";
 import type { ExecutionContext } from "../../context";
 import { assertNativeSourcePath } from "../native/source-policy";
@@ -28,7 +29,9 @@ export async function assertProjectSourceAccess(
 ): Promise<void> {
   const retained = project.id && snapshot?.localPath && snapshot.uploadedArtifact &&
     isPublishContext(project.id, snapshot.localPath, snapshot.uploadedArtifact.digest);
-  const saved = snapshot?.uploadSessionId || snapshot?.releaseVersion || retained ? undefined : snapshot?.localPath;
+  const release = project.id && snapshot?.localPath && snapshot.releaseVersion &&
+    isProjectReleasePath(project.id, snapshot.releaseVersion, snapshot.localPath);
+  const saved = snapshot?.uploadSessionId || release || retained ? undefined : snapshot?.localPath;
   if (!project.localPath && !saved) return;
   await assertLocalSourceContentAccess(ctx);
   if (process.env.OPENSHIP_NATIVE === "true") {

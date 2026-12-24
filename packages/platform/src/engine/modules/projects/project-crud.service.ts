@@ -50,6 +50,7 @@ import {
   isReleaseProvider,
   releaseArtifactKind,
   renderReleaseImage,
+  RELEASE_VERSION_PATTERN,
   validateReleaseRepository,
   validateReleaseVersionUrl,
   isBehind,
@@ -566,6 +567,10 @@ function normalizeReleaseSource(input: ReleaseSource): ReleaseSource {
     channel: optionalString("channel"),
     pinnedVersion: optionalString("pinnedVersion"),
   };
+
+  if (strings.pinnedVersion && !RELEASE_VERSION_PATTERN.test(strings.pinnedVersion)) {
+    throw new ValidationError("Invalid pinned release version.");
+  }
 
   // Persist an explicit allow-list, not the request object. Apart from keeping
   // imported/runtime JSON honest, this prevents a future caller from smuggling

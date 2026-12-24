@@ -454,7 +454,7 @@ describe("applyReleaseSourceToSnapshot", () => {
   it("keeps legacy archive releases on the extracted-directory path", async () => {
     const previousDataDir = process.env.OPENSHIP_DATA_DIR;
     const dataDir = mkdtempSync(join(tmpdir(), "openship-release-archive-"));
-    const extracted = join(dataDir, "my-stack-dist", "v2.4.0");
+    const extracted = join(dataDir, "project-1-dist", "v2.4.0");
     mkdirSync(extracted, { recursive: true });
     process.env.OPENSHIP_DATA_DIR = dataDir;
 
