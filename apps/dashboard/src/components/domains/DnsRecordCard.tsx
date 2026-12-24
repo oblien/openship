@@ -46,6 +46,8 @@ export default function DnsRecordCard({
   );
 
   const copy = async (text: string, field: string) => {
+    // Keep the focused copy button in the keyboard tab order while waiting.
+    // aria-disabled communicates the busy state; this guard blocks activation.
     if (!text || activeCopy.current) return;
     const attempt = Symbol();
     activeCopy.current = attempt;
@@ -125,8 +127,8 @@ export default function DnsRecordCard({
                 <button
                   type="button"
                   onClick={() => copy(fqdn, "fqdn")}
-                  disabled={copying}
-                  className="inline-flex items-center gap-1 rounded px-1 py-0.5 font-mono text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground"
+                  aria-disabled={copying || undefined}
+                  className="inline-flex items-center gap-1 rounded px-1 py-0.5 font-mono text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
                   title={r.copy}
                 >
                   {fqdn}
@@ -217,8 +219,8 @@ function FieldRow({
             <button
               type="button"
               onClick={onCopy}
-              disabled={copying}
-              className="-me-1 shrink-0 rounded-md p-1 text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground"
+              aria-disabled={copying || undefined}
+              className="-me-1 shrink-0 rounded-md p-1 text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
               title={t.deploy.dns.record.copy}
             >
               {copied ? <UiIcon name="check" className="size-3.5 text-success" /> : <UiIcon name="copy" className="size-3.5" />}

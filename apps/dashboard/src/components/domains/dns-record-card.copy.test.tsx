@@ -83,7 +83,8 @@ describe("DNS record clipboard feedback", () => {
     const onCopy = vi.fn().mockReturnValueOnce(pending.promise).mockResolvedValue(undefined);
     await render(onCopy);
     await act(async () => buttons()[0]!.click());
-    expect(buttons().every((button) => button.disabled)).toBe(true);
+    expect(buttons().every((button) => button.getAttribute("aria-disabled") === "true")).toBe(true);
+    expect(buttons().every((button) => !button.disabled)).toBe(true);
     await act(async () => buttons()[1]!.click());
     expect(onCopy).toHaveBeenCalledExactlyOnceWith(record.host);
     await act(async () => pending.resolve());
@@ -107,8 +108,13 @@ describe("DNS record clipboard feedback", () => {
     const write = deferred();
     const onCopy = vi.fn().mockReturnValueOnce(write.promise).mockResolvedValue(undefined);
     await render(onCopy);
+    buttons()[2]!.focus();
     await act(async () => buttons()[2]!.click());
+    expect(buttons()[2]!.getAttribute("aria-disabled")).toBe("true");
+    expect(buttons()[2]!.disabled).toBe(false);
     await act(async () => write.reject(new Error("Copy denied")));
+    expect(document.activeElement).toBe(buttons()[2]);
+    expect(buttons()[2]!.hasAttribute("aria-disabled")).toBe(false);
     expect(buttons().some(hasCheck)).toBe(false);
     expect(host.textContent).toContain("Couldn't copy to the clipboard");
     await act(async () => buttons()[2]!.click());
