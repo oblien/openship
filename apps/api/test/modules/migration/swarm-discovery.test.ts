@@ -4,7 +4,12 @@ const h = vi.hoisted(() => ({
   runtime: vi.fn(),
   prune: vi.fn(),
   instance: vi.fn(),
-  source: { purpose: "deployment", isLocal: false },
+  source: {
+    purpose: "deployment",
+    isLocal: false,
+    sshHost: "remote.example",
+    organizationId: "org-a",
+  },
 }));
 vi.mock("@repo/platform/engine/modules/migration/migration-access", () => ({
   requireMigrationServer: async () => h.source,
@@ -26,7 +31,7 @@ vi.mock("@repo/platform/engine/modules/migration/proxy-route-scan", () => ({
 }));
 vi.mock("@repo/db", () => ({
   repos: {
-    server: { get: async () => ({ isLocal: false }) },
+    user: { findFoundingAdmin: async () => ({ id: "owner" }) },
     project: { listByOrganization: async () => ({ rows: [] }) },
   },
 }));
@@ -43,6 +48,8 @@ beforeEach(() => {
   vi.clearAllMocks();
   h.prune.mockResolvedValue(undefined);
   h.source.isLocal = false;
+  h.source.sshHost = "remote.example";
+  h.source.organizationId = "org-a";
   h.source.purpose = "deployment";
 });
 it.each([false, true])(
@@ -137,6 +144,16 @@ function inventory() {
   });
   return { inspectContainer, dispose };
 }
+
+it("uses the execution layer's local classification for a host alias", async () => {
+  h.source.sshHost = "localhost";
+  h.source.organizationId = "org_owner";
+  h.instance.mockRejectedValueOnce(new Error("requires instance access"));
+  await expect(
+    revealContainerEnv({ ...actor, organizationId: "org_owner" }, "server-a", "other"),
+  ).rejects.toThrow("requires instance access");
+  expect(h.runtime).not.toHaveBeenCalled();
+});
 
 it("requires instance authority on the local server before connecting", async () => {
   h.source.isLocal = true;

@@ -10,6 +10,7 @@
 
 import { reportCaughtError as observeCaughtError } from "@repo/core/diagnostics";
 import type { ExecutionContext } from "../../../context";
+import { isLocalHostRow } from "../../lib/box-org";
 import { instanceAuthorization } from "../../lib/instance-authorization";
 import type { DockerContainerDetail, DockerContainerSummary } from "@repo/adapters";
 import { NotFoundError, safeErrorMessage, swarmTaskOwner, withTimeout } from "@repo/core";
@@ -116,12 +117,18 @@ async function readComposeDeclarations(
   return declared;
 }
 
+// Match the execution layer, including an SSH row resolved to this host.
+async function migrationSource(organizationId: string, serverId: string) {
+  const server = await requireMigrationServer(organizationId, serverId);
+  return { purpose: server.purpose, isLocal: await isLocalHostRow(server) };
+}
+
 /** Classify the complete inventory before narrowing to a requested ID. Looking
  * at a single row would lose the sibling services that identify our Compose stack.
  * Flat imports may ignore ownership labels, but never these protected containers. */
 function migrationContainers(
   all: DockerContainerSummary[],
-  server: { isLocal: boolean; purpose: string },
+  server: Awaited<ReturnType<typeof migrationSource>>,
   flatDocker: boolean,
   scoped?: Set<string> | null,
   step?: (message: string) => void,
@@ -186,7 +193,7 @@ export async function discoverServerStack(
     onlyContainerIds?: string[];
   },
 ): Promise<DiscoveredStack> {
-  const sourceServer = await requireMigrationServer(organizationId, serverId);
+  const sourceServer = await migrationSource(organizationId, serverId);
   const step = (m: string) => onProgress?.(m);
   // `undefined` = unscoped (scan the box). `[]` = an EMPTY scope, and therefore no candidates —
   // not "everything", which is the tempting `length > 0` reading and would turn a caller's
@@ -425,7 +432,7 @@ export async function revealContainerEnv(
   flatDocker = false,
 ): Promise<Record<string, string>> {
   const { organizationId } = ctx;
-  const sourceServer = await requireMigrationServer(organizationId, serverId);
+  const sourceServer = await migrationSource(organizationId, serverId);
   if (sourceServer.isLocal) await instanceAuthorization.assert(ctx);
   const rt = await createServerDockerRuntime(serverId, organizationId);
   try {
