@@ -33,28 +33,31 @@ export function MailPlanScope(props: ScopeProps) {
 function ScopedSending({ serviceId, summary, onSendingLimit, children }: ScopeProps) {
   const [upgrade, setUpgrade] = useState<UpgradeReason | null>(null);
   const canManageMailBilling = summary?.canManageMailBilling !== false;
+  const canChangePlan = canManageMailBilling && !(
+    summary?.subscriptionTarget === "account" && summary.subscriptionPlan?.renewalGrace
+  );
   const api = useMemo(() => {
     const client = serviceId ? createManagedMailApi(serviceId) : managedMailApi;
     return {
       ...client,
       canManageMailBilling,
-      showUpgrade: canManageMailBilling && summary?.plan ? setUpgrade : undefined,
+      showUpgrade: canChangePlan && summary?.plan ? setUpgrade : undefined,
       async domain(name: string) {
         try {
           return await client.domain(name);
         } catch (error) {
-          if (!canManageMailBilling || getApiErrorCode(error) !== "MAIL_SENDING_DOMAIN_LIMIT") throw error;
+          if (!canChangePlan || getApiErrorCode(error) !== "MAIL_SENDING_DOMAIN_LIMIT") throw error;
           if (onSendingLimit) onSendingLimit();
           else setUpgrade("senderDomains");
           return null;
         }
       },
     };
-  }, [serviceId, summary?.plan, canManageMailBilling, onSendingLimit]);
+  }, [serviceId, summary?.plan, canManageMailBilling, canChangePlan, onSendingLimit]);
   return (
     <SendingApiProvider value={api}>
       {children}
-      {canManageMailBilling && upgrade && (
+      {canChangePlan && upgrade && (
         <MailPlanUpgradeDialog
           reason={upgrade}
           summary={summary}

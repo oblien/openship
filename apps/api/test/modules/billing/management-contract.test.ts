@@ -7,9 +7,10 @@ import {
   managementCloudBenefitOffer,
 } from "@repo/platform/engine/modules/billing/management-contract";
 import { subscriptionPlan } from "@repo/platform/engine/modules/billing/billing-catalog";
-import type {
-  OblienEntitlement,
-  OblienSubscription,
+import {
+  OblienBillingApi,
+  type OblienEntitlement,
+  type OblienSubscription,
 } from "@repo/platform/engine/lib/oblien-billing-api";
 import { savedOffer, savedMetadata } from "../../helpers/saved-cloud-offer";
 
@@ -25,14 +26,17 @@ function cycle(servers = 3, cloud = false, plan: ManagementPlanId = "basic", int
     periodStart: start,
     periodEnd: end,
     cancelAtPeriodEnd: false,
+    canceledAt: null,
   };
   const entitlement: OblienEntitlement = {
+    success: true,
     namespace: "os-manage-test",
     tierId: "reseller",
     status: "active",
     billingMode: "service",
     computeCovered: false,
     serviceCovered: true,
+    servicePaidThrough: end,
     periodStart: start,
     periodEnd: end,
     quota: { limit: 0, used: 0, balance: 0, overdraft: 0, suspendThreshold: 0 },
@@ -41,6 +45,73 @@ function cycle(servers = 3, cloud = false, plan: ManagementPlanId = "basic", int
 }
 const paid = (c: ReturnType<typeof cycle>) =>
   paidManagement("org_test", "os-manage-test", c.subscription, c.entitlement);
+
+describe("Manage service renewal coverage", () => {
+  async function renewal(advanced = true) {
+    const c = cycle();
+    const paidThrough = advanced ? c.subscription.periodStart! : c.end;
+    const deadline = new Date(Date.parse(paidThrough) + 37 * 3600_000).toISOString();
+    const provider = new OblienBillingApi({
+      clientId: "test-id", clientSecret: "test-secret",
+      fetch: (async url => {
+        const request = new URL(String(url));
+        expect(request.pathname).toBe("/v2/billing/entitlement");
+        expect(request.searchParams.get("namespace")).toBe(c.entitlement.namespace);
+        return Response.json({
+          ...c.entitlement, servicePaidThrough: paidThrough,
+          renewalGrace: {
+            version: 1, namespace: c.entitlement.namespace, eligible: true, state: "grace",
+            phase: "processing", startsAt: paidThrough, deadline,
+          },
+        });
+      }) as typeof fetch,
+    });
+    c.entitlement = await provider.getEntitlement(c.entitlement.namespace);
+    const at = (time: number) => paidManagement("org_test", c.entitlement.namespace, c.subscription, c.entitlement, time);
+    return { ...c, at, deadline, paidThrough };
+  }
+
+  it.each([true, false])("uses the provider cutoff with invoice period advanced = %s", async advanced => {
+    const { at, deadline, paidThrough } = await renewal(advanced);
+    const start = Date.parse(paidThrough);
+    expect(at(start - 1)).toMatchObject({ periodEnd: paidThrough, renewalGrace: undefined });
+    expect(at(start)).toMatchObject({
+      periodEnd: deadline, renewalGrace: { phase: "processing", paidThrough, deadline },
+    });
+    expect(at(Date.parse(deadline) - 1)).toBeTruthy();
+    expect(at(Date.parse(deadline))).toBeNull();
+  });
+
+  it("requires current, eligible, same-namespace coverage even when the next period looks paid", async () => {
+    const { entitlement, subscription, at, paidThrough } = await renewal();
+    const start = Date.parse(paidThrough);
+    const grace = entitlement.renewalGrace!;
+    for (const invalid of [
+      { namespace: "another-namespace" }, { eligible: false }, { state: "expired" },
+      { phase: null }, { startsAt: subscription.periodEnd }, { deadline: null },
+    ] as const) {
+      entitlement.renewalGrace = { ...grace, ...invalid };
+      expect(at(start)).toBeNull();
+    }
+    entitlement.renewalGrace = undefined;
+    expect(at(start)).toBeNull();
+    entitlement.renewalGrace = grace;
+    subscription.cancelAtPeriodEnd = true;
+    expect(at(start)).toBeNull();
+    expect(at(start - 1)).toMatchObject({ periodEnd: paidThrough });
+    subscription.cancelAtPeriodEnd = false;
+    subscription.canceledAt = paidThrough;
+    expect(at(start)).toBeNull();
+    subscription.canceledAt = null;
+    entitlement.serviceCovered = false;
+    expect(at(start)).toBeNull();
+    entitlement.serviceCovered = true;
+    entitlement.servicePaidThrough = null;
+    expect(at(start)).toBeNull();
+    entitlement.servicePaidThrough = undefined;
+    expect(at(start)).toBeNull();
+  });
+});
 
 describe("Manage paid contracts", () => {
   it("binds each annual price, server allowance and Cloud discount to the paid interval", () => {

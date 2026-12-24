@@ -4,6 +4,8 @@ import { MailPlanScope } from "./mail-sending-context";
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
+import { ServiceRenewalNotice } from "@/components/billing/ServiceRenewalNotice";
+import { planResourceHref } from "@/lib/billing-links";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { dedicatedInboxRecords, type ManagedMailSummary, type MailPlacement } from "@repo/contracts/managed-mail";
 import { getActiveOrganizationId, subscribeActiveOrganization } from "@/lib/api/client";
@@ -240,6 +242,7 @@ function CloudMailService({ organizationId, instanceHref }: {
   const mailboxView = service?.placement === "standard" || accountProduct === "mailboxes";
   const displayedPlan = dedicatedSetup ? pendingReservedPlan : mailboxView ? data?.mailboxPlan ?? data?.plan : data?.plan;
   const subscriptionTarget = mailboxView && data?.subscriptionPlan?.product === "sending" ? undefined : data?.subscriptionTarget;
+  const renewal = canManageBilling && subscriptionTarget === "account" && data?.subscriptionPlan?.renewalGrace;
   const backToMail = connecting || (sending && !senderPlan);
   const backHref = backToMail
     ? href("overview")
@@ -394,7 +397,7 @@ function CloudMailService({ organizationId, instanceHref }: {
             {canManageBilling && mailboxView && !subscriptionTarget && displayedPlan === "included" && !data.billingUnavailable && (
               <Button asChild variant="secondary"><Link href={emailPlansHref(null, organizationId, "mailboxes")}>{copy.moreMailboxesDomains}</Link></Button>
             )}
-            {canManageBilling && subscriptionTarget && (
+            {canManageBilling && subscriptionTarget && !renewal && (
               <Button asChild variant="secondary">
                 <Link href={changeMailPlanHref(subscriptionTarget, organizationId)}>{t.billing.workspaces.changePlan}</Link>
               </Button>
@@ -436,6 +439,15 @@ function CloudMailService({ organizationId, instanceHref }: {
           </div>
         )}
       </header>
+      {renewal && !connecting && (
+        <ServiceRenewalNotice grace={renewal}>
+          <Button asChild variant="secondary" size="sm">
+            <Link href={planResourceHref({ product: "email", organizationId: organizationId ?? undefined }, "payment")}>
+              {t.billing.hub.reviewPayment}
+            </Link>
+          </Button>
+        </ServiceRenewalNotice>
+      )}
       {(error || checkoutError) && !connecting && (
         <div role="alert" className="mb-4 text-sm">
           {error || checkoutError}{" "}

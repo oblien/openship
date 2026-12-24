@@ -873,6 +873,12 @@
     "computeAction": "Ver planos do Compute",
     "dedicatedQuote": "Cotar servidor dedicado"
   },
+  "serviceRenewal": {
+    "processing": "Renovação em andamento",
+    "retrying": "Nova tentativa de pagamento pendente",
+    "processingHint": "Seu plano continua ativo até {date} enquanto processamos a renovação. Nenhuma ação é necessária.",
+    "retryingHint": "Seu plano continua ativo até {date}. Confira a forma de pagamento antes da próxima tentativa."
+  },
   "hub": {
     "addPlan": "Adicionar plano",
     "addHint": "Escolha capacidade Cloud ou gerencie seus próprios servidores.",

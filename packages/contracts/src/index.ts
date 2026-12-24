@@ -113,6 +113,7 @@ export * from "./action-routes";
 export * from "./ingress";
 
 export * from "./management-billing";
+export * from "./service-renewal";
 
 export * from "./assistant";
 export * from "./assistant-transcript";

@@ -873,6 +873,12 @@
     "computeAction": "Voir les offres Compute",
     "dedicatedQuote": "Devis pour un serveur dédié"
   },
+  "serviceRenewal": {
+    "processing": "Renouvellement en cours",
+    "retrying": "Nouvelle tentative de paiement prévue",
+    "processingHint": "Votre offre reste active jusqu’au {date} pendant le renouvellement. Vous n’avez rien à faire.",
+    "retryingHint": "Votre offre reste active jusqu’au {date}. Vérifiez votre moyen de paiement avant la prochaine tentative."
+  },
   "hub": {
     "addPlan": "Ajouter une offre",
     "addHint": "Choisissez de la capacité Cloud ou gérez vos propres serveurs.",

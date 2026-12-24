@@ -873,6 +873,12 @@
     "computeAction": "Compute-Tarife ansehen",
     "dedicatedQuote": "Angebot für dedizierten Server"
   },
+  "serviceRenewal": {
+    "processing": "Verlängerung wird bearbeitet",
+    "retrying": "Erneuter Zahlungsversuch ausstehend",
+    "processingHint": "Dein Tarif bleibt während der Verlängerung bis {date} aktiv. Du musst nichts tun.",
+    "retryingHint": "Dein Tarif bleibt bis {date} aktiv. Überprüfe deine Zahlungsmethode vor dem nächsten Versuch."
+  },
   "hub": {
     "addPlan": "Tarif hinzufügen",
     "addHint": "Cloud-Kapazität wählen oder eigene Server verwalten.",

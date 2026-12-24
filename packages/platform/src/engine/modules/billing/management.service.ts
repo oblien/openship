@@ -171,12 +171,13 @@ async function salesAvailable() {
 }
 
 async function managementSnapshot(org: string, refreshed = refresh(org)) {
-  const [{ row, subscription }, servers, purchasesAvailable, yearly] = await Promise.all([
+  const [{ row, subscription, paid }, servers, purchasesAvailable, yearly] = await Promise.all([
     refreshed,
     repos.server.listManagementSlots(org),
     salesAvailable(),
     yearlyAvailable(),
   ]);
+  const contract = managementSubscription(org, row.namespace, subscription);
   const data: ManagementState = {
     pricing: managementPricing(yearly || subscription?.billingInterval === "yearly"),
     purchasesAvailable,
@@ -184,7 +185,7 @@ async function managementSnapshot(org: string, refreshed = refresh(org)) {
     connectedServers: servers.length,
     pendingCheckout: !!row.checkout,
     ...(row.checkout && { pendingInterval: row.checkout.request.billingInterval === "yearly" ? "annual" as const : "monthly" as const }),
-    subscription: managementSubscription(org, row.namespace, subscription),
+    subscription: contract && paid?.renewalGrace ? { ...contract, renewalGrace: paid.renewalGrace } : contract,
     change:
       subscription?.pendingChange && unfinished(subscription.pendingChange.status)
         ? {
@@ -310,7 +311,7 @@ export async function purchaseManagement(ctx: ExecutionContext, input: Managemen
         await repos.managementBilling.update(org, { namespaceReady: true });
         owner = { ...owner, namespaceReady: true };
       }
-      const { row, subscription } = await refresh(org);
+      const { row, subscription, paid } = await refresh(org);
       const savedTerms = managementTerms(org, owner.namespace, subscription);
       const changing = subscription && subscription.status !== "canceled";
       const savedInterval = subscription?.billingInterval === "yearly" ? "annual" : "monthly";
@@ -331,6 +332,7 @@ export async function purchaseManagement(ctx: ExecutionContext, input: Managemen
       };
       const api = getOblienBillingApi();
       if (changing) {
+        assertSettledManage(paid);
         if (subscription.pendingChange && unfinished(subscription.pendingChange.status))
           throw new AppError(
             "Finish or cancel the pending subscription change first",
@@ -410,6 +412,11 @@ export async function purchaseManagement(ctx: ExecutionContext, input: Managemen
   );
 }
 
+function assertSettledManage(paid: ReturnType<typeof paidManagement>) {
+  if (!paid || paid.renewalGrace)
+    throw new AppError("Finish the current renewal before changing your Manage plan.", 409, "MANAGEMENT_PAYMENT_PENDING");
+}
+
 export async function confirmManagementChange(ctx: ExecutionContext, input: { quoteId: string }) {
   return withServerInventoryLock(ctx.organizationId, () =>
     lock(ctx.organizationId, async () => {
@@ -424,13 +431,15 @@ export async function confirmManagementChange(ctx: ExecutionContext, input: { qu
       const request = oblienPlanChangeInputSchema.parse(row.change.request);
       const terms = parseManagementTerms(request.metadata.openship_management);
       await assertServerCount(ctx.organizationId, terms.servers);
+      const current = await refresh(ctx.organizationId, { recoverPendingCheckout: false });
+      assertSettledManage(current.paid);
       if (
         !isDeepStrictEqual(request, {
           ...managementOffer(
             ctx.organizationId,
             row.namespace,
             terms.servers,
-            !!(await includedManageCoverage(ctx.organizationId)),
+            (current.row.cloudCoveredUntil?.getTime() ?? 0) > Date.now(),
             managementPlan(terms),
             terms.version === 3 ? terms.interval : "monthly",
           ),
@@ -554,19 +563,24 @@ export async function createManagementPortal(ctx: ExecutionContext) {
   };
 }
 
-/** Bounded shared DB cache, with the paid period checked on every read. No remote
+// A payment or grace transition can fall inside the normal cache TTL.
+function freshManagement(row: Account | undefined | null): row is Account {
+  const now = Date.now();
+  return !!row?.checkedAt && now - row.checkedAt.getTime() < ACCESS_REFRESH_MS &&
+    (!row.verified || Date.parse(row.verified.periodEnd) > now);
+}
+
+/** Bounded shared DB cache, with the access cutoff checked on every read. No remote
  * billing request on each host command; signed events invalidate all replicas. */
 export async function assertManagementActive(org: string) {
   assertCloud();
   if (runtimeTargetId === "local-saas" && env.NODE_ENV === "development")
     return { row: null, limit: Infinity };
   let row = await repos.managementBilling.get(org);
-  if (!row?.checkedAt || Date.now() - row.checkedAt.getTime() >= ACCESS_REFRESH_MS) {
+  if (!freshManagement(row)) {
     row = await lock(org, async () => {
       const current = await repos.managementBilling.get(org);
-      return current?.checkedAt && Date.now() - current.checkedAt.getTime() < ACCESS_REFRESH_MS
-        ? current
-        : (await refresh(org)).row;
+      return freshManagement(current) ? current : (await refresh(org)).row;
     });
   }
   const { serverLimit: limit } = managementAccess(row);
@@ -605,6 +619,7 @@ export async function syncManagementBilling(org: string) {
     if (
       !subscription ||
       !paid ||
+      paid.renewalGrace ||
       subscription.cancelAtPeriodEnd ||
       (subscription.pendingChange && unfinished(subscription.pendingChange.status))
     )

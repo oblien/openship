@@ -873,6 +873,12 @@
     "computeAction": "Compute プランを見る",
     "dedicatedQuote": "専用サーバーの見積もりを依頼"
   },
+  "serviceRenewal": {
+    "processing": "更新処理中",
+    "retrying": "お支払いの再試行待ち",
+    "processingHint": "更新処理中も {date} までプランをご利用いただけます。お手続きは不要です。",
+    "retryingHint": "プランは {date} まで有効です。再試行の前にお支払い方法をご確認ください。"
+  },
   "hub": {
     "addPlan": "プランを追加",
     "addHint": "Cloud容量を選択するか、ご自身のサーバーを管理します。",

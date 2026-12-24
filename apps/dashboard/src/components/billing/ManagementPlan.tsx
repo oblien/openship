@@ -14,6 +14,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Tabs } from "@/components/ui/Tabs";
 import { interpolate, useI18n } from "@/components/i18n-provider";
+import { ServiceRenewalNotice } from "./ServiceRenewalNotice";
 import { BillingIntervalPicker, annualSavingsLabel } from "./BillingIntervalPicker";
 import { CloudPurchaseHeaderContent } from "./CloudPurchaseContext";
 import { PlanChangeModal } from "./PlanChangeModal";
@@ -140,6 +141,7 @@ export function ManagementPlan({
   const [selectedPlan, setSelectedPlan] = useState<ManagementPlanId | null>(initialPlan ?? null);
   const [serverInput, setServerInput] = useState<{ plan: ManagementPlanId; count: number } | null>(null);
   const servers = serverInput?.count ?? null;
+  const renewal = data?.subscription?.renewalGrace;
   const savedPlan = data?.subscription?.plan ?? "basic";
   const savedServers = data?.subscription?.servers ?? 0;
   const savedPlanMinimum = data ? managementIncludedServers(data.pricing, savedPlan) : 0;
@@ -191,7 +193,8 @@ export function ManagementPlan({
       servers < saved.servers + minimumAddition ||
       servers > data.pricing.maxServers ||
       data.pendingCheckout ||
-      data.change
+      data.change ||
+      saved.renewalGrace
     )
       return;
     let active = true;
@@ -309,7 +312,7 @@ export function ManagementPlan({
   const total = validCount ? prices[plan] : null;
   const quoted = quote?.priceCents ?? quote?.monthlyCents;
   const change = (quoted ?? total ?? 0) - (data.subscription?.priceCents ?? 0);
-  const selectionDisabled = action.busy || data.pendingCheckout || !!data.change;
+  const selectionDisabled = action.busy || data.pendingCheckout || !!data.change || !!renewal;
   const selectedMatches =
     !!data.subscription &&
     data.subscription.status !== "canceled" &&
@@ -348,7 +351,7 @@ export function ManagementPlan({
             {money(data.subscription.priceCents)} {savedPer} ·{" "}
             {data.subscription.status.replaceAll("_", " ")}
           </p>
-          {data.subscription.periodEnd && (
+          {!renewal && data.subscription.periodEnd && (
             <p className="text-sm text-muted-foreground">
               {data.subscription.cancelAtPeriodEnd ? "Ends" : "Current period ends"}{" "}
               {new Date(data.subscription.periodEnd).toLocaleDateString()}
@@ -548,6 +551,7 @@ export function ManagementPlan({
         <CloudPurchaseHeaderContent mode="manage" controls={intervalPicker} />
       )}
       {!showingDetails && trialNotice}
+      {!showingDetails && renewal && <ServiceRenewalNotice grace={renewal} />}
       {showingDetails && data.subscription && editing === "plan" && (
         <div className="grid gap-3 rounded-xl bg-muted/30 p-4 text-sm sm:grid-cols-2">
           <div>
@@ -741,7 +745,7 @@ export function ManagementPlan({
                   <Button
                     className="w-full"
                     disabled={
-                      action.busy ||
+                      selectionDisabled ||
                       !data.purchasesAvailable ||
                       !planAvailable ||
                       selectedMatches ||
@@ -772,9 +776,11 @@ export function ManagementPlan({
                 <span className="text-3xl font-medium">{data.connectedServers}</span>
                 <span className="ms-2 text-muted-foreground">of {data.serverLimit} servers</span>
               </p>
-              <p className="text-sm text-muted-foreground">
-                Management is active for your paid allowance.
-              </p>
+              {!renewal && (
+                <p className="text-sm text-muted-foreground">
+                  Management is active for your paid allowance.
+                </p>
+              )}
               <Button asChild className="w-full">
                 <Link href={data.connectedServers < data.serverLimit ? "/servers/new" : "/servers"}>
                   {data.connectedServers < data.serverLimit
@@ -798,7 +804,7 @@ export function ManagementPlan({
     action.busy ||
     data.pendingCheckout ||
     Boolean(data.change) ||
-    Boolean(saved?.cancelAtPeriodEnd);
+    Boolean(saved?.cancelAtPeriodEnd || renewal);
   const openEditor = (mode: "plan" | "servers" = "plan") => {
     if (blocked || !saved) return;
     const next = mode === "servers" && saved.status !== "canceled" ? "servers" : "plan";
@@ -836,9 +842,18 @@ export function ManagementPlan({
           </Button>
         </section>
       )}
+      {renewal && (
+        <ServiceRenewalNotice grace={renewal}>
+          {detailTab !== "payment" && (
+            <Button variant="secondary" size="sm" onClick={() => onDetailTabChange?.("payment")}>
+              {t.billing.hub.reviewPayment}
+            </Button>
+          )}
+        </ServiceRenewalNotice>
+      )}
       {(data.pendingCheckout ||
         data.change?.paymentUrl ||
-        subscriptionNeedsPayment(saved?.status)) && (
+        (!renewal && subscriptionNeedsPayment(saved?.status))) && (
         <section
           role="alert"
           className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-danger/10 p-4 text-sm text-danger"
@@ -891,7 +906,7 @@ export function ManagementPlan({
                   <span className="text-xl font-medium">{money(saved.priceCents)}</span>
                   <span className="text-xs text-muted-foreground">{savedPer}</span>
                 </p>
-                {saved.periodEnd && (
+                {!renewal && saved.periodEnd && (
                   <p className="mt-2 text-xs text-muted-foreground">
                     {interpolate(
                       saved.cancelAtPeriodEnd

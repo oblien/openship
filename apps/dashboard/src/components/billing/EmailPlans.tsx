@@ -30,6 +30,7 @@ import { Modal } from "@/components/ui/Modal";
 import { Button } from "@/components/ui/button";
 import { managedMailApi } from "@/lib/api/managed-mail";
 
+import { ServiceRenewalNotice } from "./ServiceRenewalNotice";
 import { MailPlanChange, useMailPlanChange } from "./MailPlanChange";
 
 const productOrder = ["mailboxes", "sending", "dedicated"] as const satisfies readonly MailProduct[];
@@ -156,6 +157,7 @@ function EmailPlanCatalog({
   const pendingTier = mode === "dedicated"
     ? pendingOrder?.plan
     : (data?.pendingProduct ?? "mailboxes") === mode ? data?.pendingPlan : undefined;
+  const renewal = target === "account" && data?.subscriptionPlan?.renewalGrace;
   const validTarget = target === "account" ? data?.subscriptionTarget === "account" : !!service;
   const change = useMailPlanChange(validTarget ? target : undefined, account.refresh);
   const busy = mutation.busy || change.actions.busy;
@@ -221,7 +223,8 @@ function EmailPlanCatalog({
         </header>
       )}
       {changeTarget && data && !validTarget && <p role="alert">{t.billing.plansRoute.loadError}</p>}
-      {target && <MailPlanChange change={change} />}
+      {renewal && <ServiceRenewalNotice grace={renewal} />}
+      {target && !renewal && <MailPlanChange change={change} />}
       <CloudPurchaseHeaderContent mode="email" controls={productPicker} />
       {!changeTarget && pendingTier && (
         <div className="flex flex-wrap items-center gap-3 text-sm">
@@ -304,7 +307,7 @@ function EmailPlanCatalog({
                     !!account.error ||
                     mutation.busy ||
                     (target
-                      ? !validTarget || change.unavailable || (current && mode !== "dedicated")
+                      ? !!renewal || !validTarget || change.unavailable || (current && mode !== "dedicated")
                       : mode === "dedicated"
                         ? !!pendingOrder
                         : (subscribed && !addingMailboxes) || !!data.pendingPlan)

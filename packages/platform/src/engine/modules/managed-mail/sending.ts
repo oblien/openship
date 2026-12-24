@@ -99,7 +99,9 @@ async function syncPolicy(org: string) {
       ...policy, revision: current.revision,
       ...(current.marketing && { marketing: current.marketing }),
     });
-  if (tenant.holds.includes("billing") && tenant.reason === "Openship Mail subscription expired")
+  // Temporary renewal access alone must never remove a hold.
+  if (active.some(item => !item.renewalGrace) &&
+      tenant.holds.includes("billing") && tenant.reason === "Openship Mail subscription expired")
     await mail.tenants.resume(namespace, {
       hold: "billing",
       reason: "Openship Mail subscription active",

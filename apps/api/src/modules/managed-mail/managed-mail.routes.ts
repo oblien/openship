@@ -150,6 +150,7 @@ async function serviceSummary(org: string, c: Context, scope: "service" | "plans
   const canManageSenders = canManageMailBilling || await checkPermissionOnResource(ctx, {
     resourceType: "mail_sender", resourceId: "*", action: "admin",
   });
+  if (!canManageMailBilling && summary.subscriptionPlan) delete summary.subscriptionPlan.renewalGrace;
   return { ...summary, canManageMailBilling, canManageSenders };
 }
 cloudRoute("get", "/managed", { tag: "mail_server:list" }, serviceSummary);

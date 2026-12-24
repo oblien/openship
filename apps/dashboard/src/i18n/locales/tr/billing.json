@@ -873,6 +873,12 @@
     "computeAction": "Compute planlarını gör",
     "dedicatedQuote": "Özel sunucu için teklif al"
   },
+  "serviceRenewal": {
+    "processing": "Yenileme işleniyor",
+    "retrying": "Ödeme yeniden denenecek",
+    "processingHint": "Yenileme işlemi sırasında planınız {date} tarihine kadar etkin kalır. İşlem yapmanıza gerek yok.",
+    "retryingHint": "Planınız {date} tarihine kadar etkin kalır. Sonraki denemeden önce ödeme yönteminizi kontrol edin."
+  },
   "hub": {
     "addPlan": "Plan ekle",
     "addHint": "Cloud kapasitesi seçin veya kendi sunucularınızı yönetin.",
