@@ -188,6 +188,25 @@ describe("Docker workload references and lifecycle", () => {
     expect(h.runtime.pullImage).not.toHaveBeenCalled();
     expect(h.runtime.docker.getImage).not.toHaveBeenCalled();
   });
+  it("counts routed listeners with declared and private ports before starting the gateway", async () => {
+    const h = fixture();
+    const config = {
+      ...h.config,
+      advanced: { expose: ["10000-10126/tcp"] },
+      publicPort: 8080,
+      routedPorts: [8080, 8080],
+    };
+    await expect(
+      h.replicas.prepare({ ...config, routedPorts: [8080, 9090] }),
+    ).rejects.toMatchObject({
+      code: "WORKLOAD_REPLICAS_UNSUPPORTED",
+    });
+    expect(h.runtime.pullImage).not.toHaveBeenCalled();
+    // An existing published port or a repeated route uses only one listener.
+    await h.replicas.prepare(config);
+    expect(h.runtime.pullImage).toHaveBeenCalledOnce();
+  });
+
   it("refuses image-declared writable volumes before pulling or touching a workload", async () => {
     const h = fixture();
     h.runtime.docker.getImage.mockReturnValue({

@@ -80,7 +80,11 @@ export class DockerReplicas {
   constructor(private readonly runtime: DockerRuntime) {}
   private readonly prepared = new WeakMap<
     DeployConfig | MultiServiceDeployConfig,
-    { internalPorts: string[]; imageRef: string }
+    {
+      internalPorts: string[];
+      imageRef: string;
+      servicePorts?: ReturnType<typeof parsePortBindings>;
+    }
   >();
   private signal?: AbortSignal;
   setOperationSignal(signal: AbortSignal) {
@@ -203,6 +207,10 @@ export class DockerReplicas {
         422,
         "WORKLOAD_REPLICAS_UNSUPPORTED",
       );
+    // Validate the exact service listener set before the old workload is stopped.
+    const servicePorts = service
+      ? parsePortBindings(config.ports, [config.publicPort, ...(config.routedPorts ?? [])])
+      : undefined;
     const internalPorts = replicaGatewayPorts([
       ...Object.keys(image.Config?.ExposedPorts ?? {}),
       ...(service
@@ -213,11 +221,11 @@ export class DockerReplicas {
               config.port,
               ...(config.publicEndpoints ?? []).map((endpoint) => endpoint.port ?? config.port),
             ].map((port) => `${port}/tcp`)),
-      ...Object.keys(parsePortBindings(service ? config.ports : []).exposedPorts),
+      ...Object.keys(servicePorts?.exposedPorts ?? {}),
     ]);
     await this.runtime.pullImage(resolveEdgeImage(), { signal: this.signal });
     this.signal?.throwIfAborted();
-    this.prepared.set(config, { internalPorts, imageRef: image.Id ?? imageRef });
+    this.prepared.set(config, { internalPorts, servicePorts, imageRef: image.Id ?? imageRef });
   }
   async deploy(
     config: DeployConfig,
@@ -239,7 +247,7 @@ export class DockerReplicas {
         ...config,
         image: config.imageRef!,
         serviceName,
-        ports,
+        ports: parsePortBindings(ports),
         internalPorts: prepared.internalPorts,
         extraAliases: config.extraAliases,
       },
@@ -264,14 +272,10 @@ export class DockerReplicas {
     config: MultiServiceDeployConfig,
     onLog?: LogCallback,
   ): Promise<MultiServiceDeployResult> {
-    const ports = [...config.ports];
-    const parsed = parsePortBindings(ports);
-    for (const port of [config.publicPort, ...(config.routedPorts ?? [])])
-      if (port && !parsed.exposedPorts[`${port}/tcp`]) ports.push(`127.0.0.1::${port}`);
     const prepared = this.prepared.get(config)!;
     const ref = await this.create(
       group,
-      { ...config, ports, internalPorts: prepared.internalPorts },
+      { ...config, ports: prepared.servicePorts!, internalPorts: prepared.internalPorts },
       (replica) =>
         this.runtime.deployServiceWorkload(
           group,
@@ -304,8 +308,8 @@ export class DockerReplicas {
       serviceName: string;
       image: string;
       replicas?: number;
-      ports: string[];
-      internalPorts?: string[];
+      ports: ReturnType<typeof parsePortBindings>;
+      internalPorts: string[];
       extraAliases?: string[];
     },
     start: (replica: WorkloadReplicaIdentity) => Promise<{ containerId?: string }>,
@@ -315,8 +319,8 @@ export class DockerReplicas {
     const ref = dockerReplicaRef(group);
     const count = config.replicas ?? 1;
     validateWorkloadReplicas(count);
-    const ports = parsePortBindings(config.ports);
-    for (const port of config.internalPorts ?? []) ports.exposedPorts[port] = {};
+    const { ports } = config;
+    for (const port of config.internalPorts) ports.exposedPorts[port] = {};
     const targets = Array.from({ length: count }, (_, index) =>
       replicaContainerName(group, index + 1),
     );

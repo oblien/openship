@@ -705,12 +705,19 @@ function addPortBinding(
 
 /** Parse port specs ("8080:3000", "3000", "127.0.0.1:8080:80") into Docker
  *  ExposedPorts + PortBindings. Exported for unit tests. */
-export function parsePortBindings(portSpecs: string[]): {
+export function parsePortBindings(
+  portSpecs: string[],
+  routedPorts: readonly (number | undefined)[] = [],
+): {
   exposedPorts: Record<string, object>;
   portBindings: Record<string, { HostIp?: string; HostPort: string }[]>;
 } {
   const exposedPorts: Record<string, object> = {};
   const portBindings: Record<string, { HostIp?: string; HostPort: string }[]> = {};
+  const bindLoopback = (key: string) => {
+    exposedPorts[key] = {};
+    addPortBinding(portBindings, key, { HostIp: DEFAULT_EXTRA_PORT_HOST_IP, HostPort: "" });
+  };
   for (const spec of portSpecs) {
     // A protocol suffix ("/udp", "/sctp") applies to the container port and sits
     // at the very end of the spec. Strip it first, then split host:container.
@@ -724,9 +731,7 @@ export function parsePortBindings(portSpecs: string[]): {
     if (parts.length === 1) {
       // containerPort only → Docker assigns a random host port, bound to
       // loopback (see DEFAULT_EXTRA_PORT_HOST_IP).
-      const key = `${parts[0]}/${protocol}`;
-      exposedPorts[key] = {};
-      addPortBinding(portBindings, key, { HostIp: DEFAULT_EXTRA_PORT_HOST_IP, HostPort: "" });
+      bindLoopback(`${parts[0]}/${protocol}`);
     } else {
       // [hostIp:]hostPort:containerPort. Parse from the RIGHT so both the
       // 2-part (hostPort:containerPort) and 3-part IP-scoped form
@@ -745,6 +750,12 @@ export function parsePortBindings(portSpecs: string[]): {
         HostPort: hostPort,
       });
     }
+  }
+  // Preserve pinned bindings. Only missing route ports need an automatic loopback binding.
+  for (const port of routedPorts) {
+    if (!port) continue;
+    const key = `${port}/tcp`;
+    if (!exposedPorts[key]) bindLoopback(key);
   }
   return { exposedPorts, portBindings };
 }
