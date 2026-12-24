@@ -73,7 +73,8 @@ fi
 command -v curl >/dev/null 2>&1 || { err "curl is required"; exit 1; }
 command -v tar  >/dev/null 2>&1 || { err "tar is required"; exit 1; }
 
-TMP="$(mktemp -d)"
+mkdir -p "$HOME_DIR"
+TMP="$(mktemp -d "$HOME_DIR/.install.XXXXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
 
 # sha256 of a file, using whichever tool the box ships.
@@ -95,6 +96,8 @@ else
 fi
 
 # ── 2. Download + verify + extract the payload → cli/<tag> ──────────────────
+case "$TAG" in *[!a-zA-Z0-9.-]*) err "Invalid CLI version"; exit 1 ;; esac
+printf '%s\n' "$TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.-]+)?$' || { err "Invalid CLI version"; exit 1; }
 ASSET="openship-cli-${TAG}.tar.gz"
 if [ -n "${OPENSHIP_CLI_ASSET_URL:-}" ]; then
   ASSET_URL="$OPENSHIP_CLI_ASSET_URL"
@@ -110,21 +113,17 @@ EXPECT="$(curl -fsSL "${ASSET_URL}.sha256" 2>/dev/null | awk '{print $1}' | head
 ACTUAL="$(sha256_of "$TMP/$ASSET")"
 [ "$EXPECT" = "$ACTUAL" ] || { err "payload checksum mismatch (expected ${EXPECT}, got ${ACTUAL})"; exit 1; }
 
-TARGET="$CLI_DIR/$TAG"
-rm -rf "$TARGET"; mkdir -p "$TARGET"
+# Keep the running payload intact even on a same-version reinstall.
+TARGET="$TMP/payload"
+mkdir "$TARGET"
 tar -xzf "$TMP/$ASSET" -C "$TARGET"
 [ -f "$TARGET/dist/index.js" ] || { err "payload extracted but dist/index.js is missing (bad tarball)"; exit 1; }
 : > "$TARGET/.extracted"
-# Repoint cli/current atomically-ish (relative link, survives a moved home).
-rm -rf "$CLI_DIR/current"; ln -s "$TAG" "$CLI_DIR/current"
-
-# Prune old payloads, keeping current + the newest 2 (the in-use one survives).
-( cd "$CLI_DIR" 2>/dev/null && ls -1dt */ 2>/dev/null | sed 's#/$##' \
-    | grep -v '^current$' | tail -n +3 \
-    | while read -r d; do [ "$d" = "$TAG" ] || rm -rf "$d"; done ) || true
 
 # ── 3. Resolve Node: compatible system Node, else vendor from nodejs.org ───────
 NODE_SOURCE=system
+NODE_ID=system
+NODE_BIN=node
 if command -v node >/dev/null 2>&1 \
   && node -e 'process.exit(typeof require("node:crypto").encapsulate === "function" ? 0 : 1)' 2>/dev/null; then
   info "Using system Node $(node --version)."
@@ -155,48 +154,80 @@ else
   [ "$NODE_EXPECT" = "$NODE_ACTUAL" ] || { err "Node download checksum mismatch"; exit 1; }
 
   mkdir -p "$RUNTIME_DIR"
-  tar -xzf "$TMP/$NODE_NAME" -C "$RUNTIME_DIR"
-  rm -rf "$RUNTIME_DIR/current"
-  ln -s "node-${NODE_VER}-${NODE_OS}-${NODE_ARCH}" "$RUNTIME_DIR/current"
-  [ -x "$RUNTIME_DIR/current/bin/node" ] || { err "vendored Node unpacked but bin/node is missing"; exit 1; }
+  NODE_ID="node-${NODE_VER}-${NODE_OS}-${NODE_ARCH}"
+  tar -xzf "$TMP/$NODE_NAME" -C "$TMP"
+  if [ ! -d "$RUNTIME_DIR/$NODE_ID" ]; then mv "$TMP/$NODE_ID" "$RUNTIME_DIR/$NODE_ID"; fi
+  NODE_BIN="$RUNTIME_DIR/$NODE_ID/bin/node"
+  "$NODE_BIN" -e 'process.exit(typeof require("node:crypto").encapsulate === "function" ? 0 : 1)' || { err "Downloaded Node failed its runtime check"; exit 1; }
 fi
 
-# ── 4. Write the stable launcher (kept identical to lib/node-runtime.ts) ────
-mkdir -p "$BIN_DIR"
-cat > "$LAUNCHER" <<'LAUNCHER_EOF'
+# ── 4. Test the complete release before switching the stable launcher ───────
+printf '%s\n' "$NODE_ID" > "$TARGET/.runtime"
+RUN_VERSION="$("$NODE_BIN" "$TARGET/dist/index.js" --version)"
+[ "v$RUN_VERSION" = "$TAG" ] || { err "CLI version check failed for $TAG"; exit 1; }
+
+mkdir -p "$BIN_DIR" "$CLI_DIR"
+cat > "$TMP/launcher" <<'LAUNCHER_EOF'
 #!/bin/sh
-# Openship CLI launcher — runs the tarball-installed CLI under Node.
-# Managed by scripts/install.sh and `openship update`; manual edits are overwritten.
+# Managed by OpenShip. Resolve current once so an update cannot mix two releases.
 SELF="$0"
 while [ -L "$SELF" ]; do
   _t="$(readlink "$SELF")"
   case "$_t" in /*) SELF="$_t" ;; *) SELF="$(dirname "$SELF")/$_t" ;; esac
 done
-BIN_DIR="$(cd "$(dirname "$SELF")" && pwd)"
-HOME_DIR="$(dirname "$BIN_DIR")"
-CLI="$HOME_DIR/cli/current/dist/index.js"
-VENDORED_NODE="$HOME_DIR/runtime/current/bin/node"
-# Prefer a system Node with ML-KEM support; fall back to the vendored runtime.
-if command -v node >/dev/null 2>&1 && node -e 'process.exit(typeof require("node:crypto").encapsulate === "function" ? 0 : 1)' 2>/dev/null; then
-  exec node "$CLI" "$@"
-elif [ -x "$VENDORED_NODE" ]; then
-  exec "$VENDORED_NODE" "$CLI" "$@"
+HOME_DIR="$(cd "$(dirname "$SELF")/.." && pwd -P)" || exit 1
+RELEASE="$(cd "$HOME_DIR/cli/current" && pwd -P)" || exit 1
+if [ -f "$RELEASE/.runtime" ]; then
+  IFS= read -r RUNTIME < "$RELEASE/.runtime" || exit 1
+  if [ "$RUNTIME" = system ]; then NODE=node; else NODE="$HOME_DIR/runtime/$RUNTIME/bin/node"; fi
+elif [ -x "$HOME_DIR/runtime/current/bin/node" ]; then
+  # Pre-migration payloads have no binding. Allow their updater to finish.
+  NODE="$HOME_DIR/runtime/current/bin/node"
 else
-  echo "openship: no compatible Node found (system or vendored). Reinstall: curl -fsSL https://get.openship.io | sh" >&2
-  exit 127
+  NODE=node
 fi
+exec "$NODE" "$RELEASE/dist/index.js" "$@"
 LAUNCHER_EOF
-chmod +x "$LAUNCHER"
+chmod +x "$TMP/launcher"
 
-# ── 5. Record the distribution marker (read by `openship update`) ───────────
-cat > "$HOME_DIR/cli-install.json" <<EOF
-{
-  "method": "tarball",
-  "tag": "${TAG}",
-  "launcher": "${LAUNCHER}",
-  "runtime": "${NODE_SOURCE}"
-}
-EOF
+# ── 5. rename(2) replaces the link itself, including on macOS where mv
+# would otherwise follow a directory symlink. Keep the previous release.
+"$NODE_BIN" -e '
+  const fs = require("node:fs");
+  const { join, basename } = require("node:path");
+  const [tmp, home, tag, launcher, runtime, nodeId] = process.argv.slice(1);
+  const cli = join(home, "cli");
+  const lock = join(cli, ".update.pid");
+  if (fs.existsSync(lock)) {
+    const pid = Number(fs.readFileSync(lock, "utf8"));
+    if (!Number.isSafeInteger(pid) || pid < 1) throw new Error("Invalid update lock: " + lock);
+    try { process.kill(pid, 0); throw new Error("An OpenShip update is already running."); }
+    catch (error) { if (error.code !== "ESRCH") throw error; }
+    fs.unlinkSync(lock);
+  }
+  fs.writeFileSync(lock, String(process.pid), { flag: "wx", mode: 0o600 });
+  process.on("exit", () => fs.rmSync(lock, { force: true }));
+  const current = join(cli, "current");
+  const previous = fs.existsSync(current) && basename(fs.realpathSync(current));
+  const release = fs.existsSync(join(cli, tag)) ? tag + "-" + basename(tmp) : tag;
+  fs.writeFileSync(join(tmp, "marker"), JSON.stringify({ method: "tarball", tag, launcher, runtime }) + "\n");
+  fs.renameSync(join(tmp, "payload"), join(cli, release));
+  fs.symlinkSync(release, join(tmp, "current"));
+  // A pinned legacy updater may still need this alias. Leave an existing alias untouched.
+  if (runtime === "vendored" && !fs.existsSync(join(home, "runtime/current"))) {
+    fs.symlinkSync(nodeId, join(tmp, "legacy-node"));
+    fs.renameSync(join(tmp, "legacy-node"), join(home, "runtime/current"));
+  }
+  fs.renameSync(join(tmp, "launcher"), launcher);
+  fs.renameSync(join(tmp, "current"), current);
+  fs.renameSync(join(tmp, "marker"), join(home, "cli-install.json"));
+  for (const entry of fs.readdirSync(cli, { withFileTypes: true })) {
+    if (entry.isDirectory() && /^v\d/.test(entry.name) && entry.name !== previous &&
+        entry.name !== release && fs.existsSync(join(cli, entry.name, ".extracted"))) {
+      fs.rmSync(join(cli, entry.name), { recursive: true, force: true });
+    }
+  }
+' "$TMP" "$HOME_DIR" "$TAG" "$LAUNCHER" "$NODE_SOURCE" "$NODE_ID"
 
 # ── 6. Migrate off any previous Bun-global install (never touch the user's Bun) ─
 if command -v bun >/dev/null 2>&1; then

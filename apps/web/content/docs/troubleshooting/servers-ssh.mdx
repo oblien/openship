@@ -50,6 +50,10 @@ This happens before login. Rotating your login key won't fix it.
 it. This combines ML-KEM with X25519. Servers offering only traditional SSH can still connect.
 Your existing login key and server fingerprint continue to work.
 
+- If you installed OpenShip with the install script, run `openship update`. An older updater
+  such as v2.1.2 can switch the CLI before the new Node runtime is ready. If a download
+  fails, restore network access and run `openship update` again, even if the CLI version
+  already changed. The runtime check runs before services restart.
 - For an npm, SDK, or source install, check `node --version` on the machine running the
   OpenShip API. Use Node.js 24.7 or newer for ML-KEM. Restart the API after changing runtimes.
 - On Desktop or an operator-owned self-hosted workspace, **Servers → Authentication → Agent**

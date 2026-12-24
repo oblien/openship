@@ -114,9 +114,11 @@ describe("the recovery bundle stays loadable on the Node it recovers", () => {
 
 describe("managed CLI runtime", () => {
   it("keeps the installer and update launchers identical", async () => {
-    const { LAUNCHER_SH } = await import("../../src/lib/node-runtime");
+    const { LAUNCHER_SH, LAUNCHER_CMD } = await import("../../src/lib/cli-activation");
     const installer = readFileSync(join(CLI_ROOT, "../../scripts/install.sh"), "utf8");
     expect(installer.split("<<'LAUNCHER_EOF'\n")[1]?.split("LAUNCHER_EOF\n")[0]).toBe(LAUNCHER_SH);
+    const powershell = readFileSync(join(CLI_ROOT, "../../scripts/install.ps1"), "utf8");
+    expect(powershell.split("$LauncherBody = @'\n")[1]?.split("'@\n")[0]).toBe(LAUNCHER_CMD);
   });
 
   it("selects a system Node with the KEM API required for hybrid SSH", async () => {

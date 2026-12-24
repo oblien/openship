@@ -27,27 +27,21 @@
  */
 
 import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
-import { join } from "node:path";
 import { createInterface } from "node:readline";
 
-import { NODE_MAJOR, ensureNodeRuntime, supportsManagedRuntime } from "./lib/node-runtime";
+import { NODE_MAJOR, cachedRuntime, ensureNodeRuntime } from "./lib/node-runtime";
 import { OS_DIR } from "./lib/paths";
 
 /**
  * Set on a re-exec'd child so it never re-enters recovery.
  *
  * Without it, a vendored runtime that somehow still fails the floor (a partial
- * download, a repointed symlink, someone's stale runtime/current) would re-exec
- * itself forever instead of reporting a problem.
+ * download, a stale runtime) would re-exec itself forever instead of reporting a problem.
  */
 export const NODE_REEXEC_ENV = "OPENSHIP_NODE_REEXEC";
 
 /** Opt in (`1`) or out (`0`) of fetching Node without being asked — for CI. */
 const VENDOR_ENV = "OPENSHIP_VENDOR_NODE";
-
-/** Where a previously-vendored runtime lives (install.sh and `update` share it). */
-const vendoredNode = (): string => join(OS_DIR, "runtime", "current", "bin", "node");
 
 export interface RecoveryResult {
   /** True when the CLI has already been run on a satisfying Node. */
@@ -104,14 +98,14 @@ export async function recoverOldNode(opts: {
   offerDownload: boolean;
   log: (msg: string) => void;
 }): Promise<RecoveryResult> {
-  const existing = vendoredNode();
-  if (existsSync(existing) && supportsManagedRuntime(existing)) {
+  const existing = cachedRuntime();
+  if (existing) {
     return reexec(existing, opts.cliPath);
   }
 
   if (!opts.offerDownload) return { handled: false };
 
-  // Windows provisioning lives in scripts/install.ps1; nodeDistOs() would throw.
+  // Windows npm recovery uses the PowerShell installer.
   if (process.platform === "win32") return { handled: false };
 
   const forced = process.env[VENDOR_ENV]?.trim();
